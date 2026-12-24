@@ -1,15 +1,15 @@
 //! What the descriptor of an exec stream carries: `u8` channel, `u32` big-endian length, payload.
 //! The proxy builds these frames itself, and berthd moves the payloads without decoding them.
 
+use berth_types::StreamChannel;
+
 pub const MAX_EXEC_PAYLOAD: usize = 64 << 10;
 
 const HEADER_LEN: usize = 5;
 
-/// Stdin, stdout, stderr, and `StreamControl` as JSON, numbered as in the API's streams.
-const CHANNELS: std::ops::Range<u8> = 0..4;
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ExecFrame {
+    /// A [`StreamChannel`].
     pub channel: u8,
     pub payload: Vec<u8>,
 }
@@ -23,7 +23,7 @@ pub enum ExecFrameError {
 }
 
 pub fn encode_exec(channel: u8, payload: &[u8]) -> Result<Vec<u8>, ExecFrameError> {
-    if !CHANNELS.contains(&channel) {
+    if StreamChannel::from_byte(channel).is_none() {
         return Err(ExecFrameError::UnknownChannel(channel));
     }
     if payload.len() > MAX_EXEC_PAYLOAD {
@@ -54,7 +54,7 @@ impl ExecDecoder {
         else {
             return Ok(None);
         };
-        if !CHANNELS.contains(&channel) {
+        if StreamChannel::from_byte(channel).is_none() {
             return Err(ExecFrameError::UnknownChannel(channel));
         }
         let len = u32::from_be_bytes([a, b, c, d]) as usize;
@@ -94,7 +94,7 @@ mod tests {
     proptest! {
         #[test]
         fn frames_survive_any_split(
-            frames in vec((CHANNELS, vec(any::<u8>(), 0..100)), 0..6),
+            frames in vec((0u8..4, vec(any::<u8>(), 0..100)), 0..6),
             chunk in 1usize..64,
         ) {
             let frames: Vec<_> = frames

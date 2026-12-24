@@ -1,3 +1,4 @@
+use berth_types::StreamChannel;
 use serde::{Serialize, de::DeserializeOwned};
 
 /// Limit for the kind byte and the payload together.
@@ -15,20 +16,20 @@ pub struct Frame {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
 pub enum FrameKind {
-    Json = 0,
-    Stdin = 1,
-    Stdout = 2,
-    Stderr = 3,
+    Stdin = StreamChannel::Stdin as u8,
+    Stdout = StreamChannel::Stdout as u8,
+    Stderr = StreamChannel::Stderr as u8,
+    Json = StreamChannel::Control as u8,
 }
 
 impl FrameKind {
     pub const fn from_byte(byte: u8) -> Option<Self> {
-        match byte {
-            0 => Some(Self::Json),
-            1 => Some(Self::Stdin),
-            2 => Some(Self::Stdout),
-            3 => Some(Self::Stderr),
-            _ => None,
+        match StreamChannel::from_byte(byte) {
+            Some(StreamChannel::Stdin) => Some(Self::Stdin),
+            Some(StreamChannel::Stdout) => Some(Self::Stdout),
+            Some(StreamChannel::Stderr) => Some(Self::Stderr),
+            Some(StreamChannel::Control) => Some(Self::Json),
+            None => None,
         }
     }
 }
@@ -122,7 +123,7 @@ mod tests {
     fn the_layout_is_fixed() {
         assert_eq!(
             encode(FrameKind::Stdout, b"hi").unwrap(),
-            [0, 0, 0, 3, 2, b'h', b'i']
+            [0, 0, 0, 3, 1, b'h', b'i']
         );
     }
 

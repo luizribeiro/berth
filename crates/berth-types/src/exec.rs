@@ -26,6 +26,30 @@ pub struct PtySize {
     pub rows: u16,
 }
 
+/// The first byte of every binary WebSocket message on console, exec and connect, of every exec frame
+/// of a proxy, and the kind of every frame on a stream of the guest's agent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum StreamChannel {
+    Stdin = 0,
+    Stdout = 1,
+    Stderr = 2,
+    /// A [`StreamControl`] as JSON.
+    Control = 3,
+}
+
+impl StreamChannel {
+    pub const fn from_byte(byte: u8) -> Option<Self> {
+        match byte {
+            0 => Some(Self::Stdin),
+            1 => Some(Self::Stdout),
+            2 => Some(Self::Stderr),
+            3 => Some(Self::Control),
+            _ => None,
+        }
+    }
+}
+
 /// Everything on an exec stream that is not data.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -60,6 +84,19 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn channels_parse_from_their_own_byte_only() {
+        for channel in [
+            StreamChannel::Stdin,
+            StreamChannel::Stdout,
+            StreamChannel::Stderr,
+            StreamChannel::Control,
+        ] {
+            assert_eq!(StreamChannel::from_byte(channel as u8), Some(channel));
+        }
+        assert_eq!(StreamChannel::from_byte(4), None);
+    }
 
     #[test]
     fn control_messages_have_a_fixed_form() {

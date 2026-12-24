@@ -13,6 +13,7 @@ mod stream;
 mod validate;
 
 pub use berth_spec::FieldError;
+pub use berth_types::StreamChannel;
 pub use manifest::{
     Declaration, KeyEntry, Manifest, ManifestEntry, ManifestImage, ManifestImageSource, OnRemove,
     ProjectEntry, RestartPolicy, VmEntry,
@@ -24,7 +25,7 @@ pub use params::*;
 pub use payload::{Bytes, MAX_JSON_BODY, NoBody, Payload, PayloadKind, Upgrade};
 pub use problem::{Problem, ProblemCode};
 pub use resources::*;
-pub use stream::{MAX_MESSAGE, StreamChannel};
+pub use stream::MAX_MESSAGE;
 pub use validate::Validate;
 
 /// Names the program that manages an object, such as `nix`.
