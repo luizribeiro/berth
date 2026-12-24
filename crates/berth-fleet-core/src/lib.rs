@@ -1,6 +1,5 @@
 //! Fleet policy is a hash chain of signed changes that every node checks for itself. Placement asks
 //! the nodes, and the node that runs a VM owns its state.
-#![allow(clippy::todo)]
 
 mod chain;
 mod change;
@@ -24,8 +23,8 @@ pub use change::{
 };
 pub use coordinator::{
     CommitReply, Coordinator, CoordinatorIn, CoordinatorOut, Lost, MAX_ALTERNATES, OutcomeReply,
-    PlacementOutcome, QUOTE_DEADLINE, QuoteReply, QuoteRequest, RESERVATION_TTL, Refusal,
-    RefusalClass, Reservation, ReserveReply, ReserveRequest,
+    PlacementAsk, PlacementOutcome, QUOTE_DEADLINE, QuoteReply, QuoteRequest, REPLY_DEADLINE,
+    RESERVATION_TTL, Refusal, RefusalClass, Reservation, ReserveReply, ReserveRequest,
 };
 pub use evidence::{CallerEvidence, EvidenceUse, VerifiedCaller, verify_evidence};
 pub use hello::{HelloAudience, HelloSigner, MAX_HELLO_LIFETIME, PeerHello};
