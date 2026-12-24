@@ -1,6 +1,7 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::{Arc, Mutex, PoisonError, Weak},
+    time::Duration,
 };
 
 use async_trait::async_trait;
@@ -27,6 +28,7 @@ use crate::{
 };
 
 const UPLOADS: usize = 8;
+const SWEEP_EVERY: Duration = Duration::from_secs(3600);
 
 pub struct Storage {
     pub deps: Deps,
@@ -69,13 +71,25 @@ impl Inspector for NoInspector {
     }
 }
 
-/// Finishes what the last berthd began.
+/// Finishes what the last berthd began, and then looks for content that nobody needs.
 async fn run(storage: Weak<Storage>) {
-    let Some(storage) = storage.upgrade() else {
-        return;
-    };
-    if let Err(problem) = storage.resume().await {
-        tracing::error!(%problem, "cannot go on with volumes");
+    // The first tick is immediate.
+    let mut ticks = tokio::time::interval(SWEEP_EVERY);
+    let mut resumed = false;
+    loop {
+        ticks.tick().await;
+        let Some(storage) = storage.upgrade() else {
+            return;
+        };
+        if !resumed {
+            resumed = true;
+            if let Err(problem) = storage.resume().await {
+                tracing::error!(%problem, "cannot go on with volumes");
+            }
+        }
+        if let Err(problem) = storage.sweep().await {
+            tracing::warn!(%problem, "cannot remove unused images");
+        }
     }
 }
 

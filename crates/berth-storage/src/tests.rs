@@ -16,7 +16,7 @@ use berth_auth::{
 };
 use berth_host::FakeEffects;
 use berth_hostfx::{Env, Paths};
-use berth_privd_proto::{HostMode, HostRefusal, PoolId, RefusalKind, StorageRequest};
+use berth_privd_proto::{HostMode, HostRefusal, HostRequest, PoolId, RefusalKind, StorageRequest};
 use berth_service::{
     Backend, Clock, Deps, Late, NodeConfig, NodeIdentity, StorageService, WriteOptions,
 };

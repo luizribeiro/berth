@@ -32,6 +32,10 @@ use crate::{
 };
 
 const READ_BUFFER: usize = 256 << 10;
+/// How long content without a name stays, in case another VM asks for it.
+const KEEP_UNNAMED: u64 = 24 * 3_600_000;
+/// Not every use has to be written down.
+const NOTE_USE_EVERY: u64 = 3_600_000;
 
 /// What a name means.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -137,6 +141,7 @@ pub struct ContentRow {
     pub virtual_size: u64,
     pub pool: Name,
     imported_at: UnixMillis,
+    last_used: UnixMillis,
 }
 
 impl Record for ContentRow {
@@ -407,6 +412,7 @@ impl Storage {
             virtual_size,
             pool: pool.0,
             imported_at: now,
+            last_used: now,
         };
         let row = content.clone();
         let stored = self.deps.store.write(move |tx| tx.put(&row, Expect::Any));
@@ -510,6 +516,49 @@ impl Storage {
         Ok(forgotten.await?)
     }
 
+    async fn note_use(&self, content: &ContentRow) -> Result<(), Problem> {
+        let now = self.now();
+        if now.0.saturating_sub(content.last_used.0) < NOTE_USE_EVERY {
+            return Ok(());
+        }
+        let key = content.digest.to_string();
+        let noted = self.deps.store.write(move |tx| {
+            if let Some(mut stored) = tx.get::<ContentRow>(&key)? {
+                stored.record.last_used = now;
+                tx.put(&stored.record, Expect::Version(stored.version))?;
+            }
+            Ok(())
+        });
+        Ok(noted.await?)
+    }
+
+    /// Removes content that has no name and that no volume needs.
+    pub async fn sweep(&self) -> Result<(), Problem> {
+        let contents = self.deps.store.read(|tx| tx.list::<ContentRow>()).await?;
+        for digest in contents.into_iter().map(|row| row.record.digest) {
+            if let Err(problem) = self.sweep_content(&digest).await {
+                tracing::warn!(%digest, %problem, "cannot remove an unused image");
+            }
+        }
+        Ok(())
+    }
+
+    async fn sweep_content(&self, digest: &Sha256) -> Result<(), Problem> {
+        let _turn = self.contents.take(*digest).await;
+        // It may have been removed while this waited.
+        let Some(content) = self.content(digest).await? else {
+            return Ok(());
+        };
+        let idle = self.now().0.saturating_sub(content.last_used.0);
+        if idle < KEEP_UNNAMED || !self.names_of(digest).await?.is_empty() {
+            return Ok(());
+        }
+        match self.remove_content(digest).await {
+            Err(problem) if problem.code == ProblemCode::Conflict => self.note_use(&content).await,
+            removed => removed,
+        }
+    }
+
     pub async fn pin_images(
         &self,
         names: &BTreeSet<Name>,
@@ -584,6 +633,9 @@ impl Storage {
             .filter(|row| row.spec.sha256 == digest)
             .ok_or_else(|| changed(name))?;
         let content = self.content(&digest).await?.filter(|_| row.proven);
+        if let Some(content) = &content {
+            self.note_use(content).await?;
+        }
         Ok((row, content))
     }
 
@@ -592,6 +644,7 @@ impl Storage {
         let Some(content) = self.content(digest).await? else {
             return Ok(None);
         };
+        self.note_use(&content).await?;
         let arch = self.named(digest).await?.and_then(|row| row.spec.arch);
         Ok(Some(content.facts(arch)))
     }

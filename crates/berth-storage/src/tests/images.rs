@@ -14,6 +14,8 @@ use tokio::io::{AsyncRead, AsyncReadExt, ReadBuf};
 use super::*;
 use crate::qcow2::tests as qcow2;
 
+const DAY: u64 = 24 * 3_600_000;
+
 impl Fixture {
     async fn image_permit(&self, uid: u32, op: &'static str, image: &str) -> Permit {
         let target = self.service.image_target(&image.parse().unwrap()).await;
@@ -361,6 +363,56 @@ async fn a_pool_stays_while_it_has_the_content_of_an_image() {
     let used = node.delete_pool("fast").await.unwrap_err();
     let digest = Sha256::of(&content).to_string();
     assert!(used.detail.contains(&digest), "{used}");
+    node.clock.0.store(NOW + DAY, Ordering::Relaxed);
+    node.service.0.sweep().await.unwrap();
+    node.delete_pool("fast").await.unwrap();
+}
+
+#[tokio::test]
+async fn content_without_a_name_is_removed_when_nothing_needs_it() {
+    let node = Fixture::new().await;
+    let (old, new) = (qcow2(1), qcow2(2));
+    node.import("debian", &old).await.unwrap();
+    let volume = node.add_overlay(&old).await;
+    node.import("debian", &new).await.unwrap();
+
+    let sweep_after = async |days: u64| {
+        node.clock.0.store(NOW + days * DAY, Ordering::Relaxed);
+        node.service.0.sweep().await.unwrap();
+        node.files("images")
+    };
+    assert_eq!(sweep_after(0).await, 4);
+    assert_eq!(sweep_after(1).await, 4);
+    node.service
+        .0
+        .ask(VolumeOp::Remove { id: volume })
+        .await
+        .unwrap();
+    // The last try counts as a use.
+    assert_eq!(sweep_after(1).await, 4);
+    assert_eq!(sweep_after(2).await, 2);
+    node.ensure("debian", &new).await.unwrap();
+}
+
+#[tokio::test]
+async fn one_image_that_cannot_be_removed_does_not_keep_the_others() {
+    let node = Fixture::new().await;
+    for n in 1..=3 {
+        node.import("debian", &qcow2(n)).await.unwrap();
+    }
+    let refusal = HostRefusal::new(RefusalKind::Internal, "a broken disk");
+    let removal = |request: &HostRequest| {
+        matches!(
+            request,
+            HostRequest::Storage(StorageRequest::RemoveImage { .. })
+        )
+    };
+    node.host.refuse_next(removal, refusal);
+    node.clock.0.store(NOW + DAY, Ordering::Relaxed);
+    node.service.0.sweep().await.unwrap();
+    assert_eq!(node.files("images"), 4);
+    node.service.0.sweep().await.unwrap();
+    assert_eq!(node.files("images"), 2);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
