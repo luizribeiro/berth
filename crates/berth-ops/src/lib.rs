@@ -1,12 +1,17 @@
-//! Every effect is written to the journal before and after it runs, so an operation survives a
-//! crash at any point. berth-vmctl runs the same stop ladder without berthd.
+//! Long-running operations as state machines. Every step is written to the journal before and after
+//! it runs, so an operation survives a crash at any point. berth-vmctl runs the same stop ladder
+//! without berthd.
 #![allow(clippy::todo)]
 
+mod runner;
 mod saga;
-mod sagas;
 mod stop;
+mod task;
+#[cfg(test)]
+mod tests;
+mod vm;
 
 pub use berth_api::OpKind;
-pub use saga::{Effect, Saga, SagaIn, StepRecord, StepState};
-pub use sagas::{CloneSaga, CreateSaga, DeleteSaga, ReconfigureSaga, StartSaga, VmTarget};
+pub use saga::{Effect, Rendered, Saga, SagaIn, StepRecord, StepState, host_problem};
 pub use stop::{QUIT_GRACE, StopLadder, StopRung};
+pub use vm::{Change, OwnVolume, VmOp, VmSaga};

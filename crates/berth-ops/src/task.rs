@@ -1,0 +1,331 @@
+//! What one step does. A task has exactly one effect in flight, and ignores answers to anything
+//! else.
+
+use std::collections::VecDeque;
+
+use berth_api::{Problem, ProblemCode};
+use berth_fleet_core::ImageFacts;
+use berth_privd_proto::{
+    ActiveState, CoreRequest, HostRefusal, HostReply, HostRequest, HostResult, RefusalKind,
+    StorageRequest, UnitState, UnitVerb, VolumeOp,
+};
+use berth_spec::ImageRef;
+use berth_types::{Incarnation, Millis, VmId};
+
+use crate::{Effect, QUIT_GRACE, Rendered, SagaIn, host_problem};
+
+const POLL: Millis = Millis(500);
+/// For everything that systemd should do at once. Longer waits have a limit of their own there.
+const PATIENCE: Millis = Millis(60_000);
+
+pub enum Progress {
+    /// Empty when the input meant nothing.
+    More(Option<Effect>),
+    Done(Option<Rendered>),
+    Failed(Problem),
+}
+
+fn more(effect: Effect) -> Progress {
+    Progress::More(Some(effect))
+}
+
+const NOTHING: Progress = Progress::More(None);
+
+#[derive(Clone, Debug)]
+pub enum Task {
+    Prepare(Prepare),
+    Calls(Calls),
+    Up(Up),
+    Down(Down),
+}
+
+impl Task {
+    pub fn start(&mut self, now: Millis) -> Progress {
+        match self {
+            Self::Prepare(task) => task.next(),
+            Self::Calls(task) => task.next(),
+            Self::Up(task) => task.start(now),
+            Self::Down(task) => task.start(now),
+        }
+    }
+
+    pub fn feed(&mut self, now: Millis, input: SagaIn) -> Progress {
+        match (self, input) {
+            (Self::Prepare(task), input) => task.feed(input),
+            (Self::Calls(task), SagaIn::Host(result)) => task.answered(now, result),
+            (Self::Calls(task), SagaIn::Tick) => task.next(),
+            (Self::Up(task), SagaIn::Host(result)) => task.answered(now, result),
+            (Self::Down(task), SagaIn::Host(result)) => task.answered(now, result),
+            (Self::Up(_) | Self::Down(_), SagaIn::Tick) => ask_for_states(),
+            _ => NOTHING,
+        }
+    }
+}
+
+fn ask_for_states() -> Progress {
+    more(Effect::Host(CoreRequest::UnitStates.into()))
+}
+
+/// Gets the images, then the volumes and the launch file that depend on them.
+#[derive(Clone, Debug)]
+pub struct Prepare {
+    images: VecDeque<ImageRef>,
+    facts: Vec<ImageFacts>,
+}
+
+impl Prepare {
+    pub fn new(images: &[ImageRef]) -> Self {
+        Self {
+            images: images.iter().cloned().collect(),
+            facts: Vec::new(),
+        }
+    }
+
+    fn next(&self) -> Progress {
+        more(match self.images.front() {
+            Some(image) => Effect::EnsureImage(image.clone()),
+            None => Effect::Render(self.facts.clone()),
+        })
+    }
+
+    fn feed(&mut self, input: SagaIn) -> Progress {
+        match input {
+            SagaIn::Image(Ok(facts)) if !self.images.is_empty() => {
+                self.images.pop_front();
+                self.facts.push(facts);
+                self.next()
+            }
+            SagaIn::Rendered(Ok(rendered)) => Progress::Done(Some(rendered)),
+            SagaIn::Image(Err(problem)) | SagaIn::Rendered(Err(problem)) => {
+                Progress::Failed(problem)
+            }
+            _ => NOTHING,
+        }
+    }
+}
+
+/// Requests in order. Each must be safe to repeat, because a crash may hide its answer.
+#[derive(Clone, Debug)]
+pub struct Calls {
+    requests: VecDeque<HostRequest>,
+    /// When to stop waiting for something that is still in use.
+    busy_until: Option<Millis>,
+}
+
+impl Calls {
+    pub fn new(requests: impl IntoIterator<Item = HostRequest>) -> Self {
+        Self {
+            requests: requests.into_iter().collect(),
+            busy_until: None,
+        }
+    }
+
+    fn next(&self) -> Progress {
+        match self.requests.front() {
+            Some(request) => more(Effect::Host(request.clone())),
+            None => Progress::Done(None),
+        }
+    }
+
+    fn answered(&mut self, now: Millis, result: HostResult) -> Progress {
+        let Some(request) = self.requests.front() else {
+            return NOTHING;
+        };
+        if let Err(refusal) = result
+            && !(refusal.kind == RefusalKind::Missing && wants_absence(request))
+        {
+            // The units of a VM take a moment to go down.
+            let until = *self.busy_until.get_or_insert(now.saturating_add(PATIENCE));
+            if refusal.kind == RefusalKind::Busy && gives_up(request) && now < until {
+                return more(Effect::Wait(POLL));
+            }
+            return Progress::Failed(host_problem(refusal));
+        }
+        self.requests.pop_front();
+        self.busy_until = None;
+        self.next()
+    }
+}
+
+/// Nothing to remove, or nothing to stop, is success.
+fn wants_absence(request: &HostRequest) -> bool {
+    gives_up(request)
+        || matches!(
+            request,
+            HostRequest::Core(CoreRequest::Unit {
+                verb: UnitVerb::Kill,
+                ..
+            })
+        )
+}
+
+/// Lets go of something that a VM may still hold.
+fn gives_up(request: &HostRequest) -> bool {
+    matches!(
+        request,
+        HostRequest::Core(CoreRequest::Forget { .. })
+            | HostRequest::Storage(StorageRequest::Volume(
+                VolumeOp::Detach { .. } | VolumeOp::Remove { .. }
+            ))
+    )
+}
+
+/// `None` when berth-privd could not be asked, which passes when it restarts.
+fn state_of(vm: &VmId, result: HostResult) -> Option<Option<UnitState>> {
+    match result {
+        Ok(HostReply::Units(units)) => Some(units.into_iter().find(|unit| unit.vm == *vm)),
+        _ => None,
+    }
+}
+
+/// Waits until the VMM runs its guest. systemd limits how long that may take.
+#[derive(Clone, Debug)]
+pub struct Up {
+    vm: VmId,
+    /// Moves on while the unit is activating.
+    until: Millis,
+    seen_activating: bool,
+    /// Set once the start has failed and only the reason is missing.
+    failed: Option<Option<Incarnation>>,
+}
+
+impl Up {
+    pub const fn new(vm: VmId) -> Self {
+        Self {
+            vm,
+            until: Millis(0),
+            seen_activating: false,
+            failed: None,
+        }
+    }
+
+    fn start(&mut self, now: Millis) -> Progress {
+        self.until = now.saturating_add(PATIENCE);
+        ask_for_states()
+    }
+
+    fn answered(&mut self, now: Millis, result: HostResult) -> Progress {
+        if let Some(incarnation) = self.failed {
+            return Progress::Failed(start_failed(incarnation, result));
+        }
+        let state = state_of(&self.vm, result).map(|state| {
+            state.map_or((ActiveState::Inactive, None), |state| {
+                (state.vmm, state.incarnation)
+            })
+        });
+        match state {
+            Some((ActiveState::Active, _)) => return Progress::Done(None),
+            Some((ActiveState::Activating, _)) => {
+                self.seen_activating = true;
+                self.until = now.saturating_add(PATIENCE);
+            }
+            Some((ActiveState::Failed, incarnation)) => {
+                self.failed = Some(incarnation);
+                return more(Effect::Host(CoreRequest::ExitRecord { vm: self.vm }.into()));
+            }
+            Some((ActiveState::Inactive, _)) if self.seen_activating => {
+                return Progress::Failed(Problem::new(
+                    ProblemCode::Conflict,
+                    "the VM was stopped while it was starting",
+                ));
+            }
+            // The start is still in systemd's queue.
+            Some((ActiveState::Inactive | ActiveState::Deactivating, _)) | None => {}
+        }
+        if now < self.until {
+            return more(Effect::Wait(POLL));
+        }
+        Progress::Failed(Problem::new(
+            ProblemCode::Timeout,
+            "the VM's unit did not start",
+        ))
+    }
+}
+
+fn start_failed(incarnation: Option<Incarnation>, result: HostResult) -> Problem {
+    let mut detail = "the VM did not start".to_owned();
+    if let Ok(HostReply::Exit(Some(exit))) = result
+        && Some(exit.incarnation) == incarnation
+    {
+        detail += &match (exit.oom, exit.code, exit.signal) {
+            (true, _, _) => ": the host ran out of memory".to_owned(),
+            (_, Some(code), _) => format!(": the VMM exited with status {code}"),
+            (_, _, Some(signal)) => format!(": the VMM was killed by signal {signal}"),
+            _ => String::new(),
+        };
+    }
+    Problem::new(ProblemCode::Internal, detail)
+}
+
+/// Stops a VM and waits until nothing of it runs.
+#[derive(Clone, Debug)]
+pub struct Down {
+    vm: VmId,
+    graceful: Millis,
+    until: Millis,
+    /// Sent and not answered yet.
+    request: Option<UnitVerb>,
+    killed: bool,
+}
+
+impl Down {
+    pub const fn new(vm: VmId, graceful: Millis) -> Self {
+        Self {
+            vm,
+            graceful,
+            until: Millis(0),
+            request: None,
+            killed: false,
+        }
+    }
+
+    fn ask(&mut self, verb: UnitVerb) -> Progress {
+        self.request = Some(verb);
+        let vm = self.vm;
+        more(Effect::Host(CoreRequest::Unit { vm, verb }.into()))
+    }
+
+    fn start(&mut self, now: Millis) -> Progress {
+        // berth-vmctl walks the ladder inside the unit, so this only has to outlast it.
+        self.until = now
+            .saturating_add(self.graceful)
+            .saturating_add(QUIT_GRACE)
+            .saturating_add(PATIENCE);
+        let graceful = self.graceful;
+        self.ask(UnitVerb::Stop { graceful })
+    }
+
+    fn answered(&mut self, now: Millis, result: HostResult) -> Progress {
+        if self.request.is_some() {
+            return match result {
+                Ok(_) => {
+                    self.request = None;
+                    ask_for_states()
+                }
+                // Never started.
+                Err(HostRefusal {
+                    kind: RefusalKind::Missing,
+                    ..
+                }) => Progress::Done(None),
+                Err(refusal) => Progress::Failed(host_problem(refusal)),
+            };
+        }
+        let is_down = state_of(&self.vm, result)
+            .is_some_and(|state| state.is_none_or(|state| state.vmm.is_down()));
+        if is_down {
+            return Progress::Done(None);
+        }
+        if now < self.until {
+            return more(Effect::Wait(POLL));
+        }
+        if self.killed {
+            return Progress::Failed(Problem::new(
+                ProblemCode::Timeout,
+                "the VM's processes cannot be killed",
+            ));
+        }
+        self.killed = true;
+        self.until = now.saturating_add(PATIENCE);
+        self.ask(UnitVerb::Kill)
+    }
+}

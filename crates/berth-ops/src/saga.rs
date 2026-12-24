@@ -1,19 +1,30 @@
-use berth_api::{OpKind, Problem};
+use berth_api::{OpKind, Problem, ProblemCode};
 use berth_fleet_core::ImageFacts;
-use berth_privd_proto::{HostRequest, HostResult};
+use berth_privd_proto::{
+    HostRefusal, HostRequest, HostResult, RefusalKind, RenderedLaunch, VolumeOp,
+};
 use berth_spec::ImageRef;
 use berth_types::Millis;
 use berth_vmm_proto::{Ack, BackendError, VmmCommand, VmmEvent};
 use serde::{Deserialize, Serialize};
 
+/// What the caller must do. Each is answered by the [`SagaIn`] named with it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Effect {
+    /// [`SagaIn::Host`].
     Host(HostRequest),
+    /// [`SagaIn::VmmReply`].
     Vmm(VmmCommand),
+    /// Pulls the image unless this node has it. [`SagaIn::Image`].
     EnsureImage(ImageRef),
-    /// Must be durable before the next effect runs.
+    /// The rest of the plan depends on the images, which may not be here when an operation is
+    /// accepted. [`SagaIn::Rendered`].
+    Render(Vec<ImageFacts>),
+    /// Must be durable before the next effect runs. [`SagaIn::Journaled`].
     Journal(StepRecord),
+    /// [`SagaIn::Tick`].
     Wait(Millis),
+    /// Nothing follows.
     Finish(Result<(), Problem>),
 }
 
@@ -22,28 +33,53 @@ pub enum SagaIn {
     Begin,
     Host(HostResult),
     VmmReply(Result<Ack, BackendError>),
+    /// May come at any time.
     VmmEvent(VmmEvent),
     Image(Result<ImageFacts, Problem>),
+    Rendered(Result<Rendered, Problem>),
     Journaled,
     Tick,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Rendered {
+    pub volumes: Vec<VolumeOp>,
+    pub launch: Box<RenderedLaunch>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct StepRecord {
     pub step: String,
     pub state: StepState,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum StepState {
     Intent,
     Done,
+    /// Comes before anything is rolled back, so the reason survives a crash.
+    Failed(Problem),
     RolledBack,
 }
 
 pub trait Saga: Send {
     fn kind(&self) -> OpKind;
     fn step(&mut self, now: Millis, input: SagaIn) -> Vec<Effect>;
+}
+
+/// What to tell a user when the host refuses something that berthd asked for.
+pub fn host_problem(refusal: HostRefusal) -> Problem {
+    let code = match refusal.kind {
+        RefusalKind::NoSpace => ProblemCode::NoCapacity,
+        RefusalKind::Busy | RefusalKind::Exists | RefusalKind::NotOwned => ProblemCode::Conflict,
+        RefusalKind::Unsupported | RefusalKind::DigestMismatch => ProblemCode::Unprocessable,
+        RefusalKind::Missing
+        | RefusalKind::Invalid
+        | RefusalKind::WrongInstance
+        | RefusalKind::Io
+        | RefusalKind::Internal => ProblemCode::Internal,
+    };
+    Problem::new(code, refusal.message)
 }
