@@ -13,6 +13,8 @@
           inherit ((lib.importTOML ../Cargo.toml).workspace.package) edition;
         };
         taplo.enable = true;
+        deadnix.enable = true;
+        statix.enable = true;
       };
     };
 }
