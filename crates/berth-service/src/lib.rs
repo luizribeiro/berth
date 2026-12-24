@@ -2,6 +2,7 @@
 //! service can be replaced or tested alone.
 
 mod access;
+pub mod config;
 mod deps;
 mod fleet;
 mod placement;
@@ -10,6 +11,7 @@ mod vm;
 mod workload;
 
 pub use access::{AccessService, NamedPolicy, UnixPeer};
+pub use config::{NodeConfig, Seed};
 pub use deps::{Backend, Clock, Deps, Late, NodeIdentity, Services, SystemClock};
 pub use fleet::{FanoutReply, FleetService, ForwardReply, ForwardRequest};
 pub use placement::{Admission, PlacementService};

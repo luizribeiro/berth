@@ -11,8 +11,8 @@ use berth_transport::Dialer;
 use berth_types::{Millis, Name, NodeId, UnixMillis};
 
 use crate::{
-    AccessService, Admission, FleetService, PlacementService, StorageService, VmService,
-    WorkloadService,
+    AccessService, Admission, FleetService, NodeConfig, PlacementService, StorageService,
+    VmService, WorkloadService,
 };
 
 /// Everything a service is built from. The same for all of them, so wiring never changes.
@@ -22,6 +22,7 @@ pub struct Deps {
     pub host: Arc<dyn HostEffects>,
     pub clock: Arc<dyn Clock>,
     pub node: NodeIdentity,
+    pub config: Arc<NodeConfig>,
     pub backend: Backend,
     pub late: Late,
 }
