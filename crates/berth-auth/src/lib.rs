@@ -37,7 +37,7 @@ pub use policy::{
     TokenRole, TokenSpec, UserSpec,
 };
 pub use principal::{Creator, OwnerChain, OwnerLink, Principal, UserVia, WorkloadId};
-pub use privilege::{BuiltinRole, GUEST_GRANTABLE, Privilege, PrivilegeSet};
+pub use privilege::{BuiltinRole, GUEST_GRANTABLE, Privilege, PrivilegeSet, guards_manager};
 pub use replay::{NonceUse, ReplayCache};
 pub use request::{
     BodyDigest, CLOCK_SKEW, COVERED_HEADERS, ChannelPrincipal, KeyDirectory, KeyRecord,

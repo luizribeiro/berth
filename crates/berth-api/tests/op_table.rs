@@ -222,8 +222,16 @@ fn managed_objects_are_guarded_against_writes_but_not_against_verbs() {
         "vm.create",
         "self.delete",
         "vm.console",
+        "key.revoke",
+        "invite.list",
     ] {
         assert!(!guards(id), "{id}");
+    }
+    for op in OPS {
+        let writes = matches!(op.method, Method::Put | Method::Patch | Method::Delete);
+        if writes && op.privilege != Some(Privilege::SelfDelete) {
+            assert!(op.guards_manager(), "{op:?}");
+        }
     }
 }
 

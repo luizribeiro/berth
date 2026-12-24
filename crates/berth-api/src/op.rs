@@ -1,6 +1,6 @@
 use std::{fmt, marker::PhantomData};
 
-use berth_auth::{GuestExposure, Privilege, TargetKind};
+use berth_auth::{GuestExposure, Privilege, TargetKind, guards_manager};
 use schemars::{Schema, SchemaGenerator};
 
 use crate::{Payload, PayloadKind, params::PathParams};
@@ -75,12 +75,10 @@ pub struct OpSpec {
 }
 
 impl OpSpec {
-    /// Whether another manager than the object's own needs `managed.override`. Verbs are free, so a
-    /// VM that is declared in a file can still be stopped by hand, and a guest may always end itself.
+    /// By the rule that `authorize` applies. Lists are about no single object, so no manager.
     pub fn guards_manager(&self) -> bool {
-        let writes = matches!(self.method, Method::Put | Method::Patch | Method::Delete);
-        let uploads = self.body == PayloadKind::Bytes;
-        (writes || uploads) && self.guest != GuestExposure::SelfOnly
+        let guards = |privilege| guards_manager(self.id, privilege);
+        self.method != Method::Get && self.privilege.is_some_and(guards)
     }
 
     /// `None` when the operation is never about that kind.

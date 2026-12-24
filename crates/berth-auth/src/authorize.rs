@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     Demand, GUEST_GRANTABLE, GrantEntry, Nodes, ObjectRef, OwnerLink, Policy, PolicyKind,
     Principal, Privilege, PrivilegeSet, ScopePath, SignerId, Target, TargetKind, VmClassTag,
-    WorkloadId, rights::Rights,
+    WorkloadId, guards_manager, rights::Rights,
 };
 
 /// Whether a guest may call an operation at all.
@@ -233,7 +233,7 @@ pub fn authorize(cx: &AuthContext<'_>, req: &AccessRequest<'_>) -> Result<Permit
     };
     let managed_by_other = req.target.managed_by.is_some()
         && req.target.managed_by.as_ref() != req.manager
-        && req.privilege.changes_objects()
+        && guards_manager(req.op, req.privilege)
         && reason != AllowReason::Owner;
     if managed_by_other {
         let overrides = Rights::of(cx, req.principal)?
@@ -1561,6 +1561,23 @@ mod tests {
             ask(on_device("bob"), Privilege::VmDelete, None),
             Err(DenyCode::ManagedByOther)
         );
+    }
+
+    #[test]
+    fn revoking_a_key_does_not_wait_for_its_manager() {
+        let mut world = World::new();
+        world.role("guard", &[Privilege::KeyManage]);
+        world.allow("guard", "/", user("eve"), "guard");
+        let key = ObjectRef::Key(SignerId::Device(device_id("bob")));
+        let mut ask = Ask::new(on_device("eve"), Privilege::KeyManage, Target::key(key));
+        ask.target.managed_by = Some(name("nix"));
+        for (op, expected) in [
+            ("device.delete", Err(DenyCode::ManagedByOther)),
+            ("key.revoke", Ok(())),
+        ] {
+            ask.op = op;
+            assert_eq!(ask.decide(&world).map(drop), expected, "{op}");
+        }
     }
 
     #[test]

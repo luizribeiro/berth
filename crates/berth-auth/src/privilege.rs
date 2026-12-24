@@ -88,28 +88,31 @@ impl Privilege {
     pub fn fits_a_role(self) -> bool {
         !NEVER_IN_A_ROLE.contains(&self)
     }
+}
 
-    /// Whether it changes what somebody declared. Power, consoles and commands do not, so they need
-    /// nothing from the manager of an object.
-    pub(crate) fn changes_objects(self) -> bool {
-        matches!(
-            self,
-            Self::VmConfigure
-                | Self::VmDelete
-                | Self::VolumeCreate
-                | Self::VolumeDelete
-                | Self::ImageImport
-                | Self::ImageDelete
-                | Self::StorageModify
-                | Self::NodeModify
-                | Self::ProjectModify
-                | Self::FleetModify
-                | Self::AccessModify
-                | Self::GrantModify
-                | Self::KeyManage
-                | Self::RelayModify
-        )
-    }
+/// Whether another manager than the object's own needs `managed.override`. Power, consoles and
+/// commands change nothing that somebody declared, so a VM that is declared in a file can still be
+/// stopped by hand. Neither can revoking a key wait for whoever declared it.
+pub fn guards_manager(op: &str, privilege: Privilege) -> bool {
+    use Privilege as P;
+    let changes_objects = matches!(
+        privilege,
+        P::VmConfigure
+            | P::VmDelete
+            | P::VolumeCreate
+            | P::VolumeDelete
+            | P::ImageImport
+            | P::ImageDelete
+            | P::StorageModify
+            | P::NodeModify
+            | P::ProjectModify
+            | P::FleetModify
+            | P::AccessModify
+            | P::GrantModify
+            | P::KeyManage
+            | P::RelayModify
+    );
+    changes_objects && op != "key.revoke"
 }
 
 impl BuiltinRole {
