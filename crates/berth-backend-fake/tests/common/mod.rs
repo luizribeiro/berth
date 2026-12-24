@@ -1,9 +1,12 @@
 // Every test file uses a part of this.
 #![allow(dead_code)]
 
-use berth_backend_fake::{FakeLower, FakePlan, Mood};
+use berth_backend_fake::{FakeEndpoint, FakeLower, FakeMachine, FakePlan, FakeVmm, Mood};
+use berth_caps::CapReport;
 use berth_lower::{Lower, LowerInput, RuntimeView, props};
-use berth_types::{Arch, Epoch, Generation, Incarnation, UnixMillis, VmId};
+use berth_translate::EndpointInfo;
+use berth_types::{Arch, Epoch, Generation, Incarnation, Millis, UnixMillis, VmId};
+use berth_vmm_proto::Hosting;
 use proptest::{
     strategy::{Strategy, ValueTree},
     test_runner::TestRunner,
@@ -20,6 +23,10 @@ pub fn plan(mood: Mood) -> FakePlan {
     FakeLower::lower(&input).unwrap().native.with_mood(mood)
 }
 
+pub fn report() -> CapReport {
+    FakeLower::declared(&props::facts::<FakeLower>(Arch::X86_64, ()))
+}
+
 pub fn runtime() -> RuntimeView {
     RuntimeView {
         vm: VmId::new(UnixMillis(1), [1; 10]),
@@ -27,4 +34,17 @@ pub fn runtime() -> RuntimeView {
         incarnation: Incarnation::new(UnixMillis(1), [2; 10]),
         epoch: Epoch(100),
     }
+}
+
+pub fn endpoint(plan: &FakePlan) -> FakeEndpoint {
+    let info = EndpointInfo {
+        name: "test".into(),
+        hosting: Hosting::InProcess,
+    };
+    FakeEndpoint::new(plan, &runtime(), info, [])
+}
+
+pub fn machine(mood: Mood) -> FakeMachine {
+    let plan = plan(mood);
+    FakeMachine::new(Millis(0), endpoint(&plan), FakeVmm::new(&plan))
 }

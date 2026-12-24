@@ -1,0 +1,558 @@
+#![allow(clippy::unwrap_used)]
+
+//! The rules of the control socket, one by one.
+
+mod common;
+
+use std::collections::BTreeSet;
+
+use berth_backend_fake::{FakeEndpoint, FakeIn, FakeMachine, FakeOut, Mood};
+use berth_translate::{EndpointIn, EndpointOut, FdToken, SessionId};
+use berth_types::{Incarnation, Millis, UnixMillis, VmId};
+use berth_vmm_proto::{
+    Ack, AgentCommand, AgentEvent, BackendError, ClientRole, CloseReason, CmdId, ErrorKind,
+    ExitInfo, FromBackend, GuestBudget, GuestPolicy, GuestRefusal, GuestRefused, Hint, MAX_PENDING,
+    PROTO, Phase, ProtoVersion, Retry, RunClass, StopCause, StopCauseKind, StopMode, StreamEnd,
+    StreamId, StreamKind, ToBackend, VmmCommand, VmmEvent,
+};
+
+type Output = EndpointOut<FakeOut>;
+
+const BERTHD: SessionId = SessionId(1);
+const VMCTL: SessionId = SessionId(2);
+
+/// Either a VMM that answers at once, or none that can be reached.
+enum Machine {
+    Alive(Box<FakeMachine>),
+    Mute(Box<FakeEndpoint>),
+}
+
+struct Rig {
+    machine: Machine,
+    now: Millis,
+    ids: u64,
+}
+
+impl Rig {
+    fn alive() -> Self {
+        Self::new(Machine::Alive(Box::new(common::machine(Mood::Nominal))))
+    }
+
+    fn mute() -> Self {
+        let plan = common::plan(Mood::Nominal);
+        Self::new(Machine::Mute(Box::new(common::endpoint(&plan))))
+    }
+
+    fn new(machine: Machine) -> Self {
+        Self {
+            machine,
+            now: Millis(0),
+            ids: 0,
+        }
+    }
+
+    fn put(&mut self, input: EndpointIn<'_, FakeIn>) -> Vec<Output> {
+        let mut out = Vec::new();
+        match &mut self.machine {
+            Machine::Alive(machine) => machine.handle(self.now, input, &mut out),
+            Machine::Mute(endpoint) => endpoint.handle(self.now, input, &mut out),
+        }
+        out
+    }
+
+    fn poll_timeout(&self) -> Option<Millis> {
+        match &self.machine {
+            Machine::Alive(machine) => machine.poll_timeout(),
+            Machine::Mute(endpoint) => endpoint.poll_timeout(),
+        }
+    }
+
+    fn wait(&mut self, time: u64) -> Vec<Output> {
+        let end = Millis(self.now.0 + time);
+        let mut out = Vec::new();
+        while let Some(at) = self.poll_timeout().filter(|at| *at <= end) {
+            self.now = self.now.max(at);
+            out.extend(self.put(EndpointIn::Tick));
+        }
+        self.now = end;
+        out
+    }
+
+    fn attach(&mut self, session: SessionId, role: ClientRole) -> Vec<Output> {
+        let roles = BTreeSet::from([role]);
+        assert_eq!(self.put(EndpointIn::Attached { session, roles }), []);
+        let hello = ToBackend::Hello {
+            proto: PROTO,
+            client: role,
+        };
+        self.put(EndpointIn::Frame(session, &hello))
+    }
+
+    fn command_as(&mut self, session: SessionId, id: u64, cmd: VmmCommand) -> Vec<Output> {
+        let message = ToBackend::Cmd {
+            id: CmdId(id),
+            vm: common::runtime().vm,
+            timeout: Some(Millis(1000)),
+            cmd,
+        };
+        self.put(EndpointIn::Frame(session, &message))
+    }
+
+    /// From berthd, with a new id.
+    fn command(&mut self, cmd: VmmCommand) -> Vec<Output> {
+        self.ids += 1;
+        self.command_as(BERTHD, self.ids, cmd)
+    }
+
+    fn running() -> Self {
+        let mut rig = Self::alive();
+        rig.attach(BERTHD, ClientRole::Controller);
+        let booted = rig.command(VmmCommand::Bringup);
+        assert_eq!(replies(&booted), [Ok(Ack::BroughtUp)]);
+        rig
+    }
+}
+
+fn frames(out: &[Output]) -> impl Iterator<Item = &FromBackend> {
+    out.iter().filter_map(|output| match output {
+        EndpointOut::Frame { frame, .. } => Some(&**frame),
+        _ => None,
+    })
+}
+
+fn replies(out: &[Output]) -> Vec<Result<Ack, BackendError>> {
+    let acks = frames(out).filter_map(|frame| match frame {
+        FromBackend::Ack { result, .. } => Some(result.clone()),
+        _ => None,
+    });
+    acks.collect()
+}
+
+fn failure(out: &[Output]) -> BackendError {
+    let mut errors = replies(out).into_iter().filter_map(Result::err);
+    errors.next().expect("no command failed")
+}
+
+fn refused(out: &[Output]) -> bool {
+    failure(out).kind == ErrorKind::Refused
+}
+
+fn events(out: &[Output]) -> Vec<VmmEvent> {
+    let events = frames(out).filter_map(|frame| match frame {
+        FromBackend::Event { event, .. } => Some(event.clone()),
+        _ => None,
+    });
+    events.collect()
+}
+
+fn observed(out: &[Output]) -> Option<RunClass> {
+    events(out).iter().find_map(|event| match event {
+        VmmEvent::Observed(observed) => Some(observed.run.class()),
+        _ => None,
+    })
+}
+
+fn turned_away(out: &[Output], session: SessionId) -> bool {
+    frames(out).any(|frame| matches!(frame, FromBackend::Closing { .. }))
+        && out.contains(&EndpointOut::CloseSession(session))
+}
+
+fn serial(stream: u32) -> VmmCommand {
+    VmmCommand::OpenStream {
+        stream: StreamId(stream),
+        kind: StreamKind::Serial { port: 0, replay: 0 },
+    }
+}
+
+fn policy() -> GuestPolicy {
+    GuestPolicy {
+        incarnation: common::runtime().incarnation,
+        self_enabled: true,
+        budget: GuestBudget::default(),
+    }
+}
+
+#[test]
+fn a_client_is_greeted_and_then_told_the_state() {
+    let mut rig = Rig::alive();
+    let out = rig.attach(BERTHD, ClientRole::Controller);
+    let mut frames = frames(&out);
+    let Some(FromBackend::Hello(hello)) = frames.next() else {
+        panic!("no hello");
+    };
+    assert_eq!(hello.incarnation, common::runtime().incarnation);
+    let Some(FromBackend::Event { epoch, seq: 1, .. }) = frames.next() else {
+        panic!("no first event");
+    };
+    assert_eq!(epoch.0, common::runtime().epoch.0 + 1);
+    assert_eq!(observed(&out), Some(RunClass::Created));
+
+    let second = rig.attach(VMCTL, ClientRole::Vmctl);
+    assert_eq!(observed(&second), Some(RunClass::Created));
+}
+
+#[test]
+fn strangers_are_turned_away() {
+    let hello = |proto, client| ToBackend::Hello { proto, client };
+    let newer = ProtoVersion {
+        major: PROTO.major + 1,
+        minor: 0,
+    };
+    let silent = ToBackend::GuestPolicy(policy());
+    for message in [
+        hello(newer, ClientRole::Controller),
+        hello(PROTO, ClientRole::Vmctl),
+        hello(PROTO, ClientRole::Unknown),
+        silent,
+    ] {
+        let mut rig = Rig::alive();
+        rig.put(EndpointIn::Attached {
+            session: BERTHD,
+            roles: [ClientRole::Controller].into(),
+        });
+        let out = rig.put(EndpointIn::Frame(BERTHD, &message));
+        assert!(turned_away(&out, BERTHD), "{message:?}");
+        let ignored = hello(PROTO, ClientRole::Controller);
+        assert_eq!(rig.put(EndpointIn::Frame(BERTHD, &ignored)), []);
+    }
+}
+
+#[test]
+fn a_client_that_says_nothing_loses_its_place() {
+    let mut rig = Rig::alive();
+    rig.put(EndpointIn::Attached {
+        session: BERTHD,
+        roles: [ClientRole::Controller].into(),
+    });
+    assert!(!turned_away(&rig.wait(4_999), BERTHD));
+    assert!(turned_away(&rig.wait(1), BERTHD));
+}
+
+#[test]
+fn only_one_controller_is_served() {
+    let mut rig = Rig::running();
+    let intruder = SessionId(9);
+    assert!(turned_away(
+        &rig.attach(intruder, ClientRole::Controller),
+        intruder
+    ));
+    assert_eq!(replies(&rig.command(VmmCommand::Pause)), [Ok(Ack::Done)]);
+    rig.put(EndpointIn::Detached(BERTHD));
+    let out = rig.attach(SessionId(10), ClientRole::Controller);
+    assert_eq!(observed(&out), Some(RunClass::Paused));
+}
+
+#[test]
+fn vmctl_may_stop_but_not_pause() {
+    let mut rig = Rig::running();
+    rig.attach(VMCTL, ClientRole::Vmctl);
+    assert!(refused(&rig.command_as(VMCTL, 1, VmmCommand::Pause)));
+    let policy = ToBackend::GuestPolicy(policy());
+    let acpi = VmmCommand::Stop(StopMode::Acpi);
+    let pressed = rig.command_as(VMCTL, 2, acpi);
+    assert_eq!(replies(&pressed), [Ok(Ack::Done)]);
+    assert!(turned_away(
+        &rig.put(EndpointIn::Frame(VMCTL, &policy)),
+        VMCTL
+    ));
+}
+
+#[test]
+fn commands_for_another_vm_are_refused() {
+    let mut rig = Rig::running();
+    let message = ToBackend::Cmd {
+        id: CmdId(5),
+        vm: VmId::new(UnixMillis(9), [9; 10]),
+        timeout: None,
+        cmd: VmmCommand::Stop(StopMode::Quit),
+    };
+    assert!(refused(&rig.put(EndpointIn::Frame(BERTHD, &message))));
+}
+
+#[test]
+fn a_repeated_command_runs_once() {
+    let mut rig = Rig::running();
+    let pause = || VmmCommand::Pause;
+    assert_eq!(
+        replies(&rig.command_as(BERTHD, 50, pause())),
+        [Ok(Ack::Done)]
+    );
+    rig.command(VmmCommand::Resume);
+
+    rig.put(EndpointIn::Detached(BERTHD));
+    rig.attach(BERTHD, ClientRole::Controller);
+    let again = rig.command_as(BERTHD, 50, pause());
+    assert_eq!(replies(&again), [Ok(Ack::Done)]);
+    assert_eq!(events(&again), []);
+    assert!(refused(&rig.command_as(BERTHD, 50, VmmCommand::Reset)));
+
+    // Another client counts for itself.
+    rig.attach(VMCTL, ClientRole::Vmctl);
+    let theirs = rig.command_as(VMCTL, 50, VmmCommand::Probe);
+    assert_eq!(replies(&theirs), [Ok(Ack::Done)]);
+}
+
+#[test]
+fn commands_wait_for_the_first_observation_until_their_time_is_up() {
+    let mut rig = Rig::mute();
+    let hello = rig.attach(BERTHD, ClientRole::Controller);
+    assert_eq!(observed(&hello), None);
+    assert_eq!(replies(&rig.command(VmmCommand::Bringup)), []);
+    assert_eq!(replies(&rig.wait(999)), []);
+    let error = failure(&rig.wait(1));
+    // It never reached the VMM, so it can simply be sent again.
+    assert_eq!(
+        (error.kind, error.retry),
+        (ErrorKind::ControlLost, Retry::Safe)
+    );
+}
+
+#[test]
+fn too_many_waiting_commands_are_refused() {
+    let mut rig = Rig::mute();
+    rig.attach(BERTHD, ClientRole::Controller);
+    for _ in 0..MAX_PENDING {
+        assert_eq!(replies(&rig.command(VmmCommand::Probe)), []);
+    }
+    let error = failure(&rig.command(VmmCommand::Probe));
+    assert!(matches!(error.kind, ErrorKind::ResourceExhausted(_)));
+}
+
+#[test]
+fn quitting_works_while_another_command_hangs() {
+    let mut rig = Rig::running();
+    let Machine::Alive(machine) = &mut rig.machine else {
+        unreachable!()
+    };
+    machine.vmm().freeze();
+    assert_eq!(replies(&rig.command(VmmCommand::Pause)), []);
+    let busy = failure(&rig.command(VmmCommand::Reset));
+    assert!(matches!(busy.kind, ErrorKind::Busy { .. }));
+    let late = failure(&rig.wait(1_000));
+    assert_eq!(late.kind, ErrorKind::Timeout(Phase::Command));
+    // Nobody waits for the first command any more, but it may still happen.
+    let busy = failure(&rig.command(VmmCommand::Reset));
+    assert!(matches!(busy.kind, ErrorKind::Busy { .. }));
+    let quit = rig.command(VmmCommand::Stop(StopMode::Quit));
+    let recorded = Hint::HostStop {
+        mode: StopMode::Quit,
+    };
+    assert_eq!(quit, [EndpointOut::RecordHint(recorded)]);
+}
+
+#[test]
+fn a_vmm_that_never_answers_is_lost() {
+    let mut rig = Rig::running();
+    let Machine::Alive(machine) = &mut rig.machine else {
+        unreachable!()
+    };
+    machine.vmm().freeze();
+    rig.command(VmmCommand::Probe);
+    let out = rig.wait(10_000);
+    let lost = |event: &VmmEvent| matches!(event, VmmEvent::ControlLost { .. });
+    assert!(events(&out).iter().any(lost));
+}
+
+#[test]
+fn streams_are_handed_out_once_and_closed_with_their_owner() {
+    let mut rig = Rig::running();
+    let out = rig.command(serial(1));
+    assert!(matches!(
+        out[..],
+        [EndpointOut::Dial {
+            stream: StreamId(1),
+            ..
+        }]
+    ));
+    let out = rig.put(EndpointIn::Opened(StreamId(1), Ok(FdToken(7))));
+    let ack = Ok(Ack::Stream(StreamEnd::Fd { index: 0 }));
+    assert_eq!(replies(&out), [ack]);
+    assert!(matches!(&out[..], [EndpointOut::Frame { fds, .. }] if fds[..] == [FdToken(7)]));
+
+    // The descriptor is gone, so the reply cannot be repeated.
+    let id = rig.ids;
+    assert!(refused(&rig.command_as(BERTHD, id, serial(1))));
+    assert!(refused(&rig.command(serial(1))));
+
+    let lost = EndpointIn::ConsoleLost {
+        stream: StreamId(1),
+        bytes: 12,
+    };
+    rig.put(lost);
+    let probe = rig.command(VmmCommand::Probe);
+    let Some(VmmEvent::Observed(seen)) = events(&probe).first().cloned() else {
+        panic!("no observation");
+    };
+    assert_eq!(seen.console_lost_bytes, [(StreamId(1), 12)].into());
+
+    let out = rig.put(EndpointIn::Detached(BERTHD));
+    assert_eq!(out, [EndpointOut::CloseStream(StreamId(1))]);
+}
+
+#[test]
+fn a_stream_that_opens_too_late_is_dropped() {
+    let mut rig = Rig::running();
+    let connect = VmmCommand::OpenStream {
+        stream: StreamId(1),
+        kind: StreamKind::Connect { port: 22 },
+    };
+    let out = rig.command(connect);
+    assert!(matches!(out[..], [EndpointOut::AgentStream { .. }]));
+    let out = rig.wait(1_000);
+    assert_eq!(failure(&out).kind, ErrorKind::Timeout(Phase::Stream));
+    assert!(out.contains(&EndpointOut::CloseStream(StreamId(1))));
+    let out = rig.put(EndpointIn::Opened(StreamId(1), Ok(FdToken(3))));
+    assert_eq!(out, [EndpointOut::DropFd(FdToken(3))]);
+
+    rig.command(serial(2));
+    let error = BackendError::guest_unresponsive("no console");
+    let out = rig.put(EndpointIn::Opened(StreamId(2), Err(error.clone())));
+    assert_eq!(failure(&out), error);
+}
+
+#[test]
+fn a_stream_that_ends_is_reported_once() {
+    let mut rig = Rig::running();
+    rig.command(serial(1));
+    rig.put(EndpointIn::Opened(StreamId(1), Ok(FdToken(1))));
+    let end = || EndpointIn::StreamClosed(StreamId(1), CloseReason::TooSlow);
+    let event = VmmEvent::StreamClosed {
+        stream: StreamId(1),
+        reason: CloseReason::TooSlow,
+    };
+    assert_eq!(events(&rig.put(end())), [event]);
+    assert_eq!(rig.put(end()), []);
+    let close = VmmCommand::CloseStream {
+        stream: StreamId(1),
+    };
+    assert_eq!(replies(&rig.command(close)), [Ok(Ack::NoChange)]);
+}
+
+#[test]
+fn the_agent_answers_through_the_shell() {
+    let mut rig = Rig::running();
+    let shutdown = AgentCommand::Shutdown { reboot: false };
+    let out = rig.command(VmmCommand::Agent(shutdown.clone()));
+    let [EndpointOut::AgentCommand(call, command)] = &out[..] else {
+        panic!("{out:?}");
+    };
+    assert_eq!(*command, shutdown);
+    let out = rig.put(EndpointIn::AgentReply(*call, Ok(Ack::Done)));
+    assert_eq!(replies(&out), [Ok(Ack::Done)]);
+
+    let ready = AgentEvent::ready("0.1.0", "boot");
+    rig.put(EndpointIn::Agent(ready.clone()));
+    let late = rig.attach(VMCTL, ClientRole::Vmctl);
+    assert_eq!(events(&late).last(), Some(&VmmEvent::Agent(ready)));
+}
+
+#[test]
+fn guests_are_served_only_under_the_policy_of_this_incarnation() {
+    let mut rig = Rig::running();
+    let guest = |rig: &mut Rig| {
+        let out = rig.put(EndpointIn::GuestConnection(FdToken(5)));
+        let forwarded = frames(&out).any(|f| matches!(f, FromBackend::GuestRequest { .. }));
+        assert_ne!(forwarded, out == [EndpointOut::DropFd(FdToken(5))]);
+        forwarded
+    };
+    assert!(!guest(&mut rig));
+    let stale = GuestPolicy {
+        incarnation: Incarnation::new(UnixMillis(0), [0; 10]),
+        ..policy()
+    };
+    assert_eq!(
+        rig.put(EndpointIn::Frame(BERTHD, &ToBackend::GuestPolicy(stale))),
+        []
+    );
+    assert!(!guest(&mut rig));
+    let current = ToBackend::GuestPolicy(policy());
+    let out = rig.put(EndpointIn::Frame(BERTHD, &current));
+    assert_eq!(out, [EndpointOut::GuestPolicy(Some(policy()))]);
+    assert!(guest(&mut rig));
+    let out = rig.put(EndpointIn::Detached(BERTHD));
+    assert_eq!(out, [EndpointOut::GuestPolicy(None)]);
+    assert!(!guest(&mut rig));
+}
+
+#[test]
+fn refused_requests_are_counted_and_reported_once_a_second() {
+    let mut rig = Rig::running();
+    let refuse = |rig: &mut Rig, reason| {
+        let refused = GuestRefused::new(reason, "GET", "/v1/vms", 1);
+        rig.put(EndpointIn::GuestRefused(refused))
+    };
+    let counts = |out: &[Output]| -> Vec<_> {
+        let refused = frames(out).filter_map(|frame| match frame {
+            FromBackend::GuestRefused(refused) => Some((refused.reason, refused.count)),
+            _ => None,
+        });
+        refused.collect()
+    };
+    let budget = GuestRefusal::OverBudget;
+    assert_eq!(counts(&refuse(&mut rig, budget)), [(budget, 1)]);
+    for _ in 0..100 {
+        assert_eq!(counts(&refuse(&mut rig, budget)), []);
+    }
+    let header = GuestRefusal::RefusedHeader;
+    assert_eq!(counts(&refuse(&mut rig, header)), [(header, 1)]);
+    assert_eq!(counts(&rig.wait(1_000)), [(budget, 100)]);
+    assert_eq!(counts(&rig.wait(60_000)), []);
+}
+
+#[test]
+fn an_exit_is_reported_once_and_remembered() {
+    let mut rig = Rig::running();
+    rig.attach(VMCTL, ClientRole::Vmctl);
+    let killed = ExitInfo {
+        signal: Some(9),
+        ..ExitInfo::default()
+    };
+    let out = rig.put(EndpointIn::Exited(killed));
+    let exited = VmmEvent::Exited {
+        cause: StopCause::Killed { signal: 9 },
+    };
+    assert_eq!(events(&out), [exited.clone(), exited]);
+    assert_eq!(rig.put(EndpointIn::Exited(killed)), []);
+
+    let quit = rig.command(VmmCommand::Stop(StopMode::Quit));
+    assert_eq!(replies(&quit), [Ok(Ack::NoChange)]);
+    let error = failure(&rig.command(VmmCommand::Bringup));
+    assert!(matches!(
+        error.kind,
+        ErrorKind::Conflict {
+            state: RunClass::Exited,
+            ..
+        }
+    ));
+    let probe = rig.command(VmmCommand::Probe);
+    assert_eq!(observed(&probe), Some(RunClass::Exited));
+
+    rig.put(EndpointIn::Detached(BERTHD));
+    let out = rig.attach(BERTHD, ClientRole::Controller);
+    assert_eq!(observed(&out), Some(RunClass::Exited));
+}
+
+#[test]
+fn hints_of_an_earlier_endpoint_explain_the_exit() {
+    let plan = common::plan(Mood::Nominal);
+    let info = berth_translate::EndpointInfo {
+        name: "test".into(),
+        hosting: berth_vmm_proto::Hosting::InProcess,
+    };
+    let panicked = Hint::GuestPanicked { info: None };
+    let endpoint = FakeEndpoint::new(&plan, &common::runtime(), info, [panicked]);
+    let mut rig = Rig::new(Machine::Mute(Box::new(endpoint)));
+    let ended = ExitInfo {
+        code: Some(0),
+        ..ExitInfo::default()
+    };
+    rig.put(EndpointIn::Exited(ended));
+    let out = rig.attach(BERTHD, ClientRole::Controller);
+    let Some(VmmEvent::Observed(seen)) = events(&out).first().cloned() else {
+        panic!("no observation");
+    };
+    let berth_vmm_proto::RunState::Exited { cause } = seen.run else {
+        panic!("not exited");
+    };
+    assert_eq!(cause.kind(), StopCauseKind::GuestPanic);
+}
