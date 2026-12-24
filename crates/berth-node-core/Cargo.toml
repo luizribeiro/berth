@@ -7,12 +7,10 @@ publish.workspace = true
 description = "Admission ledger and reconcile planning for one node, without I/O"
 
 [dependencies]
-berth-api.workspace = true
 berth-fleet-core.workspace = true
 berth-privd-proto.workspace = true
 berth-spec.workspace = true
 berth-types.workspace = true
-serde.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
