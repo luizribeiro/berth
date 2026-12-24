@@ -1,8 +1,8 @@
 # berth
 
 berth is a virtualization platform written in Rust, inspired by Proxmox. It is
-at an early stage: only the repository foundation and a placeholder CLI exist
-so far.
+at an early stage: the crates and their interfaces exist, most of the code
+behind them does not, and nothing runs a VM yet.
 
 ## Planned platforms
 
@@ -31,23 +31,32 @@ nix develop
 
 Common tasks are available through [just](https://github.com/casey/just):
 
-| Recipe       | Action                                               |
-| ------------ | ---------------------------------------------------- |
-| `just`       | List recipes                                         |
-| `just check` | Run all checks (`nix flake check`)                   |
-| `just test`  | Run tests (`cargo nextest run --workspace`)          |
-| `just lint`  | Run clippy, denying warnings                         |
-| `just fmt`   | Format the tree (`nix fmt`)                          |
-| `just watch` | Run [bacon](https://dystroy.org/bacon/) continuously |
+| Recipe                    | Action                                               |
+| ------------------------- | ---------------------------------------------------- |
+| `just`                    | List recipes                                         |
+| `just check`              | Run all checks (`nix flake check` and `just wasm`)   |
+| `just test`               | Run tests (`cargo nextest run --workspace`)          |
+| `just lint`               | Run clippy, denying warnings                         |
+| `just fmt`                | Format the tree (`nix fmt`)                          |
+| `just watch`              | Run [bacon](https://dystroy.org/bacon/) continuously |
+| `just schema`             | Regenerate the files that come from the API's types  |
+| `just conformance <name>` | Run the VMM cases against `fake`, `qemu` or `ch`     |
+| `just e2e <file>`         | Run one file of end-to-end tests (needs KVM)         |
+| `just vm <name>`          | Run one NixOS VM test (needs KVM)                    |
 
 ## Repository layout
 
 ```
-crates/             workspace members; crates/berth is the CLI
-nix/                flake-parts modules imported by flake.nix
-  rust.nix          toolchain, package and Rust checks
-  devshell.nix      dev shell and pre-commit hook
-  formatting.nix    treefmt formatter and check
+crates/             workspace members
+  berth             the CLI
+  berthd            the daemon; berth-privd is its privileged helper
+  berth-api         every operation and resource of the API
+xtask/              dependency rules and generated files
+  layers.toml       the layer of every crate
+nix/                flake-parts modules; flake.nix imports every file
+  module/, guest/   NixOS modules for nodes and guests
+  checks/, tests/   flake checks and VM tests, found by file name
+docs/adr/           architecture decisions
 flake.nix           flake entry point
 rust-toolchain.toml pinned Rust toolchain, the single source of truth
 Cargo.toml          virtual workspace, shared metadata and lints

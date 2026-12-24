@@ -11,7 +11,10 @@ Run inside the dev shell (`direnv allow` or `nix develop`).
 - Test: `just test` (`cargo nextest run --workspace`)
 - Lint: `just lint` (clippy, `--deny warnings`)
 - Format: `just fmt` (`nix fmt`, runs treefmt: rustfmt, taplo, nixfmt, deadnix, statix)
-- Full gate: `just check` (`nix flake check`)
+- Dependency rules: `just deps`; WebAssembly build of the portable crates: `just wasm`
+- Generated files: `just schema`, and `just bless` for goldens
+- Slow tests: `just conformance <backend>`, `just e2e <file>`, `just vm <name>`
+- Full gate: `just check` (`nix flake check` and `just wasm`)
 
 Before each commit, run `just lint` and `just test`; the pre-commit hook runs
 treefmt on the staged files. Run `just check` before handing off a batch of
@@ -25,6 +28,13 @@ new advisories only show up after `nix flake update advisory-db`.
 
 - New crates go under `crates/` and inherit workspace metadata
   (`version.workspace = true`, etc.) and lints (`[lints] workspace = true`).
+  They also need a layer in `xtask/layers.toml`; crates in the `portable` layer
+  must build for `wasm32-unknown-unknown`, so they take the clock and
+  randomness as parameters.
+- Missing features return `Problem::not_implemented`, never an empty or
+  successful answer.
+- Files in `nix/`, `nix/checks/` and `nix/tests/` are found by name; do not
+  register them in `flake.nix`.
 - `rust-toolchain.toml` is the single source of truth for the toolchain; the
   flake reads it. `rust-version` in `Cargo.toml` must equal its channel
   (`checks.rust-version` enforces this); do not pin the toolchain anywhere else.
