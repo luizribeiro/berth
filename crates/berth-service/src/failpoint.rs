@@ -13,6 +13,7 @@ pub const NAMES: &[&str] = &[
     "place.after_decide",
     "place.after_reserve",
     "place.after_commit",
+    "noderpc.after_reserve",
     "converge.after_create",
 ];
 

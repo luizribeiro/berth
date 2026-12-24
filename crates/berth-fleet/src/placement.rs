@@ -80,6 +80,7 @@ impl PlacementService for FleetNode {
             vm,
             create: Bytes64(body),
             evidence,
+            manager,
         };
         self.place(permit, ask, quote, reserve).await
     }

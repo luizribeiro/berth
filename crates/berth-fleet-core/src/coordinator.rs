@@ -5,7 +5,7 @@ use std::{
 
 use berth_auth::{Signed, SignedPayload};
 use berth_spec::PlacementSpec;
-use berth_types::{Blake3, Bytes64, Epoch, FleetId, Millis, NodeId, ReservationId, VmId};
+use berth_types::{Blake3, Bytes64, Epoch, FleetId, Millis, Name, NodeId, ReservationId, VmId};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -50,6 +50,9 @@ pub struct ReserveRequest {
     /// The exact body of the create request, which the evidence covers.
     pub create: Bytes64,
     pub evidence: CallerEvidence,
+    /// The value of the `Berth-Manager` header, which the evidence covers.
+    #[serde(default)]
+    pub manager: Option<Name>,
 }
 
 /// The clock starts at the node that issued it; other nodes only know the length.
