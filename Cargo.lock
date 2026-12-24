@@ -661,6 +661,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "berth-privd"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "berth-hostfx",
+ "berth-privd-proto",
+ "berth-types",
+ "postcard",
+ "proptest",
+ "rustix",
+ "sd-notify",
+ "tempfile",
+]
+
+[[package]]
 name = "berth-privd-proto"
 version = "0.1.0"
 dependencies = [
