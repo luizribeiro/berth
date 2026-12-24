@@ -16,6 +16,7 @@ berth-spec.workspace = true
 berth-store.workspace = true
 berth-transport.workspace = true
 berth-types.workspace = true
+berth-vmm-proto.workspace = true
 bytes.workspace = true
 serde.workspace = true
 serde_json.workspace = true

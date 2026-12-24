@@ -1,14 +1,17 @@
-use async_trait::async_trait;
-use berth_api::{
-    AcceptInvite, Applied, ClaimFleet, CreateInvite, Fleet, Invite, JoinFleet, Node, NodeSettings,
-    NodeSettingsObject, NodeSpec, Problem, PutRequest, Relay, RelaySpec, RosterHead, RosterPage,
-};
-use berth_auth::{NodeRef, Permit, Principal, Signed, Target};
-use berth_fleet_core::{CallerEvidence, Change, Origin, Roster, RosterOp};
-use berth_types::{InviteId, Name, NodeId, VmRef};
 use std::sync::Arc;
 
-use berth_service::{FanoutReply, FleetService, ForwardReply, ForwardRequest, WriteOptions};
+use async_trait::async_trait;
+use berth_api::{
+    AcceptInvite, AppendChange, Applied, ClaimFleet, CreateInvite, Fleet, Invite, JoinFleet, Node,
+    NodeSettings, NodeSettingsObject, NodeSpec, Problem, PutRequest, Relay, RelaySpec, RosterHead,
+    RosterPage, RosterQuery,
+};
+use berth_auth::{NodeRef, Nodes, Permit, Principal, Signed, Target};
+use berth_fleet_core::{Origin, Roster, RosterOp, VmRecord};
+use berth_service::{
+    FanoutCaller, FanoutReply, FleetService, ForwardReply, ForwardRequest, WriteOptions,
+};
+use berth_types::{InviteId, Name, VmRef};
 
 use crate::FleetNode;
 
@@ -18,15 +21,25 @@ impl FleetService for FleetNode {
         todo!()
     }
 
-    async fn info(&self, _permit: &Permit) -> Result<Fleet, Problem> {
+    fn node_facts(&self) -> Arc<Nodes> {
+        todo!()
+    }
+
+    async fn info(&self, permit: &Permit) -> Result<Fleet, Problem> {
+        permit.require("fleet.get")?;
         Err(Problem::not_implemented("fleet.info"))
     }
 
-    async fn roster_page(&self, _after: u64) -> Result<RosterPage, Problem> {
+    async fn roster_page(
+        &self,
+        permit: &Permit,
+        _query: RosterQuery,
+    ) -> Result<RosterPage, Problem> {
+        permit.require("roster.get")?;
         Err(Problem::not_implemented("fleet.roster_page"))
     }
 
-    async fn append(&self, _change: Signed<Change>) -> Result<RosterHead, Problem> {
+    async fn append(&self, _change: AppendChange) -> Result<RosterHead, Problem> {
         Err(Problem::not_implemented("fleet.append"))
     }
 
@@ -39,27 +52,35 @@ impl FleetService for FleetNode {
         Err(Problem::not_implemented("fleet.submit"))
     }
 
-    async fn claim(&self, _permit: &Permit, _claim: ClaimFleet) -> Result<Fleet, Problem> {
+    async fn claim(&self, permit: &Permit, _claim: ClaimFleet) -> Result<Fleet, Problem> {
+        permit.require("fleet.claim")?;
         Err(Problem::not_implemented("fleet.claim"))
     }
 
-    async fn join(&self, _permit: &Permit, _join: JoinFleet) -> Result<Fleet, Problem> {
+    async fn join(&self, permit: &Permit, _join: JoinFleet) -> Result<Fleet, Problem> {
+        permit.require("fleet.join")?;
         Err(Problem::not_implemented("fleet.join"))
     }
 
-    async fn invites(&self, _permit: &Permit) -> Result<Vec<Invite>, Problem> {
+    async fn invite_target(&self, _invite: InviteId) -> Result<Target, Problem> {
+        Err(Problem::not_implemented("fleet.invite_target"))
+    }
+
+    async fn invites(&self, _principal: &Principal) -> Result<Vec<Invite>, Problem> {
         Err(Problem::not_implemented("fleet.invites"))
     }
 
     async fn create_invite(
         &self,
-        _permit: &Permit,
+        permit: &Permit,
         _invite: CreateInvite,
     ) -> Result<Invite, Problem> {
+        permit.require("invite.create")?;
         Err(Problem::not_implemented("fleet.create_invite"))
     }
 
-    async fn revoke_invite(&self, _permit: &Permit, _invite: InviteId) -> Result<(), Problem> {
+    async fn revoke_invite(&self, permit: &Permit) -> Result<(), Problem> {
+        permit.require("invite.delete")?;
         Err(Problem::not_implemented("fleet.revoke_invite"))
     }
 
@@ -75,39 +96,38 @@ impl FleetService for FleetNode {
         Err(Problem::not_implemented("fleet.nodes"))
     }
 
-    async fn node(&self, _permit: &Permit, _node: &NodeRef) -> Result<Node, Problem> {
+    async fn node(&self, permit: &Permit) -> Result<Node, Problem> {
+        permit.require("node.get")?;
         Err(Problem::not_implemented("fleet.node"))
     }
 
     async fn put_node(
         &self,
-        _permit: &Permit,
-        _node: &NodeRef,
+        permit: &Permit,
         _put: PutRequest<NodeSpec>,
         _options: WriteOptions,
     ) -> Result<Applied<Node>, Problem> {
+        permit.require("node.put")?;
         Err(Problem::not_implemented("fleet.put_node"))
     }
 
-    async fn remove_node(
-        &self,
-        _permit: &Permit,
-        _node: &NodeRef,
-        _options: WriteOptions,
-    ) -> Result<(), Problem> {
+    async fn remove_node(&self, permit: &Permit, _options: WriteOptions) -> Result<(), Problem> {
+        permit.require("node.delete")?;
         Err(Problem::not_implemented("fleet.remove_node"))
     }
 
-    async fn settings(&self) -> Result<NodeSettingsObject, Problem> {
+    async fn settings(&self, permit: &Permit) -> Result<NodeSettingsObject, Problem> {
+        permit.require("node.settings.get")?;
         Err(Problem::not_implemented("fleet.settings"))
     }
 
     async fn put_settings(
         &self,
-        _permit: &Permit,
+        permit: &Permit,
         _settings: PutRequest<NodeSettings>,
         _options: WriteOptions,
     ) -> Result<Applied<NodeSettingsObject>, Problem> {
+        permit.require("node.settings.put")?;
         Err(Problem::not_implemented("fleet.put_settings"))
     }
 
@@ -119,30 +139,27 @@ impl FleetService for FleetNode {
         Err(Problem::not_implemented("fleet.relays"))
     }
 
-    async fn relay(&self, _permit: &Permit, _name: &Name) -> Result<Relay, Problem> {
+    async fn relay(&self, permit: &Permit) -> Result<Relay, Problem> {
+        permit.require("relay.get")?;
         Err(Problem::not_implemented("fleet.relay"))
     }
 
     async fn put_relay(
         &self,
-        _permit: &Permit,
-        _name: &Name,
+        permit: &Permit,
         _relay: PutRequest<RelaySpec>,
         _options: WriteOptions,
     ) -> Result<Applied<Relay>, Problem> {
+        permit.require("relay.put")?;
         Err(Problem::not_implemented("fleet.put_relay"))
     }
 
-    async fn delete_relay(
-        &self,
-        _permit: &Permit,
-        _name: &Name,
-        _options: WriteOptions,
-    ) -> Result<(), Problem> {
+    async fn delete_relay(&self, permit: &Permit, _options: WriteOptions) -> Result<(), Problem> {
+        permit.require("relay.delete")?;
         Err(Problem::not_implemented("fleet.delete_relay"))
     }
 
-    async fn locate(&self, _vm: &VmRef, _project: &Name) -> Result<NodeId, Problem> {
+    async fn locate(&self, _vm: &VmRef, _project: &Name) -> Result<Signed<VmRecord>, Problem> {
         Err(Problem::not_implemented("fleet.locate"))
     }
 
@@ -153,7 +170,7 @@ impl FleetService for FleetNode {
     async fn fanout(
         &self,
         _path_and_query: &str,
-        _on_behalf: CallerEvidence,
+        _caller: FanoutCaller,
     ) -> Result<Vec<FanoutReply>, Problem> {
         Err(Problem::not_implemented("fleet.fanout"))
     }

@@ -1,12 +1,13 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use berth_api::{Applied, AuditQuery, AuditRecord, Problem};
+use berth_api::{Applied, AuditQuery, AuditRecord, OPS, OpSpec, Problem, RevokedKey};
 use berth_auth::{
-    KeyDirectory, Permit, Policy, PolicyEntry, PolicyKind, PolicyObject, PolicySpec, Principal,
-    Target,
+    GrantResolved, KeyDirectory, Permit, Policy, PolicyEntry, PolicyKind, PolicySpec, Principal,
+    Signed, SignerId, Target,
 };
-use berth_types::Name;
+use berth_fleet_core::KeyBinding;
+use berth_types::{Labels, Name};
 
 use crate::WriteOptions;
 
@@ -22,6 +23,29 @@ pub struct UnixPeer {
 pub struct NamedPolicy {
     pub name: Name,
     pub entry: PolicyEntry<PolicySpec>,
+    /// Only for a grant: what its names meant when it was written.
+    pub resolved: Option<GrantResolved>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PolicyVerb {
+    List,
+    Get,
+    Put,
+    Delete,
+}
+
+/// The operation that does something to objects of a kind.
+pub fn policy_op(kind: PolicyKind, verb: PolicyVerb) -> Option<&'static OpSpec> {
+    let verb = match verb {
+        PolicyVerb::List => "list",
+        PolicyVerb::Get => "get",
+        PolicyVerb::Put => "put",
+        PolicyVerb::Delete => "delete",
+    };
+    OPS.iter()
+        .copied()
+        .find(|op| op.id.split_once('.') == Some((kind.key(), verb)))
 }
 
 /// Projects, users, groups, roles, ACL entries, tokens, devices and grants, and the audit log.
@@ -32,32 +56,31 @@ pub trait AccessService: Send + Sync {
     /// Refuses a user that nothing maps to a principal.
     async fn local_principal(&self, peer: UnixPeer) -> Result<Principal, Problem>;
 
+    /// The object need not exist.
     async fn target(&self, kind: PolicyKind, name: &Name) -> Result<Target, Problem>;
+    async fn key_target(&self, key: SignerId) -> Result<Target, Problem>;
     /// Every object of the kind. The caller authorizes each item.
     async fn list(
         &self,
         principal: &Principal,
         kind: PolicyKind,
     ) -> Result<Vec<NamedPolicy>, Problem>;
-    async fn get(
-        &self,
-        permit: &Permit,
-        kind: PolicyKind,
-        name: &Name,
-    ) -> Result<NamedPolicy, Problem>;
+    async fn get(&self, permit: &Permit) -> Result<NamedPolicy, Problem>;
+    /// `binding` approves the key of a new device or token.
     async fn put(
         &self,
         permit: &Permit,
-        object: PolicyObject,
+        labels: Labels,
+        spec: PolicySpec,
+        binding: Option<Signed<KeyBinding>>,
         options: WriteOptions,
     ) -> Result<Applied<NamedPolicy>, Problem>;
-    async fn delete(
+    async fn delete(&self, permit: &Permit, options: WriteOptions) -> Result<(), Problem>;
+    async fn revoke_key(
         &self,
         permit: &Permit,
-        kind: PolicyKind,
-        name: &Name,
-        options: WriteOptions,
-    ) -> Result<(), Problem>;
+        dry_run: bool,
+    ) -> Result<Applied<RevokedKey>, Problem>;
 
     /// Must succeed before a mutation has any effect.
     async fn audit(&self, record: AuditRecord) -> Result<(), Problem>;
@@ -66,4 +89,23 @@ pub trait AccessService: Send + Sync {
         permit: &Permit,
         query: AuditQuery,
     ) -> Result<Vec<AuditRecord>, Problem>;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_kind_of_policy_has_every_verb() {
+        for kind in PolicyKind::ALL {
+            for verb in [
+                PolicyVerb::List,
+                PolicyVerb::Get,
+                PolicyVerb::Put,
+                PolicyVerb::Delete,
+            ] {
+                assert!(policy_op(*kind, verb).is_some(), "{kind} {verb:?}");
+            }
+        }
+    }
 }

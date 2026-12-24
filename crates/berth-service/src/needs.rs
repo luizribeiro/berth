@@ -1,0 +1,236 @@
+use std::collections::{BTreeMap, BTreeSet};
+
+use berth_api::{CreateVm, Problem, ProblemCode};
+use berth_auth::{Demand, Nodes, Privilege, ScopePath, Target};
+use berth_spec::{DiskSource, FieldError, ImageRef, PlacementTarget, VmClass, code};
+use berth_types::{GiB, Name, NodeId, VolumeRef};
+
+/// Everything that decides what a create needs.
+#[derive(Clone, Debug)]
+pub struct Ask<'a> {
+    /// What the client signed. A sandbox is turned into this first.
+    pub create: &'a CreateVm,
+    /// The node that decides.
+    pub me: NodeId,
+    pub nodes: &'a Nodes,
+    /// The nodes that may run the VM.
+    pub candidates: &'a [NodeId],
+    /// The virtual size of each image, for disks that do not give one.
+    pub image_sizes: &'a BTreeMap<ImageRef, GiB>,
+    /// The volumes that exist here, by name in the VM's project.
+    pub volumes: &'a BTreeMap<Name, Target>,
+}
+
+/// What `authorize` has to check for a create, besides `vm.create` in the project.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Needs {
+    /// Compared with the ceilings of a grant when a guest asks.
+    pub demand: Demand,
+    pub uses: Vec<(Privilege, Target)>,
+}
+
+impl Needs {
+    /// Fails if an image that the spec names has no pin, or if the size of an image is not known.
+    /// That `NotFound` must not reach a caller that may not read the image.
+    pub fn of(ask: &Ask<'_>) -> Result<Self, Problem> {
+        let (create, me) = (ask.create, ask.me);
+        let spec = &create.spec;
+        let mut uses = Vec::new();
+        let mut images = BTreeMap::new();
+        let mut storage = BTreeSet::new();
+        let mut disk = GiB(0);
+
+        for (name, wanted) in &spec.disks {
+            let size = match &wanted.source {
+                // It has its size already, so it takes nothing new.
+                DiskSource::Volume(volume) => {
+                    let target = ask.volumes.get(volume).cloned().unwrap_or_else(|| {
+                        Target::volume(VolumeRef::Name(volume.clone()), me, create.project.clone())
+                    });
+                    uses.push((Privilege::VolumeUse, target));
+                    continue;
+                }
+                DiskSource::Blank => wanted.size,
+                DiskSource::Image(image) => {
+                    match image {
+                        ImageRef::Name(image) => {
+                            let pin = create
+                                .pins
+                                .get(image)
+                                .ok_or_else(|| unpinned(name, image))?;
+                            images.insert(image.clone(), *pin);
+                        }
+                        ImageRef::Digest(_) => uses.push((Privilege::ImageUse, any_image(me))),
+                    }
+                    wanted.size.or_else(|| ask.image_sizes.get(image).copied())
+                }
+            };
+            let size = size.ok_or_else(|| {
+                Problem::new(
+                    ProblemCode::NotFound,
+                    format!("the image of the disk {name} is not known here"),
+                )
+            })?;
+            disk = GiB(disk.0.saturating_add(size.0));
+            storage.insert(wanted.storage.clone());
+        }
+
+        let named = images.keys().cloned();
+        uses.extend(named.map(|image| (Privilege::ImageUse, Target::image(image, me))));
+        let pools = storage.iter().cloned();
+        uses.extend(
+            pools.map(|pool| (Privilege::StorageUse, Target::storage(pool, me, ask.nodes))),
+        );
+
+        let networks: BTreeSet<_> = spec.nics.values().map(|nic| nic.network.clone()).collect();
+        let exposes = spec
+            .forwards()
+            .any(|(_, _, forward)| !forward.host_address.is_loopback());
+        let network = || Target::network(create.project.clone(), me);
+        if !networks.is_empty() {
+            uses.push((Privilege::NetworkUse, network()));
+        }
+        if exposes {
+            uses.push((Privilege::NetworkExpose, network()));
+        }
+
+        if spec.placement.target != PlacementTarget::Auto {
+            uses.extend(
+                ask.candidates
+                    .iter()
+                    .map(|node| (Privilege::NodeTarget, Target::node(*node, ask.nodes))),
+            );
+        }
+
+        Ok(Self {
+            demand: Demand {
+                vcpus: spec.cpu.vcpus,
+                memory: spec.memory.mib,
+                disk,
+                ttl_seconds: spec.ttl_seconds,
+                images,
+                networks,
+                storage,
+                host_forwards: u16::try_from(spec.forwards().count()).unwrap_or(u16::MAX),
+                exposes,
+                nodes: ask.candidates.to_vec(),
+                sandbox: spec.class == VmClass::Sandbox,
+                delegate: spec.delegate.clone(),
+            },
+            uses,
+        })
+    }
+}
+
+/// Content that has no name is covered only by rights on all images. No grant gives those, so a guest
+/// has to name its images.
+fn any_image(node: NodeId) -> Target {
+    let mut target = Target::image(Name::default_storage(), node);
+    target.own = ScopePath::Images;
+    target.paths = vec![ScopePath::Images, ScopePath::Root];
+    target
+}
+
+fn unpinned(disk: &Name, image: &Name) -> Problem {
+    Problem::unprocessable(vec![FieldError {
+        path: format!("pins.{image}"),
+        code: code::REQUIRED.to_owned(),
+        message: format!("the disk {disk} names this image without its digest"),
+    }])
+}
+
+#[cfg(test)]
+mod tests {
+    use berth_types::Sha256;
+    use serde_json::{Value, json};
+
+    use super::*;
+
+    const ME: NodeId = NodeId::new([1; 16]);
+
+    fn needs(spec: Value) -> Result<Needs, Problem> {
+        let create: CreateVm = serde_json::from_value(json!({
+            "name": "web", "project": "lab", "spec": spec,
+            "pins": { "debian": Sha256::of(b"debian") },
+        }))
+        .unwrap();
+        assert_eq!(berth_spec::validate(&create.spec), Ok(()));
+        Needs::of(&Ask {
+            create: &create,
+            me: ME,
+            nodes: &Nodes::new(),
+            candidates: &[ME],
+            image_sizes: &BTreeMap::from([("debian".parse().unwrap(), GiB(3))]),
+            volumes: &BTreeMap::new(),
+        })
+    }
+
+    fn uses(needs: &Needs) -> Vec<String> {
+        let uses = needs.uses.iter();
+        uses.map(|(privilege, target)| format!("{privilege} {}", target.own))
+            .collect()
+    }
+
+    #[test]
+    fn a_spec_needs_a_privilege_for_everything_it_names() {
+        let needs = needs(json!({
+            "cpu": { "vcpus": 2 },
+            "disks": {
+                "root": { "source": { "image": "debian" } },
+                "swap": { "source": "blank", "size": 4, "storage": "fast" },
+                "data": { "source": { "volume": "old" } },
+            },
+            "nics": { "lan": { "forwards": {
+                "ssh": { "guestPort": 22 },
+                "web": { "guestPort": 80, "hostAddress": "0.0.0.0" },
+            } } },
+            "placement": { "target": { "node": "attic" } },
+        }))
+        .unwrap();
+        assert_eq!(
+            uses(&needs),
+            [
+                "volume.use /volumes/old",
+                "image.use /images/debian",
+                "storage.use /storage/default",
+                "storage.use /storage/fast",
+                "network.use /projects/lab",
+                "network.expose /projects/lab",
+                &format!("node.target /nodes/{ME}"),
+            ]
+        );
+        let demand = needs.demand;
+        assert_eq!((demand.vcpus, demand.disk), (2, GiB(3 + 4)));
+        assert_eq!((demand.host_forwards, demand.exposes), (2, true));
+        assert_eq!(demand.images.len(), 1);
+        assert_eq!(demand.storage.len(), 2);
+    }
+
+    #[test]
+    fn a_plain_spec_needs_little() {
+        let needs = needs(json!({ "nics": {} })).unwrap();
+        assert_eq!(uses(&needs), [""; 0]);
+        assert_eq!((needs.demand.disk, needs.demand.exposes), (GiB(0), false));
+    }
+
+    #[test]
+    fn names_without_a_digest_and_sizes_that_nobody_knows_are_refused() {
+        let disk = |image: &str| json!({ "disks": { "root": { "source": { "image": image } } } });
+        let problem = needs(disk("fedora")).unwrap_err();
+        assert_eq!(problem.status, 422);
+        assert!(problem.to_string().contains("pins.fedora"), "{problem}");
+
+        let digest = format!("sha256:{}", Sha256::of(b"x"));
+        let problem = needs(disk(&digest)).unwrap_err();
+        assert_eq!(problem.code, ProblemCode::NotFound);
+    }
+
+    #[test]
+    fn content_without_a_name_needs_a_right_on_all_images() {
+        let image = format!("sha256:{}", Sha256::of(b"x"));
+        let spec = json!({ "disks": { "root": { "source": { "image": image }, "size": 1 } } });
+        let needs = needs(spec).unwrap();
+        assert_eq!(uses(&needs)[0], "image.use /images");
+        assert!(needs.demand.images.is_empty());
+    }
+}

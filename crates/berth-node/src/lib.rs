@@ -5,6 +5,7 @@ mod vms;
 
 use std::sync::Arc;
 
+use berth_auth::SystemAuthority;
 use berth_service::{Admission, Deps, VmService};
 
 pub struct NodeServices {
@@ -12,8 +13,12 @@ pub struct NodeServices {
     pub admission: Arc<dyn Admission>,
 }
 
-pub fn new(deps: Deps) -> NodeServices {
-    let node = Arc::new(Node { _deps: deps });
+/// `authority` lets the node act on its own: it ends VMs whose time is up, and restarts others.
+pub fn new(deps: Deps, authority: SystemAuthority) -> NodeServices {
+    let node = Arc::new(Node {
+        _deps: deps,
+        _authority: authority,
+    });
     NodeServices {
         vms: node.clone(),
         admission: node,
@@ -22,4 +27,5 @@ pub fn new(deps: Deps) -> NodeServices {
 
 struct Node {
     _deps: Deps,
+    _authority: SystemAuthority,
 }

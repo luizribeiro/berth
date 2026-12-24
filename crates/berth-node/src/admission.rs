@@ -12,7 +12,7 @@ use crate::Node;
 
 #[async_trait]
 impl Admission for Node {
-    async fn advert(&self) -> Result<NodeAdvert, Problem> {
+    async fn advert(&self) -> Result<Signed<NodeAdvert>, Problem> {
         Err(Problem::not_implemented("admission.advert"))
     }
 
@@ -22,9 +22,10 @@ impl Admission for Node {
 
     async fn reserve(
         &self,
-        _permit: &Permit,
+        permit: &Permit,
         _request: ReserveRequest,
     ) -> Result<ReserveReply, Problem> {
+        permit.require("vm.create")?;
         Err(Problem::not_implemented("admission.reserve"))
     }
 

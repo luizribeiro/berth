@@ -1,9 +1,11 @@
 use async_trait::async_trait;
 use berth_api::{
-    Applied, CloneVm, Operation, PatchVm, Problem, PutVm, StreamChannel, Vm, VmCreated,
+    Applied, CloneVm, Event, EventQuery, LocateReply, LocateRequest, Operation, PatchVm, Problem,
+    PutVm, StreamChannel, Vm, VmCreated,
 };
-use berth_auth::{Permit, Principal, Target};
-use berth_types::{ExecRequest, Millis, Name, OperationId, VmId, VmRef};
+use berth_auth::{Permit, Principal, Signed, Target};
+use berth_fleet_core::VmRecord;
+use berth_types::{ExecRequest, Millis, Name, OperationId, VmRef};
 use bytes::Bytes;
 use tokio::sync::mpsc;
 
@@ -17,6 +19,17 @@ pub enum PowerVerb {
     Reset,
 }
 
+impl PowerVerb {
+    pub const fn op(self) -> &'static str {
+        match self {
+            Self::Start => "vm.start",
+            Self::Stop => "vm.stop",
+            Self::Restart => "vm.restart",
+            Self::Reset => "vm.reset",
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct PowerOptions {
     pub force: bool,
@@ -24,10 +37,12 @@ pub struct PowerOptions {
     pub graceful: Option<Millis>,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct DeleteOptions {
-    pub force: bool,
+    /// Do not wait for the guest.
+    pub power_off: bool,
     pub keep_volumes: bool,
+    pub write: WriteOptions,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -35,6 +50,16 @@ pub enum StreamRequest {
     Console { replay_bytes: u32 },
     Exec(ExecRequest),
     Connect { port: u16 },
+}
+
+impl StreamRequest {
+    pub const fn op(&self) -> &'static str {
+        match self {
+            Self::Console { .. } => "vm.console",
+            Self::Exec(_) => "vm.exec",
+            Self::Connect { .. } => "vm.connect",
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -57,49 +82,72 @@ pub trait VmService: Send + Sync {
     /// Resolves a reference before authorization. `NotFound` must not reach a caller that may not
     /// read the path.
     async fn target(&self, vm: &VmRef, project: &Name) -> Result<Target, Problem>;
-    async fn get(&self, permit: &Permit, vm: VmId) -> Result<Vm, Problem>;
+    async fn get(&self, permit: &Permit) -> Result<Vm, Problem>;
+    /// Replaces the spec. `NotFound` if there is no such VM, because a create needs a choice of node.
     async fn put(
         &self,
         permit: &Permit,
-        project: &Name,
-        name: &Name,
         vm: PutVm,
         options: WriteOptions,
     ) -> Result<Applied<Vm>, Problem>;
     async fn patch(
         &self,
         permit: &Permit,
-        vm: VmId,
         patch: PatchVm,
         options: WriteOptions,
     ) -> Result<Applied<Vm>, Problem>;
-    async fn delete(
-        &self,
-        permit: &Permit,
-        vm: VmId,
-        options: DeleteOptions,
-    ) -> Result<Operation, Problem>;
+    async fn delete(&self, permit: &Permit, options: DeleteOptions) -> Result<Operation, Problem>;
     async fn power(
         &self,
         permit: &Permit,
-        vm: VmId,
         verb: PowerVerb,
         options: PowerOptions,
     ) -> Result<Operation, Problem>;
-    async fn unlock(&self, permit: &Permit, vm: VmId) -> Result<Vm, Problem>;
-    async fn clone_vm(
-        &self,
-        permit: &Permit,
-        source: VmId,
-        clone: CloneVm,
-    ) -> Result<VmCreated, Problem>;
-    async fn stream(
-        &self,
-        permit: &Permit,
-        vm: VmId,
-        request: StreamRequest,
-    ) -> Result<VmStream, Problem>;
+    async fn unlock(&self, permit: &Permit) -> Result<Vm, Problem>;
+    /// `clone` has an id.
+    async fn clone_vm(&self, permit: &Permit, clone: CloneVm) -> Result<VmCreated, Problem>;
+    async fn stream(&self, permit: &Permit, request: StreamRequest) -> Result<VmStream, Problem>;
+
     /// Every operation. The caller authorizes each item.
     async fn operations(&self, principal: &Principal) -> Result<Vec<Operation>, Problem>;
-    async fn operation(&self, permit: &Permit, id: OperationId) -> Result<Operation, Problem>;
+    async fn operation_target(&self, operation: OperationId) -> Result<Target, Problem>;
+    async fn operation(&self, permit: &Permit) -> Result<Operation, Problem>;
+
+    /// Everything that happens from now on, after what the query asks for from the past. The caller
+    /// authorizes each item.
+    async fn events(
+        &self,
+        principal: &Principal,
+        query: EventQuery,
+    ) -> Result<mpsc::Receiver<Event>, Problem>;
+
+    /// Which VMs this node holds, signed by it.
+    async fn records(&self) -> Result<Vec<Signed<VmRecord>>, Problem>;
+    /// Answers another node that looks for a VM. An empty reply says that this node has none.
+    async fn held(&self, permit: &Permit, request: LocateRequest) -> Result<LocateReply, Problem>;
+}
+
+#[cfg(test)]
+mod tests {
+    use berth_api::OPS;
+
+    use super::*;
+
+    #[test]
+    fn every_verb_and_stream_is_an_operation() {
+        let verbs = [
+            PowerVerb::Start,
+            PowerVerb::Stop,
+            PowerVerb::Restart,
+            PowerVerb::Reset,
+        ];
+        let streams = [
+            StreamRequest::Console { replay_bytes: 0 }.op(),
+            StreamRequest::Connect { port: 22 }.op(),
+            "vm.exec",
+        ];
+        for op in verbs.map(PowerVerb::op).into_iter().chain(streams) {
+            assert!(OPS.iter().any(|spec| spec.id == op), "{op}");
+        }
+    }
 }

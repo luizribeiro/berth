@@ -5,13 +5,14 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use berth_api::{
-    CreateVm, LeaseReply, LeaseRequest, Operation, Problem, Quota, RunSandbox, SelfInfo,
-    SelfMetadata,
+    LeaseReply, LeaseRequest, Operation, Problem, Quota, SelfInfo, SelfMetadata, SettleRequest,
+    UnleaseRequest,
 };
 use berth_auth::{Demand, Lease, Permit, Signed, WorkloadId};
-use berth_service::{Deps, WorkloadService};
+use berth_fleet_core::VmRecord;
+use berth_service::{Deps, GuestRefusals, WorkloadService};
 use berth_transport::BoxIo;
-use berth_types::{Incarnation, VmId};
+use berth_types::{Incarnation, Name, VmId};
 
 struct Workload {
     _deps: Deps,
@@ -31,48 +32,68 @@ impl WorkloadService for Workload {
         Err(Problem::not_implemented("workload.identity"))
     }
 
-    async fn self_info(&self, _permit: &Permit) -> Result<SelfInfo, Problem> {
+    async fn refused(&self, _refusals: GuestRefusals) -> Result<(), Problem> {
+        Err(Problem::not_implemented("workload.refused"))
+    }
+
+    async fn self_info(&self, permit: &Permit) -> Result<SelfInfo, Problem> {
+        permit.require("self.get")?;
         Err(Problem::not_implemented("workload.self_info"))
     }
 
-    async fn metadata(&self, _permit: &Permit) -> Result<SelfMetadata, Problem> {
+    async fn metadata(&self, permit: &Permit) -> Result<SelfMetadata, Problem> {
+        permit.require("self.metadata")?;
         Err(Problem::not_implemented("workload.metadata"))
     }
 
-    async fn quota(&self, _permit: &Permit) -> Result<Quota, Problem> {
+    async fn quota(&self, permit: &Permit) -> Result<Quota, Problem> {
+        permit.require("self.quota")?;
         Err(Problem::not_implemented("workload.quota"))
     }
 
-    async fn ready(&self, _permit: &Permit) -> Result<(), Problem> {
+    async fn ready(&self, permit: &Permit) -> Result<(), Problem> {
+        permit.require("self.ready")?;
         Err(Problem::not_implemented("workload.ready"))
     }
 
-    async fn delete_self(&self, _permit: &Permit) -> Result<Operation, Problem> {
+    async fn delete_self(&self, permit: &Permit) -> Result<Operation, Problem> {
+        permit.require("self.delete")?;
         Err(Problem::not_implemented("workload.delete_self"))
     }
 
     async fn lease(
         &self,
         _who: &WorkloadId,
-        _child: VmId,
+        _grant: Option<&Name>,
         _demand: &Demand,
     ) -> Result<Signed<Lease>, Problem> {
         Err(Problem::not_implemented("workload.lease"))
     }
 
-    async fn release(&self, _child: VmId) -> Result<(), Problem> {
+    async fn settle(&self, _record: Signed<VmRecord>) -> Result<(), Problem> {
+        Err(Problem::not_implemented("workload.settle"))
+    }
+
+    async fn release(&self, _vm: VmId) -> Result<(), Problem> {
         Err(Problem::not_implemented("workload.release"))
     }
 
     async fn grant_lease(
         &self,
-        _permit: &Permit,
+        permit: &Permit,
         _request: LeaseRequest,
     ) -> Result<LeaseReply, Problem> {
+        permit.require("noderpc.lease")?;
         Err(Problem::not_implemented("workload.grant_lease"))
     }
 
-    async fn sandbox(&self, _request: RunSandbox) -> Result<CreateVm, Problem> {
-        Err(Problem::not_implemented("workload.sandbox"))
+    async fn settle_lease(&self, permit: &Permit, _request: SettleRequest) -> Result<(), Problem> {
+        permit.require("noderpc.settle")?;
+        Err(Problem::not_implemented("workload.settle_lease"))
+    }
+
+    async fn end_lease(&self, permit: &Permit, _request: UnleaseRequest) -> Result<(), Problem> {
+        permit.require("noderpc.unlease")?;
+        Err(Problem::not_implemented("workload.end_lease"))
     }
 }

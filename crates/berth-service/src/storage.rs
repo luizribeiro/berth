@@ -1,4 +1,7 @@
-use std::pin::Pin;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    pin::Pin,
+};
 
 use async_trait::async_trait;
 use berth_api::{
@@ -17,7 +20,6 @@ pub type BoxRead = Pin<Box<dyn AsyncRead + Send>>;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ImportImage {
-    pub name: Name,
     pub sha256: Sha256,
     pub format: ImageFormat,
     pub arch: Option<Arch>,
@@ -42,11 +44,10 @@ pub struct ImageContent {
 pub trait StorageService: Send + Sync {
     async fn image_target(&self, image: &ImageRef) -> Result<Target, Problem>;
     async fn images(&self, principal: &Principal) -> Result<Vec<Image>, Problem>;
-    async fn image(&self, permit: &Permit, name: &Name) -> Result<Image, Problem>;
+    async fn image(&self, permit: &Permit) -> Result<Image, Problem>;
     async fn put_image(
         &self,
         permit: &Permit,
-        name: &Name,
         image: PutRequest<ImageSpec>,
         options: WriteOptions,
     ) -> Result<Applied<Image>, Problem>;
@@ -55,56 +56,51 @@ pub trait StorageService: Send + Sync {
         permit: &Permit,
         import: ImportImage,
         bytes: BoxRead,
-    ) -> Result<Image, Problem>;
-    async fn delete_image(
-        &self,
-        permit: &Permit,
-        name: &Name,
         options: WriteOptions,
-    ) -> Result<(), Problem>;
+    ) -> Result<Image, Problem>;
+    async fn delete_image(&self, permit: &Permit, options: WriteOptions) -> Result<(), Problem>;
+    /// What the names mean on this node right now. `NotFound` if one of them means nothing.
+    async fn pin_images(&self, names: &BTreeSet<Name>) -> Result<BTreeMap<Name, Sha256>, Problem>;
     /// Returns once the image is verified and local. Concurrent calls share one download.
+    ///
+    /// A named image comes with the digest that the request was signed for. `PinMismatch` if neither
+    /// this node nor the peer that has the content knows it by that name.
     async fn ensure_image(
         &self,
         image: &ImageRef,
+        pin: Sha256,
         storage: &Name,
         sources: &[ImageSource],
     ) -> Result<ImageFacts, Problem>;
-    async fn open_content(&self, digest: &Sha256) -> Result<ImageContent, Problem>;
+    /// For another node. `name` is what that node knows the content by, and must match.
+    async fn open_content(
+        &self,
+        permit: &Permit,
+        digest: &Sha256,
+        name: Option<&Name>,
+    ) -> Result<ImageContent, Problem>;
 
     async fn volume_target(&self, volume: &VolumeRef, project: &Name) -> Result<Target, Problem>;
     async fn volumes(&self, principal: &Principal) -> Result<Vec<Volume>, Problem>;
-    async fn volume(&self, permit: &Permit, volume: &VolumeRef) -> Result<Volume, Problem>;
+    async fn volume(&self, permit: &Permit) -> Result<Volume, Problem>;
     async fn put_volume(
         &self,
         permit: &Permit,
-        project: &Name,
-        name: &Name,
         volume: PutRequest<VolumeSpec>,
         options: WriteOptions,
     ) -> Result<Applied<Volume>, Problem>;
-    async fn delete_volume(
-        &self,
-        permit: &Permit,
-        volume: &VolumeRef,
-        options: WriteOptions,
-    ) -> Result<(), Problem>;
+    async fn delete_volume(&self, permit: &Permit, options: WriteOptions) -> Result<(), Problem>;
 
     async fn pool_target(&self, pool: &Name) -> Result<Target, Problem>;
     async fn pools(&self, principal: &Principal) -> Result<Vec<StoragePool>, Problem>;
-    async fn pool(&self, permit: &Permit, name: &Name) -> Result<StoragePool, Problem>;
+    async fn pool(&self, permit: &Permit) -> Result<StoragePool, Problem>;
     async fn put_pool(
         &self,
         permit: &Permit,
-        name: &Name,
         pool: PutRequest<StoragePoolSpec>,
         options: WriteOptions,
     ) -> Result<Applied<StoragePool>, Problem>;
-    async fn delete_pool(
-        &self,
-        permit: &Permit,
-        name: &Name,
-        options: WriteOptions,
-    ) -> Result<(), Problem>;
+    async fn delete_pool(&self, permit: &Permit, options: WriteOptions) -> Result<(), Problem>;
 
     /// A NoCloud seed as an ISO 9660 image.
     async fn build_seed(

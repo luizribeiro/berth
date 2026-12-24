@@ -1,11 +1,24 @@
 use async_trait::async_trait;
 use berth_api::{
-    CreateVm, LeaseReply, LeaseRequest, Operation, Problem, Quota, RunSandbox, SelfInfo,
-    SelfMetadata,
+    LeaseReply, LeaseRequest, Operation, Problem, Quota, SelfInfo, SelfMetadata, SettleRequest,
+    UnleaseRequest,
 };
 use berth_auth::{Demand, Lease, Permit, Signed, WorkloadId};
+use berth_fleet_core::VmRecord;
 use berth_transport::BoxIo;
-use berth_types::{Incarnation, VmId};
+use berth_types::{Incarnation, Name, VmId};
+use berth_vmm_proto::GuestRefusal;
+
+/// Requests of one guest that its proxy turned away.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GuestRefusals {
+    pub vm: VmId,
+    pub reason: GuestRefusal,
+    /// Written by the guest. The proxy cut it to a few printable bytes.
+    pub method: String,
+    pub path_prefix: String,
+    pub count: u32,
+}
 
 /// Guests as callers. A guest is known by the socket it speaks on.
 #[async_trait]
@@ -13,25 +26,34 @@ pub trait WorkloadService: Send + Sync {
     /// Serves a connection the VM's proxy accepted. Ends when the incarnation does.
     async fn attach(&self, vm: VmId, incarnation: Incarnation, conn: BoxIo);
     async fn identity(&self, vm: VmId, incarnation: Incarnation) -> Result<WorkloadId, Problem>;
+    /// Writes them to the audit log.
+    async fn refused(&self, refusals: GuestRefusals) -> Result<(), Problem>;
+
     async fn self_info(&self, permit: &Permit) -> Result<SelfInfo, Problem>;
     async fn metadata(&self, permit: &Permit) -> Result<SelfMetadata, Problem>;
     async fn quota(&self, permit: &Permit) -> Result<Quota, Problem>;
     async fn ready(&self, permit: &Permit) -> Result<(), Problem>;
     async fn delete_self(&self, permit: &Permit) -> Result<Operation, Problem>;
-    /// Gets capacity for a child from the home node's ledger.
+
+    /// Gets capacity for a child from the home node, which also chooses the child's id. A guest with
+    /// more than one grant has to name one.
     async fn lease(
         &self,
         who: &WorkloadId,
-        child: VmId,
+        grant: Option<&Name>,
         demand: &Demand,
     ) -> Result<Signed<Lease>, Problem>;
-    async fn release(&self, child: VmId) -> Result<(), Problem>;
-    /// The home node's side of [`WorkloadService::lease`], for a request from a peer.
+    /// Tells the home node where a child landed. Until then the child cannot use its own grants.
+    async fn settle(&self, record: Signed<VmRecord>) -> Result<(), Problem>;
+    /// Tells the home node that a child, or a VM that a grant names, is gone.
+    async fn release(&self, vm: VmId) -> Result<(), Problem>;
+
+    /// The home node's side of the three calls above, for a request from a peer.
     async fn grant_lease(
         &self,
         permit: &Permit,
         request: LeaseRequest,
     ) -> Result<LeaseReply, Problem>;
-    /// Turns a sandbox request into the VM that placement will create.
-    async fn sandbox(&self, request: RunSandbox) -> Result<CreateVm, Problem>;
+    async fn settle_lease(&self, permit: &Permit, request: SettleRequest) -> Result<(), Problem>;
+    async fn end_lease(&self, permit: &Permit, request: UnleaseRequest) -> Result<(), Problem>;
 }

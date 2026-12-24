@@ -1,19 +1,20 @@
 use async_trait::async_trait;
-use berth_api::{CreateVm, PlanRequest, Problem, VmCreated};
+use berth_api::{CreateVm, PlanReply, PlanRequest, Problem, VmCreated};
 use berth_auth::{Permit, Signed};
 use berth_fleet_core::{
-    CallerEvidence, CommitReply, Decision, NodeAdvert, OutcomeReply, QuoteReply, QuoteRequest,
-    Reservation, ReserveReply, ReserveRequest,
+    CallerEvidence, CommitReply, NodeAdvert, OutcomeReply, QuoteReply, QuoteRequest, Reservation,
+    ReserveReply, ReserveRequest,
 };
-use berth_types::{ReservationId, VmId};
+use berth_types::{Blake3, Name, NodeId, ReservationId, VmId};
+use serde::{Deserialize, Serialize};
 
 /// How a node takes VMs in. berth-node implements it for this node and berth-fleet for its peers,
-/// so one create path serves both.
+/// so one create path serves both. The API checks `node.rpc` before it passes a peer's call on.
 #[async_trait]
 pub trait Admission: Send + Sync {
-    async fn advert(&self) -> Result<NodeAdvert, Problem>;
+    async fn advert(&self) -> Result<Signed<NodeAdvert>, Problem>;
     async fn quote(&self, request: QuoteRequest) -> Result<QuoteReply, Problem>;
-    /// `permit` comes from this node's own check of the evidence in the request.
+    /// `permit` is for `vm.create`, from this node's own check of the evidence in the request.
     async fn reserve(
         &self,
         permit: &Permit,
@@ -26,13 +27,37 @@ pub trait Admission: Send + Sync {
 
 #[async_trait]
 pub trait PlacementService: Send + Sync {
-    async fn plan(&self, permit: &Permit, request: PlanRequest) -> Result<Decision, Problem>;
-    /// `body` is the exact request body, which the evidence covers.
+    async fn plan(&self, permit: &Permit, request: PlanRequest) -> Result<PlanReply, Problem>;
+    /// `request` has an id. `body` is the exact request body, which the evidence covers. With a
+    /// manager, a repeated create returns the VM of the first one, see [`ManagedBinding`].
     async fn create(
         &self,
         permit: &Permit,
         request: CreateVm,
         body: Vec<u8>,
         evidence: CallerEvidence,
+        manager: Option<Name>,
     ) -> Result<VmCreated, Problem>;
+}
+
+/// Which VM a declared name stands for. Stored before anything is reserved, so a create that is
+/// repeated after a crash finds its first attempt and never makes a second VM.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ManagedBinding {
+    pub manager: Name,
+    pub project: Name,
+    pub name: Name,
+    pub vm: VmId,
+    /// Known once a node committed to the VM.
+    pub node: Option<NodeId>,
+    /// Digest of the body of the first create.
+    pub body: Blake3,
+}
+
+impl ManagedBinding {
+    /// No name contains a slash, so different bindings have different keys.
+    pub fn key(manager: &Name, project: &Name, name: &Name) -> String {
+        format!("{manager}/{project}/{name}")
+    }
 }
