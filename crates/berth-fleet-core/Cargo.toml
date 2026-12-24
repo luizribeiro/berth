@@ -1,0 +1,31 @@
+[package]
+name = "berth-fleet-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "The signed roster and the placement protocol, without I/O"
+
+[features]
+default = ["schema"]
+schema = []
+
+[dependencies]
+berth-auth.workspace = true
+berth-caps = { workspace = true, features = ["schema"] }
+berth-spec.workspace = true
+berth-types = { workspace = true, features = ["schema"] }
+data-encoding.workspace = true
+postcard.workspace = true
+schemars.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+zeroize.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+rand.workspace = true
+
+[lints]
+workspace = true

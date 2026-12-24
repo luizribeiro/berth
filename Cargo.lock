@@ -72,6 +72,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "berth-fleet-core"
+version = "0.1.0"
+dependencies = [
+ "berth-auth",
+ "berth-caps",
+ "berth-spec",
+ "berth-types",
+ "data-encoding",
+ "postcard",
+ "proptest",
+ "rand",
+ "schemars",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "zeroize",
+]
+
+[[package]]
 name = "berth-lower"
 version = "0.1.0"
 dependencies = [
