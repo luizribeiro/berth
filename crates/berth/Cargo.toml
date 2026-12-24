@@ -1,0 +1,11 @@
+[package]
+name = "berth"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "Command-line interface for the berth virtualization platform"
+
+[[bin]]
+name = "berth"
+path = "src/main.rs"
