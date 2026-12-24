@@ -455,16 +455,13 @@ version = "0.1.0"
 dependencies = [
  "berth-caps",
  "berth-lower",
- "berth-privd-proto",
  "berth-spec",
  "berth-translate",
  "berth-types",
  "berth-vmm-proto",
- "insta",
  "proptest",
  "serde",
  "serde_json",
- "uuid",
 ]
 
 [[package]]
@@ -490,8 +487,10 @@ name = "berth-caps"
 version = "0.1.0"
 dependencies = [
  "berth-types",
+ "proptest",
  "schemars",
  "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -686,11 +685,10 @@ dependencies = [
  "berth-privd-proto",
  "berth-spec",
  "berth-types",
- "berth-vmm-proto",
- "insta",
  "proptest",
  "serde",
  "serde_json",
+ "uuid",
 ]
 
 [[package]]
@@ -890,7 +888,6 @@ dependencies = [
  "berth-privd-proto",
  "berth-types",
  "berth-vmm-proto",
- "proptest",
  "serde",
  "serde_json",
  "thiserror 2.0.24",
