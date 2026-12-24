@@ -26,7 +26,7 @@ pub use records::{
     StartRecord, exit_from_systemd, read_exit, read_start, read_stop_request, write_exit,
     write_start,
 };
-pub use render::relay_unit;
+pub use render::{Programs, daemon_unit, relay_unit, render_units};
 pub use runtimes::{current_launch, read_launch, runtime};
 pub use storage::{ImageRecord, Purpose, VolumeRecord, find_image, find_volume};
 pub use units::{MemoryUnits, RawUnit, Systemctl, UnitKind, UnitManager};

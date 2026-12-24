@@ -1,0 +1,303 @@
+---
+source: crates/berth-hostfx/src/tests.rs
+expression: "all.replace(&real, \"/nix/store/bundle\")"
+---
+### berth-vm@.service
+[Unit]
+Description=berth VM %i
+Wants=berth-vmm-proxy@%i.service berth-net@%i.service
+# At power-off systemd stops the VM first, so the proxy can still ask it to shut down.
+After=berth-vmm-proxy@%i.service berth-net@%i.service
+
+[Service]
+Type=exec
+ExecStart=/opt/berth/bin/berth-launch --role vmm %i
+ExecStartPost=/opt/berth/bin/berth-vmctl bringup %i
+ExecStop=/opt/berth/bin/berth-vmctl stop %i
+ExecStopPost=/opt/berth/bin/berth-vmctl cleanup %i
+KillMode=mixed
+# Whether to start again depends on the run strategy, which berthd knows.
+Restart=no
+Slice=berth-vms.slice
+Environment="BERTH_MODE=system"
+NoNewPrivileges=yes
+LimitCORE=0
+UMask=0077
+RestrictAddressFamilies=AF_UNIX
+ProtectHome=yes
+PrivateTmp=yes
+ProtectClock=yes
+ProtectControlGroups=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+RestrictRealtime=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+# The launcher uses these up before it becomes the VM's account. It also creates a
+# directory with the setgid bit, so RestrictSUIDSGID cannot be set.
+CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE CAP_FOWNER CAP_FSETID CAP_SETGID CAP_SETUID CAP_SETPCAP
+OOMScoreAdjust=-800
+PrivateNetwork=yes
+DevicePolicy=closed
+DeviceAllow=/dev/kvm rw
+RestrictNamespaces=yes
+
+### berth-vmm-proxy@.service
+[Unit]
+Description=berth control proxy of VM %i
+StopWhenUnneeded=yes
+StartLimitIntervalSec=0
+
+[Service]
+Type=notify
+ExecStart=/opt/berth/bin/berth-launch --role proxy %i
+Restart=always
+RestartSec=1
+Slice=berth-vms.slice
+Environment="BERTH_MODE=system"
+NoNewPrivileges=yes
+LimitCORE=0
+UMask=0077
+RestrictAddressFamilies=AF_UNIX
+ProtectHome=yes
+PrivateTmp=yes
+ProtectClock=yes
+ProtectControlGroups=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+RestrictRealtime=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+# The launcher uses these up before it becomes the VM's account. It also creates a
+# directory with the setgid bit, so RestrictSUIDSGID cannot be set.
+CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE CAP_FOWNER CAP_FSETID CAP_SETGID CAP_SETUID CAP_SETPCAP
+MemoryMax=256M
+TasksMax=64
+PrivateNetwork=yes
+DevicePolicy=closed
+RestrictNamespaces=yes
+
+### berth-net@.service
+[Unit]
+Description=berth user-mode network of VM %i
+StopWhenUnneeded=yes
+StartLimitIntervalSec=0
+
+[Service]
+Type=exec
+ExecStart=/opt/berth/bin/berth-launch --role net %i
+# A VM without a NIC has nothing to run here, and the launcher exits cleanly.
+Restart=on-failure
+RestartSec=1
+Slice=berth-vms.slice
+Environment="BERTH_MODE=system"
+NoNewPrivileges=yes
+LimitCORE=0
+UMask=0077
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+ProtectHome=yes
+PrivateTmp=yes
+ProtectClock=yes
+ProtectControlGroups=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+RestrictRealtime=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+# The launcher uses these up before it becomes the VM's account. It also creates a
+# directory with the setgid bit, so RestrictSUIDSGID cannot be set.
+CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE CAP_FOWNER CAP_FSETID CAP_SETGID CAP_SETUID CAP_SETPCAP
+MemoryMax=512M
+TasksMax=16
+DevicePolicy=closed
+
+### berth-vms.slice
+[Unit]
+Description=Virtual machines of berth
+Before=slices.target
+
+### berth-relay.service
+[Unit]
+Description=berth relay
+After=network.target
+
+[Service]
+Type=notify
+ExecStart=/opt/berth/bin/berth-relay --config /var/lib/berth/relay/config.toml
+Restart=on-failure
+RestartSec=2
+MemoryMax=512M
+TasksMax=64
+NoNewPrivileges=yes
+LimitCORE=0
+UMask=0077
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+User=berth-relay
+PrivateDevices=yes
+CapabilityBoundingSet=
+RestrictSUIDSGID=yes
+ProtectHome=yes
+PrivateTmp=yes
+ProtectClock=yes
+ProtectControlGroups=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+RestrictRealtime=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+
+### berthd.service
+[Unit]
+# Nothing ties a VM to this unit: VMs outlive it.
+Description=berth daemon
+After=network.target
+
+[Service]
+Type=notify
+ExecStart=/opt/berth/bin/berthd run --mode system
+Restart=always
+RestartSec=1
+Environment="BERTH_MODE=system"
+Environment="BERTH_BUNDLE=/nix/store/bundle/bundle.toml"
+NoNewPrivileges=yes
+LimitCORE=0
+UMask=0077
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+User=berth
+PrivateDevices=yes
+CapabilityBoundingSet=
+RestrictSUIDSGID=yes
+ProtectHome=yes
+PrivateTmp=yes
+ProtectClock=yes
+ProtectControlGroups=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+RestrictRealtime=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target
+
+### berth-autostart.service
+[Unit]
+Description=Start berth VMs with the host
+# Not after berthd and not after the network is up: a VM may be the network.
+After=local-fs.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/opt/berth/bin/berth-vmctl autostart
+Environment="BERTH_MODE=system"
+NoNewPrivileges=yes
+LimitCORE=0
+UMask=0077
+RestrictAddressFamilies=AF_UNIX
+ProtectHome=yes
+PrivateTmp=yes
+ProtectClock=yes
+ProtectControlGroups=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+RestrictRealtime=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target
+
+### berth-privd-core.socket
+[Unit]
+Description=berth privileged helper for accounts, launch files and units
+
+[Socket]
+ListenStream=/run/berth/privd-core.sock
+SocketUser=berth
+SocketMode=0600
+
+[Install]
+WantedBy=sockets.target
+
+### berth-privd-core.service
+[Unit]
+Description=berth privileged helper for accounts, launch files and units
+
+[Service]
+Type=notify
+ExecStart=/opt/berth/bin/berth-privd --instance core
+Environment="BERTH_MODE=system"
+Environment="BERTH_BUNDLE=/nix/store/bundle/bundle.toml"
+NoNewPrivileges=yes
+LimitCORE=0
+UMask=0077
+RestrictAddressFamilies=AF_UNIX
+ProtectHome=yes
+PrivateTmp=yes
+ProtectClock=yes
+ProtectControlGroups=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+RestrictRealtime=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+PrivateNetwork=yes
+PrivateDevices=yes
+RestrictSUIDSGID=yes
+CapabilityBoundingSet=CAP_DAC_OVERRIDE
+
+### berth-privd-storage.socket
+[Unit]
+Description=berth privileged helper for volumes and images
+
+[Socket]
+ListenStream=/run/berth/privd-storage.sock
+SocketUser=berth
+SocketMode=0600
+
+[Install]
+WantedBy=sockets.target
+
+### berth-privd-storage.service
+[Unit]
+Description=berth privileged helper for volumes and images
+
+[Service]
+Type=notify
+ExecStart=/opt/berth/bin/berth-privd --instance storage
+Environment="BERTH_MODE=system"
+Environment="BERTH_BUNDLE=/nix/store/bundle/bundle.toml"
+NoNewPrivileges=yes
+LimitCORE=0
+UMask=0077
+RestrictAddressFamilies=AF_UNIX
+ProtectHome=yes
+PrivateTmp=yes
+ProtectClock=yes
+ProtectControlGroups=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+RestrictRealtime=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+PrivateNetwork=yes
+PrivateDevices=yes
+RestrictSUIDSGID=yes
+CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE CAP_FOWNER

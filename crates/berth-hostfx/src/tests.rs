@@ -20,8 +20,9 @@ use berth_types::{
 use tempfile::TempDir;
 
 use crate::{
-    Bundle, Executor, MemoryUnits, Paths, StartRecord, UnitKind, accounts, accounts::Ownership,
-    read_launch, read_stop_request, runtime, write_exit, write_start,
+    Bundle, Executor, MemoryUnits, Paths, Programs, StartRecord, UnitKind, accounts,
+    accounts::Ownership, read_launch, read_stop_request, render_units, runtime, write_exit,
+    write_start,
 };
 
 const IMAGE: &[u8] = b"pretend this is a disk image";
@@ -911,4 +912,26 @@ fn hello_and_facts_describe_the_host() {
     };
     assert!(facts.memory > MiB(0) && facts.cpu_threads > 0);
     assert!(facts.programs.contains_key(&BundleProgram::Qemu));
+}
+
+#[test]
+fn unit_files_are_as_reviewed() {
+    let directory = tempfile::tempdir().unwrap();
+    let bundle = Bundle::placeholder(directory.path()).unwrap();
+    let real = bundle.source().parent().unwrap().display().to_string();
+    let programs = Programs::new("/opt/berth/bin".into());
+    for mode in [HostMode::User, HostMode::System] {
+        let units = render_units(&paths(mode, Path::new("/")), &bundle, &programs).unwrap();
+        for (name, text) in &units {
+            if name.contains('@') {
+                assert!(text.contains("ExecStart=/opt/berth/bin/berth-launch --role"));
+            }
+        }
+        let all: String = units
+            .into_iter()
+            .map(|(name, text)| format!("### {name}\n{text}\n"))
+            .collect();
+        let name = format!("units_{mode:?}").to_lowercase();
+        insta::assert_snapshot!(name, all.replace(&real, "/nix/store/bundle"));
+    }
 }

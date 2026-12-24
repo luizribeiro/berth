@@ -1,0 +1,122 @@
+---
+source: crates/berth-hostfx/src/tests.rs
+expression: "all.replace(&real, \"/nix/store/bundle\")"
+---
+### berth-default-vm@.service
+[Unit]
+Description=berth VM %i
+Wants=berth-default-vmm-proxy@%i.service berth-default-net@%i.service
+# At power-off systemd stops the VM first, so the proxy can still ask it to shut down.
+After=berth-default-vmm-proxy@%i.service berth-default-net@%i.service
+
+[Service]
+Type=exec
+ExecStart=/opt/berth/bin/berth-launch --role vmm %i
+ExecStartPost=/opt/berth/bin/berth-vmctl bringup %i
+ExecStop=/opt/berth/bin/berth-vmctl stop %i
+ExecStopPost=/opt/berth/bin/berth-vmctl cleanup %i
+KillMode=mixed
+# Whether to start again depends on the run strategy, which berthd knows.
+Restart=no
+Slice=berth-default-vms.slice
+Environment="BERTH_MODE=user"
+Environment="BERTH_INSTANCE=default"
+Environment="XDG_STATE_HOME=/home/me/.local/state"
+Environment="XDG_RUNTIME_DIR=/run/user/1000"
+NoNewPrivileges=yes
+LimitCORE=0
+UMask=0077
+RestrictAddressFamilies=AF_UNIX
+
+### berth-default-vmm-proxy@.service
+[Unit]
+Description=berth control proxy of VM %i
+StopWhenUnneeded=yes
+StartLimitIntervalSec=0
+
+[Service]
+Type=notify
+ExecStart=/opt/berth/bin/berth-launch --role proxy %i
+Restart=always
+RestartSec=1
+Slice=berth-default-vms.slice
+Environment="BERTH_MODE=user"
+Environment="BERTH_INSTANCE=default"
+Environment="XDG_STATE_HOME=/home/me/.local/state"
+Environment="XDG_RUNTIME_DIR=/run/user/1000"
+NoNewPrivileges=yes
+LimitCORE=0
+UMask=0077
+RestrictAddressFamilies=AF_UNIX
+MemoryMax=256M
+TasksMax=64
+
+### berth-default-net@.service
+[Unit]
+Description=berth user-mode network of VM %i
+StopWhenUnneeded=yes
+StartLimitIntervalSec=0
+
+[Service]
+Type=exec
+ExecStart=/opt/berth/bin/berth-launch --role net %i
+# A VM without a NIC has nothing to run here, and the launcher exits cleanly.
+Restart=on-failure
+RestartSec=1
+Slice=berth-default-vms.slice
+Environment="BERTH_MODE=user"
+Environment="BERTH_INSTANCE=default"
+Environment="XDG_STATE_HOME=/home/me/.local/state"
+Environment="XDG_RUNTIME_DIR=/run/user/1000"
+NoNewPrivileges=yes
+LimitCORE=0
+UMask=0077
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+MemoryMax=512M
+TasksMax=16
+
+### berth-default-vms.slice
+[Unit]
+Description=Virtual machines of berth
+Before=slices.target
+
+### berth-default-relay.service
+[Unit]
+Description=berth relay
+After=network.target
+
+[Service]
+Type=notify
+ExecStart=/opt/berth/bin/berth-relay --config /home/me/.local/state/berth/default/relay/config.toml
+Restart=on-failure
+RestartSec=2
+MemoryMax=512M
+TasksMax=64
+NoNewPrivileges=yes
+LimitCORE=0
+UMask=0077
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+
+### berthd-default.service
+[Unit]
+# Nothing ties a VM to this unit: VMs outlive it.
+Description=berth daemon
+After=network.target
+
+[Service]
+Type=notify
+ExecStart=/opt/berth/bin/berthd run --mode user --instance default
+Restart=always
+RestartSec=1
+Environment="BERTH_MODE=user"
+Environment="BERTH_INSTANCE=default"
+Environment="XDG_STATE_HOME=/home/me/.local/state"
+Environment="XDG_RUNTIME_DIR=/run/user/1000"
+Environment="BERTH_BUNDLE=/nix/store/bundle/bundle.toml"
+NoNewPrivileges=yes
+LimitCORE=0
+UMask=0077
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+
+[Install]
+WantedBy=default.target
