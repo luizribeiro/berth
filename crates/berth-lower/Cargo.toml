@@ -1,0 +1,23 @@
+[package]
+name = "berth-lower"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "From a resolved spec to a launch plan: the contract every backend implements"
+
+[dependencies]
+berth-caps.workspace = true
+berth-privd-proto.workspace = true
+berth-spec.workspace = true
+berth-types.workspace = true
+berth-vmm-proto.workspace = true
+serde.workspace = true
+
+[dev-dependencies]
+insta.workspace = true
+proptest.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true
