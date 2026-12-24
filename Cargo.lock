@@ -420,6 +420,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "berth-converge"
+version = "0.1.0"
+dependencies = [
+ "berth-api",
+ "berth-client",
+ "berth-types",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.24",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "berth-fleet"
 version = "0.1.0"
 dependencies = [
