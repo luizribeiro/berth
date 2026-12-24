@@ -5,6 +5,7 @@ use berth_api::{AuditRecord, Operation, Problem, ProblemCode, Vm};
 use berth_auth::{Permit, Principal, Target, WorkloadId};
 use berth_fleet_core::Roster;
 use berth_service::{DeleteOptions, Late};
+use berth_transport::Dialer;
 use berth_types::{Name, VmId, VmRef};
 use tokio::sync::watch;
 
@@ -13,6 +14,7 @@ use tokio::sync::watch;
 pub trait Around: Send + Sync {
     fn roster(&self) -> Result<Arc<Roster>, Problem>;
     fn roster_changes(&self) -> Result<watch::Receiver<Arc<Roster>>, Problem>;
+    fn dialer(&self) -> Result<Arc<dyn Dialer>, Problem>;
     /// A VM of this node, as the node knows it now.
     async fn vm(&self, vm: VmId) -> Result<Target, Problem>;
     async fn describe(&self, who: &WorkloadId) -> Result<Vm, Problem>;
@@ -28,6 +30,10 @@ impl Around for Late {
 
     fn roster_changes(&self) -> Result<watch::Receiver<Arc<Roster>>, Problem> {
         Ok(self.fleet()?.roster_changes())
+    }
+
+    fn dialer(&self) -> Result<Arc<dyn Dialer>, Problem> {
+        Self::dialer(self)
     }
 
     async fn vm(&self, vm: VmId) -> Result<Target, Problem> {

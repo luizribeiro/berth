@@ -1,4 +1,8 @@
-use std::{future::pending, sync::Arc, time::Duration};
+use std::{
+    future::pending,
+    sync::{Arc, Weak},
+    time::Duration,
+};
 
 use async_trait::async_trait;
 use berth_api::{
@@ -10,7 +14,7 @@ use berth_fleet_core::VmRecord;
 use berth_service::{Clock, GuestRefusals, NodeIdentity, WorkloadService};
 use berth_store::{Expect, NewEvent, Record, Store, StoreError};
 use berth_transport::{BoxIo, Incoming, PeerIdentity};
-use berth_types::{Incarnation, Name, VmId};
+use berth_types::{Incarnation, Name, NodeId, VmId};
 use berth_vmm_proto::{GuestRefusal, GuestRefused};
 use serde::{Deserialize, Serialize};
 use tokio::{
@@ -18,22 +22,33 @@ use tokio::{
         broadcast::{self, error::RecvError},
         mpsc,
     },
-    time::{Instant, sleep},
+    time::{Instant, MissedTickBehavior, interval, sleep},
 };
 
 use crate::{
     around::Around,
+    children::{Children, is_transient},
     guests::{Found, Guests, Reach, guest_of, kept, reach, tether},
+    home::{Wish, internal, verified},
+    ledger::Ledger,
+    peers::Peers,
 };
 
 /// How often the open connections of a guest look for a change that no event announced, such as a
 /// grant that expired.
 const RECHECK: Duration = Duration::from_secs(1);
 
+const TICK: Duration = Duration::from_secs(5);
+const TICKS_PER_SWEEP: u64 = 6;
+const TICKS_PER_FULL_SWEEP: u64 = 720;
+
 pub struct Workload {
-    node: NodeIdentity,
-    clock: Arc<dyn Clock>,
-    around: Arc<dyn Around>,
+    pub(crate) node: NodeIdentity,
+    pub(crate) clock: Arc<dyn Clock>,
+    pub(crate) around: Arc<dyn Around>,
+    pub(crate) ledger: Ledger,
+    pub(crate) children: Children,
+    pub(crate) peers: Peers,
     store: Store,
     guests: Guests,
     incoming: mpsc::Sender<Incoming>,
@@ -64,6 +79,9 @@ impl Workload {
         incoming: mpsc::Sender<Incoming>,
     ) -> Self {
         Self {
+            ledger: Ledger::new(node.id, store.clone()),
+            children: Children::new(store.clone()),
+            peers: Peers::new(node.signer.clone()),
             guests: Guests::default(),
             node,
             clock,
@@ -71,6 +89,25 @@ impl Workload {
             store,
             incoming,
         }
+    }
+
+    /// Answers the node of a guest, which vouches for who the guest is.
+    pub async fn answer_lease(
+        &self,
+        who: &WorkloadId,
+        request: LeaseRequest,
+    ) -> Result<LeaseReply, Problem> {
+        let id = <[u8; 16]>::try_from(request.request.as_bytes()).map_err(|_| {
+            Problem::new(ProblemCode::Invalid, "the id of the request has 16 bytes")
+        })?;
+        let wish = Wish {
+            who,
+            grant: request.grant.as_ref(),
+            demand: &request.demand,
+        };
+        let roster = self.around.roster()?;
+        let lease = self.lend(&roster, id, wish, PeerKind::Fleet).await?;
+        Ok(LeaseReply { lease })
     }
 
     /// Who speaks for this run of the VM, if it is the current one.
@@ -140,8 +177,7 @@ impl Workload {
         reason: GuestRefusal,
         count: u32,
     ) -> Result<(), Problem> {
-        let reason = serde_json::to_value(reason)
-            .map_err(|error| Problem::new(ProblemCode::Internal, error.to_string()))?;
+        let reason = serde_json::to_value(reason).map_err(internal)?;
         let record = AuditRecord {
             at: self.clock.now(),
             node: self.node.id,
@@ -171,12 +207,54 @@ async fn news(events: &mut broadcast::Receiver<Event>, vm: &str) {
     }
 }
 
+/// Repeats reports that were not heard and looks for children that ended without one, until the
+/// service is dropped.
+pub fn run_in_background(workload: &Arc<Workload>) {
+    let workload = Arc::downgrade(workload);
+    tokio::spawn(async move {
+        let mut ticks = interval(TICK);
+        ticks.set_missed_tick_behavior(MissedTickBehavior::Delay);
+        // Whatever ended while this node was down told nobody.
+        let mut full = true;
+        for tick in 0u64.. {
+            ticks.tick().await;
+            let Some(workload) = Weak::upgrade(&workload) else {
+                return;
+            };
+            // Nothing works before the other services exist.
+            if workload.around.roster().is_err() {
+                continue;
+            }
+            if let Err(problem) = workload.catch_up().await {
+                tracing::debug!(%problem, "some reports have to wait");
+            }
+            full |= tick % TICKS_PER_FULL_SWEEP == 0;
+            if full || tick % TICKS_PER_SWEEP == 0 {
+                match workload.sweep(full).await {
+                    Ok(()) => full = false,
+                    Err(problem) => tracing::warn!(%problem, "cannot check the VMs of guests"),
+                }
+            }
+        }
+    });
+}
+
 fn workload_of(permit: &Permit) -> Result<&WorkloadId, Problem> {
     match permit.principal() {
         Some(Principal::Workload(who)) => Ok(who),
         _ => Err(Problem::new(
             ProblemCode::Forbidden,
             "only a guest can ask this",
+        )),
+    }
+}
+
+fn node_of(permit: &Permit) -> Result<NodeId, Problem> {
+    match permit.principal() {
+        Some(Principal::Node { node }) => Ok(*node),
+        _ => Err(Problem::new(
+            ProblemCode::Forbidden,
+            "only a node can ask this",
         )),
     }
 }
@@ -276,11 +354,18 @@ impl WorkloadService for Workload {
     async fn quota(&self, permit: &Permit) -> Result<Quota, Problem> {
         permit.require("self.quota")?;
         let who = workload_of(permit)?;
-        let roster = self.around.roster()?;
-        if reach(&roster.auth(self.node.id, self.clock.now()), who).is_empty() {
+        let (roster, now) = (self.around.roster()?, self.clock.now());
+        if roster.home() == self.node.id {
+            let grants = self.ledger.quota(&roster, now, who).await?;
+            return Ok(Quota { grants });
+        }
+        if reach(&roster.auth(self.node.id, now), who).is_empty() {
             return Ok(Quota::default());
         }
-        Err(Problem::not_implemented("workload.quota"))
+        Err(
+            Problem::not_implemented("the quota on another node than the home node")
+                .with_hint(roster.home().to_string()),
+        )
     }
 
     async fn ready(&self, permit: &Permit) -> Result<(), Problem> {
@@ -320,18 +405,39 @@ impl WorkloadService for Workload {
 
     async fn lease(
         &self,
-        _who: &WorkloadId,
-        _grant: Option<&Name>,
-        _demand: &Demand,
+        who: &WorkloadId,
+        grant: Option<&Name>,
+        demand: &Demand,
     ) -> Result<Signed<Lease>, Problem> {
-        Err(Problem::not_implemented("workload.lease"))
+        let roster = self.around.roster()?;
+        let wish = Wish { who, grant, demand };
+        let request = rand::random();
+        let signed = if roster.home() == self.node.id {
+            let peer = PeerKind::Guest;
+            self.lend(&roster, request, wish, peer).await?
+        } else {
+            self.borrow(&roster, request, wish).await?
+        };
+        let child = signed.peek_unverified()?.child;
+        self.children.leased(child, signed.clone()).await?;
+        Ok(signed)
     }
 
-    async fn settle(&self, _record: Signed<VmRecord>) -> Result<(), Problem> {
-        Err(Problem::not_implemented("workload.settle"))
+    async fn settle(&self, record: Signed<VmRecord>) -> Result<(), Problem> {
+        let roster = self.around.roster()?;
+        let vm = verified(&roster, &record)?.vm;
+        let child = self.children.landed(vm, record).await?;
+        match self.report(&roster, &child).await {
+            Err(problem) if is_transient(&problem) => {
+                tracing::warn!(%vm, %problem, "will tell the home node later where a VM is");
+                Ok(())
+            }
+            told => told,
+        }
     }
 
     async fn release(&self, vm: VmId) -> Result<(), Problem> {
+        self.children.gone(vm).await?;
         self.guests.forget(vm);
         let forget =
             self.store.write(
@@ -340,25 +446,32 @@ impl WorkloadService for Workload {
                     result => result,
                 },
             );
-        Ok(forget.await?)
+        forget.await?;
+        if let Err(problem) = self.report_gone(&*self.around.roster()?, vm).await {
+            tracing::warn!(%vm, %problem, "the home node did not take the end of a VM");
+        }
+        Ok(())
     }
 
     async fn grant_lease(
         &self,
         permit: &Permit,
-        _request: LeaseRequest,
+        request: LeaseRequest,
     ) -> Result<LeaseReply, Problem> {
         permit.require("noderpc.lease")?;
-        Err(Problem::not_implemented("workload.grant_lease"))
+        self.answer_lease(workload_of(permit)?, request).await
     }
 
-    async fn settle_lease(&self, permit: &Permit, _request: SettleRequest) -> Result<(), Problem> {
+    async fn settle_lease(&self, permit: &Permit, request: SettleRequest) -> Result<(), Problem> {
         permit.require("noderpc.settle")?;
-        Err(Problem::not_implemented("workload.settle_lease"))
+        node_of(permit)?;
+        self.take_settled(&*self.around.roster()?, &request).await
     }
 
-    async fn end_lease(&self, permit: &Permit, _request: UnleaseRequest) -> Result<(), Problem> {
+    async fn end_lease(&self, permit: &Permit, request: UnleaseRequest) -> Result<(), Problem> {
         permit.require("noderpc.unlease")?;
-        Err(Problem::not_implemented("workload.end_lease"))
+        let node = node_of(permit)?;
+        let (roster, now) = (self.around.roster()?, self.clock.now());
+        self.ledger.release(&roster, now, request.child, node).await
     }
 }

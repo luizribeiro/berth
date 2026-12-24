@@ -10,12 +10,16 @@ description = "Guests as callers: identity, grants, leases and sandboxes"
 async-trait.workspace = true
 berth-api.workspace = true
 berth-auth.workspace = true
+berth-client.workspace = true
 berth-fleet-core.workspace = true
 berth-service.workspace = true
 berth-store.workspace = true
 berth-transport.workspace = true
 berth-types.workspace = true
 berth-vmm-proto.workspace = true
+bytes.workspace = true
+http.workspace = true
+http-body-util.workspace = true
 rand.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -31,6 +35,7 @@ tracing.workspace = true
 
 [dev-dependencies]
 berth-spec.workspace = true
+hyper.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "test-util"] }
 
 [lints]
