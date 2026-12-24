@@ -1,7 +1,6 @@
 //! Long-running operations as state machines. Every step is written to the journal before and after
 //! it runs, so an operation survives a crash at any point. berth-vmctl runs the same stop ladder
 //! without berthd.
-#![allow(clippy::todo)]
 
 mod runner;
 mod saga;
