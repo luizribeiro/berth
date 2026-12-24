@@ -137,6 +137,11 @@ impl Name {
     pub fn default_storage() -> Self {
         Self("default".to_owned())
     }
+
+    /// The disk that holds the operating system of a sandbox.
+    pub fn root_disk() -> Self {
+        Self("root".to_owned())
+    }
 }
 
 impl NetworkName {

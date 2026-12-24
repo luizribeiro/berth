@@ -1,6 +1,7 @@
 use berth_types::{
-    Arch, Blake3, Bytes64, DeviceSlot, FleetId, GiB, InstanceName, LabelKey, LabelValue, Labels,
-    Mac, MiB, Name, NodeId, ParseError, SemVer, Sha256, UnixMillis, VmId, VmRef,
+    Arch, Autostart, Blake3, Bytes64, DeviceSlot, FleetId, GiB, InstanceName, LabelKey, LabelValue,
+    Labels, Mac, MiB, Millis, Name, NodeId, ParseError, RuntimeId, SemVer, Sha256, UnixMillis,
+    VmId, VmRef,
 };
 use proptest::prelude::*;
 use serde::{Serialize, de::DeserializeOwned};
@@ -39,6 +40,17 @@ fn values_have_one_json_form_and_survive_postcard() {
     round_trips(&"web-1".parse::<Name>().unwrap(), "\"web-1\"");
     round_trips(&"disk-root".parse::<DeviceSlot>().unwrap(), "\"disk-root\"");
     round_trips(&SemVer::new(11, 1, 2), "\"11.1.2\"");
+    round_trips(
+        &RuntimeId::of(b""),
+        "\"af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262\"",
+    );
+    round_trips(
+        &Autostart {
+            order: 3,
+            delay_seconds: 0,
+        },
+        r#"{"order":3,"delaySeconds":0}"#,
+    );
     round_trips(&MiB(2048), "2048");
 }
 
@@ -47,6 +59,18 @@ fn vm_ids_sort_by_creation_time() {
     let earlier = VmId::new(UnixMillis(1), [0xff; 10]);
     let later = VmId::new(UnixMillis(2), [0; 10]);
     assert!(earlier < later);
+}
+
+#[test]
+fn a_vm_id_tells_the_time_it_claims() {
+    const DAY: u64 = 86_400_000;
+    let window = Millis(600_000);
+    let now = UnixMillis(1_798_160_400_000);
+    assert_eq!(vm_id().time(), now);
+    assert!(vm_id().is_fresh(now.after(window), window));
+    assert!(!vm_id().is_fresh(now.after(Millis(window.0 + 1)), window));
+    let tomorrow = VmId::new(UnixMillis(now.0 + DAY), [0; 10]);
+    assert!(!tomorrow.is_fresh(now, window));
 }
 
 #[test]
@@ -79,6 +103,18 @@ fn references_prefer_the_id_over_the_name() {
     assert_eq!(id.to_string().parse(), Ok(VmRef::Id(id)));
     assert_eq!("web-1".parse(), Ok(VmRef::Name("web-1".parse().unwrap())));
     assert!("../etc".parse::<VmRef>().is_err());
+}
+
+#[test]
+fn every_device_name_makes_a_valid_slot() {
+    let longest: Name = "a".repeat(63).parse().unwrap();
+    for slot in [DeviceSlot::disk(&longest), DeviceSlot::nic(&longest)] {
+        assert_eq!(slot.to_string().parse(), Ok(slot));
+    }
+    assert_eq!(
+        DeviceSlot::disk(&"root".parse().unwrap()).as_str(),
+        "disk-root"
+    );
 }
 
 #[test]
@@ -146,4 +182,17 @@ fn keyed_enums_use_their_key_on_the_wire() {
         round_trips(verb, &format!("\"{}\"", verb.key()));
     }
     assert!(serde_json::from_str::<Verb>("\"Read\"").is_err());
+}
+
+berth_types::keyed_enum!(Phase {
+    Running => "running",
+    Unknown => "unknown",
+} else Unknown);
+
+#[test]
+fn enums_in_replies_accept_keys_from_a_newer_release() {
+    let read = |text| serde_json::from_str::<Phase>(text).unwrap();
+    assert_eq!(read("\"running\""), Phase::Running);
+    assert_eq!(read("\"hibernating\""), Phase::Unknown);
+    assert!("hibernating".parse::<Phase>().is_err());
 }

@@ -4,7 +4,7 @@ use data_encoding::BASE32_NOPAD;
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error as _};
 use uuid::{Builder, Uuid, Version};
 
-use crate::{Blake3, Name, ParseError, UnixMillis};
+use crate::{Blake3, Millis, Name, ParseError, UnixMillis};
 
 macro_rules! key_id {
     ($name:ident, $schema:literal, $prefix:literal, $pattern:literal) => {
@@ -88,6 +88,17 @@ macro_rules! uuid_id {
             /// Builds a UUIDv7, so identifiers sort by creation time.
             pub fn new(now: UnixMillis, rand: [u8; 10]) -> Self {
                 Self(Builder::from_unix_timestamp_millis(now.0, &rand).into_uuid())
+            }
+
+            /// The time in the identifier, which whoever made it chose.
+            pub fn time(&self) -> UnixMillis {
+                let bytes = self.0.as_bytes();
+                UnixMillis(bytes[..6].iter().fold(0, |time, &b| (time << 8) | u64::from(b)))
+            }
+
+            /// Whether the identifier claims to be made within `window` of `now`.
+            pub fn is_fresh(&self, now: UnixMillis, window: Millis) -> bool {
+                self.time().0.abs_diff(now.0) <= window.0
             }
 
             pub const fn as_uuid(&self) -> &Uuid {

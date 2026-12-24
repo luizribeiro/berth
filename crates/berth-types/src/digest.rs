@@ -1,6 +1,7 @@
 use std::{fmt, str::FromStr};
 
 use data_encoding::{BASE64URL_NOPAD, HEXLOWER};
+use serde::{Deserialize, Serialize};
 use sha2::Digest as _;
 
 use crate::ParseError;
@@ -61,6 +62,33 @@ macro_rules! digest {
 
 digest!(Sha256, "Sha256", |input| sha2::Sha256::digest(input).into());
 digest!(Blake3, "Blake3", |input| *blake3::hash(input).as_bytes());
+
+/// A fixed set of programs, named by the digest of the `bundle.toml` that lists them. A VM keeps the
+/// runtime it was started with until its next generation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(transparent)]
+pub struct RuntimeId(pub Blake3);
+
+impl RuntimeId {
+    pub fn of(bundle: &[u8]) -> Self {
+        Self(Blake3::of(bundle))
+    }
+}
+
+impl fmt::Display for RuntimeId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+impl FromStr for RuntimeId {
+    type Err = ParseError;
+
+    fn from_str(text: &str) -> Result<Self, ParseError> {
+        text.parse().map(Self)
+    }
+}
 
 /// Opaque bytes, base64url in JSON.
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]

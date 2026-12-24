@@ -2,7 +2,7 @@ use std::{fmt, str::FromStr};
 
 use serde::{Deserialize, Serialize};
 
-use crate::ParseError;
+use crate::{Name, ParseError};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -34,6 +34,19 @@ impl fmt::Display for Arch {
 pub enum ImageFormat {
     Qcow2,
     Raw,
+}
+
+/// Start a VM when its host boots.
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase", deny_unknown_fields, default)]
+pub struct Autostart {
+    /// Lower numbers start first.
+    pub order: u16,
+    /// How long to wait after the previous VM.
+    pub delay_seconds: u32,
 }
 
 macro_rules! bounded_slug {
@@ -81,6 +94,18 @@ bounded_slug!(
     72,
     b"-"
 );
+impl DeviceSlot {
+    /// The slot of a disk, by its name in the spec.
+    pub fn disk(disk: &Name) -> Self {
+        Self(format!("disk-{disk}"))
+    }
+
+    /// The slot of a network interface, by its name in the spec.
+    pub fn nic(nic: &Name) -> Self {
+        Self(format!("nic-{nic}"))
+    }
+}
+
 bounded_slug!(
     /// A concrete versioned machine such as `pc-q35-11.1`, never an alias.
     MachineType,

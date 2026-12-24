@@ -1,7 +1,9 @@
-/// A closed set of values whose wire form is a fixed key, such as `vm.read`.
+/// A set of values whose wire form is a fixed key, such as `vm.read`. With `else $fallback`, for enums
+/// in replies, a key from a newer release reads as that variant instead of failing.
 #[macro_export]
 macro_rules! keyed_enum {
-    ($(#[$meta:meta])* $name:ident { $($(#[$variant_meta:meta])* $variant:ident => $key:literal,)* }) => {
+    ($(#[$meta:meta])* $name:ident { $($(#[$variant_meta:meta])* $variant:ident => $key:literal,)* }
+        $(else $fallback:ident)?) => {
         $(#[$meta])*
         #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
         pub enum $name {
@@ -44,7 +46,9 @@ macro_rules! keyed_enum {
         impl<'de> ::serde::Deserialize<'de> for $name {
             fn deserialize<D: ::serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
                 let text = <String as ::serde::Deserialize>::deserialize(d)?;
-                text.parse().map_err(::serde::de::Error::custom)
+                let parsed = text.parse::<Self>();
+                $(let parsed = Ok::<_, $crate::ParseError>(parsed.unwrap_or(Self::$fallback));)?
+                parsed.map_err(::serde::de::Error::custom)
             }
         }
 
@@ -55,7 +59,14 @@ macro_rules! keyed_enum {
             }
 
             fn json_schema(_: &mut ::schemars::SchemaGenerator) -> ::schemars::Schema {
-                ::schemars::json_schema!({ "type": "string", "enum": [$($key),*] })
+                let schema = ::schemars::json_schema!({ "type": "string", "enum": [$($key),*] });
+                $(
+                    let _ = Self::$fallback;
+                    let schema = ::schemars::json_schema!({
+                        "anyOf": [schema, { "type": "string" }]
+                    });
+                )?
+                schema
             }
         }
     };
