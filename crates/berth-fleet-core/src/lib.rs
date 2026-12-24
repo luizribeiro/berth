@@ -2,6 +2,7 @@
 //! the nodes, and the node that runs a VM owns its state.
 #![allow(clippy::todo)]
 
+mod chain;
 mod change;
 mod coordinator;
 mod evidence;
@@ -10,11 +11,13 @@ mod invite;
 mod placement;
 mod record;
 mod roster;
+mod state;
 #[cfg(test)]
 mod testing;
 #[cfg(test)]
 mod vectors;
 
+pub use chain::ChainStore;
 pub use change::{
     Assurance, Change, Genesis, KeyBinding, KeyEvidence, KeyGrant, KeyOwner, Origin, Removed,
     RosterOp, Tombstone,
@@ -33,3 +36,4 @@ pub use placement::{
 };
 pub use record::{NodeAddr, NodeRecord, RelayRecord, VmRecord, claimed_twice};
 pub use roster::{Admitted, Roster, RosterError};
+pub use state::Authority;

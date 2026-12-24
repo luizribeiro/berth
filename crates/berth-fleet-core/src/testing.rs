@@ -3,16 +3,17 @@
 use std::sync::OnceLock;
 
 use berth_auth::{
-    Creator, OwnerChain, PolicyObject, PolicySpec, PublicKey, Signed, SignedPayload, Signer as _,
-    SoftwareKey, Subject, UserSpec,
+    Creator, DeviceSpec, OwnerChain, PolicyObject, PolicySpec, PublicKey, Signed, SignedPayload,
+    Signer as _, SoftwareKey, Subject, TokenSpec, UserSpec,
 };
 use berth_types::{
     Arch, Blake3, Epoch, FleetId, Labels, Name, NodeId, ReservationId, UnixMillis, VmId,
 };
 
 use crate::{
-    Assurance, InviteAccept, InviteGrant, InviteKind, KeyEvidence, KeyGrant, KeyOwner, NodeRecord,
-    RosterOp, VmRecord,
+    Assurance, ChainStore, Change, Genesis, InviteAccept, InviteGrant, InviteKind, KeyBinding,
+    KeyEvidence, KeyGrant, KeyOwner, NodeRecord, Origin, Removed, Roster, RosterError, RosterOp,
+    Tombstone, VmRecord,
 };
 
 /// The nodes of the fleet, by the number of their key.
@@ -23,6 +24,7 @@ pub const CELLAR: u8 = 3;
 pub const ROOT: u8 = 10;
 /// The devices of the users of the fleet.
 pub const ALICE: u8 = 20;
+pub const BOB: u8 = 21;
 /// Alice's token.
 pub const CI: u8 = 22;
 /// A key that nobody has heard of.
@@ -107,6 +109,26 @@ pub fn put_user(called: &str) -> RosterOp {
     put(called, &PolicySpec::User(UserSpec::default()))
 }
 
+pub fn device_spec(grant: &KeyGrant) -> DeviceSpec {
+    DeviceSpec {
+        user: grant.owner.user().clone(),
+        public_key: grant.key,
+        roles_ceiling: grant.roles_ceiling.clone(),
+        not_after: grant.not_after,
+        revoked: false,
+    }
+}
+
+pub fn token_spec(grant: &KeyGrant) -> TokenSpec {
+    TokenSpec {
+        owner: grant.owner.user().clone(),
+        public_key: grant.key,
+        roles: Vec::new(),
+        expires_at: grant.not_after,
+        revoked: false,
+    }
+}
+
 /// An invite with the one-time key `once`.
 pub fn invite(fleet: FleetId, once: u8, kind: InviteKind) -> InviteGrant {
     InviteGrant {
@@ -149,5 +171,101 @@ pub fn vm_record(n: u8, on: u8, called: &str) -> VmRecord {
         chain: OwnerChain::new(creator, vm(n), node(on)),
         reservation: ReservationId::new(NOW, [n; 10]),
         at: NOW,
+    }
+}
+
+/// The nodes `home`, `attic` and `cellar`, which joined by invites 40 and 41, and the users alice
+/// and bob with a device each. Alice also has a token.
+#[derive(Clone, Debug)]
+pub struct Lab(pub ChainStore);
+
+impl Lab {
+    pub fn new() -> Self {
+        static BUILT: OnceLock<ChainStore> = OnceLock::new();
+        Self(BUILT.get_or_init(Self::build).clone())
+    }
+
+    fn build() -> ChainStore {
+        let genesis = Genesis {
+            salt: [5; 16],
+            created: NOW,
+            authority: public(ROOT),
+            assurance: Assurance::Hardware,
+            home: record(HOME, "home"),
+        };
+        let mut lab = Self(ChainStore::new(sign(ROOT, &genesis)).unwrap());
+        for (n, called, once) in [(ATTIC, "attic", 40), (CELLAR, "cellar", 41)] {
+            let op = lab.join(&record(n, called), once);
+            lab.push(HOME, op);
+        }
+        lab.push(HOME, put_user("alice"));
+        lab.push(HOME, put_user("bob"));
+        for grant in [
+            device("alice", "alice-laptop", ALICE),
+            device("bob", "bob-laptop", BOB),
+            token("alice", "ci", CI),
+        ] {
+            let op = add_key(&grant, lab.binding(ROOT, &grant));
+            lab.push(HOME, op);
+        }
+        lab.0
+    }
+
+    pub fn roster(&self) -> &Roster {
+        self.0.roster()
+    }
+
+    pub fn fleet(&self) -> FleetId {
+        self.roster().fleet_id()
+    }
+
+    /// Adds a node that accepted an invite of the authority.
+    pub fn join(&self, record: &NodeRecord, once: u8) -> RosterOp {
+        let grant = node_invite(self.fleet(), once, record);
+        RosterOp::AddNode {
+            record: record.clone(),
+            evidence: KeyEvidence::Invite {
+                invite: sign(ROOT, &grant),
+                accept: sign(once, &accept_node(once, record)),
+            },
+        }
+    }
+
+    pub fn binding(&self, by: u8, grant: &KeyGrant) -> KeyEvidence {
+        let binding = KeyBinding {
+            fleet: self.fleet(),
+            grant: grant.clone(),
+            not_after: None,
+        };
+        KeyEvidence::Binding(sign(by, &binding))
+    }
+
+    pub fn change(&self, op: RosterOp) -> Change {
+        self.roster().next(op, NOW, Origin::Authority)
+    }
+
+    pub fn try_push(&mut self, by: u8, op: RosterOp) -> Result<(), RosterError> {
+        let change = sign(by, &self.change(op));
+        self.0.append(change)
+    }
+
+    pub fn push(&mut self, by: u8, op: RosterOp) {
+        self.try_push(by, op).unwrap();
+    }
+
+    pub fn tombstone(&self, by: u8, what: Removed) -> Signed<Tombstone> {
+        let fleet = self.fleet();
+        sign(
+            by,
+            &Tombstone {
+                fleet,
+                what,
+                at: NOW,
+            },
+        )
+    }
+
+    pub fn bury(&mut self, what: Removed) -> bool {
+        self.0.bury(self.tombstone(ROOT, what)).unwrap()
     }
 }
