@@ -1,12 +1,49 @@
 { inputs, ... }:
 {
   perSystem =
-    { pkgs, ... }:
+    { lib, pkgs, ... }:
     let
       rustBin = inputs.rust-overlay.lib.mkRustBin { } pkgs;
       rustToolchain = rustBin.fromRustupToolchainFile ../rust-toolchain.toml;
+      craneLib = (inputs.crane.mkLib pkgs).overrideToolchain rustToolchain;
+
+      cargoSources = lib.fileset.unions [
+        (craneLib.fileset.cargoTomlAndLock ../.)
+        (craneLib.fileset.rust ../crates)
+        (lib.fileset.maybeMissing ../.cargo)
+      ];
+      sourceWith =
+        extraFiles:
+        lib.fileset.toSource {
+          root = ../.;
+          fileset = lib.fileset.unions ([ cargoSources ] ++ extraFiles);
+        };
+
+      commonArgs = {
+        pname = "berth";
+        inherit (craneLib.crateNameFromCargoToml { cargoToml = ../Cargo.toml; }) version;
+        src = sourceWith [ ];
+        strictDeps = true;
+      };
+      cargoArtifacts = craneLib.buildDepsOnly commonArgs;
+      withArtifacts = args: commonArgs // { inherit cargoArtifacts; } // args;
+
+      berth = craneLib.buildPackage (withArtifacts {
+        cargoExtraArgs = "--locked --package berth";
+        doCheck = false;
+        meta.mainProgram = "berth";
+      });
     in
     {
       _module.args = { inherit rustToolchain; };
+
+      packages = {
+        inherit berth;
+        default = berth;
+      };
+
+      checks = {
+        inherit berth;
+      };
     };
 }
