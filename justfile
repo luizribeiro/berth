@@ -1,18 +1,28 @@
-# Never hand builds to another machine.
-nix := 'nix --option builders ""'
+# Never hand builds to another machine, and never queue them for upload.
+export NIXFLAGS := env('NIXFLAGS', '--option builders "" --option post-build-hook "" --max-jobs 2 --cores 6')
+export CARGO_BUILD_JOBS := env('CARGO_BUILD_JOBS', '6')
+export CARGO_INCREMENTAL := env('CARGO_INCREMENTAL', '0')
+
+nix := 'nix ' + NIXFLAGS
+fixture_dir := justfile_directory() / 'target/fixtures'
+
+# Many worktrees share this machine, so heavy commands wait for one of a few slots.
+build_slot := justfile_directory() / 'scripts/slot build 4'
+vm_slot := justfile_directory() / 'scripts/slot vm 2'
+image_slot := justfile_directory() / 'scripts/slot image 1'
 
 default:
     @just --list
 
 # Everything that must pass before a batch of commits is handed off.
 check: wasm
-    {{ nix }} flake check
+    {{ build_slot }} {{ nix }} flake check
 
 test:
-    cargo nextest run --workspace
+    {{ build_slot }} cargo nextest run --workspace
 
 lint:
-    cargo clippy --workspace --all-targets -- --deny warnings
+    {{ build_slot }} cargo clippy --workspace --all-targets -- --deny warnings
 
 fmt:
     nix fmt
@@ -20,48 +30,68 @@ fmt:
 watch:
     bacon
 
-# Check which crates may depend on which.
+# Check which crates may depend on which, and which files may name what.
 deps:
-    cargo xtask deps
+    {{ build_slot }} cargo xtask deps
 
 # Build the portable crates for WebAssembly.
 wasm:
-    cargo xtask wasm
+    {{ build_slot }} cargo xtask wasm
 
 # Regenerate the files that come from the API's types.
 schema:
-    cargo xtask schema
+    {{ build_slot }} cargo xtask schema
 
 schema-check:
-    cargo xtask schema --check
+    {{ build_slot }} cargo xtask schema --check
 
 # Accept the current output of every golden test.
 bless:
-    INSTA_UPDATE=always cargo nextest run --workspace
+    INSTA_UPDATE=always {{ build_slot }} cargo nextest run --workspace
+
+# Tests use these by path. The links are garbage collector roots, so the paths outlive the test.
+[private]
+fixtures +names:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    mkdir -p "{{ fixture_dir }}"
+    for name in {{ names }}; do
+        case $name in
+            *-image) slot='{{ image_slot }}' ;;
+            *) slot='{{ build_slot }}' ;;
+        esac
+        $slot {{ nix }} build --out-link "{{ fixture_dir }}/$name" ".#$name"
+    done
+
+[private]
+test-bins *flags:
+    {{ build_slot }} cargo build --workspace --bins {{ flags }}
 
 # Run the VMM case catalogue against fake, qemu or ch.
-conformance backend *filter:
-    cargo build --workspace --bins
-    BERTH_BUNDLE="$({{ nix }} build --no-link --print-out-paths .#berth-bundle)" \
+conformance backend *filter: test-bins (fixtures 'berth-bundle')
+    BERTH_BUNDLE="$(readlink -f "{{ fixture_dir }}/berth-bundle")" \
     BERTH_BIN_DIR="{{ justfile_directory() }}/target/debug" \
-        target/debug/berth-conformance {{ backend }} {{ filter }}
+        {{ if backend == 'fake' { '' } else { vm_slot } }} "{{ justfile_directory() }}/target/debug/berth-conformance" {{ backend }} {{ filter }}
 
 # Run crates/berth-e2e/tests/<file>.rs. Its `//! fixtures:` line names the flake packages it needs.
-e2e file *args:
+e2e file *args: test-bins
     #!/usr/bin/env bash
     set -euo pipefail
     source="crates/berth-e2e/tests/{{ file }}.rs"
     [[ -f $source ]] || { echo "no such test: $source" >&2; exit 2; }
-    cargo build --workspace --bins
-    export BERTH_BIN_DIR="$PWD/target/debug" BERTH_FIXTURES="$PWD/target/fixtures"
-    BERTH_BUNDLE="$({{ nix }} build --no-link --print-out-paths .#berth-bundle)"
+    export BERTH_BIN_DIR="$PWD/target/debug" BERTH_FIXTURES="{{ fixture_dir }}"
+    "{{ just_executable() }}" fixtures berth-bundle $(sed -n 's|^//! fixtures: *||p' "$source")
+    BERTH_BUNDLE="$(readlink -f "$BERTH_FIXTURES/berth-bundle")"
     export BERTH_BUNDLE
-    mkdir -p "$BERTH_FIXTURES"
-    for name in $(sed -n 's|^//! fixtures: *||p' "$source"); do
-        {{ nix }} build --out-link "$BERTH_FIXTURES/$name" ".#$name"
-    done
-    cargo nextest run --profile e2e -p berth-e2e --test "{{ file }}" --run-ignored only {{ args }}
+    run=(cargo nextest run --profile e2e -p berth-e2e --test "{{ file }}" --run-ignored only)
+    # Compile before taking a VM slot, which must not wait for a compiler.
+    {{ build_slot }} "${run[@]}" --no-run
+    {{ vm_slot }} "${run[@]}" {{ args }}
+
+# Remove instances of end-to-end tests that were killed before they could clean up.
+e2e-gc:
+    scripts/e2e-gc
 
 # Run nix/tests/<name>.nix in virtual machines.
 vm name:
-    {{ nix }} build --no-link --print-build-logs ".#vmTests.{{ name }}"
+    {{ vm_slot }} {{ nix }} build --no-link --print-build-logs ".#vmTests.{{ name }}"

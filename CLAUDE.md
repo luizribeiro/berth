@@ -13,7 +13,8 @@ Run inside the dev shell (`direnv allow` or `nix develop`).
 - Format: `just fmt` (`nix fmt`, runs treefmt: rustfmt, taplo, nixfmt, deadnix, statix)
 - Dependency rules: `just deps`; WebAssembly build of the portable crates: `just wasm`
 - Generated files: `just schema`, and `just bless` for goldens
-- Slow tests: `just conformance <backend>`, `just e2e <file>`, `just vm <name>`
+- Slow tests: `just conformance <backend>`, `just e2e <file>`, `just vm <name>`;
+  `just e2e-gc` removes what killed runs left behind
 - Full gate: `just check` (`nix flake check` and `just wasm`)
 
 Before each commit, run `just lint` and `just test`; the pre-commit hook runs

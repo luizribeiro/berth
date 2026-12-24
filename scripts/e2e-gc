@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# Removes the units, sockets and directories of test instances whose test process is gone.
+# An instance is a directory /tmp/berth-test-<random> with the pid of its test in state/owner.pid.
+set -euo pipefail
+root=${BERTH_TEST_ROOT:-/tmp}
+runtime=${XDG_RUNTIME_DIR:-/run/user/$UID}
+shopt -s nullglob
+
+for dir in "$root"/berth-test-*/; do
+  dir=${dir%/} name=${dir##*/}
+  # The name ends up in unit globs and in rm.
+  [[ $name =~ ^berth-test-[a-z0-9]+$ && -O $dir && ! -L $dir ]] || continue
+  pid=$(cat "$dir/state/owner.pid" 2>/dev/null) || continue
+  [[ $pid =~ ^[0-9]+$ ]] || continue
+  [[ -d /proc/$pid ]] && continue
+  echo "removing $name (its test, process $pid, is gone)"
+  systemctl --user kill --signal=KILL "berth-$name-*" 2>/dev/null || true
+  systemctl --user stop "berth-$name-*" 2>/dev/null || true
+  units=("$runtime/systemd/user/berth-$name-"*)
+  if ((${#units[@]})); then
+    rm -rf -- "${units[@]}"
+    systemctl --user daemon-reload
+  fi
+  rm -rf -- "$runtime/berth/$name" "$dir"
+done
