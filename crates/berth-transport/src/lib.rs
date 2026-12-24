@@ -3,6 +3,7 @@
 
 mod http;
 mod memory;
+mod stream;
 #[cfg(test)]
 mod testing;
 mod traits;
@@ -10,6 +11,10 @@ mod unix;
 
 pub use http::{DigestBody, DigestMismatch, MAX_HEAD, ServerLimits, send, serve, serve_stream};
 pub use memory::MemoryTransport;
+pub use stream::{
+    ApiStream, MAX_DATA, StreamError, StreamReceiver, StreamSender, UPGRADE_HEADER, UpgradeError,
+    UpgradeReply, accept_upgrade, request_upgrade,
+};
 pub use traits::{
     BoxIo, Connection, DialError, Dialer, HelloSource, Incoming, Io, Listener, PathInfo,
     PeerAdmission, PeerIdentity,

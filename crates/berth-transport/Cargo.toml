@@ -8,6 +8,7 @@ description = "Byte streams between a client and a node, whatever carries them"
 
 [dependencies]
 async-trait.workspace = true
+berth-api.workspace = true
 berth-auth.workspace = true
 berth-fleet-core.workspace = true
 berth-types.workspace = true
@@ -32,6 +33,7 @@ tokio-util.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
+proptest.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread"] }
 
