@@ -871,6 +871,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "berth-vmctl"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "berth-agent-proto",
+ "berth-hostfx",
+ "berth-ops",
+ "berth-privd-proto",
+ "berth-types",
+ "berth-vmm-proto",
+ "clap",
+ "postcard",
+ "rustix",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "berth-vmm-proto"
 version = "0.1.0"
 dependencies = [
