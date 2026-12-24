@@ -1,8 +1,9 @@
 //! The only program of berth that changes its account. It reads what berth applied for a VM, opens
-//! what the VM may use, gives up every privilege, and becomes the VMM or the proxy.
+//! what the VM may use, gives up every privilege, and becomes the VMM, the network or the proxy.
 
 mod descriptors;
 mod files;
+mod net;
 mod privileges;
 mod qcow2;
 mod vmm;
@@ -44,6 +45,7 @@ fn refused(reason: impl Into<String>) -> anyhow::Error {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Role {
     Vmm,
+    Net,
     Proxy,
 }
 
@@ -76,6 +78,7 @@ fn parse(args: &[OsString]) -> Option<(Role, VmId)> {
     let [flag, role, vm] = args else { return None };
     let role = match role.to_str()? {
         "vmm" => Role::Vmm,
+        "net" => Role::Net,
         "proxy" => Role::Proxy,
         _ => return None,
     };
@@ -85,13 +88,14 @@ fn parse(args: &[OsString]) -> Option<(Role, VmId)> {
 /// Returns only without a program to become.
 fn run(args: &[OsString]) -> anyhow::Result<()> {
     let (role, vm) =
-        parse(args).ok_or_else(|| anyhow!("usage: berth-launch --role vmm|proxy <vm>"))?;
+        parse(args).ok_or_else(|| anyhow!("usage: berth-launch --role vmm|net|proxy <vm>"))?;
     descriptors::close_inherited_on_exec()?;
     let paths = Paths::from_env(&ProcessEnv)?;
     let launcher = Launcher::load(paths, vm)?;
     prepare_runtime(&launcher.paths, &launcher.vm)?;
     match role {
         Role::Vmm => vmm::run(&launcher),
+        Role::Net => net::run(&launcher),
         Role::Proxy => launcher.proxy(),
     }
 }
@@ -160,7 +164,11 @@ mod tests {
     fn arguments_name_a_role_and_a_vm() {
         let vm = "01234567-89ab-7def-8123-456789abcdef";
         let args = |args: &[&str]| args.iter().map(Into::into).collect::<Vec<OsString>>();
-        for (name, role) in [("vmm", Role::Vmm), ("proxy", Role::Proxy)] {
+        for (name, role) in [
+            ("vmm", Role::Vmm),
+            ("net", Role::Net),
+            ("proxy", Role::Proxy),
+        ] {
             let parsed = parse(&args(&["--role", name, vm]));
             assert_eq!(parsed, Some((role, vm.parse().unwrap())));
         }

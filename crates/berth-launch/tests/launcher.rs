@@ -16,11 +16,13 @@ use berth_hostfx::{
     Bundle, Executor, MemoryUnits, Paths, StartRecord, find_volume, prepare_user, read_start,
 };
 use berth_privd_proto::{
-    Arg, BundleProgram, CoreRequest, HostMode, HostRequest, LaunchLimits, LaunchProcess,
-    LaunchResource, LaunchResourceKind, LaunchStop, PoolId, ProcessRole, RenderedLaunch,
-    SidecarRole, SlotName, SocketFile, StorageRequest, VolumeFormat, VolumeOp,
+    Arg, BundleProgram, CoreRequest, HostForward, HostMode, HostRequest, LaunchLimits,
+    LaunchProcess, LaunchResource, LaunchResourceKind, LaunchStop, NetProcess, PoolId, ProcessRole,
+    RenderedLaunch, SidecarRole, SlotName, SocketFile, StorageRequest, VolumeFormat, VolumeOp,
 };
-use berth_types::{Blake3, Generation, GiB, MiB, Millis, Name, UnixMillis, VmId, VolumeId};
+use berth_types::{
+    Blake3, Generation, GiB, Mac, MiB, Millis, Name, Protocol, UnixMillis, VmId, VolumeId,
+};
 use rustix::io::{FdFlags, fcntl_setfd};
 use tempfile::TempDir;
 
@@ -407,6 +409,35 @@ fn a_sidecar_that_ends_early_stops_the_start() {
     let seen = host.seen("vhost-device-vsock");
     assert_eq!(seen.all("arg "), ["--vm"]);
     assert_eq!(seen.all("env "), [""; 0]);
+}
+
+#[test]
+fn a_vm_without_a_nic_needs_no_network() {
+    let host = Host::new();
+    host.apply();
+    host.succeeds("net");
+    assert!(!host.seen_file("passt").exists());
+}
+
+#[test]
+fn the_network_serves_the_forwards_of_the_launch_file() {
+    let mut host = Host::new();
+    host.launch.net = Some(NetProcess {
+        mac: Mac::new([2, 0, 0, 0, 0, 1]),
+        forwards: vec![HostForward {
+            protocol: Protocol::Tcp,
+            host: "127.0.0.1:2222".parse().unwrap(),
+            guest_port: 22,
+        }],
+    });
+    host.apply();
+    host.succeeds("net");
+    let seen = host.seen("passt");
+    let args = seen.all("arg ");
+    assert!(args.contains(&"127.0.0.1/2222:22"), "{args:?}");
+    assert!(args.contains(&"--no-map-gw"), "{args:?}");
+    assert_eq!(seen.all("env "), [""; 0]);
+    assert_eq!(seen.status("CapEff"), "0000000000000000");
 }
 
 #[test]
