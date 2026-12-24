@@ -1,0 +1,96 @@
+# A crate may use crates of lower layers, and of its own layer where `peers` is true.
+
+[[layer]]
+name = "portable"
+peers = true
+# Must build for wasm32-unknown-unknown.
+portable = true
+crates = [
+  "berth-agent-proto",
+  "berth-api",
+  "berth-auth",
+  "berth-caps",
+  "berth-fleet-core",
+  "berth-lower",
+  "berth-node-core",
+  "berth-ops",
+  "berth-privd-proto",
+  "berth-spec",
+  "berth-translate",
+  "berth-types",
+  "berth-vmm-proto",
+]
+
+[[layer]]
+name = "platform"
+peers = true
+crates = [
+  "berth-backend-ch",
+  "berth-backend-fake",
+  "berth-backend-qemu",
+  "berth-client",
+  "berth-converge",
+  "berth-host",
+  "berth-hostfx",
+  "berth-service",
+  "berth-store",
+  "berth-transport",
+  "berth-transport-iroh",
+]
+
+# Services reach each other through the traits of berth-service, never directly.
+[[layer]]
+name = "services"
+peers = false
+crates = [
+  "berth-access",
+  "berth-fleet",
+  "berth-node",
+  "berth-relay",
+  "berth-storage",
+  "berth-workload",
+]
+
+[[layer]]
+name = "binaries"
+peers = false
+crates = [
+  "berth",
+  "berth-agent",
+  "berth-launch",
+  "berth-privd",
+  "berth-vmctl",
+  "berth-vmm-proxy",
+  "berthd",
+]
+
+[[layer]]
+name = "tools"
+peers = false
+crates = ["berth-conformance", "berth-e2e", "xtask"]
+
+# A laptop that only talks to a fleet must not need anything of a hypervisor.
+[[closure]]
+name = "client"
+roots = ["berth", "berth-client", "berth-converge"]
+workspace = [
+  "berth-api",
+  "berth-auth",
+  "berth-caps",
+  "berth-client",
+  "berth-converge",
+  "berth-fleet-core",
+  "berth-spec",
+  "berth-transport",
+  "berth-transport-iroh",
+  "berth-types",
+]
+forbid = ["axum", "rusqlite", "zbus"]
+forbid-features = { iroh-relay = ["server"] }
+
+# Everything in here runs as root.
+[[closure]]
+name = "privileged"
+roots = ["berth-privd"]
+workspace = ["berth-hostfx", "berth-privd-proto", "berth-types"]
+forbid = ["hyper", "iroh", "rusqlite", "serde_json", "tokio", "zbus"]
