@@ -527,10 +527,13 @@ fn an_interrupted_volume_is_made_again() {
         pool: pool(),
         size: GiB(size),
     };
-    assert_eq!(
-        host.ok(blank(1)),
-        HostReply::Volume(VolumeReply::Created { bytes: 1 << 30 })
-    );
+    for _ in 0..2 {
+        assert_eq!(
+            host.ok(blank(1)),
+            HostReply::Volume(VolumeReply::Created { bytes: 1 << 30 })
+        );
+    }
+    assert_eq!(host.refused(blank(2)), RefusalKind::Exists);
     assert_eq!(host.refused(overlay(70, 1)), RefusalKind::Exists);
 }
 

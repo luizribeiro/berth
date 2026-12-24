@@ -391,7 +391,17 @@ impl<U: UnitManager> Executor<U> {
             }
             VolumeOp::CreateBlank { id, vm, pool, size } => {
                 let record = new_record(vm, Purpose::Disk, VolumeFormat::Raw);
-                self.create(&pool, &id, record, |file| set_size(file, size))
+                match self.create(&pool, &id, record, |file| set_size(file, size))? {
+                    HostReply::Volume(VolumeReply::Created { bytes })
+                        if size.checked_bytes() != Some(bytes) =>
+                    {
+                        Err(refuse(
+                            RefusalKind::Exists,
+                            format!("volume {id} exists and has {bytes} bytes"),
+                        ))
+                    }
+                    reply => Ok(reply),
+                }
             }
             VolumeOp::CreateNvram { id, vm, pool } => {
                 let record = new_record(Some(vm), Purpose::Nvram, VolumeFormat::Raw);
