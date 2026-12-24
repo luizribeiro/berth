@@ -50,6 +50,9 @@
           cargoClippyExtraArgs = "--all-targets -- --deny warnings";
         });
         nextest = craneLib.cargoNextest (withArtifacts { });
+        doc = craneLib.cargoDoc (withArtifacts {
+          env.RUSTDOCFLAGS = "--deny warnings";
+        });
       };
     };
 }
