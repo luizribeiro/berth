@@ -9,7 +9,7 @@ use std::{
     cell::Cell,
     fs::{self, File},
     io::Read,
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::Command,
     rc::Rc,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -20,7 +20,9 @@ use berth_backend_qemu::{QemuArgv, QemuEndpoint, QemuFacts, QemuLower, QemuTrans
 use berth_caps::{CapReport, PlatformFacts};
 use berth_hostfx::{find_volume, read_start};
 use berth_lower::{LaunchPlan, Lower, LowerInput, RuntimeView, SocketFile, native_plan, props};
-use berth_privd_proto::{CoreRequest, LaunchResourceKind, PoolId, StorageRequest, VolumeFormat};
+use berth_privd_proto::{
+    BundleProgram, CoreRequest, LaunchResourceKind, PoolId, StorageRequest, VolumeFormat,
+};
 use berth_spec::{GuestAbi, ResolvedVmSpec};
 use berth_translate::{EndpointInfo, InProcess, campaign::Campaign};
 use berth_types::{Epoch, Incarnation, Millis, Name, PciAddr, Sha256, UnixMillis, VmId};
@@ -129,6 +131,10 @@ impl QemuBench {
             last: None,
             full: false,
         })
+    }
+
+    pub fn program(&self, program: BundleProgram) -> anyhow::Result<&Path> {
+        self.host.program(program)
     }
 
     pub fn socket(&self, socket: SocketFile) -> PathBuf {

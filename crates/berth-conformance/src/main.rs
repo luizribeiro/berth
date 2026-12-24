@@ -6,6 +6,7 @@ mod cases;
 mod fake;
 mod guest;
 mod namespace;
+mod net;
 mod qemu;
 
 use std::{path::PathBuf, process::ExitCode};

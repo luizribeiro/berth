@@ -14,6 +14,7 @@ use crate::{
     cases::{Case, running},
     guest,
     namespace::namespace,
+    net::{guest_cannot_reach_the_hosts_loopback, guest_reaches_the_hosts_resolver},
 };
 
 macro_rules! catalogue {
@@ -29,6 +30,8 @@ catalogue![
     vmm_has_an_account_of_its_own,
     full_pool_pauses_the_guest,
     statistics,
+    guest_cannot_reach_the_hosts_loopback,
+    guest_reaches_the_hosts_resolver,
 ];
 
 /// `EX_CONFIG`, with which the launcher says that starting again would not help.
