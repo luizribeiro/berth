@@ -263,6 +263,21 @@ impl Target {
         target
     }
 
+    /// Something that is only known to be below these paths.
+    pub(crate) fn within(paths: impl IntoIterator<Item = ScopePath>) -> Self {
+        let mut paths: Vec<_> = paths.into_iter().collect();
+        paths.push(ScopePath::Root);
+        Self {
+            paths,
+            ..Self::new(TargetKind::Workload, ScopePath::Root)
+        }
+    }
+
+    pub(crate) fn also_within(mut self, paths: impl IntoIterator<Item = ScopePath>) -> Self {
+        self.paths.extend(paths);
+        self
+    }
+
     pub(crate) fn covered(mut self, nodes: &Nodes) -> Self {
         self.paths = self.coverage(nodes);
         self

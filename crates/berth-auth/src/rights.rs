@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use berth_types::{Name, NodeId, TokenId, UnixMillis};
 
 use crate::{
@@ -167,6 +169,33 @@ impl Rights {
         Some(AllowReason::Acl {
             entry: held.source.clone(),
         })
+    }
+
+    /// Whether these rights include every privilege everywhere.
+    pub fn is_admin(&self) -> bool {
+        let Self::Held { layers, ceiling } = self else {
+            return *self == Self::Everything;
+        };
+        let admin = BuiltinRole::Admin.privileges();
+        let covers = |holdings: &Vec<Holding>| {
+            let held: PrivilegeSet = (holdings.iter())
+                .filter(|held| held.path == ScopePath::Root && held.propagate)
+                .flat_map(|held| held.privileges.iter().copied())
+                .collect();
+            admin.is_subset(&held)
+        };
+        !layers.is_empty()
+            && layers.iter().all(covers)
+            && ceiling
+                .as_ref()
+                .is_none_or(|ceiling| admin.is_subset(ceiling))
+    }
+
+    pub fn paths(&self) -> BTreeSet<&ScopePath> {
+        let Self::Held { layers, .. } = self else {
+            return BTreeSet::new();
+        };
+        layers.iter().flatten().map(|held| &held.path).collect()
     }
 }
 

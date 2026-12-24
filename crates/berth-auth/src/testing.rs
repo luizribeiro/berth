@@ -10,8 +10,8 @@ use proptest::prelude::*;
 use crate::{
     AclSpec, AuthContext, Ceilings, Creator, Demand, DeviceSpec, GUEST_GRANTABLE, GrantResolved,
     GrantSpec, GroupSpec, NodeCeiling, NodeFacts, Nodes, OwnerChain, OwnerLink, Policy,
-    PolicyError, PolicyObject, PolicySpec, Principal, PublicKey, Signer as _, SoftwareKey, Subject,
-    TokenRole, TokenSpec, UserSpec, UserVia, WorkloadId,
+    PolicyError, PolicyObject, PolicySpec, Principal, Privilege, PublicKey, RoleSpec, Signer as _,
+    SoftwareKey, Subject, TokenRole, TokenSpec, UserSpec, UserVia, WorkloadId,
 };
 
 pub fn key(n: u8) -> SoftwareKey {
@@ -248,6 +248,16 @@ impl World {
 
     pub fn allow(&mut self, called: &str, path: &str, subject: Subject, role: &str) {
         self.put(called, acl(path, subject, role, true));
+    }
+
+    pub fn role(&mut self, called: &str, privileges: &[Privilege]) {
+        self.put(
+            called,
+            PolicySpec::Role(RoleSpec {
+                privileges: privileges.iter().copied().collect(),
+                ..Default::default()
+            }),
+        );
     }
 }
 

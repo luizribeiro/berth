@@ -4,6 +4,7 @@
 mod authorize;
 mod ceilings;
 mod demand;
+mod handout;
 mod key;
 mod lease;
 mod node;
@@ -24,6 +25,7 @@ pub use authorize::{
 };
 pub use ceilings::{Ceilings, NodeCeiling};
 pub use demand::{DelegateSpec, Demand};
+pub use handout::{check_node_change, check_policy_change};
 pub use key::{PublicKey, SignError, Signature, Signer, SoftwareKey};
 pub use lease::{Lease, LeaseAsk, LeaseBook, Usage};
 pub use node::{NodeFacts, Nodes};
