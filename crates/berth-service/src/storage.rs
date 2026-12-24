@@ -8,10 +8,12 @@ use berth_api::{
     Applied, Image, ImageSpec, Problem, PutRequest, StoragePool, StoragePoolSpec, Volume,
     VolumeSpec,
 };
-use berth_auth::{Permit, Principal, Target};
+use berth_auth::{OwnerChain, Permit, Principal, Target};
 use berth_fleet_core::ImageFacts;
 use berth_spec::{CloudInitSpec, ImageRef};
-use berth_types::{Arch, GuestMetadata, ImageFormat, Name, NodeId, Sha256, VolumeRef};
+use berth_types::{
+    Arch, GiB, GuestMetadata, ImageFormat, Name, NodeId, Sha256, VmId, VolumeId, VolumeRef,
+};
 use tokio::io::AsyncRead;
 
 use crate::WriteOptions;
@@ -36,6 +38,28 @@ pub enum ImageSource {
 pub struct ImageContent {
     pub facts: ImageFacts,
     pub bytes: BoxRead,
+}
+
+/// The image under a volume, which cannot be read without it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct VolumeBase {
+    pub digest: Sha256,
+    pub format: ImageFormat,
+}
+
+/// A disk that was made with a VM and stays when the VM goes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KeptVolume {
+    pub id: VolumeId,
+    pub vm: VmId,
+    pub project: Name,
+    /// The volume gets another name if this one is taken.
+    pub name: Name,
+    pub storage: Name,
+    pub size: GiB,
+    pub base: Option<VolumeBase>,
+    /// Who answers for the VM answers for the volume.
+    pub chain: OwnerChain,
 }
 
 /// Images, volumes and storage pools of this node. Lists return everything, and the caller
@@ -90,6 +114,16 @@ pub trait StorageService: Send + Sync {
         options: WriteOptions,
     ) -> Result<Applied<Volume>, Problem>;
     async fn delete_volume(&self, permit: &Permit, options: WriteOptions) -> Result<(), Problem>;
+
+    /// Gives a disk of a VM a record of its own. The VM still has it attached, and gives it back when
+    /// it goes. Repeating this changes nothing.
+    async fn keep_volume(&self, _volume: KeptVolume) -> Result<(), Problem> {
+        Err(Problem::not_implemented("keeping the volumes of a VM"))
+    }
+    /// What [`Self::keep_volume`] said about the volume.
+    async fn volume_base(&self, _volume: VolumeId) -> Result<Option<VolumeBase>, Problem> {
+        Ok(None)
+    }
 
     async fn pool_target(&self, pool: &Name) -> Result<Target, Problem>;
     async fn pools(&self, principal: &Principal) -> Result<Vec<StoragePool>, Problem>;

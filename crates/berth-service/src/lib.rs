@@ -23,7 +23,9 @@ pub use deps::{Backend, Clock, Deps, Late, NodeIdentity, Services, SystemClock};
 pub use fleet::{FanoutCaller, FanoutReply, FleetService, ForwardReply, ForwardRequest};
 pub use needs::{Ask, Needs};
 pub use placement::{Admission, ManagedBinding, PlacementService};
-pub use storage::{BoxRead, ImageContent, ImageSource, ImportImage, StorageService};
+pub use storage::{
+    BoxRead, ImageContent, ImageSource, ImportImage, KeptVolume, StorageService, VolumeBase,
+};
 pub use vm::{
     DeleteOptions, PowerOptions, PowerVerb, StreamFrame, StreamRequest, VmService, VmStream,
 };
