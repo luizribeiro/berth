@@ -1,0 +1,33 @@
+[package]
+name = "berth-auth"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "Signatures, principals, policy and the one authorization decision"
+
+[features]
+default = ["schema"]
+schema = []
+
+[dependencies]
+berth-types = { workspace = true, features = ["schema"] }
+blake3.workspace = true
+data-encoding.workspace = true
+p256.workspace = true
+postcard.workspace = true
+rand_core.workspace = true
+schemars.workspace = true
+serde.workspace = true
+sha2.workspace = true
+subtle.workspace = true
+thiserror.workspace = true
+zeroize.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+rand.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true
