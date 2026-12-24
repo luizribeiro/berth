@@ -10,5 +10,33 @@ description = "Command-line interface for the berth virtualization platform"
 name = "berth"
 path = "src/main.rs"
 
+[dependencies]
+anyhow.workspace = true
+berth-api.workspace = true
+berth-auth.workspace = true
+berth-client.workspace = true
+berth-converge.workspace = true
+berth-fleet-core.workspace = true
+berth-spec.workspace = true
+berth-types.workspace = true
+clap.workspace = true
+clap_complete.workspace = true
+futures-util.workspace = true
+jiff.workspace = true
+rustix = { workspace = true, features = ["fs", "process", "termios"] }
+serde.workspace = true
+serde_json.workspace = true
+similar.workspace = true
+tokio = { workspace = true, features = [
+  "io-std",
+  "io-util",
+  "macros",
+  "process",
+  "rt-multi-thread",
+  "signal",
+  "sync",
+  "time",
+] }
+
 [lints]
 workspace = true
