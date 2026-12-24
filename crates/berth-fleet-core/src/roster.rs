@@ -133,6 +133,10 @@ impl KeyDirectory for Roster {
         self.fleet
     }
 
+    fn home(&self) -> NodeId {
+        self.home
+    }
+
     fn key(&self, id: &SignerId) -> Option<KeyRecord> {
         self.keys.get(id).cloned()
     }

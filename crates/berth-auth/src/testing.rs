@@ -3,15 +3,17 @@
 use std::{collections::BTreeSet, sync::OnceLock};
 
 use berth_types::{
-    DeviceId, GiB, Incarnation, Labels, MiB, Name, NodeId, Sha256, TokenId, UnixMillis, VmId,
+    DeviceId, FleetId, GiB, Incarnation, Labels, MiB, Name, NodeId, Sha256, TokenId, UnixMillis,
+    VmId,
 };
 use proptest::prelude::*;
 
 use crate::{
     AclSpec, AuthContext, Ceilings, Creator, Demand, DeviceSpec, GUEST_GRANTABLE, GrantResolved,
-    GrantSpec, GroupSpec, NodeCeiling, NodeFacts, Nodes, OwnerChain, OwnerLink, Policy,
-    PolicyError, PolicyObject, PolicySpec, Principal, Privilege, PublicKey, RoleSpec, Signer as _,
-    SoftwareKey, Subject, TokenRole, TokenSpec, UserSpec, UserVia, WorkloadId,
+    GrantSpec, GroupSpec, KeyDirectory, KeyRecord, NodeCeiling, NodeFacts, Nodes, OwnerChain,
+    OwnerLink, Policy, PolicyError, PolicyObject, PolicySpec, Principal, Privilege, PublicKey,
+    RoleSpec, Signer as _, SignerId, SoftwareKey, Subject, TokenRole, TokenSpec, UserSpec, UserVia,
+    WorkloadId,
 };
 
 pub fn key(n: u8) -> SoftwareKey {
@@ -343,4 +345,58 @@ pub fn ceilings_of(world: &World) -> Ceilings {
         .spec
         .ceilings
         .clone()
+}
+
+pub fn fleet() -> FleetId {
+    FleetId::new([7; 16])
+}
+
+impl KeyDirectory for World {
+    fn fleet(&self) -> FleetId {
+        fleet()
+    }
+
+    fn home(&self) -> NodeId {
+        node(1)
+    }
+
+    fn key(&self, id: &SignerId) -> Option<KeyRecord> {
+        match id {
+            SignerId::Device(id) => self.policy.device(id).map(|(name, device)| KeyRecord {
+                key: device.public_key,
+                owner: Some(device.user.clone()),
+                name: name.clone(),
+                revoked: device.revoked,
+                not_after: device.not_after,
+                roles_ceiling: device.roles_ceiling.clone(),
+            }),
+            SignerId::Token(id) => self.policy.token(id).map(|(name, token)| KeyRecord {
+                key: token.public_key,
+                owner: Some(token.owner.clone()),
+                name: name.clone(),
+                revoked: token.revoked,
+                not_after: token.expires_at,
+                roles_ceiling: None,
+            }),
+            SignerId::Node(id) => {
+                let known = self.nodes.get(id)?;
+                Some(KeyRecord {
+                    key: (1..=3)
+                        .map(public)
+                        .find(|key| NodeId::from_digest(&key.digest()) == *id)?,
+                    owner: None,
+                    name: known.name.clone(),
+                    revoked: false,
+                    not_after: None,
+                    roles_ceiling: None,
+                })
+            }
+        }
+    }
+
+    fn local_user(&self, node: &NodeId, uid: u32) -> Option<Name> {
+        self.policy
+            .local_user(&self.nodes.get(node)?.name, uid)
+            .cloned()
+    }
 }

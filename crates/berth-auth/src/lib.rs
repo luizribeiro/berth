@@ -1,5 +1,4 @@
 //! Who is asking, what they may do, and the only function that decides.
-#![allow(clippy::todo)]
 
 mod authorize;
 mod ceilings;
@@ -11,6 +10,7 @@ mod node;
 mod policy;
 mod principal;
 mod privilege;
+mod replay;
 mod request;
 mod rights;
 mod scope;
@@ -18,6 +18,8 @@ mod signed;
 mod target;
 #[cfg(test)]
 mod testing;
+#[cfg(test)]
+mod vectors;
 
 pub use authorize::{
     AccessRequest, AllowReason, AuthContext, Denied, DenyCode, GuestExposure, Permit,
@@ -36,10 +38,12 @@ pub use policy::{
 };
 pub use principal::{Creator, OwnerChain, OwnerLink, Principal, UserVia, WorkloadId};
 pub use privilege::{BuiltinRole, GUEST_GRANTABLE, Privilege, PrivilegeSet};
+pub use replay::{NonceUse, ReplayCache};
 pub use request::{
     BodyDigest, CLOCK_SKEW, COVERED_HEADERS, ChannelPrincipal, KeyDirectory, KeyRecord,
-    MAX_PROOF_LIFETIME, NonceUse, ObservedBody, ReplayCache, RequestProof, RequestTarget,
-    RequestView, SignerId, VerifyContext, verify_request,
+    MAX_PROOF_LIFETIME, ObservedBody, RequestProof, RequestTarget, RequestView, SignerId,
+    VerifiedRequest, VerifyContext, headers_digest, is_placed, principal_of, verify_proof,
+    verify_request,
 };
 pub use scope::{NodeRef, ScopePath};
 pub use signed::{Signed, SignedPayload, Verified, VerifyError};
