@@ -14,7 +14,9 @@ use berth_auth::{
 };
 use berth_client::{Client, ConnectOptions, Context, KeyKind, KeyRef, RequestSigner};
 use berth_fleet_core::NodeAddr;
-use berth_transport::{DigestBody, MemoryTransport, PeerIdentity, ServerLimits, serve};
+use berth_transport::{
+    DigestBody, MemoryTransport, PeerIdentity, ServerLimits, StreamSender, accept_upgrade, serve,
+};
 use berth_types::{DeviceId, FleetId, Name, NodeId, UnixMillis};
 use bytes::Bytes;
 use http::{HeaderMap, Request, Response, StatusCode};
@@ -83,6 +85,8 @@ impl Seen {
 pub enum Answer {
     Json(u16, String),
     Raw(u16, &'static str),
+    /// Accepts the stream, sends one message and closes it.
+    Stream(&'static str),
     /// Drops the connection without a reply.
     HangUp,
     /// Never replies.
@@ -241,9 +245,10 @@ impl Fleet {
 /// `None` hangs up.
 async fn handle(
     state: Arc<NodeState>,
-    request: Request<Incoming>,
+    mut request: Request<Incoming>,
 ) -> Result<Response<Full<Bytes>>, std::io::Error> {
     assert!(request.extensions().get::<PeerIdentity>().is_some());
+    let upgrade = accept_upgrade(&mut request).ok();
     let (head, body) = request.into_parts();
     let token = head.headers.get(PROOF_HEADER);
     let token = token.map(|token| token.to_str().unwrap().to_owned());
@@ -316,8 +321,23 @@ async fn handle(
         Answer::Raw(status, body) => (status, body.to_owned()),
         Answer::HangUp => return Err(std::io::ErrorKind::ConnectionAborted.into()),
         Answer::Silence => std::future::pending().await,
+        Answer::Stream(message) => {
+            let (reply, io) = upgrade.expect("a request for a stream");
+            tokio::spawn(async move {
+                let io = io.await.unwrap();
+                let stream = berth_transport::ApiStream::server(io).await;
+                greet(stream.split().0, message).await;
+            });
+            return Ok(reply.map(|_| Full::default()));
+        }
     };
     let mut reply = Response::new(Full::from(body));
     *reply.status_mut() = StatusCode::from_u16(status).unwrap();
     Ok(reply)
+}
+
+async fn greet(mut stream: StreamSender, message: &'static str) {
+    let channel = berth_api::StreamChannel::Stdout;
+    stream.send(channel, message.into()).await.unwrap();
+    stream.close().await.unwrap();
 }

@@ -5,12 +5,14 @@ use std::{
 };
 
 use berth_api::{
-    AuthKind, NoPath, Op, OpScope, PathParams, Payload, PayloadKind, PlanReply, Problem,
-    ProblemCode, RosterPage, RosterQuery, ops::ROSTER_GET,
+    AuthKind, NoBody, NoPath, Op, OpScope, PathParams, Payload, PayloadKind, PlanReply, Problem,
+    ProblemCode, RosterPage, RosterQuery, Upgrade, ops::ROSTER_GET,
 };
 use berth_auth::{NodeRef, RequestTarget, SignerId, SoftwareKey};
 use berth_fleet_core::{InviteToken, NodeAddr, Roster};
-use berth_transport::{BoxIo, Dialer, PathInfo, UnixDialer, send};
+use berth_transport::{
+    ApiStream, BoxIo, Dialer, PathInfo, UnixDialer, UpgradeReply, request_upgrade, send,
+};
 use berth_transport_iroh::{IrohConfig, IrohTransport, PathPolicy};
 use berth_types::{Name, NodeId};
 use bytes::Bytes;
@@ -23,7 +25,8 @@ use serde::{Serialize, de::DeserializeOwned};
 use tokio::time::{sleep, timeout};
 
 use crate::{
-    ClientError, Context, ContextStore, GUEST_SOCKET, RequestSigner, Selection, Upload,
+    ClientError, Context, ContextStore, EventStream, GUEST_SOCKET, RequestSigner, Selection,
+    Upload,
     draft::{Content, Draft, Extras},
     place::{Placed, candidates, learn},
     route::{Destination, Learned, Route, address, verify_roster},
@@ -44,7 +47,7 @@ pub struct ConnectOptions {
     pub node: Option<NodeId>,
     /// Tags what this client creates, and lets it change what has that tag.
     pub manager: Option<Name>,
-    /// For a whole call. Uploads have no limit.
+    /// For a whole call, or until a stream opens. Uploads have no limit.
     pub timeout: Option<Duration>,
 }
 
@@ -62,6 +65,11 @@ struct Shared {
     route: Route,
     options: ConnectOptions,
     learned: Mutex<Learned>,
+}
+
+enum Reply {
+    Response(Response<Incoming>),
+    Stream(BoxIo),
 }
 
 impl Client {
@@ -265,6 +273,46 @@ impl Client {
         decode(&self.collect(&mut draft, node, reply).await?)
     }
 
+    pub async fn stream<P, Q>(
+        &self,
+        op: &Op<P, Q, NoBody, Upgrade>,
+        path: P,
+        query: Q,
+    ) -> Result<ApiStream, ClientError>
+    where
+        P: PathParams,
+        Q: Serialize,
+    {
+        let mut draft = Draft::new(op, &path, &query, Content::Empty)?;
+        match self.open(&mut draft).await? {
+            Reply::Stream(io) => Ok(ApiStream::client(io).await),
+            Reply::Response(reply) => Err(ClientError::Reply(format!(
+                "{} instead of a stream",
+                reply.status()
+            ))),
+        }
+    }
+
+    /// Follows a reply that has one document per line and no end.
+    pub async fn watch<P, Q, R>(
+        &self,
+        op: &Op<P, Q, NoBody, R>,
+        path: P,
+        query: Q,
+    ) -> Result<EventStream<R>, ClientError>
+    where
+        P: PathParams,
+        Q: Serialize,
+        R: Payload + DeserializeOwned,
+    {
+        const { assert!(matches!(R::KIND, PayloadKind::Ndjson)) };
+        let mut draft = Draft::new(op, &path, &query, Content::Empty)?;
+        match self.open(&mut draft).await? {
+            Reply::Response(reply) => Ok(EventStream::new(reply.into_body())),
+            Reply::Stream(_) => Err(ClientError::Reply("a stream instead of events".into())),
+        }
+    }
+
     /// Fetches the roster and checks every signature in it.
     pub async fn roster(&self) -> Result<Arc<Roster>, ClientError> {
         let query = RosterQuery::default();
@@ -303,11 +351,16 @@ impl Client {
         self.shared.options.timeout.unwrap_or(DEFAULT_TIMEOUT)
     }
 
+    /// Runs a request until its reply begins.
+    async fn open(&self, draft: &mut Draft) -> Result<Reply, ClientError> {
+        match timeout(self.timeout(), self.execute(draft)).await {
+            Ok(reply) => Ok(reply?.1),
+            Err(_) => Err(draft.unanswered(ClientError::Timeout)),
+        }
+    }
+
     /// Sends the request where it belongs, and once more when that turns out to be elsewhere.
-    async fn execute(
-        &self,
-        draft: &mut Draft,
-    ) -> Result<(NodeId, Response<Incoming>), ClientError> {
+    async fn execute(&self, draft: &mut Draft) -> Result<(NodeId, Reply), ClientError> {
         let to = self.destination(draft).await?;
         let error = match self.exchange(&to, draft).await {
             Ok(reply) => return Ok((to.node.node, reply)),
@@ -478,11 +531,7 @@ impl Client {
 
     /// One request and its answer. A node that has just restarted refuses proofs from before,
     /// so the request is signed again once.
-    async fn exchange(
-        &self,
-        to: &Destination,
-        draft: &mut Draft,
-    ) -> Result<Response<Incoming>, ClientError> {
+    async fn exchange(&self, to: &Destination, draft: &mut Draft) -> Result<Reply, ClientError> {
         match self.attempt(to, draft).await {
             Err(ClientError::Api(problem)) if problem.code == ProblemCode::ProofStale => {
                 self.attempt(to, draft).await
@@ -491,13 +540,10 @@ impl Client {
         }
     }
 
-    async fn attempt(
-        &self,
-        to: &Destination,
-        draft: &mut Draft,
-    ) -> Result<Response<Incoming>, ClientError> {
+    async fn attempt(&self, to: &Destination, draft: &mut Draft) -> Result<Reply, ClientError> {
         let io = self.open_stream(&to.node).await?;
-        let (mut head, digest) = draft.head(&self.extras)?;
+        let upgrade = draft.spec.reply == PayloadKind::Upgrade;
+        let (mut head, digest) = draft.head(&self.extras, upgrade)?;
         if let (Route::Fleet { signer, .. }, Some(target), true) =
             (&self.shared.route, &to.target, needs_proof(draft.spec.auth))
         {
@@ -509,11 +555,19 @@ impl Client {
         let (body, returned) = draft.body().await?;
         let request = head.map(|()| body);
         draft.sent = true;
-        let reply = send(io, request)
-            .await
-            .map_err(|error| draft.unanswered(ClientError::Lost(error.to_string())))?;
+        let reply = if upgrade {
+            match request_upgrade(io, request).await {
+                Ok(UpgradeReply::Accepted(io)) => return Ok(Reply::Stream(io)),
+                Ok(UpgradeReply::Refused(reply)) => Ok(reply),
+                Err(error) => Err(error.into()),
+            }
+        } else {
+            let lost = |error: hyper::Error| ClientError::Lost(error.to_string());
+            send(io, request).await.map_err(lost)
+        };
+        let reply = reply.map_err(|error| draft.unanswered(error))?;
         if reply.status().is_success() {
-            return Ok(reply);
+            return Ok(Reply::Response(reply));
         }
         // A refusal is an answer: nothing was changed.
         draft.sent = false;
@@ -545,8 +599,11 @@ impl Client {
         &self,
         draft: &mut Draft,
         node: NodeId,
-        reply: Response<Incoming>,
+        reply: Reply,
     ) -> Result<Bytes, ClientError> {
+        let Reply::Response(reply) = reply else {
+            return Err(ClientError::Reply("a stream instead of a document".into()));
+        };
         let body = Limited::new(reply.into_body(), MAX_REPLY).collect().await;
         let bytes = body
             .map_err(|error| draft.unanswered(ClientError::Lost(error.to_string())))?

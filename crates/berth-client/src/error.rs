@@ -1,6 +1,6 @@
 use berth_api::Problem;
 use berth_auth::SignError;
-use berth_transport::DialError;
+use berth_transport::{DialError, StreamError, UpgradeError};
 use berth_types::NodeId;
 
 #[derive(Debug, thiserror::Error)]
@@ -27,6 +27,8 @@ pub enum ClientError {
     #[error("no answer in time")]
     Timeout,
     #[error(transparent)]
+    Stream(#[from] StreamError),
+    #[error(transparent)]
     Io(#[from] std::io::Error),
 }
 
@@ -43,5 +45,14 @@ impl ClientError {
 impl From<Problem> for ClientError {
     fn from(problem: Problem) -> Self {
         Self::Api(Box::new(problem))
+    }
+}
+
+impl From<UpgradeError> for ClientError {
+    fn from(error: UpgradeError) -> Self {
+        match error {
+            UpgradeError::Http(error) => Self::Lost(error.to_string()),
+            UpgradeError::Handshake(why) => Self::Reply(why.to_owned()),
+        }
     }
 }

@@ -2,6 +2,7 @@ use std::io;
 
 use berth_api::{MANAGER_HEADER, Method, Op, OpSpec, PathParams, Payload, ops::PLACEMENT_PLAN};
 use berth_auth::{BodyDigest, NodeRef};
+use berth_transport::UPGRADE_HEADER;
 use berth_types::{Blake3, Name, OperationId, VmRef};
 use bytes::Bytes;
 use http::{
@@ -138,7 +139,11 @@ impl Draft {
     }
 
     /// The request without its body, and the digest of the body.
-    pub(crate) fn head(&self, extras: &Extras) -> Result<(Request<()>, BodyDigest), ClientError> {
+    pub(crate) fn head(
+        &self,
+        extras: &Extras,
+        upgrade: bool,
+    ) -> Result<(Request<()>, BodyDigest), ClientError> {
         let mut request = Request::new(());
         *request.method_mut() = self.spec.method.key().parse().map_err(invalid_request)?;
         *request.uri_mut() = self.path_and_query.parse().map_err(invalid_request)?;
@@ -153,6 +158,9 @@ impl Draft {
         }
         if let Some(version) = extras.if_match.as_ref().filter(|_| !self.is_read()) {
             headers.insert(IF_MATCH, version.clone());
+        }
+        if upgrade {
+            headers.extend([UPGRADE_HEADER]);
         }
         Ok((request, self.content.digest()))
     }
