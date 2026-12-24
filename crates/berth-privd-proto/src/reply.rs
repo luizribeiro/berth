@@ -16,6 +16,8 @@ pub enum HostReply {
     },
     Facts(HostFactsRaw),
     Volume(VolumeReply),
+    /// The account that a VM's processes run as.
+    Uid(u32),
     Done,
     Units(Vec<UnitState>),
     Exit(Option<ExitRecord>),
@@ -34,11 +36,13 @@ pub struct HostFactsRaw {
     pub arch: Arch,
     pub kernel: String,
     pub kvm: bool,
+    /// The host is itself a virtual machine.
     pub nested: bool,
     pub cpu_vendor: String,
     pub cpu_model: String,
     pub cpu_threads: u16,
     pub memory: MiB,
+    /// Where the programs of the current bundle are.
     pub programs: BTreeMap<BundleProgram, String>,
 }
 
@@ -64,21 +68,21 @@ pub struct UnitState {
     pub vmm: ActiveState,
     pub proxy: ActiveState,
     pub net: ActiveState,
+    /// What the launcher last started. Zero before the first start.
     pub generation: Generation,
-    pub incarnation: Incarnation,
+    pub incarnation: Option<Incarnation>,
     /// systemd's InvocationID of the VMM unit.
     pub invocation: String,
 }
 
-/// Written by `berth-vmctl cleanup` when a VMM exits, with or without berthd.
+/// Written by `berth-vmctl cleanup` when a VMM exits, with or without berthd, and only from what
+/// systemd says.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ExitRecord {
     pub incarnation: Incarnation,
     pub code: Option<i32>,
     pub signal: Option<i32>,
     pub oom: bool,
-    /// The proxy's hint log, uninterpreted.
-    pub hints: Vec<u8>,
     pub at: UnixMillis,
 }
 
@@ -87,6 +91,13 @@ pub struct ExitRecord {
 pub struct HostRefusal {
     pub kind: RefusalKind,
     pub message: String,
+}
+
+impl ActiveState {
+    /// No process of the unit is left, and none is on its way.
+    pub const fn is_down(self) -> bool {
+        matches!(self, Self::Inactive | Self::Failed)
+    }
 }
 
 impl HostRefusal {
@@ -108,6 +119,8 @@ pub enum RefusalKind {
     NoSpace,
     DigestMismatch,
     Unsupported,
+    /// Sent to the berth-privd that serves the other half.
+    WrongInstance,
     Io,
     Internal,
 }

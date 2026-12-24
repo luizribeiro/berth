@@ -14,6 +14,7 @@ pub struct Bundle {
     cloud_hypervisor: Option<PathBuf>,
     vhost_device_vsock: PathBuf,
     passt: PathBuf,
+    vmm_proxy: PathBuf,
     ovmf_code: PathBuf,
     ovmf_vars: PathBuf,
     systemctl: PathBuf,
@@ -32,6 +33,7 @@ impl Bundle {
             BundleProgram::CloudHypervisor => self.cloud_hypervisor.as_deref(),
             BundleProgram::VhostDeviceVsock => Some(&self.vhost_device_vsock),
             BundleProgram::Passt => Some(&self.passt),
+            BundleProgram::VmmProxy => Some(&self.vmm_proxy),
         }
     }
 

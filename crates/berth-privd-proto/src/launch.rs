@@ -1,11 +1,10 @@
 use std::{fmt, net::SocketAddrV4, str::FromStr};
 
 use berth_types::{
-    Blake3, Generation, Incarnation, Mac, MiB, Millis, ParseError, Protocol, Sha256, VmId, VolumeId,
+    Blake3, Generation, GiB, ImageFormat, Mac, MiB, Millis, ParseError, Protocol, RuntimeId,
+    Sha256, VmId, VolumeId,
 };
 use serde::{Deserialize, Serialize};
-
-pub const MAX_LAUNCH: usize = 256 << 10;
 
 /// Names a file descriptor in a launch.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -63,7 +62,8 @@ pub struct RenderedLaunch {
     pub v: u16,
     pub vm: VmId,
     pub generation: Generation,
-    pub incarnation: Incarnation,
+    /// The bundle whose programs run this generation, also after berth was upgraded.
+    pub runtime: RuntimeId,
     pub vmm: LaunchProcess,
     pub sidecars: Vec<LaunchProcess>,
     pub net: Option<NetProcess>,
@@ -95,7 +95,7 @@ pub enum SidecarRole {
     Vsock,
 }
 
-/// Resolved through the root-owned bundle file, so a caller can never name a program path.
+/// Resolved through the root-owned runtime file, so a caller can never name a program path.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum BundleProgram {
@@ -103,17 +103,63 @@ pub enum BundleProgram {
     CloudHypervisor,
     VhostDeviceVsock,
     Passt,
+    VmmProxy,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "WireArg")]
 pub enum Arg {
     Lit(String),
     /// The descriptor's number.
     Fd(SlotName),
-    /// The number of the QEMU fd set that holds the descriptor.
+    /// The QEMU fd set that holds the descriptor. It has the descriptor's number.
     FdSet(SlotName),
     RuntimePath(SocketFile),
+    /// Parts of one argument, none of them `Joined` again.
     Joined(Vec<Arg>),
+}
+
+/// What [`Arg`] is read from. Without recursion, a short frame cannot exhaust the stack of the
+/// privileged process.
+#[derive(Deserialize)]
+#[serde(rename = "Arg")]
+enum WireArg {
+    Lit(String),
+    Fd(SlotName),
+    FdSet(SlotName),
+    RuntimePath(SocketFile),
+    Joined(Vec<WirePart>),
+}
+
+#[derive(Deserialize)]
+enum WirePart {
+    Lit(String),
+    Fd(SlotName),
+    FdSet(SlotName),
+    RuntimePath(SocketFile),
+}
+
+impl From<WireArg> for Arg {
+    fn from(arg: WireArg) -> Self {
+        match arg {
+            WireArg::Lit(text) => Self::Lit(text),
+            WireArg::Fd(slot) => Self::Fd(slot),
+            WireArg::FdSet(slot) => Self::FdSet(slot),
+            WireArg::RuntimePath(socket) => Self::RuntimePath(socket),
+            WireArg::Joined(parts) => Self::Joined(parts.into_iter().map(Self::from).collect()),
+        }
+    }
+}
+
+impl From<WirePart> for Arg {
+    fn from(part: WirePart) -> Self {
+        match part {
+            WirePart::Lit(text) => Self::Lit(text),
+            WirePart::Fd(slot) => Self::Fd(slot),
+            WirePart::FdSet(slot) => Self::FdSet(slot),
+            WirePart::RuntimePath(socket) => Self::RuntimePath(socket),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -128,9 +174,11 @@ pub enum LaunchResourceKind {
     Volume {
         volume: VolumeId,
         writable: bool,
+        format: VolumeFormat,
     },
     Image {
         digest: Sha256,
+        format: ImageFormat,
     },
     FirmwareCode,
     Nvram {
@@ -139,9 +187,22 @@ pub enum LaunchResourceKind {
     Seed {
         volume: VolumeId,
     },
-    /// Bound by the launcher with mode 0600 before the VMM starts.
+    /// Bound with mode 0600 by the launcher, once it runs as the VM's account.
     Listener {
         socket: SocketFile,
+    },
+}
+
+/// What a volume's header must say, or the launcher refuses to start the VMM. The VMM can write the
+/// header, so nobody learns anything from reading it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum VolumeFormat {
+    Raw,
+    /// A qcow2 file whose backing file name is the digest of the image, in hex.
+    Overlay {
+        base: Sha256,
+        size: GiB,
     },
 }
 

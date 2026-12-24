@@ -1,4 +1,4 @@
-use berth_types::{GiB, ImageFormat, Millis, Name, Sha256, VmId, VolumeId};
+use berth_types::{Autostart, GiB, ImageFormat, Millis, Name, Sha256, VmId, VolumeId};
 use serde::{Deserialize, Serialize};
 
 use crate::RenderedLaunch;
@@ -10,12 +10,53 @@ pub const MAX_SEED: usize = 1 << 20;
 #[serde(transparent)]
 pub struct PoolId(pub Name);
 
+/// Each half has a berth-privd of its own, so a long image copy never delays the start of a VM.
+/// Every request may be repeated: one that already took effect succeeds again.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum HostRequest {
+    Core(CoreRequest),
+    Storage(StorageRequest),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CoreRequest {
     Hello {
         proto: u16,
     },
     Facts,
+    /// Gives the VM an account of its own. Everything else about a VM requires it.
+    AllocateUid {
+        vm: VmId,
+    },
+    /// Writes `gen/<n>`, syncs it, pins its runtime, then flips `current`.
+    Apply {
+        launch: Box<RenderedLaunch>,
+        autostart: Option<Autostart>,
+    },
+    /// Returns before the unit has changed. [`CoreRequest::UnitStates`] tells when it has.
+    Unit {
+        vm: VmId,
+        verb: UnitVerb,
+    },
+    UnitStates,
+    ExitRecord {
+        vm: VmId,
+    },
+    /// Starts or stops the relay of this node.
+    Relay {
+        run: bool,
+    },
+    /// Removes the account, runtime files and generations of a VM whose units are stopped.
+    Forget {
+        vm: VmId,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum StorageRequest {
+    Hello {
+        proto: u16,
+    },
     /// `path` must lie under one of the host's root-owned storage roots.
     PutPool {
         pool: PoolId,
@@ -31,25 +72,10 @@ pub enum HostRequest {
         pool: PoolId,
         digest: Sha256,
     },
-    /// Writes `gen/<n>`, syncs it, then flips `current`.
-    Apply {
-        launch: Box<RenderedLaunch>,
-        autostart: bool,
-    },
-    Unit {
-        vm: VmId,
-        verb: UnitVerb,
-    },
-    UnitStates,
-    ExitRecord {
-        vm: VmId,
-    },
-    /// Removes the runtime files and generations of a VM whose units are stopped.
-    Forget {
-        vm: VmId,
-    },
 }
 
+/// There is no way to grow a volume: that would make a root process parse a header that a VMM may
+/// have written.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum VolumeOp {
     CreateOverlay {
@@ -59,6 +85,7 @@ pub enum VolumeOp {
         base: Sha256,
         size: GiB,
     },
+    /// Raw and sparse.
     CreateBlank {
         id: VolumeId,
         vm: Option<VmId>,
@@ -76,23 +103,22 @@ pub enum VolumeOp {
         pool: PoolId,
         iso: Vec<u8>,
     },
+    /// Copies bytes without looking at them. The launcher checks the copy before its first use.
     Copy {
         from: VolumeId,
         id: VolumeId,
         vm: VmId,
         pool: PoolId,
     },
-    Grow {
-        id: VolumeId,
-        vm: VmId,
-        size: GiB,
-    },
     Attach {
         id: VolumeId,
         vm: VmId,
     },
+    /// Leaves a volume alone that does not belong to this VM, so undoing a refused attach never
+    /// takes it from its owner.
     Detach {
         id: VolumeId,
+        vm: VmId,
     },
     Remove {
         id: VolumeId,
@@ -100,6 +126,23 @@ pub enum VolumeOp {
     Usage {
         pool: PoolId,
     },
+}
+
+impl VolumeOp {
+    /// The volume that this operation makes, and that a rollback has to remove.
+    pub const fn creates(&self) -> Option<VolumeId> {
+        match self {
+            Self::CreateOverlay { id, .. }
+            | Self::CreateBlank { id, .. }
+            | Self::CreateNvram { id, .. }
+            | Self::WriteSeed { id, .. }
+            | Self::Copy { id, .. } => Some(*id),
+            Self::Attach { .. }
+            | Self::Detach { .. }
+            | Self::Remove { .. }
+            | Self::Usage { .. } => None,
+        }
+    }
 }
 
 /// Moves a staged file into the image store. It is copied while hashing, so it cannot change after
@@ -116,7 +159,30 @@ pub struct AdmitImage {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum UnitVerb {
     Start,
-    Stop { graceful: Millis },
+    /// Runs the stop ladder of `berth-vmctl`, which gives the guest at most this long. Never
+    /// longer than the VM's own limit, because systemd would cut it short. The VM then stays down
+    /// when its host boots, until the next start.
+    Stop {
+        graceful: Millis,
+    },
     Kill,
     ResetFailed,
+}
+
+impl From<CoreRequest> for HostRequest {
+    fn from(request: CoreRequest) -> Self {
+        Self::Core(request)
+    }
+}
+
+impl From<StorageRequest> for HostRequest {
+    fn from(request: StorageRequest) -> Self {
+        Self::Storage(request)
+    }
+}
+
+impl From<VolumeOp> for HostRequest {
+    fn from(op: VolumeOp) -> Self {
+        Self::Storage(StorageRequest::Volume(op))
+    }
 }
