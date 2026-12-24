@@ -53,6 +53,13 @@
         doc = craneLib.cargoDoc (withArtifacts {
           env.RUSTDOCFLAGS = "--deny warnings";
         });
+        deny = craneLib.cargoDeny (
+          commonArgs
+          // {
+            src = sourceWith [ ../deny.toml ];
+            cargoDenyChecks = "bans licenses sources";
+          }
+        );
       };
     };
 }
