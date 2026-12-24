@@ -10,6 +10,7 @@
       cargoSources = lib.fileset.unions [
         (craneLib.fileset.cargoTomlAndLock ../.)
         (craneLib.fileset.rust ../crates)
+        (craneLib.fileset.rust ../xtask)
         (lib.fileset.maybeMissing ../.cargo)
       ];
       sourceWith =
@@ -28,22 +29,35 @@
       cargoArtifacts = craneLib.buildDepsOnly commonArgs;
       withArtifacts = args: commonArgs // { inherit cargoArtifacts; } // args;
 
-      berth = craneLib.buildPackage (withArtifacts {
-        cargoExtraArgs = "--locked --package berth";
-        doCheck = false;
-        meta.mainProgram = "berth";
-      });
+      # The binaries of `crates`, the first of which names the package.
+      berthBuild =
+        {
+          crates,
+          features ? [ ],
+          ...
+        }@args:
+        craneLib.buildPackage (
+          withArtifacts (
+            {
+              pname = lib.head crates;
+              cargoExtraArgs = lib.concatStringsSep " " (
+                [ "--locked" ]
+                ++ map (name: "--package ${name}") crates
+                ++ lib.optional (features != [ ]) "--features ${lib.concatStringsSep "," features}"
+              );
+              doCheck = false;
+            }
+            // removeAttrs args [
+              "crates"
+              "features"
+            ]
+          )
+        );
     in
     {
-      _module.args = { inherit rustToolchain; };
-
-      packages = {
-        inherit berth;
-        default = berth;
-      };
+      _module.args = { inherit rustToolchain berthBuild; };
 
       checks = {
-        inherit berth;
         # Keep the flags in sync with `just lint`.
         clippy = craneLib.cargoClippy (withArtifacts {
           src = sourceWith [ ../clippy.toml ];
