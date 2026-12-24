@@ -4,7 +4,7 @@
 
 mod node;
 
-use std::time::Duration;
+use std::{path::Path, time::Duration};
 
 use berth_api::{Manifest, Problem, ProblemCode};
 use berth_auth::{Signed, Signer, SoftwareKey};
@@ -44,7 +44,10 @@ fn everything() -> Value {
             },
         },
         "volumes": { "data": { "spec": { "size": 8, "storage": "fast" } } },
-        "grants": { "runner": { "spec": { "project": "lab" } } },
+        "vms": {
+            "web": { "spec": { "disks": { "root": { "source": { "image": "debian" } } } } },
+        },
+        "grants": { "runner": { "spec": { "project": "lab", "bind": ["web"] } } },
     })
 }
 
@@ -69,6 +72,7 @@ impl Bench {
         ApplyOptions {
             prune: true,
             dry_run: false,
+            state_dir: Some(self.state.path().to_owned()),
             timeout: Duration::from_secs(10),
         }
     }
@@ -133,7 +137,7 @@ async fn everything_is_created_in_an_order_that_works() {
     let report = bench.apply(&everything()).await;
     assert!(!report.failed(), "{report}");
     let created: Vec<_> = changes(&report);
-    assert_eq!(created.len(), 15, "{report}");
+    assert_eq!(created.len(), 16, "{report}");
     for (entry, outcome) in created {
         let expected = match entry {
             "nodes.attic" => updated(&["managedBy", "spec.pools"]),
@@ -142,7 +146,7 @@ async fn everything_is_created_in_an_order_that_works() {
         };
         assert_eq!(*outcome, expected, "{entry}");
     }
-    assert_eq!(bench.node.manager("/v1/volumes/data"), "nix");
+    assert_eq!(bench.node.manager("/v1/vms/web"), "nix");
 }
 
 #[tokio::test]
@@ -152,7 +156,7 @@ async fn a_second_run_writes_nothing() {
     assert!(!bench.node.writes().is_empty());
     let report = bench.apply(&everything()).await;
     assert!(!report.changed(), "{report}");
-    assert_eq!(report.objects.len(), 15);
+    assert_eq!(report.objects.len(), 16);
     assert_eq!(bench.node.writes(), [""; 0]);
 }
 
@@ -170,6 +174,7 @@ async fn a_dry_run_says_what_a_real_one_would_do() {
     next["users"]["ben"] = json!({ "spec": {} });
     next["groups"]["ops"]["spec"]["members"] = json!(["ana", "ben"]);
     next["volumes"] = json!({});
+    next["vms"] = json!({});
     next["grants"] = json!({});
     bench.node.writes();
     let dry = bench.dry_run(&next).await;
@@ -182,6 +187,7 @@ async fn a_dry_run_says_what_a_real_one_would_do() {
             ("users.ben", &Outcome::Created),
             ("groups.ops", &updated(&["spec.members"])),
             ("grants.runner", &Outcome::Deleted),
+            ("vms.web", &Outcome::Deleted),
             ("volumes.data", &Outcome::Deleted),
         ]
     );
@@ -216,19 +222,26 @@ async fn a_dry_run_finds_what_the_api_would_refuse() {
 }
 
 #[tokio::test]
-async fn drift_is_repaired() {
+async fn drift_is_repaired_and_power_is_not_drift() {
     let bench = Bench::new();
     bench.apply(&everything()).await;
     {
         let mut state = bench.node.state();
         let role = state.objects.get_mut("/v1/access/roles/starter").unwrap();
         role["spec"]["privileges"] = json!(["vm.read", "vm.power", "vm.delete"]);
+        let vm = state.objects.get_mut("/v1/vms/web").unwrap();
+        vm["status"]["desiredPower"] = json!("stopped");
+        vm["status"]["phase"] = json!("stopped");
     }
     bench.node.writes();
     let report = bench.apply(&everything()).await;
     let role = updated(&["spec.privileges"]);
     assert_eq!(changes(&report), [("roles.starter", &role)]);
-    assert_eq!(bench.node.writes(), ["PUT /v1/access/roles/starter"]);
+    assert_eq!(
+        bench.node.writes(),
+        ["PUT /v1/access/roles/starter"],
+        "a stopped VM stays stopped"
+    );
     let role = bench.node.spec("/v1/access/roles/starter");
     assert_eq!(role["privileges"], json!(["vm.read", "vm.power"]));
 }
@@ -292,6 +305,7 @@ async fn pruning_takes_only_what_this_manager_made() {
             "groups.ops deleted",
             "users.ana deleted",
             "roles.starter deleted",
+            "vms.web deleted",
             "volumes.data deleted",
             "images.debian deleted",
             "storagePools.fast deleted",
@@ -300,6 +314,8 @@ async fn pruning_takes_only_what_this_manager_made() {
             "projects.lab deleted",
         ]
     );
+    // The disk of the VM is a volume now, and belongs to nobody.
+    assert!(node.has("/v1/volumes/web-root"));
     assert!(node.has("/v1/access/users/by-hand") && node.has("/v1/access/users/other"));
     assert_eq!(node.manager("/v1/nodes/attic"), Value::Null);
     assert_eq!(node.manager("/v1/access/devices/laptop"), Value::Null);
@@ -308,6 +324,96 @@ async fn pruning_takes_only_what_this_manager_made() {
     node.writes();
     assert_eq!(bench.apply(&json!({})).await, Report::default());
     assert_eq!(node.writes(), [""; 0]);
+}
+
+#[tokio::test]
+async fn rights_end_before_anything_that_takes_time() {
+    let bench = Bench::new();
+    bench.apply(&everything()).await;
+    bench.node.writes();
+    let mut next = everything();
+    next["images"]["fedora"] = next["images"]["debian"].clone();
+    next["vms"]["ci"] = json!({ "spec": {} });
+    for kind in [
+        "groups", "roles", "acl", "tokens", "grants", "users", "devices",
+    ] {
+        next[kind] = json!({});
+    }
+    let report = bench.apply(&next).await;
+    assert!(!report.failed(), "{report}");
+    let writes = bench.node.writes();
+    let (rights, rest) = writes.split_at(8);
+    assert!(
+        rights.iter().all(|write| write.contains("/v1/access/")),
+        "{writes:?}"
+    );
+    assert_eq!(rest, ["PUT /v1/images/fedora", "POST /v1/vms"]);
+}
+
+/// Without it, a VM could not be removed as its entry said.
+#[tokio::test]
+async fn a_ledger_that_cannot_be_used_holds_up_only_the_vms() {
+    fn damage(state: &Path) {
+        std::fs::write(state.join("nix.json"), "[{").unwrap();
+    }
+    fn lead_nowhere(state: &Path) {
+        std::os::unix::fs::symlink("/nonexistent/berth", state.join("lost")).unwrap();
+    }
+    for (directory, breaks) in [("", damage as fn(&Path)), ("lost", lead_nowhere)] {
+        let bench = Bench::new();
+        bench.apply(&everything()).await;
+        breaks(bench.state.path());
+        bench.node.writes();
+        let mut next = everything();
+        next["tokens"] = json!({});
+        next["acl"] = json!({});
+        next["volumes"]["more"] = json!({ "spec": { "size": 1 } });
+        next["vms"] = json!({ "ci": { "spec": {} } });
+        next["grants"] = json!({});
+        let options = ApplyOptions {
+            state_dir: Some(bench.state.path().join(directory)),
+            ..bench.options()
+        };
+        let report = bench.try_apply(&next, &options).await.unwrap();
+        assert_eq!(failures(&report), [("vms", ProblemCode::Internal)]);
+        let token = bench.node.state().objects["/v1/access/tokens/bot"].clone();
+        assert_eq!(token["status"]["revoked"], true);
+        assert!(bench.node.has("/v1/volumes/more"));
+        assert!(bench.node.has("/v1/vms/web") && !bench.node.has("/v1/vms/ci"));
+    }
+}
+
+#[tokio::test]
+async fn a_vm_that_the_ledger_does_not_know_is_named_and_kept() {
+    let bench = Bench::new();
+    bench.node.insert("/v1/vms/by-hand", None, json!({}));
+    let other = Some("terraform");
+    bench.node.insert("/v1/vms/other", other, json!({}));
+    bench.apply(&everything()).await;
+    bench.node.writes();
+    let lost = ApplyOptions {
+        state_dir: None,
+        ..bench.options()
+    };
+    let report = bench.try_apply(&everything(), &lost).await.unwrap();
+    assert!(changes(&report).is_empty(), "its entry is there: {report}");
+    let mut next = everything();
+    next["vms"] = json!({});
+    next["grants"] = json!({});
+    bench.node.writes();
+    let report = bench.try_apply(&next, &lost).await.unwrap();
+    assert!(!report.failed(), "{report}");
+    let [
+        ("grants.runner", _),
+        ("vms.web", outcome @ Outcome::Kept(problem)),
+    ] = changes(&report)[..]
+    else {
+        panic!("{report}");
+    };
+    assert_eq!(code(outcome), ProblemCode::Conflict);
+    let hint = problem.hint.as_deref().unwrap();
+    assert!(hint.contains("berth vm delete web"), "{hint}");
+    assert_eq!(bench.node.writes(), ["DELETE /v1/access/grants/runner"]);
 }
 
 #[tokio::test]
@@ -398,8 +504,9 @@ async fn without_prune_nothing_is_removed() {
     };
     let report = bench.try_apply(&json!({}), &options).await.unwrap();
     assert_eq!(report, Report::default());
+    // It is not forgotten either.
     let report = bench.apply(&json!({})).await;
-    assert!(changes(&report).contains(&("volumes.data", &Outcome::Deleted)));
+    assert!(changes(&report).contains(&("vms.web", &Outcome::Deleted)));
 }
 
 #[tokio::test]
@@ -412,7 +519,12 @@ async fn the_policy_of_the_fleet_is_pruned_only_on_its_home() {
         .into_iter()
         .map(|(entry, _)| entry)
         .collect();
-    let local = ["volumes.data", "images.debian", "storagePools.fast"];
+    let local = [
+        "vms.web",
+        "volumes.data",
+        "images.debian",
+        "storagePools.fast",
+    ];
     assert_eq!(entries, local);
 }
 
@@ -430,6 +542,216 @@ async fn what_is_in_use_is_kept_for_a_later_run() {
     bench.node.state().refuse.clear();
     let report = bench.apply(&json!({})).await;
     assert_eq!(changes(&report), [("images.debian", &Outcome::Deleted)]);
+}
+
+#[tokio::test]
+async fn a_vm_whose_host_is_down_is_reported_and_not_made_again() {
+    let bench = Bench::new();
+    bench.apply(&everything()).await;
+    bench.node.state().down.insert("/v1/vms/web".into());
+    bench.node.writes();
+    let mut changed = everything();
+    changed["vms"]["web"]["spec"]["cpu"] = json!({ "vcpus": 3 });
+    let report = bench.apply(&changed).await;
+    let [(entry, outcome)] = changes(&report)[..] else {
+        panic!("{report}");
+    };
+    assert_eq!(
+        (entry, code(outcome)),
+        ("vms.web", ProblemCode::HostUnreachable)
+    );
+    assert_eq!(bench.node.writes(), [""; 0]);
+
+    // Nor is it forgotten when its entry goes.
+    let report = bench.apply(&json!({})).await;
+    let vm = report
+        .objects
+        .iter()
+        .find(|o| o.entry == "vms.web")
+        .unwrap();
+    assert_eq!(code(&vm.outcome), ProblemCode::HostUnreachable);
+    bench.node.state().down.clear();
+    let report = bench.apply(&json!({})).await;
+    assert_eq!(changes(&report), [("vms.web", &Outcome::Deleted)]);
+}
+
+#[tokio::test]
+async fn a_vm_that_names_something_missing_is_not_made_again() {
+    let bench = Bench::new();
+    let mut manifest = everything();
+    bench.apply(&manifest).await;
+    bench.node.writes();
+    manifest["vms"]["web"]["spec"]["disks"]["more"] = json!({ "source": { "volume": "more" } });
+    for report in [bench.dry_run(&manifest).await, bench.apply(&manifest).await] {
+        let [("vms.web", outcome)] = changes(&report)[..] else {
+            panic!("{report}");
+        };
+        assert_eq!(code(outcome), ProblemCode::NotFound);
+    }
+    assert_eq!(bench.node.writes(), [""; 0]);
+
+    manifest["volumes"]["more"] = json!({ "spec": { "size": 1 } });
+    let dry = bench.dry_run(&manifest).await;
+    let expected = [
+        ("volumes.more", &Outcome::Created),
+        ("vms.web", &updated(&["spec.disks.more"])),
+    ];
+    assert_eq!(changes(&dry), expected);
+    assert_eq!(changes(&bench.apply(&manifest).await), expected);
+}
+
+#[tokio::test]
+async fn a_vm_that_failed_is_not_fine() {
+    let bench = Bench::new();
+    bench.apply(&everything()).await;
+    let phase = |phase: &'static str, power: &'static str| {
+        bench.node.edit("/v1/vms/web", |vm| {
+            vm["status"]["phase"] = json!(phase);
+            vm["status"]["desiredPower"] = json!(power);
+        });
+    };
+    phase("failed", "running");
+    let report = bench.apply(&everything()).await;
+    let [("vms.web", outcome)] = changes(&report)[..] else {
+        panic!("{report}");
+    };
+    assert_eq!(code(outcome), ProblemCode::Conflict);
+    let mut changed = everything();
+    changed["vms"]["web"]["labels"] = json!({ "team": "ops" });
+    let report = bench.apply(&changed).await;
+    let [("vms.web", Outcome::Failed(problem))] = changes(&report)[..] else {
+        panic!("{report}");
+    };
+    assert!(problem.detail.contains("labels.team"), "{report}");
+    // Somebody has seen it, and does not want it to run.
+    phase("failed", "stopped");
+    assert!(!bench.apply(&changed).await.changed());
+}
+
+#[tokio::test]
+async fn a_creation_whose_reply_got_lost_is_found_by_the_next_run() {
+    let bench = Bench::new();
+    bench.node.state().lose = Some("POST /v1/vms".into());
+    let report = bench.apply(&everything()).await;
+    let vm = report
+        .objects
+        .iter()
+        .find(|o| o.entry == "vms.web")
+        .unwrap();
+    assert_eq!(code(&vm.outcome), ProblemCode::OutcomeUnknown);
+    bench.node.writes();
+    let report = bench.apply(&everything()).await;
+    assert!(!report.failed(), "{report}");
+    assert!(!bench.node.writes().contains(&"POST /v1/vms".to_owned()));
+}
+
+#[tokio::test]
+async fn a_change_that_needs_a_restart_waits_for_one_unless_told_otherwise() {
+    let bench = Bench::new();
+    let mut manifest = everything();
+    bench.apply(&manifest).await;
+    let fields = vec!["spec.cpu.vcpus".to_owned()];
+
+    manifest["vms"]["web"]["spec"]["cpu"] = json!({ "vcpus": 3 });
+    let report = bench.apply(&manifest).await;
+    let waits = Outcome::RestartRequired {
+        fields: fields.clone(),
+    };
+    assert_eq!(changes(&report), [("vms.web", &waits)]);
+    // Still true the next time, although nothing is left to write.
+    let report = bench.apply(&manifest).await;
+    let waits = Outcome::RestartRequired {
+        fields: vec!["cpu".into()],
+    };
+    assert_eq!(changes(&report), [("vms.web", &waits)]);
+
+    manifest["vms"]["web"]["spec"]["cpu"] = json!({ "vcpus": 4 });
+    manifest["vms"]["web"]["restart"] = json!("apply");
+    bench.node.writes();
+    let report = bench.apply(&manifest).await;
+    assert_eq!(
+        changes(&report),
+        [("vms.web", &Outcome::Restarted { fields })]
+    );
+    let writes = bench.node.writes();
+    assert_eq!(writes, ["PUT /v1/vms/web", "POST /v1/vms/web/restart"]);
+
+    // A restart that is due since an earlier run says what it is for.
+    bench.node.edit("/v1/vms/web", |vm| {
+        vm["status"]["pendingRestart"] = json!(["cpu"]);
+    });
+    let report = bench.apply(&manifest).await;
+    let fields = vec!["cpu".to_owned()];
+    assert_eq!(
+        changes(&report),
+        [("vms.web", &Outcome::Restarted { fields })]
+    );
+    assert_eq!(bench.node.writes(), ["POST /v1/vms/web/restart"]);
+
+    // Applying a manifest never starts what somebody stopped.
+    manifest["vms"]["web"]["spec"]["cpu"] = json!({ "vcpus": 5 });
+    let stop = |vm: &mut Value| vm["status"]["desiredPower"] = json!("stopped");
+    stop(bench.node.state().objects.get_mut("/v1/vms/web").unwrap());
+    let report = bench.apply(&manifest).await;
+    assert_eq!(
+        changes(&report),
+        [("vms.web", &updated(&["spec.cpu.vcpus"]))]
+    );
+    assert_eq!(bench.node.writes(), ["PUT /v1/vms/web"]);
+}
+
+#[tokio::test]
+async fn a_vm_leaves_as_its_last_entry_said() {
+    for (on_remove, outcome, vm_stays, volume_stays) in [
+        ("keepData", Outcome::Deleted, false, true),
+        ("deleteData", Outcome::Deleted, false, false),
+        ("release", Outcome::Released, true, false),
+    ] {
+        let bench = Bench::new();
+        let mut manifest = everything();
+        manifest["vms"]["web"]["onRemove"] = json!(on_remove);
+        bench.apply(&manifest).await;
+        manifest["vms"] = json!({});
+        manifest["grants"] = json!({});
+        let report = bench.apply(&manifest).await;
+        assert!(
+            changes(&report).contains(&("vms.web", &outcome)),
+            "{report}"
+        );
+        assert_eq!(bench.node.has("/v1/vms/web"), vm_stays, "{on_remove}");
+        assert_eq!(bench.node.has("/v1/volumes/web-root"), volume_stays);
+        if vm_stays {
+            assert_eq!(bench.node.manager("/v1/vms/web"), Value::Null);
+        }
+        assert!(!bench.apply(&manifest).await.changed(), "{on_remove}");
+    }
+}
+
+#[tokio::test]
+async fn a_vm_that_somebody_deletes_meanwhile_is_gone_all_the_same() {
+    let bench = Bench::new();
+    bench.apply(&everything()).await;
+    let problem = Problem::new(ProblemCode::NotFound, "no such VM");
+    let request = "DELETE /v1/vms/web".to_owned();
+    bench.node.state().refuse.insert(request, problem);
+    let mut manifest = everything();
+    manifest["vms"] = json!({});
+    manifest["grants"] = json!({});
+    let report = bench.apply(&manifest).await;
+    assert!(changes(&report).contains(&("vms.web", &Outcome::Deleted)));
+}
+
+#[tokio::test]
+async fn an_operation_that_fails_is_reported() {
+    let bench = Bench::new();
+    bench.node.state().failing_operations = true;
+    let report = bench.apply(&everything()).await;
+    let vm = report
+        .objects
+        .iter()
+        .find(|o| o.entry == "vms.web")
+        .unwrap();
+    assert_eq!(code(&vm.outcome), ProblemCode::Internal);
 }
 
 #[tokio::test]
@@ -568,9 +890,28 @@ async fn a_signed_change_is_handed_in_once() {
 }
 
 #[tokio::test]
+async fn from_afar_a_host_that_does_not_answer_is_one_failure_of_many() {
+    let bench = Bench::new();
+    let elsewhere = Problem::new(ProblemCode::Misdirected, "not here");
+    let elsewhere = elsewhere.with_hint(id(2).to_string());
+    let request = "PUT /v1/vms/web".to_owned();
+    bench.node.state().refuse.insert(request, elsewhere);
+    let manifest: Manifest = serde_json::from_value(everything()).unwrap();
+
+    let client = bench.node.fleet_client("nix", Some(id(1)));
+    let report = run(&client, &manifest, &bench.options()).await.unwrap();
+    let expected = [
+        ("vms.web", ProblemCode::Unreachable),
+        ("grants.runner", ProblemCode::Unprocessable),
+    ];
+    assert_eq!(failures(&report), expected);
+}
+
+#[tokio::test]
 async fn from_afar_what_belongs_to_one_node_needs_to_know_which() {
     let bench = Bench::new();
     let mut manifest = everything();
+    manifest["vms"] = json!({});
     manifest["grants"] = json!({});
     let manifest: Manifest = serde_json::from_value(manifest).unwrap();
     let client = bench.node.fleet_client("nix", None);
@@ -609,7 +950,7 @@ async fn one_failure_does_not_stop_the_rest() {
     let without_role = ["groups.ops", "roles.starter", "acl.bot", "acl.ops"];
     // The last is about pruning, which needs the list too.
     assert_eq!(failed, [&without_role[..], &["groups"]].concat());
-    assert!(bench.node.has("/v1/volumes/data"));
+    assert!(bench.node.has("/v1/vms/web"));
 }
 
 #[tokio::test]
@@ -639,4 +980,11 @@ async fn a_manifest_is_checked_before_anything_is_sent() {
     let error = bench.try_apply(&manifest, &bench.options()).await;
     assert!(matches!(error, Err(ApplyError::Invalid(_))));
     assert_eq!(bench.node.writes(), [""; 0]);
+    assert!(
+        Path::new(bench.state.path())
+            .read_dir()
+            .unwrap()
+            .next()
+            .is_none()
+    );
 }

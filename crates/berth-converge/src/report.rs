@@ -15,6 +15,13 @@ pub enum Outcome {
     Updated {
         fields: Vec<String>,
     },
+    /// Stored, but the VM keeps its old shape until it restarts.
+    RestartRequired {
+        fields: Vec<String>,
+    },
+    Restarted {
+        fields: Vec<String>,
+    },
     Deleted,
     /// No longer managed, and otherwise as it was.
     Released,
@@ -67,6 +74,8 @@ impl fmt::Display for Outcome {
             Self::Unchanged => f.write_str("unchanged"),
             Self::Created => f.write_str("created"),
             Self::Updated { fields } => with(f, "updated", fields),
+            Self::RestartRequired { fields } => with(f, "updated, needs a restart", fields),
+            Self::Restarted { fields } => with(f, "updated and restarted", fields),
             Self::Deleted => f.write_str("deleted"),
             Self::Released => f.write_str("released"),
             Self::Kept(problem) => because(f, "kept", problem),
@@ -159,24 +168,24 @@ mod tests {
         };
         let mut report = Report {
             dry_run: false,
-            objects: vec![object("volumes.web", Outcome::Unchanged)],
+            objects: vec![object("vms.web", Outcome::Unchanged)],
         };
         assert!(!report.changed() && !report.failed());
         let fields = vec!["spec.cpu.vcpus".to_owned()];
         report
             .objects
-            .push(object("volumes.db", Outcome::Updated { fields }));
+            .push(object("vms.db", Outcome::RestartRequired { fields }));
         let problem = Problem::new(ProblemCode::HostUnreachable, "attic is down");
         let problem = problem.with_hint("start it");
         report
             .objects
-            .push(object("volumes.ci", Outcome::Failed(problem)));
+            .push(object("vms.ci", Outcome::Failed(problem)));
         assert!(report.changed() && report.failed());
         assert_eq!(
             report.to_string(),
-            "volumes.web: unchanged\n\
-             volumes.db: updated (spec.cpu.vcpus)\n\
-             volumes.ci: failed: The node that runs the VM could not be reached: attic is down; start it\n"
+            "vms.web: unchanged\n\
+             vms.db: updated, needs a restart (spec.cpu.vcpus)\n\
+             vms.ci: failed: The node that runs the VM could not be reached: attic is down; start it\n"
         );
     }
 }

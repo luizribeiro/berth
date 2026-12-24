@@ -1,4 +1,4 @@
-use std::time::Duration;
+use std::{path::PathBuf, time::Duration};
 
 use berth_api::{
     DeleteQuery, Fleet, Manifest, NoBody, NoPath, NoQuery, Problem, ProblemCode, PutQuery,
@@ -14,6 +14,7 @@ use crate::{
         Acl, Body as _, Declarable, Devices, Existing, Grants, Groups, Images, Nodes, Projects,
         Reach, Relays, Roles, StoragePools, Tokens, Users, Volumes, Wanted,
     },
+    ledger::{Ledger, LedgerError},
     report::{differences, document, problem},
 };
 
@@ -22,7 +23,9 @@ pub struct ApplyOptions {
     /// Delete objects of the client's manager that the manifest does not name.
     pub prune: bool,
     pub dry_run: bool,
-    /// For one download.
+    /// Without it, a VM that leaves the manifest stays as it is.
+    pub state_dir: Option<PathBuf>,
+    /// For one download, or for one operation of a VM.
     pub timeout: Duration,
 }
 
@@ -51,6 +54,7 @@ pub async fn run(
     }
     let manager = client.options().manager.clone();
     let manager = manager.ok_or(ApplyError::Manager)?;
+    let ledger = Ledger::open(options.state_dir.as_deref(), &manager);
 
     let fleet: Fleet =
         patiently(async || client.call(&FLEET_GET, NoPath {}, NoQuery {}, NoBody).await).await?;
@@ -68,12 +72,26 @@ pub async fn run(
         },
     };
 
+    // Without `..`, so that a field nobody applies does not compile.
     let Manifest {
+        version: _,
+        projects: _,
+        users: _,
+        groups: _,
+        roles: _,
+        acl: _,
+        tokens: _,
+        devices: _,
+        relays: _,
+        nodes: _,
+        grants: _,
+        storage_pools: _,
+        volumes: _,
+        vms: _,
         node_settings,
         images,
         revoked_keys,
         signed_changes,
-        ..
     } = manifest;
 
     run.signed_changes(signed_changes).await;
@@ -86,7 +104,7 @@ pub async fn run(
     run.apply::<Tokens>(manifest).await;
     run.apply::<Devices>(manifest).await;
     run.apply::<Acl>(manifest).await;
-    // Rights should not outlast their entry while an image downloads.
+    // Rights should not outlast their entry while an image downloads or a VM shuts down.
     run.prune::<Acl>(manifest).await;
     run.prune::<Grants>(manifest).await;
     run.prune::<Devices>(manifest).await;
@@ -101,8 +119,20 @@ pub async fn run(
     run.apply::<StoragePools>(manifest).await;
     run.images(images).await;
     run.apply::<Volumes>(manifest).await;
+    let ledger = ledger.and_then(|ledger| match options.dry_run {
+        true => Ok(ledger),
+        false => ledger.declare(manifest),
+    });
+    // A VM that cannot be remembered would stay forever once its entry is gone.
+    let mut ledger = ledger.map_err(|error| run.record_ledger(&error)).ok();
+    if ledger.is_some() {
+        run.vms(&manifest.vms).await;
+    }
     run.apply::<Grants>(manifest).await;
 
+    if let Some(ledger) = &mut ledger {
+        run.prune_vms(manifest, ledger).await;
+    }
     run.prune::<Volumes>(manifest).await;
     run.prune::<Images>(manifest).await;
     run.prune::<StoragePools>(manifest).await;
@@ -164,6 +194,11 @@ impl Run<'_> {
     ) {
         self.lacks |= self.options.dry_run && matches!(outcome, Ok(Outcome::Created));
         self.record(entry, project, outcome);
+    }
+
+    pub(crate) fn record_ledger(&mut self, error: &LedgerError) {
+        let problem = Problem::new(ProblemCode::Internal, error.to_string());
+        self.record("vms".into(), None, Ok(Outcome::Failed(problem)));
     }
 
     /// The objects of a kind, or what to say about every entry if nobody can tell.

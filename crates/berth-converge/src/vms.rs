@@ -1,0 +1,306 @@
+use std::collections::BTreeMap;
+
+use berth_api::{
+    CreateVm, DeleteVmQuery, DesiredPower, ListQuery, Manifest, NoBody, NoPath, NoQuery, OnRemove,
+    OpState, Operation, PowerQuery, Problem, ProblemCode, ProjectQuery, PutQuery, PutVm,
+    RestartPolicy, Vm, VmEntry, VmPath,
+    ops::{VM_CREATE, VM_DELETE, VM_GET, VM_LIST, VM_PUT, VM_RESTART},
+};
+use berth_client::ClientError;
+use berth_spec::VmPhase;
+use berth_types::{Name, VmRef};
+
+use crate::{
+    Outcome, failpoint,
+    ledger::{Declared, Ledger},
+    report::{differences, document, problem},
+    run::{Run, is_code, patiently},
+};
+
+fn path(name: &Name) -> VmPath {
+    VmPath {
+        vm: VmRef::Name(name.clone()),
+    }
+}
+
+impl Run<'_> {
+    pub(crate) async fn vms(&mut self, vms: &BTreeMap<Name, VmEntry>) {
+        let mut started = Vec::new();
+        for (name, vm) in vms {
+            let outcome = match self.vm(name, vm).await {
+                Ok((outcome, operation)) => {
+                    started
+                        .extend(operation.map(|operation| (self.report.objects.len(), operation)));
+                    Ok(outcome)
+                }
+                Err(error) => Err(error),
+            };
+            self.record_object(format!("vms.{name}"), Some(vm.project.clone()), outcome);
+        }
+        // Only now, so that the VMs of one manifest start together.
+        for (index, operation) in started {
+            if let Some(problem) = self.finish(&operation).await {
+                self.report.objects[index].outcome = Outcome::Failed(problem);
+            }
+        }
+    }
+
+    /// Why the operation failed, if it did.
+    async fn finish(&self, operation: &Operation) -> Option<Problem> {
+        match self.client.wait(operation, self.options.timeout).await {
+            Err(error) => Some(problem(error)),
+            Ok(operation) if operation.state == OpState::Failed => {
+                let unknown = format!("{} failed", operation.kind);
+                Some(
+                    (operation.error)
+                        .unwrap_or_else(|| Problem::new(ProblemCode::Internal, unknown)),
+                )
+            }
+            Ok(_) => None,
+        }
+    }
+
+    /// Replaces the VM that this manager made under the name, wherever it runs. Only a clear
+    /// answer that there is none leads to a new one: a node that is down may well have it.
+    async fn vm(
+        &self,
+        name: &Name,
+        entry: &VmEntry,
+    ) -> Result<(Outcome, Option<Operation>), ClientError> {
+        let put = async |dry_run| {
+            let query = PutQuery {
+                project: Some(entry.project.clone()),
+                dry_run,
+                ..PutQuery::default()
+            };
+            patiently(async || {
+                (self
+                    .client
+                    .call(&VM_PUT, path(name), query.clone(), entry.put()))
+                .await
+            })
+            .await
+        };
+        let mut applied = match put(true).await {
+            Err(error) if is_code(&error, ProblemCode::NotFound) => {
+                // Or the VM is there, and its new spec names an image or a volume that is not.
+                return match self.show(name, &entry.project).await {
+                    Err(error) if is_code(&error, ProblemCode::NotFound) => {
+                        self.create(name, entry).await
+                    }
+                    Ok(before) if self.lacks => {
+                        let fields = differences(
+                            &document(&before.metadata.labels, &before.spec),
+                            &document(&entry.labels, &entry.spec),
+                        );
+                        Ok((Outcome::Updated { fields }, None))
+                    }
+                    found => found.and(Err(error)),
+                };
+            }
+            dry => dry?,
+        };
+        let mut fields = Vec::new();
+        if applied.changed {
+            let before = self.show(name, &entry.project).await?;
+            fields = differences(
+                &document(&before.metadata.labels, &before.spec),
+                &document(&applied.object.metadata.labels, &applied.object.spec),
+            );
+            if !self.options.dry_run {
+                applied = put(false).await?;
+            }
+        }
+        let status = &applied.object.status;
+        // A VM that is stopped gets its new shape when somebody starts it.
+        let waits =
+            !status.pending_restart.is_empty() && status.desired_power == DesiredPower::Running;
+        if waits && fields.is_empty() {
+            fields.clone_from(&status.pending_restart);
+        }
+        Ok(match entry.restart {
+            // A creation that failed late leaves such a VM, and nothing about it is different.
+            _ if !waits
+                && status.phase == VmPhase::Failed
+                && status.desired_power == DesiredPower::Running =>
+            {
+                let detail = match &fields[..] {
+                    [] => "the VM failed and does not run".to_owned(),
+                    fields => format!(
+                        "the VM failed and does not run, also after an update of {}",
+                        fields.join(", ")
+                    ),
+                };
+                let problem = Problem::new(ProblemCode::Conflict, detail);
+                let hint = format!("see `berth vm show {name}`, and then `berth vm start {name}`");
+                (Outcome::Failed(problem.with_hint(hint)), None)
+            }
+            _ if !waits && fields.is_empty() => (Outcome::Unchanged, None),
+            _ if !waits => (Outcome::Updated { fields }, None),
+            RestartPolicy::Apply => {
+                let query = PowerQuery {
+                    project: Some(entry.project.clone()),
+                    ..PowerQuery::default()
+                };
+                let restart = async || {
+                    (self
+                        .client
+                        .call(&VM_RESTART, path(name), query.clone(), NoBody))
+                    .await
+                };
+                let operation = match self.options.dry_run {
+                    true => None,
+                    false => Some(patiently(restart).await?),
+                };
+                (Outcome::Restarted { fields }, operation)
+            }
+            RestartPolicy::Report => (Outcome::RestartRequired { fields }, None),
+        })
+    }
+
+    async fn show(&self, name: &Name, project: &Name) -> Result<Vm, ClientError> {
+        let query = ProjectQuery {
+            project: Some(project.clone()),
+        };
+        patiently(async || (self.client.call(&VM_GET, path(name), query.clone(), NoBody)).await)
+            .await
+    }
+
+    async fn create(
+        &self,
+        name: &Name,
+        entry: &VmEntry,
+    ) -> Result<(Outcome, Option<Operation>), ClientError> {
+        if self.options.dry_run {
+            return Ok((Outcome::Created, None));
+        }
+        let create = CreateVm {
+            id: None,
+            name: name.clone(),
+            project: entry.project.clone(),
+            labels: entry.labels.clone(),
+            spec: entry.spec.clone(),
+            pins: BTreeMap::new(),
+        };
+        let created = patiently(async || {
+            (self
+                .client
+                .call(&VM_CREATE, NoPath {}, NoQuery {}, create.clone()))
+            .await
+        });
+        let created = created.await?;
+        failpoint::after_create();
+        Ok((Outcome::Created, Some(created.operation)))
+    }
+
+    pub(crate) async fn prune_vms(&mut self, manifest: &Manifest, ledger: &mut Ledger) {
+        if !self.options.prune {
+            return;
+        }
+        for vm in ledger.removed(manifest) {
+            let outcome = match self.show(&vm.name, &vm.project).await {
+                Err(error) if is_code(&error, ProblemCode::NotFound) => None,
+                // Somebody took it over, so it is no longer ours to remove.
+                Ok(found) if found.metadata.managed_by.as_ref() != Some(&self.manager) => None,
+                Ok(found) => match self.remove_vm(&vm, found).await {
+                    // Something else may have deleted it in the meantime.
+                    Err(error) if is_code(&error, ProblemCode::NotFound) => {
+                        Some(Ok(Outcome::Deleted))
+                    }
+                    removed => Some(removed),
+                },
+                Err(error) => Some(Err(error)),
+            };
+            let entry = format!("vms.{}", vm.name);
+            let done = !matches!(&outcome, Some(Err(_) | Ok(Outcome::Failed(_))));
+            if let Some(outcome) = outcome {
+                self.record(entry, Some(vm.project.clone()), outcome);
+            }
+            if done
+                && !self.options.dry_run
+                && let Err(error) = ledger.forget(&vm)
+            {
+                self.record_ledger(&error);
+            }
+        }
+        self.unknown_vms(manifest, ledger).await;
+    }
+
+    /// Names the VMs that have the tag of this manager, but were not declared here as far as the
+    /// ledger knows. Whether another node declares them or the ledger was lost cannot be told, so
+    /// a person has to decide.
+    async fn unknown_vms(&mut self, manifest: &Manifest, ledger: &Ledger) {
+        let list = async || {
+            let query = ListQuery::default();
+            self.client.call(&VM_LIST, NoPath {}, query, NoBody).await
+        };
+        let vms = match patiently(list).await {
+            Ok(list) => list.items,
+            Err(error) => return self.record("vms".into(), None, Err(error)),
+        };
+        for Vm { metadata, .. } in vms {
+            let Some(project) = metadata.project else {
+                continue;
+            };
+            let name = metadata.name;
+            let entry = manifest.vms.get(&name);
+            let declared = entry.is_some_and(|entry| entry.project == project);
+            let mine = metadata.managed_by.as_ref() == Some(&self.manager);
+            if !mine || declared || ledger.knows(&project, &name) {
+                continue;
+            }
+            let problem = Problem::new(
+                ProblemCode::Conflict,
+                "it was not declared here, as far as this machine remembers",
+            );
+            let hint = format!(
+                "unless another node declares it, remove it with \
+                 `berth vm delete {name} --project {project} --override-manager`"
+            );
+            let kept = Outcome::Kept(problem.with_hint(hint));
+            self.record(format!("vms.{name}"), Some(project), Ok(kept));
+        }
+    }
+
+    async fn remove_vm(&self, vm: &Declared, found: Vm) -> Result<Outcome, ClientError> {
+        let project = Some(vm.project.clone());
+        if vm.on_remove == OnRemove::Release {
+            let query = PutQuery {
+                project,
+                dry_run: self.options.dry_run,
+                release: true,
+                ..PutQuery::default()
+            };
+            let body = PutVm {
+                labels: found.metadata.labels,
+                spec: found.spec,
+            };
+            let release = async || {
+                (self
+                    .client
+                    .call(&VM_PUT, path(&vm.name), query.clone(), body.clone()))
+                .await
+            };
+            return patiently(release).await.map(|_| Outcome::Released);
+        }
+        if self.options.dry_run {
+            return Ok(Outcome::Deleted);
+        }
+        let query = DeleteVmQuery {
+            project,
+            keep_volumes: vm.on_remove == OnRemove::KeepData,
+            ..DeleteVmQuery::default()
+        };
+        let delete = async || {
+            (self
+                .client
+                .call(&VM_DELETE, path(&vm.name), query.clone(), NoBody))
+            .await
+        };
+        let operation = patiently(delete).await?;
+        Ok(match self.finish(&operation).await {
+            Some(problem) => Outcome::Failed(problem),
+            None => Outcome::Deleted,
+        })
+    }
+}

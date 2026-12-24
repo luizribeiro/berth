@@ -6,13 +6,19 @@ rust-version.workspace = true
 publish.workspace = true
 description = "Makes a node or fleet match a manifest, through the API only"
 
+[features]
+# Lets a test kill the converger at a certain step.
+failpoints = []
+
 [dependencies]
 berth-api.workspace = true
 berth-auth.workspace = true
 berth-client.workspace = true
+berth-spec.workspace = true
 berth-types.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+tempfile.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["fs", "time"] }
 
@@ -24,7 +30,6 @@ http.workspace = true
 http-body-util.workspace = true
 hyper.workspace = true
 serde_urlencoded.workspace = true
-tempfile.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 
 [lints]

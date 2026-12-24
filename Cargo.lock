@@ -555,6 +555,7 @@ dependencies = [
  "berth-auth",
  "berth-client",
  "berth-fleet-core",
+ "berth-spec",
  "berth-transport",
  "berth-types",
  "bytes",

@@ -1,10 +1,13 @@
 //! Makes the API agree with a manifest. It uses the same calls a user would, so a declared object
 //! is no different from one made by hand.
 
+mod failpoint;
 mod kinds;
+mod ledger;
 mod local;
 mod report;
 mod run;
+mod vms;
 
 use berth_api::FieldError;
 use berth_client::ClientError;

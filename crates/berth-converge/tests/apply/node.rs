@@ -3,13 +3,12 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet},
-    convert::Infallible,
     sync::{Arc, Mutex, MutexGuard},
 };
 
 use berth_api::{
-    ImageSpec, ImportQuery, NodeSettings, NodeSpec, Problem, ProblemCode, PutQuery, RelaySpec,
-    StoragePoolSpec, VolumeSpec,
+    AgentStatus, ImageSpec, ImportQuery, NodeSettings, NodeSpec, Problem, ProblemCode, PutQuery,
+    RelaySpec, StoragePoolSpec, VolumeSpec,
 };
 use berth_auth::{
     AclSpec, Creator, DeviceSpec, GrantResolved, GrantSpec, GroupSpec, NodeFacts, Policy,
@@ -18,8 +17,9 @@ use berth_auth::{
 };
 use berth_client::{Client, ConnectOptions, Context, KeyKind, KeyRef, RequestSigner};
 use berth_fleet_core::NodeAddr;
+use berth_spec::VmSpec;
 use berth_transport::{MemoryTransport, ServerLimits, serve};
-use berth_types::{FleetId, Labels, Name, NodeId, Sha256, UnixMillis};
+use berth_types::{FleetId, Labels, Name, NodeId, Sha256, UnixMillis, VmId};
 use bytes::Bytes;
 use http::{Method, Request, Response, StatusCode};
 use http_body_util::{BodyExt, Full};
@@ -63,12 +63,18 @@ pub struct State {
     pub refuse: BTreeMap<String, Problem>,
     /// Refuses this many requests before it answers again.
     pub busy: u32,
+    /// Objects that a node of the fleet holds which does not answer.
+    pub down: BTreeSet<String>,
+    /// The reply to the next request with this method and path gets lost.
+    pub lose: Option<String>,
+    pub failing_operations: bool,
     pub tombstones: Vec<Value>,
     pub home: Option<NodeId>,
     /// The body of the last PUT of each path, dry runs included.
     pub puts: BTreeMap<String, Value>,
     log: Vec<(String, bool)>,
     writes: u64,
+    vms: u8,
 }
 
 #[derive(Clone, Default)]
@@ -177,10 +183,11 @@ impl Call {
     }
 }
 
+/// An error hangs up.
 async fn handle(
     state: Arc<Mutex<State>>,
     request: Request<Incoming>,
-) -> Result<Response<Full<Bytes>>, Infallible> {
+) -> Result<Response<Full<Bytes>>, std::io::Error> {
     let (head, body) = request.into_parts();
     let header = |name: &str| {
         let value = head.headers.get(name)?;
@@ -197,6 +204,10 @@ async fn handle(
     let (status, body) = {
         let mut state = state.lock().unwrap();
         let reply = state.reply(&call);
+        let request = format!("{} {}", call.method, call.path);
+        if state.lose.take_if(|lose| *lose == request).is_some() {
+            return Err(std::io::ErrorKind::ConnectionAborted.into());
+        }
         reply.unwrap_or_else(|problem| (problem.status, json!(problem)))
     };
     let body = if body.is_null() {
@@ -218,6 +229,7 @@ fn split(path: &str) -> (&str, &str) {
 }
 
 const COLLECTIONS: &[(&str, &str)] = &[
+    ("/v1/vms", "vm"),
     ("/v1/images", "image"),
     ("/v1/volumes", "volume"),
     ("/v1/storage-pools", "storagePool"),
@@ -236,7 +248,9 @@ const COLLECTIONS: &[(&str, &str)] = &[
 impl State {
     fn reply(&mut self, call: &Call) -> Reply {
         let request = format!("{} {}", call.method, call.path);
-        let reads = call.method == Method::GET || call.query.contains("dryRun=true");
+        let reads = call.method == Method::GET
+            || call.query.contains("dryRun=true")
+            || call.path == "/v1/placement/plan";
         if self.busy > 0 {
             self.busy -= 1;
             return Err(refuse(ProblemCode::RateLimited, "too fast"));
@@ -244,6 +258,9 @@ impl State {
         self.log.push((request.clone(), !reads));
         if let Some(problem) = self.refuse.get(&request) {
             return Err(problem.clone());
+        }
+        if self.down.contains(&call.path) {
+            return Err(refuse(ProblemCode::HostUnreachable, "attic is down"));
         }
         let path = call.path.as_str();
         let collection = COLLECTIONS.iter().find(|(prefix, _)| *prefix == path);
@@ -261,6 +278,7 @@ impl State {
                 self.tombstones.push(call.json()["tombstone"].clone());
                 Ok((200, self.head()))
             }
+            ("GET", _) if path.starts_with("/v1/operations/") => Ok((200, self.operation(None))),
             ("GET", _) if collection.is_some() => {
                 let objects = self.objects.iter();
                 let items: Vec<_> = objects
@@ -271,6 +289,15 @@ impl State {
             ("GET", _) => self.get(path).map(|object| (200, object)),
             ("PUT", _) => self.put(call),
             ("DELETE", _) => self.delete(call),
+            ("POST", "/v1/placement/plan") => Ok((200, self.plan(&call.json()))),
+            ("POST", "/v1/vms") => self.create(call),
+            ("POST", _) if path.ends_with("/restart") => {
+                let vm = path.strip_suffix("/restart").unwrap();
+                self.get(vm)?;
+                let object = self.objects.get_mut(vm).unwrap();
+                object["status"]["pendingRestart"] = json!([]);
+                Ok((202, self.operation(Some("restart"))))
+            }
             ("POST", _) if path.ends_with("/content") => self.import(call),
             ("POST", _) if path.ends_with("/revoke") => {
                 let key = path.strip_suffix("/revoke").unwrap();
@@ -300,6 +327,25 @@ impl State {
         fleet
     }
 
+    fn operation(&self, begun: Option<&str>) -> Value {
+        let failed = begun.is_none() && self.failing_operations;
+        json!({
+            "id": berth_types::OperationId::new(UnixMillis(0), [1; 10]),
+            "node": id(1),
+            "vm": null,
+            "kind": begun.unwrap_or("create"),
+            "state": match begun {
+                Some(_) => "running",
+                None if failed => "failed",
+                None => "succeeded",
+            },
+            "error": failed.then(|| refuse(ProblemCode::Internal, "no luck")),
+            "steps": [],
+            "createdAt": 0,
+            "finishedAt": null,
+        })
+    }
+
     fn get(&self, path: &str) -> Result<Value, Problem> {
         let object = self.objects.get(path).cloned();
         object.ok_or_else(|| refuse(ProblemCode::NotFound, path))
@@ -317,7 +363,7 @@ impl State {
         let path = &call.path;
         self.puts.insert(path.clone(), call.json());
         let (collection, _) = split(path);
-        let has_project = collection == "/v1/volumes";
+        let has_project = matches!(collection, "/v1/vms" | "/v1/volumes");
         assert_eq!(project, has_project.then(Name::default_project), "{path}");
 
         let old = self.objects.get(path).cloned();
@@ -333,7 +379,7 @@ impl State {
                 }
                 _ => {}
             }
-        } else if collection == "/v1/nodes" {
+        } else if matches!(collection, "/v1/vms" | "/v1/nodes") {
             return Err(refuse(ProblemCode::NotFound, path));
         }
 
@@ -349,6 +395,8 @@ impl State {
             object["status"] = old["status"].clone();
             if !changed {
                 object = old;
+            } else if collection == "/v1/vms" && old["spec"]["cpu"] != object["spec"]["cpu"] {
+                object["status"]["pendingRestart"] = json!(["cpu"]);
             }
         }
         if !dry_run {
@@ -385,8 +433,48 @@ impl State {
         if dry_run {
             return Ok((200, Value::Null));
         }
-        self.objects.remove(&call.path);
-        Ok((200, Value::Null))
+        match collection {
+            "/v1/vms" => {
+                if call.query.contains("keepVolumes=true") {
+                    let root = format!("/v1/volumes/{}-root", split(&call.path).1);
+                    let volume = self.object(&root, &json!({ "spec": { "size": 8 } }), None);
+                    self.objects.insert(root, volume);
+                }
+                self.objects.remove(&call.path);
+                Ok((202, self.operation(Some("delete"))))
+            }
+            _ => {
+                self.objects.remove(&call.path);
+                Ok((200, Value::Null))
+            }
+        }
+    }
+
+    fn plan(&self, body: &Value) -> Value {
+        let mut pins = serde_json::Map::new();
+        for disk in body["spec"]["disks"].as_object().into_iter().flatten() {
+            if let Some(image) = disk.1["source"]["image"].as_str() {
+                let object = &self.objects[&format!("/v1/images/{image}")];
+                pins.insert(image.into(), object["spec"]["sha256"].clone());
+            }
+        }
+        let node = json!({
+            "node": id(1), "name": "attic", "total": 1,
+            "headroom": 1, "cached": 1, "near": 1, "history": 1,
+        });
+        json!({ "decision": { "chosen": [node], "rejected": [] }, "pins": pins })
+    }
+
+    fn create(&mut self, call: &Call) -> Reply {
+        let body = call.json();
+        let path = format!("/v1/vms/{}", body["name"].as_str().unwrap());
+        if self.objects.contains_key(&path) {
+            return Err(refuse(ProblemCode::AlreadyExists, path));
+        }
+        let vm = self.object(&path, &body, call.manager.clone());
+        self.objects.insert(path, vm.clone());
+        let operation = self.operation(Some("create"));
+        Ok((202, json!({ "vm": vm, "operation": operation })))
     }
 
     fn import(&mut self, call: &Call) -> Reply {
@@ -421,8 +509,8 @@ impl State {
         } else {
             kind.unwrap().1
         };
-        let project = (kind == "volume").then_some("default");
-        let metadata = json!({
+        let project = matches!(kind, "vm" | "volume").then_some("default");
+        let mut metadata = json!({
             "id": own,
             "name": own,
             "project": project,
@@ -433,6 +521,10 @@ impl State {
             "createdAt": 0,
             "owner": null,
         });
+        if kind == "vm" {
+            self.vms += 1;
+            metadata["id"] = json!(VmId::new(UnixMillis(0), [self.vms; 10]));
+        }
         let spec = normal(kind, &body["spec"]);
         let status = status(kind, &spec);
         json!({ "kind": kind, "metadata": metadata, "spec": spec, "status": status })
@@ -440,6 +532,15 @@ impl State {
 
     /// Whether everything that an object of the access policy refers to is there.
     fn check(&self, collection: &str, object: &Value) -> Result<(), Problem> {
+        if collection == "/v1/vms" {
+            for (_, disk) in object["spec"]["disks"].as_object().into_iter().flatten() {
+                for (kind, collection) in [("image", "images"), ("volume", "volumes")] {
+                    if let Some(name) = disk["source"][kind].as_str() {
+                        self.get(&format!("/v1/{collection}/{name}"))?;
+                    }
+                }
+            }
+        }
         if !collection.starts_with("/v1/access/") {
             return Ok(());
         }
@@ -517,17 +618,23 @@ impl State {
             "acl" => PolicySpec::Acl(read(spec)),
             "tokens" => PolicySpec::Token(read(spec)),
             "devices" => PolicySpec::Device(read(spec)),
-            _ => PolicySpec::Grant {
-                spec: read(spec),
-                resolved: GrantResolved {
-                    creator: Creator::LocalAdmin {
-                        node: id(1),
-                        uid: 0,
+            _ => {
+                for vm in spec["bind"].as_array().into_iter().flatten() {
+                    self.get(&format!("/v1/vms/{}", vm.as_str().unwrap()))
+                        .map_err(|_| refuse(ProblemCode::Unprocessable, "no such VM"))?;
+                }
+                PolicySpec::Grant {
+                    spec: read(spec),
+                    resolved: GrantResolved {
+                        creator: Creator::LocalAdmin {
+                            node: id(1),
+                            uid: 0,
+                        },
+                        bound: BTreeMap::new(),
+                        images: BTreeMap::new(),
                     },
-                    bound: BTreeMap::new(),
-                    images: BTreeMap::new(),
-                },
-            },
+                }
+            }
         };
         let own = name(object["metadata"]["name"].as_str().unwrap());
         let object = PolicyObject::new(own, Labels::default(), None, &spec).unwrap();
@@ -541,6 +648,7 @@ fn normal(kind: &str, spec: &Value) -> Value {
         json!(serde_json::from_value::<S>(spec.clone()).unwrap())
     }
     match kind {
+        "vm" => through::<VmSpec>(spec),
         "image" => through::<ImageSpec>(spec),
         "volume" => through::<VolumeSpec>(spec),
         "storagePool" => through::<StoragePoolSpec>(spec),
@@ -566,6 +674,14 @@ pub fn failed(reason: &str) -> Value {
 fn status(kind: &str, spec: &Value) -> Value {
     let capacity = json!({ "vcpus": 4, "memory": 8192, "disk": 100 });
     match kind {
+        "vm" => json!({
+            "phase": "running", "desiredPower": "running",
+            "node": { "id": id(1), "name": "attic" },
+            "observedGeneration": 1, "incarnation": null, "lastStop": null,
+            "agent": AgentStatus::default(), "forwards": [], "pendingRestart": [],
+            "expiresAt": null, "lock": null, "conditions": [], "userDataDigest": null,
+            "abi": null,
+        }),
         "image" => json!({
             "state": "ready", "node": id(1), "size": 1, "virtualSize": 1,
             "importedAt": 0, "usedBy": [],
