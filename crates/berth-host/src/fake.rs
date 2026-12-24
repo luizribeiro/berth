@@ -11,12 +11,17 @@ use berth_hostfx::{
     prepare_runtime, prepare_user, read_start, write_exit, write_start,
 };
 use berth_privd_proto::{
-    ActiveState, CoreRequest, ExitRecord, HostRefusal, HostRequest, HostResult, UnitVerb,
+    ActiveState, CoreRequest, ExitRecord, HostRefusal, HostReply, HostRequest, HostResult, UnitVerb,
 };
-use berth_types::{Incarnation, UnixMillis, VmId};
+use berth_types::{Incarnation, MiB, UnixMillis, VmId};
 use tokio::{net::UnixStream, sync::mpsc};
 
 use crate::{HostEffects, local::Local};
+
+/// The CPUs and memory of every pretended host, so that they do not depend on the machine under it.
+/// There are enough for the tests that make many VMs.
+const CPU_THREADS: u16 = 128;
+const MEMORY: MiB = MiB(64 * 1024);
 
 /// Real files and pretended units: everything but the VMs themselves behaves as in user mode. For
 /// tests and `--backend fake`.
@@ -165,7 +170,12 @@ impl HostEffects for FakeEffects {
             }
         }
         let HostRequest::Core(CoreRequest::Unit { vm, verb }) = request else {
-            return self.local.call(request).await;
+            let mut reply = self.local.call(request).await?;
+            if let HostReply::Facts(facts) = &mut reply {
+                facts.cpu_threads = CPU_THREADS;
+                facts.memory = MEMORY;
+            }
+            return Ok(reply);
         };
         let was_running = self.is_running(&vm)?;
         let reply = self.local.call(request).await?;
@@ -193,7 +203,7 @@ impl HostEffects for FakeEffects {
 mod tests {
     use std::path::Path;
 
-    use berth_privd_proto::{HostMode, HostReply, RefusalKind, UnitState};
+    use berth_privd_proto::{HostMode, RefusalKind, UnitState};
     use berth_types::{Generation, Millis};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
