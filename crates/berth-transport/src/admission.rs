@@ -2,9 +2,9 @@ use std::sync::Arc;
 
 use berth_auth::{CLOCK_SKEW, Signed, VerifyError};
 use berth_fleet_core::{
-    Admitted, HelloAudience, MAX_HELLO_LIFETIME, PeerHello, Roster, RosterError,
+    Admitted, HelloAudience, HelloSigner, MAX_HELLO_LIFETIME, PeerHello, Roster, RosterError,
 };
-use berth_types::UnixMillis;
+use berth_types::{Millis, UnixMillis};
 
 use crate::PeerAdmission;
 
@@ -48,11 +48,66 @@ where
     fn still(&self, admitted: &Admitted, key: &[u8; 32]) -> bool {
         (self.roster)().still_admits(admitted, key, (self.now)())
     }
+
+    fn now(&self) -> UnixMillis {
+        (self.now)()
+    }
+}
+
+/// A peer that was let in. Nodes and relays decide by the same rules whom that is and for how long.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Visit {
+    pub admitted: Admitted,
+    /// For a peer that has only an invite.
+    until: Option<UnixMillis>,
+}
+
+impl Visit {
+    /// Whom the endpoint `key` belongs to, or what to tell it. A node needs no hello.
+    pub fn admit(
+        admission: &dyn PeerAdmission,
+        key: &[u8; 32],
+        hello: Option<&Signed<PeerHello>>,
+        audience: &HelloAudience,
+    ) -> Result<Self, String> {
+        if let Some(admitted) = admission.node(key) {
+            let until = None;
+            return Ok(Self { admitted, until });
+        }
+        let hello = hello.ok_or("no node of this fleet has this endpoint key")?;
+        let admitted = admission
+            .hello(hello, key, audience)
+            .map_err(|error| refusal_reason(&error, hello, admission.now()))?;
+        let until = invited_until(hello, admission.now());
+        Ok(Self { admitted, until })
+    }
+
+    /// Why the peer has to go now, if it has to.
+    pub fn is_over(&self, admission: &dyn PeerAdmission, key: &[u8; 32]) -> Option<&'static str> {
+        if self.until.is_some_and(|until| until <= admission.now()) {
+            return Some("an invite is only for joining the fleet");
+        }
+        let still = admission.still(&self.admitted, key);
+        (!still).then_some("this peer is no longer a member of the fleet")
+    }
+}
+
+/// Joining a fleet takes two requests.
+const JOINING: Millis = Millis(300_000);
+
+/// When a peer has to leave that has only an invite. Its [`Admitted`] does not say when the invite
+/// ends, and nobody else needs a connection that ends by itself.
+fn invited_until(hello: &Signed<PeerHello>, now: UnixMillis) -> Option<UnixMillis> {
+    let HelloSigner::Invite(invite) = hello.peek_unverified().ok()?.signer else {
+        return None;
+    };
+    let ends = invite.peek_unverified().map_or(now, |it| it.not_after);
+    Some(ends.min(now.after(JOINING)))
 }
 
 /// What to tell a peer whose hello was refused. The usual cause is a clock that is wrong, and
 /// neither side can find that out alone.
-pub fn refusal_reason(error: &RosterError, hello: &Signed<PeerHello>, now: UnixMillis) -> String {
+fn refusal_reason(error: &RosterError, hello: &Signed<PeerHello>, now: UnixMillis) -> String {
     if !matches!(error, RosterError::Signature(VerifyError::Expired)) {
         return error.to_string();
     }

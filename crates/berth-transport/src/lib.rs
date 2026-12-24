@@ -11,7 +11,7 @@ mod testing;
 mod traits;
 mod unix;
 
-pub use admission::{RosterAdmission, refusal_reason};
+pub use admission::{RosterAdmission, Visit};
 pub use http::{DigestBody, DigestMismatch, MAX_HEAD, ServerLimits, send, serve, serve_stream};
 pub use memory::MemoryTransport;
 pub use relay::{RelayConfig, RelayFilesError, RosterSnapshot, refusals_log, write_relay_files};

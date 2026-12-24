@@ -55,7 +55,7 @@ fn record(n: u8, transport_key: [u8; 32]) -> NodeRecord {
     }
 }
 
-type Admission<R> = Arc<RosterAdmission<R, fn() -> UnixMillis>>;
+type Admission<R, C> = Arc<RosterAdmission<R, C>>;
 
 /// Nodes and devices are known by the number of their signing key.
 pub struct Fleet {
@@ -99,12 +99,27 @@ impl Fleet {
     }
 
     /// What a node of this fleet asks. It hears of every change at once.
-    pub fn admission(&self) -> Admission<impl Fn() -> Arc<Roster> + use<>> {
+    pub fn admission(&self) -> Admission<impl Fn() -> Arc<Roster> + use<>, fn() -> UnixMillis> {
+        self.admission_by(now as fn() -> UnixMillis)
+    }
+
+    /// The same by another clock.
+    pub fn admission_by<C>(&self, clock: C) -> Admission<impl Fn() -> Arc<Roster> + use<C>, C>
+    where
+        C: Fn() -> UnixMillis + Send + Sync,
+    {
         let roster = self.roster.clone();
-        Arc::new(RosterAdmission::new(
-            move || roster.read().unwrap().clone(),
-            now,
-        ))
+        let roster = move || roster.read().unwrap().clone();
+        Arc::new(RosterAdmission::new(roster, clock))
+    }
+
+    /// The same fleet, which from now on hears of other changes.
+    pub fn fork(&self) -> Self {
+        Self {
+            chain: Mutex::new(self.chain()),
+            roster: Arc::new(RwLock::new(self.roster())),
+            home: self.home,
+        }
     }
 
     fn change<T>(&self, change: impl FnOnce(&mut ChainStore) -> T) -> T {
@@ -193,12 +208,12 @@ impl Fleet {
     }
 
     /// Introduces an endpoint with an invite for another device of alice.
-    pub fn invited(&self, once: u8) -> Hello {
+    pub fn invited(&self, once: u8, lifetime: Millis) -> Hello {
         let kind = InviteKind::Device {
             user: name("alice"),
             roles_ceiling: None,
         };
-        let invite = self.invite(once, kind, ROOT, HOUR);
+        let invite = self.invite(once, kind, ROOT, lifetime);
         self.hello(once, HelloSigner::Invite(invite))
     }
 

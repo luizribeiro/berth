@@ -8,10 +8,11 @@ use std::{fs, os::unix::fs::PermissionsExt};
 use berth_api::{RelayLimits, RelayServerSpec, RelayTls};
 use berth_fleet_core::{Admitted, HelloAudience, Removed};
 use berth_transport::{
-    HelloSource as _, PeerAdmission as _, RelayConfig, RelayFilesError, RosterSnapshot,
-    refusal_reason, refusals_log, write_relay_files,
+    HelloSource as _, PeerAdmission as _, RelayConfig, RelayFilesError, RosterSnapshot, Visit,
+    refusals_log, write_relay_files,
 };
-use fleet::{Fleet, device, node, now};
+use berth_types::Millis;
+use fleet::{Fleet, HOUR, device, node, now};
 
 const HOME: u8 = 1;
 const LAPTOP: u8 = 20;
@@ -69,14 +70,33 @@ fn a_wrong_clock_is_named_as_the_reason() {
         let mut source = fleet.device(LAPTOP);
         source.clock = clock;
         let hello = source.hello(&ENDPOINT, audience.clone()).unwrap();
-        let error = admission.hello(&hello, &ENDPOINT, &audience).unwrap_err();
-        let reason = refusal_reason(&error, &hello, now());
+        let refused = Visit::admit(&*admission, &ENDPOINT, Some(&hello), &audience);
+        let reason = refused.unwrap_err();
         assert!(reason.contains("clock"), "{reason}");
         let seconds = |text: &str| -> u64 {
             let digits = text.chars().filter(char::is_ascii_digit);
             digits.collect::<String>().parse().unwrap()
         };
         assert!(seconds(&reason).abs_diff(seconds(said)) <= 2, "{reason}");
+    }
+}
+
+#[test]
+fn an_invited_peer_leaves_when_its_invite_ends_or_soon_after_it_came() {
+    let fleet = fleet();
+    let audience = HelloAudience::Relay("https://relay.example/".into());
+    for (lifetime, stays) in [(Millis(10_000), 10_000), (HOUR, 300_000)] {
+        let hello = (fleet.invited(50, lifetime))
+            .hello(&ENDPOINT, audience.clone())
+            .unwrap();
+        let visit = Visit::admit(&*fleet.admission(), &ENDPOINT, Some(&hello), &audience).unwrap();
+        let is_over = |after| {
+            let later = fleet.admission_by(move || now().after(Millis(after)));
+            visit.is_over(&*later, &ENDPOINT)
+        };
+        assert_eq!(is_over(0), None);
+        assert_eq!(is_over(stays - 5_000), None);
+        assert!(is_over(stays).unwrap().contains("invite"));
     }
 }
 
