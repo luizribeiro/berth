@@ -1,7 +1,11 @@
 //! A runtime is a bundle that some generation was rendered for. It stays, with a GC root for its
 //! programs, until no generation needs it, so an upgrade of berth never changes a VM.
 
-use std::{collections::BTreeSet, path::Path, process::Command};
+use std::{
+    collections::BTreeSet,
+    path::{Path, PathBuf},
+    process::Command,
+};
 
 use berth_privd_proto::{HostMode, RenderedLaunch};
 use berth_types::{Generation, RuntimeId, VmId};
@@ -84,15 +88,24 @@ fn add_gc_root(paths: &Paths, bundle: &Bundle) -> Result<(), HostError> {
 }
 
 /// A user's service manager may have a `PATH` without Nix.
-fn nix_store() -> &'static Path {
+fn nix_store() -> PathBuf {
     [
         "/run/current-system/sw/bin/nix-store",
         "/nix/var/nix/profiles/default/bin/nix-store",
     ]
     .into_iter()
-    .map(Path::new)
+    .map(PathBuf::from)
     .find(|path| path.exists())
-    .unwrap_or(Path::new("nix-store"))
+    .or_else(|| in_profile_of(&std::env::home_dir()?))
+    .unwrap_or_else(|| "nix-store".into())
+}
+
+/// The only place that has Nix if one user installed it alone.
+fn in_profile_of(home: &Path) -> Option<PathBuf> {
+    [".nix-profile/bin", ".local/state/nix/profile/bin"]
+        .into_iter()
+        .map(|profile| home.join(profile).join("nix-store"))
+        .find(|path| path.is_absolute() && path.exists())
 }
 
 /// Drops the runtimes that no generation of any VM refers to.
@@ -123,4 +136,22 @@ pub(crate) fn unpin_unused(paths: &Paths) -> Result<(), HostError> {
 pub(crate) fn generations(paths: &Paths, vm: &VmId) -> Result<Vec<Generation>, HostError> {
     let numbers = files::entries::<u64>(&paths.generations(vm))?;
     Ok(numbers.into_iter().map(Generation).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nix_is_found_where_one_user_installed_it_alone() {
+        for profile in [".nix-profile/bin", ".local/state/nix/profile/bin"] {
+            let home = tempfile::tempdir().unwrap();
+            assert_eq!(in_profile_of(home.path()), None);
+            let program = home.path().join(profile).join("nix-store");
+            std::fs::create_dir_all(program.parent().unwrap()).unwrap();
+            std::fs::write(&program, "").unwrap();
+            assert_eq!(in_profile_of(home.path()), Some(program));
+        }
+        assert_eq!(in_profile_of(Path::new("")), None);
+    }
 }

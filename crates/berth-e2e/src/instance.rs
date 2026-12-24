@@ -196,6 +196,7 @@ impl Instance {
             .env("HOME", self.root.path())
             .env("XDG_STATE_HOME", self.root.path().join("state"))
             .env("XDG_RUNTIME_DIR", self.runtime_home())
+            .envs(nix_directory().map(|directory| ("PATH", directory)))
             .env("BERTH_FAILPOINTS", &self.failpoints)
             .stdin(Stdio::null())
             .stdout(log.try_clone()?)
@@ -286,4 +287,10 @@ impl Drop for Instance {
             eprintln!("{} said:\n{}", self.name, self.log());
         }
     }
+}
+
+/// All that berthd may find by name: it protects the guests' programs from garbage collection.
+fn nix_directory() -> Option<PathBuf> {
+    std::env::split_paths(&std::env::var_os("PATH")?)
+        .find(|directory| directory.join("nix-store").is_file())
 }
