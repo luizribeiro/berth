@@ -1,0 +1,136 @@
+use berth_types::{
+    Arch, Blake3, Bytes64, DeviceSlot, FleetId, GiB, InstanceName, LabelKey, LabelValue, Labels,
+    Mac, MiB, Name, NodeId, ParseError, SemVer, Sha256, UnixMillis, VmId, VmRef,
+};
+use proptest::prelude::*;
+use serde::{Serialize, de::DeserializeOwned};
+
+fn round_trips<T: Serialize + DeserializeOwned + PartialEq + std::fmt::Debug>(
+    value: &T,
+    json: &str,
+) {
+    assert_eq!(serde_json::to_string(value).expect("to JSON"), json);
+    assert_eq!(&serde_json::from_str::<T>(json).expect("from JSON"), value);
+    let binary = postcard::to_stdvec(value).expect("to postcard");
+    assert_eq!(
+        &postcard::from_bytes::<T>(&binary).expect("from postcard"),
+        value
+    );
+}
+
+fn vm_id() -> VmId {
+    VmId::new(UnixMillis(1_798_160_400_000), [7; 10])
+}
+
+#[test]
+fn values_have_one_json_form_and_survive_postcard() {
+    round_trips(&vm_id(), &format!("\"{}\"", vm_id()));
+    round_trips(&NodeId::new([0; 16]), "\"n_aaaaaaaaaaaaaaaaaaaaaaaaaa\"");
+    round_trips(
+        &Sha256::of(b""),
+        "\"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\"",
+    );
+    round_trips(
+        &Mac::new([0x52, 0x54, 0, 0x12, 0x34, 0x56]),
+        "\"52:54:00:12:34:56\"",
+    );
+    round_trips(&Bytes64(vec![0xff, 0xfe]), "\"__4\"");
+    round_trips(&Arch::X86_64, "\"x86_64\"");
+    round_trips(&"web-1".parse::<Name>().unwrap(), "\"web-1\"");
+    round_trips(&"disk-root".parse::<DeviceSlot>().unwrap(), "\"disk-root\"");
+    round_trips(&SemVer::new(11, 1, 2), "\"11.1.2\"");
+    round_trips(&MiB(2048), "2048");
+}
+
+#[test]
+fn vm_ids_sort_by_creation_time() {
+    let earlier = VmId::new(UnixMillis(1), [0xff; 10]);
+    let later = VmId::new(UnixMillis(2), [0; 10]);
+    assert!(earlier < later);
+}
+
+#[test]
+fn only_version_7_uuids_are_vm_ids() {
+    assert!(
+        "6ba7b810-9dad-41d1-80b4-00c04fd430c8"
+            .parse::<VmId>()
+            .is_err()
+    );
+    assert!(
+        "\"6ba7b810-9dad-41d1-80b4-00c04fd430c8\""
+            .parse::<VmId>()
+            .is_err()
+    );
+}
+
+#[test]
+fn names_reject_everything_but_dns_labels() {
+    let long = "a".repeat(64);
+    for bad in ["", "-a", "a-", "A", "a.b", "a/b", "a b", "ä", "a\0", &long] {
+        assert!(bad.parse::<Name>().is_err(), "{bad:?}");
+    }
+    assert!("a".repeat(63).parse::<Name>().is_ok());
+    assert!("a".repeat(25).parse::<InstanceName>().is_err());
+}
+
+#[test]
+fn references_prefer_the_id_over_the_name() {
+    let id = vm_id();
+    assert_eq!(id.to_string().parse(), Ok(VmRef::Id(id)));
+    assert_eq!("web-1".parse(), Ok(VmRef::Name("web-1".parse().unwrap())));
+    assert!("../etc".parse::<VmRef>().is_err());
+}
+
+#[test]
+fn ids_of_different_kinds_do_not_mix() {
+    let digest = Blake3::of(b"genesis");
+    let fleet = FleetId::from_digest(&digest);
+    assert_eq!(fleet.to_string().parse(), Ok(fleet));
+    assert_eq!(
+        fleet.to_string().parse::<NodeId>(),
+        Err(ParseError::new("NodeId", "must start with n_"))
+    );
+    assert!(fleet.to_string().to_uppercase().parse::<FleetId>().is_err());
+}
+
+#[test]
+fn labels_match_when_every_required_pair_is_present() {
+    let label = |key: &str, value: &str| {
+        (
+            key.parse::<LabelKey>().unwrap(),
+            value.parse::<LabelValue>().unwrap(),
+        )
+    };
+    let node = Labels([label("zone", "attic"), label("gpu", "")].into());
+    assert!(node.contains_all(&Labels([label("zone", "attic")].into())));
+    assert!(!node.contains_all(&Labels([label("zone", "cellar")].into())));
+    assert!(node.contains_all(&Labels::default()));
+}
+
+#[test]
+fn generated_macs_are_local_unicast() {
+    let mac = Mac::local_from([0xff; 6]);
+    assert!(mac.is_unicast());
+    assert_eq!(mac.as_bytes()[0], 0xfe);
+}
+
+#[test]
+fn sizes_that_overflow_are_detected() {
+    assert_eq!(GiB(2).checked_bytes(), Some(2 << 30));
+    assert_eq!(GiB(u64::MAX).checked_bytes(), None);
+}
+
+proptest! {
+    #[test]
+    fn parsers_never_panic_and_only_accept_what_they_print(text in "\\PC{0,80}") {
+        macro_rules! canonical {
+            ($($type:ty),*) => {
+                $(if let Ok(value) = text.parse::<$type>() {
+                    prop_assert_eq!(value.to_string(), text.clone());
+                })*
+            };
+        }
+        canonical!(Name, InstanceName, LabelKey, LabelValue, NodeId, Sha256, Bytes64);
+        let _ = (text.parse::<Mac>(), text.parse::<SemVer>(), text.parse::<VmId>());
+    }
+}
