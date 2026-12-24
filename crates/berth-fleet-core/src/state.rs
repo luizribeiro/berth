@@ -1540,5 +1540,13 @@ mod tests {
         let mut roster = lab.roster().clone();
         let result = roster.apply(&sign(NOBODY, &by_authority));
         assert_eq!(result, Err(RosterError::NotAllowed));
+
+        // Nor does one that this version cannot read.
+        let from_the_future = Origin::Local {
+            node: node(HOME),
+            principal_json: br#"{"robot":{}}"#.to_vec(),
+        };
+        let change = lab.roster().next(a_role(), NOW, from_the_future);
+        assert_eq!(roster.apply(&sign(HOME, &change)), Ok(()));
     }
 }

@@ -58,9 +58,20 @@ pub enum Origin {
     Request(Vec<u8>),
     Local {
         node: NodeId,
-        principal: Principal,
+        /// A [`Principal`] as JSON. The chain is read from its beginning for ever, and that type
+        /// changes with the API.
+        principal_json: Vec<u8>,
     },
     Authority,
+}
+
+impl Origin {
+    pub fn local(node: NodeId, principal: &Principal) -> serde_json::Result<Self> {
+        Ok(Self::Local {
+            node,
+            principal_json: serde_json::to_vec(principal)?,
+        })
+    }
 }
 
 /// New variants go at the end, because the position of a variant is what is signed.

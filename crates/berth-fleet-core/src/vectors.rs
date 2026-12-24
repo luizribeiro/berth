@@ -179,14 +179,15 @@ fn changes() {
         ("from a request", Origin::Request(b"proof".to_vec())),
         (
             "from a node",
-            Origin::Local {
-                node: node(HOME),
-                principal: Principal::LocalAdmin {
+            Origin::local(
+                node(HOME),
+                &Principal::LocalAdmin {
                     node: node(HOME),
                     uid: 0,
                     manifest: None,
                 },
-            },
+            )
+            .unwrap(),
         ),
     ];
     for (title, origin) in origins {
