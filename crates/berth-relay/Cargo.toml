@@ -1,0 +1,28 @@
+[package]
+name = "berth-relay"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "An iroh relay inside berthd that admits only the fleet"
+
+[dependencies]
+berth-api.workspace = true
+berth-auth.workspace = true
+berth-fleet-core.workspace = true
+berth-transport.workspace = true
+berth-types.workspace = true
+iroh-relay = { workspace = true, features = ["server"] }
+postcard.workspace = true
+rustls.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["net", "rt", "sync", "time"] }
+tracing.workspace = true
+
+[dev-dependencies]
+iroh.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+
+[lints]
+workspace = true
