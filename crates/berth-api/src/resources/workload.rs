@@ -109,6 +109,10 @@ pub struct LocateReply {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SettleRequest {
     pub record: Signed<VmRecord>,
+    /// What the child was created with, because the record does not say what the child needs. A home
+    /// node that took over learns from it what an earlier one gave out.
+    #[serde(default)]
+    pub lease: Option<Signed<Lease>>,
 }
 
 json_payload!(
@@ -126,3 +130,85 @@ json_payload!(
     SettleRequest,
     UnleaseRequest,
 );
+
+#[cfg(test)]
+mod tests {
+    use std::collections::{BTreeMap, BTreeSet};
+
+    use berth_auth::{Creator, OwnerChain, Signer as _, SoftwareKey};
+    use berth_types::{Blake3, Epoch, GiB, LeaseId, MiB, NodeId, UnixMillis};
+
+    use super::*;
+
+    const NOW: UnixMillis = UnixMillis(1_000);
+
+    fn settle(with_lease: bool) -> SettleRequest {
+        let key = SoftwareKey::from_secret(&[1; 32]).unwrap();
+        let node = NodeId::from_digest(&key.public().digest());
+        let (parent, child) = (VmId::new(NOW, [1; 10]), VmId::new(NOW, [2; 10]));
+        let project: Name = "lab".parse().unwrap();
+        let chain = OwnerChain::new(Creator::LocalAdmin { node, uid: 0 }, parent, node);
+        let lease = Lease {
+            id: LeaseId::new(NOW, [3; 10]),
+            grant: "agents".parse().unwrap(),
+            child,
+            chain,
+            project: project.clone(),
+            privileges: BTreeSet::new(),
+            demand: Demand {
+                vcpus: 1,
+                memory: MiB(512),
+                disk: GiB(4),
+                ttl_seconds: Some(600),
+                images: BTreeMap::new(),
+                networks: BTreeSet::new(),
+                storage: BTreeSet::new(),
+                host_forwards: 0,
+                exposes: false,
+                nodes: vec![node],
+                sandbox: true,
+                delegate: None,
+            },
+            nodes: vec![node],
+            not_after: UnixMillis(2_000),
+        };
+        let record = VmRecord {
+            vm: child,
+            node,
+            epoch: Epoch(0),
+            name: "worker".parse().unwrap(),
+            project,
+            spec_hash: Blake3::of(b"spec"),
+            chain: lease.child_chain(node).unwrap(),
+            reservation: ReservationId::new(NOW, [4; 10]),
+            at: NOW,
+        };
+        SettleRequest {
+            record: Signed::sign(&record, &key).unwrap(),
+            lease: with_lease.then(|| Signed::sign(&lease, &key).unwrap()),
+        }
+    }
+
+    #[test]
+    fn a_settled_child_may_come_with_its_lease() {
+        for with_lease in [false, true] {
+            let request = settle(with_lease);
+            let json = serde_json::to_string(&request).unwrap();
+            assert_eq!(
+                serde_json::from_str::<SettleRequest>(&json).unwrap(),
+                request
+            );
+        }
+    }
+
+    #[test]
+    fn a_node_of_an_older_release_settles_without_a_lease() {
+        let request = settle(false);
+        let mut json = serde_json::to_value(&request).unwrap();
+        json.as_object_mut().unwrap().remove("lease").unwrap();
+        assert_eq!(
+            serde_json::from_value::<SettleRequest>(json).unwrap(),
+            request
+        );
+    }
+}
