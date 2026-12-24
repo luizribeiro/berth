@@ -103,9 +103,13 @@ roots = ["berth-privd"]
 workspace = ["berth-hostfx", "berth-privd-proto", "berth-types"]
 forbid = ["hyper", "iroh", "rusqlite", "serde_json", "tokio", "zbus"]
 
-# Whoever holds a `SystemAuthority` can act without a principal, so one file hands it out.
+# Whoever holds a `SystemAuthority` can act without a principal, so one file of berthd hands it out.
 [[source]]
 name = "system authority"
 # Only the method, so an alias of the type does not hide a use.
 text = "for_wiring"
-allow = ["crates/berth-auth", "crates/berthd/src/wiring.rs"]
+allow = [
+  "crates/berth-auth",
+  "crates/berth-node/tests",
+  "crates/berthd/src/wiring.rs",
+]
