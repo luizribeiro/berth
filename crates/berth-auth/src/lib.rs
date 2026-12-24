@@ -27,7 +27,7 @@ pub use ceilings::{Ceilings, NodeCeiling};
 pub use demand::{DelegateSpec, Demand};
 pub use handout::{check_node_change, check_policy_change};
 pub use key::{PublicKey, SignError, Signature, Signer, SoftwareKey};
-pub use lease::{Lease, LeaseAsk, LeaseBook, Usage};
+pub use lease::{LEASE_LIFETIME, Lease, LeaseAsk, LeaseBook, LeaseEntry, Usage};
 pub use node::{NodeFacts, Nodes};
 pub use policy::{
     AclSpec, DeviceSpec, GrantEntry, GrantResolved, GrantSpec, GroupSpec, Policy, PolicyChange,

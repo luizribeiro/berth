@@ -97,6 +97,38 @@ impl Demand {
         Ok(())
     }
 
+    /// The first field in which this is more than `leased`, except for the nodes.
+    pub(crate) fn excess_over(&self, leased: &Self) -> Option<&'static str> {
+        let ttl_fits = match (self.ttl_seconds, leased.ttl_seconds) {
+            (_, None) => true,
+            (None, Some(_)) => false,
+            (Some(ttl), Some(most)) => ttl <= most,
+        };
+        let images_fit =
+            (self.images.iter()).all(|(image, digest)| leased.images.get(image) == Some(digest));
+        let delegate_fits = match (&self.delegate, &leased.delegate) {
+            (None, _) => true,
+            (Some(_), None) => false,
+            (Some(own), Some(most)) => {
+                own.ceilings.le(&most.ceilings) && own.privileges.is_subset(&most.privileges)
+            }
+        };
+        let fits = [
+            (self.vcpus <= leased.vcpus, "vcpus"),
+            (self.memory <= leased.memory, "memory"),
+            (self.disk <= leased.disk, "disk"),
+            (ttl_fits, "ttlSeconds"),
+            (images_fit, "images"),
+            (self.networks.is_subset(&leased.networks), "networks"),
+            (self.storage.is_subset(&leased.storage), "storage"),
+            (self.host_forwards <= leased.host_forwards, "hostForwards"),
+            (!self.exposes, "exposes"),
+            (self.sandbox == leased.sandbox, "sandbox"),
+            (delegate_fits, "delegate"),
+        ];
+        fits.iter().find(|(ok, _)| !ok).map(|(_, field)| *field)
+    }
+
     /// Checks that the server asked for every privilege that the demand needs, so that a use that
     /// it forgot is a refusal and not a gift.
     pub(crate) fn is_covered_by(&self, uses: &[Use<'_>]) -> Result<(), Denied> {
