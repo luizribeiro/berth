@@ -470,6 +470,36 @@ dependencies = [
 ]
 
 [[package]]
+name = "berth-storage"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "berth-agent-proto",
+ "berth-api",
+ "berth-auth",
+ "berth-fleet-core",
+ "berth-host",
+ "berth-privd-proto",
+ "berth-service",
+ "berth-spec",
+ "berth-store",
+ "berth-types",
+ "bytes",
+ "clap",
+ "futures-util",
+ "reqwest",
+ "rustix",
+ "rustls",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "berth-store"
 version = "0.1.0"
 dependencies = [
