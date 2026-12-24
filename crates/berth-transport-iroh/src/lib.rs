@@ -15,6 +15,11 @@ pub struct IrohConfig {
     pub bind: Option<SocketAddr>,
 }
 
+/// The endpoint key that other nodes know, for a node that has only its secret.
+pub fn endpoint_key(secret: &[u8; 32]) -> [u8; 32] {
+    *SecretKey::from_bytes(secret).public().as_bytes()
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum PathPolicy {
     #[default]
