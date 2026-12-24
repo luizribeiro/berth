@@ -1,6 +1,4 @@
-use std::collections::BTreeMap;
-
-use berth_types::{Arch, Incarnation, Mac, MiB, Name, VmId};
+use berth_types::{Arch, ExecRequest, Incarnation, Mac, MiB, Name, VmId};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -81,41 +79,5 @@ pub enum StreamOpen {
     /// To 127.0.0.1 inside the guest.
     Connect {
         port: u16,
-    },
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ExecRequest {
-    pub argv: Vec<String>,
-    #[serde(default)]
-    pub env: BTreeMap<String, String>,
-    #[serde(default)]
-    pub cwd: Option<String>,
-    #[serde(default)]
-    pub user: Option<String>,
-    #[serde(default)]
-    pub pty: Option<PtySize>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct PtySize {
-    pub cols: u16,
-    pub rows: u16,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum StreamControl {
-    Started {
-        pid: u32,
-    },
-    Resize(PtySize),
-    Signal(i32),
-    StdinEof,
-    Exited {
-        code: Option<i32>,
-        signal: Option<i32>,
     },
 }

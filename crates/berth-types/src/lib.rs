@@ -2,6 +2,7 @@
 
 mod digest;
 mod error;
+mod exec;
 mod ids;
 mod keyed;
 mod names;
@@ -12,6 +13,7 @@ mod units;
 
 pub use digest::{Blake3, Bytes64, Sha256};
 pub use error::ParseError;
+pub use exec::{ExecRequest, PtySize, StreamControl};
 pub use ids::{
     DeviceId, FleetId, Incarnation, InviteId, LeaseId, NodeId, OperationId, ReservationId, TokenId,
     VmId, VmRef, VolumeId, VolumeRef,
