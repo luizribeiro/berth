@@ -4,17 +4,20 @@ use async_trait::async_trait;
 use berth_api::{
     AcceptInvite, AppendChange, Applied, ClaimFleet, CreateInvite, Fleet, Invite, JoinFleet,
     Method, Node, NodeSettings, NodeSettingsObject, NodeSpec, Problem, PutRequest, Relay,
-    RelaySpec, RosterHead, RosterPage, RosterQuery,
+    RelaySpec, RosterHead, RosterPage, RosterQuery, RosterSync, VmCreated,
 };
 use berth_auth::{
     ChannelPrincipal, NodeRef, Nodes, Permit, Principal, RequestProof, Signed, Target,
 };
-use berth_fleet_core::{Origin, Roster, RosterOp, VmRecord};
+use berth_fleet_core::{
+    Origin, QuoteReply, QuoteRequest, ReserveReply, ReserveRequest, Roster, RosterOp, VmRecord,
+};
 use berth_transport::BoxIo;
-use berth_types::{InviteId, Name, NodeId, VmRef};
+use berth_types::{InviteId, Name, NodeId, Sha256, VmRef};
 use bytes::Bytes;
+use tokio::sync::watch;
 
-use crate::WriteOptions;
+use crate::{ImageContent, WriteOptions};
 
 /// A request sent to another node for a caller that has no key: a guest or a local user. This node
 /// signs it, and the other node works out itself what the caller may do.
@@ -33,7 +36,11 @@ pub struct ForwardRequest {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FanoutCaller {
     /// Signed for the whole fleet, so it is passed on as it is.
-    Proof(Signed<RequestProof>),
+    Proof {
+        proof: Signed<RequestProof>,
+        /// The headers of the request that the proof covers.
+        headers: Vec<(String, String)>,
+    },
     /// This node signs for it, like for a [`ForwardRequest`].
     Channel(ChannelPrincipal),
 }
@@ -57,6 +64,8 @@ pub struct FanoutReply {
 #[async_trait]
 pub trait FleetService: Send + Sync {
     fn roster(&self) -> Arc<Roster>;
+    /// Whatever stays open has to be checked again when this changes.
+    fn roster_changes(&self) -> watch::Receiver<Arc<Roster>>;
     /// What the roster says about every node, for [`berth_auth::Target`].
     fn node_facts(&self) -> Arc<Nodes>;
     async fn info(&self, permit: &Permit) -> Result<Fleet, Problem>;
@@ -85,7 +94,9 @@ pub trait FleetService: Send + Sync {
     async fn accept(&self, accept: AcceptInvite) -> Result<RosterPage, Problem>;
 
     async fn node_target(&self, node: &NodeRef) -> Result<Target, Problem>;
-    async fn nodes(&self, principal: &Principal) -> Result<Vec<Node>, Problem>;
+    /// This node, and unless `local` every other one of the roster as last heard of. What a node says
+    /// about itself is better.
+    async fn nodes(&self, principal: &Principal, local: bool) -> Result<Vec<Node>, Problem>;
     async fn node(&self, permit: &Permit) -> Result<Node, Problem>;
     async fn put_node(
         &self,
@@ -94,6 +105,7 @@ pub trait FleetService: Send + Sync {
         options: WriteOptions,
     ) -> Result<Applied<Node>, Problem>;
     async fn remove_node(&self, permit: &Permit, options: WriteOptions) -> Result<(), Problem>;
+    fn own_settings(&self) -> Arc<NodeSettings>;
     /// Settings of this node.
     async fn settings(&self, permit: &Permit) -> Result<NodeSettingsObject, Problem>;
     async fn put_settings(
@@ -124,4 +136,33 @@ pub trait FleetService: Send + Sync {
         path_and_query: &str,
         caller: FanoutCaller,
     ) -> Result<Vec<FanoutReply>, Problem>;
+    /// An image of another node, which sends it only if it knows the content by the same name.
+    /// Whoever reads the bytes has to check the digest.
+    async fn open_image(
+        &self,
+        node: NodeId,
+        digest: &Sha256,
+        name: Option<&Name>,
+    ) -> Result<ImageContent, Problem>;
+
+    /// The answers to other nodes. The permit names the node that asks. Before anything is held for
+    /// it, the caller that it acts for is verified and authorized here.
+    async fn answer_quote(
+        &self,
+        permit: &Permit,
+        request: QuoteRequest,
+    ) -> Result<QuoteReply, Problem>;
+    async fn answer_reserve(
+        &self,
+        permit: &Permit,
+        request: ReserveRequest,
+    ) -> Result<ReserveReply, Problem>;
+    /// The VM that the request made, or one that an earlier create of the same name made.
+    async fn answer_created(
+        &self,
+        permit: &Permit,
+        request: ReserveRequest,
+    ) -> Result<VmCreated, Problem>;
+    async fn answer_roster(&self, permit: &Permit, sync: RosterSync)
+    -> Result<RosterPage, Problem>;
 }

@@ -1,6 +1,6 @@
 use async_trait::async_trait;
 use berth_api::{CreateVm, PlanReply, PlanRequest, Problem, VmCreated};
-use berth_auth::{Permit, Signed};
+use berth_auth::{Permit, Principal, Signed};
 use berth_fleet_core::{
     CallerEvidence, CommitReply, NodeAdvert, OutcomeReply, QuoteReply, QuoteRequest, Reservation,
     ReserveReply, ReserveRequest,
@@ -13,7 +13,9 @@ use serde::{Deserialize, Serialize};
 #[async_trait]
 pub trait Admission: Send + Sync {
     async fn advert(&self) -> Result<Signed<NodeAdvert>, Problem>;
-    async fn quote(&self, request: QuoteRequest) -> Result<QuoteReply, Problem>;
+    /// `caller` is whom the evidence in the request speaks for. Whoever calls this has verified it.
+    async fn quote(&self, caller: &Principal, request: QuoteRequest)
+    -> Result<QuoteReply, Problem>;
     /// `permit` is for `vm.create`, from this node's own check of the evidence in the request.
     async fn reserve(
         &self,
@@ -40,6 +42,11 @@ pub trait PlacementService: Send + Sync {
         evidence: CallerEvidence,
         manager: Option<Name>,
     ) -> Result<VmCreated, Problem>;
+    /// The node that runs the VM which `manager` calls by this name. When no such VM is known,
+    /// every node is asked: `ExistsUnmanaged` if one has a VM with this name, `Unreachable` if one
+    /// does not answer, and only then `NotFound`.
+    async fn managed(&self, manager: &Name, project: &Name, name: &Name)
+    -> Result<NodeId, Problem>;
 }
 
 /// Which VM a declared name stands for. Stored before anything is reserved, so a create that is

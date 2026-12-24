@@ -1,9 +1,9 @@
 use async_trait::async_trait;
 use berth_api::{CreateVm, DesiredPower, EventAction, Problem, ProblemCode, Validate, VmCreated};
-use berth_auth::{BodyDigest, OwnerChain, Permit, Principal, Signed, VerifyContext, VerifyError};
+use berth_auth::{BodyDigest, OwnerChain, Permit, Principal, Signed, VerifyError};
 use berth_fleet_core::{
-    CommitReply, EvidenceUse, NodeAdvert, OutcomeReply, QuoteReply, QuoteRequest, RESERVATION_TTL,
-    Refusal, Reservation, ReserveReply, ReserveRequest, VmRecord, verify_evidence,
+    CommitReply, NodeAdvert, OutcomeReply, QuoteReply, QuoteRequest, RESERVATION_TTL, Refusal,
+    Reservation, ReserveReply, ReserveRequest, VmRecord,
 };
 use berth_node_core::{HostPort, LedgerError, LedgerState};
 use berth_ops::VmOp;
@@ -42,26 +42,6 @@ fn named<'a>(rows: &'a [Versioned<VmRow>], create: &CreateVm) -> Option<&'a VmRo
 impl Node {
     fn fleet(&self) -> Result<FleetId, Problem> {
         Ok(self.deps.late.fleet()?.roster().fleet_id())
-    }
-
-    fn check_caller(&self, request: &QuoteRequest) -> Result<Principal, Problem> {
-        let fleet = self.deps.late.fleet()?;
-        let (me, roster) = (self.deps.node.id, fleet.roster());
-        let context = VerifyContext {
-            me,
-            keys: &*roster,
-            now: self.deps.clock.now(),
-            started: self.started,
-        };
-        // Only this node's own coordinator can ask, until a quote says which node delivered it.
-        let caller = verify_evidence(
-            &request.evidence,
-            request.create,
-            me,
-            &context,
-            EvidenceUse::Quote,
-        )?;
-        Ok(caller.principal().clone())
     }
 
     fn reservation(
@@ -173,8 +153,12 @@ impl Admission for Handle {
         sign(self, &advert)
     }
 
-    async fn quote(&self, request: QuoteRequest) -> Result<QuoteReply, Problem> {
-        let caller = asked_by(&self.check_caller(&request)?)?;
+    async fn quote(
+        &self,
+        caller: &Principal,
+        request: QuoteRequest,
+    ) -> Result<QuoteReply, Problem> {
+        let caller = asked_by(caller)?;
         let key = request.vm.to_string();
         let known = self.deps.store.read(move |tx| tx.get::<VmRow>(&key));
         if let Some(row) = known.await?.map(|stored| stored.record)

@@ -610,6 +610,16 @@ ops! {
         [NodeRpc, Node, Never, Local] { node_only: true }
         "Ask a node what it offers";
 
+    NODERPC_CREATED: "noderpc.created" Post "/v1/node/created"
+        (NoPath, NoQuery, ReserveRequest) -> VmCreated
+        [NodeRpc, Node, Never, Local] { node_only: true }
+        "Show a new VM to the node that placed it, which proves for whom";
+
+    NODERPC_ROSTER: "noderpc.roster" Post "/v1/node/roster"
+        (NoPath, NoQuery, RosterSync) -> RosterPage
+        [NodeRpc, Node, Never, Local] { node_only: true }
+        "Exchange the signed changes that the other node lacks";
+
     NODERPC_LOCATE: "noderpc.locate" Post "/v1/node/locate"
         (NoPath, NoQuery, LocateRequest) -> LocateReply
         [NodeRpc, Node, Never, Local] { node_only: true }

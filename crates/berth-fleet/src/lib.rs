@@ -10,6 +10,7 @@ use berth_api::Problem;
 use berth_auth::Nodes;
 use berth_fleet_core::{ChainStore, Roster};
 use berth_service::{Deps, FleetService, PlacementService};
+use tokio::sync::watch;
 
 pub struct FleetServices {
     pub fleet: Arc<dyn FleetService>,
@@ -22,6 +23,7 @@ pub async fn new(deps: Deps) -> Result<FleetServices, Problem> {
     let node = Arc::new(FleetNode {
         roster: Arc::new(chain.roster().clone()),
         facts: Arc::new(chain.roster().facts().clone()),
+        changes: watch::Sender::new(Arc::new(chain.roster().clone())),
         chain,
         deps,
     });
@@ -36,4 +38,5 @@ struct FleetNode {
     chain: ChainStore,
     roster: Arc<Roster>,
     facts: Arc<Nodes>,
+    changes: watch::Sender<Arc<Roster>>,
 }

@@ -32,3 +32,5 @@ pub use validate::Validate;
 pub const MANAGER_HEADER: &str = "berth-manager";
 /// Carries the [`berth_auth::RequestProof`] as a signed token.
 pub const PROOF_HEADER: &str = "berth-proof";
+/// Comes with the content of an image: its [`berth_fleet_core::ImageFacts`] as JSON.
+pub const IMAGE_FACTS_HEADER: &str = "berth-image-facts";

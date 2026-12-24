@@ -1,4 +1,7 @@
-use std::{collections::BTreeSet, net::IpAddr};
+use std::{
+    collections::BTreeSet,
+    net::{IpAddr, SocketAddr},
+};
 
 use berth_auth::{PublicKey, Signed};
 use berth_fleet_core::{Assurance, Change, Genesis, InviteAccept, InviteGrant, Tombstone};
@@ -59,6 +62,19 @@ pub struct RosterPage {
     pub epoch: Epoch,
     pub seq: u64,
     pub head: Blake3,
+}
+
+/// What a node knows, for another node that answers with what it knows itself.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RosterSync {
+    /// The newest state of the asking node.
+    pub head: RosterHead,
+    /// Up to `head`, from the last change that both are known to have. Empty if that is unknown.
+    #[serde(default)]
+    pub changes: Vec<Signed<Change>>,
+    #[serde(default)]
+    pub tombstones: Vec<Signed<Tombstone>>,
 }
 
 /// Something an authority signed, for the fleet to take in.
@@ -156,6 +172,10 @@ berth_types::keyed_enum!(InviteState {
 pub struct AcceptInvite {
     pub invite: Signed<InviteGrant>,
     pub accept: Signed<InviteAccept>,
+    /// Where a node listens. Not signed, because the transport key decides who answers there.
+    #[serde(default)]
+    #[schemars(with = "Vec<String>")]
+    pub addrs: Vec<SocketAddr>,
 }
 
 json_payload!(
@@ -168,4 +188,5 @@ json_payload!(
     JoinFleet,
     RosterHead,
     RosterPage,
+    RosterSync,
 );

@@ -83,6 +83,15 @@ impl PlacementService for FleetNode {
         };
         self.place(permit, ask, quote, reserve).await
     }
+
+    async fn managed(
+        &self,
+        _manager: &Name,
+        _project: &Name,
+        _name: &Name,
+    ) -> Result<NodeId, Problem> {
+        Err(Problem::not_implemented("placement.managed"))
+    }
 }
 
 /// What to do about a node that is not this one, until requests go between nodes.
@@ -123,6 +132,8 @@ impl FleetNode {
     ) -> Result<VmCreated, Problem> {
         let (me, vm) = (self.deps.node.id, ask.vm);
         let admission = self.deps.late.admission()?;
+        let caller = (permit.principal())
+            .ok_or_else(|| Problem::new(ProblemCode::Internal, "nobody asks for this VM"))?;
         let clock = &self.deps.clock;
         let mut coordinator = Coordinator::new(ask, self.roster.clone());
         let mut todo = coordinator.step(clock.monotonic(), CoordinatorIn::Tick);
@@ -133,7 +144,7 @@ impl FleetNode {
                 match out {
                     CoordinatorOut::Quote(node) => {
                         let reply = if node == me {
-                            Ok(admission.quote(quote.clone()).await?)
+                            Ok(admission.quote(caller, quote.clone()).await?)
                         } else {
                             elsewhere(node)
                         };

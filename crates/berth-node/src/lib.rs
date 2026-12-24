@@ -17,7 +17,7 @@ use berth_api::{OpState, Problem, ProblemCode};
 use berth_auth::{Principal, SystemAuthority};
 use berth_node_core::{Ledger, Origin};
 use berth_service::{Admission, Deps, VmService};
-use berth_types::{Blake3, UnixMillis, VmId};
+use berth_types::{Blake3, VmId};
 
 use admission::Pending;
 use platform::Platform;
@@ -41,7 +41,6 @@ pub async fn new(deps: Deps, authority: SystemAuthority) -> Result<NodeServices,
         ledger.adopt(vm.record.id, vm.record.holding());
     }
     let node = Arc::new(Node {
-        started: deps.clock.now(),
         state: Mutex::new(State {
             ledger,
             pending: BTreeMap::new(),
@@ -80,8 +79,6 @@ const DYNAMIC_PORTS: std::ops::RangeInclusive<u16> = 30_000..=32_767;
 struct Node {
     deps: Deps,
     platform: Platform,
-    /// Requests that were signed before this may have been used already.
-    started: UnixMillis,
     state: Mutex<State>,
     _authority: SystemAuthority,
 }

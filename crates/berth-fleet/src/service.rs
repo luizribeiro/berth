@@ -4,14 +4,18 @@ use async_trait::async_trait;
 use berth_api::{
     AcceptInvite, AppendChange, Applied, AuthorityInfo, ClaimFleet, CreateInvite, Fleet, Invite,
     JoinFleet, Node, NodeSettings, NodeSettingsObject, NodeSpec, Problem, ProblemCode, PutRequest,
-    Relay, RelaySpec, RosterHead, RosterPage, RosterQuery,
+    Relay, RelaySpec, RosterHead, RosterPage, RosterQuery, RosterSync, VmCreated,
 };
 use berth_auth::{NodeRef, Nodes, Permit, Principal, Signed, Target};
-use berth_fleet_core::{Origin, Roster, RosterOp, VmRecord};
-use berth_service::{
-    FanoutCaller, FanoutReply, FleetService, ForwardReply, ForwardRequest, WriteOptions,
+use berth_fleet_core::{
+    Origin, QuoteReply, QuoteRequest, ReserveReply, ReserveRequest, Roster, RosterOp, VmRecord,
 };
-use berth_types::{InviteId, Name, VmRef};
+use berth_service::{
+    FanoutCaller, FanoutReply, FleetService, ForwardReply, ForwardRequest, ImageContent,
+    WriteOptions,
+};
+use berth_types::{InviteId, Name, NodeId, Sha256, VmRef};
+use tokio::sync::watch;
 
 use crate::FleetNode;
 
@@ -19,6 +23,10 @@ use crate::FleetNode;
 impl FleetService for FleetNode {
     fn roster(&self) -> Arc<Roster> {
         self.roster.clone()
+    }
+
+    fn roster_changes(&self) -> watch::Receiver<Arc<Roster>> {
+        self.changes.subscribe()
     }
 
     fn node_facts(&self) -> Arc<Nodes> {
@@ -131,7 +139,7 @@ impl FleetService for FleetNode {
         Ok(Target::node(known.id, &self.facts))
     }
 
-    async fn nodes(&self, _principal: &Principal) -> Result<Vec<Node>, Problem> {
+    async fn nodes(&self, _principal: &Principal, _local: bool) -> Result<Vec<Node>, Problem> {
         Err(Problem::not_implemented("fleet.nodes"))
     }
 
@@ -153,6 +161,10 @@ impl FleetService for FleetNode {
     async fn remove_node(&self, permit: &Permit, _options: WriteOptions) -> Result<(), Problem> {
         permit.require("node.delete")?;
         Err(Problem::not_implemented("fleet.remove_node"))
+    }
+
+    fn own_settings(&self) -> Arc<NodeSettings> {
+        Arc::default()
     }
 
     async fn settings(&self, permit: &Permit) -> Result<NodeSettingsObject, Problem> {
@@ -212,5 +224,50 @@ impl FleetService for FleetNode {
         _caller: FanoutCaller,
     ) -> Result<Vec<FanoutReply>, Problem> {
         Err(Problem::not_implemented("fleet.fanout"))
+    }
+
+    async fn open_image(
+        &self,
+        _node: NodeId,
+        _digest: &Sha256,
+        _name: Option<&Name>,
+    ) -> Result<ImageContent, Problem> {
+        Err(Problem::not_implemented("fleet.open_image"))
+    }
+
+    async fn answer_quote(
+        &self,
+        permit: &Permit,
+        _request: QuoteRequest,
+    ) -> Result<QuoteReply, Problem> {
+        permit.require("noderpc.quote")?;
+        Err(Problem::not_implemented("fleet.answer_quote"))
+    }
+
+    async fn answer_reserve(
+        &self,
+        permit: &Permit,
+        _request: ReserveRequest,
+    ) -> Result<ReserveReply, Problem> {
+        permit.require("noderpc.reserve")?;
+        Err(Problem::not_implemented("fleet.answer_reserve"))
+    }
+
+    async fn answer_created(
+        &self,
+        permit: &Permit,
+        _request: ReserveRequest,
+    ) -> Result<VmCreated, Problem> {
+        permit.require("noderpc.created")?;
+        Err(Problem::not_implemented("fleet.answer_created"))
+    }
+
+    async fn answer_roster(
+        &self,
+        permit: &Permit,
+        _sync: RosterSync,
+    ) -> Result<RosterPage, Problem> {
+        permit.require("noderpc.roster")?;
+        Err(Problem::not_implemented("fleet.answer_roster"))
     }
 }
