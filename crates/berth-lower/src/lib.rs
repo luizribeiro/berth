@@ -1,9 +1,11 @@
 //! Lowering is a pure function, so placement, the node and the tests all run the same one.
-#![allow(clippy::todo)]
 
+mod check;
 mod plan;
+#[cfg(any(test, feature = "props"))]
+pub mod props;
 
-use std::fmt::Debug;
+use std::fmt::{self, Debug};
 
 use berth_caps::{CapReport, HostFacts, PlatformFacts, Rejections};
 pub use berth_privd_proto::{
@@ -13,7 +15,10 @@ pub use berth_privd_proto::{
 use berth_spec::{GuestAbi, ResolvedVmSpec};
 use serde::{Serialize, de::DeserializeOwned};
 
-pub use plan::{ControlPlan, LaunchPlan, RuntimeView, StopHints};
+pub use check::{check, needed_caps, resources, slot_name};
+pub use plan::{
+    ControlPlan, LaunchContext, LaunchPlan, NativePlan, RuntimeView, StopHints, native_plan,
+};
 
 pub trait Lower: 'static {
     const ID: &'static str;
@@ -21,11 +26,11 @@ pub trait Lower: 'static {
     type Native: NativePlan;
 
     /// Turns the host's facts and the recorded output of the VMM's own probe into typed facts.
-    fn interpret(host: &HostFacts, probe: &[u8]) -> Result<PlatformFacts<Self::Facts>, ProbeError>;
+    fn interpret(host: &HostFacts, probe: &[u8]) -> Result<PlatformFacts<Self::Facts>, ReadError>;
     fn declared(facts: &PlatformFacts<Self::Facts>) -> CapReport;
     fn lower(input: &LowerInput<'_, Self::Facts>) -> Result<LaunchPlan<Self::Native>, Rejections>;
     /// Parses our own native plan back, so a wrong rendering cannot hide behind a right claim.
-    fn readback(native: &Self::Native) -> Result<GuestAbi, ProbeError>;
+    fn readback(native: &Self::Native) -> Result<GuestAbi, ReadError>;
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -34,18 +39,14 @@ pub struct LowerInput<'a, F> {
     pub facts: &'a PlatformFacts<F>,
 }
 
-/// The arguments or configuration in the VMM's own terms.
-pub trait NativePlan: Serialize + DeserializeOwned + Clone + Debug + Eq {
-    fn process(&self) -> LaunchProcess;
-}
-
+/// Something that a VMM or this crate wrote does not make sense.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ProbeError(pub String);
+pub struct ReadError(pub String);
 
-impl std::fmt::Display for ProbeError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "cannot interpret the VMM's output: {}", self.0)
+impl fmt::Display for ReadError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
     }
 }
 
-impl std::error::Error for ProbeError {}
+impl std::error::Error for ReadError {}

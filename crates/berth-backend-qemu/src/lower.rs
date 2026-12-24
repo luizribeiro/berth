@@ -1,7 +1,7 @@
-use berth_caps::{CapReport, HostFacts, PlatformFacts, Rejections};
+use berth_caps::{CapReport, CapSet, HostFacts, PlatformFacts, Rejections};
 use berth_lower::{
-    Arg, BundleProgram, LaunchPlan, LaunchProcess, Lower, LowerInput, NativePlan, ProbeError,
-    ProcessRole,
+    Arg, BundleProgram, ControlPlan, LaunchPlan, LaunchProcess, Lower, LowerInput, NativePlan,
+    ProcessRole, ReadError, SocketFile,
 };
 use berth_spec::GuestAbi;
 use berth_types::MachineType;
@@ -36,6 +36,23 @@ impl NativePlan for QemuArgv {
             argv: self.args.clone(),
         }
     }
+
+    fn from_process(process: &LaunchProcess) -> Result<Self, ReadError> {
+        Ok(Self {
+            args: process.argv.clone(),
+        })
+    }
+
+    fn control(&self) -> ControlPlan {
+        ControlPlan::Qmp {
+            control: SocketFile::Qmp,
+            events: SocketFile::Events,
+        }
+    }
+
+    fn caps(&self) -> CapSet {
+        todo!()
+    }
 }
 
 impl Lower for QemuLower {
@@ -43,7 +60,7 @@ impl Lower for QemuLower {
     type Facts = QemuFacts;
     type Native = QemuArgv;
 
-    fn interpret(_host: &HostFacts, _probe: &[u8]) -> Result<PlatformFacts<QemuFacts>, ProbeError> {
+    fn interpret(_host: &HostFacts, _probe: &[u8]) -> Result<PlatformFacts<QemuFacts>, ReadError> {
         todo!()
     }
 
@@ -55,7 +72,7 @@ impl Lower for QemuLower {
         todo!()
     }
 
-    fn readback(_native: &QemuArgv) -> Result<GuestAbi, ProbeError> {
+    fn readback(_native: &QemuArgv) -> Result<GuestAbi, ReadError> {
         todo!()
     }
 }

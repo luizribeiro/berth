@@ -22,9 +22,7 @@ impl Rpc for QemuRpc {
     const EVENTS: EventSource = EventSource::Channel(ChannelId::Events);
 
     fn attach(_plan: &QemuArgv, runtime: &RuntimeView) -> Self {
-        Self {
-            runtime: runtime.clone(),
-        }
+        Self { runtime: *runtime }
     }
 
     fn correlate(msg: &QmpIn) -> Correlation {

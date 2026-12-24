@@ -60,7 +60,7 @@ impl<T: Translate> Endpoint<T> {
     pub fn new(plan: &<T::L as Lower>::Native, runtime: &RuntimeView) -> Self {
         Self {
             translator: T::attach(plan, runtime),
-            runtime: runtime.clone(),
+            runtime: *runtime,
             replies: BTreeMap::new(),
         }
     }

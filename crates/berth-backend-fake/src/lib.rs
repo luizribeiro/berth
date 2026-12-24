@@ -1,9 +1,9 @@
 //! A VMM in memory that follows the reference model. It runs no guest.
 #![allow(clippy::todo)]
 
-use berth_caps::{CapReport, HostFacts, PlatformFacts, Rejections};
+use berth_caps::{CapReport, CapSet, HostFacts, PlatformFacts, Rejections};
 use berth_lower::{
-    LaunchPlan, LaunchProcess, Lower, LowerInput, NativePlan, ProbeError, RuntimeView,
+    ControlPlan, LaunchPlan, LaunchProcess, Lower, LowerInput, NativePlan, ReadError, RuntimeView,
 };
 use berth_spec::{GuestAbi, ResolvedVmSpec};
 use berth_translate::{Codec, CodecError, CodecIn, CodecOut, Endpoint, In, Out, Translate};
@@ -25,6 +25,18 @@ impl NativePlan for FakePlan {
     fn process(&self) -> LaunchProcess {
         todo!()
     }
+
+    fn from_process(_process: &LaunchProcess) -> Result<Self, ReadError> {
+        todo!()
+    }
+
+    fn control(&self) -> ControlPlan {
+        ControlPlan::InProcess
+    }
+
+    fn caps(&self) -> CapSet {
+        todo!()
+    }
 }
 
 impl Lower for FakeLower {
@@ -32,7 +44,7 @@ impl Lower for FakeLower {
     type Facts = ();
     type Native = FakePlan;
 
-    fn interpret(_host: &HostFacts, _probe: &[u8]) -> Result<PlatformFacts, ProbeError> {
+    fn interpret(_host: &HostFacts, _probe: &[u8]) -> Result<PlatformFacts, ReadError> {
         todo!()
     }
 
@@ -44,7 +56,7 @@ impl Lower for FakeLower {
         todo!()
     }
 
-    fn readback(_native: &FakePlan) -> Result<GuestAbi, ProbeError> {
+    fn readback(_native: &FakePlan) -> Result<GuestAbi, ReadError> {
         todo!()
     }
 }
