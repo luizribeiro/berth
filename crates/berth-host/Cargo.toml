@@ -1,0 +1,31 @@
+[package]
+name = "berth-host"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "Async access to host effects, in process or through berth-privd"
+
+[dependencies]
+anyhow.workspace = true
+async-trait.workspace = true
+berth-hostfx.workspace = true
+berth-privd-proto.workspace = true
+berth-types.workspace = true
+clap.workspace = true
+rustix = { workspace = true, features = ["net", "process"] }
+tokio = { workspace = true, features = [
+  "io-util",
+  "net",
+  "rt",
+  "sync",
+  "time",
+] }
+tracing.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+
+[lints]
+workspace = true
