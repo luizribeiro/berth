@@ -226,13 +226,13 @@ fn rights_of(cx: &AuthContext<'_>, party: &Party) -> Option<Rights> {
         }
         Party::Device(id) => {
             let (_, device) = cx.policy.device(id)?;
-            let user = device.user.clone();
+            let user = device.spec.user.clone();
             let via = UserVia::Device(*id);
             Rights::of(cx, &Principal::User { user, via }).ok()
         }
         Party::Token(id) => {
             let (name, token) = cx.policy.token(id)?;
-            let (name, owner) = (name.clone(), token.owner.clone());
+            let (name, owner) = (name.clone(), token.spec.owner.clone());
             let id = *id;
             Rights::of(cx, &Principal::Token { id, name, owner }).ok()
         }
@@ -504,7 +504,6 @@ mod tests {
                     propagate: true,
                 }],
                 expires_at: None,
-                revoked: false,
             })
         };
         let device = |of: &str, change: fn(&mut DeviceSpec)| {
@@ -512,8 +511,7 @@ mod tests {
                 user: name(of),
                 public_key: public(device_key(of)),
                 roles_ceiling: None,
-                not_after: None,
-                revoked: false,
+                expires_at: None,
             };
             change(&mut spec);
             PolicySpec::Device(spec)
@@ -770,7 +768,6 @@ mod tests {
             public_key: public(9),
             roles,
             expires_at: None,
-            revoked: false,
         };
         let change = put("t", &PolicySpec::Token(token));
         assert_eq!(
@@ -1005,7 +1002,6 @@ mod tests {
                         public_key: public(token_key("ci")),
                         roles,
                         expires_at: late.map(|late| UnixMillis(NOW.0 + late)),
-                        revoked: false,
                     }),
                 )
             },
@@ -1017,8 +1013,7 @@ mod tests {
                     user: name(of),
                     public_key: public(device_key(of)),
                     roles_ceiling: ceiling.map(name),
-                    not_after: None,
-                    revoked: false,
+                    expires_at: None,
                 }),
             )
         });

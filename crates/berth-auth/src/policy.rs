@@ -87,8 +87,6 @@ pub struct TokenSpec {
     pub roles: Vec<TokenRole>,
     #[serde(default)]
     pub expires_at: Option<UnixMillis>,
-    #[serde(default)]
-    pub revoked: bool,
 }
 
 impl TokenSpec {
@@ -106,9 +104,7 @@ pub struct DeviceSpec {
     #[serde(default)]
     pub roles_ceiling: Option<Name>,
     #[serde(default)]
-    pub not_after: Option<UnixMillis>,
-    #[serde(default)]
-    pub revoked: bool,
+    pub expires_at: Option<UnixMillis>,
 }
 
 impl DeviceSpec {
@@ -150,6 +146,8 @@ pub struct PolicyEntry<S> {
     pub generation: Generation,
     pub created_at: UnixMillis,
     pub updated_at: UnixMillis,
+    /// Only ever true for a token or a device, and then for good. No spec can set or unset it.
+    pub revoked: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -351,6 +349,7 @@ impl<S> PolicyEntry<S> {
             generation: Generation(before.map_or(1, |entry| entry.generation.0 + 1)),
             created_at: before.map_or(at, |entry| entry.created_at),
             updated_at: at,
+            revoked: before.is_some_and(|entry| entry.revoked),
         }
     }
 }
@@ -369,18 +368,12 @@ impl Policy {
         )
     }
 
-    pub fn token(&self, id: &TokenId) -> Option<(&Name, &TokenSpec)> {
-        self.tokens
-            .iter()
-            .map(|(name, entry)| (name, &entry.spec))
-            .find(|(_, spec)| spec.id() == *id)
+    pub fn token(&self, id: &TokenId) -> Option<(&Name, &PolicyEntry<TokenSpec>)> {
+        (self.tokens.iter()).find(|(_, entry)| entry.spec.id() == *id)
     }
 
-    pub fn device(&self, id: &DeviceId) -> Option<(&Name, &DeviceSpec)> {
-        self.devices
-            .iter()
-            .map(|(name, entry)| (name, &entry.spec))
-            .find(|(_, spec)| spec.id() == *id)
+    pub fn device(&self, id: &DeviceId) -> Option<(&Name, &PolicyEntry<DeviceSpec>)> {
+        (self.devices.iter()).find(|(_, entry)| entry.spec.id() == *id)
     }
 
     /// The user that a Unix account of a node belongs to.
@@ -463,15 +456,11 @@ impl Policy {
             }
             PolicySpec::Token(spec) => {
                 user(&spec.owner)?;
-                spec.roles.iter().try_for_each(|entry| role(&entry.role))?;
-                let was_revoked = self.tokens.get(name).is_some_and(|old| old.spec.revoked);
-                Self::stays_revoked(was_revoked, spec.revoked)
+                spec.roles.iter().try_for_each(|entry| role(&entry.role))
             }
             PolicySpec::Device(spec) => {
                 user(&spec.user)?;
-                spec.roles_ceiling.iter().try_for_each(role)?;
-                let was_revoked = self.devices.get(name).is_some_and(|old| old.spec.revoked);
-                Self::stays_revoked(was_revoked, spec.revoked)
+                spec.roles_ceiling.iter().try_for_each(role)
             }
             PolicySpec::Grant { spec, resolved } => {
                 if let NodeCeiling::Named(names) = &spec.ceilings.nodes {
@@ -491,21 +480,11 @@ impl Policy {
         }
         // A ceiling cannot be dropped with its role, because the key could do more without it.
         let limits_a_key = (self.devices.values())
-            .any(|device| !device.spec.revoked && device.spec.roles_ceiling.as_ref() == Some(name));
+            .any(|device| !device.revoked && device.spec.roles_ceiling.as_ref() == Some(name));
         if kind == PolicyKind::Role && limits_a_key {
             return Err(PolicyError::Invalid {
                 field: "rolesCeiling",
                 reason: "the role limits a device that is not revoked",
-            });
-        }
-        Ok(())
-    }
-
-    fn stays_revoked(before: bool, after: bool) -> Result<(), PolicyError> {
-        if before && !after {
-            return Err(PolicyError::Invalid {
-                field: "revoked",
-                reason: "a revoked key never works again",
             });
         }
         Ok(())
@@ -585,10 +564,10 @@ impl Policy {
                     group.spec.members.remove(name);
                 }
                 for device in self.devices.values_mut() {
-                    device.spec.revoked |= device.spec.user == *name;
+                    device.revoked |= device.spec.user == *name;
                 }
                 for token in self.tokens.values_mut() {
-                    token.spec.revoked |= token.spec.owner == *name;
+                    token.revoked |= token.spec.owner == *name;
                 }
             }
             PolicyKind::Group => {
@@ -608,12 +587,12 @@ impl Policy {
             PolicyKind::Token => {
                 self.drop_subject(&Subject::Token(name.clone()));
                 if let Some(token) = self.tokens.get_mut(name) {
-                    token.spec.revoked = true;
+                    token.revoked = true;
                 }
             }
             PolicyKind::Device => {
                 if let Some(device) = self.devices.get_mut(name) {
-                    device.spec.revoked = true;
+                    device.revoked = true;
                 }
             }
             PolicyKind::Grant => {
@@ -843,13 +822,10 @@ mod tests {
     fn a_revoked_key_stays_revoked() {
         let mut world = World::new();
         world.policy.delete(PolicyKind::Device, &name("bob"));
-        let mut device = world.policy.devices[&name("bob")].spec.clone();
-        assert!(device.revoked);
-        device.revoked = false;
-        let error = world
-            .try_put("bob", PolicySpec::Device(device))
-            .unwrap_err();
-        assert!(invalid("revoked")(&error));
+        // Whoever declares the device goes on doing so, which must not fail or bring it back.
+        let device = world.policy.devices[&name("bob")].spec.clone();
+        world.put("bob", PolicySpec::Device(device));
+        assert!(world.policy.devices[&name("bob")].revoked);
     }
 
     /// Everything that refers to an object named `x`, and what is left of it without the object.
@@ -871,8 +847,7 @@ mod tests {
                 user: name("bob"),
                 public_key: public(9),
                 roles_ceiling: None,
-                not_after: None,
-                revoked: false,
+                expires_at: None,
             };
             world.put("x", PolicySpec::Device(device));
             let token_role = |path: &str, role: &str| TokenRole {
@@ -886,7 +861,6 @@ mod tests {
                     public_key,
                     roles,
                     expires_at: None,
-                    revoked: false,
                 })
             };
             world.put("x", token(public(10), Vec::new()));
@@ -957,8 +931,8 @@ mod tests {
     fn a_deleted_user_loses_its_keys() {
         let mut world = World::new();
         world.policy.delete(PolicyKind::User, &name("bob"));
-        assert!(world.policy.devices[&name("bob")].spec.revoked);
-        assert!(world.policy.tokens[&name("ci")].spec.revoked);
+        assert!(world.policy.devices[&name("bob")].revoked);
+        assert!(world.policy.tokens[&name("ci")].revoked);
     }
 
     #[test]

@@ -299,6 +299,7 @@ impl State {
             }
             RosterOp::PutPolicy(object) => self.put_policy(&object, at)?,
             RosterOp::DeletePolicy { kind, name } => {
+                // Whoever drops the change has to see which key it was about.
                 if matches!(kind, PolicyKind::Device | PolicyKind::Token) {
                     return Err(RosterError::Policy(PolicyError::Invalid {
                         field: "kind",
@@ -315,17 +316,13 @@ impl State {
     fn put_policy(&mut self, object: &PolicyObject, at: UnixMillis) -> Result<(), RosterError> {
         let spec = object.spec()?;
         self.policy.check(&object.name, &spec, &self.facts)?;
-        // The approval of a key was about one user. A revocation is a change of its own, so that
-        // whoever drops it can see it.
+        // The approval of a key was about one user.
         let same_key = match &spec {
             PolicySpec::Device(new) => (self.policy.devices.get(&object.name)).is_some_and(|old| {
-                let old = &old.spec;
-                (old.public_key, &old.user, old.revoked) == (new.public_key, &new.user, new.revoked)
+                (old.spec.public_key, &old.spec.user) == (new.public_key, &new.user)
             }),
             PolicySpec::Token(new) => (self.policy.tokens.get(&object.name)).is_some_and(|old| {
-                let old = &old.spec;
-                (old.public_key, &old.owner, old.revoked)
-                    == (new.public_key, &new.owner, new.revoked)
+                (old.spec.public_key, &old.spec.owner) == (new.public_key, &new.owner)
             }),
             _ => true,
         };
@@ -462,13 +459,13 @@ impl State {
             SignerId::Token(id) => (
                 PolicyKind::Token,
                 (self.policy.tokens.get(&key.name))
-                    .map(|token| (SignerId::Token(token.spec.id()), token.spec.revoked)),
+                    .map(|token| (SignerId::Token(token.spec.id()), token.revoked)),
                 self.policy.token(id).is_some(),
             ),
             SignerId::Device(id) => (
                 PolicyKind::Device,
                 (self.policy.devices.get(&key.name))
-                    .map(|device| (SignerId::Device(device.spec.id()), device.spec.revoked)),
+                    .map(|device| (SignerId::Device(device.spec.id()), device.revoked)),
                 self.policy.device(id).is_some(),
             ),
             SignerId::Node(_) => return Err(RosterError::BadEvidence("a node is not a key")),
@@ -504,15 +501,13 @@ impl State {
                 user,
                 public_key: key.key,
                 roles_ceiling: key.roles_ceiling.clone(),
-                not_after: key.not_after,
-                revoked: false,
+                expires_at: key.not_after,
             }),
             KeyOwner::Token { .. } => PolicySpec::Token(TokenSpec {
                 owner: user,
                 public_key: key.key,
                 roles,
                 expires_at: key.not_after,
-                revoked: false,
             }),
         };
         self.policy.check(&key.name, &spec, &self.facts)?;
@@ -539,7 +534,7 @@ impl State {
             (Some(own), KeyOwner::Device { .. }) => key.roles_ceiling.as_ref() == Some(own),
             (Some(_), KeyOwner::Token { .. }) => false,
         };
-        let ends_first = match (device.not_after, key.not_after) {
+        let ends_first = match (device.expires_at, key.not_after) {
             (None, _) => true,
             (Some(own), Some(new)) => new <= own,
             (Some(_), None) => false,
@@ -560,13 +555,12 @@ impl State {
     ) -> Result<&DeviceSpec, RosterError> {
         let user_is_active = (self.policy.users.get(user)).is_some_and(|user| !user.spec.disabled);
         (self.policy.devices.values())
+            .filter(|device| user_is_active && !device.revoked)
             .map(|device| &device.spec)
             .find(|device| {
-                user_is_active
-                    && device.public_key == *key
+                device.public_key == *key
                     && device.user == *user
-                    && !device.revoked
-                    && device.not_after.is_none_or(|end| end > at)
+                    && device.expires_at.is_none_or(|end| end > at)
             })
             .ok_or(RosterError::BadEvidence(
                 "signed by neither an authority nor a device of the user",
@@ -665,10 +659,10 @@ impl State {
             SignerId::Node(node) => (node != self.home && self.nodes.contains_key(&node))
                 .then_some(RosterOp::RemoveNode { node }),
             SignerId::Device(device) => (self.policy.device(&device))
-                .is_some_and(|(_, spec)| !spec.revoked)
+                .is_some_and(|(_, entry)| !entry.revoked)
                 .then_some(RosterOp::RevokeKey { id: *id }),
             SignerId::Token(token) => (self.policy.token(&token))
-                .is_some_and(|(_, spec)| !spec.revoked)
+                .is_some_and(|(_, entry)| !entry.revoked)
                 .then_some(RosterOp::RevokeKey { id: *id }),
         };
         match removed {
@@ -1302,9 +1296,12 @@ mod tests {
             role: name("admin"),
             propagate: true,
         });
-        lab.push(HOME, put("ci", &PolicySpec::Token(spec)));
+        let declared = put("ci", &PolicySpec::Token(spec));
+        lab.push(HOME, declared.clone());
         let again = add_key(&old, lab.binding(ROOT, &old));
         lab.push(HOME, RosterOp::RevokeKey { id: token_id(CI) });
+        lab.push(HOME, declared);
+        assert!(lab.roster().policy().tokens[&name("ci")].revoked);
         let exists = |result| assert!(matches!(result, Err(RosterError::Exists(_))), "{result:?}");
         exists(lab.clone().try_push(HOME, again.clone()));
 
@@ -1359,7 +1356,7 @@ mod tests {
     }
 
     #[test]
-    fn policy_cannot_bring_in_or_hand_over_or_revoke_a_key() {
+    fn policy_cannot_bring_in_or_hand_over_a_key() {
         let mut lab = Lab::new();
         let laptop = device("alice", "alice-laptop", ALICE);
         let spec = device_spec(&laptop);
@@ -1372,10 +1369,9 @@ mod tests {
         };
         assert_eq!(put_device("alice-laptop", &narrower), Ok(()));
         assert_no_evidence(put_device("other", &spec), "another name");
-        let table: [fn(&mut DeviceSpec); 3] = [
+        let table: [fn(&mut DeviceSpec); 2] = [
             |spec| spec.public_key = public(30),
             |spec| spec.user = name("bob"),
-            |spec| spec.revoked = true,
         ];
         for bend in table {
             let mut bent = spec.clone();

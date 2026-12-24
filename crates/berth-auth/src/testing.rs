@@ -201,8 +201,7 @@ impl World {
                     user: name(user),
                     public_key: public(device_key(user)),
                     roles_ceiling: None,
-                    not_after: None,
-                    revoked: false,
+                    expires_at: None,
                 }),
             );
         }
@@ -220,7 +219,6 @@ impl World {
                     propagate: true,
                 }],
                 expires_at: None,
-                revoked: false,
             }),
         );
         world.put("agents", grant(Creator::Subject(user("alice"))));
@@ -364,19 +362,19 @@ impl KeyDirectory for World {
     fn key(&self, id: &SignerId) -> Option<KeyRecord> {
         match id {
             SignerId::Device(id) => self.policy.device(id).map(|(name, device)| KeyRecord {
-                key: device.public_key,
-                owner: Some(device.user.clone()),
+                key: device.spec.public_key,
+                owner: Some(device.spec.user.clone()),
                 name: name.clone(),
                 revoked: device.revoked,
-                not_after: device.not_after,
-                roles_ceiling: device.roles_ceiling.clone(),
+                not_after: device.spec.expires_at,
+                roles_ceiling: device.spec.roles_ceiling.clone(),
             }),
             SignerId::Token(id) => self.policy.token(id).map(|(name, token)| KeyRecord {
-                key: token.public_key,
-                owner: Some(token.owner.clone()),
+                key: token.spec.public_key,
+                owner: Some(token.spec.owner.clone()),
                 name: name.clone(),
                 revoked: token.revoked,
-                not_after: token.expires_at,
+                not_after: token.spec.expires_at,
                 roles_ceiling: None,
             }),
             SignerId::Node(id) => {

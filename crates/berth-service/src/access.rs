@@ -75,6 +75,7 @@ pub trait AccessService: Send + Sync {
         binding: Option<Signed<KeyBinding>>,
         options: WriteOptions,
     ) -> Result<Applied<NamedPolicy>, Problem>;
+    /// Revokes a token or a device, like [`Self::revoke_key`]: the roster never forgets a key.
     async fn delete(&self, permit: &Permit, options: WriteOptions) -> Result<(), Problem>;
     async fn revoke_key(
         &self,

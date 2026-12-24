@@ -33,12 +33,16 @@ pub struct RoleStatus {
 #[serde(rename_all = "camelCase")]
 pub struct TokenStatus {
     pub id: TokenId,
+    /// For good. The name can be given to another key.
+    pub revoked: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct DeviceStatus {
     pub id: DeviceId,
+    /// For good. The name can be given to another key.
+    pub revoked: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

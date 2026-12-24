@@ -317,22 +317,22 @@ impl KeyDirectory for Roster {
             SignerId::Device(id) => {
                 let (name, device) = self.view.policy.device(id)?;
                 Some(KeyRecord {
-                    key: device.public_key,
-                    owner: Some(device.user.clone()),
+                    key: device.spec.public_key,
+                    owner: Some(device.spec.user.clone()),
                     name: name.clone(),
                     revoked: device.revoked,
-                    not_after: device.not_after,
-                    roles_ceiling: device.roles_ceiling.clone(),
+                    not_after: device.spec.expires_at,
+                    roles_ceiling: device.spec.roles_ceiling.clone(),
                 })
             }
             SignerId::Token(id) => {
                 let (name, token) = self.view.policy.token(id)?;
                 Some(KeyRecord {
-                    key: token.public_key,
-                    owner: Some(token.owner.clone()),
+                    key: token.spec.public_key,
+                    owner: Some(token.spec.owner.clone()),
                     name: name.clone(),
                     revoked: token.revoked,
-                    not_after: token.expires_at,
+                    not_after: token.spec.expires_at,
                     roles_ceiling: None,
                 })
             }

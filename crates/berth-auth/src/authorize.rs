@@ -375,8 +375,12 @@ fn owns_key(cx: &AuthContext<'_>, rights: &Rights, req: &AccessRequest<'_>) -> b
             kind: PolicyKind::Token,
             name,
         }) => policy.tokens.get(name).map(|token| &token.spec.owner),
-        Some(ObjectRef::Key(SignerId::Device(id))) => policy.device(id).map(|(_, key)| &key.user),
-        Some(ObjectRef::Key(SignerId::Token(id))) => policy.token(id).map(|(_, key)| &key.owner),
+        Some(ObjectRef::Key(SignerId::Device(id))) => {
+            policy.device(id).map(|(_, key)| &key.spec.user)
+        }
+        Some(ObjectRef::Key(SignerId::Token(id))) => {
+            policy.token(id).map(|(_, key)| &key.spec.owner)
+        }
         _ => None,
     };
     owner == Some(user)

@@ -438,7 +438,7 @@ ops! {
     TOKEN_DELETE: "token.delete" Delete "/v1/access/tokens/{name}"
         (NamePath, DeleteQuery, NoBody) -> NoBody
         [KeyManage, Key, Never, Home] { success: 204 }
-        "Delete an API token";
+        "Revoke an API token for good and free its name";
 
     DEVICE_LIST: "device.list" Get "/v1/access/devices"
         (NoPath, ListQuery, NoBody) -> List<Device>
@@ -458,7 +458,7 @@ ops! {
     DEVICE_DELETE: "device.delete" Delete "/v1/access/devices/{name}"
         (NamePath, DeleteQuery, NoBody) -> NoBody
         [KeyManage, Key, Never, Home] { success: 204 }
-        "Delete a device";
+        "Revoke a device for good and free its name";
 
     KEY_REVOKE: "key.revoke" Post "/v1/access/keys/{key}/revoke"
         (KeyPath, RevokeQuery, NoBody) -> Applied<RevokedKey>

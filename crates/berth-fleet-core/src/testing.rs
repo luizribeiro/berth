@@ -114,8 +114,7 @@ pub fn device_spec(grant: &KeyGrant) -> DeviceSpec {
         user: grant.owner.user().clone(),
         public_key: grant.key,
         roles_ceiling: grant.roles_ceiling.clone(),
-        not_after: grant.not_after,
-        revoked: false,
+        expires_at: grant.not_after,
     }
 }
 
@@ -125,7 +124,6 @@ pub fn token_spec(grant: &KeyGrant) -> TokenSpec {
         public_key: grant.key,
         roles: Vec::new(),
         expires_at: grant.not_after,
-        revoked: false,
     }
 }
 

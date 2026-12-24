@@ -35,11 +35,11 @@ pub(crate) enum Rights {
     },
 }
 
-fn live(revoked: bool, not_after: Option<UnixMillis>, now: UnixMillis) -> Result<(), Denied> {
+fn live(revoked: bool, expires_at: Option<UnixMillis>, now: UnixMillis) -> Result<(), Denied> {
     if revoked {
         return Err(Denied::new(DenyCode::Revoked, "the key was revoked"));
     }
-    if not_after.is_some_and(|end| end <= now) {
+    if expires_at.is_some_and(|end| end <= now) {
         return Err(Denied::new(DenyCode::Expired, "the key has expired"));
     }
     Ok(())
@@ -53,14 +53,13 @@ impl Rights {
                 let ceiling = match via {
                     UserVia::Device(id) => {
                         let device = cx.policy.device(id).map(|(_, device)| device);
-                        let device =
-                            device
-                                .filter(|device| device.user == *user)
-                                .ok_or_else(|| {
-                                    Denied::new(DenyCode::Revoked, "the device is not the user's")
-                                })?;
-                        live(device.revoked, device.not_after, cx.now)?;
-                        device
+                        let device = device
+                            .filter(|device| device.spec.user == *user)
+                            .ok_or_else(|| {
+                                Denied::new(DenyCode::Revoked, "the device is not the user's")
+                            })?;
+                        live(device.revoked, device.spec.expires_at, cx.now)?;
+                        (device.spec)
                             .roles_ceiling
                             .as_ref()
                             .map(|role| cx.policy.role(role))
@@ -230,21 +229,21 @@ fn of_user(policy: &Policy, user: &Name) -> Result<Vec<Holding>, Denied> {
 
 fn of_token(cx: &AuthContext<'_>, id: &TokenId, owner: Option<&Name>) -> Result<Rights, Denied> {
     let (name, token) = (cx.policy.token(id))
-        .filter(|(_, token)| owner.is_none_or(|owner| *owner == token.owner))
+        .filter(|(_, token)| owner.is_none_or(|owner| *owner == token.spec.owner))
         .ok_or_else(|| Denied::new(DenyCode::Revoked, "the token is gone"))?;
-    live(token.revoked, token.expires_at, cx.now)?;
+    live(token.revoked, token.spec.expires_at, cx.now)?;
     let mut own = entries(
         cx.policy,
         |subject| matches!(subject, Subject::Token(token) if token == name),
     );
-    own.extend(token.roles.iter().map(|role| Holding {
+    own.extend(token.spec.roles.iter().map(|role| Holding {
         source: name.clone(),
         path: role.path.clone(),
         propagate: role.propagate,
         privileges: cx.policy.role(&role.role),
     }));
     Ok(Rights::Held {
-        layers: vec![of_user(cx.policy, &token.owner)?, own],
+        layers: vec![of_user(cx.policy, &token.spec.owner)?, own],
         ceiling: None,
     })
 }

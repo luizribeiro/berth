@@ -640,9 +640,9 @@ mod tests {
             Err(VerifyError::WrongFleet)
         );
 
-        let with_key = |change: &dyn Fn(&mut crate::DeviceSpec)| {
+        let with_key = |change: &dyn Fn(&mut crate::PolicyEntry<crate::DeviceSpec>)| {
             let mut world = World::new();
-            change(&mut world.policy.devices.get_mut(&name("bob")).unwrap().spec);
+            change(world.policy.devices.get_mut(&name("bob")).unwrap());
             verify(&world, &proof(bob(), to_me()), None).map(|_| ())
         };
         assert_eq!(
@@ -650,12 +650,12 @@ mod tests {
             Err(VerifyError::Revoked)
         );
         assert_eq!(
-            with_key(&|device| device.not_after = Some(NOW)),
+            with_key(&|device| device.spec.expires_at = Some(NOW)),
             Err(VerifyError::Expired)
         );
         let other_key = crate::testing::public(9);
         assert_eq!(
-            with_key(&|device| device.public_key = other_key),
+            with_key(&|device| device.spec.public_key = other_key),
             Err(VerifyError::UnknownSigner)
         );
         let stolen = Signed::sign(&proof(bob(), to_me()), &key(9)).unwrap();
