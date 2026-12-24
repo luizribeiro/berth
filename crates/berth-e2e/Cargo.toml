@@ -1,0 +1,38 @@
+[package]
+name = "berth-e2e"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "End-to-end tests against real daemons and guests"
+
+[dependencies]
+anyhow.workspace = true
+berth-api.workspace = true
+berth-auth.workspace = true
+berth-client.workspace = true
+berth-fleet-core.workspace = true
+berth-hostfx.workspace = true
+berth-spec.workspace = true
+berth-types.workspace = true
+rustix = { workspace = true, features = ["process"] }
+serde.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = [
+  "io-util",
+  "macros",
+  "process",
+  "rt-multi-thread",
+  "time",
+] }
+
+[dev-dependencies]
+assert_cmd.workspace = true
+berth-transport.workspace = true
+berth-transport-iroh.workspace = true
+futures-util.workspace = true
+uuid.workspace = true
+
+[lints]
+workspace = true
