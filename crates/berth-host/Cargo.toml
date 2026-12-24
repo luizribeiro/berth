@@ -12,6 +12,7 @@ async-trait.workspace = true
 berth-hostfx.workspace = true
 berth-privd-proto.workspace = true
 berth-types.workspace = true
+berth-vmm-proto.workspace = true
 clap.workspace = true
 tokio = { workspace = true, features = [
   "io-util",

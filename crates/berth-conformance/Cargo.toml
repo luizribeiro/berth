@@ -11,6 +11,7 @@ anyhow.workspace = true
 berth-backend-fake.workspace = true
 berth-backend-qemu.workspace = true
 berth-caps.workspace = true
+berth-host.workspace = true
 berth-hostfx.workspace = true
 berth-lower.workspace = true
 berth-privd-proto.workspace = true
