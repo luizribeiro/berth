@@ -7,14 +7,18 @@ publish.workspace = true
 description = "An iroh relay that admits only the fleet"
 
 [dependencies]
+anyhow.workspace = true
 berth-api.workspace = true
 berth-auth.workspace = true
 berth-fleet-core.workspace = true
 berth-transport.workspace = true
 berth-types.workspace = true
+clap.workspace = true
 iroh-base.workspace = true
 iroh-relay = { workspace = true, features = ["server"] }
+rustix = { workspace = true, features = ["process"] }
 rustls.workspace = true
+sd-notify.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
@@ -22,12 +26,15 @@ tokio = { workspace = true, features = [
   "macros",
   "net",
   "rt-multi-thread",
+  "signal",
   "sync",
   "time",
 ] }
 tracing.workspace = true
+tracing-subscriber.workspace = true
 
 [dev-dependencies]
+berth-transport-iroh.workspace = true
 http.workspace = true
 rcgen.workspace = true
 tempfile.workspace = true

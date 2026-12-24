@@ -5,6 +5,7 @@
 mod fleet;
 mod gate;
 mod refusals;
+mod run;
 
 use std::{
     net::{Ipv4Addr, SocketAddr},
@@ -27,6 +28,8 @@ use iroh_relay::{
 };
 
 use crate::{gate::Gate, refusals::Refusals};
+
+pub use run::run;
 
 /// Certificates are renewed weeks before they end.
 const CERTIFICATE_RELOAD: Duration = Duration::from_secs(3600);

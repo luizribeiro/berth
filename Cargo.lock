@@ -790,16 +790,21 @@ dependencies = [
 name = "berth-relay"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "berth-api",
  "berth-auth",
  "berth-fleet-core",
  "berth-transport",
+ "berth-transport-iroh",
  "berth-types",
+ "clap",
  "http",
  "iroh-base",
  "iroh-relay",
  "rcgen",
+ "rustix",
  "rustls",
+ "sd-notify",
  "serde",
  "serde_json",
  "tempfile",
@@ -807,6 +812,7 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]
