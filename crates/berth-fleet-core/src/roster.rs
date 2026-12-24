@@ -211,6 +211,13 @@ impl Roster {
         &self.buried
     }
 
+    /// What the home node still has to sign so that every node learns of the burials from the chain.
+    pub fn pending_burials(&self) -> Vec<RosterOp> {
+        (self.buried.iter())
+            .filter_map(|removed| self.chain.burial(removed))
+            .collect()
+    }
+
     pub fn invite_is_spent(&self, id: &InviteId) -> bool {
         self.view.invites.contains_key(id)
     }
@@ -427,16 +434,26 @@ mod tests {
     #[test]
     fn a_burial_can_move_into_the_chain() {
         let mut lab = Lab::new();
-        for removed in [
-            Removed::Node(node(ATTIC)),
-            Removed::Key(device_id(BOB)),
-            Removed::Invite(invite_id(42)),
+        // Attic joined with the invite 40, and nobody used 42.
+        for (removed, in_chain) in [
+            (Removed::Node(node(CELLAR)), Removed::Node(node(CELLAR))),
+            (Removed::Key(device_id(BOB)), Removed::Key(device_id(BOB))),
+            (Removed::Invite(invite_id(40)), Removed::Node(node(ATTIC))),
+            (
+                Removed::Invite(invite_id(42)),
+                Removed::Invite(invite_id(42)),
+            ),
         ] {
             lab.bury(removed);
-            let view = lab.roster().policy().clone();
-            lab.push(HOME, removed.op());
-            assert_eq!(removed.op().removal(), Some(removed));
-            assert_eq!(*lab.roster().policy(), view);
+            let (policy, facts) = (lab.roster().policy().clone(), lab.roster().facts().clone());
+            let [op] = &lab.roster().pending_burials()[..] else {
+                panic!("one change for {removed:?}");
+            };
+            assert_eq!(op.removal(), Some(in_chain));
+            lab.push(HOME, op.clone());
+            assert_eq!(lab.roster().pending_burials(), []);
+            assert_eq!(*lab.roster().policy(), policy);
+            assert_eq!(*lab.roster().facts(), facts);
         }
         let without = Roster::new(lab.roster().state().clone(), BTreeSet::new());
         assert_eq!(without.facts(), lab.roster().facts());
@@ -457,8 +474,10 @@ mod tests {
         );
 
         lab.bury(Removed::Node(node(CELLAR)));
-        for buried in [Removed::Key(device_id(BOB)), Removed::Node(node(CELLAR))] {
-            assert_eq!(lab.roster().check(&buried.op(), NOW), Ok(()));
+        let pending = lab.roster().pending_burials();
+        assert_eq!(pending.len(), 2);
+        for op in pending {
+            assert_eq!(lab.roster().check(&op, NOW), Ok(()));
         }
         let transfer = RosterOp::TransferHome { node: node(ATTIC) };
         let result = lab.roster().check(&transfer, NOW);
@@ -471,6 +490,7 @@ mod tests {
         assert!(!lab.roster().home_is_gone());
         lab.bury(Removed::Node(node(HOME)));
         assert!(lab.roster().home_is_gone());
+        assert_eq!(lab.roster().pending_burials(), []);
         let result = lab.try_push(HOME, put_user("carol"));
         assert_eq!(result, Err(RosterError::NotAllowed));
         lab.push(ROOT, RosterOp::TransferHome { node: node(ATTIC) });

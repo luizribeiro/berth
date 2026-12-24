@@ -156,17 +156,6 @@ pub enum Removed {
     Invite(InviteId),
 }
 
-impl Removed {
-    /// The change with which the home node takes the removal into the chain.
-    pub fn op(self) -> RosterOp {
-        match self {
-            Self::Node(node) | Self::Key(SignerId::Node(node)) => RosterOp::RemoveNode { node },
-            Self::Key(id) => RosterOp::RevokeKey { id },
-            Self::Invite(id) => RosterOp::RevokeInvite { id },
-        }
-    }
-}
-
 /// Why the home node may add a key. Without it a compromised home node could invent members.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum KeyEvidence {

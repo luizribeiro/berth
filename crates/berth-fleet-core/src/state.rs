@@ -647,6 +647,30 @@ impl State {
         Ok(tombstone.what)
     }
 
+    /// The change with which the home node takes a burial into the chain. `None` if the chain says
+    /// it already, or if it is about the home itself, which only a transfer can replace.
+    pub fn burial(&self, removed: &Removed) -> Option<RosterOp> {
+        let of_signer = |id: &SignerId| match *id {
+            SignerId::Node(node) => (node != self.home && self.nodes.contains_key(&node))
+                .then_some(RosterOp::RemoveNode { node }),
+            SignerId::Device(device) => (self.policy.device(&device))
+                .is_some_and(|(_, spec)| !spec.revoked)
+                .then_some(RosterOp::RevokeKey { id: *id }),
+            SignerId::Token(token) => (self.policy.token(&token))
+                .is_some_and(|(_, spec)| !spec.revoked)
+                .then_some(RosterOp::RevokeKey { id: *id }),
+        };
+        match removed {
+            Removed::Node(node) => of_signer(&SignerId::Node(*node)),
+            Removed::Key(id) => of_signer(id),
+            Removed::Invite(id) => match self.invites.get(id) {
+                None => Some(RosterOp::RevokeInvite { id: *id }),
+                Some(Spent::By(joined)) => of_signer(joined),
+                Some(Spent::Revoked) => None,
+            },
+        }
+    }
+
     /// Whether an authority removed the node without a change in the chain.
     pub fn is_buried(&self, node: &NodeId, buried: &BTreeSet<Removed>) -> bool {
         let id = SignerId::Node(*node);
