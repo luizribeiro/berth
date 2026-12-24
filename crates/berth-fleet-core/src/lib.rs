@@ -27,7 +27,7 @@ pub use coordinator::{
     PlacementOutcome, QUOTE_DEADLINE, QuoteReply, QuoteRequest, RESERVATION_TTL, Refusal,
     RefusalClass, Reservation, ReserveReply, ReserveRequest,
 };
-pub use evidence::{CallerEvidence, EvidenceUse, verify_evidence};
+pub use evidence::{CallerEvidence, EvidenceUse, VerifiedCaller, verify_evidence};
 pub use hello::{HelloAudience, HelloSigner, MAX_HELLO_LIFETIME, PeerHello};
 pub use invite::{InviteAccept, InviteGrant, InviteKind, InviteToken, SecretBytes};
 pub use placement::{
