@@ -1,6 +1,5 @@
 //! A transport says which endpoint is at the other end and nothing more. Every request still
 //! carries its own proof, so a transport can be replaced without touching authorization.
-#![allow(clippy::todo)]
 
 mod memory;
 #[cfg(test)]

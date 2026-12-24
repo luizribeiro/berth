@@ -1,10 +1,22 @@
-use std::{io, path::Path, path::PathBuf, sync::Arc};
+use std::{
+    fs::{self, File, Permissions},
+    io,
+    os::unix::{
+        fs::{FileTypeExt, PermissionsExt},
+        net::UnixStream as StdUnixStream,
+    },
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex, PoisonError},
+    time::Duration,
+};
 
 use async_trait::async_trait;
 use berth_fleet_core::NodeAddr;
-use tokio::net::UnixListener;
+use tokio::net::{UnixListener, UnixSocket, UnixStream, unix::UCred};
 
-use crate::{Connection, DialError, Dialer, Incoming, Listener};
+use crate::{BoxIo, Connection, DialError, Dialer, Incoming, Listener, PathInfo, PeerIdentity};
+
+const BACKLOG: u32 = 1024;
 
 /// Accepts local clients and identifies them by their kernel credentials.
 pub struct UnixTransport {
@@ -13,8 +25,20 @@ pub struct UnixTransport {
 
 impl UnixTransport {
     /// Replaces a stale socket, but never one that something still answers on.
-    pub fn bind(_path: &Path, _mode: u32) -> io::Result<Self> {
-        todo!()
+    pub fn bind(path: &Path, mode: u32) -> io::Result<Self> {
+        let directory = path
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
+        let directory = File::open(directory)?;
+        // Of two daemons that find the same stale socket, the second must see the first one's.
+        directory.lock()?;
+        remove_stale(path)?;
+        let socket = UnixSocket::new_stream()?;
+        socket.bind(path)?;
+        // Nobody can connect before `listen`, so the socket is never reachable with a wider mode.
+        fs::set_permissions(path, Permissions::from_mode(mode))?;
+        socket.listen(BACKLOG).map(Self::from_listener)
     }
 
     pub fn from_listener(listener: UnixListener) -> Self {
@@ -22,11 +46,55 @@ impl UnixTransport {
     }
 }
 
+fn remove_stale(path: &Path) -> io::Result<()> {
+    match fs::symlink_metadata(path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error),
+        Ok(metadata) if !metadata.file_type().is_socket() => {
+            return Err(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                format!("{} exists and is not a socket", path.display()),
+            ));
+        }
+        Ok(_) => {}
+    }
+    match StdUnixStream::connect(path) {
+        Ok(_) => Err(io::Error::new(
+            io::ErrorKind::AddrInUse,
+            format!("another process listens on {}", path.display()),
+        )),
+        Err(error) if error.kind() == io::ErrorKind::ConnectionRefused => fs::remove_file(path),
+        Err(error) => Err(error),
+    }
+}
+
 #[async_trait]
 impl Listener for UnixTransport {
     async fn accept(&self) -> Option<Incoming> {
-        let _ = &self.listener;
-        todo!()
+        loop {
+            let accepted = self.listener.accept().await;
+            match accepted.and_then(|(stream, _)| Ok((stream.peer_cred()?, stream))) {
+                Ok((credentials, stream)) => {
+                    return Some(Incoming {
+                        io: Box::new(stream),
+                        peer: identity(credentials),
+                    });
+                }
+                Err(error) => {
+                    tracing::warn!(%error, "cannot accept a local connection");
+                    // Running out of file descriptors fails at once and would spin.
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
+            }
+        }
+    }
+}
+
+fn identity(credentials: UCred) -> PeerIdentity {
+    PeerIdentity::Unix {
+        uid: credentials.uid(),
+        gid: credentials.gid(),
+        pid: credentials.pid().and_then(|pid| pid.try_into().ok()),
     }
 }
 
@@ -48,6 +116,132 @@ impl UnixDialer {
 #[async_trait]
 impl Dialer for UnixDialer {
     async fn dial(&self, _to: &NodeAddr) -> Result<Arc<dyn Connection>, DialError> {
-        todo!()
+        let stream = UnixStream::connect(&self.path)
+            .await
+            .map_err(|error| DialError::Unreachable(format!("{}: {error}", self.path.display())))?;
+        Ok(Arc::new(UnixConnection {
+            path: self.path.clone(),
+            peer: identity(stream.peer_cred()?),
+            unused: Mutex::new(Some(stream)),
+        }))
+    }
+}
+
+struct UnixConnection {
+    path: PathBuf,
+    peer: PeerIdentity,
+    /// The stream that asked who the peer is, for the first caller.
+    unused: Mutex<Option<UnixStream>>,
+}
+
+#[async_trait]
+impl Connection for UnixConnection {
+    fn peer(&self) -> &PeerIdentity {
+        &self.peer
+    }
+
+    async fn open(&self) -> io::Result<BoxIo> {
+        let unused = self
+            .unused
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        Ok(Box::new(match unused {
+            Some(stream) => stream,
+            None => UnixStream::connect(&self.path).await?,
+        }))
+    }
+
+    fn path(&self) -> PathInfo {
+        PathInfo::Local
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use tempfile::TempDir;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    use super::*;
+    use crate::testing::addr;
+
+    fn socket() -> (TempDir, PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("api.sock");
+        (dir, path)
+    }
+
+    #[tokio::test]
+    async fn both_ends_learn_who_the_kernel_says_the_other_is() {
+        let (dir, path) = socket();
+        let listener = UnixTransport::bind(&path, 0o600).unwrap();
+        let connection = UnixDialer::new(&path).dial(&addr(1)).await.unwrap();
+        let mut stream = connection.open().await.unwrap();
+        stream.write_all(b"hi").await.unwrap();
+        drop(stream);
+
+        let mut incoming = listener.accept().await.unwrap();
+        let mut text = String::new();
+        incoming.io.read_to_string(&mut text).await.unwrap();
+        assert_eq!(text, "hi");
+        let owner = std::os::unix::fs::MetadataExt::uid(&fs::metadata(dir.path()).unwrap());
+        for peer in [&incoming.peer, connection.peer()] {
+            let PeerIdentity::Unix { uid, pid, .. } = peer else {
+                panic!("{peer:?}");
+            };
+            assert_eq!((*uid, *pid), (owner, Some(std::process::id())));
+        }
+    }
+
+    #[tokio::test]
+    async fn every_stream_is_a_connection_of_its_own() {
+        let (_dir, path) = socket();
+        let listener = UnixTransport::bind(&path, 0o600).unwrap();
+        let connection = UnixDialer::new(&path).dial(&addr(1)).await.unwrap();
+        for byte in [1, 2] {
+            connection
+                .open()
+                .await
+                .unwrap()
+                .write_u8(byte)
+                .await
+                .unwrap();
+            let mut incoming = listener.accept().await.unwrap();
+            assert_eq!(incoming.io.read_u8().await.unwrap(), byte);
+        }
+    }
+
+    #[tokio::test]
+    async fn the_socket_gets_the_requested_mode() {
+        let (_dir, path) = socket();
+        let _listener = UnixTransport::bind(&path, 0o660).unwrap();
+        let mode = fs::metadata(&path).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o660);
+    }
+
+    #[tokio::test]
+    async fn a_stale_socket_is_replaced_but_a_live_one_is_not() {
+        let (_dir, path) = socket();
+        let first = UnixTransport::bind(&path, 0o600).unwrap();
+        let error = UnixTransport::bind(&path, 0o600).err().unwrap();
+        assert_eq!(error.kind(), io::ErrorKind::AddrInUse);
+        drop(first);
+        assert!(path.exists());
+        UnixTransport::bind(&path, 0o600).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_file_that_is_not_a_socket_is_left_alone() {
+        let (_dir, path) = socket();
+        fs::write(&path, "precious").unwrap();
+        assert!(UnixTransport::bind(&path, 0o600).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "precious");
+    }
+
+    #[tokio::test]
+    async fn dialing_nobody_names_the_socket() {
+        let (_dir, path) = socket();
+        let error = UnixDialer::new(&path).dial(&addr(1)).await.err().unwrap();
+        assert!(error.to_string().contains("api.sock"), "{error}");
     }
 }
