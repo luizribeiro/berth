@@ -187,7 +187,8 @@ pub struct VerifyContext<'a> {
     pub me: NodeId,
     pub keys: &'a dyn KeyDirectory,
     pub now: UnixMillis,
-    /// Older proofs are refused, because the replay cache does not survive a restart.
+    /// Older proofs are refused, because the replay cache does not survive a restart. Comes from
+    /// [`crate::ReplayFloor::started`].
     pub started: UnixMillis,
 }
 

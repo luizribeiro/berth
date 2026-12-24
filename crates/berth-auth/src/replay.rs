@@ -89,8 +89,47 @@ impl ReplayCache {
     }
 }
 
+/// Closes the gap that a restart leaves: the cache is empty again, but a proof from a client whose
+/// clock is ahead is still newer than the start.
+///
+/// ```text
+/// started = floor.started(clock.now())                     once, at the start
+/// if let Some(new) = floor.raise(proof.iat, clock.now()) { after `verify_request`
+///     store(new).await?; floor.stored(new);                before the request has any effect
+/// }
+/// ```
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ReplayFloor(UnixMillis);
+
+impl ReplayFloor {
+    /// Saves a write for each request of a client that is ahead. In return a start refuses proofs for
+    /// this much longer than such a client was ahead.
+    const STEP: UnixMillis = UnixMillis(2_000);
+
+    /// `stored` is the last value that was stored, or zero.
+    pub fn new(stored: UnixMillis) -> Self {
+        Self(stored)
+    }
+
+    /// For [`crate::VerifyContext::started`].
+    pub fn started(&self, now: UnixMillis) -> UnixMillis {
+        now.max(self.0)
+    }
+
+    /// What to store before a request that was signed at `iat` may take effect. `None`: nothing.
+    pub fn raise(&self, iat: UnixMillis, now: UnixMillis) -> Option<UnixMillis> {
+        (iat >= now.max(self.0)).then(|| iat.saturating_add(Self::STEP))
+    }
+
+    pub fn stored(&mut self, floor: UnixMillis) {
+        self.0 = self.0.max(floor);
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use proptest::prelude::*;
+
     use super::*;
     use crate::testing::{NOW, node, vm};
 
@@ -153,6 +192,38 @@ mod tests {
             .unwrap();
         assert_eq!(cache.len(), 1, "the first nonce is forgotten");
         assert_eq!(once(&mut cache, 1, NOW), Err(VerifyError::Expired));
+    }
+
+    proptest! {
+        #[test]
+        fn no_proof_from_before_a_restart_is_newer_than_the_start(
+            requests in proptest::collection::vec((0..40_000u64, 0..30_000u64), 1..20),
+            down in 0..40_000u64,
+        ) {
+            let (mut now, mut store) = (NOW, UnixMillis::default());
+            let mut floor = ReplayFloor::new(store);
+            let mut accepted = Vec::new();
+            for (pause, ahead) in requests {
+                now = now.saturating_add(UnixMillis(pause));
+                let iat = now.saturating_add(UnixMillis(ahead));
+                if let Some(new) = floor.raise(iat, now) {
+                    store = new;
+                    floor.stored(new);
+                }
+                accepted.push(iat);
+            }
+            let now = now.saturating_add(UnixMillis(down));
+            let started = ReplayFloor::new(store).started(now);
+            prop_assert!(accepted.iter().all(|iat| *iat < started));
+            let latest = accepted.iter().max().unwrap();
+            prop_assert!(started <= now.max(latest.saturating_add(ReplayFloor::STEP)));
+        }
+    }
+
+    #[test]
+    fn a_clock_that_is_right_costs_no_write() {
+        let floor = ReplayFloor::default();
+        assert_eq!(floor.raise(UnixMillis(NOW.0 - 1), NOW), None);
     }
 
     #[test]
