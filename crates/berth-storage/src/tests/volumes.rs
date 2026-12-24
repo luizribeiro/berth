@@ -27,7 +27,7 @@ impl Fixture {
         Ok(self.service.put_volume(&permit, put, options).await?.object)
     }
 
-    async fn delete_volume(&self, volume: &str) -> Result<(), Problem> {
+    pub(super) async fn delete_volume(&self, volume: &str) -> Result<(), Problem> {
         let permit = self.volume_permit("volume.delete", volume).await;
         let options = WriteOptions::default();
         self.service.delete_volume(&permit, options).await

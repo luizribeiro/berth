@@ -14,10 +14,11 @@ use berth_fleet_core::ImageFacts;
 use berth_ops::host_problem;
 use berth_privd_proto::{HostReply, HostRequest, PoolId, RefusalKind};
 use berth_service::{
-    BoxRead, Deps, ImageContent, ImageSource, ImportImage, StorageService, WriteOptions,
+    BoxRead, Deps, ImageContent, ImageSource, ImportImage, KeptVolume, StorageService, VolumeBase,
+    WriteOptions,
 };
 use berth_spec::{CloudInitSpec, ImageRef};
-use berth_types::{GuestMetadata, Name, NodeId, Sha256, UnixMillis, VolumeRef};
+use berth_types::{GuestMetadata, Name, NodeId, Sha256, UnixMillis, VolumeId, VolumeRef};
 use reqwest::Certificate;
 use tokio::sync::Semaphore;
 
@@ -278,6 +279,14 @@ impl StorageService for Handle {
     async fn delete_volume(&self, permit: &Permit, options: WriteOptions) -> Result<(), Problem> {
         permit.require("volume.delete")?;
         self.0.delete_volume(permit, options).await
+    }
+
+    async fn keep_volume(&self, volume: KeptVolume) -> Result<(), Problem> {
+        self.0.keep_volume(volume).await
+    }
+
+    async fn volume_base(&self, volume: VolumeId) -> Result<Option<VolumeBase>, Problem> {
+        self.0.volume_base(volume).await
     }
 
     async fn pool_target(&self, pool: &Name) -> Result<Target, Problem> {

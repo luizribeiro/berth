@@ -1,6 +1,7 @@
 use berth_api::{Image, ImageSpec, ImageState};
+use berth_auth::{Creator, OwnerChain};
 use berth_privd_proto::{CoreRequest, VolumeOp};
-use berth_service::{ImageSource, ImportImage};
+use berth_service::{ImageSource, ImportImage, KeptVolume, VolumeBase};
 use berth_spec::ImageRef;
 use berth_types::{GiB, ImageFormat, VolumeId};
 use tokio::io::{AsyncRead, AsyncReadExt, ReadBuf};
@@ -447,6 +448,61 @@ async fn an_image_goes_with_its_last_name_unless_it_is_used() {
         node.delete("debian").await.unwrap_err().code,
         ProblemCode::NotFound
     );
+}
+
+#[tokio::test]
+async fn a_disk_can_outlive_its_vm_and_still_needs_its_image() {
+    let node = Fixture::new().await;
+    let content = qcow2(1);
+    node.import("debian", &content).await.unwrap();
+    let vm = node.add_vm(NOW, json!({ "root": { "source": { "image": "debian" } } }));
+    let base = VolumeBase {
+        digest: Sha256::of(&content),
+        format: ImageFormat::Qcow2,
+    };
+    let chain = OwnerChain::new(Creator::LocalAdmin { node: ME, uid: 0 }, vm, ME);
+    let keep = async |id| {
+        let volume = KeptVolume {
+            id,
+            vm,
+            project: name("lab"),
+            name: name("web-root"),
+            storage: Name::default_storage(),
+            size: GiB(10),
+            base: Some(base),
+            chain: chain.clone(),
+        };
+        node.service.keep_volume(volume).await.unwrap();
+    };
+    let first = node.add_overlay(&content).await;
+    let second = node.add_overlay(&content).await;
+    keep(first).await;
+    keep(first).await;
+    keep(second).await;
+    let other = format!("disk-{second}");
+    let volumes = node.service.volumes(&user(0)).await.unwrap();
+    let names: Vec<_> = volumes
+        .iter()
+        .map(|volume| volume.metadata.name.as_str())
+        .collect();
+    assert_eq!(names, [other.as_str(), "web-root"]);
+    assert_eq!(node.service.volume_base(first).await, Ok(Some(base)));
+    let target = "web-root".parse().unwrap();
+    let target = node.service.volume_target(&target, &name("lab")).await;
+    assert_eq!(target.unwrap().chain, Some(chain));
+
+    // The VM still runs from its disks.
+    assert_eq!(volumes[0].status.attached_to, Some(vm));
+    let used = node.delete_volume("web-root").await.unwrap_err();
+    assert_eq!(used.code, ProblemCode::Conflict);
+    node.world.vms.lock().unwrap().clear();
+    let used = node.delete("debian").await.unwrap_err();
+    assert_eq!(used.code, ProblemCode::Conflict);
+    for volume in ["web-root", &other] {
+        node.delete_volume(volume).await.unwrap();
+    }
+    node.delete("debian").await.unwrap();
+    assert_eq!((node.files("volumes"), node.files("images")), (0, 0));
 }
 
 #[tokio::test]

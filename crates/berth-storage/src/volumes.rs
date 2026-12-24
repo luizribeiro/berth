@@ -2,17 +2,19 @@
 
 use std::os::unix::fs::MetadataExt;
 
-use berth_api::{Applied, Kind, Problem, PutRequest, Vm, Volume, VolumeSpec, VolumeStatus};
-use berth_auth::{Permit, Target};
+use berth_api::{
+    Applied, EventAction, Kind, Problem, PutRequest, Vm, Volume, VolumeSpec, VolumeStatus,
+};
+use berth_auth::{OwnerChain, Permit, Target};
 use berth_privd_proto::{PoolId, VolumeOp};
-use berth_service::{About, WriteOptions};
+use berth_service::{About, KeptVolume, VolumeBase, WriteOptions};
 use berth_spec::{DiskSource, code};
 use berth_store::{Expect, Record, StoreError, Versioned};
-use berth_types::{Name, VmId, VolumeId, VolumeRef};
+use berth_types::{Generation, ImageFormat, Labels, Name, Sha256, VmId, VolumeId, VolumeRef};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    conflict, invalid,
+    conflict, internal, invalid,
     objects::{self, Meta, Object, WithMeta},
     service::Storage,
 };
@@ -27,6 +29,17 @@ pub struct VolumeRow {
     pub spec: VolumeSpec,
     /// False between the record and the file, so a crash there can be made good.
     pub made: bool,
+    kept: Option<Kept>,
+}
+
+/// What a disk brings along from the VM that it was made with.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Kept {
+    vm: VmId,
+    /// The digest and the format of the image under the disk.
+    base: Option<(Sha256, ImageFormat)>,
+    chain: OwnerChain,
 }
 
 impl Record for VolumeRow {
@@ -78,6 +91,11 @@ impl WithMeta for VolumeRow {
 
 impl VolumeRow {
     fn attached_to(&self, vms: &[Vm]) -> Option<VmId> {
+        // That VM may still run, and its spec does not name the volume.
+        let first = self.kept.as_ref().map(|kept| kept.vm);
+        if vms.iter().any(|vm| vm.metadata.id.parse().ok() == first) {
+            return first;
+        }
         let uses = |vm: &&Vm| {
             let mut disks = vm.spec.disks.values();
             vm.metadata.project.as_ref() == Some(&self.project)
@@ -127,6 +145,7 @@ impl Storage {
             Some(row) => {
                 let mut target = Target::volume(VolumeRef::Name(row.name), me, row.project);
                 target.managed_by = row.meta.managed_by;
+                target.chain = row.kept.map(|kept| kept.chain);
                 target
             }
             None => Target::volume(volume.clone(), me, project.clone()),
@@ -179,6 +198,7 @@ impl Storage {
             Ok(VolumeRow {
                 id: current.map_or(new, |current| current.id),
                 made: current.is_some_and(|current| current.made),
+                kept: current.and_then(|current| current.kept.clone()),
                 meta: Meta::next(meta, put.labels, same, &write, now),
                 project,
                 name,
@@ -239,6 +259,55 @@ impl Storage {
         if let Err(problem) = forgotten {
             tracing::warn!(volume = %name, %problem, "an unfinished volume stays on record");
         }
+    }
+
+    pub async fn keep_volume(&self, volume: KeptVolume) -> Result<(), Problem> {
+        let now = self.now();
+        let stored = self.deps.store.write(move |tx| {
+            let mut rows = tx.list::<VolumeRow>()?.into_iter().map(|row| row.record);
+            if rows.any(|row| row.id == volume.id) {
+                return Ok(());
+            }
+            let taken = tx.get::<VolumeRow>(&key(&volume.project, &volume.name))?;
+            let name = match taken {
+                None => volume.name,
+                Some(_) => format!("disk-{}", volume.id)
+                    .parse()
+                    .map_err(|_| internal("the id of a volume is not a name"))?,
+            };
+            let row = VolumeRow {
+                id: volume.id,
+                project: volume.project,
+                name,
+                meta: Meta {
+                    labels: Labels::default(),
+                    generation: Generation(1),
+                    managed_by: None,
+                    created_at: now,
+                },
+                spec: VolumeSpec {
+                    size: volume.size,
+                    storage: volume.storage,
+                },
+                made: true,
+                kept: Some(Kept {
+                    vm: volume.vm,
+                    base: volume.base.map(|base| (base.digest, base.format)),
+                    chain: volume.chain,
+                }),
+            };
+            tx.put(&row, Expect::Absent)?;
+            tx.append_event(objects::event(&row, EventAction::Created, now))?;
+            Ok(())
+        });
+        Ok(stored.await?)
+    }
+
+    pub async fn volume_base(&self, volume: VolumeId) -> Result<Option<VolumeBase>, Problem> {
+        let mut rows = self.volume_rows().await?.into_iter().map(|row| row.record);
+        let kept = rows.find(|row| row.id == volume).and_then(|row| row.kept);
+        let base = kept.and_then(|kept| kept.base);
+        Ok(base.map(|(digest, format)| VolumeBase { digest, format }))
     }
 
     pub async fn resume_volumes(&self) -> Result<(), Problem> {
