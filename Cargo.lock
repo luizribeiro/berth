@@ -390,6 +390,36 @@ dependencies = [
 ]
 
 [[package]]
+name = "berth-client"
+version = "0.1.0"
+dependencies = [
+ "berth-api",
+ "berth-auth",
+ "berth-fleet-core",
+ "berth-transport",
+ "berth-transport-iroh",
+ "berth-types",
+ "bytes",
+ "futures-util",
+ "http",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "rand",
+ "rustix",
+ "serde",
+ "serde_json",
+ "serde_urlencoded",
+ "tempfile",
+ "thiserror 2.0.24",
+ "tokio",
+ "tokio-tungstenite",
+ "toml",
+ "tracing",
+ "zeroize",
+]
+
+[[package]]
 name = "berth-fleet"
 version = "0.1.0"
 dependencies = [
@@ -3862,6 +3892,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9c187e0a369471c550af028cba56d4f4fa2a489ad28151ae95a4d340a2a8b782"
 dependencies = [
  "serde_core",
+]
+
+[[package]]
+name = "serde_urlencoded"
+version = "0.7.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d3491c14715ca2294c4d6a88f15e84739788c1d030eed8c110436aafdaa2f3fd"
+dependencies = [
+ "form_urlencoded",
+ "itoa",
+ "ryu",
+ "serde",
 ]
 
 [[package]]

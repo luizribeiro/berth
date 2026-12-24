@@ -1,0 +1,13 @@
+//! Calls operations of [`berth_api::OPS`] and nothing else. Every request to a fleet is signed for
+//! the node that will execute it, so a node cannot use it against another one.
+#![allow(clippy::todo)]
+
+mod client;
+mod context;
+mod error;
+mod select;
+
+pub use client::{ApiStream, Client, ConnectOptions, Upload};
+pub use context::{Context, ContextStore, KeyRef};
+pub use error::ClientError;
+pub use select::{GUEST_SOCKET, Selection, SelectionInput, select};
