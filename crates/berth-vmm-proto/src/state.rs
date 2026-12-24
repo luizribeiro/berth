@@ -279,6 +279,8 @@ pub enum LaunchStage {
     Launcher,
     Exec,
     Bringup,
+    #[serde(other)]
+    Unknown,
 }
 
 /// How the VMM's process ended, as systemd saw it.

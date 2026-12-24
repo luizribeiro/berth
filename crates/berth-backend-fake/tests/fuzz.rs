@@ -54,6 +54,7 @@ fn commands() -> impl Strategy<Value = VmmCommand> {
             VmmCommand::Reset,
             VmmCommand::Stop(StopMode::Acpi),
             VmmCommand::Stop(StopMode::Quit),
+            VmmCommand::Stop(StopMode::Unknown),
             VmmCommand::QueryStats,
             VmmCommand::Agent(AgentCommand::Report),
             VmmCommand::Agent(AgentCommand::Unknown),

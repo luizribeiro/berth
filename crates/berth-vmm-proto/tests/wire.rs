@@ -7,11 +7,11 @@ use berth_types::{
 };
 use berth_vmm_proto::{
     Ack, AgentCommand, AgentEvent, BackendError, ClientRole, CloseReason, CmdId, CmdIds, Decoded,
-    EndpointHello, FrameDecoder, FrameError, FrameKind, FromBackend, GuestBudget, GuestPolicy,
-    GuestRefusal, GuestRefused, HEADER_LEN, Hint, Hosting, MAX_AGENT_ITEMS, MAX_AGENT_TEXT,
-    MAX_BODY, MAX_FDS, MAX_TEXT, Message, NativeError, Observed, PROTO, PauseReason, Phase,
-    RunState, StopCause, StopCauseKind, StopMode, StreamEnd, StreamId, StreamKind, ToBackend,
-    VmStats, VmmCommand, VmmEvent, encode,
+    EndpointHello, ErrorKind, FrameDecoder, FrameError, FrameKind, FromBackend, GuestBudget,
+    GuestPolicy, GuestRefusal, GuestRefused, HEADER_LEN, Hint, Hosting, MAX_AGENT_ITEMS,
+    MAX_AGENT_TEXT, MAX_BODY, MAX_FDS, MAX_TEXT, Message, NativeError, Observed, PROTO,
+    PauseReason, Phase, Retry, RunState, StopCause, StopCauseKind, StopMode, StreamEnd, StreamId,
+    StreamKind, ToBackend, VmStats, VmmCommand, VmmEvent, encode,
 };
 use proptest::{collection::vec, prelude::*};
 use serde_json::{Value, json};
@@ -287,6 +287,34 @@ fn messages_of_a_newer_release_are_recognised_as_unknown() {
         read(as_event(json!({ "t": "state", "c": unknown }))),
         event(VmmEvent::State(RunState::Unknown))
     );
+    assert_eq!(
+        read(as_event(
+            json!({ "t": "state", "c": { "t": "stopping", "c": { "mode": "hibernate" } } })
+        )),
+        event(VmmEvent::State(RunState::Stopping {
+            mode: StopMode::Unknown
+        }))
+    );
+
+    let as_ack = |error: Value| json!({ "t": "ack", "c": { "id": 7, "result": { "Err": error } } });
+    for kind in [
+        json!({ "t": "unsupported", "c": "snapshot.memory" }),
+        json!({ "t": "unavailable", "c": { "cap": "stop.acpi", "why": { "license": "x" } } }),
+        json!({ "t": "timeout", "c": "migrate" }),
+    ] {
+        let error =
+            json!({ "kind": kind, "retry": { "t": "ask" }, "native": null, "message": "m" });
+        let FromBackend::Ack {
+            result: Err(error), ..
+        } = read(as_ack(error))
+        else {
+            panic!("not an error");
+        };
+        assert_eq!(
+            (error.kind, error.retry),
+            (ErrorKind::Unknown, Retry::AfterProbe)
+        );
+    }
 
     let decoded = decode(&frame(9, 2, &unknown)).unwrap().unwrap();
     assert_eq!(decoded.header.kind, FrameKind::Unknown(9));

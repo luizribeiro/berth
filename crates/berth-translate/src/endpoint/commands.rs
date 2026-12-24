@@ -80,6 +80,7 @@ impl<T: Translate> Endpoint<T> {
         }
         match command {
             VmmCommand::Unknown
+            | VmmCommand::Stop(StopMode::Unknown)
             | VmmCommand::Agent(AgentCommand::Unknown)
             | VmmCommand::OpenStream {
                 kind: StreamKind::Unknown | StreamKind::Vsock { .. },

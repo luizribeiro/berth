@@ -695,7 +695,9 @@ impl Checker {
             // A VMM on its way out changes no more, but may still answer.
             _ if state.exiting.is_some() && has_effect(command) => return None,
             // Only an `Observed` event answers it.
-            VmmCommand::Probe | VmmCommand::Unknown => return None,
+            VmmCommand::Probe | VmmCommand::Stop(StopMode::Unknown) | VmmCommand::Unknown => {
+                return None;
+            }
             VmmCommand::Stop(StopMode::Acpi)
             | VmmCommand::Agent(AgentCommand::Shutdown { reboot: false }) => {
                 state.add_latent(LatentCause::Guest(GuestAction::Poweroff), false);
@@ -792,7 +794,9 @@ impl Checker {
             ErrorKind::VmmExited(_) => cut_off || state.has_exited(),
             ErrorKind::GuestUnresponsive => command.is_for_agent(),
             ErrorKind::Refused => match command {
-                VmmCommand::Unknown | VmmCommand::Agent(_) => true,
+                VmmCommand::Unknown
+                | VmmCommand::Stop(StopMode::Unknown)
+                | VmmCommand::Agent(_) => true,
                 VmmCommand::OpenStream { stream, kind } => {
                     self.streams.contains(stream) || !matches!(kind, StreamKind::Serial { .. })
                 }

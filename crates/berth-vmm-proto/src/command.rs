@@ -82,6 +82,8 @@ pub enum StopMode {
     Acpi,
     /// Ends the VMM, whatever the guest does.
     Quit,
+    #[serde(other)]
+    Unknown,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

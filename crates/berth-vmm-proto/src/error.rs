@@ -10,6 +10,8 @@ use crate::{CmdId, ExitInfo, RunClass, wire};
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, thiserror::Error)]
 #[error("{message}")]
 pub struct BackendError {
+    /// `Unknown` also when a newer release names something in it, such as a capability.
+    #[serde(deserialize_with = "wire::error_kind")]
     pub kind: ErrorKind,
     pub retry: Retry,
     pub native: Option<Box<NativeError>>,
@@ -70,8 +72,10 @@ pub enum Phase {
 pub enum Retry {
     Never,
     Safe,
-    AfterProbe,
     After(Millis),
+    /// Also stands for advice of a newer release, because a probe never does harm.
+    #[serde(other, deserialize_with = "wire::ignored")]
+    AfterProbe,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

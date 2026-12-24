@@ -4,6 +4,8 @@
 use berth_types::GuestReport;
 use serde::{Deserialize, Deserializer, de::IgnoredAny};
 
+use crate::ErrorKind;
+
 /// Limit in bytes for every piece of text that a proxy sends.
 pub const MAX_TEXT: usize = 1024;
 /// Limit in bytes for text that the guest's agent wrote.
@@ -77,6 +79,14 @@ pub(crate) fn clean_report(report: &mut GuestReport) {
     for text in nics.chain(single).chain(disk_serials).chain(smbios_uuid) {
         *text = clean(text, MAX_AGENT_TEXT);
     }
+}
+
+/// Without this, an `Ack` whose error names a capability of a newer release could not be read at all.
+pub(crate) fn error_kind<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<ErrorKind, D::Error> {
+    let kind = serde_json::Value::deserialize(deserializer)?;
+    Ok(ErrorKind::deserialize(kind).unwrap_or(ErrorKind::Unknown))
 }
 
 /// For a `#[serde(other)]` variant, which otherwise accepts no content.

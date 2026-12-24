@@ -78,6 +78,8 @@ pub enum StreamOpen {
 pub enum StreamAnswer {
     Open,
     Error(AgentError),
+    #[serde(other, deserialize_with = "ignored")]
+    Unknown,
 }
 
 fn ignored<'de, D: Deserializer<'de>>(deserializer: D) -> Result<(), D::Error> {
@@ -155,8 +157,12 @@ mod tests {
             FromAgent::Unknown
         );
         assert_eq!(
-            serde_json::from_value::<StreamOpen>(newer).unwrap(),
+            serde_json::from_value::<StreamOpen>(newer.clone()).unwrap(),
             StreamOpen::Unknown
+        );
+        assert_eq!(
+            serde_json::from_value::<StreamAnswer>(newer).unwrap(),
+            StreamAnswer::Unknown
         );
         assert_eq!(
             serde_json::from_value::<AgentErrorCode>(json!("out_of_cheese")).unwrap(),
