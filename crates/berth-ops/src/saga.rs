@@ -1,4 +1,3 @@
-use berth_agent_proto::{FromAgent, ToAgent};
 use berth_api::{OpKind, Problem};
 use berth_fleet_core::ImageFacts;
 use berth_privd_proto::{HostRequest, HostResult};
@@ -11,7 +10,6 @@ use serde::{Deserialize, Serialize};
 pub enum Effect {
     Host(HostRequest),
     Vmm(VmmCommand),
-    Agent(ToAgent),
     EnsureImage(ImageRef),
     /// Must be durable before the next effect runs.
     Journal(StepRecord),
@@ -25,8 +23,6 @@ pub enum SagaIn {
     Host(HostResult),
     VmmReply(Result<Ack, BackendError>),
     VmmEvent(VmmEvent),
-    Agent(FromAgent),
-    AgentLost,
     Image(Result<ImageFacts, Problem>),
     Journaled,
     Tick,

@@ -8,7 +8,6 @@ description = "Unit hooks of one VM: bringup, stop and cleanup, with or without 
 
 [dependencies]
 anyhow.workspace = true
-berth-agent-proto.workspace = true
 berth-hostfx.workspace = true
 berth-ops.workspace = true
 berth-privd-proto.workspace = true

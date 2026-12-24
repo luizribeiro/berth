@@ -88,9 +88,24 @@ workspace = [
 forbid = ["axum", "rusqlite", "zbus"]
 forbid-features = { iroh-relay = ["server"] }
 
+# berthd holds the node's keys, so nothing in it may parse bytes that a guest or a VMM wrote, or
+# that strangers send to a relay.
+[[closure]]
+name = "daemon"
+roots = ["berthd"]
+forbid = ["berth-agent-proto", "berth-relay"]
+forbid-features = { berth-backend-qemu = ["endpoint"], iroh-relay = ["server"] }
+
 # Everything in here runs as root.
 [[closure]]
 name = "privileged"
 roots = ["berth-privd"]
 workspace = ["berth-hostfx", "berth-privd-proto", "berth-types"]
 forbid = ["hyper", "iroh", "rusqlite", "serde_json", "tokio", "zbus"]
+
+# Whoever holds a `SystemAuthority` can act without a principal, so one file hands it out.
+[[source]]
+name = "system authority"
+# Only the method, so an alias of the type does not hide a use.
+text = "for_wiring"
+allow = ["crates/berth-auth", "crates/berthd/src/wiring.rs"]

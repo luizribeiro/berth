@@ -8,7 +8,7 @@ use clap::Parser;
 
 #[derive(Parser)]
 enum Task {
-    /// Check which crates may depend on which.
+    /// Check which crates may depend on which, and which files may name what.
     Deps,
     /// Build the portable crates for WebAssembly, where there is no OS to depend on.
     Wasm,

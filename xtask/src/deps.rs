@@ -1,6 +1,6 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
-    path::Path,
+    path::{Path, PathBuf},
     process::Command,
 };
 
@@ -15,6 +15,8 @@ const TARGET: &str = "wasm32-unknown-unknown";
 struct Rules {
     layer: Vec<Layer>,
     closure: Vec<Closure>,
+    #[serde(default)]
+    source: Vec<SourceRule>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -32,11 +34,21 @@ struct Layer {
 struct Closure {
     name: String,
     roots: BTreeSet<String>,
-    /// The only workspace crates allowed, besides the roots.
-    workspace: BTreeSet<String>,
+    /// The only workspace crates allowed, besides the roots. Any of them when absent.
+    workspace: Option<BTreeSet<String>>,
     forbid: BTreeSet<String>,
     #[serde(default)]
     forbid_features: BTreeMap<String, BTreeSet<String>>,
+}
+
+/// Text that only some files may contain.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+struct SourceRule {
+    name: String,
+    text: String,
+    /// Files and directories, relative to the repository.
+    allow: BTreeSet<PathBuf>,
 }
 
 type Graph = BTreeMap<String, BTreeSet<String>>;
@@ -90,8 +102,11 @@ impl Closure {
         let mut errors = Vec::new();
         for (name, features) in tree {
             let foreign = workspace.contains_key(name)
-                && !self.workspace.contains(name)
-                && !self.roots.contains(name);
+                && !self.roots.contains(name)
+                && self
+                    .workspace
+                    .as_ref()
+                    .is_some_and(|allowed| !allowed.contains(name));
             if foreign || self.forbid.contains(name) {
                 errors.push(format!("{root} ({}) must not contain {name}", self.name));
             }
@@ -106,6 +121,48 @@ impl Closure {
         }
         errors
     }
+}
+
+impl SourceRule {
+    fn check(&self, file: &Path, content: &str) -> Vec<String> {
+        if self.allow.iter().any(|allowed| file.starts_with(allowed)) {
+            return Vec::new();
+        }
+        content
+            .lines()
+            .enumerate()
+            .filter(|(_, line)| line.contains(&self.text))
+            .map(|(index, _)| {
+                format!(
+                    "{}:{} must not name {} ({})",
+                    file.display(),
+                    index + 1,
+                    self.text,
+                    self.name
+                )
+            })
+            .collect()
+    }
+}
+
+/// Every Rust file of the product, with its path relative to the repository.
+fn sources(root: &Path) -> anyhow::Result<Vec<(PathBuf, String)>> {
+    let mut files = Vec::new();
+    let mut pending = vec![PathBuf::from("crates")];
+    while let Some(dir) = pending.pop() {
+        for entry in std::fs::read_dir(root.join(&dir))? {
+            let entry = entry?;
+            let path = dir.join(entry.file_name());
+            if entry.file_type()?.is_dir() {
+                pending.push(path);
+            } else if path.extension().is_some_and(|extension| extension == "rs") {
+                let content = std::fs::read_to_string(root.join(&path))?;
+                files.push((path, content));
+            }
+        }
+    }
+    files.sort();
+    Ok(files)
 }
 
 fn workspace_graph(root: &Path) -> anyhow::Result<Graph> {
@@ -174,6 +231,11 @@ pub fn check(root: &Path) -> anyhow::Result<()> {
             errors.extend(closure.check(name, &tree(root, name)?, &graph));
         }
     }
+    for (path, content) in sources(root)? {
+        for rule in &rules.source {
+            errors.extend(rule.check(&path, &content));
+        }
+    }
     if !errors.is_empty() {
         bail!("dependency rules broken:\n  {}", errors.join("\n  "));
     }
@@ -233,6 +295,14 @@ mod tests {
             workspace = ["a"]
             forbid = ["tokio"]
             forbid-features = { relay = ["server"] }
+            [[closure]]
+            name = "careful"
+            roots = ["d"]
+            forbid = ["b"]
+            [[source]]
+            name = "keys"
+            text = "Key::mint"
+            allow = ["crates/a", "crates/c/src/wiring.rs"]
             "#,
         )
         .unwrap()
@@ -284,5 +354,28 @@ mod tests {
                 "c (small) must not contain tokio",
             ]
         );
+    }
+
+    #[test]
+    fn a_closure_without_a_list_only_refuses_what_it_names() {
+        let workspace = graph(&[("a", &[]), ("b", &[]), ("d", &[])]);
+        let tree = parse_tree("d v0.1.0|\na v0.1.0|\nb v0.1.0|\ntokio v1.0.0|\n").unwrap();
+        assert_eq!(
+            rules().closure[1].check("d", &tree, &workspace),
+            ["d (careful) must not contain b"]
+        );
+    }
+
+    #[test]
+    fn a_source_rule_names_the_line_and_spares_the_allowed_files() {
+        let rules = rules();
+        let check = |file: &str| rules.source[0].check(Path::new(file), "\nlet k = Key::mint();\n");
+        assert_eq!(
+            check("crates/c/src/lib.rs"),
+            ["crates/c/src/lib.rs:2 must not name Key::mint (keys)"]
+        );
+        assert_eq!(check("crates/ab/src/lib.rs").len(), 1);
+        assert!(check("crates/a/src/deep/er.rs").is_empty());
+        assert!(check("crates/c/src/wiring.rs").is_empty());
     }
 }

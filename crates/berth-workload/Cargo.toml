@@ -18,7 +18,6 @@ serde.workspace = true
 serde_json.workspace = true
 tokio = { workspace = true, features = ["io-util", "rt", "sync", "time"] }
 tracing.workspace = true
-berth-agent-proto.workspace = true
 berth-spec.workspace = true
 berth-transport.workspace = true
 berth-vmm-proto.workspace = true

@@ -7,7 +7,6 @@ publish.workspace = true
 description = "Long-running VM operations as state machines without I/O"
 
 [dependencies]
-berth-agent-proto.workspace = true
 berth-api.workspace = true
 berth-fleet-core.workspace = true
 berth-privd-proto.workspace = true
