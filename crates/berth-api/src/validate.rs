@@ -1,0 +1,409 @@
+//! What the types of request bodies cannot express. Every handler calls [`Validate::validate`]
+//! before it does anything else.
+
+use std::collections::BTreeSet;
+
+use berth_auth::{
+    AclSpec, DeviceSpec, GUEST_GRANTABLE, GrantSpec, GroupSpec, ProjectSpec, RoleSpec, TokenSpec,
+    UserSpec,
+};
+use berth_spec::{FieldError, Issues, VmSpec, code};
+use berth_types::{GiB, Labels, Name};
+
+use crate::{
+    CloneVm, CreateVm, ImageSpec, Manifest, ManifestImageSource, NodeSettings, NodeSpec,
+    PlanRequest, PutKey, PutRequest, RelaySpec, RelayTls, RunSandbox, StoragePoolSpec, VolumeSpec,
+    sandbox_to_create,
+};
+
+const MAX_TEXT: usize = 1024;
+const MAX_URL: usize = 2048;
+const MAX_LABELS: usize = 64;
+const MAX_VOLUME: GiB = GiB(64 << 10);
+
+pub trait Validate {
+    /// Reports every problem at once, with paths relative to the object.
+    fn validate(&self) -> Result<(), Vec<FieldError>>;
+}
+
+fn prefixed(issues: &mut Issues, prefix: &str, result: Result<(), Vec<FieldError>>) {
+    for error in result.err().into_iter().flatten() {
+        issues.add(
+            format!("{prefix}.{}", error.path),
+            &error.code,
+            error.message,
+        );
+    }
+}
+
+fn text(issues: &mut Issues, path: &str, text: &str) {
+    if text.len() > MAX_TEXT {
+        issues.add(path, code::TOO_LONG, format!("at most {MAX_TEXT} bytes"));
+    }
+    if text.chars().any(char::is_control) {
+        issues.add(path, code::INVALID, "must be one line of text");
+    }
+}
+
+/// Only `http` and `https`, and no password in it, because URLs are shown to everybody who may read
+/// the object.
+fn url(issues: &mut Issues, path: &str, url: &str) {
+    let rest = ["https://", "http://"]
+        .iter()
+        .find_map(|scheme| url.strip_prefix(scheme));
+    let authority = rest.and_then(|rest| rest.split(['/', '?', '#']).next());
+    let printable = url.bytes().all(|b| b.is_ascii_graphic());
+    match authority {
+        Some(authority) if authority.contains('@') => {
+            issues.add(path, code::INVALID, "must not contain a user or password");
+        }
+        Some(authority) if !authority.is_empty() && printable && url.len() <= MAX_URL => {}
+        _ => issues.add(path, code::INVALID, "must be an http or https URL"),
+    }
+}
+
+fn absolute(issues: &mut Issues, field: &str, path: &str) {
+    let clean = path.starts_with('/')
+        && path.split('/').all(|part| part != ".." && part != ".")
+        && !path.chars().any(char::is_control);
+    if !clean || path.len() > 4096 {
+        issues.add(
+            field,
+            code::INVALID,
+            "must be an absolute path without . or ..",
+        );
+    }
+}
+
+fn labels(issues: &mut Issues, labels: &Labels) {
+    if labels.0.len() > MAX_LABELS {
+        issues.add("labels", code::TOO_MANY, format!("at most {MAX_LABELS}"));
+    }
+}
+
+/// Pins say what the names in the spec mean, so a pin for anything else is a mistake.
+fn pins<'a>(issues: &mut Issues, spec: &VmSpec, pins: impl Iterator<Item = &'a Name>) {
+    let named: BTreeSet<_> = spec.image_names().collect();
+    for pin in pins.filter(|pin| !named.contains(pin)) {
+        issues.add(
+            format!("pins.{pin}"),
+            code::INVALID,
+            "the spec does not name this image",
+        );
+    }
+}
+
+macro_rules! validate {
+    ($($type:ty: |$value:ident, $issues:ident| $check:block)*) => {
+        $(impl Validate for $type {
+            fn validate(&self) -> Result<(), Vec<FieldError>> {
+                let ($value, mut issues) = (self, Issues::default());
+                let $issues = &mut issues;
+                $check
+                issues.finish()
+            }
+        })*
+    };
+}
+
+validate! {
+    CreateVm: |create, issues| {
+        labels(issues, &create.labels);
+        prefixed(issues, "spec", create.spec.validate());
+        pins(issues, &create.spec, create.pins.keys());
+    }
+
+    RunSandbox: |run, issues| {
+        labels(issues, &run.labels);
+        let create = sandbox_to_create(run);
+        prefixed(issues, "spec", create.spec.validate());
+        pins(issues, &create.spec, run.pins.keys());
+    }
+
+    CloneVm: |clone, issues| { labels(issues, &clone.labels); }
+
+    PlanRequest: |plan, issues| { prefixed(issues, "spec", plan.spec.validate()); }
+
+    ImageSpec: |image, issues| {
+        if let Some(address) = &image.url {
+            url(issues, "url", address);
+        }
+    }
+
+    VolumeSpec: |volume, issues| {
+        if !(GiB(1)..=MAX_VOLUME).contains(&volume.size) {
+            issues.add("size", code::OUT_OF_RANGE, format!("must be 1 to {}", MAX_VOLUME.0));
+        }
+    }
+
+    StoragePoolSpec: |pool, issues| {
+        if let Some(path) = &pool.path {
+            absolute(issues, "path", path);
+        }
+    }
+
+    RelaySpec: |relay, issues| { url(issues, "url", &relay.url); }
+
+    NodeSpec: |_node, _issues| {}
+
+    NodeSettings: |settings, issues| {
+        if !(100..=10_000).contains(&settings.quote_timeout_ms) {
+            issues.add("quoteTimeoutMs", code::OUT_OF_RANGE, "must be 100 to 10000");
+        }
+        if let Some(relay) = &settings.relay {
+            url(issues, "relay.url", &relay.url);
+            if let RelayTls::Files { cert, key } = &relay.tls {
+                absolute(issues, "relay.tls.files.cert", cert);
+                absolute(issues, "relay.tls.files.key", key);
+            }
+            let limits = relay.limits;
+            for (path, limit) in [
+                ("relay.limits.maxConnections", limits.max_connections),
+                ("relay.limits.connectionsPerEndpoint", limits.connections_per_endpoint),
+                ("relay.limits.bytesPerSecond", limits.bytes_per_second),
+            ] {
+                if limit == 0 {
+                    issues.add(path, code::OUT_OF_RANGE, "must be at least 1");
+                }
+            }
+        }
+    }
+
+    ProjectSpec: |project, issues| { text(issues, "description", &project.description); }
+
+    UserSpec: |user, issues| { text(issues, "displayName", &user.display_name); }
+
+    GroupSpec: |_group, _issues| {}
+
+    RoleSpec: |role, issues| { text(issues, "description", &role.description); }
+
+    AclSpec: |_acl, _issues| {}
+
+    TokenSpec: |_token, _issues| {}
+
+    DeviceSpec: |_device, _issues| {}
+
+    GrantSpec: |grant, issues| {
+        for privilege in &grant.privileges {
+            if !GUEST_GRANTABLE.contains(privilege) {
+                issues.add(
+                    "privileges",
+                    code::INVALID,
+                    format!("a guest can never get {privilege}"),
+                );
+            }
+        }
+    }
+
+    Manifest: |manifest, issues| {
+        if manifest.version != Manifest::VERSION {
+            issues.add(
+                "version",
+                code::UNSUPPORTED,
+                format!("this release reads version {}", Manifest::VERSION),
+            );
+        }
+        macro_rules! entries {
+            ($($field:ident),*) => {
+                $(for (name, entry) in &manifest.$field {
+                    let path = format!("{}.{name}", camel_case(stringify!($field)));
+                    prefixed(issues, &path, entry.put().validate());
+                })*
+            };
+        }
+        entries!(
+            projects, users, groups, roles, acl, tokens, devices, relays, nodes, grants,
+            storage_pools, volumes, vms
+        );
+        if let Some(settings) = &manifest.node_settings {
+            prefixed(issues, "nodeSettings", settings.validate());
+        }
+        for (name, image) in &manifest.images {
+            let path = |field: &str| format!("images.{name}.{field}");
+            match &image.source {
+                ManifestImageSource::Url(address) => {
+                    url(issues, &path("source.url"), address);
+                    if image.sha256.is_none() {
+                        issues.add(path("sha256"), code::REQUIRED, "a download needs a digest");
+                    }
+                }
+                ManifestImageSource::File(file) => absolute(issues, &path("source.file"), file),
+            }
+        }
+    }
+}
+
+impl Validate for VmSpec {
+    fn validate(&self) -> Result<(), Vec<FieldError>> {
+        berth_spec::validate(self)
+    }
+}
+
+impl<S: Validate> Validate for PutRequest<S> {
+    fn validate(&self) -> Result<(), Vec<FieldError>> {
+        let mut issues = Issues::default();
+        labels(&mut issues, &self.labels);
+        prefixed(&mut issues, "spec", self.spec.validate());
+        issues.finish()
+    }
+}
+
+impl<S: Validate> Validate for PutKey<S> {
+    fn validate(&self) -> Result<(), Vec<FieldError>> {
+        let mut issues = Issues::default();
+        labels(&mut issues, &self.labels);
+        prefixed(&mut issues, "spec", self.spec.validate());
+        issues.finish()
+    }
+}
+
+/// The name that serde gives a field.
+fn camel_case(field: &str) -> String {
+    let mut words = field.split('_');
+    let first = words.next().unwrap_or_default().to_owned();
+    words.fold(first, |name, word| {
+        let (head, tail) = word.split_at(1);
+        name + &head.to_ascii_uppercase() + tail
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use serde::de::DeserializeOwned;
+    use serde_json::{Value, json};
+
+    use super::*;
+
+    /// `path code` of every problem.
+    fn problems<T: Validate + DeserializeOwned>(object: Value) -> Vec<String> {
+        let object: T = serde_json::from_value(object).unwrap();
+        object
+            .validate()
+            .err()
+            .into_iter()
+            .flatten()
+            .map(|error| format!("{} {}", error.path, error.code))
+            .collect()
+    }
+
+    const NONE: [&str; 0] = [];
+
+    #[test]
+    fn a_create_names_what_it_pins() {
+        let digest = "0".repeat(64);
+        let create = |pin: &str| {
+            json!({
+                "name": "web",
+                "spec": {
+                    "cpu": { "vcpus": 0 },
+                    "disks": { "root": { "source": { "image": "debian" } } },
+                },
+                "pins": { pin: digest },
+            })
+        };
+        assert_eq!(
+            problems::<CreateVm>(create("debian")),
+            ["spec.cpu.vcpus out_of_range"]
+        );
+        assert_eq!(
+            problems::<CreateVm>(create("fedora")),
+            ["spec.cpu.vcpus out_of_range", "pins.fedora invalid"]
+        );
+    }
+
+    #[test]
+    fn a_sandbox_is_checked_as_the_vm_it_becomes() {
+        let run = |ttl: u64, pin: &str| {
+            json!({
+                "name": "job", "image": "debian", "ttlSeconds": ttl,
+                "pins": { pin: "0".repeat(64) },
+            })
+        };
+        assert_eq!(problems::<RunSandbox>(run(60, "debian")), NONE);
+        assert_eq!(
+            problems::<RunSandbox>(run(0, "other")),
+            ["spec.ttlSeconds out_of_range", "pins.other invalid"]
+        );
+    }
+
+    #[test]
+    fn urls_are_http_without_credentials() {
+        let image = |url: &str| json!({ "url": url, "sha256": "0".repeat(64), "format": "raw" });
+        for good in ["https://example.net/x.img", "http://192.0.2.1:8080/a?b=c"] {
+            assert_eq!(problems::<ImageSpec>(image(good)), NONE, "{good}");
+        }
+        for bad in [
+            "",
+            "file:///etc/shadow",
+            "https://",
+            "https:///x",
+            "https://user:secret@example.net/x",
+            "https://example.net/a b",
+            "https://example.net/\n",
+            &format!("https://example.net/{}", "x".repeat(MAX_URL)),
+        ] {
+            assert_eq!(problems::<ImageSpec>(image(bad)), ["url invalid"], "{bad}");
+        }
+    }
+
+    #[test]
+    fn paths_are_absolute_and_plain() {
+        for bad in ["", "pools", "/srv/../etc", "/srv/./x", "/srv\n"] {
+            assert_eq!(
+                problems::<StoragePoolSpec>(json!({ "path": bad })),
+                ["path invalid"]
+            );
+        }
+        assert_eq!(
+            problems::<StoragePoolSpec>(json!({ "path": "/srv/berth" })),
+            NONE
+        );
+        assert_eq!(problems::<StoragePoolSpec>(json!({})), NONE);
+    }
+
+    #[test]
+    fn grants_give_guests_nothing_but_vms() {
+        let grant = json!({ "project": "lab", "privileges": ["vm.create", "node.rpc"] });
+        assert_eq!(problems::<GrantSpec>(grant), ["privileges invalid"]);
+    }
+
+    #[test]
+    fn a_relay_without_limits_is_refused() {
+        let settings = |limits: Value| {
+            json!({ "relay": {
+                "bind": "127.0.0.1:0", "url": "https://relay.example.net", "limits": limits,
+            } })
+        };
+        assert_eq!(problems::<NodeSettings>(settings(json!({}))), NONE);
+        assert_eq!(
+            problems::<NodeSettings>(settings(json!({ "bytesPerSecond": 0 }))),
+            ["relay.limits.bytesPerSecond out_of_range"]
+        );
+    }
+
+    #[test]
+    fn a_manifest_reports_the_entry_that_is_wrong() {
+        let manifest = json!({
+            "version": 2,
+            "storagePools": { "fast": { "spec": { "path": "fast" } } },
+            "vms": { "web": { "spec": { "memory": { "mib": 1 } } } },
+            "images": {
+                "a": { "source": { "url": "https://example.net/a" }, "format": "raw" },
+                "b": { "source": { "file": "b.img" }, "format": "raw" },
+            },
+            "nodeSettings": { "quoteTimeoutMs": 0 },
+        });
+        assert_eq!(
+            problems::<Manifest>(manifest),
+            [
+                "version unsupported",
+                "storagePools.fast.spec.path invalid",
+                "vms.web.spec.memory.mib out_of_range",
+                "nodeSettings.quoteTimeoutMs out_of_range",
+                "images.a.sha256 required",
+                "images.b.source.file invalid",
+            ]
+        );
+        assert_eq!(problems::<Manifest>(json!({})), NONE);
+    }
+}
