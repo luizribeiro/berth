@@ -885,6 +885,7 @@ dependencies = [
  "bytes",
  "clap",
  "futures-util",
+ "proptest",
  "reqwest",
  "rustix",
  "rustls",
