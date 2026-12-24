@@ -1,0 +1,12 @@
+---
+source: crates/berth-hostfx/src/tests.rs
+expression: before
+---
+# Written by berth from the current generation.
+[Service]
+MemoryMax=2560M
+TasksMax=256
+LimitNOFILE=1024
+CPUWeight=100
+TimeoutStartSec=60
+TimeoutStopSec=125

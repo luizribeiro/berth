@@ -1,0 +1,914 @@
+//! The executor against a real directory tree, with units that are only remembered. System mode
+//! runs under another root directory and only pretends to change owners.
+
+use std::{
+    collections::BTreeMap,
+    os::unix::fs::{PermissionsExt, symlink},
+    path::{Path, PathBuf},
+};
+
+use berth_privd_proto::{
+    ActiveState, AdmitImage, Arg, BundleProgram, CoreRequest, ExitRecord, HostMode, HostReply,
+    HostRequest, HostResult, LAUNCH_VERSION, LaunchLimits, LaunchProcess, LaunchResource,
+    LaunchResourceKind, LaunchStop, PROTO, PoolId, ProcessRole, RefusalKind, RenderedLaunch,
+    StorageRequest, UnitState, UnitVerb, VolumeFormat, VolumeOp, VolumeReply,
+};
+use berth_types::{
+    Autostart, Blake3, Generation, GiB, ImageFormat, Incarnation, MiB, Millis, RuntimeId, Sha256,
+    UnixMillis, VmId, VolumeId,
+};
+use tempfile::TempDir;
+
+use crate::{
+    Bundle, Executor, MemoryUnits, Paths, StartRecord, UnitKind, accounts, accounts::Ownership,
+    read_launch, read_stop_request, runtime, write_exit, write_start,
+};
+
+const IMAGE: &[u8] = b"pretend this is a disk image";
+
+struct Host {
+    root: TempDir,
+    executor: Executor<MemoryUnits>,
+}
+
+fn paths(mode: HostMode, root: &Path) -> Paths {
+    let env = BTreeMap::from([
+        ("HOME".to_owned(), "/home/me".to_owned()),
+        ("XDG_RUNTIME_DIR".to_owned(), "/run/user/1000".to_owned()),
+    ]);
+    Paths::new(mode, None, &env).unwrap().under(root)
+}
+
+fn executor(mode: HostMode, root: &Path, bundle: Bundle) -> Executor<MemoryUnits> {
+    let mut executor = Executor::new(paths(mode, root), bundle, MemoryUnits::default())
+        .with_storage_roots(vec![root.join("srv")]);
+    executor.ownership = Ownership::pretend(mode);
+    executor
+}
+
+fn id(n: u8) -> VolumeId {
+    VolumeId::new(UnixMillis(1), [n; 10])
+}
+
+fn vm(n: u8) -> VmId {
+    VmId::new(UnixMillis(1), [n; 10])
+}
+
+fn pool() -> PoolId {
+    PoolId("default".parse().unwrap())
+}
+
+fn base() -> Sha256 {
+    Sha256::of(IMAGE)
+}
+
+fn admit(staged: &str) -> StorageRequest {
+    StorageRequest::AdmitImage(AdmitImage {
+        pool: pool(),
+        staged: staged.parse().unwrap(),
+        sha256: base(),
+        format: ImageFormat::Qcow2,
+        virtual_size: 1 << 30,
+    })
+}
+
+fn overlay(volume: u8, owner: u8) -> VolumeOp {
+    VolumeOp::CreateOverlay {
+        id: id(volume),
+        vm: vm(owner),
+        pool: pool(),
+        base: base(),
+        size: GiB(2),
+    }
+}
+
+impl Host {
+    /// With the default pool, and an image in it.
+    fn new(mode: HostMode) -> Self {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(root.path().join("bundle")).unwrap();
+        let bundle = Bundle::placeholder(&root.path().join("bundle")).unwrap();
+        let paths = paths(mode, root.path());
+        std::fs::create_dir_all(paths.daemon()).unwrap();
+        let host = Self {
+            executor: executor(mode, root.path(), bundle),
+            root,
+        };
+        host.ok(StorageRequest::PutPool {
+            pool: pool(),
+            path: None,
+        });
+        host.stage("image");
+        host.ok(admit("image"));
+        host
+    }
+
+    fn paths(&self) -> &Paths {
+        self.executor.paths()
+    }
+
+    fn stage(&self, name: &str) -> PathBuf {
+        let path = self.paths().staging(&pool()).join(name);
+        std::fs::write(&path, IMAGE).unwrap();
+        path
+    }
+
+    fn call(&self, request: impl Into<HostRequest>) -> HostResult {
+        self.executor.handle(request.into())
+    }
+
+    /// Repeats the request too, because a crash may have hidden the first answer.
+    #[track_caller]
+    fn ok(&self, request: impl Into<HostRequest>) -> HostReply {
+        let request = request.into();
+        let reply = self.call(request.clone()).unwrap();
+        assert_eq!(self.call(request).unwrap(), reply);
+        reply
+    }
+
+    #[track_caller]
+    fn refused(&self, request: impl Into<HostRequest>) -> RefusalKind {
+        self.call(request).unwrap_err().kind
+    }
+
+    /// An account and the volumes that [`Host::launch`] refers to.
+    fn define(&self, n: u8) {
+        self.ok(CoreRequest::AllocateUid { vm: vm(n) });
+        self.ok(overlay(n, n));
+        self.ok(VolumeOp::CreateNvram {
+            id: id(100 + n),
+            vm: vm(n),
+            pool: pool(),
+        });
+        self.ok(VolumeOp::WriteSeed {
+            id: id(200 + n),
+            vm: vm(n),
+            pool: pool(),
+            iso: vec![n; 100],
+        });
+    }
+
+    fn launch(&self, n: u8, generation: u64) -> Box<RenderedLaunch> {
+        let kinds = [
+            ("kvm", LaunchResourceKind::Kvm),
+            (
+                "root",
+                LaunchResourceKind::Volume {
+                    volume: id(n),
+                    writable: true,
+                    format: VolumeFormat::Overlay {
+                        base: base(),
+                        size: GiB(2),
+                    },
+                },
+            ),
+            (
+                "base",
+                LaunchResourceKind::Image {
+                    digest: base(),
+                    format: ImageFormat::Qcow2,
+                },
+            ),
+            (
+                "nvram",
+                LaunchResourceKind::Nvram {
+                    volume: id(100 + n),
+                },
+            ),
+            (
+                "seed",
+                LaunchResourceKind::Seed {
+                    volume: id(200 + n),
+                },
+            ),
+        ];
+        Box::new(RenderedLaunch {
+            v: LAUNCH_VERSION,
+            vm: vm(n),
+            generation: Generation(generation),
+            runtime: self.executor.bundle().id(),
+            vmm: LaunchProcess {
+                role: ProcessRole::Vmm,
+                program: BundleProgram::Qemu,
+                argv: vec![Arg::Lit("-S".into())],
+            },
+            sidecars: Vec::new(),
+            net: None,
+            resources: kinds
+                .into_iter()
+                .map(|(slot, kind)| LaunchResource {
+                    slot: slot.parse().unwrap(),
+                    kind,
+                })
+                .collect(),
+            limits: LaunchLimits {
+                memory_max: MiB(2560),
+                tasks_max: 256,
+                nofile: 1024,
+                cpu_weight: 100,
+            },
+            bringup_timeout: Millis(30_000),
+            stop: LaunchStop {
+                acpi: true,
+                graceful: Millis(90_000),
+                quit_grace: Millis(5_000),
+            },
+            backend: "qemu".into(),
+            native_digest: Blake3::of(b"argv"),
+        })
+    }
+
+    fn apply(&self, launch: Box<RenderedLaunch>) -> CoreRequest {
+        CoreRequest::Apply {
+            launch,
+            autostart: None,
+        }
+    }
+
+    fn unit(&self, n: u8, verb: UnitVerb) -> CoreRequest {
+        CoreRequest::Unit { vm: vm(n), verb }
+    }
+
+    fn states(&self) -> Vec<UnitState> {
+        match self.call(CoreRequest::UnitStates).unwrap() {
+            HostReply::Units(states) => states,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// What the launcher does first.
+    fn mark_started(&self, n: u8, generation: u64) -> StartRecord {
+        let record = StartRecord {
+            incarnation: Incarnation::new(UnixMillis(5), [n; 10]),
+            generation: Generation(generation),
+        };
+        accounts::prepare_with(self.paths(), &self.executor.ownership, &vm(n)).unwrap();
+        write_start(self.paths(), &vm(n), &record).unwrap();
+        record
+    }
+
+    fn files(&self) -> Vec<String> {
+        fn walk(path: &Path, found: &mut Vec<String>) {
+            for entry in std::fs::read_dir(path).into_iter().flatten() {
+                let path = entry.unwrap().path();
+                found.push(path.display().to_string());
+                if path.symlink_metadata().unwrap().is_dir() {
+                    walk(&path, found);
+                }
+            }
+        }
+        let mut found = Vec::new();
+        for top in [
+            self.paths().state(),
+            self.paths().runtime(),
+            self.paths().units(),
+        ] {
+            walk(top, &mut found);
+        }
+        found.sort();
+        found
+    }
+}
+
+#[test]
+fn a_vm_leaves_nothing_behind_in_either_mode() {
+    for mode in [HostMode::User, HostMode::System] {
+        let host = Host::new(mode);
+        host.define(1);
+        host.ok(host.apply(host.launch(1, 1)));
+        assert_eq!(
+            read_launch(host.paths(), &vm(1), Generation(1)).unwrap(),
+            Some(*host.launch(1, 1))
+        );
+        host.ok(host.unit(1, UnitVerb::Start));
+        let start = host.mark_started(1, 1);
+        let states = host.states();
+        assert_eq!(states.len(), 1);
+        assert_eq!(states[0].vmm, ActiveState::Active);
+        assert_eq!(states[0].generation, Generation(1));
+        assert_eq!(states[0].incarnation, Some(start.incarnation));
+
+        assert_eq!(
+            host.refused(CoreRequest::Forget { vm: vm(1) }),
+            RefusalKind::Busy
+        );
+        host.ok(host.unit(
+            1,
+            UnitVerb::Stop {
+                graceful: Millis(5),
+            },
+        ));
+        assert_eq!(
+            host.refused(CoreRequest::Forget { vm: vm(1) }),
+            RefusalKind::Busy
+        );
+        for volume in [1, 101, 201] {
+            host.call(VolumeOp::Remove { id: id(volume) }).unwrap();
+        }
+        host.ok(CoreRequest::Forget { vm: vm(1) });
+
+        let vm = vm(1).to_string();
+        let left: Vec<_> = host
+            .files()
+            .into_iter()
+            .filter(|file| {
+                file.contains(&vm) || file.contains("/runtimes/") || file.contains(".new")
+            })
+            .collect();
+        assert_eq!(left, Vec::<String>::new(), "{mode:?}");
+    }
+}
+
+#[test]
+fn generations_only_move_forward_by_one() {
+    let host = Host::new(HostMode::System);
+    assert_eq!(
+        host.refused(host.apply(host.launch(1, 1))),
+        RefusalKind::Missing,
+        "without an account"
+    );
+    host.define(1);
+    assert_eq!(
+        host.refused(host.apply(host.launch(1, 2))),
+        RefusalKind::Invalid
+    );
+    assert_eq!(
+        host.refused(host.unit(1, UnitVerb::Start)),
+        RefusalKind::Missing
+    );
+    host.ok(host.apply(host.launch(1, 1)));
+
+    let mut other = host.launch(1, 1);
+    other.limits.tasks_max = 1;
+    assert_eq!(host.refused(host.apply(other)), RefusalKind::Exists);
+
+    // A crash after the file and before the link.
+    let next = host.paths().generation(&vm(1), Generation(2));
+    std::fs::create_dir(&next).unwrap();
+    std::fs::write(next.join("launch.bin"), b"half").unwrap();
+    host.ok(host.apply(host.launch(1, 2)));
+    assert!(!host.paths().generation(&vm(1), Generation(1)).exists());
+    assert_eq!(
+        host.refused(host.apply(host.launch(1, 1))),
+        RefusalKind::Invalid
+    );
+}
+
+#[test]
+fn a_launch_cannot_borrow_what_belongs_to_another_vm() {
+    let host = Host::new(HostMode::System);
+    host.define(1);
+    host.define(2);
+    let with = |change: &dyn Fn(&mut RenderedLaunch)| {
+        let mut launch = host.launch(1, 1);
+        change(&mut launch);
+        host.refused(host.apply(launch))
+    };
+    let nvram = |volume| LaunchResourceKind::Nvram { volume };
+    assert_eq!(
+        with(&|l| l.resources[3].kind = nvram(id(102))),
+        RefusalKind::NotOwned
+    );
+    assert_eq!(
+        with(&|l| l.resources[3].kind = nvram(id(9))),
+        RefusalKind::Missing
+    );
+    assert_eq!(
+        with(&|l| {
+            l.resources.pop();
+            l.resources[3].kind = nvram(id(201));
+        }),
+        RefusalKind::Invalid,
+        "a seed as NVRAM"
+    );
+    assert_eq!(
+        with(&|l| {
+            l.resources[1].kind = LaunchResourceKind::Volume {
+                volume: id(1),
+                writable: true,
+                format: VolumeFormat::Raw,
+            };
+        }),
+        RefusalKind::Invalid,
+        "a guest could then write the header itself"
+    );
+    assert_eq!(
+        with(&|l| {
+            l.resources[2].kind = LaunchResourceKind::Image {
+                digest: base(),
+                format: ImageFormat::Raw,
+            };
+        }),
+        RefusalKind::Invalid
+    );
+    assert_eq!(
+        with(&|l| l.runtime = RuntimeId(Blake3::of(b"elsewhere"))),
+        RefusalKind::Invalid
+    );
+    assert_eq!(
+        with(&|l| l.vmm.program = BundleProgram::CloudHypervisor),
+        RefusalKind::Unsupported
+    );
+    assert_eq!(
+        with(&|l| l.vmm.argv.push(Arg::Lit("/etc/shadow".into()))),
+        RefusalKind::Invalid
+    );
+}
+
+#[test]
+fn volumes_change_hands_only_while_nobody_uses_them() {
+    let host = Host::new(HostMode::System);
+    host.define(1);
+    host.define(2);
+    host.ok(host.apply(host.launch(1, 1)));
+    host.ok(host.unit(1, UnitVerb::Start));
+    let copy = |from| VolumeOp::Copy {
+        from: id(from),
+        id: id(50),
+        vm: vm(2),
+        pool: pool(),
+    };
+    for op in [
+        VolumeOp::Remove { id: id(1) },
+        VolumeOp::Detach {
+            id: id(1),
+            vm: vm(1),
+        },
+        copy(1),
+    ] {
+        assert_eq!(host.refused(op), RefusalKind::Busy);
+    }
+    let attach = VolumeOp::Attach {
+        id: id(1),
+        vm: vm(2),
+    };
+    assert_eq!(host.refused(attach.clone()), RefusalKind::NotOwned);
+    host.ok(host.unit(1, UnitVerb::Kill));
+    host.ok(VolumeOp::Detach {
+        id: id(1),
+        vm: vm(2),
+    });
+    assert_eq!(host.refused(attach.clone()), RefusalKind::NotOwned);
+    host.ok(VolumeOp::Detach {
+        id: id(1),
+        vm: vm(1),
+    });
+    host.ok(attach);
+    host.ok(copy(1));
+    assert_eq!(
+        host.refused(VolumeOp::Remove { id: id(99) }),
+        RefusalKind::Missing
+    );
+}
+
+/// The account of a VM can write anything into its volumes, so berth must neither believe nor
+/// follow what is in there.
+#[test]
+fn a_hostile_volume_header_changes_nothing() {
+    let host = Host::new(HostMode::System);
+    host.define(1);
+    host.define(2);
+    let victim = host.root.path().join("victim");
+    std::fs::write(&victim, b"precious").unwrap();
+    let hostile = format!("QFI\u{fb}\0\0\0\u{3}data_file={}", victim.display());
+    let volume = host.paths().volume(&pool(), &id(1));
+    std::fs::write(&volume, &hostile).unwrap();
+
+    host.ok(VolumeOp::Copy {
+        from: id(1),
+        id: id(60),
+        vm: vm(2),
+        pool: pool(),
+    });
+    let copy = std::fs::read(host.paths().volume(&pool(), &id(60))).unwrap();
+    assert_eq!(copy, hostile.as_bytes());
+    host.ok(VolumeOp::Detach {
+        id: id(1),
+        vm: vm(1),
+    });
+    host.ok(VolumeOp::Attach {
+        id: id(1),
+        vm: vm(1),
+    });
+    let usage = host.call(VolumeOp::Usage { pool: pool() }).unwrap();
+    let HostReply::Volume(VolumeReply::Usage { total, used, free }) = usage else {
+        panic!("{usage:?}");
+    };
+    assert!(free > 0 && used + free <= total);
+    host.ok(host.apply(host.launch(1, 1)));
+
+    std::fs::remove_file(&volume).unwrap();
+    symlink(&victim, &volume).unwrap();
+    let copy = VolumeOp::Copy {
+        from: id(1),
+        id: id(61),
+        vm: vm(2),
+        pool: pool(),
+    };
+    assert_eq!(host.refused(copy), RefusalKind::Io);
+    host.call(VolumeOp::Remove { id: id(1) }).unwrap();
+    assert_eq!(std::fs::read(&victim).unwrap(), b"precious");
+}
+
+#[test]
+fn an_interrupted_volume_is_made_again() {
+    let host = Host::new(HostMode::User);
+    host.define(1);
+    let volume = host.paths().volume(&pool(), &id(1));
+    std::fs::remove_file(volume.with_extension("toml")).unwrap();
+    std::fs::write(&volume, b"half").unwrap();
+    host.ok(overlay(1, 1));
+    assert!(std::fs::read(&volume).unwrap().starts_with(b"QFI\xfb"));
+
+    let blank = |size| VolumeOp::CreateBlank {
+        id: id(70),
+        vm: None,
+        pool: pool(),
+        size: GiB(size),
+    };
+    assert_eq!(
+        host.ok(blank(1)),
+        HostReply::Volume(VolumeReply::Created { bytes: 1 << 30 })
+    );
+    assert_eq!(host.refused(overlay(70, 1)), RefusalKind::Exists);
+}
+
+#[test]
+fn copies_keep_their_holes() {
+    use std::os::unix::fs::{FileExt, MetadataExt};
+    let host = Host::new(HostMode::User);
+    host.define(1);
+    host.ok(VolumeOp::CreateBlank {
+        id: id(71),
+        vm: Some(vm(1)),
+        pool: pool(),
+        size: GiB(3),
+    });
+    let source = host.paths().volume(&pool(), &id(71));
+    let file = std::fs::File::options().write(true).open(&source).unwrap();
+    file.write_all_at(b"start", 0).unwrap();
+    file.write_all_at(b"end", (3 << 30) - 3).unwrap();
+    host.ok(VolumeOp::Copy {
+        from: id(71),
+        id: id(72),
+        vm: vm(1),
+        pool: pool(),
+    });
+    let copy = std::fs::File::open(host.paths().volume(&pool(), &id(72))).unwrap();
+    let mut end = [0; 3];
+    copy.read_exact_at(&mut end, (3 << 30) - 3).unwrap();
+    assert_eq!(&end, b"end");
+    let metadata = copy.metadata().unwrap();
+    assert_eq!(metadata.len(), 3 << 30);
+    assert!(metadata.blocks() * 512 < 1 << 20);
+}
+
+#[test]
+fn only_plain_staged_files_become_images() {
+    let host = Host::new(HostMode::System);
+    let staging = host.paths().staging(&pool());
+    let elsewhere = host.root.path().join("elsewhere");
+    let other = b"some other image";
+    std::fs::write(&elsewhere, other).unwrap();
+    symlink(&elsewhere, staging.join("link")).unwrap();
+    std::fs::hard_link(&elsewhere, staging.join("hard")).unwrap();
+    std::fs::create_dir(staging.join("dir")).unwrap();
+    rustix::fs::mknodat(
+        rustix::fs::CWD,
+        staging.join("fifo"),
+        rustix::fs::FileType::Fifo,
+        rustix::fs::Mode::from_raw_mode(0o600),
+        0,
+    )
+    .unwrap();
+    std::fs::write(staging.join("plain"), other).unwrap();
+    let admit = |staged: &str, sha256| {
+        StorageRequest::AdmitImage(AdmitImage {
+            pool: pool(),
+            staged: staged.parse().unwrap(),
+            sha256,
+            format: ImageFormat::Raw,
+            virtual_size: 16,
+        })
+    };
+    let digest = Sha256::of(other);
+    for (staged, expected) in [
+        ("link", RefusalKind::Io),
+        ("hard", RefusalKind::Invalid),
+        ("dir", RefusalKind::Invalid),
+        ("fifo", RefusalKind::Invalid),
+        ("absent", RefusalKind::Io),
+    ] {
+        assert_eq!(host.refused(admit(staged, digest)), expected, "{staged}");
+    }
+    assert_eq!(
+        host.refused(admit("plain", Sha256::of(b"lie"))),
+        RefusalKind::DigestMismatch
+    );
+    host.ok(admit("plain", digest));
+    assert!(!staging.join("plain").exists());
+    let image = host.paths().image(&pool(), &digest);
+    assert_eq!(std::fs::read(&image).unwrap(), other);
+    assert_eq!(
+        image.metadata().unwrap().permissions().mode() & 0o777,
+        0o444
+    );
+
+    host.define(1);
+    let remove = |digest| StorageRequest::RemoveImage {
+        pool: pool(),
+        digest,
+    };
+    assert_eq!(host.refused(remove(base())), RefusalKind::Busy);
+    host.call(remove(digest)).unwrap();
+    assert_eq!(host.refused(remove(digest)), RefusalKind::Missing);
+}
+
+#[test]
+fn an_overlay_is_never_smaller_than_its_image() {
+    let host = Host::new(HostMode::User);
+    host.define(1);
+    let large = Sha256::of(b"large");
+    std::fs::write(host.paths().staging(&pool()).join("large"), b"large").unwrap();
+    host.ok(StorageRequest::AdmitImage(AdmitImage {
+        pool: pool(),
+        staged: "large".parse().unwrap(),
+        sha256: large,
+        format: ImageFormat::Qcow2,
+        virtual_size: (1 << 30) + 1,
+    }));
+    let overlay = |base, size| VolumeOp::CreateOverlay {
+        id: id(80),
+        vm: vm(1),
+        pool: pool(),
+        base,
+        size: GiB(size),
+    };
+    assert_eq!(host.refused(overlay(large, 1)), RefusalKind::Invalid);
+    assert!(!host.paths().volume(&pool(), &id(80)).exists());
+    assert_eq!(
+        host.refused(overlay(Sha256::of(b"unknown"), 2)),
+        RefusalKind::Missing
+    );
+    host.ok(overlay(large, 2));
+}
+
+#[test]
+fn pools_stay_inside_the_storage_roots() {
+    let host = Host::new(HostMode::System);
+    let srv = host.root.path().join("srv");
+    let put = |name: &str, path: &Path| StorageRequest::PutPool {
+        pool: PoolId(name.parse().unwrap()),
+        path: Some(path.display().to_string()),
+    };
+    std::fs::create_dir(&srv).unwrap();
+    std::fs::set_permissions(&srv, std::fs::Permissions::from_mode(0o755)).unwrap();
+    symlink(host.root.path(), srv.join("out")).unwrap();
+    for (path, expected) in [
+        (host.root.path().join("elsewhere"), RefusalKind::Invalid),
+        (srv.clone(), RefusalKind::Invalid),
+        (srv.join("../elsewhere"), RefusalKind::Invalid),
+        (PathBuf::from("srv/x"), RefusalKind::Invalid),
+        (srv.join("out/x"), RefusalKind::Io),
+    ] {
+        assert_eq!(
+            host.refused(put("big", &path)),
+            expected,
+            "{}",
+            path.display()
+        );
+    }
+    std::fs::set_permissions(&srv, std::fs::Permissions::from_mode(0o777)).unwrap();
+    assert_eq!(
+        host.refused(put("big", &srv.join("a"))),
+        RefusalKind::NotOwned
+    );
+    std::fs::set_permissions(&srv, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    host.ok(put("big", &srv.join("a/b")));
+    assert!(srv.join("a/b/volumes").is_dir());
+    assert_eq!(
+        host.refused(put("big", &srv.join("c"))),
+        RefusalKind::Exists
+    );
+    assert_eq!(
+        host.refused(put("two", &srv.join("a/b/c"))),
+        RefusalKind::Invalid
+    );
+    assert_eq!(
+        host.refused(put("two", &srv.join("a"))),
+        RefusalKind::Invalid
+    );
+
+    let big = PoolId("big".parse().unwrap());
+    host.ok(VolumeOp::CreateBlank {
+        id: id(3),
+        vm: None,
+        pool: big.clone(),
+        size: GiB(1),
+    });
+    assert!(srv.join("a/b/volumes").join(id(3).to_string()).exists());
+    let drop = StorageRequest::DropPool { pool: big };
+    assert_eq!(host.refused(drop.clone()), RefusalKind::Busy);
+    host.call(VolumeOp::Remove { id: id(3) }).unwrap();
+    std::fs::write(srv.join("a/b/images/.half.new"), b"").unwrap();
+    host.call(drop.clone()).unwrap();
+    assert_eq!(host.refused(drop), RefusalKind::Missing);
+}
+
+#[test]
+fn every_vm_gets_an_account_of_its_own() {
+    let host = Host::new(HostMode::System);
+    let uid = |n| match host.ok(CoreRequest::AllocateUid { vm: vm(n) }) {
+        HostReply::Uid(uid) => uid,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!([uid(1), uid(2), uid(1)], [900_000, 900_001, 900_000]);
+    host.ok(CoreRequest::Forget { vm: vm(1) });
+    assert_eq!(uid(3), 900_000);
+
+    let user = Host::new(HostMode::User);
+    let own = rustix::process::geteuid().as_raw();
+    assert_eq!(
+        user.ok(CoreRequest::AllocateUid { vm: vm(1) }),
+        HostReply::Uid(own)
+    );
+}
+
+#[test]
+fn a_running_vm_keeps_its_runtime_through_an_upgrade() {
+    let host = Host::new(HostMode::System);
+    host.define(1);
+    host.ok(host.apply(host.launch(1, 1)));
+    let old = host.executor.bundle().id();
+    host.ok(host.unit(1, UnitVerb::Start));
+    host.mark_started(1, 1);
+
+    let bundle = host.root.path().join("bundle/bundle.toml");
+    let text = std::fs::read_to_string(&bundle).unwrap();
+    std::fs::write(&bundle, format!("{text}# rebuilt\n")).unwrap();
+    let upgraded = Host {
+        executor: executor(
+            HostMode::System,
+            host.root.path(),
+            Bundle::load(&bundle).unwrap(),
+        ),
+        root: host.root,
+    };
+    let new = upgraded.executor.bundle().id();
+    let keep = {
+        let mut launch = upgraded.launch(1, 2);
+        launch.runtime = old;
+        launch
+    };
+    upgraded.ok(upgraded.apply(keep.clone()));
+    assert_eq!(runtime(upgraded.paths(), &keep).unwrap().id(), old);
+
+    let next = upgraded.launch(1, 3);
+    upgraded.ok(upgraded.apply(next));
+    let pinned = |host: &Host, id| host.paths().runtime_file(id).exists();
+    assert!(pinned(&upgraded, &old), "generation 1 still runs");
+    assert!(pinned(&upgraded, &new));
+    assert!(upgraded.paths().generation(&vm(1), Generation(1)).exists());
+
+    upgraded.mark_started(1, 3);
+    let next = upgraded.launch(1, 4);
+    upgraded.ok(upgraded.apply(next));
+    assert!(!pinned(&upgraded, &old));
+    assert!(pinned(&upgraded, &new));
+}
+
+#[test]
+fn autostart_needs_units_that_survive_a_reboot() {
+    let autostart = |host: &Host, n, order| CoreRequest::Apply {
+        launch: host.launch(n, 1),
+        autostart: Some(Autostart {
+            order,
+            delay_seconds: 0,
+        }),
+    };
+    let user = Host::new(HostMode::User);
+    user.define(1);
+    assert_eq!(
+        user.refused(autostart(&user, 1, 0)),
+        RefusalKind::Unsupported
+    );
+
+    let host = Host::new(HostMode::System);
+    for (n, order) in [(1, 20), (2, 10), (3, 20)] {
+        host.define(n);
+        host.ok(autostart(&host, n, order));
+    }
+    assert_eq!(host.executor.autostarts().unwrap(), [vm(2), vm(1), vm(3)]);
+    host.ok(host.unit(
+        2,
+        UnitVerb::Stop {
+            graceful: Millis(1),
+        },
+    ));
+    assert_eq!(host.executor.autostarts().unwrap(), [vm(1), vm(3)]);
+    host.ok(host.unit(2, UnitVerb::Start));
+    assert_eq!(host.executor.autostarts().unwrap(), [vm(2), vm(1), vm(3)]);
+
+    let limits = host.paths().units().join(format!(
+        "{}.d/berth.conf",
+        UnitKind::Vmm.name(host.paths(), &vm(1))
+    ));
+    let before = std::fs::read_to_string(&limits).unwrap();
+    std::fs::remove_dir_all(host.paths().units()).unwrap();
+    host.executor.restore_drop_ins().unwrap();
+    assert_eq!(std::fs::read_to_string(&limits).unwrap(), before);
+    insta::assert_snapshot!(before);
+}
+
+#[test]
+fn units_are_reloaded_only_when_a_limit_changes() {
+    let host = Host::new(HostMode::User);
+    host.define(1);
+    host.ok(host.apply(host.launch(1, 1)));
+    host.ok(host.unit(1, UnitVerb::Start));
+    host.ok(host.apply(host.launch(1, 2)));
+    let mut bigger = host.launch(1, 3);
+    bigger.limits.memory_max = MiB(4096);
+    host.ok(host.apply(bigger));
+    let unit = UnitKind::Vmm.name(host.paths(), &vm(1));
+    let start = format!("start {unit}");
+    assert_eq!(
+        host.executor.units().calls(),
+        ["reload", &start, &start, "reload"]
+    );
+}
+
+#[test]
+fn a_stop_never_waits_longer_than_systemd_does() {
+    let host = Host::new(HostMode::User);
+    host.define(1);
+    host.ok(host.apply(host.launch(1, 1)));
+    host.mark_started(1, 1);
+    for (asked, given) in [(5_000, 5_000), (900_000, 90_000)] {
+        host.ok(host.unit(1, UnitVerb::Start));
+        assert_eq!(read_stop_request(host.paths(), &vm(1)).unwrap(), None);
+        let graceful = Millis(asked);
+        host.ok(host.unit(1, UnitVerb::Stop { graceful }));
+        assert_eq!(
+            read_stop_request(host.paths(), &vm(1)).unwrap(),
+            Some(Millis(given))
+        );
+    }
+}
+
+#[test]
+fn the_last_exit_can_be_asked_for() {
+    let host = Host::new(HostMode::User);
+    host.define(1);
+    let ask = CoreRequest::ExitRecord { vm: vm(1) };
+    assert_eq!(host.ok(ask.clone()), HostReply::Exit(None));
+    let start = host.mark_started(1, 1);
+    let record = ExitRecord {
+        incarnation: start.incarnation,
+        code: None,
+        signal: Some(9),
+        oom: true,
+        at: UnixMillis(7),
+    };
+    write_exit(host.paths(), &vm(1), &record).unwrap();
+    assert_eq!(host.ok(ask), HostReply::Exit(Some(record)));
+}
+
+#[test]
+fn a_failed_unit_can_be_reset_and_the_relay_has_a_unit() {
+    let host = Host::new(HostMode::User);
+    host.define(1);
+    host.ok(host.apply(host.launch(1, 1)));
+    host.ok(host.unit(1, UnitVerb::Start));
+    let unit = UnitKind::Vmm.name(host.paths(), &vm(1));
+    host.executor.units().set(&unit, ActiveState::Failed);
+    assert_eq!(host.states()[0].vmm, ActiveState::Failed);
+    host.ok(host.unit(1, UnitVerb::ResetFailed));
+    assert_eq!(host.states(), []);
+    host.ok(CoreRequest::Relay { run: true });
+    host.ok(CoreRequest::Relay { run: false });
+    let calls = host.executor.units().calls();
+    assert_eq!(calls.last().unwrap(), "stop berth-default-relay.service");
+}
+
+#[test]
+fn hello_and_facts_describe_the_host() {
+    let host = Host::new(HostMode::System);
+    assert!(matches!(
+        host.ok(CoreRequest::Hello { proto: PROTO }),
+        HostReply::Hello {
+            mode: HostMode::System,
+            ..
+        }
+    ));
+    assert_eq!(
+        host.refused(StorageRequest::Hello { proto: 99 }),
+        RefusalKind::Unsupported
+    );
+    let HostReply::Facts(facts) = host.ok(CoreRequest::Facts) else {
+        panic!("no facts");
+    };
+    assert!(facts.memory > MiB(0) && facts.cpu_threads > 0);
+    assert!(facts.programs.contains_key(&BundleProgram::Qemu));
+}

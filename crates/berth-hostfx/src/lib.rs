@@ -1,15 +1,32 @@
 //! The one implementation of every change to the host. In user mode it runs inside berthd, and in
 //! system mode inside berth-privd. Synchronous, so the privileged process needs no async runtime.
-#![allow(clippy::todo)]
 
+mod accounts;
 mod bundle;
 mod error;
 mod executor;
+mod facts;
+mod files;
 mod paths;
+mod qcow2;
+mod records;
+mod render;
+mod runtimes;
+mod storage;
+#[cfg(test)]
+mod tests;
 mod units;
 
+pub use accounts::{daemon_uid, prepare_runtime, prepare_user, vm_uid};
 pub use bundle::Bundle;
 pub use error::HostError;
 pub use executor::Executor;
 pub use paths::{Env, INSTANCE_VAR, MODE_VAR, Paths, ProcessEnv};
+pub use records::{
+    StartRecord, exit_from_systemd, read_exit, read_start, read_stop_request, write_exit,
+    write_start,
+};
+pub use render::relay_unit;
+pub use runtimes::{current_launch, read_launch, runtime};
+pub use storage::{ImageRecord, Purpose, VolumeRecord, find_image, find_volume};
 pub use units::{MemoryUnits, RawUnit, Systemctl, UnitKind, UnitManager};

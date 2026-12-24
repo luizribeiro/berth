@@ -1,0 +1,126 @@
+//! A runtime is a bundle that some generation was rendered for. It stays, with a GC root for its
+//! programs, until no generation needs it, so an upgrade of berth never changes a VM.
+
+use std::{collections::BTreeSet, path::Path, process::Command};
+
+use berth_privd_proto::{HostMode, RenderedLaunch};
+use berth_types::{Generation, RuntimeId, VmId};
+
+use crate::{Bundle, HostError, Paths, error::Context, files};
+
+const STORE: &str = "/nix/store";
+
+/// The bundle that `launch` runs with, whichever berth is installed now.
+pub fn runtime(paths: &Paths, launch: &RenderedLaunch) -> Result<Bundle, HostError> {
+    let path = paths.runtime_file(&launch.runtime);
+    let bundle = Bundle::load(&path)?;
+    if bundle.id() != launch.runtime {
+        return Err(HostError::Invalid(format!("{} is damaged", path.display())));
+    }
+    Ok(bundle)
+}
+
+pub fn read_launch(
+    paths: &Paths,
+    vm: &VmId,
+    generation: Generation,
+) -> Result<Option<RenderedLaunch>, HostError> {
+    read_launch_at(&paths.launch_file(vm, generation))
+}
+
+/// What the VM's units start.
+pub fn current_launch(paths: &Paths, vm: &VmId) -> Result<Option<RenderedLaunch>, HostError> {
+    read_launch_at(&paths.current(vm).join("launch.bin"))
+}
+
+fn read_launch_at(path: &Path) -> Result<Option<RenderedLaunch>, HostError> {
+    let Some(bytes) = files::read(path)? else {
+        return Ok(None);
+    };
+    Ok(Some(RenderedLaunch::from_bytes(&bytes)?))
+}
+
+pub(crate) fn pin(paths: &Paths, bundle: &Bundle) -> Result<(), HostError> {
+    let id = bundle.id();
+    files::make_dir(&paths.runtimes(), 0o755)?;
+    if bundle.source().starts_with(STORE) {
+        add_gc_root(paths, bundle)?;
+    }
+    files::write_if_changed(&paths.runtime_file(&id), bundle.text().as_bytes(), 0o644)?;
+    Ok(())
+}
+
+/// The bundle is a store path of its own that refers to every program in it.
+fn add_gc_root(paths: &Paths, bundle: &Bundle) -> Result<(), HostError> {
+    let root = paths.gc_root(&bundle.id());
+    if root.read_link().is_ok_and(|target| target.exists()) {
+        return Ok(());
+    }
+    match paths.mode() {
+        HostMode::System => {
+            if let Some(directory) = root.parent() {
+                std::fs::create_dir_all(directory).context("creating", directory.display())?;
+            }
+            files::link_atomic(bundle.source(), &root)
+        }
+        // Only the Nix daemon may write to its own directory of roots.
+        HostMode::User => {
+            let output = Command::new(nix_store())
+                .args(["--option", "builders", "", "--realise"])
+                .arg(bundle.source())
+                .arg("--add-root")
+                .arg(&root)
+                .output()
+                .context("running", "nix-store")?;
+            if output.status.success() {
+                return Ok(());
+            }
+            Err(HostError::Program {
+                program: "nix-store --add-root".into(),
+                detail: String::from_utf8_lossy(&output.stderr).trim().to_owned(),
+            })
+        }
+    }
+}
+
+/// A user's service manager may have a `PATH` without Nix.
+fn nix_store() -> &'static Path {
+    [
+        "/run/current-system/sw/bin/nix-store",
+        "/nix/var/nix/profiles/default/bin/nix-store",
+    ]
+    .into_iter()
+    .map(Path::new)
+    .find(|path| path.exists())
+    .unwrap_or(Path::new("nix-store"))
+}
+
+/// Drops the runtimes that no generation of any VM refers to.
+pub(crate) fn unpin_unused(paths: &Paths) -> Result<(), HostError> {
+    let mut used = BTreeSet::new();
+    for vm in files::entries::<VmId>(&paths.vms())? {
+        for generation in generations(paths, &vm)? {
+            match read_launch(paths, &vm, generation) {
+                Ok(launch) => used.extend(launch.map(|launch| launch.runtime)),
+                // Written by a newer berth, so nobody here can tell what it needs.
+                Err(_) => return Ok(()),
+            }
+        }
+    }
+    for name in files::entries::<String>(&paths.runtimes())? {
+        let runtime = name
+            .strip_suffix(".toml")
+            .and_then(|digest| digest.parse().ok())
+            .map(RuntimeId);
+        if let Some(runtime) = runtime.filter(|runtime| !used.contains(runtime)) {
+            files::remove_file(&paths.runtime_file(&runtime))?;
+            files::remove_file(&paths.gc_root(&runtime))?;
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn generations(paths: &Paths, vm: &VmId) -> Result<Vec<Generation>, HostError> {
+    let numbers = files::entries::<u64>(&paths.generations(vm))?;
+    Ok(numbers.into_iter().map(Generation).collect())
+}

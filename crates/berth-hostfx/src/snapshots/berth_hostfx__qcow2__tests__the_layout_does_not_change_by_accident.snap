@@ -1,0 +1,6 @@
+---
+source: crates/berth-hostfx/src/qcow2.rs
+expression: "format!(\"{}\\n{}\", digest(10), digest(5000))"
+---
+467ca027b884dd92663f85783da239892a573892496bb25daae9ffbc281d979f
+6b58209e67282bbee1b95fe8f4cc200ada8d8ff0c4a5d14d6edba05e2d83f6e7

@@ -1,14 +1,22 @@
 use std::path::{Path, PathBuf};
 
 use berth_privd_proto::BundleProgram;
+use berth_types::{Blake3, RuntimeId};
 use serde::Deserialize;
 
-use crate::HostError;
+use crate::{HostError, error::Context, files};
 
 /// The programs and firmware that berth was built with, listed in `bundle.toml`.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Bundle {
+    source: PathBuf,
+    text: String,
+    programs: Programs,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+struct Programs {
     qemu: PathBuf,
     qemu_img: PathBuf,
     cloud_hypervisor: Option<PathBuf>,
@@ -22,34 +30,148 @@ pub struct Bundle {
 
 impl Bundle {
     /// Every path must be absolute and exist.
-    pub fn load(_path: &Path) -> Result<Self, HostError> {
-        todo!()
+    pub fn load(path: &Path) -> Result<Self, HostError> {
+        let source = path.canonicalize().context("finding", path.display())?;
+        let text = files::read_text(&source)?
+            .ok_or_else(|| HostError::Missing(source.display().to_string()))?;
+        let programs: Programs = toml::from_str(&text)
+            .map_err(|error| HostError::Invalid(format!("{}: {error}", source.display())))?;
+        let bundle = Self {
+            source,
+            text,
+            programs,
+        };
+        for file in bundle.files() {
+            if !file.is_absolute() {
+                return Err(HostError::Invalid(format!(
+                    "{} is not an absolute path",
+                    file.display()
+                )));
+            }
+            if !file.exists() {
+                return Err(HostError::Missing(file.display().to_string()));
+            }
+        }
+        Ok(bundle)
+    }
+
+    fn files(&self) -> impl Iterator<Item = &Path> {
+        let programs = &self.programs;
+        [
+            &programs.qemu,
+            &programs.qemu_img,
+            &programs.vhost_device_vsock,
+            &programs.passt,
+            &programs.vmm_proxy,
+            &programs.ovmf_code,
+            &programs.ovmf_vars,
+            &programs.systemctl,
+        ]
+        .into_iter()
+        .chain(&programs.cloud_hypervisor)
+        .map(PathBuf::as_path)
+    }
+
+    pub fn id(&self) -> RuntimeId {
+        RuntimeId(Blake3::of(self.text.as_bytes()))
+    }
+
+    /// The file this was read from, without links.
+    pub fn source(&self) -> &Path {
+        &self.source
+    }
+
+    pub fn text(&self) -> &str {
+        &self.text
     }
 
     /// `None` when the bundle was built without it.
     pub fn program(&self, program: BundleProgram) -> Option<&Path> {
+        let programs = &self.programs;
         match program {
-            BundleProgram::Qemu => Some(&self.qemu),
-            BundleProgram::CloudHypervisor => self.cloud_hypervisor.as_deref(),
-            BundleProgram::VhostDeviceVsock => Some(&self.vhost_device_vsock),
-            BundleProgram::Passt => Some(&self.passt),
-            BundleProgram::VmmProxy => Some(&self.vmm_proxy),
+            BundleProgram::Qemu => Some(&programs.qemu),
+            BundleProgram::CloudHypervisor => programs.cloud_hypervisor.as_deref(),
+            BundleProgram::VhostDeviceVsock => Some(&programs.vhost_device_vsock),
+            BundleProgram::Passt => Some(&programs.passt),
+            BundleProgram::VmmProxy => Some(&programs.vmm_proxy),
         }
     }
 
     pub fn qemu_img(&self) -> &Path {
-        &self.qemu_img
+        &self.programs.qemu_img
     }
 
     pub fn ovmf_code(&self) -> &Path {
-        &self.ovmf_code
+        &self.programs.ovmf_code
     }
 
     pub fn ovmf_vars(&self) -> &Path {
-        &self.ovmf_vars
+        &self.programs.ovmf_vars
     }
 
     pub fn systemctl(&self) -> &Path {
-        &self.systemctl
+        &self.programs.systemctl
+    }
+
+    /// A bundle of empty files in `directory`, for hosts that run no guests.
+    pub fn placeholder(directory: &Path) -> Result<Self, HostError> {
+        let text: String = [
+            "qemu",
+            "qemu-img",
+            "vhost-device-vsock",
+            "passt",
+            "vmm-proxy",
+            "ovmf-code",
+            "ovmf-vars",
+            "systemctl",
+        ]
+        .into_iter()
+        .map(|name| {
+            let file = directory.join(name);
+            files::write_if_changed(&file, name.as_bytes(), 0o600)?;
+            Ok(format!("{name} = {file:?}\n"))
+        })
+        .collect::<Result<_, HostError>>()?;
+        let path = directory.join("bundle.toml");
+        files::write_if_changed(&path, text.as_bytes(), 0o600)?;
+        Self::load(&path)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_bundle_is_known_by_its_content() {
+        let directory = tempfile::tempdir().unwrap();
+        let bundle = Bundle::placeholder(directory.path()).unwrap();
+        assert_eq!(bundle.program(BundleProgram::CloudHypervisor), None);
+        assert_eq!(
+            bundle.program(BundleProgram::VmmProxy),
+            Some(directory.path().join("vmm-proxy").as_path())
+        );
+
+        let copy = directory.path().join("copy.toml");
+        std::fs::write(&copy, bundle.text()).unwrap();
+        assert_eq!(Bundle::load(&copy).unwrap().id(), bundle.id());
+        std::fs::write(&copy, format!("{}# changed\n", bundle.text())).unwrap();
+        assert_ne!(Bundle::load(&copy).unwrap().id(), bundle.id());
+    }
+
+    #[test]
+    fn missing_and_relative_programs_are_refused() {
+        let directory = tempfile::tempdir().unwrap();
+        let bundle = Bundle::placeholder(directory.path()).unwrap();
+        let path = directory.path().join("bad.toml");
+        let passt = directory.path().join("passt");
+        for (from, to) in [
+            (passt.to_str().unwrap(), "/nonexistent/passt"),
+            (passt.to_str().unwrap(), "passt"),
+            ("passt = ", "other = "),
+        ] {
+            std::fs::write(&path, bundle.text().replace(from, to)).unwrap();
+            Bundle::load(&path).unwrap_err();
+        }
     }
 }

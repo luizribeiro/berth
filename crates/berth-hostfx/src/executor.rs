@@ -1,21 +1,48 @@
-use berth_privd_proto::{HostRequest, HostResult};
+use std::{collections::BTreeMap, path::PathBuf};
 
-use crate::{Bundle, Paths, UnitManager};
+use berth_privd_proto::{
+    ActiveState, CoreRequest, HostMode, HostRefusal, HostReply, HostRequest, HostResult, PROTO,
+    RefusalKind, RenderedLaunch, UnitState, UnitVerb,
+};
+use berth_types::{Autostart, Generation, Millis, VmId};
 
-/// Carries out requests one at a time.
+use crate::{
+    Bundle, HostError, Paths, UnitKind, UnitManager,
+    accounts::{self, Ownership, me},
+    facts, files, records,
+    render::{drop_in, relay_unit},
+    runtimes, storage,
+};
+
+/// Carries out requests one at a time. Each may be repeated after a crash at any point.
 pub struct Executor<U: UnitManager> {
     paths: Paths,
     bundle: Bundle,
     units: U,
+    pub(crate) storage_roots: Vec<PathBuf>,
+    pub(crate) ownership: Ownership,
+}
+
+fn refuse(kind: RefusalKind, message: impl Into<String>) -> HostRefusal {
+    HostRefusal::new(kind, message)
 }
 
 impl<U: UnitManager> Executor<U> {
     pub fn new(paths: Paths, bundle: Bundle, units: U) -> Self {
         Self {
+            ownership: Ownership::new(paths.mode()),
             paths,
             bundle,
             units,
+            storage_roots: Vec::new(),
         }
+    }
+
+    /// The only directories, besides the state directory, where pools may be.
+    #[must_use]
+    pub fn with_storage_roots(mut self, roots: Vec<PathBuf>) -> Self {
+        self.storage_roots = roots;
+        self
     }
 
     pub fn paths(&self) -> &Paths {
@@ -30,7 +57,328 @@ impl<U: UnitManager> Executor<U> {
         &self.units
     }
 
-    pub fn handle(&self, _request: HostRequest) -> HostResult {
-        todo!()
+    pub fn handle(&self, request: HostRequest) -> HostResult {
+        match request {
+            HostRequest::Core(request) => self.core(request),
+            HostRequest::Storage(request) => self.storage(request),
+        }
+    }
+
+    pub(crate) fn hello(&self, proto: u16) -> HostResult {
+        if proto != PROTO {
+            return Err(refuse(
+                RefusalKind::Unsupported,
+                format!("protocol {proto} is not {PROTO}"),
+            ));
+        }
+        Ok(HostReply::Hello {
+            proto: PROTO,
+            mode: self.paths.mode(),
+            version: env!("CARGO_PKG_VERSION").to_owned(),
+        })
+    }
+
+    fn core(&self, request: CoreRequest) -> HostResult {
+        match request {
+            CoreRequest::Hello { proto } => self.hello(proto),
+            CoreRequest::Facts => Ok(HostReply::Facts(facts::gather(&self.bundle)?)),
+            CoreRequest::AllocateUid { vm } => {
+                accounts::allocate(&self.paths, &self.ownership, &vm)?
+                    .map(HostReply::Uid)
+                    .ok_or_else(|| refuse(RefusalKind::NoSpace, "every VM account is taken"))
+            }
+            CoreRequest::Apply { launch, autostart } => self.apply(&launch, autostart),
+            CoreRequest::Unit { vm, verb } => self.unit(&vm, verb),
+            CoreRequest::UnitStates => self.unit_states().map(HostReply::Units),
+            CoreRequest::ExitRecord { vm } => {
+                Ok(HostReply::Exit(records::read_exit(&self.paths, &vm)?))
+            }
+            CoreRequest::Relay { run } => {
+                let unit = relay_unit(&self.paths);
+                if run {
+                    self.units.start(&unit)?;
+                } else {
+                    self.units.stop(&unit)?;
+                }
+                Ok(HostReply::Done)
+            }
+            CoreRequest::Forget { vm } => self.forget(&vm),
+        }
+    }
+
+    fn apply(&self, launch: &RenderedLaunch, autostart: Option<Autostart>) -> HostResult {
+        let vm = &launch.vm;
+        let bytes = launch.to_bytes().map_err(HostError::from)?;
+        accounts::vm_owner(&self.paths, vm)?;
+        self.check_autostart(autostart)?;
+        self.check_programs(launch)?;
+        storage::check_resources(&self.paths, launch)?;
+
+        let current = runtimes::current_launch(&self.paths, vm)?;
+        let generation = current.as_ref().map_or(Generation(0), |old| old.generation);
+        if launch.generation == generation && current.as_ref() != Some(launch) {
+            return Err(refuse(
+                RefusalKind::Exists,
+                format!("generation {generation} of VM {vm} is another one"),
+            ));
+        }
+        if launch.generation.0 != generation.0 && launch.generation.0 != generation.0 + 1 {
+            return Err(refuse(
+                RefusalKind::Invalid,
+                format!(
+                    "the generation after {generation} is not {}",
+                    launch.generation
+                ),
+            ));
+        }
+        if launch.generation != generation {
+            let directory = self.paths.generation(vm, launch.generation);
+            for directory in [self.paths.generations(vm), directory.clone()] {
+                self.ownership.make_dir(&directory, 0o755, me())?;
+            }
+            files::write_atomic(&directory.join("launch.bin"), &bytes, 0o644)?;
+            files::sync_dir(&self.paths.generations(vm))?;
+            let target = PathBuf::from("gen").join(launch.generation.to_string());
+            files::link_atomic(&target, &self.paths.current(vm))?;
+        }
+        self.set_autostart(vm, autostart)?;
+        self.write_drop_in(launch)?;
+        self.drop_old_generations(vm, launch.generation)?;
+        Ok(HostReply::Done)
+    }
+
+    fn check_autostart(&self, autostart: Option<Autostart>) -> Result<(), HostRefusal> {
+        match autostart {
+            Some(_) if self.paths.mode() == HostMode::User => Err(refuse(
+                RefusalKind::Unsupported,
+                "the units of a user do not survive a reboot, so nothing can start with the host",
+            )),
+            Some(autostart) if autostart.delay_seconds != 0 => Err(refuse(
+                RefusalKind::Unsupported,
+                "a delay before the start is not supported yet",
+            )),
+            _ => Ok(()),
+        }
+    }
+
+    /// The runtime must be the current one, or one that an earlier generation pinned.
+    fn check_programs(&self, launch: &RenderedLaunch) -> Result<(), HostRefusal> {
+        let pinned;
+        let bundle = if launch.runtime == self.bundle.id() {
+            runtimes::pin(&self.paths, &self.bundle)?;
+            &self.bundle
+        } else {
+            pinned = runtimes::runtime(&self.paths, launch).map_err(|_| {
+                refuse(
+                    RefusalKind::Invalid,
+                    format!("runtime {} is not known here", launch.runtime),
+                )
+            })?;
+            &pinned
+        };
+        let mut processes = std::iter::once(&launch.vmm).chain(&launch.sidecars);
+        match processes.find(|process| bundle.program(process.program).is_none()) {
+            None => Ok(()),
+            Some(process) => Err(refuse(
+                RefusalKind::Unsupported,
+                format!("the runtime has no {:?}", process.program),
+            )),
+        }
+    }
+
+    fn set_autostart(&self, vm: &VmId, autostart: Option<Autostart>) -> Result<(), HostError> {
+        let path = self.paths.autostart_file(vm);
+        match autostart {
+            Some(Autostart { order, .. }) => {
+                files::write_if_changed(&path, format!("{order}\n").as_bytes(), 0o644).map(|_| ())
+            }
+            None => files::remove_file(&path).map(|_| ()),
+        }
+    }
+
+    /// The VMs that start with the host, in that order. Not those that somebody stopped.
+    pub fn autostarts(&self) -> Result<Vec<VmId>, HostError> {
+        let mut found = Vec::new();
+        for vm in files::entries::<VmId>(&self.paths.vms())? {
+            if self.paths.stopped_file(&vm).exists() {
+                continue;
+            }
+            let text = files::read_text(&self.paths.autostart_file(&vm))?;
+            let order = text.and_then(|text| text.trim_end().parse::<u16>().ok());
+            found.extend(order.map(|order| (order, vm)));
+        }
+        found.sort_unstable();
+        Ok(found.into_iter().map(|(_, vm)| vm).collect())
+    }
+
+    /// Writes the limits of every VM again. They live in a runtime directory, which a reboot empties.
+    pub fn restore_drop_ins(&self) -> Result<(), HostRefusal> {
+        for vm in files::entries::<VmId>(&self.paths.vms())? {
+            if let Some(launch) = runtimes::current_launch(&self.paths, &vm)? {
+                self.write_drop_in(&launch)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn drop_in_directory(&self, vm: &VmId) -> PathBuf {
+        let unit = UnitKind::Vmm.name(&self.paths, vm);
+        self.paths.units().join(format!("{unit}.d"))
+    }
+
+    fn write_drop_in(&self, launch: &RenderedLaunch) -> Result<(), HostError> {
+        let directory = self.drop_in_directory(&launch.vm);
+        std::fs::create_dir_all(&directory).map_err(|source| HostError::Io {
+            context: format!("creating {}", directory.display()),
+            source,
+        })?;
+        let text = drop_in(launch);
+        if files::write_if_changed(&directory.join("berth.conf"), text.as_bytes(), 0o644)? {
+            self.units.reload()?;
+        }
+        Ok(())
+    }
+
+    /// Keeps the generation that a running VM was started from, because its proxy still needs it.
+    fn drop_old_generations(&self, vm: &VmId, current: Generation) -> Result<(), HostError> {
+        let running = records::read_start(&self.paths, vm)?.map(|start| start.generation);
+        let mut dropped = false;
+        for generation in runtimes::generations(&self.paths, vm)? {
+            if generation != current && Some(generation) != running {
+                files::remove_tree(&self.paths.generation(vm, generation))?;
+                dropped = true;
+            }
+        }
+        if dropped {
+            runtimes::unpin_unused(&self.paths)?;
+        }
+        Ok(())
+    }
+
+    fn unit(&self, vm: &VmId, verb: UnitVerb) -> HostResult {
+        let launch =
+            runtimes::current_launch(&self.paths, vm)?.ok_or_else(|| records::not_started(vm))?;
+        let unit = UnitKind::Vmm.name(&self.paths, vm);
+        match verb {
+            UnitVerb::Start => {
+                self.write_drop_in(&launch)?;
+                files::remove_file(&self.paths.stopped_file(vm))?;
+                records::write_stop_request(&self.paths, vm, None)?;
+                self.units.start(&unit)?;
+            }
+            UnitVerb::Stop { graceful } => {
+                let graceful = graceful.min(launch.stop.graceful);
+                files::write_if_changed(&self.paths.stopped_file(vm), b"", 0o644)?;
+                records::write_stop_request(&self.paths, vm, Some(graceful))?;
+                self.units.stop(&unit)?;
+            }
+            UnitVerb::Kill => {
+                // systemd must know that the end is wanted before it sees the VMM die.
+                records::write_stop_request(&self.paths, vm, Some(Millis(0)))?;
+                self.units.stop(&unit)?;
+                if !self.is_down(vm)? {
+                    let killed = self.units.kill(&unit);
+                    // It may have ended just before.
+                    if killed.is_err() && !self.is_down(vm)? {
+                        killed?;
+                    }
+                }
+            }
+            UnitVerb::ResetFailed => self.reset_failed(vm)?,
+        }
+        Ok(HostReply::Done)
+    }
+
+    fn state_of(&self, unit: &str) -> Result<ActiveState, HostError> {
+        let states = self.units.states(unit)?;
+        Ok(states
+            .iter()
+            .find(|state| state.name == unit)
+            .map_or(ActiveState::Inactive, |state| state.active))
+    }
+
+    pub(crate) fn is_down(&self, vm: &VmId) -> Result<bool, HostError> {
+        self.state_of(&UnitKind::Vmm.name(&self.paths, vm))
+            .map(ActiveState::is_down)
+    }
+
+    fn unit_states(&self) -> Result<Vec<UnitState>, HostRefusal> {
+        let pattern = format!("{}-*@*.service", self.paths.unit_prefix());
+        let mut vms = BTreeMap::new();
+        for raw in self.units.states(&pattern)? {
+            let Some((kind, vm)) = UnitKind::parse(&self.paths, &raw.name) else {
+                continue;
+            };
+            let state = vms.entry(vm).or_insert_with(|| UnitState {
+                vm,
+                vmm: ActiveState::Inactive,
+                proxy: ActiveState::Inactive,
+                net: ActiveState::Inactive,
+                generation: Generation(0),
+                incarnation: None,
+                invocation: String::new(),
+            });
+            match kind {
+                UnitKind::Vmm => {
+                    state.vmm = raw.active;
+                    state.invocation = raw.invocation;
+                }
+                UnitKind::Proxy => state.proxy = raw.active,
+                UnitKind::Net => state.net = raw.active,
+            }
+        }
+        for state in vms.values_mut() {
+            if let Some(start) = records::read_start(&self.paths, &state.vm)? {
+                state.generation = start.generation;
+                state.incarnation = Some(start.incarnation);
+            }
+        }
+        Ok(vms.into_values().collect())
+    }
+
+    fn forget(&self, vm: &VmId) -> HostResult {
+        let mut busy = false;
+        for kind in UnitKind::ALL {
+            let unit = kind.name(&self.paths, vm);
+            if !self.state_of(&unit)?.is_down() {
+                busy = true;
+                // The helpers have no purpose without the VMM, but that one is not ours to stop.
+                if kind != UnitKind::Vmm {
+                    self.units.stop(&unit)?;
+                }
+            }
+        }
+        if busy {
+            return Err(refuse(
+                RefusalKind::Busy,
+                format!("units of VM {vm} are still running"),
+            ));
+        }
+        if let Some(volume) = storage::volumes_of(&self.paths, vm)?.first() {
+            return Err(refuse(
+                RefusalKind::Busy,
+                format!("volume {volume} still belongs to VM {vm}"),
+            ));
+        }
+        self.reset_failed(vm)?;
+        let drop_in = self.drop_in_directory(vm);
+        if drop_in.exists() {
+            files::remove_tree(&drop_in)?;
+            self.units.reload()?;
+        }
+        files::remove_tree(&self.paths.vm_runtime(vm))?;
+        files::remove_tree(&self.paths.vm_state(vm))?;
+        runtimes::unpin_unused(&self.paths)?;
+        Ok(HostReply::Done)
+    }
+
+    fn reset_failed(&self, vm: &VmId) -> Result<(), HostError> {
+        for kind in UnitKind::ALL {
+            let unit = kind.name(&self.paths, vm);
+            if self.state_of(&unit)? == ActiveState::Failed {
+                self.units.reset_failed(&unit)?;
+            }
+        }
+        Ok(())
     }
 }

@@ -1,0 +1,204 @@
+//! Which account owns what.
+
+use std::{
+    collections::BTreeSet,
+    fs::File,
+    os::{
+        fd::AsFd,
+        unix::fs::{MetadataExt, PermissionsExt},
+    },
+    path::Path,
+};
+
+use berth_privd_proto::HostMode;
+use berth_types::{VmId, VolumeId};
+use rustix::{
+    fs::{Gid, Uid},
+    process::{getegid, geteuid},
+};
+
+use crate::{HostError, Paths, error::Context, files};
+
+pub(crate) const FIRST_UID: u32 = 900_000;
+pub(crate) const LAST_UID: u32 = 965_535;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Owner {
+    pub uid: u32,
+    pub gid: u32,
+}
+
+/// Gives files away in system mode. In user mode everything already belongs to the user.
+#[derive(Clone, Copy)]
+pub(crate) struct Ownership {
+    mode: HostMode,
+    chown: fn(&File, Owner) -> std::io::Result<()>,
+    allowed_bits: u32,
+}
+
+impl Ownership {
+    pub fn new(mode: HostMode) -> Self {
+        Self {
+            mode,
+            chown: |file, owner| {
+                let (uid, gid) = (Uid::from_raw(owner.uid), Gid::from_raw(owner.gid));
+                rustix::fs::fchown(file.as_fd(), Some(uid), Some(gid)).map_err(Into::into)
+            },
+            allowed_bits: 0o7777,
+        }
+    }
+
+    /// Tests of system mode run without the privilege to change owners, and the Nix sandbox also
+    /// refuses the setgid bit.
+    #[cfg(test)]
+    pub fn pretend(mode: HostMode) -> Self {
+        Self {
+            mode,
+            chown: |_, _| Ok(()),
+            allowed_bits: 0o777,
+        }
+    }
+
+    pub fn give(&self, file: &File, owner: Owner, name: &Path) -> Result<(), HostError> {
+        if self.mode == HostMode::User {
+            return Ok(());
+        }
+        (self.chown)(file, owner).context("changing the owner of", name.display())
+    }
+
+    /// Creates a directory if needed. In user mode only the user may enter.
+    pub fn make_dir(&self, path: &Path, mode: u32, owner: Owner) -> Result<(), HostError> {
+        let mode = match self.mode {
+            HostMode::User => 0o700,
+            HostMode::System => mode & self.allowed_bits,
+        };
+        files::make_dir(path, mode)?;
+        let directory = File::from(files::open_dir(path)?);
+        self.give(&directory, owner, path)?;
+        // Changing the owner drops the setgid bit.
+        directory
+            .set_permissions(std::fs::Permissions::from_mode(mode))
+            .context("setting the permissions of", path.display())
+    }
+}
+
+pub(crate) fn me() -> Owner {
+    Owner {
+        uid: geteuid().as_raw(),
+        gid: getegid().as_raw(),
+    }
+}
+
+/// The account of berthd: whoever owns its state directory, which root creates.
+pub fn daemon_uid(paths: &Paths) -> Result<u32, HostError> {
+    daemon(paths).map(|owner| owner.uid)
+}
+
+pub(crate) fn daemon(paths: &Paths) -> Result<Owner, HostError> {
+    if paths.mode() == HostMode::User {
+        return Ok(me());
+    }
+    let path = paths.daemon();
+    let metadata = path.metadata().context("reading", path.display())?;
+    Ok(Owner {
+        uid: metadata.uid(),
+        gid: metadata.gid(),
+    })
+}
+
+/// The account of a VM. Its group has the same number.
+pub fn vm_uid(paths: &Paths, vm: &VmId) -> Result<Option<u32>, HostError> {
+    let path = paths.uid_file(vm);
+    files::read_text(&path)?
+        .map(|text| {
+            text.trim_end()
+                .parse()
+                .map_err(|_| HostError::Invalid(format!("{} is damaged", path.display())))
+        })
+        .transpose()
+}
+
+pub(crate) fn vm_owner(paths: &Paths, vm: &VmId) -> Result<Owner, HostError> {
+    let uid = vm_uid(paths, vm)?
+        .ok_or_else(|| HostError::Missing(format!("VM {vm} has no account yet")))?;
+    Ok(match paths.mode() {
+        HostMode::User => me(),
+        HostMode::System => Owner { uid, gid: uid },
+    })
+}
+
+/// Repeating it changes nothing.
+pub(crate) fn allocate(
+    paths: &Paths,
+    ownership: &Ownership,
+    vm: &VmId,
+) -> Result<Option<u32>, HostError> {
+    if let Some(uid) = vm_uid(paths, vm)? {
+        return Ok(Some(uid));
+    }
+    let uid = match paths.mode() {
+        HostMode::User => me().uid,
+        HostMode::System => match free_uid(paths)? {
+            Some(uid) => uid,
+            None => return Ok(None),
+        },
+    };
+    for directory in [paths.vms(), paths.vm_state(vm)] {
+        ownership.make_dir(&directory, 0o755, me())?;
+    }
+    files::write_atomic(&paths.uid_file(vm), format!("{uid}\n").as_bytes(), 0o644)?;
+    Ok(Some(uid))
+}
+
+/// A number is taken while a VM or any volume carries it, so a new VM never finds itself the owner
+/// of an old one's disk.
+fn free_uid(paths: &Paths) -> Result<Option<u32>, HostError> {
+    let mut taken = BTreeSet::new();
+    for vm in files::entries::<VmId>(&paths.vms())? {
+        taken.extend(vm_uid(paths, &vm)?);
+    }
+    for pool in crate::storage::pools(paths)? {
+        for volume in files::entries::<VolumeId>(&paths.volumes(&pool))? {
+            let path = paths.volume(&pool, &volume);
+            let metadata = path.symlink_metadata().context("reading", path.display())?;
+            taken.insert(metadata.uid());
+        }
+    }
+    Ok((FIRST_UID..=LAST_UID).find(|uid| !taken.contains(uid)))
+}
+
+/// The directories that must exist before the first request. In system mode only root could make
+/// them, so there the package does.
+pub fn prepare_user(paths: &Paths) -> Result<(), HostError> {
+    for directory in [paths.state(), paths.runtime()] {
+        std::fs::create_dir_all(directory).context("creating", directory.display())?;
+        files::make_dir(directory, 0o700)?;
+    }
+    files::make_dir(&paths.daemon(), 0o700)
+}
+
+/// The three runtime directories of a VM. The launcher calls this at every start, because they are
+/// gone after a reboot and berthd may not be running.
+pub fn prepare_runtime(paths: &Paths, vm: &VmId) -> Result<(), HostError> {
+    prepare_with(paths, &Ownership::new(paths.mode()), vm)
+}
+
+pub(crate) fn prepare_with(
+    paths: &Paths,
+    ownership: &Ownership,
+    vm: &VmId,
+) -> Result<(), HostError> {
+    let owner = vm_owner(paths, vm)?;
+    let shared = Owner {
+        gid: daemon(paths)?.gid,
+        ..owner
+    };
+    let runtime = paths.runtime();
+    std::fs::create_dir_all(runtime).context("creating", runtime.display())?;
+    for directory in [paths.vm_runtimes(), paths.vm_runtime(vm)] {
+        ownership.make_dir(&directory, 0o755, me())?;
+    }
+    ownership.make_dir(&paths.vm_record(vm), 0o755, me())?;
+    ownership.make_dir(&paths.vm_private(vm), 0o700, owner)?;
+    ownership.make_dir(&paths.vm_shared(vm), 0o2750, shared)
+}
