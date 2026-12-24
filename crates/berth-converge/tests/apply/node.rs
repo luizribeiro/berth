@@ -1,0 +1,519 @@
+//! A node in memory. It stores what it is given by the rules of the API, and checks access policy
+//! with the code that a real node has.
+
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    convert::Infallible,
+    sync::{Arc, Mutex, MutexGuard},
+};
+
+use berth_api::{NodeSpec, Problem, ProblemCode, PutQuery, RelaySpec, StoragePoolSpec, VolumeSpec};
+use berth_auth::{
+    AclSpec, Creator, DeviceSpec, GrantResolved, GrantSpec, GroupSpec, NodeFacts, Policy,
+    PolicyKind, PolicyObject, PolicySpec, ProjectSpec, RoleSpec, SoftwareKey, TokenSpec, UserSpec,
+};
+use berth_client::{Client, ConnectOptions, Context, KeyKind, KeyRef, RequestSigner};
+use berth_fleet_core::NodeAddr;
+use berth_transport::{MemoryTransport, ServerLimits, serve};
+use berth_types::{FleetId, Labels, Name, NodeId, UnixMillis};
+use bytes::Bytes;
+use http::{Method, Request, Response, StatusCode};
+use http_body_util::{BodyExt, Full};
+use hyper::{body::Incoming, service::service_fn};
+use serde::{Serialize, de::DeserializeOwned};
+use serde_json::{Value, json};
+
+pub fn name(name: &str) -> Name {
+    name.parse().unwrap()
+}
+
+pub fn id(n: u8) -> NodeId {
+    NodeId::new([n; 16])
+}
+
+fn address(n: u8) -> NodeAddr {
+    NodeAddr {
+        node: id(n),
+        transport_key: [n; 32],
+        direct: Vec::new(),
+        relays: Vec::new(),
+    }
+}
+
+fn options(manager: &str) -> ConnectOptions {
+    ConnectOptions {
+        manager: Some(name(manager)),
+        ..ConnectOptions::default()
+    }
+}
+
+type Reply = Result<(u16, Value), Problem>;
+
+#[derive(Default)]
+pub struct State {
+    /// By path. For the kinds with a project, that is always the default one.
+    pub objects: BTreeMap<String, Value>,
+    /// `<method> <path>` and the refusal it gets.
+    pub refuse: BTreeMap<String, Problem>,
+    /// Refuses this many requests before it answers again.
+    pub busy: u32,
+    pub home: Option<NodeId>,
+    /// The body of the last PUT of each path, dry runs included.
+    pub puts: BTreeMap<String, Value>,
+    log: Vec<(String, bool)>,
+    writes: u64,
+}
+
+#[derive(Clone, Default)]
+pub struct Node {
+    pub transport: MemoryTransport,
+    state: Arc<Mutex<State>>,
+}
+
+impl Node {
+    pub fn start() -> Self {
+        let node = Self::default();
+        let listener = node.transport.listen(id(1));
+        let state = node.state.clone();
+        tokio::spawn(async move {
+            let service = service_fn(move |request| handle(state.clone(), request));
+            let never = std::future::pending();
+            serve(&*listener, service, ServerLimits::default(), never).await;
+        });
+        node
+    }
+
+    /// As over the node's own socket.
+    pub fn client(&self, manager: &str) -> Client {
+        let dialer = Arc::new(self.transport.clone());
+        Client::with_channel(dialer, address(1), options(manager))
+    }
+
+    /// As from a device that knows this node and another one, which does not answer.
+    pub fn fleet_client(&self, manager: &str, node: Option<NodeId>) -> Client {
+        const FLEET: FleetId = FleetId::new([9; 16]);
+        let key = Arc::new(SoftwareKey::from_secret(&[200; 32]).unwrap());
+        let context = Context {
+            name: name("test"),
+            fleet: FLEET,
+            signer: KeyRef {
+                kind: KeyKind::Device,
+                file: "/nonexistent".into(),
+            },
+            user: name("ana"),
+            nodes: vec![address(1), address(2)],
+            relays: Vec::new(),
+            authorities: Vec::new(),
+        };
+        let options = ConnectOptions {
+            node,
+            ..options(manager)
+        };
+        let dialer = Arc::new(self.transport.clone());
+        Client::with_dialer(dialer, RequestSigner::device(FLEET, key), context, options)
+    }
+
+    pub fn state(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap()
+    }
+
+    /// Every request since the last call that could have changed something, dry runs left out.
+    pub fn writes(&self) -> Vec<String> {
+        let log = std::mem::take(&mut self.state().log);
+        log.into_iter()
+            .filter_map(|(request, write)| write.then_some(request))
+            .collect()
+    }
+
+    pub fn spec(&self, path: &str) -> Value {
+        self.state().objects[path]["spec"].clone()
+    }
+
+    pub fn manager(&self, path: &str) -> Value {
+        self.state().objects[path]["metadata"]["managedBy"].clone()
+    }
+
+    pub fn has(&self, path: &str) -> bool {
+        self.state().objects.contains_key(path)
+    }
+
+    /// Puts an object there as if somebody had made it before.
+    pub fn insert(&self, path: &str, manager: Option<&str>, spec: Value) {
+        let mut state = self.state();
+        let body = json!({ "spec": spec });
+        let object = state.object(path, &body, manager.map(name));
+        state.objects.insert(path.to_owned(), object);
+    }
+}
+
+struct Call {
+    method: Method,
+    path: String,
+    query: String,
+    manager: Option<Name>,
+    if_match: Option<String>,
+    body: Bytes,
+}
+
+impl Call {
+    fn query<T: DeserializeOwned>(&self) -> T {
+        serde_urlencoded::from_str(&self.query).unwrap()
+    }
+
+    fn json(&self) -> Value {
+        serde_json::from_slice(&self.body).unwrap()
+    }
+}
+
+async fn handle(
+    state: Arc<Mutex<State>>,
+    request: Request<Incoming>,
+) -> Result<Response<Full<Bytes>>, Infallible> {
+    let (head, body) = request.into_parts();
+    let header = |name: &str| {
+        let value = head.headers.get(name)?;
+        Some(value.to_str().unwrap().trim_matches('"').to_owned())
+    };
+    let call = Call {
+        path: head.uri.path().to_owned(),
+        query: head.uri.query().unwrap_or_default().to_owned(),
+        manager: header("berth-manager").map(|manager| name(&manager)),
+        if_match: header("if-match"),
+        body: body.collect().await.unwrap().to_bytes(),
+        method: head.method,
+    };
+    let (status, body) = {
+        let mut state = state.lock().unwrap();
+        let reply = state.reply(&call);
+        reply.unwrap_or_else(|problem| (problem.status, json!(problem)))
+    };
+    let body = if body.is_null() {
+        Bytes::new()
+    } else {
+        body.to_string().into()
+    };
+    let mut reply = Response::new(Full::new(body));
+    *reply.status_mut() = StatusCode::from_u16(status).unwrap();
+    Ok(reply)
+}
+
+fn refuse(code: ProblemCode, detail: impl Into<String>) -> Problem {
+    Problem::new(code, detail)
+}
+
+fn split(path: &str) -> (&str, &str) {
+    path.rsplit_once('/').unwrap()
+}
+
+const COLLECTIONS: &[(&str, &str)] = &[
+    ("/v1/volumes", "volume"),
+    ("/v1/storage-pools", "storagePool"),
+    ("/v1/nodes", "node"),
+    ("/v1/access/projects", "project"),
+    ("/v1/access/users", "user"),
+    ("/v1/access/groups", "group"),
+    ("/v1/access/roles", "role"),
+    ("/v1/access/acl", "aclEntry"),
+    ("/v1/access/grants", "grant"),
+    ("/v1/access/tokens", "token"),
+    ("/v1/access/devices", "device"),
+    ("/v1/fleet/relays", "relay"),
+];
+
+impl State {
+    fn reply(&mut self, call: &Call) -> Reply {
+        let request = format!("{} {}", call.method, call.path);
+        let reads = call.method == Method::GET || call.query.contains("dryRun=true");
+        if self.busy > 0 {
+            self.busy -= 1;
+            return Err(refuse(ProblemCode::RateLimited, "too fast"));
+        }
+        self.log.push((request.clone(), !reads));
+        if let Some(problem) = self.refuse.get(&request) {
+            return Err(problem.clone());
+        }
+        let path = call.path.as_str();
+        let collection = COLLECTIONS.iter().find(|(prefix, _)| *prefix == path);
+        match (call.method.as_str(), path) {
+            ("GET", "/v1/fleet") => Ok((200, self.fleet())),
+            ("GET", _) if collection.is_some() => {
+                let objects = self.objects.iter();
+                let items: Vec<_> = objects
+                    .filter_map(|(at, object)| (split(at).0 == path).then_some(object))
+                    .collect();
+                Ok((200, json!({ "items": items })))
+            }
+            ("GET", _) => self.get(path).map(|object| (200, object)),
+            ("PUT", _) => self.put(call),
+            ("DELETE", _) => self.delete(call),
+            _ => panic!("unexpected request {request}"),
+        }
+    }
+
+    fn head(&self) -> Value {
+        json!({ "epoch": 1, "seq": 1, "head": berth_types::Blake3::of(b"") })
+    }
+
+    fn fleet(&self) -> Value {
+        let mut fleet = self.head();
+        fleet["id"] = json!(FleetId::new([9; 16]));
+        fleet["node"] = json!(id(1));
+        fleet["home"] = json!(self.home.unwrap_or(id(1)));
+        fleet["claimed"] = json!(true);
+        fleet["authorities"] = json!([]);
+        fleet
+    }
+
+    fn get(&self, path: &str) -> Result<Value, Problem> {
+        let object = self.objects.get(path).cloned();
+        object.ok_or_else(|| refuse(ProblemCode::NotFound, path))
+    }
+
+    fn put(&mut self, call: &Call) -> Reply {
+        let PutQuery {
+            project,
+            dry_run,
+            force,
+            adopt,
+            release,
+        } = call.query();
+        assert!(!force, "the converger never takes over what is not its own");
+        let path = &call.path;
+        self.puts.insert(path.clone(), call.json());
+        let (collection, _) = split(path);
+        let has_project = collection == "/v1/volumes";
+        assert_eq!(project, has_project.then(Name::default_project), "{path}");
+
+        let old = self.objects.get(path).cloned();
+        if let Some(old) = &old {
+            let version = old["metadata"]["resourceVersion"].as_str().unwrap();
+            if call.if_match.as_ref().is_some_and(|asked| asked != version) {
+                return Err(refuse(ProblemCode::PreconditionFailed, path));
+            }
+            match old["metadata"]["managedBy"].as_str() {
+                None if !adopt => return Err(refuse(ProblemCode::ExistsUnmanaged, path)),
+                Some(manager) if Some(name(manager)) != call.manager => {
+                    return Err(refuse(ProblemCode::ManagedByOther, manager));
+                }
+                _ => {}
+            }
+        } else if collection == "/v1/nodes" {
+            return Err(refuse(ProblemCode::NotFound, path));
+        }
+
+        let manager = call.manager.clone().filter(|_| !release);
+        let mut object = self.object(path, &call.json(), manager);
+        self.check(collection, &object)?;
+        let part = |object: &Value| {
+            let (metadata, spec) = (&object["metadata"], &object["spec"]);
+            json!([metadata["labels"], metadata["managedBy"], spec])
+        };
+        let changed = old.as_ref().is_none_or(|old| part(old) != part(&object));
+        if let Some(old) = old {
+            object["status"] = old["status"].clone();
+            if !changed {
+                object = old;
+            }
+        }
+        if !dry_run {
+            self.objects.insert(path.clone(), object.clone());
+        }
+        Ok((200, json!({ "changed": changed, "object": object })))
+    }
+
+    fn delete(&mut self, call: &Call) -> Reply {
+        let object = self.get(&call.path)?;
+        let manager = call.manager.as_ref().unwrap();
+        assert_eq!(object["metadata"]["managedBy"], json!(manager));
+        let collection = split(&call.path).0;
+        let dry_run = call.query.contains("dryRun=true");
+        if collection.starts_with("/v1/access/") {
+            let (object, _) = self.policy(collection, &object)?;
+            let mut policy = self.whole_policy()?;
+            let checked = policy.check_delete(object.kind, &object.name);
+            checked.map_err(|error| refuse(ProblemCode::Unprocessable, error.to_string()))?;
+            if !dry_run {
+                policy.delete(object.kind, &object.name);
+                self.follow(&policy)?;
+            }
+            return Ok((200, Value::Null));
+        }
+        if dry_run {
+            return Ok((200, Value::Null));
+        }
+        self.objects.remove(&call.path);
+        Ok((200, Value::Null))
+    }
+
+    /// What a request makes of an object, stored or not.
+    fn object(&mut self, path: &str, body: &Value, manager: Option<Name>) -> Value {
+        self.writes += 1;
+        let (collection, own) = split(path);
+        let kind = COLLECTIONS.iter().find(|(prefix, _)| *prefix == collection);
+        let kind = kind.unwrap().1;
+        let project = (kind == "volume").then_some("default");
+        let metadata = json!({
+            "id": own,
+            "name": own,
+            "project": project,
+            "labels": body.get("labels").cloned().unwrap_or(json!({})),
+            "generation": self.writes,
+            "resourceVersion": self.writes.to_string(),
+            "managedBy": manager,
+            "createdAt": 0,
+            "owner": null,
+        });
+        let spec = normal(kind, &body["spec"]);
+        let status = status(kind, &spec);
+        json!({ "kind": kind, "metadata": metadata, "spec": spec, "status": status })
+    }
+
+    /// Whether everything that an object of the access policy refers to is there.
+    fn check(&self, collection: &str, object: &Value) -> Result<(), Problem> {
+        if !collection.starts_with("/v1/access/") {
+            return Ok(());
+        }
+        let nodes = self.objects.keys().filter(|at| split(at).0 == "/v1/nodes");
+        let nodes = nodes.map(|at| NodeFacts {
+            id: id(1),
+            name: name(split(at).1),
+            labels: Labels::default(),
+            pools: BTreeSet::new(),
+            explicit_only: false,
+        });
+        let nodes = nodes.map(|node| (node.id, node)).collect();
+        let (object, spec) = self.policy(collection, object)?;
+        let checked = self.whole_policy()?.check(&object.name, &spec, &nodes);
+        checked.map_err(|error| refuse(ProblemCode::Unprocessable, error.to_string()))
+    }
+
+    fn whole_policy(&self) -> Result<Policy, Problem> {
+        let mut policy = Policy::default();
+        for (at, stored) in &self.objects {
+            if split(at).0.starts_with("/v1/access/") {
+                let (object, spec) = self.policy(split(at).0, stored)?;
+                policy.put(&object, spec, UnixMillis(0));
+                let revoked = stored["status"]["revoked"] == true;
+                if let Some(device) = policy.devices.get_mut(&object.name) {
+                    device.revoked |= revoked && object.kind == PolicyKind::Device;
+                }
+                if let Some(token) = policy.tokens.get_mut(&object.name) {
+                    token.revoked |= revoked && object.kind == PolicyKind::Token;
+                }
+            }
+        }
+        Ok(policy)
+    }
+
+    /// Takes over what a deletion did to other objects.
+    fn follow(&mut self, policy: &Policy) -> Result<(), Problem> {
+        for (at, mut stored) in self.objects.clone() {
+            if !split(&at).0.starts_with("/v1/access/") {
+                continue;
+            }
+            let (object, _) = self.policy(split(&at).0, &stored)?;
+            if !policy.contains(object.kind, &object.name) {
+                self.objects.remove(&at);
+                continue;
+            }
+            match object.kind {
+                PolicyKind::Device => {
+                    stored["status"]["revoked"] = json!(policy.devices[&object.name].revoked);
+                }
+                PolicyKind::Token => {
+                    stored["status"]["revoked"] = json!(policy.tokens[&object.name].revoked);
+                }
+                _ => {}
+            }
+            self.objects.insert(at, stored);
+        }
+        Ok(())
+    }
+
+    fn policy(
+        &self,
+        collection: &str,
+        object: &Value,
+    ) -> Result<(PolicyObject, PolicySpec), Problem> {
+        fn read<T: DeserializeOwned>(spec: &Value) -> T {
+            serde_json::from_value(spec.clone()).unwrap()
+        }
+        let spec = &object["spec"];
+        let spec = match split(collection).1 {
+            "projects" => PolicySpec::Project(read(spec)),
+            "users" => PolicySpec::User(read(spec)),
+            "groups" => PolicySpec::Group(read(spec)),
+            "roles" => PolicySpec::Role(read(spec)),
+            "acl" => PolicySpec::Acl(read(spec)),
+            "tokens" => PolicySpec::Token(read(spec)),
+            "devices" => PolicySpec::Device(read(spec)),
+            _ => PolicySpec::Grant {
+                spec: read(spec),
+                resolved: GrantResolved {
+                    creator: Creator::LocalAdmin {
+                        node: id(1),
+                        uid: 0,
+                    },
+                    bound: BTreeMap::new(),
+                    images: BTreeMap::new(),
+                },
+            },
+        };
+        let own = name(object["metadata"]["name"].as_str().unwrap());
+        let object = PolicyObject::new(own, Labels::default(), None, &spec).unwrap();
+        Ok((object, spec))
+    }
+}
+
+/// With every default filled in.
+fn normal(kind: &str, spec: &Value) -> Value {
+    fn through<S: DeserializeOwned + Serialize>(spec: &Value) -> Value {
+        json!(serde_json::from_value::<S>(spec.clone()).unwrap())
+    }
+    match kind {
+        "volume" => through::<VolumeSpec>(spec),
+        "storagePool" => through::<StoragePoolSpec>(spec),
+        "node" => through::<NodeSpec>(spec),
+        "project" => through::<ProjectSpec>(spec),
+        "user" => through::<UserSpec>(spec),
+        "group" => through::<GroupSpec>(spec),
+        "role" => through::<RoleSpec>(spec),
+        "aclEntry" => through::<AclSpec>(spec),
+        "grant" => through::<GrantSpec>(spec),
+        "token" => through::<TokenSpec>(spec),
+        "device" => through::<DeviceSpec>(spec),
+        "relay" => through::<RelaySpec>(spec),
+        _ => panic!("unexpected kind {kind}"),
+    }
+}
+
+fn status(kind: &str, spec: &Value) -> Value {
+    let capacity = json!({ "vcpus": 4, "memory": 8192, "disk": 100 });
+    match kind {
+        "volume" => json!({
+            "id": berth_types::VolumeId::new(UnixMillis(0), [1; 10]),
+            "node": id(1), "attachedTo": null, "allocated": 0,
+        }),
+        "storagePool" => json!({ "node": id(1), "total": 0, "used": 0, "free": 0 }),
+        "node" => json!({
+            "id": id(1), "home": true, "online": true, "arch": "x86_64", "kernel": "6.18",
+            "version": "0.1.0", "capacity": capacity, "free": capacity, "caps": [],
+            "isolation": "user", "guestReach": "", "outdated": false, "hostConfig": null,
+            "os": null, "path": null, "lastSeen": null,
+        }),
+        "role" => json!({ "builtin": false }),
+        "token" => {
+            let token: TokenSpec = serde_json::from_value(spec.clone()).unwrap();
+            json!({ "id": token.id(), "revoked": false })
+        }
+        "device" => {
+            let device: DeviceSpec = serde_json::from_value(spec.clone()).unwrap();
+            json!({ "id": device.id(), "revoked": false })
+        }
+        "grant" => json!({
+            "creator": "nix", "bound": [], "images": {},
+            "usage": { "vms": 0, "vcpus": 0, "memory": 0, "disk": 0 },
+        }),
+        _ => json!({}),
+    }
+}

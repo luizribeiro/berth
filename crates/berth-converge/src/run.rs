@@ -1,0 +1,297 @@
+use std::time::Duration;
+
+use berth_api::{
+    DeleteQuery, Fleet, Manifest, NoBody, NoPath, NoQuery, Problem, ProblemCode, PutQuery,
+    Validate, ops::FLEET_GET,
+};
+use berth_client::{Client, ClientError};
+use berth_types::{Name, NodeId};
+use tokio::time::sleep;
+
+use crate::{
+    ApplyError, ObjectReport, Outcome, Report,
+    kinds::{
+        Acl, Body as _, Declarable, Devices, Existing, Grants, Groups, Nodes, Projects, Reach,
+        Relays, Roles, StoragePools, Tokens, Users, Volumes, Wanted,
+    },
+    report::{differences, document, problem},
+};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ApplyOptions {
+    /// Delete objects of the client's manager that the manifest does not name.
+    pub prune: bool,
+    pub dry_run: bool,
+}
+
+pub(crate) struct Run<'a> {
+    pub client: &'a Client,
+    pub options: &'a ApplyOptions,
+    pub manager: Name,
+    /// The node that the parts for one node are meant for. `None` if nobody chose one.
+    pub node: Option<NodeId>,
+    /// Whether what this manager tagged in the fleet's policy came from this manifest.
+    owns_policy: bool,
+    /// Whether a real run would have made something by now that this dry run cannot refer to.
+    pub lacks: bool,
+    pub report: Report,
+}
+
+/// Applies the manifest with the client's manager.
+pub async fn run(
+    client: &Client,
+    manifest: &Manifest,
+    options: &ApplyOptions,
+) -> Result<Report, ApplyError> {
+    let invalid = manifest.validate().err();
+    if let Some(errors) = invalid {
+        return Err(ApplyError::Invalid(errors));
+    }
+    let manager = client.options().manager.clone();
+    let manager = manager.ok_or(ApplyError::Manager)?;
+
+    let fleet: Fleet =
+        patiently(async || client.call(&FLEET_GET, NoPath {}, NoQuery {}, NoBody).await).await?;
+    let on_one_node = client.context().is_none();
+    let mut run = Run {
+        client,
+        options,
+        manager,
+        node: (on_one_node || client.options().node.is_some()).then_some(fleet.node),
+        owns_policy: !on_one_node || fleet.node == fleet.home,
+        lacks: false,
+        report: Report {
+            dry_run: options.dry_run,
+            objects: Vec::new(),
+        },
+    };
+
+    run.apply::<Projects>(manifest).await;
+    run.apply::<Users>(manifest).await;
+    run.apply::<Groups>(manifest).await;
+    run.apply::<Roles>(manifest).await;
+    // An ACL entry can name a token.
+    run.apply::<Tokens>(manifest).await;
+    run.apply::<Devices>(manifest).await;
+    run.apply::<Acl>(manifest).await;
+    // Rights should not outlast their entry.
+    run.prune::<Acl>(manifest).await;
+    run.prune::<Grants>(manifest).await;
+    run.prune::<Devices>(manifest).await;
+    run.prune::<Tokens>(manifest).await;
+    run.prune::<Groups>(manifest).await;
+    run.prune::<Users>(manifest).await;
+    // A role stays while it limits a device, and deleting a user revokes the user's devices.
+    run.prune::<Roles>(manifest).await;
+    run.apply::<Relays>(manifest).await;
+    run.apply::<Nodes>(manifest).await;
+    run.apply::<StoragePools>(manifest).await;
+    run.apply::<Volumes>(manifest).await;
+    run.apply::<Grants>(manifest).await;
+
+    run.prune::<Volumes>(manifest).await;
+    run.prune::<StoragePools>(manifest).await;
+    run.prune::<Nodes>(manifest).await;
+    run.prune::<Relays>(manifest).await;
+    run.prune::<Projects>(manifest).await;
+    Ok(run.report)
+}
+
+/// A node limits how fast one caller may ask, and a large manifest is more than that.
+pub(crate) async fn patiently<T>(
+    mut request: impl AsyncFnMut() -> Result<T, ClientError>,
+) -> Result<T, ClientError> {
+    for _ in 0..60 {
+        match request().await {
+            Err(ClientError::Api(problem)) if problem.code == ProblemCode::RateLimited => {
+                sleep(Duration::from_secs(1)).await;
+            }
+            reply => return reply,
+        }
+    }
+    request().await
+}
+
+/// For the parts of a manifest that belong to one node, when the client talks to a fleet.
+pub(crate) fn no_node() -> Outcome {
+    let problem = Problem::new(
+        ProblemCode::Unprocessable,
+        "it belongs to one node of the fleet, and none was chosen",
+    );
+    Outcome::Failed(problem.with_hint("name the node with --node"))
+}
+
+pub(crate) fn is_code(error: &ClientError, code: ProblemCode) -> bool {
+    error.problem().is_some_and(|problem| problem.code == code)
+}
+
+impl Run<'_> {
+    pub(crate) fn record(
+        &mut self,
+        entry: String,
+        project: Option<Name>,
+        outcome: Result<Outcome, ClientError>,
+    ) {
+        let object = ObjectReport {
+            entry,
+            project,
+            outcome: outcome.unwrap_or_else(|error| Outcome::Failed(problem(error))),
+        };
+        self.report.objects.push(object);
+    }
+
+    /// For an object that others can refer to.
+    pub(crate) fn record_object(
+        &mut self,
+        entry: String,
+        project: Option<Name>,
+        outcome: Result<Outcome, ClientError>,
+    ) {
+        self.lacks |= self.options.dry_run && matches!(outcome, Ok(Outcome::Created));
+        self.record(entry, project, outcome);
+    }
+
+    /// The objects of a kind, or what to say about every entry if nobody can tell.
+    pub(crate) async fn existing<K: Declarable>(&self) -> Result<Vec<Existing<K::Spec>>, Outcome> {
+        if K::REACH == Reach::Node && self.node.is_none() {
+            return Err(no_node());
+        }
+        let existing = patiently(async || K::list(self.client).await).await;
+        existing.map_err(|error| Outcome::Failed(problem(error)))
+    }
+
+    async fn apply<K: Declarable>(&mut self, manifest: &Manifest) {
+        let wanted = K::wanted(manifest);
+        if wanted.is_empty() {
+            return;
+        }
+        let existing = self.existing::<K>().await;
+        for wanted in wanted {
+            let entry = format!("{}.{}", K::FIELD, wanted.name);
+            let project = wanted.project.clone();
+            let outcome = match &existing {
+                Ok(existing) => {
+                    let current = existing.iter().find(|object| wanted.is(&object.metadata));
+                    self.apply_one::<K>(wanted, current).await
+                }
+                Err(outcome) => Ok(outcome.clone()),
+            };
+            self.record_object(entry, project, outcome);
+        }
+    }
+
+    pub(crate) async fn apply_one<K: Declarable>(
+        &self,
+        wanted: Wanted<K::Body>,
+        current: Option<&Existing<K::Spec>>,
+    ) -> Result<Outcome, ClientError> {
+        let query = |dry_run| PutQuery {
+            project: wanted.project.clone(),
+            dry_run,
+            adopt: wanted.adopt || K::ENROLLED,
+            ..PutQuery::default()
+        };
+        let put = async |client: &Client, dry_run| {
+            let request = async || {
+                let body = wanted.body.clone();
+                K::put(client, &wanted.name, query(dry_run), body).await
+            };
+            patiently(request).await
+        };
+        let too_early =
+            |error: &ClientError| self.lacks && is_code(error, ProblemCode::Unprocessable);
+        let Some(current) = current else {
+            return match put(self.client, self.options.dry_run).await {
+                Ok(applied) if !applied.changed => Ok(Outcome::Unchanged),
+                Err(error) if !too_early(&error) => Err(error),
+                _ => Ok(Outcome::Created),
+            };
+        };
+        // Nobody may change it between the comparison and the write.
+        let client = self.client.if_match(&current.metadata.resource_version)?;
+        let before = document(&current.metadata.labels, &current.spec);
+        let mine = current.metadata.managed_by.as_ref() == Some(&self.manager);
+        let after = match put(&client, true).await {
+            Ok(dry) if !dry.changed && mine => return Ok(Outcome::Unchanged),
+            Ok(dry) => document(&dry.object.metadata.labels, &dry.object.spec),
+            Err(error) if too_early(&error) => wanted.body.document(),
+            Err(error) => return Err(error),
+        };
+        if !self.options.dry_run {
+            put(&client, false).await?;
+        }
+        let mut fields = differences(&before, &after);
+        if !mine {
+            fields.insert(0, "managedBy".into());
+        }
+        Ok(Outcome::Updated { fields })
+    }
+
+    async fn prune<K: Declarable>(&mut self, manifest: &Manifest) {
+        let owns = match K::REACH {
+            Reach::Fleet => self.owns_policy,
+            Reach::Node => self.node.is_some(),
+        };
+        if !self.options.prune || !owns {
+            return;
+        }
+        let existing = match patiently(async || K::list(self.client).await).await {
+            Ok(existing) => existing,
+            // What cannot be listed because it does not exist yet has nothing to prune.
+            Err(error) if is_code(&error, ProblemCode::NotImplemented) => return,
+            Err(error) => return self.record(K::FIELD.into(), None, Err(error)),
+        };
+        let wanted = K::wanted(manifest);
+        for object in existing {
+            let metadata = &object.metadata;
+            let declared = wanted.iter().any(|wanted| wanted.is(metadata));
+            let mine = metadata.managed_by.as_ref() == Some(&self.manager);
+            if declared || !mine || object.deleted {
+                continue;
+            }
+            let entry = format!("{}.{}", K::FIELD, metadata.name);
+            let project = metadata.project.clone();
+            let outcome = self.remove::<K>(object).await;
+            self.record(entry, project, outcome);
+        }
+    }
+
+    async fn remove<K: Declarable>(
+        &self,
+        object: Existing<K::Spec>,
+    ) -> Result<Outcome, ClientError> {
+        let Existing { metadata, spec, .. } = object;
+        let client = self.client.if_match(&metadata.resource_version)?;
+        if K::ENROLLED {
+            let query = PutQuery {
+                project: metadata.project,
+                dry_run: self.options.dry_run,
+                release: true,
+                ..PutQuery::default()
+            };
+            let body = K::Body::new(metadata.labels, spec);
+            let release =
+                async || K::put(&client, &metadata.name, query.clone(), body.clone()).await;
+            return patiently(release).await.map(|_| Outcome::Released);
+        }
+        let query = DeleteQuery {
+            project: metadata.project,
+            dry_run: self.options.dry_run,
+            force: false,
+        };
+        let delete = async || K::delete(&client, &metadata.name, query.clone()).await;
+        match patiently(delete).await {
+            Err(ClientError::Api(problem))
+                if matches!(
+                    problem.code,
+                    ProblemCode::Conflict | ProblemCode::Unprocessable
+                ) =>
+            {
+                Ok(Outcome::Kept(*problem))
+            }
+            // Something else may have deleted it since it was listed.
+            Err(error) if !is_code(&error, ProblemCode::NotFound) => Err(error),
+            _ => Ok(Outcome::Deleted),
+        }
+    }
+}

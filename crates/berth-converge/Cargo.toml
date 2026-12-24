@@ -8,15 +8,22 @@ description = "Makes a node or fleet match a manifest, through the API only"
 
 [dependencies]
 berth-api.workspace = true
+berth-auth.workspace = true
 berth-client.workspace = true
 berth-types.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["time"] }
-tracing.workspace = true
 
 [dev-dependencies]
+berth-fleet-core.workspace = true
+berth-transport.workspace = true
+bytes.workspace = true
+http.workspace = true
+http-body-util.workspace = true
+hyper.workspace = true
+serde_urlencoded.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 
 [lints]

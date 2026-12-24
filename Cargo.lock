@@ -552,13 +552,20 @@ name = "berth-converge"
 version = "0.1.0"
 dependencies = [
  "berth-api",
+ "berth-auth",
  "berth-client",
+ "berth-fleet-core",
+ "berth-transport",
  "berth-types",
+ "bytes",
+ "http",
+ "http-body-util",
+ "hyper",
  "serde",
  "serde_json",
+ "serde_urlencoded",
  "thiserror 2.0.24",
  "tokio",
- "tracing",
 ]
 
 [[package]]
