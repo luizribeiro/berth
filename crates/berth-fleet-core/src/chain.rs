@@ -1,10 +1,11 @@
-use std::collections::BTreeMap;
+use std::{cmp::Ordering, collections::BTreeMap};
 
 use berth_auth::Signed;
 use berth_types::{Blake3, Epoch, NodeId, UnixMillis};
 
 use crate::{
-    Change, Genesis, Origin, Removed, Roster, RosterError, RosterOp, Tombstone, state::State,
+    Change, Genesis, Origin, Removed, Roster, RosterError, RosterOp, Tombstone,
+    state::{State, outdated},
 };
 
 /// The signed records behind a [`Roster`], in the form in which nodes store and exchange them.
@@ -14,6 +15,19 @@ pub struct ChainStore {
     changes: Vec<Signed<Change>>,
     tombstones: BTreeMap<Removed, Signed<Tombstone>>,
     roster: Roster,
+}
+
+/// What [`follow`] made of the changes that another node sent.
+#[derive(Clone, Debug)]
+pub struct Followed {
+    pub chain: ChainStore,
+    /// How many of the last changes in `chain` are new.
+    pub added: usize,
+    /// Changes that a new epoch left behind. [`RosterOp::removal`] says which keys come back with
+    /// them, unless an authority buries those.
+    pub dropped: Vec<Signed<Change>>,
+    /// Why the rest of the incoming changes was not taken.
+    pub stopped: Option<RosterError>,
 }
 
 impl ChainStore {
@@ -106,16 +120,130 @@ impl ChainStore {
     }
 }
 
+/// Decides which changes to follow when another node sends some. `incoming` is a run of changes in
+/// order, the first of which follows genesis or a change that this node has. It must reach the other
+/// node's head, because a run that ends before the change of epoch looks like a fork.
+///
+/// The highest epoch wins, because only an authority can open one. If two were opened with the same
+/// number, the opening with the smaller digest wins, so every node decides alike. Within an epoch
+/// there is one home node and no choice: a fork there is refused.
+///
+/// Changes are dropped only for an authority that this node still knows as one. A key could otherwise
+/// go back to before its own removal.
+pub fn follow(chain: &ChainStore, incoming: &[Signed<Change>]) -> Result<Followed, RosterError> {
+    let unchanged = |stopped| Followed {
+        chain: chain.clone(),
+        added: 0,
+        dropped: Vec::new(),
+        stopped,
+    };
+    let Some(first) = incoming.first() else {
+        return Ok(unchanged(None));
+    };
+    // Its signature is checked below, against the state that it follows.
+    let first = first.peek_unverified().map_err(outdated)?;
+    let known = chain.changes.len() as u64;
+    let base = (first.seq.checked_sub(1).filter(|base| *base <= known)).ok_or(
+        RosterError::OutOfOrder {
+            expected: known + 1,
+            got: first.seq,
+        },
+    )?;
+    if first.prev != chain.digest_at(base) {
+        return Err(RosterError::Fork);
+    }
+    let after = chain.after(base);
+    let same = (after.iter().zip(incoming))
+        .take_while(|(own, other)| own.digest() == other.digest())
+        .count();
+    let (dropped, incoming) = (&after[same..], &incoming[same..]);
+    let kept = &chain.changes[..chain.changes.len() - dropped.len()];
+    if incoming.is_empty() {
+        return Ok(unchanged(None));
+    }
+
+    let ours = chain.roster.state();
+    let mut state = if dropped.is_empty() {
+        ours.clone()
+    } else {
+        State::replay(&chain.genesis, kept)?
+    };
+    let (mut verified, mut vouched) = (0, 0);
+    let mut stopped = None;
+    let mut opener = None;
+    for change in incoming {
+        let by_authority = state.authorities.contains_key(change.claimed_key());
+        if let Err(error) = state.advance(change) {
+            stopped = Some(error);
+            break;
+        }
+        verified += 1;
+        if state.opening == state.head {
+            opener.get_or_insert(change.claimed_key());
+        }
+        // An authority that signs a change has seen the ones before it. What a buried home signed
+        // after the last such change has nobody else's word for it.
+        if by_authority || !state.is_buried(&state.home, chain.roster.buried()) {
+            vouched = verified;
+        }
+    }
+    if vouched < verified {
+        stopped.get_or_insert(RosterError::NotAllowed);
+    }
+    if vouched == 0 {
+        return Ok(unchanged(stopped));
+    }
+    let changes = [kept, &incoming[..vouched]].concat();
+    if vouched < incoming.len() {
+        state = State::replay(&chain.genesis, &changes)?;
+    }
+    if !dropped.is_empty() {
+        if opener.is_some_and(|key| !ours.authorities.contains_key(key)) {
+            return Err(RosterError::NotAllowed);
+        }
+        let wins = match state.epoch.cmp(&ours.epoch) {
+            Ordering::Equal if state.opening == ours.opening => return Err(RosterError::Fork),
+            Ordering::Equal => state.opening < ours.opening,
+            other => other.is_gt(),
+        };
+        if !wins {
+            return Ok(unchanged(stopped));
+        }
+    }
+    Ok(Followed {
+        added: vouched,
+        dropped: dropped.to_vec(),
+        stopped,
+        chain: ChainStore {
+            genesis: chain.genesis.clone(),
+            changes,
+            tombstones: chain.tombstones.clone(),
+            roster: Roster::new(state, chain.roster.buried().clone()),
+        },
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use berth_auth::{KeyDirectory as _, SignerId, VerifyError};
     use berth_types::TokenId;
+    use proptest::prelude::*;
 
     use super::*;
-    use crate::testing::{ATTIC, CI, HOME, Lab, ROOT, name, node, public, put_user};
+    use crate::testing::{
+        ATTIC, CELLAR, CI, HOME, Lab, NOW, ROOT, name, node, public, put_user, sign,
+    };
 
     fn ci() -> SignerId {
         SignerId::Token(TokenId::from_digest(&public(CI).digest()))
+    }
+
+    /// An authority moves the home and drops everything after the change `last_good`.
+    fn moved(lab: &Lab, to: u8, last_good: u64) -> Lab {
+        let transfer = sign(ROOT, &lab.0.transfer_home(node(to), last_good, NOW));
+        let followed = follow(&lab.0, &[transfer]).unwrap();
+        assert_eq!((followed.added, followed.stopped), (1, None));
+        Lab(followed.chain)
     }
 
     fn same(left: &ChainStore, right: &ChainStore) -> bool {
@@ -171,6 +299,199 @@ mod tests {
     }
 
     #[test]
+    fn a_node_that_was_away_catches_up() {
+        let mut lab = Lab::new();
+        let old = lab.clone();
+        for user in ["carol", "dave"] {
+            lab.push(HOME, put_user(user));
+        }
+        let seq = old.roster().head().1;
+        // Overlapping with what the node has is fine.
+        for (from, added) in [(seq, 2), (seq - 3, 2), (0, 2)] {
+            let followed = follow(&old.0, lab.0.after(from)).unwrap();
+            assert_eq!((followed.added, followed.stopped), (added, None));
+            assert!(followed.dropped.is_empty());
+            assert!(same(&followed.chain, &lab.0));
+        }
+        let followed = follow(&lab.0, old.0.changes()).unwrap();
+        assert_eq!(followed.added, 0);
+        assert!(same(&followed.chain, &lab.0));
+        assert_eq!(follow(&lab.0, &[]).unwrap().added, 0);
+
+        let gap = follow(&old.0, lab.0.after(seq + 1)).unwrap_err();
+        let expected = RosterError::OutOfOrder {
+            expected: seq + 1,
+            got: seq + 2,
+        };
+        assert_eq!(gap, expected);
+    }
+
+    #[test]
+    fn a_fork_within_an_epoch_is_refused() {
+        let base = Lab::new();
+        let (mut left, mut right) = (base.clone(), base.clone());
+        left.push(HOME, put_user("carol"));
+        right.push(HOME, put_user("dave"));
+        right.push(HOME, put_user("erin"));
+        let seq = base.roster().head().1;
+        for (own, other) in [(&left, &right), (&right, &left)] {
+            let error = follow(&own.0, other.0.after(seq)).unwrap_err();
+            assert_eq!(error, RosterError::Fork);
+        }
+        let error = follow(&left.0, right.0.after(seq + 1)).unwrap_err();
+        assert_eq!(error, RosterError::Fork);
+    }
+
+    #[test]
+    fn the_changes_before_a_bad_one_are_kept() {
+        let mut lab = Lab::new();
+        let old = lab.clone();
+        lab.push(HOME, put_user("carol"));
+        let good = lab.0.after(old.roster().head().1)[0].clone();
+        let forged = sign(ATTIC, &lab.change(put_user("dave")));
+        let followed = follow(&old.0, &[good, forged]).unwrap();
+        assert_eq!(followed.added, 1);
+        assert_eq!(followed.stopped, Some(RosterError::NotAllowed));
+        assert!(same(&followed.chain, &lab.0));
+    }
+
+    #[test]
+    fn a_new_epoch_drops_what_a_stolen_home_signed() {
+        let good = Lab::new();
+        let last_good = good.roster().head().1;
+        let mut stolen = good.clone();
+        stolen.push(HOME, RosterOp::RevokeKey { id: ci() });
+        stolen.push(HOME, put_user("mallory"));
+        let after = moved(&stolen, CELLAR, last_good);
+        assert_eq!(after.roster().head().0, Epoch(1));
+        assert_eq!(after.roster().home(), node(CELLAR));
+
+        let followed = follow(&stolen.0, after.0.after(last_good)).unwrap();
+        assert!(same(&followed.chain, &after.0));
+        assert_eq!(followed.dropped, stolen.0.after(last_good));
+        let removals: Vec<_> = (followed.dropped.iter())
+            .filter_map(|change| change.peek_unverified().unwrap().op.removal())
+            .collect();
+        assert_eq!(removals, [Removed::Key(ci())]);
+        assert!(!after.roster().policy().users.contains_key(&name("mallory")));
+
+        // The old home goes on, and nobody listens.
+        let mut deaf = stolen.clone();
+        for user in ["trudy", "eve"] {
+            deaf.push(HOME, put_user(user));
+        }
+        let followed = follow(&after.0, deaf.0.after(last_good)).unwrap();
+        assert_eq!(followed.added, 0);
+        assert!(same(&followed.chain, &after.0));
+        let mut continued = after.clone();
+        let result = continued.try_push(HOME, put_user("eve"));
+        assert_eq!(result, Err(RosterError::NotAllowed));
+    }
+
+    #[test]
+    fn a_removed_authority_cannot_go_back_to_before_its_removal() {
+        let mut lab = Lab::new();
+        let add = RosterOp::AddAuthority {
+            key: public(11),
+            name: name("spare"),
+            assurance: crate::Assurance::Hardware,
+        };
+        lab.push(ROOT, add);
+        let before = lab.clone();
+        let seq = before.roster().head().1;
+        lab.push(ROOT, RosterOp::RemoveAuthority { key: public(11) });
+
+        let transfer = before.0.transfer_home(node(ATTIC), seq, NOW);
+        let mut stolen = before.clone();
+        stolen.0.append(sign(11, &transfer)).unwrap();
+        // An authority of its own choice does not help it either.
+        let friend = RosterOp::AddAuthority {
+            key: public(12),
+            name: name("friend"),
+            assurance: crate::Assurance::Hardware,
+        };
+        stolen.push(11, friend);
+        stolen.push(12, RosterOp::TransferHome { node: node(CELLAR) });
+        let error = follow(&lab.0, stolen.0.changes()).unwrap_err();
+        assert_eq!(error, RosterError::NotAllowed);
+
+        // Whoever has not heard of the removal follows, until an authority opens a higher epoch.
+        let fooled = follow(&before.0, stolen.0.changes()).unwrap().chain;
+        assert!(same(&fooled, &stolen.0));
+        let mut healed = lab.clone();
+        let transfer = Change {
+            epoch: Epoch(9),
+            ..lab.0.transfer_home(node(HOME), seq + 1, NOW)
+        };
+        healed.0.append(sign(ROOT, &transfer)).unwrap();
+        let followed = follow(&fooled, healed.0.changes()).unwrap();
+        assert!(same(&followed.chain, &healed.0));
+    }
+
+    #[test]
+    fn nobody_follows_a_buried_home() {
+        let base = Lab::new();
+        let mut warned = base.clone();
+        warned.bury(Removed::Node(node(HOME)));
+        let mut stolen = base.clone();
+        stolen.push(HOME, put_user("mallory"));
+        let seq = base.roster().head().1;
+        let followed = follow(&warned.0, stolen.0.after(seq)).unwrap();
+        assert_eq!(followed.added, 0);
+        assert_eq!(followed.stopped, Some(RosterError::NotAllowed));
+
+        // An authority's word covers what came before it and nothing after.
+        let spare = RosterOp::AddAuthority {
+            key: public(11),
+            name: name("spare"),
+            assurance: crate::Assurance::Hardware,
+        };
+        let mut witnessed = stolen.clone();
+        witnessed.push(ROOT, spare);
+        let mut more = witnessed.clone();
+        more.push(HOME, put_user("trudy"));
+        let followed = follow(&warned.0, more.0.after(seq)).unwrap();
+        assert_eq!(followed.added, 2);
+        assert_eq!(followed.stopped, Some(RosterError::NotAllowed));
+        witnessed.bury(Removed::Node(node(HOME)));
+        assert!(same(&followed.chain, &witnessed.0));
+
+        // With an authority's change after it, the same change has a witness.
+        let after = moved(&stolen, CELLAR, stolen.roster().head().1);
+        let followed = follow(&warned.0, after.0.after(seq)).unwrap();
+        assert_eq!((followed.added, followed.stopped), (2, None));
+        assert!(
+            followed
+                .chain
+                .roster()
+                .policy()
+                .users
+                .contains_key(&name("mallory"))
+        );
+        assert_eq!(followed.chain.roster().node(&node(HOME)), None);
+    }
+
+    #[test]
+    fn nodes_agree_on_one_of_two_openings() {
+        let base = Lab::new();
+        let seq = base.roster().head().1;
+        let mut left = moved(&base, ATTIC, seq);
+        left.push(ATTIC, put_user("carol"));
+        let right = moved(&base, CELLAR, seq);
+        let by_left = follow(&left.0, right.0.after(seq)).unwrap();
+        let by_right = follow(&right.0, left.0.after(seq)).unwrap();
+        assert!(same(&by_left.chain, &by_right.chain));
+        let openings = [&left, &right].map(|lab| lab.0.after(seq)[0].digest());
+        let winner = by_left.chain.after(seq)[0].digest();
+        assert_eq!(Some(winner), openings.into_iter().min());
+        assert_eq!((by_left.added == 0), (by_right.added != 0));
+        assert_eq!(
+            by_left.dropped.len() + by_right.dropped.len(),
+            by_left.dropped.len().max(1)
+        );
+    }
+
+    #[test]
     fn any_changed_bit_in_a_chain_is_noticed() {
         let mut lab = Lab::new();
         let old = lab.clone();
@@ -189,5 +510,41 @@ mod tests {
         }
         let garbage = Signed::<Change>::from_token("AAAA").unwrap_err();
         assert!(matches!(garbage, VerifyError::Malformed), "{garbage}");
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(24))]
+
+        /// Nodes hear of the same branches in any order, and of burials at any time.
+        #[test]
+        fn every_order_of_news_ends_in_the_same_roster(
+            order in Just((0..5usize).collect::<Vec<_>>()).prop_shuffle(),
+        ) {
+            let base = Lab::new();
+            let seq = base.roster().head().1;
+            let mut stolen = base.clone();
+            stolen.push(HOME, put_user("mallory"));
+            let mut attic = moved(&stolen, ATTIC, seq);
+            attic.push(ATTIC, put_user("carol"));
+            let cellar = moved(&stolen, CELLAR, seq + 1);
+            let mut last = moved(&attic, CELLAR, seq + 1);
+            last.push(CELLAR, RosterOp::RemoveNode { node: node(HOME) });
+
+            let branches = [&stolen, &attic, &cellar, &last];
+            let mut node_state = base;
+            for event in order {
+                match branches.get(event) {
+                    Some(branch) => {
+                        // A refusal is as good as a branch that lost.
+                        if let Ok(followed) = follow(&node_state.0, branch.0.changes()) {
+                            node_state = Lab(followed.chain);
+                        }
+                    }
+                    None => drop(node_state.bury(Removed::Key(ci()))),
+                }
+            }
+            last.bury(Removed::Key(ci()));
+            prop_assert!(same(&node_state.0, &last.0));
+        }
     }
 }

@@ -17,7 +17,7 @@ mod testing;
 #[cfg(test)]
 mod vectors;
 
-pub use chain::ChainStore;
+pub use chain::{ChainStore, Followed, follow};
 pub use change::{
     Assurance, Change, Genesis, KeyBinding, KeyEvidence, KeyGrant, KeyOwner, Origin, Removed,
     RosterOp, Tombstone,
