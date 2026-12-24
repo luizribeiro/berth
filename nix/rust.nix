@@ -28,14 +28,17 @@
         src = sourceWith [ ];
         strictDeps = true;
       };
-      cargoArtifacts = craneLib.buildDepsOnly commonArgs;
+      depsOf = profile: craneLib.buildDepsOnly (commonArgs // { CARGO_PROFILE = profile; });
+      cargoArtifacts = depsOf "release";
       withArtifacts = args: commonArgs // { inherit cargoArtifacts; } // args;
 
-      # The binaries of `crates`, the first of which names the package.
-      berthBuild =
+      # The binaries of `crates`, the first of which names the package. `override` changes these
+      # arguments, for example the cargo profile.
+      berthBuild = lib.makeOverridable (
         {
           crates,
           features ? [ ],
+          profile ? "release",
           ...
         }@args:
         craneLib.buildPackage (
@@ -47,14 +50,18 @@
                 ++ map (name: "--package ${name}") crates
                 ++ lib.optional (features != [ ]) "--features ${lib.concatStringsSep "," features}"
               );
+              CARGO_PROFILE = profile;
+              cargoArtifacts = depsOf profile;
               doCheck = false;
             }
             // removeAttrs args [
               "crates"
               "features"
+              "profile"
             ]
           )
-        );
+        )
+      );
     in
     {
       _module.args = { inherit rustToolchain berthBuild; };
