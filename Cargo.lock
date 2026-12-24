@@ -910,13 +910,16 @@ dependencies = [
  "http-body-util",
  "hyper",
  "hyper-util",
+ "postcard",
  "proptest",
+ "serde",
  "sha2",
  "tempfile",
  "thiserror 2.0.24",
  "tokio",
  "tokio-tungstenite 0.30.0",
  "tokio-util",
+ "toml",
  "tracing",
 ]
 
