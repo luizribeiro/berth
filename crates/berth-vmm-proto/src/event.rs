@@ -1,10 +1,10 @@
 use std::collections::BTreeMap;
 
-use berth_caps::CapSet;
-use berth_types::{DeviceSlot, GuestReport, MachineType, SemVer};
+use berth_caps::{CapSet, known_caps};
+use berth_types::{DeviceSlot, GuestReport, Incarnation, MachineType, SemVer};
 use serde::{Deserialize, Serialize};
 
-use crate::{InstanceId, RunState, StopCause, StreamId};
+use crate::{MAX_AGENT_TEXT, RunState, StopCause, StopMode, StreamId, clean, wire};
 
 /// Events are hints; [`Observed`] is the truth, and always comes first after a connect.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -14,7 +14,7 @@ pub enum VmmEvent {
     Observed(Observed),
     State(RunState),
     Hint(Hint),
-    /// Sent exactly once per instance.
+    /// Sent at most once. A client that connects later learns it from `Observed`.
     Exited {
         cause: StopCause,
     },
@@ -26,32 +26,79 @@ pub enum VmmEvent {
         reason: CloseReason,
     },
     Agent(AgentEvent),
+    #[serde(other, deserialize_with = "wire::ignored")]
+    Unknown,
 }
 
-/// Rebuilt by the proxy from what the guest sent, with every string cut to
-/// [`MAX_AGENT_STRING`] bytes.
+/// Rebuilt by the proxy from what the guest's agent sent. Reading one caps its text and lists again,
+/// because the proxy runs as the VM's account.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "t", content = "c", rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum AgentEvent {
-    Ready { version: String, boot_id: String },
+    Ready {
+        #[serde(deserialize_with = "wire::agent_text")]
+        version: String,
+        #[serde(deserialize_with = "wire::agent_text")]
+        boot_id: String,
+    },
+    #[serde(deserialize_with = "wire::report")]
     Report(Box<GuestReport>),
-    Lost { reason: String },
+    Lost {
+        #[serde(deserialize_with = "wire::agent_text")]
+        reason: String,
+    },
+    #[serde(other, deserialize_with = "wire::ignored")]
+    Unknown,
 }
 
-pub const MAX_AGENT_STRING: usize = 256;
+impl AgentEvent {
+    pub fn ready(version: &str, boot_id: &str) -> Self {
+        Self::Ready {
+            version: clean(version, MAX_AGENT_TEXT),
+            boot_id: clean(boot_id, MAX_AGENT_TEXT),
+        }
+    }
+
+    pub fn report(mut report: GuestReport) -> Self {
+        wire::clean_report(&mut report);
+        Self::Report(Box::new(report))
+    }
+
+    pub fn lost(reason: &str) -> Self {
+        Self::Lost {
+            reason: clean(reason, MAX_AGENT_TEXT),
+        }
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Observed {
     pub run: RunState,
-    pub instance: InstanceId,
-    pub vmm_version: SemVer,
+    pub incarnation: Incarnation,
+    /// Known once the VMM has said it.
+    pub vmm_version: Option<SemVer>,
     pub machine: Option<MachineType>,
     pub devices: Vec<DeviceSlot>,
-    pub instance_caps: CapSet,
+    #[serde(deserialize_with = "known_caps")]
+    pub caps: CapSet,
     /// Console bytes dropped because a reader was too slow.
     pub console_lost_bytes: BTreeMap<StreamId, u64>,
+}
+
+impl Observed {
+    /// What an endpoint knows before the VMM has answered anything but its state.
+    pub const fn new(run: RunState, incarnation: Incarnation) -> Self {
+        Self {
+            run,
+            incarnation,
+            vmm_version: None,
+            machine: None,
+            devices: Vec::new(),
+            caps: CapSet::new(),
+            console_lost_bytes: BTreeMap::new(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -60,12 +107,14 @@ pub struct Observed {
 pub enum Hint {
     GuestShutdown {
         guest_initiated: bool,
+        #[serde(default, deserialize_with = "wire::optional_text")]
         reason: Option<String>,
     },
     Reset {
         guest_initiated: bool,
     },
     GuestPanicked {
+        #[serde(default, deserialize_with = "wire::optional_text")]
         info: Option<String>,
     },
     Watchdog,
@@ -74,12 +123,44 @@ pub enum Hint {
         no_space: bool,
     },
     VmmFault {
+        #[serde(default, deserialize_with = "wire::optional_text")]
         detail: Option<String>,
     },
+    /// The VM goes on without it.
     SidecarExited {
+        #[serde(deserialize_with = "wire::text")]
         role: String,
         code: Option<i32>,
     },
+    /// The endpoint told the VMM to stop.
+    HostStop {
+        mode: StopMode,
+    },
+    #[serde(other, deserialize_with = "wire::ignored")]
+    Unknown,
+}
+
+impl Hint {
+    /// Why the VMM ended, if it ended after this and without a signal.
+    pub fn cause(&self) -> Option<StopCause> {
+        match self {
+            Self::GuestShutdown {
+                guest_initiated: true,
+                ..
+            } => Some(StopCause::GuestPoweroff),
+            Self::GuestPanicked { info } => Some(StopCause::GuestPanic { info: info.clone() }),
+            Self::Watchdog => Some(StopCause::WatchdogFired),
+            Self::VmmFault { detail } => Some(StopCause::VmmFault {
+                detail: detail.clone(),
+            }),
+            Self::HostStop {
+                mode: StopMode::Quit,
+            } => Some(StopCause::HostRequested {
+                mode: StopMode::Quit,
+            }),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -90,6 +171,10 @@ pub enum CloseReason {
     PeerClosed,
     Refused,
     TooSlow,
+    #[serde(deserialize_with = "wire::text")]
     Io(String),
+    #[serde(deserialize_with = "wire::text")]
     Protocol(String),
+    #[serde(other, deserialize_with = "wire::ignored")]
+    Unknown,
 }

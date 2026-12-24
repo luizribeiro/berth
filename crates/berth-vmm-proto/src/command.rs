@@ -1,9 +1,28 @@
-use berth_types::GuestMetadata;
+use berth_caps::Cap;
+use berth_types::{ExecRequest, GuestMetadata};
 use serde::{Deserialize, Serialize};
+
+use crate::{Phase, wire};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct CmdId(pub u64);
+
+/// Hands out command ids. An endpoint repeats its old reply to an id that it has seen, and it outlives
+/// its clients, so every client process starts at a random number.
+#[derive(Debug)]
+pub struct CmdIds(u64);
+
+impl CmdIds {
+    pub const fn starting_at(random: u64) -> Self {
+        Self(random)
+    }
+
+    pub const fn allocate(&mut self) -> CmdId {
+        self.0 = self.0.wrapping_add(1);
+        CmdId(self.0)
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
@@ -19,6 +38,7 @@ pub enum VmmCommand {
     Probe,
     Pause,
     Resume,
+    /// The guest runs afterwards, also when it was paused.
     Reset,
     Stop(StopMode),
     OpenStream {
@@ -29,39 +49,106 @@ pub enum VmmCommand {
         stream: StreamId,
     },
     QueryStats,
+    /// Stops waiting for a command. What it asked for may still happen.
     Cancel {
         cmd: CmdId,
     },
     Agent(AgentCommand),
+    #[serde(other, deserialize_with = "wire::ignored")]
+    Unknown,
 }
 
-/// For the agent in the guest. The proxy speaks to it, so nobody else reads what it answers.
+/// For the agent in the guest. The proxy speaks to it, so nobody else reads its frames.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "t", content = "c", rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum AgentCommand {
+    /// `Ack::Done` means that the guest agreed, not that it is down.
     Shutdown {
         reboot: bool,
     },
-    /// Answered by [`crate::AgentEvent::Report`].
+    /// Answered by [`crate::AgentEvent::Report`], then `Ack::Done`.
     Report,
     SetMetadata(GuestMetadata),
+    #[serde(other, deserialize_with = "wire::ignored")]
+    Unknown,
 }
 
 /// Killing is a signal from the host, never a command.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum StopMode {
+    /// Presses the power button. `Ack::Done` means pressed, and a guest may ignore it.
     Acpi,
+    /// Ends the VMM, whatever the guest does.
     Quit,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "t", content = "c", rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum StreamKind {
-    Serial { port: u8 },
+    Serial {
+        port: u8,
+        /// Replays up to this many bytes of earlier output first.
+        replay: u32,
+    },
+    /// Carries the frames of [`crate::encode_exec`].
+    Exec(ExecRequest),
+    /// To 127.0.0.1 inside the guest.
+    Connect { port: u16 },
+    /// Has no wire form: a client that could dial any vsock port could speak to the guest's agent in
+    /// the proxy's place.
+    #[serde(skip)]
     Vsock { port: u32 },
+    #[serde(other, deserialize_with = "wire::ignored")]
+    Unknown,
+}
+
+impl VmmCommand {
+    /// The capability without which the command is `Unsupported`.
+    pub const fn needs(&self) -> Option<Cap> {
+        match self {
+            Self::Pause | Self::Resume => Some(Cap::Pause),
+            Self::Reset => Some(Cap::Reset),
+            Self::Stop(StopMode::Acpi) => Some(Cap::AcpiShutdown),
+            Self::OpenStream {
+                kind: StreamKind::Serial { .. },
+                ..
+            } => Some(Cap::SerialConsole),
+            Self::OpenStream { .. } | Self::Agent(_) => Some(Cap::VsockChannel),
+            _ => None,
+        }
+    }
+
+    /// Changes the state of the VMM. Only one such command runs at a time.
+    pub const fn is_lifecycle(&self) -> bool {
+        matches!(
+            self,
+            Self::Bringup | Self::Pause | Self::Resume | Self::Reset | Self::Stop(_)
+        )
+    }
+
+    /// Needs the guest's agent.
+    pub const fn is_for_agent(&self) -> bool {
+        matches!(
+            self,
+            Self::Agent(_)
+                | Self::OpenStream {
+                    kind: StreamKind::Exec(_) | StreamKind::Connect { .. },
+                    ..
+                }
+        )
+    }
+
+    pub const fn phase(&self) -> Phase {
+        match self {
+            Self::Bringup => Phase::Bringup,
+            Self::Stop(_) => Phase::Stop,
+            Self::OpenStream { .. } | Self::CloseStream { .. } => Phase::Stream,
+            _ => Phase::Command,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -74,6 +161,8 @@ pub enum Ack {
     BroughtUp,
     Stream(StreamEnd),
     Stats(VmStats),
+    #[serde(other, deserialize_with = "wire::ignored")]
+    Unknown,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -85,7 +174,7 @@ pub enum StreamEnd {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(default)]
 pub struct VmStats {
     pub block_read_bytes: u64,
     pub block_written_bytes: u64,
