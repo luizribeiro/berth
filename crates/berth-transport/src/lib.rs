@@ -3,6 +3,8 @@
 #![allow(clippy::todo)]
 
 mod memory;
+#[cfg(test)]
+mod testing;
 mod traits;
 mod unix;
 

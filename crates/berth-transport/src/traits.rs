@@ -3,7 +3,7 @@ use std::{io, sync::Arc};
 use async_trait::async_trait;
 use berth_auth::Signed;
 use berth_fleet_core::{Admitted, HelloAudience, NodeAddr, PeerHello, RosterError};
-use berth_types::{Incarnation, VmId};
+use berth_types::{Incarnation, NodeId, VmId};
 use tokio::io::{AsyncRead, AsyncWrite};
 
 pub trait Io: AsyncRead + AsyncWrite + Send + Unpin {}
@@ -30,6 +30,19 @@ pub enum PeerIdentity {
     },
     /// Tests only.
     Memory,
+}
+
+impl PeerIdentity {
+    /// The roster node at the other end, if it is one.
+    pub fn node(&self) -> Option<NodeId> {
+        match self {
+            Self::Endpoint {
+                admitted: Admitted::Node(node),
+                ..
+            } => Some(*node),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -71,7 +84,7 @@ pub trait Dialer: Send + Sync {
 
 #[async_trait]
 pub trait Listener: Send + Sync {
-    /// `None` once the listener is closed.
+    /// `None` once the listener is closed. Must be cancel safe: a dropped call loses no stream.
     async fn accept(&self) -> Option<Incoming>;
 }
 
