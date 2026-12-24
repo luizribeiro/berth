@@ -1,0 +1,97 @@
+use std::{io, sync::Arc};
+
+use async_trait::async_trait;
+use berth_auth::{HelloAudience, PeerHello, Signed};
+use berth_fleet_core::{Admitted, NodeAddr, RosterError};
+use berth_types::{Incarnation, VmId};
+use tokio::io::{AsyncRead, AsyncWrite};
+
+pub trait Io: AsyncRead + AsyncWrite + Send + Unpin {}
+
+impl<T: AsyncRead + AsyncWrite + Send + Unpin> Io for T {}
+
+pub type BoxIo = Box<dyn Io>;
+
+/// Established by the kernel, the transport's handshake or the socket's owner, never by the peer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PeerIdentity {
+    Unix {
+        uid: u32,
+        gid: u32,
+        pid: Option<u32>,
+    },
+    Endpoint {
+        key: [u8; 32],
+        admitted: Admitted,
+    },
+    Guest {
+        vm: VmId,
+        incarnation: Incarnation,
+    },
+    /// Tests only.
+    Memory,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PathInfo {
+    Local,
+    Direct,
+    Relay { url: String },
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum DialError {
+    #[error("no route to the node: {0}")]
+    Unreachable(String),
+    #[error("the node answered with another key")]
+    WrongPeer,
+    #[error("the node refused this endpoint: {0}")]
+    NotAdmitted(String),
+    #[error("timed out")]
+    Timeout,
+    #[error("the transport is misconfigured: {0}")]
+    Config(String),
+    #[error(transparent)]
+    Io(#[from] io::Error),
+}
+
+#[async_trait]
+pub trait Connection: Send + Sync {
+    fn peer(&self) -> &PeerIdentity;
+    /// Opens a new stream. Each stream carries one HTTP/1.1 connection.
+    async fn open(&self) -> io::Result<BoxIo>;
+    fn path(&self) -> PathInfo;
+}
+
+/// Keeps connections open and shares them between callers.
+#[async_trait]
+pub trait Dialer: Send + Sync {
+    async fn dial(&self, to: &NodeAddr) -> Result<Arc<dyn Connection>, DialError>;
+}
+
+#[async_trait]
+pub trait Listener: Send + Sync {
+    /// `None` once the listener is closed.
+    async fn accept(&self) -> Option<Incoming>;
+}
+
+pub struct Incoming {
+    pub io: BoxIo,
+    pub peer: PeerIdentity,
+}
+
+/// Signs the hello that introduces an endpoint whose key is not in the roster.
+pub trait HelloSource: Send + Sync {
+    fn hello(&self, endpoint: &[u8; 32], audience: HelloAudience) -> Option<Signed<PeerHello>>;
+}
+
+/// Decides which endpoints may connect. Backed by the roster.
+pub trait PeerAdmission: Send + Sync {
+    fn node(&self, key: &[u8; 32]) -> Option<Admitted>;
+    fn hello(
+        &self,
+        hello: &Signed<PeerHello>,
+        key: &[u8; 32],
+        audience: &HelloAudience,
+    ) -> Result<Admitted, RosterError>;
+}
