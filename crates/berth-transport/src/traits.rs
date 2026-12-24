@@ -98,7 +98,16 @@ pub trait HelloSource: Send + Sync {
     fn hello(&self, endpoint: &[u8; 32], audience: HelloAudience) -> Option<Signed<PeerHello>>;
 }
 
-/// Decides which endpoints may connect. Backed by the roster.
+/// For a node, whose endpoint key is in the roster.
+pub struct NoHello;
+
+impl HelloSource for NoHello {
+    fn hello(&self, _endpoint: &[u8; 32], _audience: HelloAudience) -> Option<Signed<PeerHello>> {
+        None
+    }
+}
+
+/// Decides which endpoints may connect. [`RosterAdmission`](crate::RosterAdmission) asks a roster.
 pub trait PeerAdmission: Send + Sync {
     fn node(&self, key: &[u8; 32]) -> Option<Admitted>;
     fn hello(
@@ -107,4 +116,6 @@ pub trait PeerAdmission: Send + Sync {
         key: &[u8; 32],
         audience: &HelloAudience,
     ) -> Result<Admitted, RosterError>;
+    /// Asked again while the peer is connected, so that a removed one does not stay.
+    fn still(&self, admitted: &Admitted, key: &[u8; 32]) -> bool;
 }
