@@ -2,9 +2,9 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use berth_api::{
-    AcceptInvite, AppendChange, Applied, ClaimFleet, CreateInvite, Fleet, Invite, JoinFleet, Node,
-    NodeSettings, NodeSettingsObject, NodeSpec, Problem, PutRequest, Relay, RelaySpec, RosterHead,
-    RosterPage, RosterQuery,
+    AcceptInvite, AppendChange, Applied, AuthorityInfo, ClaimFleet, CreateInvite, Fleet, Invite,
+    JoinFleet, Node, NodeSettings, NodeSettingsObject, NodeSpec, Problem, ProblemCode, PutRequest,
+    Relay, RelaySpec, RosterHead, RosterPage, RosterQuery,
 };
 use berth_auth::{NodeRef, Nodes, Permit, Principal, Signed, Target};
 use berth_fleet_core::{Origin, Roster, RosterOp, VmRecord};
@@ -18,25 +18,57 @@ use crate::FleetNode;
 #[async_trait]
 impl FleetService for FleetNode {
     fn roster(&self) -> Arc<Roster> {
-        todo!()
+        self.roster.clone()
     }
 
     fn node_facts(&self) -> Arc<Nodes> {
-        todo!()
+        self.facts.clone()
     }
 
     async fn info(&self, permit: &Permit) -> Result<Fleet, Problem> {
         permit.require("fleet.get")?;
-        Err(Problem::not_implemented("fleet.info"))
+        let (epoch, seq, head) = self.roster.head();
+        let own_key = self.deps.node.signer.public();
+        let authorities = self.roster.authorities();
+        Ok(Fleet {
+            id: self.roster.fleet_id(),
+            node: self.deps.node.id,
+            home: self.roster.home(),
+            claimed: authorities.keys().any(|key| *key != own_key),
+            authorities: (authorities.iter())
+                .map(|(key, authority)| AuthorityInfo {
+                    name: authority.name.clone(),
+                    key: *key,
+                    assurance: authority.assurance,
+                })
+                .collect(),
+            epoch,
+            seq,
+            head,
+        })
     }
 
     async fn roster_page(
         &self,
         permit: &Permit,
-        _query: RosterQuery,
+        query: RosterQuery,
     ) -> Result<RosterPage, Problem> {
         permit.require("roster.get")?;
-        Err(Problem::not_implemented("fleet.roster_page"))
+        let (epoch, seq, head) = self.roster.head();
+        // Counting from a fork needs both chains; from the start it is always right.
+        let after = if query.epoch.is_none_or(|asked| asked == epoch) {
+            query.after
+        } else {
+            0
+        };
+        Ok(RosterPage {
+            genesis: self.chain.genesis().clone(),
+            changes: self.chain.after(after).to_vec(),
+            tombstones: self.chain.tombstones().cloned().collect(),
+            epoch,
+            seq,
+            head,
+        })
     }
 
     async fn append(&self, _change: AppendChange) -> Result<RosterHead, Problem> {
@@ -88,8 +120,15 @@ impl FleetService for FleetNode {
         Err(Problem::not_implemented("fleet.accept"))
     }
 
-    async fn node_target(&self, _node: &NodeRef) -> Result<Target, Problem> {
-        Err(Problem::not_implemented("fleet.node_target"))
+    async fn node_target(&self, node: &NodeRef) -> Result<Target, Problem> {
+        let known = self.facts.values().find(|known| match node {
+            NodeRef::Id(id) => known.id == *id,
+            NodeRef::Name(name) => known.name == *name,
+        });
+        let known = known.ok_or_else(|| {
+            Problem::new(ProblemCode::NotFound, format!("there is no node {node}"))
+        })?;
+        Ok(Target::node(known.id, &self.facts))
     }
 
     async fn nodes(&self, _principal: &Principal) -> Result<Vec<Node>, Problem> {
@@ -131,8 +170,8 @@ impl FleetService for FleetNode {
         Err(Problem::not_implemented("fleet.put_settings"))
     }
 
-    async fn relay_target(&self, _relay: &Name) -> Result<Target, Problem> {
-        Err(Problem::not_implemented("fleet.relay_target"))
+    async fn relay_target(&self, relay: &Name) -> Result<Target, Problem> {
+        Ok(Target::relay(relay.clone()))
     }
 
     async fn relays(&self, _principal: &Principal) -> Result<Vec<Relay>, Problem> {

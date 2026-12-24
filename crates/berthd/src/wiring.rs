@@ -2,14 +2,15 @@
 
 use std::sync::Arc;
 
+use berth_api::Problem;
 use berth_auth::SystemAuthority;
 use berth_service::{Deps, Services};
 use berth_transport::Dialer;
 
 /// Builds every service and makes them known to each other.
-pub fn wire(deps: &Deps, dialer: Arc<dyn Dialer>) {
+pub async fn wire(deps: &Deps, dialer: Arc<dyn Dialer>) -> Result<(), Problem> {
     let node = berth_node::new(deps.clone(), SystemAuthority::for_wiring());
-    let fleet = berth_fleet::new(deps.clone());
+    let fleet = berth_fleet::new(deps.clone()).await?;
     deps.late.fill(Services {
         vms: node.vms,
         admission: node.admission,
@@ -20,4 +21,5 @@ pub fn wire(deps: &Deps, dialer: Arc<dyn Dialer>) {
         workload: berth_workload::new(deps.clone()),
         dialer,
     });
+    Ok(())
 }

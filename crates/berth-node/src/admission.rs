@@ -1,5 +1,5 @@
 use async_trait::async_trait;
-use berth_api::Problem;
+use berth_api::{Problem, VmCreated};
 use berth_auth::{Permit, Signed};
 use berth_fleet_core::{
     CommitReply, NodeAdvert, OutcomeReply, QuoteReply, QuoteRequest, Reservation, ReserveReply,
@@ -39,5 +39,9 @@ impl Admission for Node {
 
     async fn outcome(&self, _vm: VmId) -> Result<OutcomeReply, Problem> {
         Err(Problem::not_implemented("admission.outcome"))
+    }
+
+    async fn created(&self, _vm: VmId) -> Result<VmCreated, Problem> {
+        Err(Problem::not_implemented("admission.created"))
     }
 }

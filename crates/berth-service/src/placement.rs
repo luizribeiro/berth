@@ -23,6 +23,8 @@ pub trait Admission: Send + Sync {
     async fn commit(&self, reservation: Signed<Reservation>) -> Result<CommitReply, Problem>;
     async fn release(&self, reservation: ReservationId, vm: VmId) -> Result<(), Problem>;
     async fn outcome(&self, vm: VmId) -> Result<OutcomeReply, Problem>;
+    /// What the caller of [`PlacementService::create`] gets once this node committed to the VM.
+    async fn created(&self, vm: VmId) -> Result<VmCreated, Problem>;
 }
 
 #[async_trait]

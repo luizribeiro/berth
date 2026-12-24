@@ -11,6 +11,7 @@ async-trait.workspace = true
 berth-api.workspace = true
 berth-auth.workspace = true
 berth-fleet-core.workspace = true
+berth-privd-proto.workspace = true
 berth-service.workspace = true
 berth-store.workspace = true
 berth-types.workspace = true
