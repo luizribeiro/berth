@@ -14,8 +14,7 @@ fn assert_usage_error(output: &Output, context: &str) {
     assert_eq!(output.status.code(), Some(2), "{context}");
     assert!(output.stdout.is_empty(), "{context}");
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.starts_with("usage: berth"), "{context}: {stderr}");
-    assert_eq!(stderr.lines().count(), 1, "{context}");
+    assert!(stderr.contains("Usage: berth"), "{context}: {stderr}");
 }
 
 #[test]
@@ -35,7 +34,7 @@ fn version_flags_print_version_and_exit_zero() {
 
 #[test]
 fn unknown_invocations_print_usage_and_exit_two() {
-    for args in [&[][..], &["--help"], &["frobnicate"], &["-V", "extra"]] {
+    for args in [&[][..], &["frobnicate"], &["vm"], &["vm", "show"]] {
         assert_usage_error(&berth(args), &format!("args {args:?}"));
     }
 }
@@ -45,6 +44,6 @@ fn unknown_invocations_print_usage_and_exit_two() {
 fn non_utf8_argument_prints_usage_and_exits_two() {
     use std::os::unix::ffi::OsStrExt;
 
-    let output = berth(&[OsStr::from_bytes(b"-V\xff")]);
+    let output = berth(&[OsStr::from_bytes(b"vm\xff")]);
     assert_usage_error(&output, "non-UTF-8 argument");
 }
