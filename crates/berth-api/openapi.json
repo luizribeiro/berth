@@ -5221,6 +5221,18 @@
         "additionalProperties": false,
         "description": "Tells the home node where a child landed. The child can act only from there.",
         "properties": {
+          "lease": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SignedToken"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "What the child was created with, because the record does not say what the child needs. A home\nnode that took over learns from it what an earlier one gave out."
+          },
           "record": {
             "$ref": "#/components/schemas/SignedToken"
           }
