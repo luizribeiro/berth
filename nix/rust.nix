@@ -60,6 +60,7 @@
             cargoDenyChecks = "bans licenses sources";
           }
         );
+        audit = craneLib.cargoAudit (commonArgs // { inherit (inputs) advisory-db; });
       };
     };
 }
