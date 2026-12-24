@@ -29,16 +29,18 @@
 
   outputs =
     inputs:
+    let
+      inherit (inputs.nixpkgs) lib;
+    in
     inputs.flake-parts.lib.mkFlake { inherit inputs; } {
       systems = [
         "x86_64-linux"
         "aarch64-linux"
         "aarch64-darwin"
       ];
-      imports = [
-        ./nix/rust.nix
-        ./nix/formatting.nix
-        ./nix/devshell.nix
-      ];
+      # Every file directly in nix/ is a flake-parts module.
+      imports = map (name: ./nix + "/${name}") (
+        lib.filter (lib.hasSuffix ".nix") (lib.attrNames (builtins.readDir ./nix))
+      );
     };
 }
