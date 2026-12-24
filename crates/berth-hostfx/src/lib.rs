@@ -12,4 +12,4 @@ pub use bundle::Bundle;
 pub use error::HostError;
 pub use executor::Executor;
 pub use paths::{Env, INSTANCE_VAR, MODE_VAR, Paths, ProcessEnv};
-pub use units::{RawUnit, Systemctl, UnitKind, UnitManager, render_units};
+pub use units::{MemoryUnits, RawUnit, Systemctl, UnitKind, UnitManager};

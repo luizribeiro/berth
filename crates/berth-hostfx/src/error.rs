@@ -1,4 +1,4 @@
-use std::io;
+use std::{fmt::Display, io};
 
 use berth_privd_proto::{HostRefusal, LaunchError, RefusalKind};
 
@@ -32,5 +32,19 @@ impl From<HostError> for HostRefusal {
 impl From<LaunchError> for HostError {
     fn from(error: LaunchError) -> Self {
         Self::Invalid(error.to_string())
+    }
+}
+
+pub(crate) trait Context<T> {
+    /// Says what was attempted, as in "reading /x".
+    fn context(self, action: &str, object: impl Display) -> Result<T, HostError>;
+}
+
+impl<T, E: Into<io::Error>> Context<T> for Result<T, E> {
+    fn context(self, action: &str, object: impl Display) -> Result<T, HostError> {
+        self.map_err(|error| HostError::Io {
+            context: format!("{action} {object}"),
+            source: error.into(),
+        })
     }
 }
