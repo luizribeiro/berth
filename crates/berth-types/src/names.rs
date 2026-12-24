@@ -132,6 +132,11 @@ impl Name {
     pub fn default_project() -> Self {
         Self(DEFAULT_PROJECT.to_owned())
     }
+
+    /// The storage pool that every node has.
+    pub fn default_storage() -> Self {
+        Self("default".to_owned())
+    }
 }
 
 impl NetworkName {

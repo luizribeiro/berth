@@ -1,0 +1,316 @@
+use std::{collections::BTreeMap, fmt, net::Ipv4Addr, str::FromStr};
+
+use berth_auth::Ceilings;
+use berth_types::{Arch, GiB, Mac, MiB, Name, NetworkName, ParseError, Protocol, Sha256};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+use crate::PlacementSpec;
+
+/// The desired state of a VM. Every field has a default, so `{}` is valid JSON for it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields, default)]
+pub struct VmSpec {
+    pub class: VmClass,
+    /// Taken from the root image, or else from the node, when absent.
+    pub arch: Option<Arch>,
+    pub cpu: CpuSpec,
+    pub memory: MemorySpec,
+    pub firmware: FirmwareSpec,
+    pub disks: BTreeMap<Name, DiskSpec>,
+    /// No entry means no network.
+    pub nics: BTreeMap<Name, NicSpec>,
+    pub cloud_init: Option<CloudInitSpec>,
+    pub run_strategy: RunStrategy,
+    pub stop: StopPolicy,
+    /// Start the VM when its host boots.
+    pub autostart: bool,
+    /// Delete the VM this long after its creation.
+    pub ttl_seconds: Option<u64>,
+    pub placement: PlacementSpec,
+    /// What the new VM may create itself. Only a creator that holds as much may give it.
+    pub delegate: Option<DelegateSpec>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum VmClass {
+    /// A long-lived VM that is never created twice.
+    #[default]
+    Pet,
+    /// Disposable, and always with a time to live.
+    Sandbox,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields, default)]
+pub struct CpuSpec {
+    pub vcpus: u16,
+    pub model: CpuModel,
+}
+
+impl Default for CpuSpec {
+    fn default() -> Self {
+        Self {
+            vcpus: 2,
+            model: CpuModel::Host,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum CpuModel {
+    #[default]
+    Host,
+    Named(String),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields, default)]
+pub struct MemorySpec {
+    pub mib: MiB,
+}
+
+impl Default for MemorySpec {
+    fn default() -> Self {
+        Self { mib: MiB(2048) }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields, default)]
+pub struct FirmwareSpec {
+    pub kind: FirmwareKind,
+    pub secure_boot: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum FirmwareKind {
+    #[default]
+    Uefi,
+}
+
+fn default_storage() -> Name {
+    Name::default_storage()
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DiskSpec {
+    pub source: DiskSource,
+    /// Grows the image to this size, or sets the size of a blank disk.
+    #[serde(default)]
+    pub size: Option<GiB>,
+    #[serde(default)]
+    pub read_only: bool,
+    #[serde(default)]
+    pub boot_order: Option<u8>,
+    /// The storage pool that holds the disk.
+    #[serde(default = "default_storage")]
+    pub storage: Name,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum DiskSource {
+    Image(ImageRef),
+    Blank,
+    Volume(Name),
+}
+
+/// A named image, or exact content.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum ImageRef {
+    Name(Name),
+    Digest(Sha256),
+}
+
+impl fmt::Display for ImageRef {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Name(name) => name.fmt(f),
+            Self::Digest(digest) => write!(f, "sha256:{digest}"),
+        }
+    }
+}
+
+impl FromStr for ImageRef {
+    type Err = ParseError;
+
+    fn from_str(text: &str) -> Result<Self, ParseError> {
+        match text.strip_prefix("sha256:") {
+            Some(digest) => digest.parse().map(Self::Digest),
+            None => text.parse().map(Self::Name),
+        }
+    }
+}
+
+berth_types::text_serde!(
+    ImageRef,
+    "ImageRef",
+    "^(sha256:[0-9a-f]{64}|[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)$"
+);
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields, default)]
+pub struct NicSpec {
+    pub network: NetworkName,
+    /// Generated once and then kept when absent.
+    pub mac: Option<Mac>,
+    pub forwards: BTreeMap<Name, PortForward>,
+}
+
+impl Default for NicSpec {
+    fn default() -> Self {
+        Self {
+            network: NetworkName::user(),
+            mac: None,
+            forwards: BTreeMap::new(),
+        }
+    }
+}
+
+fn loopback() -> Ipv4Addr {
+    Ipv4Addr::LOCALHOST
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PortForward {
+    #[serde(default)]
+    pub protocol: Protocol,
+    #[serde(default = "loopback")]
+    #[schemars(with = "String")]
+    pub host_address: Ipv4Addr,
+    /// A free port is chosen when absent.
+    #[serde(default)]
+    pub host_port: Option<u16>,
+    pub guest_port: u16,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields, default)]
+pub struct CloudInitSpec {
+    pub hostname: Option<String>,
+    pub user: Option<Name>,
+    pub ssh_authorized_keys: Vec<String>,
+    /// Passed through as is. Cannot be combined with `user` or `sshAuthorizedKeys`.
+    pub user_data: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum RunStrategy {
+    /// Started again whenever it stops.
+    #[default]
+    Always,
+    /// Started again only when it fails.
+    RerunOnFailure,
+    /// Started and stopped only on request.
+    Manual,
+    /// Kept stopped.
+    Halted,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields, default)]
+pub struct StopPolicy {
+    /// How long the guest may take to shut down before it is powered off.
+    pub graceful_timeout_seconds: u32,
+}
+
+impl Default for StopPolicy {
+    fn default() -> Self {
+        Self {
+            graceful_timeout_seconds: 90,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields, default)]
+pub struct DelegateSpec {
+    pub ceilings: Ceilings,
+}
+
+berth_types::keyed_enum!(VmPhase {
+    Pending => "pending",
+    Starting => "starting",
+    Running => "running",
+    Paused => "paused",
+    Stopping => "stopping",
+    Stopped => "stopped",
+    Failed => "failed",
+    Unknown => "unknown",
+});
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn an_empty_spec_gets_the_documented_defaults() {
+        let spec: VmSpec = serde_json::from_value(json!({})).unwrap();
+        assert_eq!(spec, VmSpec::default());
+        assert_eq!(spec.class, VmClass::Pet);
+        assert_eq!(spec.cpu.vcpus, 2);
+        assert_eq!(spec.memory.mib, MiB(2048));
+        assert_eq!(spec.stop.graceful_timeout_seconds, 90);
+        assert_eq!(spec.run_strategy, RunStrategy::Always);
+        assert!(spec.nics.is_empty());
+    }
+
+    #[test]
+    fn a_realistic_spec_round_trips() {
+        let input = json!({
+            "class": "sandbox",
+            "cpu": { "vcpus": 4 },
+            "memory": { "mib": 4096 },
+            "disks": {
+                "root": { "source": { "image": "debian-13" }, "size": 20, "bootOrder": 1 },
+                "scratch": { "source": "blank", "size": 5 },
+            },
+            "nics": { "lan": { "forwards": { "ssh": { "guestPort": 22 } } } },
+            "ttlSeconds": 600,
+            "placement": { "target": { "pool": "rack-1" } },
+        });
+        let spec: VmSpec = serde_json::from_value(input).unwrap();
+        assert_eq!(
+            spec.disks[&"root".parse().unwrap()].storage.as_str(),
+            "default"
+        );
+        let ssh = &spec.nics[&"lan".parse().unwrap()].forwards[&"ssh".parse().unwrap()];
+        assert_eq!(ssh.host_address, Ipv4Addr::LOCALHOST);
+        assert_eq!(ssh.protocol, Protocol::Tcp);
+        let again = serde_json::from_str(&serde_json::to_string(&spec).unwrap()).unwrap();
+        assert_eq!(spec, again);
+    }
+
+    #[test]
+    fn unknown_fields_are_refused_at_every_level() {
+        for bad in [
+            json!({ "devices": [] }),
+            json!({ "cpu": { "cores": 2 } }),
+            json!({ "disks": { "root": { "source": { "path": "/etc/shadow" } } } }),
+            json!({ "nics": { "lan": { "bridge": "br0" } } }),
+        ] {
+            assert!(
+                serde_json::from_value::<VmSpec>(bad.clone()).is_err(),
+                "{bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn image_references_are_names_or_digests() {
+        let digest = format!("sha256:{}", Sha256::of(b"image"));
+        assert!(matches!(digest.parse(), Ok(ImageRef::Digest(_))));
+        assert!(matches!("debian-13".parse(), Ok(ImageRef::Name(_))));
+        assert!("sha256:abc".parse::<ImageRef>().is_err());
+        assert!("https://example.com/x".parse::<ImageRef>().is_err());
+    }
+}
