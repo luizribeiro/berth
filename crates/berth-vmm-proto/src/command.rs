@@ -1,3 +1,4 @@
+use berth_types::GuestMetadata;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -31,6 +32,20 @@ pub enum VmmCommand {
     Cancel {
         cmd: CmdId,
     },
+    Agent(AgentCommand),
+}
+
+/// For the agent in the guest. The proxy speaks to it, so nobody else reads what it answers.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "t", content = "c", rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum AgentCommand {
+    Shutdown {
+        reboot: bool,
+    },
+    /// Answered by [`crate::AgentEvent::Report`].
+    Report,
+    SetMetadata(GuestMetadata),
 }
 
 /// Killing is a signal from the host, never a command.

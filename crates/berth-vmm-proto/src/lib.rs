@@ -9,9 +9,11 @@ mod message;
 pub mod model;
 mod state;
 
-pub use command::{Ack, CmdId, StopMode, StreamEnd, StreamId, StreamKind, VmStats, VmmCommand};
+pub use command::{
+    Ack, AgentCommand, CmdId, StopMode, StreamEnd, StreamId, StreamKind, VmStats, VmmCommand,
+};
 pub use error::{BackendError, ErrorKind, NativeError, Phase, Retry};
-pub use event::{CloseReason, Hint, Observed, VmmEvent};
+pub use event::{AgentEvent, CloseReason, Hint, MAX_AGENT_STRING, Observed, VmmEvent};
 pub use frame::{
     Decoded, FrameDecoder, FrameError, FrameKind, HEADER_LEN, Header, MAX_BODY, encode,
 };
