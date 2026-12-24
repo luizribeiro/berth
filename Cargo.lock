@@ -151,6 +151,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "berth-node-core"
+version = "0.1.0"
+dependencies = [
+ "berth-api",
+ "berth-fleet-core",
+ "berth-privd-proto",
+ "berth-spec",
+ "berth-types",
+ "proptest",
+ "serde",
+]
+
+[[package]]
 name = "berth-ops"
 version = "0.1.0"
 dependencies = [
