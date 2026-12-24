@@ -9,9 +9,11 @@
 
       cargoSources = lib.fileset.unions [
         (craneLib.fileset.cargoTomlAndLock ../.)
-        (craneLib.fileset.rust ../crates)
-        (craneLib.fileset.rust ../xtask)
+        # Whole directories, because tests read goldens and generated files next to the code.
+        ../crates
+        ../xtask
         (lib.fileset.maybeMissing ../.cargo)
+        (lib.fileset.maybeMissing ../nix/generated)
       ];
       sourceWith =
         extraFiles:
@@ -74,6 +76,16 @@
             cargoDenyChecks = "bans licenses sources";
           }
         );
+        # Dependency rules and generated files.
+        xtask = craneLib.mkCargoDerivation (withArtifacts {
+          pnameSuffix = "-xtask";
+          buildPhaseCargoCommand = ''
+            cargo xtask deps
+            cargo xtask schema --check
+          '';
+          installPhaseCommand = "touch $out";
+          doInstallCargoArtifacts = false;
+        });
         audit = craneLib.cargoAudit (commonArgs // { inherit (inputs) advisory-db; });
         rust-version =
           let
