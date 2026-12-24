@@ -188,7 +188,6 @@
             "enum": [
               "localAdmin",
               "selfAccess",
-              "owner",
               "nodeRpc"
             ],
             "type": "string"
@@ -232,6 +231,16 @@
               "grant"
             ],
             "type": "object"
+          },
+          {
+            "const": "owner",
+            "description": "The key belongs to the user who asks.",
+            "type": "string"
+          },
+          {
+            "const": "anyPrincipal",
+            "description": "The operation is open to everyone who has a live identity.",
+            "type": "string"
           },
           {
             "additionalProperties": false,
@@ -542,11 +551,18 @@
       },
       "Assurance": {
         "description": "How well a key is protected.",
-        "enum": [
-          "software",
-          "hardware"
-        ],
-        "type": "string"
+        "oneOf": [
+          {
+            "const": "software",
+            "description": "A file that whoever reads the disk can copy.",
+            "type": "string"
+          },
+          {
+            "const": "hardware",
+            "description": "The key cannot leave a chip.",
+            "type": "string"
+          }
+        ]
       },
       "AuditRecord": {
         "description": "One decision, whatever it was. Equal denials in quick succession share a record.",
@@ -710,6 +726,7 @@
         "type": "string"
       },
       "CallerEvidence": {
+        "additionalProperties": false,
         "description": "Lets the node that will run a VM check for itself who asked for it.",
         "properties": {
           "lease": {
@@ -721,11 +738,12 @@
                 "type": "null"
               }
             ],
-            "description": "Capacity set aside by the home node. Only and always for guests."
+            "default": null,
+            "description": "Capacity that the home node set aside. Always for a guest and never for anybody else."
           },
           "proof": {
             "$ref": "#/components/schemas/SignedToken",
-            "description": "The caller's own proof, or that of the node on whose channel the caller spoke."
+            "description": "The caller's own proof, or that of the node on whose channel the caller spoke. It was made\nfor the entry node, so it also names every node that may run the VM."
           }
         },
         "required": [
@@ -753,7 +771,6 @@
         "type": "string"
       },
       "Capacity": {
-        "additionalProperties": false,
         "properties": {
           "disk": {
             "format": "uint64",
@@ -818,7 +835,7 @@
         "properties": {
           "hostForwards": {
             "default": 0,
-            "description": "How many ports of the host's loopback address each VM may use.",
+            "description": "Ports on the host's loopback address, for each child. A guest can never expose more.",
             "format": "uint16",
             "maximum": 65535,
             "minimum": 0,
@@ -866,7 +883,7 @@
           },
           "persistent": {
             "default": false,
-            "description": "Whether VMs without a time to live may be created.",
+            "description": "Whether a child may live without a time to live.",
             "type": "boolean"
           },
           "storage": {
@@ -1201,7 +1218,7 @@
         "type": "object"
       },
       "Creator": {
-        "description": "Who wrote a grant, or created the first VM of a chain.",
+        "description": "Whoever is answerable for a VM or a grant. Outlives the credential that was used.",
         "oneOf": [
           {
             "additionalProperties": false,
@@ -1244,7 +1261,6 @@
         ]
       },
       "Decision": {
-        "additionalProperties": false,
         "properties": {
           "chosen": {
             "description": "Best first.",
@@ -1302,7 +1318,6 @@
         "type": "object"
       },
       "Demand": {
-        "additionalProperties": false,
         "description": "What a new VM would consume, compared with a grant's ceilings field by field.",
         "properties": {
           "delegate": {
@@ -1325,6 +1340,7 @@
             "type": "boolean"
           },
           "hostForwards": {
+            "description": "Ports on the host that lead into the VM.",
             "format": "uint16",
             "maximum": 65535,
             "minimum": 0,
@@ -1353,6 +1369,7 @@
             "uniqueItems": true
           },
           "nodes": {
+            "description": "The nodes that may run the VM.",
             "items": {
               "$ref": "#/components/schemas/NodeId"
             },
@@ -1519,7 +1536,7 @@
               }
             ],
             "default": null,
-            "description": "The role that bounds what the user can do from this device."
+            "description": "The device can do nothing that this role lacks, whatever its user may do."
           },
           "user": {
             "$ref": "#/components/schemas/Name"
@@ -1949,7 +1966,7 @@
           },
           "privileges": {
             "default": [],
-            "description": "What the bound VMs may do with the VMs they create.",
+            "description": "What the holder may do with the VMs it creates. Only privileges that guests may have.",
             "items": {
               "$ref": "#/components/schemas/Privilege"
             },
@@ -3312,8 +3329,7 @@
         "type": "object"
       },
       "OwnerChain": {
-        "additionalProperties": false,
-        "description": "The VMs that led to this one: the root ancestor first, the VM itself last.",
+        "description": "How a VM came to be: the root VM's creator, then every VM from the root to the VM itself.\n\nA VM without a workload ancestor has exactly one link.",
         "properties": {
           "links": {
             "items": {
@@ -3352,8 +3368,7 @@
         "type": "object"
       },
       "OwnerLink": {
-        "additionalProperties": false,
-        "description": "One VM of a chain, and the rights its parent has over it.",
+        "description": "One VM in a chain, and the terms under which its parent created it.",
         "properties": {
           "grant": {
             "anyOf": [
@@ -3364,12 +3379,13 @@
                 "type": "null"
               }
             ],
-            "description": "The grant under which the parent created this VM. `None` for the root."
+            "description": "The policy grant that allowed the creation. None for the root VM."
           },
           "node": {
             "$ref": "#/components/schemas/NodeId"
           },
           "privileges": {
+            "description": "What the parent may do with this VM while the grant lives. Empty for the root VM.",
             "items": {
               "$ref": "#/components/schemas/Privilege"
             },
@@ -3621,6 +3637,7 @@
         "type": "object"
       },
       "Principal": {
+        "description": "Who is asking. Always built by the node that decides, from its own roster and its own sockets.",
         "oneOf": [
           {
             "additionalProperties": false,
@@ -3676,7 +3693,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "A program on a node, such as the converger, over the local socket.",
+            "description": "A program on a node, such as the converger, over that node's own socket.",
             "properties": {
               "service": {
                 "properties": {
@@ -3701,6 +3718,7 @@
           },
           {
             "additionalProperties": false,
+            "description": "Root, or whoever runs berth, on a node.",
             "properties": {
               "localAdmin": {
                 "properties": {
@@ -3713,7 +3731,7 @@
                         "type": "null"
                       }
                     ],
-                    "description": "Set when the request only repeats what the node's root-owned manifest says."
+                    "description": "The root-owned manifest that the change was found in."
                   },
                   "node": {
                     "$ref": "#/components/schemas/NodeId"
@@ -4416,6 +4434,19 @@
               "refuse"
             ],
             "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "See [`ReserveReply::Existing`]. Without it a repeated create could choose another node.",
+            "properties": {
+              "existing": {
+                "$ref": "#/components/schemas/SignedToken"
+              }
+            },
+            "required": [
+              "existing"
+            ],
+            "type": "object"
           }
         ]
       },
@@ -4445,7 +4476,6 @@
         "type": "object"
       },
       "Refusal": {
-        "additionalProperties": false,
         "properties": {
           "class": {
             "$ref": "#/components/schemas/RefusalClass"
@@ -4467,7 +4497,7 @@
         "type": "object"
       },
       "RefusalClass": {
-        "description": "Only `Capacity` and `Busy` make it worth asking another node.",
+        "description": "After `Invalid` no other node is asked, because it would say the same.",
         "enum": [
           "capacity",
           "busy",
@@ -4478,7 +4508,6 @@
         "type": "string"
       },
       "RejectedNode": {
-        "additionalProperties": false,
         "properties": {
           "name": {
             "$ref": "#/components/schemas/Name"
@@ -5085,17 +5114,16 @@
         "type": "string"
       },
       "ScoredNode": {
-        "additionalProperties": false,
         "description": "Every term is 0 to 1000 and higher is better, so the choice can be explained.",
         "properties": {
           "cached": {
-            "description": "Weight 30: the node already has the image.",
+            "description": "Weight 30: how many of the images the node already has.",
             "format": "uint32",
             "minimum": 0,
             "type": "integer"
           },
           "headroom": {
-            "description": "Weight 40: the smallest free fraction left after placement, or its inverse to pack.",
+            "description": "Weight 40: the smallest free fraction left of what the VM needs, or its inverse to pack.",
             "format": "uint32",
             "minimum": 0,
             "type": "integer"
@@ -5468,7 +5496,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "A program on one node, which it is known by.",
+            "description": "A program on one node. The same program on another node is another subject.",
             "properties": {
               "service": {
                 "properties": {
@@ -5659,7 +5687,6 @@
         "type": "object"
       },
       "Usage": {
-        "additionalProperties": false,
         "properties": {
           "disk": {
             "format": "uint64",
@@ -6395,7 +6422,6 @@
         "type": "object"
       },
       "WorkloadId": {
-        "additionalProperties": false,
         "description": "A guest, known by the socket it speaks on and never by anything it says.",
         "properties": {
           "chain": {

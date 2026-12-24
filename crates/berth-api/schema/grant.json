@@ -44,7 +44,7 @@
       "default": null
     },
     "privileges": {
-      "description": "What the bound VMs may do with the VMs they create.",
+      "description": "What the holder may do with the VMs it creates. Only privileges that guests may have.",
       "type": "array",
       "default": [],
       "items": {
@@ -66,7 +66,7 @@
       "type": "object",
       "properties": {
         "hostForwards": {
-          "description": "How many ports of the host's loopback address each VM may use.",
+          "description": "Ports on the host's loopback address, for each child. A guest can never expose more.",
           "type": "integer",
           "format": "uint16",
           "default": 0,
@@ -114,7 +114,7 @@
           "default": "host"
         },
         "persistent": {
-          "description": "Whether VMs without a time to live may be created.",
+          "description": "Whether a child may live without a time to live.",
           "type": "boolean",
           "default": false
         },

@@ -22,7 +22,7 @@
       "default": false
     },
     "rolesCeiling": {
-      "description": "The role that bounds what the user can do from this device.",
+      "description": "The device can do nothing that this role lacks, whatever its user may do.",
       "anyOf": [
         {
           "$ref": "#/$defs/Name"

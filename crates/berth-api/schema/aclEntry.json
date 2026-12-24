@@ -73,7 +73,7 @@
           ]
         },
         {
-          "description": "A program on one node, which it is known by.",
+          "description": "A program on one node. The same program on another node is another subject.",
           "type": "object",
           "properties": {
             "service": {

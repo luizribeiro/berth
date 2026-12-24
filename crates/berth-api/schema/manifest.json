@@ -306,7 +306,7 @@
       "type": "object",
       "properties": {
         "hostForwards": {
-          "description": "How many ports of the host's loopback address each VM may use.",
+          "description": "Ports on the host's loopback address, for each child. A guest can never expose more.",
           "type": "integer",
           "format": "uint16",
           "default": 0,
@@ -354,7 +354,7 @@
           "default": "host"
         },
         "persistent": {
-          "description": "Whether VMs without a time to live may be created.",
+          "description": "Whether a child may live without a time to live.",
           "type": "boolean",
           "default": false
         },
@@ -892,7 +892,7 @@
           "default": false
         },
         "rolesCeiling": {
-          "description": "The role that bounds what the user can do from this device.",
+          "description": "The device can do nothing that this role lacks, whatever its user may do.",
           "anyOf": [
             {
               "$ref": "#/$defs/Name"
@@ -1052,7 +1052,7 @@
           "default": null
         },
         "privileges": {
-          "description": "What the bound VMs may do with the VMs they create.",
+          "description": "What the holder may do with the VMs it creates. Only privileges that guests may have.",
           "type": "array",
           "default": [],
           "items": {
@@ -1839,7 +1839,7 @@
           ]
         },
         {
-          "description": "A program on one node, which it is known by.",
+          "description": "A program on one node. The same program on another node is another subject.",
           "type": "object",
           "properties": {
             "service": {
