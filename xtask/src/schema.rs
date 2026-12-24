@@ -13,10 +13,14 @@ use berth_auth::{
 use berth_spec::VmSpec;
 use schemars::{JsonSchema, Schema, schema_for};
 use serde::Serialize;
+use serde_json::Value;
+
+use crate::{declared, options};
 
 /// Holds nothing but generated files, so others in it are deleted.
 const SCHEMA_DIR: &str = "crates/berth-api/schema";
 const OPENAPI: &str = "crates/berth-api/openapi.json";
+const OPTIONS: &str = "nix/generated/options.nix";
 
 /// Contents by path, relative to the repository.
 pub type Files = BTreeMap<PathBuf, String>;
@@ -58,7 +62,13 @@ pub fn generated() -> anyhow::Result<Files> {
             files.insert(schema(kind.key()), json(&spec)?);
         }
     }
-    files.insert(schema("manifest"), json(&schema_for!(Manifest))?);
+    let manifest = schema_for!(Manifest);
+    files.insert(schema("manifest"), json(&manifest)?);
+    let properties = manifest.get("properties").and_then(Value::as_object);
+    let properties = properties.into_iter().flatten();
+    let fleet_wide = declared::fleet_wide(&properties.map(|(name, _)| name.clone()).collect())?;
+    let options = options::options(manifest.as_value(), &fleet_wide)?;
+    files.insert(OPTIONS.into(), options);
     files.insert(OPENAPI.into(), json(&berth_api::openapi())?);
     Ok(files)
 }

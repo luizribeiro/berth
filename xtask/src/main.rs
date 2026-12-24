@@ -1,4 +1,6 @@
+mod declared;
 mod deps;
+mod options;
 mod schema;
 
 use std::path::Path;
