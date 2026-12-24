@@ -1,0 +1,23 @@
+[package]
+name = "berth-translate"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "Sans-IO translation between the berth protocol and a VMM's own"
+
+[dependencies]
+berth-caps.workspace = true
+berth-lower.workspace = true
+berth-privd-proto.workspace = true
+berth-types.workspace = true
+berth-vmm-proto.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+
+[lints]
+workspace = true

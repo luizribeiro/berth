@@ -102,6 +102,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "berth-translate"
+version = "0.1.0"
+dependencies = [
+ "berth-caps",
+ "berth-lower",
+ "berth-privd-proto",
+ "berth-types",
+ "berth-vmm-proto",
+ "proptest",
+ "serde",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
 name = "berth-types"
 version = "0.1.0"
 dependencies = [

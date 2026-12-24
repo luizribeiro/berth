@@ -13,7 +13,7 @@ use crate::{CmdId, ExitInfo, RunClass};
 pub struct BackendError {
     pub kind: ErrorKind,
     pub retry: Retry,
-    pub native: Option<NativeError>,
+    pub native: Option<Box<NativeError>>,
     pub message: String,
 }
 
