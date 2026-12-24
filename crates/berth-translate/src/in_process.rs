@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 
 use berth_types::Millis;
 use berth_vmm_proto::{CloseReason, ExitInfo};
+use serde::{Deserialize, Serialize};
 
 use crate::{ChannelId, CodecIn, CodecOut, Endpoint, EndpointIn, EndpointOut, NativeIn, Translate};
 
@@ -16,7 +17,8 @@ pub trait Vmm<T: Translate> {
     fn next(&mut self, now: Millis) -> Option<Happening<CodecIn<T>>>;
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Happening<N> {
     Connected(ChannelId),
     Message(ChannelId, N),
@@ -44,6 +46,10 @@ impl<T: Translate, V: Vmm<T>> InProcess<T, V> {
 
     pub const fn endpoint(&self) -> &Endpoint<T> {
         &self.endpoint
+    }
+
+    pub const fn vmm_ref(&self) -> &V {
+        &self.vmm
     }
 
     /// Call [`Self::handle`] with a `Tick` after changing it.

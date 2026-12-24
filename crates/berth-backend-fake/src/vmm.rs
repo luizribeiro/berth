@@ -68,6 +68,11 @@ impl FakeVmm {
         self.frozen = true;
     }
 
+    /// Sends a message that nobody asked for.
+    pub fn say(&mut self, now: Millis, channel: ChannelId, message: FakeIn) {
+        self.send(now, channel, message);
+    }
+
     /// One in `n`, for an adversarial VMM.
     fn mishap(&mut self, n: u64) -> bool {
         self.luck.as_mut().is_some_and(|luck| luck.below(n) == 0)

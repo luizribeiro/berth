@@ -7,11 +7,12 @@ use berth_vmm_proto::{
     Ack, BackendError, CloseReason, CmdId, ExitInfo, Hint, StopCause, StreamKind, VmmCommand,
     VmmEvent,
 };
-use serde::{Serialize, de::DeserializeOwned};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 /// A connection to the VMM. At the start, and after every [`Out::Reconnect`], the shell dials it and
 /// reports [`NativeIn::Connected`] or [`NativeIn::Closed`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum ChannelId {
     Control,
     Events,

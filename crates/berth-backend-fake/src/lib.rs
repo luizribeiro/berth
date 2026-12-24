@@ -12,4 +12,4 @@ pub use vmm::FakeVmm;
 
 pub type FakeTranslate = RpcTranslator<FakeRpc>;
 pub type FakeEndpoint = Endpoint<FakeTranslate>;
-pub type FakeMachine = InProcess<FakeTranslate, FakeVmm>;
+pub type FakeMachine<V = FakeVmm> = InProcess<FakeTranslate, V>;

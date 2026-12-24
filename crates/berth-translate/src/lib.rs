@@ -4,6 +4,7 @@ pub mod campaign;
 mod endpoint;
 mod in_process;
 mod rpc;
+pub mod transcript;
 mod translate;
 
 pub use endpoint::{
