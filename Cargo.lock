@@ -469,6 +469,7 @@ dependencies = [
 name = "berth-backend-qemu"
 version = "0.1.0"
 dependencies = [
+ "berth-backend-qemu",
  "berth-caps",
  "berth-lower",
  "berth-privd-proto",
@@ -532,7 +533,6 @@ dependencies = [
  "berth-backend-fake",
  "berth-backend-qemu",
  "berth-caps",
- "berth-host",
  "berth-hostfx",
  "berth-lower",
  "berth-privd-proto",
@@ -545,6 +545,7 @@ dependencies = [
  "rustix",
  "serde_json",
  "tempfile",
+ "uuid",
 ]
 
 [[package]]
@@ -684,6 +685,7 @@ dependencies = [
  "berth-privd-proto",
  "berth-types",
  "postcard",
+ "proptest",
  "rustix",
  "tempfile",
 ]
