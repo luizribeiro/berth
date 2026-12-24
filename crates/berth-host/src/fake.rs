@@ -1,51 +1,294 @@
-use std::{io, sync::Mutex};
+use std::{
+    collections::BTreeMap,
+    io,
+    sync::{Mutex, MutexGuard, PoisonError},
+    time::{SystemTime, UNIX_EPOCH},
+};
 
 use async_trait::async_trait;
-use berth_hostfx::Paths;
-use berth_privd_proto::{HostMode, HostRequest, HostResult};
-use berth_types::VmId;
-use tokio::net::UnixStream;
+use berth_hostfx::{
+    Bundle, Executor, HostError, MemoryUnits, Paths, StartRecord, UnitKind, current_launch,
+    prepare_runtime, prepare_user, read_start, write_exit, write_start,
+};
+use berth_privd_proto::{
+    ActiveState, CoreRequest, ExitRecord, HostRefusal, HostRequest, HostResult, UnitVerb,
+};
+use berth_types::{Incarnation, UnixMillis, VmId};
+use tokio::{net::UnixStream, sync::mpsc};
 
-use crate::HostEffects;
+use crate::{HostEffects, local::Local};
 
-/// Keeps units and volumes in memory. For tests and `--backend fake`.
+/// Real files and pretended units: everything but the VMs themselves behaves as in user mode. For
+/// tests and `--backend fake`.
 pub struct FakeEffects {
-    paths: Paths,
-    requests: Mutex<Vec<HostRequest>>,
+    local: Local<MemoryUnits>,
+    state: Mutex<State>,
+    proxies: mpsc::UnboundedSender<(VmId, UnixStream)>,
+    accepted: tokio::sync::Mutex<mpsc::UnboundedReceiver<(VmId, UnixStream)>>,
 }
 
+#[derive(Default)]
+struct State {
+    requests: Vec<HostRequest>,
+    refusals: Vec<(Matcher, HostRefusal)>,
+    starts: BTreeMap<VmId, u64>,
+}
+
+type Matcher = Box<dyn Fn(&HostRequest) -> bool + Send>;
+
 impl FakeEffects {
-    pub fn new(paths: Paths) -> Self {
-        Self {
-            paths,
-            requests: Mutex::new(Vec::new()),
-        }
+    pub fn new(paths: Paths) -> Result<Self, HostError> {
+        prepare_user(&paths)?;
+        let bundle = Bundle::placeholder(&paths.daemon())?;
+        let (proxies, accepted) = mpsc::unbounded_channel();
+        Ok(Self {
+            local: Local::new(Executor::new(paths, bundle, MemoryUnits::default())),
+            state: Mutex::default(),
+            proxies,
+            accepted: tokio::sync::Mutex::new(accepted),
+        })
+    }
+
+    fn state(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub fn executor(&self) -> &Executor<MemoryUnits> {
+        self.local.executor()
     }
 
     /// Everything that was asked for, in order.
     pub fn requests(&self) -> Vec<HostRequest> {
-        self.requests
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone()
+        self.state().requests.clone()
     }
+
+    /// Refuses the next request that matches, once, without any effect.
+    pub fn refuse_next(
+        &self,
+        matches: impl Fn(&HostRequest) -> bool + Send + 'static,
+        refusal: HostRefusal,
+    ) {
+        self.state().refusals.push((Box::new(matches), refusal));
+    }
+
+    /// The other end of each [`HostEffects::connect_ctl`], for whoever plays the VM's proxy.
+    pub async fn accept_ctl(&self) -> Option<(VmId, UnixStream)> {
+        self.accepted.lock().await.recv().await
+    }
+
+    /// The VMM ends by itself. Any other status than 0 is a failure.
+    pub fn exit(&self, vm: &VmId, status: i32) -> Result<(), HostError> {
+        let active = if status == 0 {
+            ActiveState::Inactive
+        } else {
+            ActiveState::Failed
+        };
+        let unit = UnitKind::Vmm.name(self.paths(), vm);
+        self.executor().units().set(&unit, active);
+        self.record_exit(vm, Some(status), None)
+    }
+
+    fn record_exit(
+        &self,
+        vm: &VmId,
+        code: Option<i32>,
+        signal: Option<i32>,
+    ) -> Result<(), HostError> {
+        let Some(StartRecord { incarnation, .. }) = read_start(self.paths(), vm)? else {
+            return Ok(());
+        };
+        let record = ExitRecord {
+            incarnation,
+            code,
+            signal,
+            oom: false,
+            at: now(),
+        };
+        write_exit(self.paths(), vm, &record)
+    }
+
+    /// What berth-launch and berth-vmctl do in the units.
+    fn play_units(&self, vm: &VmId, verb: UnitVerb, was_running: bool) -> Result<(), HostError> {
+        match verb {
+            UnitVerb::Start if !was_running => {
+                let Some(launch) = current_launch(self.paths(), vm)? else {
+                    return Ok(());
+                };
+                let start = {
+                    let mut state = self.state();
+                    let starts = state.starts.entry(*vm).or_default();
+                    *starts += 1;
+                    *starts
+                };
+                let mut unique = [0; 10];
+                unique[..8].copy_from_slice(&start.to_be_bytes());
+                prepare_runtime(self.paths(), vm)?;
+                let record = StartRecord {
+                    incarnation: Incarnation::new(now(), unique),
+                    generation: launch.generation,
+                };
+                write_start(self.paths(), vm, &record)
+            }
+            UnitVerb::Stop { .. } if was_running => self.record_exit(vm, Some(0), None),
+            UnitVerb::Kill if was_running => self.record_exit(vm, None, Some(9)),
+            _ => Ok(()),
+        }
+    }
+
+    fn is_running(&self, vm: &VmId) -> Result<bool, HostError> {
+        use berth_hostfx::UnitManager;
+        let unit = UnitKind::Vmm.name(self.paths(), vm);
+        let units = self.executor().units().states(&unit)?;
+        Ok(units.iter().any(|unit| !unit.active.is_down()))
+    }
+}
+
+fn now() -> UnixMillis {
+    let since_epoch = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default();
+    UnixMillis(u64::try_from(since_epoch.as_millis()).unwrap_or(u64::MAX))
 }
 
 #[async_trait]
 impl HostEffects for FakeEffects {
-    async fn call(&self, _request: HostRequest) -> HostResult {
-        todo!()
+    async fn call(&self, request: HostRequest) -> HostResult {
+        {
+            let mut state = self.state();
+            state.requests.push(request.clone());
+            let refused = state
+                .refusals
+                .iter()
+                .position(|(matches, _)| matches(&request));
+            if let Some(index) = refused {
+                return Err(state.refusals.remove(index).1);
+            }
+        }
+        let HostRequest::Core(CoreRequest::Unit { vm, verb }) = request else {
+            return self.local.call(request).await;
+        };
+        let was_running = self.is_running(&vm)?;
+        let reply = self.local.call(request).await?;
+        self.play_units(&vm, verb, was_running)?;
+        Ok(reply)
     }
 
-    async fn connect_ctl(&self, _vm: VmId) -> io::Result<UnixStream> {
-        todo!()
+    async fn connect_ctl(&self, vm: VmId) -> io::Result<UnixStream> {
+        if !self.is_running(&vm).map_err(io::Error::other)? {
+            return Err(io::ErrorKind::ConnectionRefused.into());
+        }
+        let (client, server) = UnixStream::pair()?;
+        self.proxies
+            .send((vm, server))
+            .map_err(|_| io::Error::from(io::ErrorKind::ConnectionRefused))?;
+        Ok(client)
     }
 
     fn paths(&self) -> &Paths {
-        &self.paths
+        self.executor().paths()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use berth_privd_proto::{HostMode, HostReply, RefusalKind, UnitState};
+    use berth_types::{Generation, Millis};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    use super::*;
+
+    fn fake(root: &Path) -> FakeEffects {
+        let env = BTreeMap::from([
+            ("HOME".to_owned(), "/home/me".to_owned()),
+            ("XDG_RUNTIME_DIR".to_owned(), "/run/user/1000".to_owned()),
+        ]);
+        let paths = Paths::new(HostMode::User, None, &env).unwrap().under(root);
+        FakeEffects::new(paths).unwrap()
     }
 
-    fn mode(&self) -> HostMode {
-        HostMode::User
+    async fn state(host: &FakeEffects) -> Option<UnitState> {
+        match host.call(CoreRequest::UnitStates.into()).await.unwrap() {
+            HostReply::Units(mut units) => units.pop(),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_vm_starts_exits_and_starts_again() {
+        let root = tempfile::tempdir().unwrap();
+        let host = fake(root.path());
+        let vm = VmId::new(UnixMillis(1), [1; 10]);
+        let unit = |verb| HostRequest::from(CoreRequest::Unit { vm, verb });
+        host.connect_ctl(vm).await.unwrap_err();
+        assert_eq!(
+            host.call(unit(UnitVerb::Start)).await.unwrap_err().kind,
+            RefusalKind::Missing
+        );
+
+        host.call(CoreRequest::AllocateUid { vm }.into())
+            .await
+            .unwrap();
+        let launch = Box::new(crate::test_launch(vm, host.executor().bundle().id()));
+        let apply = CoreRequest::Apply {
+            launch,
+            autostart: None,
+        };
+        host.call(apply.into()).await.unwrap();
+        host.call(unit(UnitVerb::Start)).await.unwrap();
+        let first = state(&host).await.unwrap();
+        assert_eq!(first.vmm, ActiveState::Active);
+        assert_eq!(first.generation, Generation(1));
+
+        let mut client = host.connect_ctl(vm).await.unwrap();
+        let (peer, mut proxy) = host.accept_ctl().await.unwrap();
+        assert_eq!(peer, vm);
+        client.write_all(b"hello").await.unwrap();
+        let mut hello = [0; 5];
+        proxy.read_exact(&mut hello).await.unwrap();
+        assert_eq!(&hello, b"hello");
+
+        host.exit(&vm, 1).unwrap();
+        assert_eq!(state(&host).await.unwrap().vmm, ActiveState::Failed);
+        let exit = host
+            .call(CoreRequest::ExitRecord { vm }.into())
+            .await
+            .unwrap();
+        let HostReply::Exit(Some(exit)) = exit else {
+            panic!("{exit:?}");
+        };
+        assert_eq!(
+            (exit.code, Some(exit.incarnation)),
+            (Some(1), first.incarnation)
+        );
+
+        host.call(unit(UnitVerb::ResetFailed)).await.unwrap();
+        host.call(unit(UnitVerb::Start)).await.unwrap();
+        let second = state(&host).await.unwrap();
+        assert_ne!(second.incarnation, first.incarnation);
+        let graceful = Millis(5);
+        host.call(unit(UnitVerb::Stop { graceful })).await.unwrap();
+        assert_eq!(state(&host).await, None);
+    }
+
+    #[tokio::test]
+    async fn an_injected_refusal_hits_once_and_changes_nothing() {
+        let root = tempfile::tempdir().unwrap();
+        let host = fake(root.path());
+        let vm = VmId::new(UnixMillis(1), [1; 10]);
+        let request = HostRequest::from(CoreRequest::AllocateUid { vm });
+        host.refuse_next(
+            |request| matches!(request, HostRequest::Core(CoreRequest::AllocateUid { .. })),
+            HostRefusal::new(RefusalKind::NoSpace, "full"),
+        );
+        assert_eq!(
+            host.call(request.clone()).await.unwrap_err().kind,
+            RefusalKind::NoSpace
+        );
+        assert!(!host.paths().uid_file(&vm).exists());
+        host.call(request.clone()).await.unwrap();
+        assert!(host.paths().uid_file(&vm).exists());
+        assert_eq!(host.requests(), [request.clone(), request]);
     }
 }

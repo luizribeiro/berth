@@ -1,5 +1,4 @@
 //! The only two ways to change the host. Nothing above this crate knows which one is in use.
-#![allow(clippy::todo)]
 
 mod fake;
 mod local;
@@ -29,5 +28,44 @@ pub trait HostEffects: Send + Sync {
 
     fn mode(&self) -> HostMode {
         self.paths().mode()
+    }
+}
+
+/// The smallest launch that berth-hostfx accepts.
+#[cfg(test)]
+fn test_launch(vm: VmId, runtime: berth_types::RuntimeId) -> berth_privd_proto::RenderedLaunch {
+    use berth_privd_proto::{
+        BundleProgram, LAUNCH_VERSION, LaunchLimits, LaunchProcess, LaunchStop, ProcessRole,
+        RenderedLaunch,
+    };
+    use berth_types::{Blake3, Generation, MiB, Millis};
+
+    RenderedLaunch {
+        v: LAUNCH_VERSION,
+        vm,
+        generation: Generation(1),
+        runtime,
+        vmm: LaunchProcess {
+            role: ProcessRole::Vmm,
+            program: BundleProgram::Qemu,
+            argv: Vec::new(),
+        },
+        sidecars: Vec::new(),
+        net: None,
+        resources: Vec::new(),
+        limits: LaunchLimits {
+            memory_max: MiB(512),
+            tasks_max: 64,
+            nofile: 256,
+            cpu_weight: 100,
+        },
+        bringup_timeout: Millis(1_000),
+        stop: LaunchStop {
+            acpi: true,
+            graceful: Millis(1_000),
+            quit_grace: Millis(1_000),
+        },
+        backend: "fake".into(),
+        native_digest: Blake3::of(b""),
     }
 }
