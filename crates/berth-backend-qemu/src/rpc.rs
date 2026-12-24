@@ -1,8 +1,6 @@
 use berth_lower::RuntimeView;
-use berth_translate::{ChannelId, Completion, Correlation, EventSource, Rpc, StreamRecipe};
-use berth_vmm_proto::{
-    BackendError, ExitInfo, Hint, Observed, StopCause, StreamKind, VmmCommand, VmmEvent,
-};
+use berth_translate::{ChannelId, Completion, Correlation, EventSource, Rpc, Signal, StreamRecipe};
+use berth_vmm_proto::{BackendError, Observed, StreamKind, VmmCommand};
 
 use crate::{QemuArgv, QemuLower, QmpCodec, QmpIn, QmpOut};
 
@@ -11,7 +9,7 @@ pub struct QemuRpc {
 }
 
 impl QemuRpc {
-    pub fn runtime(&self) -> &RuntimeView {
+    pub const fn runtime(&self) -> &RuntimeView {
         &self.runtime
     }
 }
@@ -33,11 +31,11 @@ impl Rpc for QemuRpc {
         }
     }
 
-    fn handshake(&self) -> Vec<QmpOut> {
-        todo!()
+    fn stamp(request: &mut QmpOut, serial: u64) {
+        request.id = serial;
     }
 
-    fn bringup(&self) -> Vec<QmpOut> {
+    fn handshake(&self) -> Vec<QmpOut> {
         todo!()
     }
 
@@ -65,15 +63,7 @@ impl Rpc for QemuRpc {
         todo!()
     }
 
-    fn event(&mut self, _msg: &QmpIn) -> Option<VmmEvent> {
-        todo!()
-    }
-
-    fn diff(&mut self, _before: &Observed, _now: &Observed) -> Vec<VmmEvent> {
-        Vec::new()
-    }
-
-    fn stop_cause(_exit: &ExitInfo, _hints: &[Hint]) -> StopCause {
+    fn event(&mut self, _msg: &QmpIn) -> Option<Signal> {
         todo!()
     }
 }

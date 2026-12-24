@@ -1,0 +1,281 @@
+use std::{collections::BTreeMap, fmt::Display, str::FromStr};
+
+use berth_caps::{Cap, CapReport, CapSet, HostFacts, PlatformFacts, Rejections};
+use berth_lower::{
+    Arg, BundleProgram, ControlPlan, HostForward, LaunchLimits, LaunchPlan, LaunchProcess, Lower,
+    LowerInput, NativePlan, NetProcess, ProcessRole, ReadError, SocketFile, StopHints, check,
+    resources,
+};
+use berth_spec::{CpuModel, FirmwareAbi, GuestAbi, PciDevice};
+use berth_types::{DeviceSlot, Mac, MiB, Millis, PciAddr, SemVer};
+use serde::{Deserialize, Serialize};
+
+pub struct FakeLower;
+
+/// How well the fake behaves.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Mood {
+    /// Answers at once, and never fails.
+    #[default]
+    Nominal,
+    /// Answers late, refuses commands, loses connections and forgets to answer.
+    Adversarial { seed: u64 },
+}
+
+/// Arguments in a style of its own.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FakePlan {
+    pub args: Vec<String>,
+}
+
+/// No program accepts it, so a plan of the fake can never start a VM.
+const MARKER: &str = "--berth-fake";
+const MACHINE: &str = "fake-1";
+pub(crate) const VERSION: SemVer = SemVer::new(1, 0, 0);
+/// Below it are the devices that every machine has.
+const FIRST_DEVICE_BUS: u8 = 16;
+
+impl FakePlan {
+    /// The plan with another mood, for tests.
+    #[must_use]
+    pub fn with_mood(mut self, mood: Mood) -> Self {
+        self.args.retain(|arg| !arg.starts_with("seed="));
+        if let Mood::Adversarial { seed } = mood {
+            self.args.push(format!("seed={seed}"));
+        }
+        self
+    }
+
+    pub fn mood(&self) -> Mood {
+        let seed = self.args.iter().find_map(|arg| arg.strip_prefix("seed="));
+        match seed.map(str::parse) {
+            Some(Ok(seed)) => Mood::Adversarial { seed },
+            _ => Mood::Nominal,
+        }
+    }
+
+    pub(crate) fn devices(&self) -> Vec<DeviceSlot> {
+        let devices = self.values("device").filter_map(|device| {
+            let slot = device.split(',').next()?;
+            slot.parse().ok()
+        });
+        devices.collect()
+    }
+
+    fn values(&self, name: &str) -> impl Iterator<Item = &str> {
+        self.args
+            .iter()
+            .filter_map(move |arg| arg.strip_prefix(name)?.strip_prefix('='))
+    }
+
+    fn value<T: FromStr<Err: Display>>(&self, name: &str) -> Result<T, ReadError> {
+        let text = self.values(name).next();
+        let text = text.ok_or_else(|| ReadError(format!("{name} is missing")))?;
+        parse(name, text)
+    }
+}
+
+fn parse<T: FromStr<Err: Display>>(name: &str, text: &str) -> Result<T, ReadError> {
+    text.parse()
+        .map_err(|error| ReadError(format!("{name}={text}: {error}")))
+}
+
+impl NativePlan for FakePlan {
+    fn process(&self) -> LaunchProcess {
+        let marker = Arg::Lit(MARKER.to_owned());
+        let args = self.args.iter().cloned().map(Arg::Lit);
+        LaunchProcess {
+            role: ProcessRole::Vmm,
+            program: BundleProgram::Qemu,
+            argv: std::iter::once(marker).chain(args).collect(),
+        }
+    }
+
+    fn from_process(process: &LaunchProcess) -> Result<Self, ReadError> {
+        let args = process.argv.iter().map(|arg| match arg {
+            Arg::Lit(text) => Ok(text.clone()),
+            _ => Err(ReadError("the fake opens no files".into())),
+        });
+        let mut args: Vec<_> = args.collect::<Result<_, _>>()?;
+        if args.first().is_none_or(|marker| marker != MARKER) {
+            return Err(ReadError("not a plan of the fake".into()));
+        }
+        args.remove(0);
+        Ok(Self { args })
+    }
+
+    fn control(&self) -> ControlPlan {
+        ControlPlan::InProcess
+    }
+
+    fn caps(&self) -> CapSet {
+        caps()
+    }
+}
+
+/// The fake could not even pretend to boot a kernel without firmware.
+fn caps() -> CapSet {
+    let caps = Cap::ALL.iter().copied();
+    caps.filter(|cap| *cap != Cap::DirectKernel).collect()
+}
+
+impl Lower for FakeLower {
+    const ID: &'static str = "fake";
+    type Facts = ();
+    type Native = FakePlan;
+
+    fn interpret(host: &HostFacts, _probe: &[u8]) -> Result<PlatformFacts, ReadError> {
+        Ok(PlatformFacts {
+            backend: Self::ID.parse().map_err(|_| ReadError(Self::ID.into()))?,
+            vmm_version: VERSION,
+            host: host.clone(),
+            limits: berth_caps::Limits {
+                max_vcpus: host.cpu.threads,
+                max_memory: host.memory,
+                max_vms: None,
+            },
+            native: (),
+        })
+    }
+
+    fn declared(facts: &PlatformFacts) -> CapReport {
+        CapReport::new(caps(), facts.limits)
+    }
+
+    fn lower(input: &LowerInput<'_, ()>) -> Result<LaunchPlan<FakePlan>, Rejections> {
+        check(input, &Self::declared(input.facts)).into_result()?;
+        let spec = input.spec;
+        let identity = &spec.identity;
+        let mut args = vec![
+            format!("vcpus={}", spec.vcpus),
+            format!("memory={}", spec.memory.0),
+            format!("smbios={}", identity.smbios_uuid),
+            format!("vmgenid={}", identity.vmgenid),
+        ];
+        if let CpuModel::Named(model) = &spec.cpu_model {
+            args.push(format!("cpu={model}"));
+        }
+        let mut pci = Vec::new();
+        let mut add = |slot: &DeviceSlot, model: &str, property: &str, value: &dyn Display| {
+            let port = identity.ports.get(slot).copied().unwrap_or_default();
+            args.push(format!("device={slot},{model},{port},{property}={value}"));
+            pci.push(device(slot.clone(), model, port));
+        };
+        for disk in &spec.disks {
+            if let Some(serial) = identity.disk_serials.get(&disk.slot) {
+                add(&disk.slot, "fake-disk", "serial", serial);
+            }
+        }
+        for nic in &spec.nics {
+            if let Some(mac) = identity.macs.get(&nic.slot) {
+                add(&nic.slot, "fake-nic", "mac", mac);
+            }
+        }
+        let net = spec.nics.first().and_then(|nic| {
+            let forwards = nic.forwards.iter().map(|forward| HostForward {
+                protocol: forward.protocol,
+                host: forward.host,
+                guest_port: forward.guest_port,
+            });
+            Some(NetProcess {
+                mac: *identity.macs.get(&nic.slot)?,
+                forwards: forwards.collect(),
+            })
+        });
+        let native = FakePlan { args };
+        Ok(LaunchPlan {
+            backend: Self::ID.into(),
+            platform_rev: 1,
+            abi: GuestAbi {
+                machine: machine(),
+                cpu_model: match &spec.cpu_model {
+                    CpuModel::Host => "host".into(),
+                    CpuModel::Named(model) => model.clone(),
+                },
+                vcpus: spec.vcpus,
+                memory: spec.memory,
+                firmware: FIRMWARE,
+                pci,
+                macs: identity.macs.clone(),
+                disk_serials: identity.disk_serials.clone(),
+                smbios_uuid: identity.smbios_uuid,
+                vmgenid: identity.vmgenid,
+            },
+            native,
+            resources: resources(
+                spec,
+                &[SocketFile::Qmp, SocketFile::Events, SocketFile::Serial],
+            ),
+            sidecars: Vec::new(),
+            net,
+            limits: LaunchLimits {
+                memory_max: MiB(spec.memory.0 + 512),
+                tasks_max: 256,
+                nofile: 1024,
+                cpu_weight: 100,
+            },
+            stop: StopHints {
+                acpi: true,
+                quit_grace: Millis(5_000),
+            },
+            bringup_timeout: Millis(60_000),
+        })
+    }
+
+    fn readback(native: &FakePlan) -> Result<GuestAbi, ReadError> {
+        let mut abi = GuestAbi {
+            machine: machine(),
+            cpu_model: native.values("cpu").next().unwrap_or("host").to_owned(),
+            vcpus: native.value("vcpus")?,
+            memory: MiB(native.value("memory")?),
+            firmware: FIRMWARE,
+            pci: Vec::new(),
+            macs: BTreeMap::new(),
+            disk_serials: BTreeMap::new(),
+            smbios_uuid: native.value("smbios")?,
+            vmgenid: native.value("vmgenid")?,
+        };
+        for text in native.values("device") {
+            let malformed = || ReadError(format!("device={text} is malformed"));
+            let parts: Vec<_> = text.splitn(4, ',').collect();
+            let [slot, model, port, property] = parts[..] else {
+                return Err(malformed());
+            };
+            let slot: DeviceSlot = parse("device", slot)?;
+            abi.pci
+                .push(device(slot.clone(), model, parse("port", port)?));
+            if let Some(serial) = property.strip_prefix("serial=") {
+                abi.disk_serials.insert(slot, serial.to_owned());
+            } else if let Some(mac) = property.strip_prefix("mac=") {
+                abi.macs.insert(slot, parse::<Mac>("mac", mac)?);
+            } else {
+                return Err(malformed());
+            }
+        }
+        Ok(abi)
+    }
+}
+
+const FIRMWARE: FirmwareAbi = FirmwareAbi {
+    code_size: 4 << 20,
+    vars_size: 512 << 10,
+};
+
+pub(crate) fn machine() -> berth_types::MachineType {
+    MACHINE
+        .parse()
+        .unwrap_or_else(|_| panic!("{MACHINE} is not a machine type"))
+}
+
+fn device(slot: DeviceSlot, model: &str, port: u8) -> PciDevice {
+    PciDevice {
+        addr: PciAddr {
+            bus: FIRST_DEVICE_BUS.wrapping_add(port),
+            device: 0,
+            function: 0,
+        },
+        model: model.to_owned(),
+        slot,
+    }
+}

@@ -6,8 +6,8 @@ mod rpc;
 mod translate;
 
 pub use endpoint::{Endpoint, EndpointIn, EndpointOut, FdToken};
-pub use rpc::{Completion, Correlation, EventSource, ObservationMatcher, Rpc, RpcTranslator};
+pub use rpc::{Completion, Condition, Correlation, EventSource, Rpc, RpcTranslator, Signal};
 pub use translate::{
-    ChannelId, Codec, CodecError, CodecIn, CodecOut, In, NativeIn, Out, StreamRecipe, TimerId,
-    Translate,
+    ChannelId, Codec, CodecError, CodecIn, CodecOut, In, NativeIn, NativePlanOf, Out, StreamRecipe,
+    TimerId, Translate,
 };
