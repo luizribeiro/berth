@@ -44,6 +44,11 @@
 
       checks = {
         inherit berth;
+        # Keep the flags in sync with `just lint`.
+        clippy = craneLib.cargoClippy (withArtifacts {
+          src = sourceWith [ ../clippy.toml ];
+          cargoClippyExtraArgs = "--all-targets -- --deny warnings";
+        });
       };
     };
 }
