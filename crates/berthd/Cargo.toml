@@ -35,6 +35,7 @@ http-body-util.workspace = true
 hyper.workspace = true
 hyper-util = { workspace = true, features = ["server"] }
 rand.workspace = true
+rustix = { workspace = true, features = ["process", "system"] }
 sd-notify.workspace = true
 serde.workspace = true
 serde_json.workspace = true
