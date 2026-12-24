@@ -1,7 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use berth_types::{
-    GiB, InviteId, MiB, Name, NetworkName, NodeId, OperationId, Sha256, UnixMillis, VmId,
+    GiB, Incarnation, InviteId, MiB, Name, NetworkName, NodeId, OperationId, Sha256, UnixMillis,
+    VmId,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -68,6 +69,8 @@ pub struct Target {
     pub project: Option<Name>,
     pub node: Option<NodeId>,
     pub vm: Option<VmId>,
+    /// The VM's current run.
+    pub incarnation: Option<Incarnation>,
     pub class: Option<VmClassTag>,
     pub chain: Option<OwnerChain>,
     pub managed_by: Option<Name>,

@@ -5,12 +5,14 @@ mod authorize;
 mod ceilings;
 mod key;
 mod lease;
+mod node;
 mod policy;
 mod principal;
 mod privilege;
 mod request;
 mod scope;
 mod signed;
+mod target;
 
 pub use authorize::{
     AccessRequest, AllowReason, AuthContext, Demand, Denied, DenyCode, GuestExposure, ObjectRef,
@@ -20,6 +22,7 @@ pub use authorize::{
 pub use ceilings::{Ceilings, DelegateSpec, NodeCeiling};
 pub use key::{PublicKey, SignError, Signature, Signer, SoftwareKey};
 pub use lease::{Lease, LeaseAsk, LeaseBook, Usage};
+pub use node::{NodeFacts, Nodes};
 pub use policy::{
     AclSpec, DeviceSpec, GrantEntry, GrantResolved, GrantSpec, GroupSpec, Policy, PolicyChange,
     PolicyEntry, PolicyKind, PolicyObject, PolicySpec, ProjectSpec, RoleSpec, Subject, TokenRole,
