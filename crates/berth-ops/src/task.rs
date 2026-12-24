@@ -11,8 +11,9 @@ use berth_privd_proto::{
 };
 use berth_spec::ImageRef;
 use berth_types::{Incarnation, Millis, VmId};
+use berth_vmm_proto::VmmCommand;
 
-use crate::{Effect, QUIT_GRACE, Rendered, SagaIn, host_problem};
+use crate::{Effect, QUIT_GRACE, Rendered, SagaIn, host_problem, vmm_problem};
 
 const POLL: Millis = Millis(500);
 /// For everything that systemd should do at once. Longer waits have a limit of their own there.
@@ -35,8 +36,12 @@ const NOTHING: Progress = Progress::More(None);
 pub enum Task {
     Prepare(Prepare),
     Calls(Calls),
+    /// One command to the running VMM. Must be safe to repeat.
+    Vmm(VmmCommand),
+    Start(Start),
     Up(Up),
     Down(Down),
+    Abandon(Abandon),
 }
 
 impl Task {
@@ -44,8 +49,11 @@ impl Task {
         match self {
             Self::Prepare(task) => task.next(),
             Self::Calls(task) => task.next(),
+            Self::Vmm(command) => more(Effect::Vmm(command.clone())),
+            Self::Start(task) => task.start(now),
             Self::Up(task) => task.start(now),
             Self::Down(task) => task.start(now),
+            Self::Abandon(task) => task.start(now),
         }
     }
 
@@ -54,9 +62,15 @@ impl Task {
             (Self::Prepare(task), input) => task.feed(input),
             (Self::Calls(task), SagaIn::Host(result)) => task.answered(now, result),
             (Self::Calls(task), SagaIn::Tick) => task.next(),
+            (Self::Vmm(_), SagaIn::VmmReply(Ok(_))) => Progress::Done(None),
+            (Self::Vmm(_), SagaIn::VmmReply(Err(error))) => Progress::Failed(vmm_problem(error)),
+            (Self::Start(task), SagaIn::Host(result)) => task.answered(now, result),
             (Self::Up(task), SagaIn::Host(result)) => task.answered(now, result),
             (Self::Down(task), SagaIn::Host(result)) => task.answered(now, result),
-            (Self::Up(_) | Self::Down(_), SagaIn::Tick) => ask_for_states(),
+            (Self::Abandon(task), SagaIn::Host(result)) => task.answered(now, result),
+            (Self::Start(_) | Self::Up(_) | Self::Down(_) | Self::Abandon(_), SagaIn::Tick) => {
+                ask_for_states()
+            }
             _ => NOTHING,
         }
     }
@@ -132,7 +146,7 @@ impl Calls {
             return NOTHING;
         };
         if let Err(refusal) = result
-            && !(refusal.kind == RefusalKind::Missing && wants_absence(request))
+            && !(refusal.kind == RefusalKind::Missing && gives_up(request))
         {
             // The units of a VM take a moment to go down.
             let until = *self.busy_until.get_or_insert(now.saturating_add(PATIENCE));
@@ -147,19 +161,7 @@ impl Calls {
     }
 }
 
-/// Nothing to remove, or nothing to stop, is success.
-fn wants_absence(request: &HostRequest) -> bool {
-    gives_up(request)
-        || matches!(
-            request,
-            HostRequest::Core(CoreRequest::Unit {
-                verb: UnitVerb::Kill,
-                ..
-            })
-        )
-}
-
-/// Lets go of something that a VM may still hold.
+/// Lets go of something that a VM may still hold. Nothing to let go of is success.
 fn gives_up(request: &HostRequest) -> bool {
     matches!(
         request,
@@ -175,6 +177,99 @@ fn state_of(vm: &VmId, result: HostResult) -> Option<Option<UnitState>> {
     match result {
         Ok(HostReply::Units(units)) => Some(units.into_iter().find(|unit| unit.vm == *vm)),
         _ => None,
+    }
+}
+
+fn no_answer() -> Problem {
+    let detail = "the host does not say whether the VM runs";
+    Problem::new(ProblemCode::Unavailable, detail)
+}
+
+/// Starts the unit of a VM that is down. One that runs, or is on its way up, has nothing to gain
+/// from another start.
+#[derive(Clone, Debug)]
+pub struct Start {
+    vm: VmId,
+    until: Millis,
+    /// Empty until the unit is known to be down.
+    calls: Option<Calls>,
+}
+
+impl Start {
+    pub const fn new(vm: VmId) -> Self {
+        Self {
+            vm,
+            until: Millis(0),
+            calls: None,
+        }
+    }
+
+    fn start(&mut self, now: Millis) -> Progress {
+        self.until = now.saturating_add(PATIENCE);
+        ask_for_states()
+    }
+
+    fn answered(&mut self, now: Millis, result: HostResult) -> Progress {
+        if let Some(calls) = &mut self.calls {
+            return calls.answered(now, result);
+        }
+        match state_of(&self.vm, result).map(|state| state.map(|state| state.vmm)) {
+            Some(Some(ActiveState::Active | ActiveState::Activating)) => Progress::Done(None),
+            Some(_) => {
+                let vm = self.vm;
+                let unit = |verb| CoreRequest::Unit { vm, verb }.into();
+                // A failure of the run before would look like one of this run.
+                let calls = Calls::new([UnitVerb::ResetFailed, UnitVerb::Start].map(unit));
+                self.calls.insert(calls).next()
+            }
+            None if now < self.until => more(Effect::Wait(POLL)),
+            None => Progress::Failed(no_answer()),
+        }
+    }
+}
+
+/// Ends a start that failed. Whatever failed, a VM that runs in spite of it is left alone: it may
+/// have run before, and is what somebody asked for.
+#[derive(Clone, Debug)]
+pub struct Abandon {
+    vm: VmId,
+    until: Millis,
+    killed: bool,
+}
+
+impl Abandon {
+    pub const fn new(vm: VmId) -> Self {
+        Self {
+            vm,
+            until: Millis(0),
+            killed: false,
+        }
+    }
+
+    fn start(&mut self, now: Millis) -> Progress {
+        self.until = now.saturating_add(PATIENCE);
+        ask_for_states()
+    }
+
+    fn answered(&mut self, now: Millis, result: HostResult) -> Progress {
+        if self.killed {
+            return match result {
+                Err(refusal) if refusal.kind != RefusalKind::Missing => {
+                    Progress::Failed(host_problem(refusal))
+                }
+                _ => Progress::Done(None),
+            };
+        }
+        match state_of(&self.vm, result).map(|state| state.map(|state| state.vmm)) {
+            Some(Some(ActiveState::Active)) => Progress::Done(None),
+            Some(_) => {
+                self.killed = true;
+                let (vm, verb) = (self.vm, UnitVerb::Kill);
+                more(Effect::Host(CoreRequest::Unit { vm, verb }.into()))
+            }
+            None if now < self.until => more(Effect::Wait(POLL)),
+            None => Progress::Failed(no_answer()),
+        }
     }
 }
 

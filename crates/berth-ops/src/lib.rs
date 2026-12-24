@@ -11,6 +11,7 @@ mod tests;
 mod vm;
 
 pub use berth_api::OpKind;
-pub use saga::{Effect, Rendered, Saga, SagaIn, StepRecord, StepState, host_problem};
+pub use runner::may_have_worked;
+pub use saga::{Effect, Rendered, Saga, SagaIn, StepRecord, StepState, host_problem, vmm_problem};
 pub use stop::{QUIT_GRACE, StopLadder, StopRung};
-pub use vm::{Change, OwnVolume, VmOp, VmSaga};
+pub use vm::{Define, OwnVolume, VmOp, VmSaga};

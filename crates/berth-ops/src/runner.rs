@@ -1,3 +1,5 @@
+use std::ops::Range;
+
 use berth_api::{Problem, ProblemCode};
 use berth_privd_proto::{CoreRequest, HostRequest, VolumeOp};
 use berth_types::{Autostart, Millis, VmId};
@@ -11,9 +13,12 @@ use crate::{
 pub struct Step {
     pub name: &'static str,
     pub action: Action,
-    /// Must succeed even if the step did nothing. Empty when there is nothing to undo.
-    pub undo: Vec<HostRequest>,
+    /// Must succeed even if the step did nothing.
+    pub undo: Option<Task>,
     pub on_failure: OnFailure,
+    /// The host may use what the earlier steps made as soon as this one had its effect, so they are
+    /// not undone after that.
+    pub commits: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -63,6 +68,8 @@ fn apply(rendered: &Rendered, autostart: Option<Autostart>) -> HostRequest {
 /// A volume that is not in the operation would outlive its rollback.
 fn volumes(vm: VmId, own: &[OwnVolume], ops: &[VolumeOp]) -> Result<Vec<HostRequest>, Problem> {
     let expected = ops.iter().all(|op| match op {
+        // Replaces the content of a volume that the VM may have already.
+        VolumeOp::WriteSeed { .. } => true,
         VolumeOp::Attach { id, .. } => own.iter().any(|own| own.id == *id && own.keep),
         op => op
             .creates()
@@ -88,6 +95,8 @@ pub struct Runner {
     /// How many steps ever began, in this process or before a crash. A resumed operation starts
     /// over at times, and then a step fails while later ones have something to undo.
     begun: usize,
+    /// Up to here the steps can no longer be undone.
+    committed: usize,
     rendered: Option<Rendered>,
     phase: Phase,
 }
@@ -131,6 +140,10 @@ impl Runner {
             .iter()
             .rposition(|step| state(step).is_some())
             .map_or(0, |last| last + 1);
+        let committed = steps
+            .iter()
+            .position(|step| step.commits && may_have_worked(step.name, journal))
+            .map_or(0, |step| step + 1);
         let failure = journal.iter().find_map(|record| match &record.state {
             StepState::Failed(problem) => {
                 let failed = steps.iter().position(|step| step.name == record.step)?;
@@ -139,7 +152,7 @@ impl Runner {
             _ => None,
         });
         let start = if let Some((failed, problem)) = failure {
-            let mut pending = to_undo(&steps, failed, begun);
+            let mut pending = to_undo(&steps, failed, committed..begun);
             pending.retain(|&step| state(&steps[step]) != Some(&StepState::RolledBack));
             Start::Undo(Failure { problem, pending })
         } else {
@@ -154,6 +167,7 @@ impl Runner {
         Self {
             steps,
             begun,
+            committed,
             rendered: None,
             phase: Phase::Idle(start),
         }
@@ -214,6 +228,9 @@ impl Runner {
             }
             Progress::Done(rendered) => {
                 self.rendered = rendered.or(self.rendered.take());
+                if self.steps[step].commits {
+                    self.committed = step + 1;
+                }
                 self.phase = Phase::Leaving(step);
                 Some(self.journal(step, StepState::Done))
             }
@@ -224,7 +241,7 @@ impl Runner {
     fn fail(&mut self, step: usize, problem: Problem) -> Effect {
         self.phase = Phase::Failing(Failure {
             problem: problem.clone(),
-            pending: to_undo(&self.steps, step, self.begun),
+            pending: to_undo(&self.steps, step, self.committed..self.begun),
         });
         self.journal(step, StepState::Failed(problem))
     }
@@ -233,7 +250,9 @@ impl Runner {
         let Some(step) = failure.pending.pop() else {
             return Some(Effect::Finish(Err(failure.problem)));
         };
-        let mut task = Task::Calls(Calls::new(self.steps[step].undo.iter().cloned()));
+        let Some(mut task) = self.steps[step].undo.clone() else {
+            return self.undo(now, failure);
+        };
         let progress = task.start(now);
         self.undid(failure, step, task, progress)
     }
@@ -263,10 +282,27 @@ impl Runner {
     }
 }
 
-fn to_undo(steps: &[Step], failed: usize, begun: usize) -> Vec<usize> {
-    let range = match steps[failed].on_failure {
-        OnFailure::UndoAll => 0..begun,
-        OnFailure::UndoThis => failed..failed + 1,
+fn to_undo(steps: &[Step], failed: usize, undoable: Range<usize>) -> Vec<usize> {
+    let wanted = |step: usize| match steps[failed].on_failure {
+        OnFailure::UndoAll => true,
+        OnFailure::UndoThis => step == failed,
     };
-    range.filter(|&step| !steps[step].undo.is_empty()).collect()
+    undoable
+        .filter(|&step| wanted(step) && steps[step].undo.is_some())
+        .collect()
+}
+
+/// Whether a step may have changed the host. A refusal says that it did not, but a crash before the
+/// answer leaves that open.
+pub fn may_have_worked(step: &str, journal: &[StepRecord]) -> bool {
+    let mut open = false;
+    for record in journal.iter().filter(|record| record.step == step) {
+        match record.state {
+            StepState::Done => return true,
+            StepState::Intent if open => return true,
+            StepState::Intent => open = true,
+            StepState::Failed(_) | StepState::RolledBack => open = false,
+        }
+    }
+    open
 }

@@ -6,7 +6,7 @@ use berth_fleet_core::{
     Reservation, ReserveReply, ReserveRequest, VmRecord,
 };
 use berth_node_core::{HostPort, LedgerError, LedgerState};
-use berth_ops::VmOp;
+use berth_ops::{Define, VmOp};
 use berth_service::{Admission, failpoint};
 use berth_spec::{RunStrategy, mint, spec_hash};
 use berth_store::{Expect, StoreError, Tx, Versioned};
@@ -283,9 +283,11 @@ impl Admission for Handle {
             let mut row = self.admit(reservation.id, pending)?;
             let op = VmOp::Create {
                 vm,
-                images: Vec::new(),
-                volumes: row.own_volumes(),
-                autostart: row.spec.autostart,
+                define: Define {
+                    volumes: row.own_volumes(),
+                    autostart: row.spec.autostart,
+                    ..Define::default()
+                },
                 start: row.desired_power == DesiredPower::Running,
             };
             let operation = self.operation(&mut row, op);

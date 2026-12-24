@@ -14,10 +14,11 @@ use berth_types::{
     Blake3, Generation, GiB, ImageFormat, Incarnation, MiB, Millis, RuntimeId, Sha256, UnixMillis,
     VmId, VolumeId,
 };
+use berth_vmm_proto::{Ack, BackendError, VmmCommand};
 use proptest::prelude::*;
 
 use crate::{
-    Change, Effect, OwnVolume, Rendered, Saga, SagaIn, StepRecord, StepState, VmOp, VmSaga,
+    Define, Effect, OwnVolume, Rendered, Saga, SagaIn, StepRecord, StepState, VmOp, VmSaga,
 };
 
 fn id(n: u8) -> VolumeId {
@@ -66,7 +67,7 @@ fn launch(generation: u64) -> Box<RenderedLaunch> {
     })
 }
 
-fn rendered() -> Rendered {
+fn rendered(generation: u64) -> Rendered {
     let (vm, pool) = (vm(1), pool());
     Rendered {
         volumes: vec![
@@ -84,7 +85,7 @@ fn rendered() -> Rendered {
             },
             VolumeOp::Attach { id: id(KEPT), vm },
         ],
-        launch: launch(1),
+        launch: launch(generation),
     }
 }
 
@@ -94,12 +95,23 @@ fn own() -> Vec<OwnVolume> {
         .to_vec()
 }
 
+fn define() -> Define {
+    Define {
+        images: vec![ImageRef::Name("debian".parse().unwrap())],
+        volumes: own(),
+        ..Define::default()
+    }
+}
+
+/// Only the launch file changes.
+fn next_generation() -> Define {
+    Define::default()
+}
+
 fn create(start: bool) -> VmOp {
     VmOp::Create {
         vm: vm(1),
-        images: vec![ImageRef::Name("debian".parse().unwrap())],
-        volumes: own(),
-        autostart: None,
+        define: define(),
         start,
     }
 }
@@ -109,13 +121,6 @@ fn delete() -> VmOp {
         vm: vm(1),
         graceful: Millis(1_000),
         volumes: own(),
-    }
-}
-
-fn change(generation: u64) -> Change {
-    Change {
-        launch: launch(generation),
-        autostart: None,
     }
 }
 
@@ -141,6 +146,9 @@ struct World {
     next: Option<(u32, ActiveState)>,
     journal: Vec<StepRecord>,
     starts: u32,
+    resets: u32,
+    /// What the definition turns out to be.
+    rendered: Rendered,
 }
 
 impl World {
@@ -156,6 +164,8 @@ impl World {
             next: None,
             journal: Vec::new(),
             starts: 0,
+            resets: 0,
+            rendered: rendered(1),
         }
     }
 
@@ -168,6 +178,10 @@ impl World {
         for n in [1, 2, KEPT] {
             world.volumes.insert(id(n), Some(vm(1)));
         }
+        world.rendered = Rendered {
+            volumes: Vec::new(),
+            launch: launch(2),
+        };
         world
     }
 
@@ -389,8 +403,8 @@ fn perform(world: &mut World, effect: Effect, refuse: bool) -> SagaIn {
             virtual_size: 1,
         })),
         Effect::Render(facts) => {
-            assert_eq!(facts.len(), 1);
-            SagaIn::Rendered(Ok(rendered()))
+            assert!(facts.len() <= 1);
+            SagaIn::Rendered(Ok(world.rendered.clone()))
         }
         // The journal is the store itself, which has no failures to report.
         Effect::Journal(record) => {
@@ -401,7 +415,13 @@ fn perform(world: &mut World, effect: Effect, refuse: bool) -> SagaIn {
             world.now = world.now.saturating_add(time);
             SagaIn::Tick
         }
-        Effect::Vmm(_) | Effect::Finish(_) => panic!("{effect:?}"),
+        Effect::Vmm(_) if refuse => SagaIn::VmmReply(Err(BackendError::control_lost())),
+        Effect::Vmm(command) => {
+            assert_eq!(command, VmmCommand::Reset);
+            world.resets += 1;
+            SagaIn::VmmReply(Ok(Ack::Done))
+        }
+        Effect::Finish(_) => panic!("{effect:?}"),
     }
 }
 
@@ -467,8 +487,8 @@ fn a_refused_attach_does_not_take_the_volume_from_its_owner() {
 #[test]
 fn a_plan_with_an_unknown_volume_is_not_carried_out() {
     let mut op = create(true);
-    if let VmOp::Create { volumes, .. } = &mut op {
-        volumes.retain(|volume| volume.id != id(2));
+    if let VmOp::Create { define, .. } = &mut op {
+        define.volumes.retain(|volume| volume.id != id(2));
     }
     let mut world = World::new(Vmm::Good);
     run(&mut world, &op, &[]).unwrap_err();
@@ -492,11 +512,102 @@ fn an_old_failure_is_not_taken_for_a_new_one() {
     let mut world = World::with_vm(Vmm::Good, ActiveState::Failed);
     let start = VmOp::Start {
         vm: vm(1),
-        change: Some(change(2)),
+        define: Some(next_generation()),
     };
     run(&mut world, &start, &[]).unwrap();
     assert_eq!(world.unit, ActiveState::Active);
     assert_eq!(world.applied, Generation(2));
+}
+
+#[test]
+fn a_start_that_is_refused_is_taken_back() {
+    let start = VmOp::Start {
+        vm: vm(1),
+        define: None,
+    };
+    let mut world = World::with_vm(Vmm::Good, ActiveState::Failed);
+    let refused = [vec![Fault::None; 3], vec![Fault::Refuse]].concat();
+    run(&mut world, &start, &refused).unwrap_err();
+    assert_eq!((world.starts, world.unit.is_down()), (0, true));
+    let expected = [
+        ("start", "intent"),
+        ("start", "failed"),
+        ("start", "rolled back"),
+    ];
+    assert_eq!(steps(&world), expected);
+}
+
+#[test]
+fn a_reset_is_one_command() {
+    let mut world = World::with_vm(Vmm::Good, ActiveState::Active);
+    let reset = VmOp::Reset { vm: vm(1) };
+    run(&mut world, &reset, &[]).unwrap();
+    assert_eq!((world.resets, world.starts), (1, 0));
+    let faults = [Fault::None, Fault::Refuse];
+    world.journal.clear();
+    let problem = run(&mut world, &reset, &faults).unwrap_err();
+    assert_eq!(problem.code, ProblemCode::Unavailable);
+}
+
+/// A new disk, and a volume that the new definition gives back.
+#[test]
+fn a_new_definition_gives_back_what_it_does_not_use() {
+    let mut world = World::with_vm(Vmm::Good, ActiveState::Inactive);
+    world.rendered.volumes = vec![VolumeOp::CreateBlank {
+        id: id(4),
+        vm: Some(vm(1)),
+        pool: pool(),
+        size: GiB(1),
+    }];
+    let define = Define {
+        volumes: vec![OwnVolume {
+            id: id(4),
+            keep: false,
+        }],
+        drop: vec![OwnVolume {
+            id: id(KEPT),
+            keep: true,
+        }],
+        ..Define::default()
+    };
+    let op = VmOp::Reconfigure { vm: vm(1), define };
+    run(&mut world, &op, &[]).unwrap();
+    assert_eq!(world.applied, Generation(2));
+    assert_eq!(world.volumes[&id(KEPT)], None);
+    assert_eq!(world.volumes[&id(4)], Some(vm(1)));
+}
+
+/// The host lets go of nothing that belongs to a VM that runs.
+#[test]
+fn a_failed_change_of_a_running_vm_leaves_its_new_volumes() {
+    let mut world = World::with_vm(Vmm::Good, ActiveState::Active);
+    world.rendered.volumes = vec![VolumeOp::CreateBlank {
+        id: id(4),
+        vm: Some(vm(1)),
+        pool: pool(),
+        size: GiB(1),
+    }];
+    let define = Define {
+        volumes: vec![OwnVolume {
+            id: id(4),
+            keep: false,
+        }],
+        ..Define::default()
+    };
+    let op = VmOp::Reconfigure { vm: vm(1), define };
+    let faults = |n| [vec![Fault::None; n], vec![Fault::Refuse]].concat();
+    let refused = |world: &World| {
+        let last = world.journal.last().unwrap();
+        last.step == "apply" && matches!(last.state, StepState::Failed(_))
+    };
+    let problem = (0..20).find_map(|n| {
+        let mut world = world.clone();
+        let result = run(&mut world, &op, &faults(n));
+        refused(&world).then(|| (world, result.unwrap_err()))
+    });
+    let (world, problem) = problem.unwrap();
+    assert!(cleaned_up(&problem), "{problem:?}");
+    assert_eq!(world.volumes[&id(4)], Some(vm(1)));
 }
 
 #[test]
@@ -506,9 +617,9 @@ fn operations_survive_storage() {
         delete(),
         VmOp::Reconfigure {
             vm: vm(1),
-            volumes: rendered().volumes,
-            change: change(2),
+            define: define(),
         },
+        VmOp::Reset { vm: vm(1) },
     ] {
         let json = serde_json::to_string(&op).unwrap();
         assert_eq!(serde_json::from_str::<VmOp>(&json).unwrap(), op);
@@ -569,13 +680,25 @@ proptest! {
         assert!(world.has_no_vm());
     }
 
+    /// Neither a refusal nor a crash is a reason to end a VM that was fine before.
+    #[test]
+    fn a_start_leaves_a_vm_that_runs_alone(faults in faults(), up: bool) {
+        let unit = if up { ActiveState::Active } else { ActiveState::Activating };
+        let mut world = World::with_vm(Vmm::Good, unit);
+        world.next = (!up).then_some((2, ActiveState::Active));
+        let start = VmOp::Start { vm: vm(1), define: None };
+        let result = run(&mut world, &start, &faults);
+        prop_assert_eq!(world.starts, 0);
+        prop_assert!(!up || world.unit == ActiveState::Active, "{:?}", result);
+    }
+
     #[test]
     fn a_restart_ends_with_the_new_generation(faults in faults()) {
         let mut world = World::with_vm(Vmm::Good, ActiveState::Active);
         let op = VmOp::Restart {
             vm: vm(1),
             graceful: Millis(1_000),
-            change: Some(change(2)),
+            define: Some(next_generation()),
         };
         if run(&mut world, &op, &faults).is_ok() {
             assert_eq!(world.unit, ActiveState::Active);
@@ -585,14 +708,47 @@ proptest! {
         assert_eq!(world.volumes.len(), 4);
     }
 
+    /// Whatever goes wrong, the VM keeps its account, its volumes and a generation that works.
+    #[test]
+    fn a_failed_reconfigure_takes_back_only_what_is_new(faults in faults()) {
+        let mut world = World::with_vm(Vmm::Good, ActiveState::Inactive);
+        world.rendered.volumes = vec![VolumeOp::CreateBlank {
+            id: id(4), vm: Some(vm(1)), pool: pool(), size: GiB(1),
+        }];
+        let define = Define {
+            volumes: vec![OwnVolume { id: id(4), keep: false }],
+            undo: true,
+            ..Define::default()
+        };
+        let op = VmOp::Reconfigure { vm: vm(1), define };
+        let crashes = [Fault::CrashBefore, Fault::CrashAfter];
+        let crashed = crashes.iter().any(|crash| faults.contains(crash));
+        match run(&mut world, &op, &faults) {
+            Ok(()) => assert_eq!((world.applied, world.volumes.len()), (Generation(2), 5)),
+            Err(problem) if cleaned_up(&problem) && !crashed => {
+                assert_eq!((world.applied, world.volumes.len()), (Generation(1), 4));
+            }
+            // After a crash nobody knows whether the launch file is in use.
+            Err(_) => assert!(world.applied == Generation(1) || world.volumes.len() == 5),
+        }
+        assert!(world.account);
+        assert_eq!(world.starts, 0);
+    }
+
     #[test]
     fn a_failed_clone_leaves_only_the_original(faults in faults()) {
         let mut world = World::new(Vmm::Good);
         world.volumes.remove(&id(KEPT));
+        let copy = VolumeOp::Copy { from: id(SOURCE), id: id(1), vm: vm(1), pool: pool() };
+        world.rendered.volumes = vec![copy];
         let op = VmOp::Clone {
             vm: vm(1),
-            volumes: vec![VolumeOp::Copy { from: id(SOURCE), id: id(1), vm: vm(1), pool: pool() }],
-            change: change(1),
+            source: vm(SOURCE),
+            define: Define {
+                volumes: vec![OwnVolume { id: id(1), keep: false }],
+                ..Define::default()
+            },
+            start: false,
         };
         match run(&mut world, &op, &faults) {
             Ok(()) => assert_eq!(world.volumes.len(), 2),

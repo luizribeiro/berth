@@ -144,14 +144,14 @@ impl VmService for Handle {
                 options.graceful.unwrap_or_else(|| graceful(&row.spec))
             };
             let (op, desired) = match verb {
-                PowerVerb::Start => (VmOp::Start { vm, change: None }, DesiredPower::Running),
+                PowerVerb::Start => (VmOp::Start { vm, define: None }, DesiredPower::Running),
                 PowerVerb::Stop => (VmOp::Stop { vm, graceful }, DesiredPower::Stopped),
                 PowerVerb::Restart => {
-                    let change = None;
+                    let define = None;
                     let op = VmOp::Restart {
                         vm,
                         graceful,
-                        change,
+                        define,
                     };
                     (op, DesiredPower::Running)
                 }

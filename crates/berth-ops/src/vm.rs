@@ -1,13 +1,14 @@
 use berth_api::OpKind;
-use berth_privd_proto::{CoreRequest, HostRequest, RenderedLaunch, UnitVerb, VolumeOp};
+use berth_privd_proto::{CoreRequest, HostRequest, VolumeOp};
 use berth_spec::ImageRef;
 use berth_types::{Autostart, Millis, VmId, VolumeId};
+use berth_vmm_proto::VmmCommand;
 use serde::{Deserialize, Serialize};
 
 use crate::{
     Effect, Saga, SagaIn, StepRecord,
     runner::{Action, OnFailure, Runner, Step},
-    task::{Calls, Down, Prepare, Task, Up},
+    task::{Abandon, Calls, Down, Prepare, Start, Task, Up},
 };
 
 /// A volume that a VM uses.
@@ -17,6 +18,21 @@ pub struct OwnVolume {
     pub id: VolumeId,
     /// Outlives the VM. Otherwise it was made for the VM and goes with it.
     pub keep: bool,
+}
+
+/// Brings the host to what the VM's record says. The volumes and the launch file depend on images
+/// that may have to be pulled first, so they are worked out when the operation runs.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Define {
+    pub images: Vec<ImageRef>,
+    /// What it makes or attaches. A new VM takes them back when it fails.
+    pub volumes: Vec<OwnVolume>,
+    /// Whether a VM that exists takes them back too. The host takes nothing from a VM that runs.
+    pub undo: bool,
+    /// Volumes that no definition uses any more. Only for a VM that is down.
+    pub drop: Vec<OwnVolume>,
+    pub autostart: Option<Autostart>,
 }
 
 /// An operation on one VM. Stored with its journal, so it can continue after a restart.
@@ -30,63 +46,48 @@ pub enum VmOp {
     /// Until the first start, a failure removes everything it made.
     Create {
         vm: VmId,
-        images: Vec<ImageRef>,
-        volumes: Vec<OwnVolume>,
-        autostart: Option<Autostart>,
+        define: Define,
         start: bool,
     },
-    Start {
+    /// Copies the volumes of `source`, which is stopped. The rest is a create.
+    Clone {
         vm: VmId,
-        change: Option<Change>,
+        source: VmId,
+        define: Define,
+        start: bool,
     },
+    /// Does nothing to a VM that runs.
+    Start { vm: VmId, define: Option<Define> },
     /// Without a grace period the guest is not asked.
-    Stop {
-        vm: VmId,
-        graceful: Millis,
-    },
-    /// A change takes effect while the VM is down.
+    Stop { vm: VmId, graceful: Millis },
+    /// A new definition takes effect while the VM is down.
     Restart {
         vm: VmId,
         graceful: Millis,
-        change: Option<Change>,
+        define: Option<Define>,
     },
+    /// Like the reset button: the guest is not asked, and the VMM goes on.
+    Reset { vm: VmId },
     /// May be repeated after a failure.
     Delete {
         vm: VmId,
         graceful: Millis,
         volumes: Vec<OwnVolume>,
     },
-    /// Copies the volumes of a stopped VM. The copy's identity comes with its launch.
-    Clone {
-        vm: VmId,
-        volumes: Vec<VolumeOp>,
-        change: Change,
-    },
     /// A running VM uses the next generation from its next start.
-    Reconfigure {
-        vm: VmId,
-        volumes: Vec<VolumeOp>,
-        change: Change,
-    },
-}
-
-/// The next generation of a VM.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Change {
-    pub launch: Box<RenderedLaunch>,
-    pub autostart: Option<Autostart>,
+    Reconfigure { vm: VmId, define: Define },
 }
 
 impl VmOp {
     pub const fn vm(&self) -> VmId {
         match self {
             Self::Create { vm, .. }
+            | Self::Clone { vm, .. }
             | Self::Start { vm, .. }
             | Self::Stop { vm, .. }
             | Self::Restart { vm, .. }
+            | Self::Reset { vm }
             | Self::Delete { vm, .. }
-            | Self::Clone { vm, .. }
             | Self::Reconfigure { vm, .. } => *vm,
         }
     }
@@ -94,45 +95,49 @@ impl VmOp {
     pub const fn kind(&self) -> OpKind {
         match self {
             Self::Create { .. } => OpKind::Create,
+            Self::Clone { .. } => OpKind::Clone,
             Self::Start { .. } => OpKind::Start,
             Self::Stop { .. } => OpKind::Stop,
             Self::Restart { .. } => OpKind::Restart,
+            Self::Reset { .. } => OpKind::Reset,
             Self::Delete { .. } => OpKind::Delete,
-            Self::Clone { .. } => OpKind::Clone,
             Self::Reconfigure { .. } => OpKind::Reconfigure,
+        }
+    }
+
+    /// The new definition that the operation brings to the host.
+    pub const fn define(&self) -> Option<&Define> {
+        match self {
+            Self::Create { define, .. }
+            | Self::Clone { define, .. }
+            | Self::Reconfigure { define, .. } => Some(define),
+            Self::Start { define, .. } | Self::Restart { define, .. } => define.as_ref(),
+            Self::Stop { .. } | Self::Reset { .. } | Self::Delete { .. } => None,
+        }
+    }
+
+    /// Another VM that must not change while the operation runs.
+    pub const fn source(&self) -> Option<VmId> {
+        match self {
+            Self::Clone { source, .. } => Some(*source),
+            _ => None,
         }
     }
 
     fn steps(&self) -> Vec<Step> {
         match self {
-            Self::Create {
-                vm,
-                images,
-                volumes,
-                autostart,
-                start,
+            Self::Create { vm, define, start }
+            | Self::Clone {
+                vm, define, start, ..
             } => {
-                let own = volumes.clone();
-                let mut steps = vec![
-                    step("image", Task::Prepare(Prepare::new(images))),
-                    Step {
-                        action: Action::Volumes { vm: *vm, own },
-                        undo: remove(*vm, volumes),
-                        ..step("volumes", calls([]))
-                    },
-                    Step {
-                        action: Action::Apply {
-                            autostart: *autostart,
-                        },
-                        ..step("apply", calls([]))
-                    },
-                ];
+                let undo = calls(remove(*vm, &define.volumes));
+                let mut steps = define_steps(*vm, define, Some(undo), false);
                 if *start {
                     steps.extend(start_steps(*vm));
                 }
                 steps
             }
-            Self::Start { vm, change } => apply_step(change.as_ref())
+            Self::Start { vm, define } => redefine(*vm, define.as_ref())
                 .into_iter()
                 .chain(start_steps(*vm))
                 .collect(),
@@ -140,11 +145,12 @@ impl VmOp {
             Self::Restart {
                 vm,
                 graceful,
-                change,
+                define,
             } => std::iter::once(stop_step(*vm, *graceful))
-                .chain(apply_step(change.as_ref()))
+                .chain(redefine(*vm, define.as_ref()))
                 .chain(start_steps(*vm))
                 .collect(),
+            Self::Reset { .. } => vec![step("reset", Task::Vmm(VmmCommand::Reset))],
             Self::Delete {
                 vm,
                 graceful,
@@ -153,31 +159,45 @@ impl VmOp {
                 stop_step(*vm, *graceful),
                 step("remove", calls(remove(*vm, volumes))),
             ],
-            Self::Clone {
-                vm,
-                volumes,
-                change,
-            } => {
-                let made = volumes.iter().filter_map(VolumeOp::creates);
-                let made: Vec<_> = made.map(|id| OwnVolume { id, keep: false }).collect();
-                let account = CoreRequest::AllocateUid { vm: *vm }.into();
-                let copies = volumes.iter().cloned().map(HostRequest::from);
-                vec![
-                    Step {
-                        undo: remove(*vm, &made),
-                        ..step("volumes", calls(std::iter::once(account).chain(copies)))
-                    },
-                    step("apply", calls([apply(change)])),
-                ]
-            }
-            Self::Reconfigure {
-                volumes, change, ..
-            } => vec![
-                step("volumes", calls(volumes.iter().cloned().map(Into::into))),
-                step("apply", calls([apply(change)])),
-            ],
+            Self::Reconfigure { vm, define } => redefine(*vm, Some(define)),
         }
     }
+}
+
+/// The VM exists, so a failure takes back at most what is new.
+fn redefine(vm: VmId, define: Option<&Define>) -> Vec<Step> {
+    define.map_or_else(Vec::new, |define| {
+        let undo = define.undo && !define.volumes.is_empty();
+        let undo = undo.then(|| calls(take_back(vm, &define.volumes)));
+        define_steps(vm, define, undo, true)
+    })
+}
+
+/// `undo` removes a new VM altogether. One that `exists` goes on with its new launch file.
+fn define_steps(vm: VmId, define: &Define, undo: Option<Task>, exists: bool) -> Vec<Step> {
+    let own = define.volumes.clone();
+    let mut steps = vec![
+        step("image", Task::Prepare(Prepare::new(&define.images))),
+        Step {
+            action: Action::Volumes { vm, own },
+            undo,
+            ..step("volumes", calls([]))
+        },
+        Step {
+            action: Action::Apply {
+                autostart: define.autostart,
+            },
+            commits: exists,
+            ..step("apply", calls([]))
+        },
+    ];
+    if !define.drop.is_empty() {
+        steps.push(Step {
+            on_failure: OnFailure::UndoThis,
+            ..step("drop", calls(take_back(vm, &define.drop)))
+        });
+    }
+    steps
 }
 
 fn calls(requests: impl IntoIterator<Item = HostRequest>) -> Task {
@@ -188,21 +208,10 @@ fn step(name: &'static str, task: Task) -> Step {
     Step {
         name,
         action: Action::Run(task),
-        undo: Vec::new(),
+        undo: None,
         on_failure: OnFailure::UndoAll,
+        commits: false,
     }
-}
-
-fn apply(change: &Change) -> HostRequest {
-    CoreRequest::Apply {
-        launch: change.launch.clone(),
-        autostart: change.autostart,
-    }
-    .into()
-}
-
-fn apply_step(change: Option<&Change>) -> Option<Step> {
-    change.map(|change| step("apply", calls([apply(change)])))
 }
 
 fn stop_step(vm: VmId, graceful: Millis) -> Step {
@@ -211,33 +220,33 @@ fn stop_step(vm: VmId, graceful: Millis) -> Step {
 
 /// A VM that does not come up stays defined, so its owner can look at it and try again.
 fn start_steps(vm: VmId) -> [Step; 2] {
-    let unit = |verb| HostRequest::from(CoreRequest::Unit { vm, verb });
     [
-        (
-            "start",
-            // A failure of the run before would look like one of this run.
-            calls([UnitVerb::ResetFailed, UnitVerb::Start].map(unit)),
-        ),
+        ("start", Task::Start(Start::new(vm))),
         ("bringup", Task::Up(Up::new(vm))),
     ]
     .map(|(name, task)| Step {
-        undo: vec![unit(UnitVerb::Kill)],
+        undo: Some(Task::Abandon(Abandon::new(vm))),
         on_failure: OnFailure::UndoThis,
         ..step(name, task)
+    })
+}
+
+fn take_back(vm: VmId, volumes: &[OwnVolume]) -> impl Iterator<Item = HostRequest> {
+    volumes.iter().map(move |&OwnVolume { id, keep }| {
+        HostRequest::from(if keep {
+            VolumeOp::Detach { id, vm }
+        } else {
+            VolumeOp::Remove { id }
+        })
     })
 }
 
 /// Everything the host keeps about a VM. The account goes last, because it names the owner of the
 /// rest.
 fn remove(vm: VmId, volumes: &[OwnVolume]) -> Vec<HostRequest> {
-    let volumes = volumes.iter().map(|&OwnVolume { id, keep }| {
-        HostRequest::from(if keep {
-            VolumeOp::Detach { id, vm }
-        } else {
-            VolumeOp::Remove { id }
-        })
-    });
-    volumes.chain([CoreRequest::Forget { vm }.into()]).collect()
+    take_back(vm, volumes)
+        .chain([CoreRequest::Forget { vm }.into()])
+        .collect()
 }
 
 /// Has exactly one effect in flight until it finishes.

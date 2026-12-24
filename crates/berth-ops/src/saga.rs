@@ -5,7 +5,7 @@ use berth_privd_proto::{
 };
 use berth_spec::ImageRef;
 use berth_types::Millis;
-use berth_vmm_proto::{Ack, BackendError, VmmCommand, VmmEvent};
+use berth_vmm_proto::{Ack, BackendError, ErrorKind, VmmCommand, VmmEvent};
 use serde::{Deserialize, Serialize};
 
 /// What the caller must do. Each is answered by the [`SagaIn`] named with it.
@@ -82,4 +82,23 @@ pub fn host_problem(refusal: HostRefusal) -> Problem {
         | RefusalKind::Internal => ProblemCode::Internal,
     };
     Problem::new(code, refusal.message)
+}
+
+/// What to tell a user when the VMM of a VM does not do what it was told.
+pub fn vmm_problem(error: BackendError) -> Problem {
+    let code = match error.kind {
+        ErrorKind::Conflict { .. } | ErrorKind::Busy { .. } | ErrorKind::VmmExited(_) => {
+            ProblemCode::Conflict
+        }
+        ErrorKind::Unsupported(_) | ErrorKind::Refused | ErrorKind::Rejected(_) => {
+            ProblemCode::Unprocessable
+        }
+        ErrorKind::Timeout(_) | ErrorKind::GuestUnresponsive => ProblemCode::Timeout,
+        ErrorKind::Unavailable { .. }
+        | ErrorKind::ResourceExhausted(_)
+        | ErrorKind::ControlLost
+        | ErrorKind::Indeterminate => ProblemCode::Unavailable,
+        _ => ProblemCode::Internal,
+    };
+    Problem::new(code, error.message)
 }
