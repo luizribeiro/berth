@@ -7,6 +7,8 @@ mod pools;
 mod qcow2;
 mod seed;
 mod service;
+#[allow(dead_code)]
+mod staging;
 #[cfg(test)]
 mod tests;
 mod turns;
