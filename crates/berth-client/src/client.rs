@@ -5,16 +5,18 @@ use std::{
 };
 
 use berth_api::{
-    AuthKind, NoBody, NoPath, Op, OpScope, PathParams, Payload, PayloadKind, PlanReply, Problem,
-    ProblemCode, RosterPage, RosterQuery, Upgrade, ops::ROSTER_GET,
+    AuthKind, NoBody, NoPath, Op, OpScope, OpState, Operation, OperationPath, OperationQuery,
+    PathParams, Payload, PayloadKind, PlanReply, Problem, ProblemCode, ProjectQuery, RosterPage,
+    RosterQuery, Upgrade, VmPath,
+    ops::{OPERATION_GET, ROSTER_GET, VM_LOCATE},
 };
-use berth_auth::{NodeRef, RequestTarget, SignerId, SoftwareKey};
-use berth_fleet_core::{InviteToken, NodeAddr, Roster};
+use berth_auth::{NodeRef, RequestTarget, Signed, SignerId, SoftwareKey};
+use berth_fleet_core::{InviteToken, NodeAddr, Roster, VmRecord};
 use berth_transport::{
     ApiStream, BoxIo, Dialer, PathInfo, UnixDialer, UpgradeReply, request_upgrade, send,
 };
 use berth_transport_iroh::{IrohConfig, IrohTransport, PathPolicy};
-use berth_types::{Name, NodeId};
+use berth_types::{Name, NodeId, VmRef};
 use bytes::Bytes;
 use futures_util::{StreamExt, stream::FuturesUnordered};
 use http::{HeaderValue, Response};
@@ -22,13 +24,13 @@ use http_body_util::{BodyExt, Limited};
 use hyper::body::Incoming;
 use iroh::SecretKey;
 use serde::{Serialize, de::DeserializeOwned};
-use tokio::time::{sleep, timeout};
+use tokio::time::{Instant, sleep, sleep_until, timeout, timeout_at};
 
 use crate::{
     ClientError, Context, ContextStore, EventStream, GUEST_SOCKET, RequestSigner, Selection,
     Upload,
-    draft::{Content, Draft, Extras},
-    place::{Placed, candidates, learn},
+    draft::{Content, Draft, Extras, Hosted},
+    place::{Placed, candidates, learn, verify_record},
     route::{Destination, Learned, Route, address, verify_roster},
     sign::{InviteHello, ProofScope},
 };
@@ -311,6 +313,78 @@ impl Client {
             Reply::Response(reply) => Ok(EventStream::new(reply.into_body())),
             Reply::Stream(_) => Err(ClientError::Reply("a stream instead of events".into())),
         }
+    }
+
+    /// The node that holds a VM, in its own words. Fails with `claimed_twice` when two nodes claim
+    /// it, and nothing is sent to either.
+    pub async fn locate(
+        &self,
+        vm: &VmRef,
+        project: &Name,
+    ) -> Result<Signed<VmRecord>, ClientError> {
+        let path = VmPath { vm: vm.clone() };
+        let query = ProjectQuery {
+            project: Some(project.clone()),
+        };
+        let signed = self.call(&VM_LOCATE, path, query, NoBody).await?;
+        let record = verify_record(&signed)?;
+        let asked_for_it = match vm {
+            VmRef::Id(id) => record.vm == *id,
+            VmRef::Name(name) => record.name == *name && record.project == *project,
+        };
+        if !asked_for_it {
+            return Err(ClientError::Reply("the record of another VM".into()));
+        }
+        let by_id = Hosted::Vm(VmRef::Id(record.vm), None);
+        let mut learned = self.learned();
+        // A VM never moves, and its id is never used again.
+        if let Some(other) = learned
+            .hosts
+            .get(&by_id)
+            .filter(|node| **node != record.node)
+        {
+            let nodes = format!("{other} and {} claim VM {}", record.node, record.vm);
+            return Err(Problem::new(ProblemCode::ClaimedTwice, nodes).into());
+        }
+        learned.remember(by_id, record.node);
+        let as_asked = Hosted::vm(vm.clone(), Some(project.clone()));
+        learned.remember(as_asked, record.node);
+        drop(learned);
+        Ok(signed)
+    }
+
+    /// Returns the finished operation, whether it succeeded or not. Outlasts a restart of the
+    /// daemon that runs it.
+    pub async fn wait(
+        &self,
+        operation: &Operation,
+        limit: Duration,
+    ) -> Result<Operation, ClientError> {
+        let deadline = Instant::now() + limit;
+        let mut pause = Duration::from_millis(50);
+        let mut latest = operation.clone();
+        let hosted = Hosted::Operation(operation.id);
+        self.learned().remember(hosted, operation.node);
+        while !matches!(latest.state, OpState::Succeeded | OpState::Failed) {
+            sleep_until(deadline.min(Instant::now() + pause)).await;
+            pause = (pause * 2).min(Duration::from_secs(1));
+            let path = OperationPath {
+                operation: operation.id,
+            };
+            let query = OperationQuery {
+                node: Some(NodeRef::Id(operation.node)),
+            };
+            let request = self.call(&OPERATION_GET, path, query, NoBody);
+            match timeout_at(deadline, request).await {
+                Err(_) => return Err(ClientError::Timeout),
+                Ok(Ok(operation)) => latest = operation,
+                Ok(Err(error)) if error.is_transient() => {
+                    tracing::debug!(%error, "asking again for an operation");
+                }
+                Ok(Err(error)) => return Err(error),
+            }
+        }
+        Ok(latest)
     }
 
     /// Fetches the roster and checks every signature in it.

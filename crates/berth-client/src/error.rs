@@ -1,4 +1,4 @@
-use berth_api::Problem;
+use berth_api::{Problem, ProblemCode};
 use berth_auth::SignError;
 use berth_transport::{DialError, StreamError, UpgradeError};
 use berth_types::NodeId;
@@ -38,6 +38,19 @@ impl ClientError {
         match self {
             Self::Api(problem) => Some(problem),
             _ => None,
+        }
+    }
+
+    /// Whether the same read may succeed a moment later, for instance after a daemon restarted.
+    pub fn is_transient(&self) -> bool {
+        match self {
+            Self::Dial(error) => !matches!(error, DialError::Config(_) | DialError::NotAdmitted(_)),
+            Self::Lost(_) | Self::Timeout | Self::UnknownOutcome => true,
+            // The clock of this device may be behind the start of a node that has just restarted.
+            Self::Api(problem) => {
+                problem.code == ProblemCode::ProofStale || matches!(problem.status, 429 | 502..=504)
+            }
+            _ => false,
         }
     }
 }

@@ -18,6 +18,7 @@ pub use client::{Client, ConnectOptions};
 pub use context::{Context, ContextStore, KeyKind, KeyRef, load_key, save_key};
 pub use error::ClientError;
 pub use events::EventStream;
+pub use place::verify_record;
 pub use route::verify_roster;
 pub use select::{GUEST_SOCKET, SYSTEM_SOCKET, Selection, SelectionInput, select};
 pub use sign::{ProofScope, RequestSigner};

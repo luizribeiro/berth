@@ -4,12 +4,16 @@ use berth_api::{
     AgentStatus, DesiredPower, Kind, Metadata, NodeSummary, OpKind, OpState, Operation, PlanReply,
     ProblemCode, Resource, Vm, VmCreated, VmPath, VmStatus,
 };
+use berth_auth::{Creator, OwnerChain, Signed};
 use berth_client::ClientError;
-use berth_fleet_core::{Decision, RejectedNode, ScoredNode};
+use berth_fleet_core::{Decision, RejectedNode, ScoredNode, VmRecord};
 use berth_spec::{VmPhase, VmSpec};
-use berth_types::{Generation, Labels, Name, NodeId, OperationId, UnixMillis, VmId, VmRef};
+use berth_types::{
+    Blake3, Epoch, Generation, Labels, Name, NodeId, OperationId, ReservationId, UnixMillis, VmId,
+    VmRef,
+};
 
-use crate::fleet::{name, node};
+use crate::fleet::{name, node, node_key};
 
 pub fn code(error: &ClientError) -> Option<ProblemCode> {
     error.problem().map(|problem| problem.code)
@@ -110,4 +114,24 @@ pub fn plan(nodes: impl IntoIterator<Item = u8>) -> PlanReply {
         },
         pins: [(name("debian"), berth_types::Sha256::of(b"debian"))].into(),
     }
+}
+
+/// A claim to hold the VM `web`, signed by node `signer`.
+pub fn record(vm: VmId, holder: NodeId, signer: u8) -> Signed<VmRecord> {
+    let creator = Creator::LocalAdmin {
+        node: holder,
+        uid: 0,
+    };
+    let record = VmRecord {
+        vm,
+        node: holder,
+        epoch: Epoch(1),
+        name: name("web"),
+        project: Name::default_project(),
+        spec_hash: Blake3::of(b""),
+        chain: OwnerChain::new(creator, vm, holder),
+        reservation: ReservationId::new(UnixMillis(0), [0; 10]),
+        at: UnixMillis(0),
+    };
+    Signed::sign(&record, &node_key(signer)).unwrap()
 }

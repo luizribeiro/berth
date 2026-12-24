@@ -6,7 +6,8 @@ use berth_api::{
     ops::{OPERATION_GET, PLACEMENT_PLAN, SANDBOX_RUN, VM_CREATE},
     sandbox_to_create,
 };
-use berth_fleet_core::Decision;
+use berth_auth::Signed;
+use berth_fleet_core::{Decision, VmRecord};
 use berth_types::{Name, NodeId, Sha256, VmId, VmRef};
 use serde::de::DeserializeOwned;
 
@@ -86,6 +87,22 @@ pub(crate) fn candidates(plan: &PlanReply) -> Result<Vec<NodeId>, ClientError> {
         .map(|node| format!("{}: {}", node.name, node.reasons.join(", ")))
         .collect();
     Err(Problem::new(ProblemCode::NoCapacity, reasons.join("; ")).into())
+}
+
+/// Checks that the node named in the record signed it. Ids are digests of keys, so this needs no
+/// roster.
+pub fn verify_record(signed: &Signed<VmRecord>) -> Result<VmRecord, ClientError> {
+    let key = signed.claimed_key();
+    let record = signed
+        .verify(key)
+        .map_err(|error| ClientError::Reply(format!("the record of the VM: {error}")))?
+        .into_inner();
+    if NodeId::from_digest(&key.digest()) != record.node {
+        return Err(ClientError::Reply(
+            "the record of the VM is not signed by its node".into(),
+        ));
+    }
+    Ok(record)
 }
 
 /// Remembers which node answered, so the next request for the same thing goes there at once.
