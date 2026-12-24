@@ -6,6 +6,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     io,
     net::{SocketAddr, TcpListener},
+    os::fd::AsFd,
     sync::{
         Arc, Mutex,
         atomic::{AtomicU64, Ordering},
@@ -25,11 +26,15 @@ use berth_auth::{
     Permit, Principal, RequestProof, RequestTarget, Signed, Signer, SignerId, SoftwareKey,
     SystemAuthority, Target, Use, WorkloadId, authorize, headers_digest,
 };
+use berth_caps::CapSet;
 use berth_fleet_core::{
     CallerEvidence, CommitReply, ImageFacts, ReserveReply, ReserveRequest, VmRecord,
 };
-use berth_host::{FakeEffects, HostEffects};
-use berth_hostfx::{Bundle, Paths, UnitKind, prepare_user};
+use berth_host::{
+    FakeEffects, HostEffects,
+    ctl::{FrameReader, FrameWriter, split},
+};
+use berth_hostfx::{Bundle, Paths, UnitKind, prepare_user, read_start};
 use berth_privd_proto::{
     ActiveState, AdmitImage, CoreRequest, HostMode, HostReply, HostRequest, HostResult, PoolId,
     StorageRequest, UnitVerb, VolumeOp,
@@ -43,8 +48,12 @@ use berth_spec::{CloudInitSpec, ImageRef, VmPhase};
 use berth_store::{Expect, Record, Store};
 use berth_transport::{BoxIo, MemoryTransport};
 use berth_types::{
-    Blake3, Bytes64, Generation, GiB, GuestMetadata, ImageFormat, Incarnation, Labels, Millis,
-    Name, NodeId, OperationId, RuntimeId, Sha256, UnixMillis, VmId, VmRef, VolumeId, VolumeRef,
+    Blake3, Bytes64, Epoch, Generation, GiB, GuestMetadata, ImageFormat, Incarnation, Labels,
+    Millis, Name, NodeId, OperationId, RuntimeId, Sha256, UnixMillis, VmId, VmRef, VolumeId,
+    VolumeRef,
+};
+use berth_vmm_proto::{
+    ClientRole, EndpointHello, FromBackend, Hosting, PROTO, ToBackend, VmmEvent,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -995,5 +1004,80 @@ impl WorkloadService for Workload {
 
     async fn end_lease(&self, _permit: &Permit, _request: UnleaseRequest) -> Result<(), Problem> {
         unused()
+    }
+}
+
+/// Plays the proxy of a VM.
+pub struct Proxy {
+    pub vm: VmId,
+    reader: FrameReader,
+    writer: FrameWriter,
+    seq: u64,
+}
+
+impl Proxy {
+    /// Answers the next connection for the VM, and drops those for others.
+    pub async fn serve(world: &World, vm: VmId) -> Self {
+        loop {
+            let (of, socket) = world.host.fake.accept_ctl().await.unwrap();
+            if of != vm {
+                continue;
+            }
+            let (mut reader, mut writer) = split(socket);
+            let (hello, _) = reader.read().await.unwrap();
+            let hello = hello.message::<ToBackend>().unwrap();
+            let Some(ToBackend::Hello { client, .. }) = hello else {
+                panic!("{hello:?}");
+            };
+            assert_eq!(client, ClientRole::Controller);
+            let record = read_start(world.host.fake.paths(), &vm).unwrap().unwrap();
+            let hello = EndpointHello {
+                proto: PROTO,
+                endpoint: "test".into(),
+                backend: "fake".parse().unwrap(),
+                hosting: Hosting::PerVmProxy,
+                vm,
+                generation: record.generation,
+                incarnation: record.incarnation,
+                caps: CapSet::default(),
+            };
+            let hello = FromBackend::Hello(hello);
+            // Fails for a client that left while it waited here.
+            if writer.write(&hello, &[]).await.is_ok() {
+                return Self {
+                    vm,
+                    reader,
+                    writer,
+                    seq: 0,
+                };
+            }
+        }
+    }
+
+    pub async fn next(&mut self) -> ToBackend {
+        let (message, _) = self.reader.read().await.unwrap();
+        message.message().unwrap().unwrap()
+    }
+
+    pub async fn tell(&mut self, event: VmmEvent) {
+        self.seq += 1;
+        let event = FromBackend::Event {
+            vm: self.vm,
+            epoch: Epoch(1),
+            seq: self.seq,
+            event,
+        };
+        self.send(&event).await;
+    }
+
+    pub async fn send(&mut self, message: &FromBackend) {
+        self.writer.write(message, &[]).await.unwrap();
+    }
+
+    /// Hands over one end of a new socket and keeps the other one.
+    pub async fn hand_over(&mut self, message: &FromBackend) -> UnixStream {
+        let (own, theirs) = UnixStream::pair().unwrap();
+        self.writer.write(message, &[theirs.as_fd()]).await.unwrap();
+        own
     }
 }

@@ -104,7 +104,7 @@ impl Node {
     }
 
     async fn reconcile(self: &Arc<Self>) -> Result<(), Problem> {
-        self.follow_settings();
+        self.follow_settings().await;
         self.forget_lapsed();
         // The other way round, an operation that ends in between would look like a crash.
         let rows = self.rows().await?;
@@ -119,7 +119,12 @@ impl Node {
         let now = self.deps.clock.monotonic();
         for action in plan_reconcile(&desired, &units, now) {
             let done = match action {
-                ReconcileAction::Adopt(_) => Ok(()),
+                ReconcileAction::Adopt(vm) => {
+                    if let Some(unit) = units.iter().find(|unit| unit.vm == vm) {
+                        self.adopt(vm, unit);
+                    }
+                    Ok(())
+                }
                 ReconcileAction::Start(vm) => self.act(&rows, vm, false).await,
                 ReconcileAction::Reap(vm) => self.act(&rows, vm, true).await,
                 ReconcileAction::ReportOrphan(vm) => {
@@ -135,7 +140,7 @@ impl Node {
     }
 
     /// What the owner of the node decided since the last look.
-    fn follow_settings(&self) {
+    async fn follow_settings(&self) {
         let Ok(fleet) = self.deps.late.fleet() else {
             return;
         };
@@ -146,6 +151,7 @@ impl Node {
             memory: offers.memory.unwrap_or(has.memory).min(has.memory),
             disk: offers.disk.unwrap_or(has.disk).min(has.disk),
         });
+        self.refresh_policies(settings.guest_api).await;
     }
 
     fn report(&self, vm: VmId, trouble: Option<Problem>) {
@@ -172,10 +178,14 @@ impl Node {
             (None, Some(unit)) => self.note_run(stored, unit).await,
             (None, None) => {
                 let stop = self.note_stop(row.id, false).await;
+                if let (Ok(_), Some(run)) = (&stop, row.last_run) {
+                    self.unlink(row.id, run);
+                }
                 stop.map(|stop| last_stop = stop)
             }
         };
         let (wall, now) = (self.deps.clock.now(), self.deps.clock.monotonic());
+        let adopted = self.is_adopted(row.id, up);
         let busy = row.lock.is_some();
         let mut state = self.state();
         let watch = state.watches.entry(row.id).or_default();
@@ -192,8 +202,7 @@ impl Node {
             ended_well: last_stop.is_some_and(|stop| stop.reason == StopReason::Guest),
             restart_at: watch.restart_at,
             reap_at: watch.reap_at(row, wall, now),
-            // There is no connection to its proxy yet.
-            adopted: true,
+            adopted,
             busy,
         };
         (desired, noted.err())

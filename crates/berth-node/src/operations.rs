@@ -364,6 +364,7 @@ impl Node {
         let mut state = self.state();
         if gone {
             state.watches.remove(&vm);
+            state.links.remove(&vm);
         } else {
             let watch = state.watches.entry(vm).or_default();
             watch.operation_ended(kind, failed, monotonic);

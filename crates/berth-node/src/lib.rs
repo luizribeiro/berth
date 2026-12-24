@@ -9,6 +9,7 @@ mod platform;
 mod reconcile;
 mod reconfigure;
 mod records;
+mod stream;
 mod view;
 mod vms;
 
@@ -25,6 +26,7 @@ use berth_types::{Blake3, OperationId, VmId};
 use tokio::sync::Notify;
 
 use admission::Pending;
+use link::Link;
 use platform::Platform;
 use reconcile::Watch;
 use records::VmRow;
@@ -49,6 +51,7 @@ pub async fn new(deps: Deps, authority: SystemAuthority) -> Result<NodeServices,
             running: BTreeSet::new(),
             pending: BTreeMap::new(),
             watches: BTreeMap::new(),
+            links: BTreeMap::new(),
             orphans: BTreeSet::new(),
             last_advert: 0,
         }),
@@ -95,6 +98,7 @@ struct State {
     /// Creates that this node promised to accept.
     pending: BTreeMap<VmId, Pending>,
     watches: BTreeMap<VmId, Watch>,
+    links: BTreeMap<VmId, Link>,
     /// VMs without a record that were reported already.
     orphans: BTreeSet<VmId>,
     last_advert: u64,

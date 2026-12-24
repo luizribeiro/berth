@@ -7,6 +7,7 @@ publish.workspace = true
 description = "The VMs of one node: lifecycle, adoption and admission"
 
 [dependencies]
+anyhow.workspace = true
 async-trait.workspace = true
 berth-api.workspace = true
 berth-auth.workspace = true
@@ -34,7 +35,9 @@ berth-ops.workspace = true
 berth-privd-proto.workspace = true
 berth-spec.workspace = true
 berth-vmm-proto.workspace = true
+bytes.workspace = true
 rand.workspace = true
+rustix = { workspace = true, features = ["net"] }
 
 [dev-dependencies]
 berth-access.workspace = true

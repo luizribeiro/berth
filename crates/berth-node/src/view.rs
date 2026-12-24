@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
 use berth_api::{
-    AgentStatus, Condition, DesiredPower, EventAction, ForwardStatus, Kind, Metadata, NodeSummary,
-    OpKind, OwnerInfo, Problem, ProblemCode, StopReason, StopRecord, Vm, VmStatus,
+    Condition, DesiredPower, EventAction, ForwardStatus, Kind, Metadata, NodeSummary, OpKind,
+    OwnerInfo, Problem, ProblemCode, StopReason, StopRecord, Vm, VmStatus,
 };
 use berth_ops::host_problem;
 use berth_privd_proto::{ActiveState, CoreRequest, ExitRecord, HostReply, RefusalKind, UnitState};
@@ -11,8 +11,7 @@ use berth_store::{Expect, Versioned};
 use berth_types::{Blake3, Incarnation, VmId};
 
 use crate::{
-    Node, link::cause, operations::event, platform::unexpected, reconfigure::hardware_changes,
-    records::VmRow,
+    Node, operations::event, platform::unexpected, reconfigure::hardware_changes, records::VmRow,
 };
 
 impl Node {
@@ -20,7 +19,7 @@ impl Node {
         let row = stored.record;
         let unit = units.iter().find(|unit| unit.vm == row.id);
         let running = unit.filter(|unit| !unit.vmm.is_down());
-        let stop = if running.is_some() {
+        let stop = if running.is_some() || self.is_heard(row.id) {
             Ok(row.last_stop.clone())
         } else {
             self.stop_of(&row, false).await
@@ -40,6 +39,8 @@ impl Node {
         let forwards = row.spec().forwards().zip(&definition.forwards);
         let mut conditions: Vec<Condition> = row.failure.iter().cloned().collect();
         let expires_at = row.expires_at();
+        let (agent, mut from_link) = self.link_status(row.id, running);
+        conditions.append(&mut from_link);
         let last_stop = stop.unwrap_or_else(|problem| {
             conditions.push(Condition {
                 kind: "lastStop".into(),
@@ -59,7 +60,7 @@ impl Node {
             observed_generation,
             incarnation: running.and_then(|unit| unit.incarnation),
             last_stop,
-            agent: AgentStatus::default(),
+            agent,
             forwards: forwards
                 .map(|((nic, name, forward), host)| ForwardStatus {
                     nic: nic.clone(),
@@ -135,7 +136,7 @@ impl Node {
             return Ok(Some(known.clone()));
         }
         let requested = requested || row.desired_power == DesiredPower::Stopped;
-        Ok(Some(Self::stop_record(&exit, requested)))
+        Ok(Some(self.stop_record(row.id, &exit, requested)))
     }
 
     /// Writes down why a VM is down, because the host forgets it at the next start.
@@ -150,6 +151,7 @@ impl Node {
             Err(problem) => return Err(problem),
         };
         let (version, row) = (stored.version, stored.record);
+        self.hear_out(vm).await;
         let stop = self.stop_of(&row, requested).await?;
         if stop == row.last_stop && row.running.is_none() {
             return Ok(stop);
@@ -176,8 +178,8 @@ impl Node {
         Ok(stop)
     }
 
-    fn stop_record(exit: &ExitRecord, requested: bool) -> StopRecord {
-        let (reason, detail) = cause(exit, requested);
+    fn stop_record(&self, vm: VmId, exit: &ExitRecord, requested: bool) -> StopRecord {
+        let (reason, detail) = self.cause(vm, exit, requested);
         StopRecord {
             reason,
             detail,

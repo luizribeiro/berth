@@ -1,0 +1,126 @@
+use std::time::Duration;
+
+use berth_api::{Problem, ProblemCode, StreamChannel};
+use berth_host::ctl::CtlStream;
+use berth_ops::vmm_problem;
+use berth_service::{StreamFrame, StreamRequest, VmStream};
+use berth_types::{StreamControl, VmId};
+use berth_vmm_proto::{ExecDecoder, MAX_EXEC_PAYLOAD, StreamKind, encode_exec};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt, ReadHalf, WriteHalf},
+    sync::mpsc,
+};
+
+use crate::Node;
+
+const CHUNK: usize = 32 << 10;
+/// Frames that wait for a slow reader, in each direction. Then the guest has to wait.
+const QUEUE: usize = 16;
+const LAST_WORDS: Duration = Duration::from_secs(5);
+
+impl Node {
+    pub async fn open(&self, vm: VmId, request: StreamRequest) -> Result<VmStream, Problem> {
+        if self.unit(vm).await?.is_none() {
+            return Err(Problem::new(ProblemCode::Conflict, "the VM is not running"));
+        }
+        let is_framed = matches!(request, StreamRequest::Exec(_));
+        let kind = match request {
+            StreamRequest::Console { replay_bytes } => StreamKind::Serial {
+                port: 0,
+                replay: replay_bytes,
+            },
+            StreamRequest::Exec(request) => StreamKind::Exec(request),
+            StreamRequest::Connect { port } => StreamKind::Connect { port },
+        };
+        let client = self.client(vm).await.map_err(vmm_problem)?;
+        let stream = client.open_stream(kind).await.map_err(vmm_problem)?;
+        let (guest_out, guest_in) = tokio::io::split(stream);
+        let (input, from_caller) = mpsc::channel(QUEUE);
+        let (to_caller, output) = mpsc::channel(QUEUE);
+        tokio::spawn(async move {
+            // Each half ends the other one, because a caller closes the stream by dropping either.
+            let done = tokio::select! {
+                done = send(from_caller, &to_caller, guest_in, is_framed) => done,
+                done = receive(guest_out, &to_caller, is_framed) => done,
+                () = abandoned(&to_caller) => Ok(()),
+            };
+            if let Err(error) = done {
+                tracing::debug!(%vm, %error, "a stream into a guest broke");
+            }
+        });
+        Ok(VmStream { input, output })
+    }
+}
+
+/// The caller is gone, and the guest had time to take what the caller said last.
+async fn abandoned(caller: &mpsc::Sender<StreamFrame>) {
+    caller.closed().await;
+    tokio::time::sleep(LAST_WORDS).await;
+}
+
+async fn send(
+    mut frames: mpsc::Receiver<StreamFrame>,
+    caller: &mpsc::Sender<StreamFrame>,
+    mut guest: WriteHalf<CtlStream>,
+    is_framed: bool,
+) -> anyhow::Result<()> {
+    loop {
+        let frame = tokio::select! {
+            biased;
+            frame = frames.recv() => frame,
+            () = caller.closed() => None,
+        };
+        let Some(frame) = frame else { return Ok(()) };
+        if is_framed {
+            // An empty frame is one as well.
+            let mut rest = &frame.data[..];
+            loop {
+                let (chunk, more) = rest.split_at(rest.len().min(MAX_EXEC_PAYLOAD));
+                let bytes = encode_exec(frame.channel as u8, chunk)?;
+                guest.write_all(&bytes).await?;
+                rest = more;
+                if rest.is_empty() {
+                    break;
+                }
+            }
+        } else if frame.channel == StreamChannel::Stdin {
+            guest.write_all(&frame.data).await?;
+        } else if matches!(
+            serde_json::from_slice(&frame.data),
+            Ok(StreamControl::StdinEof)
+        ) {
+            // The guest may still have something to say.
+            guest.shutdown().await?;
+        }
+    }
+}
+
+async fn receive(
+    mut guest: ReadHalf<CtlStream>,
+    frames: &mpsc::Sender<StreamFrame>,
+    is_framed: bool,
+) -> anyhow::Result<()> {
+    let mut decoder = ExecDecoder::default();
+    let mut buffer = vec![0; CHUNK];
+    loop {
+        let count = guest.read(&mut buffer).await?;
+        if count == 0 {
+            return Ok(());
+        }
+        if !is_framed {
+            let data = buffer[..count].to_vec().into();
+            let channel = StreamChannel::Stdout;
+            frames.send(StreamFrame { channel, data }).await?;
+            continue;
+        }
+        decoder.push(&buffer[..count]);
+        while let Some(frame) = decoder.take()? {
+            // The decoder lets no other channel through.
+            let Some(channel) = StreamChannel::from_byte(frame.channel) else {
+                continue;
+            };
+            let data = frame.payload.into();
+            frames.send(StreamFrame { channel, data }).await?;
+        }
+    }
+}

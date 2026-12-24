@@ -271,7 +271,7 @@ impl VmService for Handle {
 
     async fn stream(&self, permit: &Permit, request: StreamRequest) -> Result<VmStream, Problem> {
         permit.require(request.op())?;
-        Err(Problem::not_implemented("streams into a guest"))
+        self.open(permit.vm_id()?, request).await
     }
 
     async fn operations(&self, _principal: &Principal) -> Result<Vec<Operation>, Problem> {

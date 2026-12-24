@@ -712,6 +712,7 @@ dependencies = [
 name = "berth-node"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "async-trait",
  "berth-access",
  "berth-api",
@@ -734,6 +735,7 @@ dependencies = [
  "berth-transport-iroh",
  "berth-types",
  "berth-vmm-proto",
+ "bytes",
  "rand 0.10.5",
  "rustix",
  "serde",

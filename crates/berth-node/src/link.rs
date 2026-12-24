@@ -1,26 +1,312 @@
-//! What the proxy of a VM is needed for, until there is a connection to it.
+//! The connection to the proxy of each VM that runs. It belongs to one run of the VM.
 
-use berth_api::StopReason;
-use berth_privd_proto::ExitRecord;
-use berth_types::VmId;
-use berth_vmm_proto::{Ack, BackendError, ExitInfo, StopCause, StopMode, VmmCommand};
+use std::{
+    sync::{
+        Arc, Weak,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
+
+use berth_api::{AgentState, AgentStatus, Condition, StopReason};
+use berth_host::ctl::{CtlClient, CtlEvent, CtlEvents};
+use berth_privd_proto::{ExitRecord, UnitState};
+use berth_service::{Backend, GuestRefusals};
+use berth_types::{Incarnation, Millis, UnixMillis, VmId};
+use berth_vmm_proto::{
+    Ack, AgentEvent, BackendError, ClientRole, EndpointHello, ExitInfo, GuestBudget, GuestPolicy,
+    Hint, RunState, StopCause, StopMode, VmmCommand, VmmEvent,
+};
+use tokio::{sync::watch, task::JoinSet, time::sleep};
 
 use crate::Node;
 
-impl Node {
-    pub async fn command(&self, _vm: VmId, _command: VmmCommand) -> Result<Ack, BackendError> {
-        Err(BackendError::control_lost())
+/// For a proxy to answer at all. One that runs does so at once.
+const PATIENCE: Duration = Duration::from_secs(2);
+const RETRY: Duration = Duration::from_secs(5);
+/// For a proxy whose VM ended to end as well.
+const LAST_WORDS: Duration = Duration::from_secs(1);
+/// The VM is up, so its proxy should be as well. A shorter time is a start or a restart.
+const SILENCE: Millis = Millis(10_000);
+/// For a VMM or an agent to do as it is told.
+const ANSWER: Millis = Millis(10_000);
+const MAX_HINTS: usize = 32;
+
+pub struct Link {
+    run: Incarnation,
+    since: UnixMillis,
+    /// `None` until the proxy has said hello.
+    client: watch::Receiver<Option<CtlClient>>,
+    /// The proxy has said hello. The client follows once the proxy knows what the guest may do, and
+    /// the VM may have ended by then.
+    greeted: Arc<AtomicBool>,
+    /// The proxy was there and is gone.
+    lost: bool,
+    may_ask: bool,
+    agent: AgentStatus,
+    hints: Vec<Hint>,
+    cause: Option<StopCause>,
+    /// Ends the connection, and with it everything that the guest asked for through it.
+    _task: JoinSet<()>,
+}
+
+impl Link {
+    fn note(&mut self, event: VmmEvent) {
+        match event {
+            VmmEvent::Observed(observed) => {
+                if let RunState::Exited { cause } = observed.run {
+                    self.cause = Some(cause);
+                }
+            }
+            VmmEvent::Exited { cause } | VmmEvent::State(RunState::Exited { cause }) => {
+                self.cause = Some(cause);
+            }
+            VmmEvent::Hint(hint) => {
+                if self.hints.len() == MAX_HINTS {
+                    self.hints.remove(0);
+                }
+                self.hints.push(hint);
+            }
+            VmmEvent::Agent(event) => self.hear(event),
+            _ => {}
+        }
+    }
+
+    fn hear(&mut self, event: AgentEvent) {
+        match event {
+            AgentEvent::Ready { version, .. } => {
+                self.agent.state = AgentState::Ready;
+                self.agent.version = Some(version);
+            }
+            AgentEvent::Report(report) => {
+                if self.agent.state != AgentState::Ready {
+                    self.agent.state = AgentState::Connected;
+                }
+                self.agent.version = Some(report.agent.version);
+                let nics = report.nics.into_iter();
+                self.agent.addresses = nics.flat_map(|nic| nic.addresses).collect();
+            }
+            AgentEvent::Lost { .. } => self.agent.state = AgentState::Lost,
+            _ => {}
+        }
     }
 }
 
-/// Why a run ended, as far as systemd saw it.
-pub fn cause(exit: &ExitRecord, requested: bool) -> (StopReason, String) {
-    let info = ExitInfo {
-        code: exit.code,
-        signal: exit.signal,
-        oom: exit.oom,
+impl Node {
+    /// Whether the run has a link. A VM that is down needs none.
+    pub fn is_adopted(&self, vm: VmId, unit: Option<&UnitState>) -> bool {
+        let Some(run) = unit.and_then(|unit| unit.incarnation) else {
+            return true;
+        };
+        let state = self.state();
+        state.links.get(&vm).is_some_and(|link| link.run == run)
+    }
+
+    /// Does not wait for the proxy, which may be hung.
+    pub fn adopt(self: &Arc<Self>, vm: VmId, unit: &UnitState) {
+        let Some(run) = unit.incarnation else {
+            return;
+        };
+        let (sender, client) = watch::channel(None);
+        let greeted = Arc::new(AtomicBool::new(false));
+        let greets = Arc::clone(&greeted);
+        let mut task = JoinSet::new();
+        let host = self.deps.host.clone();
+        let node = Arc::downgrade(self);
+        task.spawn(async move {
+            let (client, events) = loop {
+                match CtlClient::connect(host.clone(), vm, ClientRole::Controller).await {
+                    Ok(connected) => break connected,
+                    Err(error) => tracing::debug!(%vm, %error, "no answer from the proxy"),
+                }
+                sleep(RETRY).await;
+            };
+            let hello = client.hello();
+            if hello.incarnation == run {
+                greets.store(true, Ordering::Release);
+                let may_ask = node.upgrade().is_some_and(|node| node.guests_may_ask());
+                allow(&client, run, may_ask).await;
+                sender.send_replace(Some(client));
+                follow(&node, vm, run, events).await;
+            }
+            // The unit runs something else by now.
+            if let Some(node) = node.upgrade() {
+                node.unlink(vm, run);
+                node.changed.notify_one();
+            }
+        });
+        let link = Link {
+            run,
+            since: self.deps.clock.now(),
+            client,
+            greeted,
+            lost: false,
+            may_ask: self.guests_may_ask(),
+            agent: AgentStatus::default(),
+            hints: Vec::new(),
+            cause: None,
+            _task: task,
+        };
+        self.state().links.insert(vm, link);
+    }
+
+    pub fn unlink(&self, vm: VmId, run: Incarnation) {
+        let mut state = self.state();
+        if state.links.get(&vm).is_some_and(|link| link.run == run) {
+            state.links.remove(&vm);
+        }
+    }
+
+    fn note_link(&self, vm: VmId, run: Incarnation, note: impl FnOnce(&mut Link)) {
+        let mut state = self.state();
+        if let Some(link) = state.links.get_mut(&vm).filter(|link| link.run == run) {
+            note(link);
+        }
+    }
+
+    fn guests_may_ask(&self) -> bool {
+        let fleet = self.deps.late.fleet();
+        fleet.is_ok_and(|fleet| fleet.own_settings().guest_api)
+    }
+
+    /// Tells the proxies when the owner of the node changed what guests may do.
+    pub async fn refresh_policies(&self, may_ask: bool) {
+        let mut changed = Vec::new();
+        for link in self.state().links.values_mut() {
+            let client = link.client.borrow().clone();
+            if let (Some(client), true) = (client, link.may_ask != may_ask) {
+                link.may_ask = may_ask;
+                changed.push((client, link.run));
+            }
+        }
+        for (client, run) in changed {
+            allow(&client, run, may_ask).await;
+        }
+    }
+
+    pub async fn client(&self, vm: VmId) -> Result<CtlClient, BackendError> {
+        let link = self.state().links.get(&vm).map(|link| link.client.clone());
+        let mut client = link.ok_or_else(BackendError::control_lost)?;
+        let answered = tokio::time::timeout(PATIENCE, client.wait_for(Option::is_some)).await;
+        match answered {
+            Ok(Ok(client)) => client.clone().ok_or_else(BackendError::control_lost),
+            _ => Err(BackendError::control_lost()),
+        }
+    }
+
+    pub async fn command(&self, vm: VmId, command: VmmCommand) -> Result<Ack, BackendError> {
+        let client = self.client(vm).await?;
+        client.command(command, ANSWER).await
+    }
+
+    /// What only the VMM and the guest's agent know.
+    pub fn link_status(&self, vm: VmId, unit: Option<&UnitState>) -> (AgentStatus, Vec<Condition>) {
+        let state = self.state();
+        let run = unit.and_then(|unit| unit.incarnation);
+        let link = state.links.get(&vm).filter(|link| Some(link.run) == run);
+        let Some(link) = link else {
+            return (AgentStatus::default(), Vec::new());
+        };
+        // The fake backend starts no proxy that could answer.
+        let never_came = link.client.borrow().is_none() && self.deps.backend != Backend::Fake;
+        let is_silent = link.lost || never_came;
+        let now = self.deps.clock.now();
+        let condition = (is_silent && now > link.since.after(SILENCE)).then(|| Condition {
+            kind: "control".into(),
+            ok: false,
+            message: "the proxy of the VM does not answer; the VM itself may run well".into(),
+            since: link.since,
+        });
+        (link.agent.clone(), condition.into_iter().collect())
+    }
+
+    /// Whether the proxy may still tell something about the VM.
+    pub fn is_heard(&self, vm: VmId) -> bool {
+        let state = self.state();
+        let link = state.links.get(&vm);
+        link.is_some_and(|link| !link.lost && link.greeted.load(Ordering::Acquire))
+    }
+
+    /// Waits for what the proxy of a VM that ended said last. It hears of the end later than
+    /// systemd, and only it knows whether the VMM was told to quit.
+    pub async fn hear_out(&self, vm: VmId) {
+        let silent = async {
+            while self.is_heard(vm) {
+                sleep(Duration::from_millis(10)).await;
+            }
+        };
+        let _ = tokio::time::timeout(LAST_WORDS, silent).await;
+    }
+
+    /// Why a run ended.
+    pub fn cause(&self, vm: VmId, exit: &ExitRecord, requested: bool) -> (StopReason, String) {
+        let info = ExitInfo {
+            code: exit.code,
+            signal: exit.signal,
+            oom: exit.oom,
+        };
+        let state = self.state();
+        let link = state.links.get(&vm);
+        let link = link.filter(|link| link.run == exit.incarnation);
+        let seen = link.and_then(|link| link.cause.clone());
+        // A proxy runs as the account of the VM, so what systemd saw comes first.
+        let cause = info.cause().or(seen);
+        let hints = link.map_or(&[][..], |link| &link.hints);
+        explain(&cause.unwrap_or_else(|| info.explain(hints)), requested)
+    }
+}
+
+async fn allow(client: &CtlClient, run: Incarnation, self_enabled: bool) {
+    let policy = GuestPolicy {
+        incarnation: run,
+        self_enabled,
+        budget: GuestBudget::default(),
     };
-    explain(&info.explain(&[]), requested)
+    client.set_guest_policy(policy).await;
+}
+
+/// Ends when the proxy serves another run.
+async fn follow(this: &Weak<Node>, vm: VmId, run: Incarnation, mut events: CtlEvents) {
+    let mut guests = JoinSet::new();
+    while let Some(event) = events.next().await {
+        while guests.try_join_next().is_some() {}
+        let Some(node) = this.upgrade() else { return };
+        match event {
+            CtlEvent::Back(EndpointHello { incarnation, .. }) if incarnation != run => return,
+            CtlEvent::Back(_) => node.note_link(vm, run, |link| link.lost = false),
+            CtlEvent::Lost => {
+                let now = node.deps.clock.now();
+                node.note_link(vm, run, |link| (link.lost, link.since) = (true, now));
+                // It may be the end of the VM, which a look at the unit tells.
+                node.changed.notify_one();
+            }
+            CtlEvent::Event(event) => node.note_link(vm, run, |link| link.note(event)),
+            CtlEvent::Guest(connection) => match node.deps.late.workload() {
+                Ok(workload) => {
+                    guests.spawn(async move {
+                        workload.attach(vm, run, Box::new(connection)).await;
+                    });
+                }
+                Err(problem) => tracing::warn!(%vm, %problem, "cannot serve a guest"),
+            },
+            CtlEvent::Refused(refused) => {
+                let refusals = GuestRefusals {
+                    vm,
+                    reason: refused.reason,
+                    method: refused.method,
+                    path_prefix: refused.path_prefix,
+                    count: refused.count,
+                };
+                let written = match node.deps.late.workload() {
+                    Ok(workload) => workload.refused(refusals).await,
+                    Err(problem) => Err(problem),
+                };
+                if let Err(problem) = written {
+                    tracing::warn!(%vm, %problem, "cannot audit what a guest was refused");
+                }
+            }
+        }
+    }
 }
 
 fn explain(cause: &StopCause, requested: bool) -> (StopReason, String) {
