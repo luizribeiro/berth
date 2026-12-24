@@ -3,11 +3,13 @@
 #![allow(clippy::todo)]
 
 mod bundle;
+mod error;
 mod executor;
 mod paths;
 mod units;
 
 pub use bundle::Bundle;
-pub use executor::{Executor, HostError};
-pub use paths::{Env, Paths, ProcessEnv};
+pub use error::HostError;
+pub use executor::Executor;
+pub use paths::{Env, INSTANCE_VAR, MODE_VAR, Paths, ProcessEnv};
 pub use units::{RawUnit, Systemctl, UnitKind, UnitManager, render_units};
