@@ -47,6 +47,14 @@
           "accept": {
             "$ref": "#/components/schemas/SignedToken"
           },
+          "addrs": {
+            "default": [],
+            "description": "Where a node listens. Not signed, because the transport key decides who answers there.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "invite": {
             "$ref": "#/components/schemas/SignedToken"
           }
@@ -4843,6 +4851,18 @@
           "evidence": {
             "$ref": "#/components/schemas/CallerEvidence"
           },
+          "manager": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Name"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The value of the `Berth-Manager` header, which the evidence covers."
+          },
           "vm": {
             "$ref": "#/components/schemas/VmId"
           }
@@ -5003,6 +5023,35 @@
           "tombstones",
           "epoch",
           "seq",
+          "head"
+        ],
+        "type": "object"
+      },
+      "RosterSync": {
+        "additionalProperties": false,
+        "description": "What a node knows, for another node that answers with what it knows itself.",
+        "properties": {
+          "changes": {
+            "default": [],
+            "description": "Up to `head`, from the last change that both are known to have. Empty if that is unknown.",
+            "items": {
+              "$ref": "#/components/schemas/SignedToken"
+            },
+            "type": "array"
+          },
+          "head": {
+            "$ref": "#/components/schemas/RosterHead",
+            "description": "The newest state of the asking node."
+          },
+          "tombstones": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/SignedToken"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
           "head"
         ],
         "type": "object"
@@ -10197,6 +10246,46 @@
         "x-berth-target": "node"
       }
     },
+    "/v1/node/created": {
+      "post": {
+        "operationId": "noderpc.created",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReserveRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VmCreated"
+                }
+              }
+            },
+            "description": "The result"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "summary": "Show a new VM to the node that placed it, which proves for whom",
+        "tags": [
+          "noderpc"
+        ],
+        "x-berth-auth": "node",
+        "x-berth-guest": "never",
+        "x-berth-privilege": "node.rpc",
+        "x-berth-runs-on": "any",
+        "x-berth-target": "node"
+      }
+    },
     "/v1/node/lease": {
       "post": {
         "operationId": "noderpc.lease",
@@ -10420,6 +10509,46 @@
           }
         },
         "summary": "Hold capacity on this node",
+        "tags": [
+          "noderpc"
+        ],
+        "x-berth-auth": "node",
+        "x-berth-guest": "never",
+        "x-berth-privilege": "node.rpc",
+        "x-berth-runs-on": "any",
+        "x-berth-target": "node"
+      }
+    },
+    "/v1/node/roster": {
+      "post": {
+        "operationId": "noderpc.roster",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RosterSync"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RosterPage"
+                }
+              }
+            },
+            "description": "The result"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "summary": "Exchange the signed changes that the other node lacks",
         "tags": [
           "noderpc"
         ],
