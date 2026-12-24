@@ -652,6 +652,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "berth-workload"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "berth-agent-proto",
+ "berth-api",
+ "berth-auth",
+ "berth-fleet-core",
+ "berth-host",
+ "berth-service",
+ "berth-spec",
+ "berth-store",
+ "berth-transport",
+ "berth-types",
+ "berth-vmm-proto",
+ "bytes",
+ "rand",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "bit-set"
 version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

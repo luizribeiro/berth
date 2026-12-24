@@ -1,0 +1,34 @@
+[package]
+name = "berth-workload"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "Guests as callers: identity, grants, leases and sandboxes"
+
+[dependencies]
+async-trait.workspace = true
+berth-api.workspace = true
+berth-auth.workspace = true
+berth-fleet-core.workspace = true
+berth-service.workspace = true
+berth-store.workspace = true
+berth-types.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio = { workspace = true, features = ["io-util", "rt", "sync", "time"] }
+tracing.workspace = true
+berth-agent-proto.workspace = true
+berth-spec.workspace = true
+berth-transport.workspace = true
+berth-vmm-proto.workspace = true
+bytes.workspace = true
+rand.workspace = true
+
+[dev-dependencies]
+berth-host.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+
+[lints]
+workspace = true
