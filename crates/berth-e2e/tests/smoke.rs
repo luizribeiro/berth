@@ -61,6 +61,7 @@ async fn a_vm_with_disks_and_ports_leaves_nothing_behind() {
         "memory": { "mib": 256 },
         "disks": { "data": { "source": "blank", "size": 1 } },
         "nics": { "lan": { "forwards": { "ssh": { "guestPort": 22 } } } },
+        "cloudInit": { "hostname": "db" },
     });
     let file = spec_file(&node, "db", &spec);
     let vm: Vm = read(&node, &["vm", "create", "db", "--file", &file]).await;

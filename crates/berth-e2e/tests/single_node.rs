@@ -51,6 +51,7 @@ fn spec() -> Value {
         "memory": { "mib": 256 },
         "disks": { "data": { "source": "blank", "size": 1 } },
         "nics": { "lan": { "forwards": { "ssh": { "guestPort": 22 } } } },
+        "cloudInit": { "hostname": "web" },
     })
 }
 
