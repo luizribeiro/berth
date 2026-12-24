@@ -1,6 +1,5 @@
-//! Real daemons in temporary directories. Tests are ignored by default; `just e2e <file>` builds
-//! what they need and runs them.
-#![allow(clippy::todo)]
+//! Real daemons in temporary directories. Tests that need guests are ignored by default;
+//! `just e2e <file>` builds what they need and runs them.
 
 mod client_env;
 mod env;
