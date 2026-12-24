@@ -1,9 +1,12 @@
+use std::collections::BTreeSet;
+
 use berth_types::{DeviceId, Incarnation, Name, NodeId, ParseError, TokenId, VmId};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::{PrivilegeSet, Subject};
 
+/// Who is asking. Always built by the node that decides, from its own roster and its own sockets.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum Principal {
@@ -16,15 +19,16 @@ pub enum Principal {
         name: Name,
         owner: Name,
     },
-    /// A program on a node, such as the converger, over the local socket.
+    /// A program on a node, such as the converger, over that node's own socket.
     Service {
         name: Name,
         node: NodeId,
     },
+    /// Root, or whoever runs berth, on a node.
     LocalAdmin {
         node: NodeId,
         uid: u32,
-        /// Set when the request only repeats what the node's root-owned manifest says.
+        /// The root-owned manifest that the change was found in.
         manifest: Option<Name>,
     },
     Workload(WorkloadId),
@@ -42,7 +46,7 @@ pub enum UserVia {
 
 /// A guest, known by the socket it speaks on and never by anything it says.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct WorkloadId {
     pub vm: VmId,
     pub incarnation: Incarnation,
@@ -51,7 +55,14 @@ pub struct WorkloadId {
     pub chain: OwnerChain,
 }
 
-/// Who wrote a grant, or created the first VM of a chain.
+impl WorkloadId {
+    /// Whether the chain ends in this very VM on this node.
+    pub fn is_consistent(&self) -> bool {
+        self.chain.this().is(&self.vm, &self.node)
+    }
+}
+
+/// Whoever is answerable for a VM or a grant. Outlives the credential that was used.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum Creator {
@@ -59,28 +70,36 @@ pub enum Creator {
     LocalAdmin { node: NodeId, uid: u32 },
 }
 
-/// One VM of a chain, and the rights its parent has over it.
+/// One VM in a chain, and the terms under which its parent created it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct OwnerLink {
     pub vm: VmId,
     pub node: NodeId,
-    /// The grant under which the parent created this VM. `None` for the root.
+    /// The policy grant that allowed the creation. None for the root VM.
     pub grant: Option<Name>,
+    /// What the parent may do with this VM while the grant lives. Empty for the root VM.
     pub privileges: PrivilegeSet,
 }
 
-/// The VMs that led to this one: the root ancestor first, the VM itself last.
+impl OwnerLink {
+    pub fn is(&self, vm: &VmId, node: &NodeId) -> bool {
+        self.vm == *vm && self.node == *node
+    }
+}
+
+/// How a VM came to be: the root VM's creator, then every VM from the root to the VM itself.
+///
+/// A VM without a workload ancestor has exactly one link.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase", try_from = "RawChain")]
+#[serde(try_from = "RawChain", rename_all = "camelCase")]
 pub struct OwnerChain {
     pub root: Creator,
     links: Vec<OwnerLink>,
 }
 
 #[derive(Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-#[schemars(rename = "OwnerChain")]
+#[serde(rename_all = "camelCase")]
 struct RawChain {
     root: Creator,
     links: Vec<OwnerLink>,
@@ -88,7 +107,9 @@ struct RawChain {
 
 impl OwnerChain {
     pub const MAX_DEPTH: usize = 8;
+    const KIND: &str = "OwnerChain";
 
+    /// The chain of a VM that no workload created.
     pub fn new(root: Creator, vm: VmId, node: NodeId) -> Self {
         Self {
             root,
@@ -104,82 +125,120 @@ impl OwnerChain {
     pub fn child(&self, link: OwnerLink) -> Result<Self, ParseError> {
         let mut links = self.links.clone();
         links.push(link);
-        RawChain {
-            root: self.root.clone(),
-            links,
-        }
-        .try_into()
+        Self::checked(self.root.clone(), links)
     }
 
+    /// The root VM first, the VM itself last.
     pub fn links(&self) -> &[OwnerLink] {
         &self.links
     }
 
+    /// The link of the VM that the chain belongs to.
+    pub fn this(&self) -> &OwnerLink {
+        &self.links[self.links.len() - 1]
+    }
+
+    /// Whether a workload created the VM.
+    pub fn is_child(&self) -> bool {
+        self.links.len() > 1
+    }
+
     pub fn is_strict_ancestor(&self, vm: &VmId, node: &NodeId) -> bool {
-        self.links[..self.links.len() - 1]
-            .iter()
-            .any(|link| link.vm == *vm && link.node == *node)
+        self.split_below(vm, node).is_some()
+    }
+
+    /// The links down to and including a strict ancestor, and those below it.
+    pub fn split_below(&self, vm: &VmId, node: &NodeId) -> Option<(&[OwnerLink], &[OwnerLink])> {
+        let at = self.links.iter().position(|link| link.is(vm, node))?;
+        let (upper, lower) = self.links.split_at(at + 1);
+        (!lower.is_empty()).then_some((upper, lower))
+    }
+
+    fn checked(root: Creator, links: Vec<OwnerLink>) -> Result<Self, ParseError> {
+        let [first, rest @ ..] = links.as_slice() else {
+            return Err(ParseError::new(Self::KIND, "must hold at least one VM"));
+        };
+        if links.len() > Self::MAX_DEPTH {
+            return Err(ParseError::new(Self::KIND, "must hold at most 8 VMs"));
+        }
+        if first.grant.is_some() || !first.privileges.is_empty() {
+            return Err(ParseError::new(Self::KIND, "the root VM has no grant"));
+        }
+        if rest.iter().any(|link| link.grant.is_none()) {
+            return Err(ParseError::new(
+                Self::KIND,
+                "a child VM must name its grant",
+            ));
+        }
+        let distinct: BTreeSet<_> = links.iter().map(|link| link.vm).collect();
+        if distinct.len() != links.len() {
+            return Err(ParseError::new(Self::KIND, "must not repeat a VM"));
+        }
+        Ok(Self { root, links })
     }
 }
 
 impl TryFrom<RawChain> for OwnerChain {
     type Error = ParseError;
 
-    fn try_from(RawChain { root, links }: RawChain) -> Result<Self, ParseError> {
-        const KIND: &str = "OwnerChain";
-        if links.is_empty() || links.len() > Self::MAX_DEPTH {
-            return Err(ParseError::new(KIND, "must hold 1 to 8 VMs"));
-        }
-        let distinct: std::collections::BTreeSet<_> = links.iter().map(|link| link.vm).collect();
-        if distinct.len() != links.len() {
-            return Err(ParseError::new(KIND, "must not repeat a VM"));
-        }
-        Ok(Self { root, links })
+    fn try_from(raw: RawChain) -> Result<Self, ParseError> {
+        Self::checked(raw.root, raw.links)
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use berth_types::UnixMillis;
-
     use super::*;
-
-    const HERE: NodeId = NodeId::new([1; 16]);
-
-    fn vm(n: u8) -> VmId {
-        VmId::new(UnixMillis(u64::from(n)), [n; 10])
-    }
-
-    fn link(n: u8) -> OwnerLink {
-        OwnerLink {
-            vm: vm(n),
-            node: HERE,
-            grant: None,
-            privileges: PrivilegeSet::new(),
-        }
-    }
-
-    fn root() -> OwnerChain {
-        let creator = Creator::LocalAdmin { node: HERE, uid: 0 };
-        OwnerChain::new(creator, vm(0), HERE)
-    }
+    use crate::testing::{chain, link, node, vm};
 
     #[test]
     fn a_vm_is_not_its_own_ancestor() {
-        let chain = root().child(link(1)).unwrap();
-        assert!(chain.is_strict_ancestor(&vm(0), &HERE));
-        assert!(!chain.is_strict_ancestor(&vm(0), &NodeId::new([2; 16])));
-        assert!(!chain.is_strict_ancestor(&vm(1), &HERE));
-        assert!(!chain.is_strict_ancestor(&vm(2), &HERE));
+        let chain = chain(&[(1, 1), (2, 1), (3, 2)]);
+        let (upper, lower) = chain.split_below(&vm(1), &node(1)).unwrap();
+        assert_eq!((upper.len(), lower.len()), (1, 2));
+        assert_eq!(lower[0].vm, vm(2));
+        assert!(!chain.is_strict_ancestor(&vm(3), &node(2)));
+        assert!(!chain.is_strict_ancestor(&vm(4), &node(1)));
+    }
+
+    #[test]
+    fn a_vm_id_on_another_node_is_another_vm() {
+        let chain = chain(&[(1, 1), (2, 1)]);
+        assert!(!chain.is_strict_ancestor(&vm(1), &node(2)));
     }
 
     #[test]
     fn chains_are_bounded_and_acyclic() {
-        assert!(root().child(link(0)).is_err());
-        let full = (1..8).try_fold(root(), |chain, n| chain.child(link(n)));
-        assert!(full.unwrap().child(link(9)).is_err());
-        let mut json = serde_json::to_value(root()).unwrap();
-        json["links"] = serde_json::json!([]);
-        assert!(serde_json::from_value::<OwnerChain>(json).is_err());
+        let full = chain(&[
+            (0, 1),
+            (1, 1),
+            (2, 1),
+            (3, 1),
+            (4, 1),
+            (5, 1),
+            (6, 1),
+            (7, 1),
+        ]);
+        let extend = |chain: &OwnerChain, n| chain.child(link(n, 1));
+        assert!(extend(&full, 9).is_err());
+        assert!(extend(&chain(&[(1, 1), (2, 1)]), 1).is_err());
+    }
+
+    #[test]
+    fn malformed_chains_are_not_read() {
+        let json = serde_json::to_value(chain(&[(1, 1), (2, 1)])).unwrap();
+        assert!(serde_json::from_value::<OwnerChain>(json.clone()).is_ok());
+
+        let mut empty = json.clone();
+        empty["links"] = serde_json::json!([]);
+        assert!(serde_json::from_value::<OwnerChain>(empty).is_err());
+
+        let mut root_with_grant = json.clone();
+        root_with_grant["links"][0]["grant"] = "agents".into();
+        assert!(serde_json::from_value::<OwnerChain>(root_with_grant).is_err());
+
+        let mut child_without_grant = json;
+        child_without_grant["links"][1]["grant"] = serde_json::Value::Null;
+        assert!(serde_json::from_value::<OwnerChain>(child_without_grant).is_err());
     }
 }
