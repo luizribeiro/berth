@@ -1,22 +1,45 @@
 //! A document store on SQLite. One thread writes, every write is synced, and kinds need no
 //! migration.
-#![allow(clippy::todo)]
 
-use std::{marker::PhantomData, path::Path, sync::Arc};
+mod audit;
+mod database;
+mod error;
+mod tx;
+mod worker;
 
-use berth_api::{AuditRecord, Event, EventAction, Kind};
+use std::{path::Path, sync::Arc};
+
+use berth_api::{Event, EventAction, Kind};
 use berth_types::{Name, UnixMillis};
-use rusqlite::Connection;
 use serde::{Serialize, de::DeserializeOwned};
 use tokio::sync::broadcast;
 
+pub use error::StoreError;
+pub use tx::Tx;
+
+use database::Database;
+use worker::Worker;
+
+/// How far a slow [`Store::watch`] may fall behind.
+const WATCH_BACKLOG: usize = 1024;
+
 pub trait Record: Serialize + DeserializeOwned + Send + 'static {
     const KIND: &'static str;
+    /// Raised by every change that an older berthd would misread.
+    const SCHEMA: u16;
 
     fn key(&self) -> String;
+
+    /// Turns a record of the older schema `from` into the current one.
+    fn upgrade(from: u16, _record: serde_json::Value) -> Result<serde_json::Value, StoreError> {
+        Err(StoreError::Corrupt(format!(
+            "a {} of schema {from} cannot be upgraded",
+            Self::KIND
+        )))
+    }
 }
 
-/// Rises with every write of a record. The API uses it as the ETag.
+/// Rises with every write of any record, also after a delete. The API uses it as the ETag.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Version(pub u64);
 
@@ -34,24 +57,6 @@ pub enum Expect {
     Version(Version),
 }
 
-#[derive(Debug, thiserror::Error)]
-pub enum StoreError {
-    #[error("the record already exists")]
-    Exists,
-    #[error("the record does not exist")]
-    Missing,
-    #[error("the record changed in the meantime")]
-    Stale,
-    #[error("the stored record is not valid: {0}")]
-    Corrupt(String),
-    #[error("another berthd is using this store")]
-    InUse,
-    #[error("the store is closed")]
-    Closed,
-    #[error(transparent)]
-    Sqlite(#[from] rusqlite::Error),
-}
-
 /// An event before the store gives it a sequence number.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NewEvent {
@@ -64,34 +69,74 @@ pub struct NewEvent {
     pub message: String,
 }
 
+/// Closed when the last clone is dropped.
 #[derive(Clone)]
 pub struct Store {
     events: broadcast::Sender<Event>,
-    _writer: Arc<()>,
+    writer: Arc<Worker>,
+    /// A long list does not hold up a write.
+    reader: Arc<Worker>,
 }
 
 impl Store {
-    pub fn open(_path: &Path) -> Result<Self, StoreError> {
-        todo!()
+    /// Creates the database if needed. Only one process at a time may have it open.
+    pub fn open(path: &Path) -> Result<Self, StoreError> {
+        let writer = Database::open(path)?;
+        let reader = Database::open_reader(path)?;
+        Ok(Self::new(
+            Worker::spawn("store-writer", writer)?,
+            Some(Worker::spawn("store-reader", reader)?),
+        ))
     }
 
-    pub fn in_memory() -> Self {
-        todo!()
+    pub fn in_memory() -> Result<Self, StoreError> {
+        let worker = Worker::spawn("store", Database::in_memory()?)?;
+        Ok(Self::new(worker, None))
     }
 
+    fn new(writer: Worker, reader: Option<Worker>) -> Self {
+        let writer = Arc::new(writer);
+        Self {
+            events: broadcast::Sender::new(WATCH_BACKLOG),
+            reader: reader.map_or_else(|| Arc::clone(&writer), Arc::new),
+            writer,
+        }
+    }
+
+    /// The closure sees one consistent state, and every write that finished before the call.
     pub async fn read<R: Send + 'static>(
         &self,
-        _f: impl FnOnce(&Tx<'_>) -> Result<R, StoreError> + Send + 'static,
+        f: impl FnOnce(&Tx<'_>) -> Result<R, StoreError> + Send + 'static,
     ) -> Result<R, StoreError> {
-        todo!()
+        self.reader
+            .run(move |database| {
+                let transaction = database.connection.unchecked_transaction()?;
+                f(&Tx::new(&transaction))
+            })
+            .await
     }
 
-    /// All or nothing: an error or a crash leaves no trace of the closure's writes.
+    /// All or nothing: an error or a crash leaves no trace of the closure's writes. They happen
+    /// even if the caller stops waiting.
     pub async fn write<R: Send + 'static>(
         &self,
-        _f: impl FnOnce(&mut Tx<'_>) -> Result<R, StoreError> + Send + 'static,
+        f: impl FnOnce(&mut Tx<'_>) -> Result<R, StoreError> + Send + 'static,
     ) -> Result<R, StoreError> {
-        todo!()
+        let watchers = self.events.clone();
+        self.writer
+            .run(move |database| {
+                let transaction = database.connection.unchecked_transaction()?;
+                let mut tx = Tx::new(&transaction);
+                let result = f(&mut tx)?;
+                let events = tx.finish()?;
+                transaction.commit()?;
+                for event in events {
+                    // Fails only when nobody watches.
+                    let _ = watchers.send(event);
+                }
+                Ok(result)
+            })
+            .await
     }
 
     /// Events from now on. A receiver that falls behind is told how many it missed.
@@ -100,52 +145,5 @@ impl Store {
     }
 }
 
-pub struct Tx<'a> {
-    connection: &'a Connection,
-    _not_send: PhantomData<*const ()>,
-}
-
-impl Tx<'_> {
-    pub fn get<R: Record>(&self, _key: &str) -> Result<Option<Versioned<R>>, StoreError> {
-        let _ = self.connection;
-        todo!()
-    }
-
-    pub fn list<R: Record>(&self) -> Result<Vec<Versioned<R>>, StoreError> {
-        todo!()
-    }
-
-    pub fn put<R: Record>(&mut self, _record: &R, _expect: Expect) -> Result<Version, StoreError> {
-        todo!()
-    }
-
-    pub fn delete<R: Record>(&mut self, _key: &str, _expect: Expect) -> Result<(), StoreError> {
-        todo!()
-    }
-
-    pub fn append_event(&mut self, _event: NewEvent) -> Result<u64, StoreError> {
-        todo!()
-    }
-
-    pub fn events_since(&self, _seq: u64, _limit: u32) -> Result<Vec<Event>, StoreError> {
-        todo!()
-    }
-
-    /// Links the record to the previous one by its digest, so a gap or an edit shows.
-    pub fn append_audit(&mut self, _record: &AuditRecord) -> Result<u64, StoreError> {
-        todo!()
-    }
-
-    pub fn audit_since(
-        &self,
-        _at: UnixMillis,
-        _limit: u32,
-    ) -> Result<Vec<AuditRecord>, StoreError> {
-        todo!()
-    }
-
-    /// The position of the first broken link, if any.
-    pub fn verify_audit(&self) -> Result<Option<u64>, StoreError> {
-        todo!()
-    }
-}
+#[cfg(test)]
+mod tests;
