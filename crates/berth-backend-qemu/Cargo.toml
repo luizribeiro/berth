@@ -23,6 +23,7 @@ serde_json.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+berth-lower = { workspace = true, features = ["props"] }
 insta.workspace = true
 proptest.workspace = true
 

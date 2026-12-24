@@ -20,12 +20,23 @@ pub use plan::{
     ControlPlan, LaunchContext, LaunchPlan, NativePlan, RuntimeView, StopHints, native_plan,
 };
 
+/// How to ask a VMM what it can do on this host. It runs without privileges, ends by itself, and its
+/// standard output is for [`Lower::interpret`].
+#[derive(Clone, Copy, Debug)]
+pub struct Probe {
+    pub program: BundleProgram,
+    pub args: &'static [&'static str],
+    pub input: &'static str,
+}
+
 pub trait Lower: 'static {
     const ID: &'static str;
+    /// `None` when the host's facts are enough.
+    const PROBE: Option<Probe> = None;
     type Facts: Serialize + DeserializeOwned + Clone + Debug + Eq;
     type Native: NativePlan;
 
-    /// Turns the host's facts and the recorded output of the VMM's own probe into typed facts.
+    /// Turns the host's facts and the output of [`Self::PROBE`] into typed facts.
     fn interpret(host: &HostFacts, probe: &[u8]) -> Result<PlatformFacts<Self::Facts>, ReadError>;
     fn declared(facts: &PlatformFacts<Self::Facts>) -> CapReport;
     fn lower(input: &LowerInput<'_, Self::Facts>) -> Result<LaunchPlan<Self::Native>, Rejections>;

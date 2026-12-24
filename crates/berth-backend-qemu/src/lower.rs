@@ -1,26 +1,14 @@
 use berth_caps::{CapReport, CapSet, HostFacts, PlatformFacts, Rejections};
 use berth_lower::{
     Arg, BundleProgram, ControlPlan, LaunchPlan, LaunchProcess, Lower, LowerInput, NativePlan,
-    ProcessRole, ReadError, SocketFile,
+    Probe, ProcessRole, ReadError, SocketFile,
 };
 use berth_spec::GuestAbi;
-use berth_types::MachineType;
 use serde::{Deserialize, Serialize};
 
+use crate::{QemuFacts, facts};
+
 pub struct QemuLower;
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct QemuFacts {
-    pub machines: Vec<QemuMachine>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct QemuMachine {
-    pub name: MachineType,
-    pub deprecated: bool,
-}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -57,11 +45,12 @@ impl NativePlan for QemuArgv {
 
 impl Lower for QemuLower {
     const ID: &'static str = "qemu";
+    const PROBE: Option<Probe> = Some(facts::PROBE);
     type Facts = QemuFacts;
     type Native = QemuArgv;
 
-    fn interpret(_host: &HostFacts, _probe: &[u8]) -> Result<PlatformFacts<QemuFacts>, ReadError> {
-        todo!()
+    fn interpret(host: &HostFacts, probe: &[u8]) -> Result<PlatformFacts<QemuFacts>, ReadError> {
+        facts::interpret(host, probe)
     }
 
     fn declared(_facts: &PlatformFacts<QemuFacts>) -> CapReport {
