@@ -901,6 +901,34 @@ dependencies = [
 ]
 
 [[package]]
+name = "berth-vmm-proxy"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "berth-agent-proto",
+ "berth-api",
+ "berth-backend-fake",
+ "berth-backend-qemu",
+ "berth-hostfx",
+ "berth-lower",
+ "berth-privd-proto",
+ "berth-translate",
+ "berth-types",
+ "berth-vmm-proto",
+ "bytes",
+ "httparse",
+ "postcard",
+ "proptest",
+ "rustix",
+ "sd-notify",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "berth-workload"
 version = "0.1.0"
 dependencies = [
