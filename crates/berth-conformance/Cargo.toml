@@ -11,9 +11,8 @@ anyhow.workspace = true
 berth-backend-fake.workspace = true
 berth-backend-qemu = { workspace = true, features = ["endpoint"] }
 berth-caps.workspace = true
-berth-host.workspace = true
 berth-hostfx.workspace = true
-berth-lower.workspace = true
+berth-lower = { workspace = true, features = ["props"] }
 berth-privd-proto.workspace = true
 berth-spec.workspace = true
 berth-translate.workspace = true
@@ -21,9 +20,10 @@ berth-types.workspace = true
 berth-vmm-proto.workspace = true
 clap.workspace = true
 libtest-mimic.workspace = true
-rustix = { workspace = true, features = ["net", "process"] }
+rustix = { workspace = true, features = ["event", "process"] }
 serde_json.workspace = true
 tempfile.workspace = true
+uuid.workspace = true
 
 [lints]
 workspace = true

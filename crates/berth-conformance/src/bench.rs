@@ -1,0 +1,390 @@
+//! What a case needs from a backend: a VM of a certain shape, on a VMM that it can start again.
+
+use std::{
+    collections::BTreeMap,
+    io::{Read, Write},
+    os::unix::net::UnixStream,
+    time::{Duration, Instant},
+};
+
+use anyhow::{Context, anyhow, bail};
+use berth_caps::CapReport;
+use berth_spec::{
+    CpuModel, GuestAbi, GuestIdentity, ResolvedDisk, ResolvedForward, ResolvedNic, ResolvedVmSpec,
+    VmClass,
+};
+use berth_translate::{
+    CodecIn, EndpointIn, FdToken, Translate,
+    campaign::{Act, Campaign, Simulation},
+};
+use berth_types::{
+    Arch, DeviceSlot, Generation, GiB, ImageFormat, Mac, MiB, Millis, Name, PciAddr, Sha256,
+    UnixMillis, VmId, VolumeId,
+};
+use berth_vmm_proto::{
+    Ack, BackendError, RunClass, RunState, StopCause, StreamId, StreamKind, VmmCommand, VmmEvent,
+    model::{FaultClass, GuestAction},
+};
+use uuid::Uuid;
+
+use crate::guest;
+
+/// Firmware needs a few seconds on an idle machine, and this one may be very busy.
+pub const BOOT_TIME: Duration = Duration::from_secs(180);
+/// For whatever takes the VMM milliseconds.
+pub const SOON: Millis = Millis(60_000);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Disk {
+    /// An overlay on an image that boots the guest.
+    Guest(ImageFormat),
+    Blank,
+    ReadOnly,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Shape {
+    pub disks: Vec<Disk>,
+    pub nic: bool,
+}
+
+impl Shape {
+    pub fn new(disks: &[Disk]) -> Self {
+        Self {
+            disks: disks.to_vec(),
+            nic: false,
+        }
+    }
+
+    pub fn small() -> Self {
+        Self::new(&[Disk::Guest(ImageFormat::Qcow2)])
+    }
+
+    pub fn with_nic(self) -> Self {
+        Self { nic: true, ..self }
+    }
+
+    /// Every number in it depends on `vm` only.
+    pub fn resolve(&self, vm: VmId, image: Sha256) -> ResolvedVmSpec {
+        let random = |what: &str| *Sha256::of(format!("{vm} {what}").as_bytes()).as_bytes();
+        let volume = |what: &str| {
+            let bytes = random(what);
+            VolumeId::new(UnixMillis(1), std::array::from_fn(|index| bytes[index]))
+        };
+        let uuid = |what: &str| {
+            let bytes = random(what);
+            Uuid::from_bytes(std::array::from_fn(|index| bytes[index]))
+        };
+        let disks = self.disks.iter().enumerate().map(|(index, disk)| {
+            let name: Name = format!("d{index}")
+                .parse()
+                .unwrap_or_else(|_| unreachable!());
+            let base = match disk {
+                Disk::Guest(format) => Some((image, *format)),
+                Disk::Blank | Disk::ReadOnly => None,
+            };
+            ResolvedDisk {
+                slot: DeviceSlot::disk(&name),
+                volume: volume(name.as_str()),
+                format: base.map_or(ImageFormat::Raw, |_| ImageFormat::Qcow2),
+                base,
+                size: GiB(1),
+                read_only: *disk == Disk::ReadOnly,
+                boot_order: None,
+            }
+        });
+        let disks: Vec<_> = disks.collect();
+        let nic = self.nic.then(|| DeviceSlot::nic(&Name::default_project()));
+        let slots = disks
+            .iter()
+            .map(|disk| disk.slot.clone())
+            .chain(nic.clone());
+        let serial = |slot: &DeviceSlot| uuid(slot.as_str()).simple().to_string()[..16].to_owned();
+        let identity = GuestIdentity {
+            smbios_uuid: uuid("smbios"),
+            vmgenid: uuid("vmgenid"),
+            macs: nic
+                .iter()
+                .map(|slot| {
+                    let bytes = random("mac");
+                    let mac = std::array::from_fn(|index| bytes[index]);
+                    (slot.clone(), Mac::local_from(mac))
+                })
+                .collect(),
+            disk_serials: disks
+                .iter()
+                .map(|disk| (disk.slot.clone(), serial(&disk.slot)))
+                .collect(),
+            ports: slots.zip(0..).collect(),
+        };
+        ResolvedVmSpec {
+            vm,
+            name: Name::default_project(),
+            generation: Generation(1),
+            class: VmClass::Pet,
+            arch: Arch::X86_64,
+            vcpus: 2,
+            cpu_model: CpuModel::Host,
+            memory: MiB(256),
+            nvram: volume("nvram"),
+            seed: None,
+            disks,
+            nics: nic
+                .into_iter()
+                .map(|slot| ResolvedNic {
+                    slot,
+                    forwards: Vec::<ResolvedForward>::new(),
+                })
+                .collect(),
+            identity,
+        }
+    }
+}
+
+/// What the VMM says that the guest has.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Hardware {
+    pub machine: String,
+    pub macs: BTreeMap<DeviceSlot, Mac>,
+    pub disk_serials: BTreeMap<DeviceSlot, String>,
+    pub smbios_uuid: Uuid,
+    pub vmgenid: Uuid,
+    /// Where the guest finds the devices behind root ports.
+    pub pci: BTreeMap<DeviceSlot, PciAddr>,
+}
+
+impl Hardware {
+    pub fn of(abi: &GuestAbi) -> Self {
+        let behind_ports = abi.pci.iter().filter(|device| device.addr.bus != 0);
+        Self {
+            machine: abi.machine.to_string(),
+            macs: abi.macs.clone(),
+            disk_serials: abi.disk_serials.clone(),
+            smbios_uuid: abi.smbios_uuid,
+            vmgenid: abi.vmgenid,
+            pci: behind_ports
+                .map(|device| (device.slot.clone(), device.addr))
+                .collect(),
+        }
+    }
+}
+
+/// A VMM of one backend, real or not, with everything that a shell would do around the endpoint.
+pub trait World<T: Translate>: Simulation<T> {
+    /// The other end of a stream that the endpoint opened.
+    fn stream(&mut self, fd: FdToken) -> Option<&mut UnixStream>;
+    /// The process that held the streams is gone.
+    fn close_streams(&mut self);
+    /// Something that no VMM would say, on the control connection.
+    fn garble(&mut self, now: Millis);
+    /// A connection to the guest's vsock ports. It closes when nobody serves them any more.
+    fn vsock(&mut self) -> anyhow::Result<UnixStream>;
+    fn kill_vsock_sidecar(&mut self) -> anyhow::Result<()>;
+    fn hardware(&mut self) -> anyhow::Result<Hardware>;
+    /// What the VMM and its launcher printed.
+    fn output(&self) -> String;
+}
+
+pub trait Bench: Sized + 'static {
+    type T: Translate;
+    type W: World<Self::T>;
+
+    fn new(shape: &Shape) -> anyhow::Result<Self>;
+    fn abi(&self) -> &GuestAbi;
+    fn report(&self) -> CapReport;
+    fn start(&mut self) -> anyhow::Result<Campaign<Self::T, Self::W>>;
+}
+
+pub struct Vm<B: Bench> {
+    pub campaign: Campaign<B::T, B::W>,
+    serial: Option<FdToken>,
+}
+
+impl<B: Bench> Vm<B> {
+    pub fn launch(bench: &mut B) -> anyhow::Result<Self> {
+        Self::attach(bench.start()?)
+    }
+
+    pub fn attach(campaign: Campaign<B::T, B::W>) -> anyhow::Result<Self> {
+        let mut vm = Self {
+            campaign,
+            serial: None,
+        };
+        vm.act(&Act::Reconnect)?;
+        vm.until("the state of the VMM", |events| {
+            events
+                .iter()
+                .any(|event| matches!(event, VmmEvent::Observed(_)))
+        })?;
+        Ok(vm)
+    }
+
+    pub fn boot(bench: &mut B) -> anyhow::Result<Self> {
+        let mut vm = Self::launch(bench)?;
+        vm.expect(VmmCommand::Bringup, &Ack::BroughtUp)?;
+        Ok(vm)
+    }
+
+    fn explain(&mut self, problem: &str) -> anyhow::Error {
+        let output = self.campaign.vmm().output();
+        anyhow!("{problem}\n{}\n{output}", self.campaign.story())
+    }
+
+    /// The end of every case: nothing is missing, and nothing was wrong on the way.
+    pub fn finish(mut self) -> anyhow::Result<()> {
+        let result = self.campaign.settle(SOON);
+        result.map_err(|problem| self.explain(&problem))
+    }
+
+    /// Tells the endpoint something that only the proxy would see.
+    pub fn step(&mut self, input: EndpointIn<'_, CodecIn<B::T>>) -> anyhow::Result<()> {
+        let result = self.campaign.step(input);
+        result.map_err(|problem| self.explain(&problem))
+    }
+
+    pub fn act(&mut self, act: &Act) -> anyhow::Result<()> {
+        let result = self.campaign.act(act);
+        result.map_err(|problem| self.explain(&problem))
+    }
+
+    pub fn guest(&mut self, action: GuestAction) -> anyhow::Result<()> {
+        self.act(&Act::Guest(action))
+    }
+
+    pub fn wait(&mut self, time: Millis) -> anyhow::Result<()> {
+        self.act(&Act::Wait(time))
+    }
+
+    pub fn events(&self) -> impl Iterator<Item = &VmmEvent> {
+        self.campaign.log().iter().map(|(_, _, event)| event)
+    }
+
+    pub fn until(&mut self, what: &str, done: impl Fn(&[&VmmEvent]) -> bool) -> anyhow::Result<()> {
+        let result = self.campaign.until(what, SOON, |campaign| {
+            let events: Vec<_> = campaign.log().iter().map(|(_, _, event)| event).collect();
+            done(&events)
+        });
+        result.map_err(|problem| self.explain(&problem))
+    }
+
+    pub fn request(&mut self, command: VmmCommand) -> anyhow::Result<Result<Ack, BackendError>> {
+        let result = self.campaign.request(command);
+        result.map_err(|problem| self.explain(&problem))
+    }
+
+    pub fn expect(&mut self, command: VmmCommand, expected: &Ack) -> anyhow::Result<()> {
+        let what = format!("{command:?}");
+        match self.request(command)? {
+            Ok(ack) if ack == *expected => Ok(()),
+            other => Err(self.explain(&format!("{what} was answered with {other:?}"))),
+        }
+    }
+
+    pub fn state(&self) -> RunState {
+        let observed = self.campaign.endpoint().observed();
+        observed.map_or(RunState::Unknown, |observed| observed.run.clone())
+    }
+
+    pub fn expect_state(&mut self, class: RunClass) -> anyhow::Result<()> {
+        let state = self.state();
+        if state.class() == class {
+            return Ok(());
+        }
+        Err(self.explain(&format!("{state:?} is not {class:?}")))
+    }
+
+    pub fn exit(&mut self) -> anyhow::Result<StopCause> {
+        self.until("the end of the VMM", |events| {
+            matches!(events.last(), Some(VmmEvent::Exited { .. }))
+        })?;
+        match self.events().last() {
+            Some(VmmEvent::Exited { cause }) => Ok(cause.clone()),
+            _ => bail!("the last event changed"),
+        }
+    }
+
+    fn serial(&mut self) -> anyhow::Result<&mut UnixStream> {
+        if self.serial.is_none() {
+            let open = VmmCommand::OpenStream {
+                stream: StreamId(0),
+                kind: StreamKind::Serial { port: 0, replay: 0 },
+            };
+            if let Err(error) = self.request(open)? {
+                return Err(self.explain(&format!("no serial console: {error}")));
+            }
+            self.serial = self.campaign.received();
+        }
+        let fd = self
+            .serial
+            .context("the stream came without a descriptor")?;
+        let stream = self.campaign.vmm().stream(fd);
+        stream.context("the stream is closed")
+    }
+
+    /// What the VMM has, by its own account.
+    pub fn hardware(&mut self) -> anyhow::Result<Hardware> {
+        let hardware = self.campaign.vmm().hardware()?;
+        // Looking may have cost the endpoint its connection, and it should know before the next command.
+        self.step(EndpointIn::Tick)?;
+        Ok(hardware)
+    }
+
+    /// The controller dies, and everything that it had open closes.
+    pub fn kill_controller(&mut self) -> anyhow::Result<()> {
+        self.act(&Act::Fault(FaultClass::KillController))?;
+        self.campaign.vmm().close_streams();
+        self.serial = None;
+        Ok(())
+    }
+
+    pub fn write(&mut self, bytes: &[u8]) -> anyhow::Result<()> {
+        Ok(self.serial()?.write_all(bytes)?)
+    }
+
+    /// Everything on the console until `wanted` comes, or an error after `time`.
+    pub fn read_until(&mut self, wanted: &str, time: Duration) -> anyhow::Result<String> {
+        let start = Instant::now();
+        let mut text = String::new();
+        while start.elapsed() < time {
+            let mut buffer = [0; 4096];
+            let stream = self.serial()?;
+            stream.set_read_timeout(Some(Duration::from_millis(10)))?;
+            match stream.read(&mut buffer) {
+                Ok(0) => bail!("the console closed after {text:?}"),
+                Ok(count) => text += &String::from_utf8_lossy(&buffer[..count]),
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {}
+                Err(error) => return Err(error.into()),
+            }
+            if text.contains(wanted) {
+                return Ok(text);
+            }
+            // The endpoint must not think that the VMM went silent.
+            self.wait(Millis(1))?;
+        }
+        Err(self.explain(&format!("no {wanted:?} in {text:?}")))
+    }
+
+    /// Asks the guest until it answers, and returns how often it has booted with this NVRAM.
+    pub fn boots(&mut self) -> anyhow::Result<u8> {
+        let start = Instant::now();
+        while start.elapsed() < BOOT_TIME {
+            self.write(&[guest::HELLO])?;
+            if let Some(count) = self.greeting(Duration::from_secs(2))? {
+                return Ok(count);
+            }
+        }
+        Err(self.explain("the guest does not answer"))
+    }
+
+    fn greeting(&mut self, time: Duration) -> anyhow::Result<Option<u8>> {
+        let Ok(text) = self.read_until(guest::GREETING, time) else {
+            return Ok(None);
+        };
+        let mut text = text;
+        while !text.ends_with('\n') {
+            text += &self.read_until("\n", time)?;
+        }
+        let count = text.rsplit(guest::GREETING).next();
+        Ok(count.and_then(|count| count.trim().parse().ok()))
+    }
+}

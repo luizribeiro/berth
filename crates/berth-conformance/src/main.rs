@@ -1,6 +1,14 @@
+//! Runs one catalogue of cases against a backend.
+
+mod bench;
+mod cases;
+mod fake;
+mod guest;
+
 use std::process::ExitCode;
 
 use clap::{Parser, ValueEnum};
+use libtest_mimic::{Arguments, Trial};
 
 #[derive(Debug, Parser)]
 struct Cli {
@@ -18,9 +26,21 @@ enum Backend {
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
-    eprintln!(
-        "berth-conformance: no cases for {:?} (filter: {:?}) yet: not implemented",
-        cli.backend, cli.filter
-    );
-    ExitCode::from(2)
+    let cases = match cli.backend {
+        Backend::Fake => cases::catalogue::<fake::FakeBench>(),
+        Backend::Qemu | Backend::Ch => {
+            eprintln!("berth-conformance: {:?} is not implemented", cli.backend);
+            return ExitCode::from(2);
+        }
+    };
+    let trials = cases.into_iter().map(|(name, case)| {
+        Trial::test(name, move || {
+            case().map_err(|error| format!("{error:#}").into())
+        })
+    });
+    let arguments = Arguments {
+        filter: cli.filter,
+        ..Arguments::default()
+    };
+    libtest_mimic::run(&arguments, trials.collect()).exit_code()
 }
