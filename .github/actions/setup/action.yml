@@ -1,0 +1,47 @@
+name: Set up
+description: The dev shell, the caches, and what virtual machines need from the host
+
+inputs:
+  store:
+    description: Restore the Nix store that the job `nix` saved on main
+    default: "false"
+  save-store:
+    description: Save the Nix store if this is main
+    default: "false"
+  cargo-cache:
+    description: Name of the cache of compiled dependencies. Jobs that build the same share one.
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    # Ubuntu forbids the user namespaces of Nix's sandbox and of passt.
+    - if: runner.os == 'Linux'
+      shell: bash
+      run: sudo sysctl --write kernel.apparmor_restrict_unprivileged_userns=0
+
+    - uses: nixbuild/nix-quick-install-action@e0ea8f6061c766e5c1d927cea8be769a1c5108a9 # v36
+      with:
+        nix_conf: |
+          sandbox = ${{ runner.os == 'Linux' }}
+          sandbox-fallback = false
+
+    - if: inputs.store == 'true'
+      uses: nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569 # v7.0.2
+      with:
+        primary-key: nix-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('flake.lock', 'rust-toolchain.toml', 'nix/rust.nix', 'Cargo.lock', '**/Cargo.toml') }}
+        # Main starts afresh, so that its cache never carries what only older versions needed.
+        restore-prefixes-first-match: ${{ github.ref != 'refs/heads/main' && format('nix-{0}-{1}-', runner.os, runner.arch) || '' }}
+        save: ${{ inputs.save-store == 'true' && github.ref == 'refs/heads/main' }}
+
+    # The first start prints about git hooks, which would end up in what the next step reads.
+    - shell: bash
+      run: nix develop --command true
+
+    - if: inputs.cargo-cache != ''
+      uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      with:
+        shared-key: ${{ inputs.cargo-cache }}
+        cmd-format: nix develop --command {0}
+        cache-bin: "false"
+        save-if: ${{ github.ref == 'refs/heads/main' }}

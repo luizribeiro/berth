@@ -1,0 +1,167 @@
+name: CI
+
+on:
+  push:
+    branches: [main, ci/**]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  # A group of its own for every run of main, because a group also drops runs that still wait.
+  group: ci-${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}
+  cancel-in-progress: true
+
+env:
+  NIXFLAGS: --max-jobs 2 --cores 4 --print-build-logs
+  CARGO_BUILD_JOBS: 4
+
+defaults:
+  run:
+    shell: nix develop --command bash -euo pipefail {0}
+
+jobs:
+  # What exists to run. A job without work is skipped, so it cannot be mistaken for a passed one.
+  plan:
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    outputs:
+      conformance: ${{ steps.plan.outputs.conformance }}
+      vm: ${{ steps.plan.outputs.vm }}
+      dist: ${{ steps.plan.outputs.dist }}
+    steps:
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: plan
+        shell: bash
+        run: |
+          shopt -s nullglob extglob
+          tests=(nix/tests/*.nix) tests=("${tests[@]##*/}")
+          vm=${tests[*]%.nix}
+          dist=$(grep -o '^dist-check' justfile || true)
+          # A crate with nothing but its main.rs has no cases yet.
+          cases=(crates/berth-conformance/src/!(main).rs)
+          conformance=${cases:+fake qemu}
+          printf '%s\n' "conformance=$conformance" "vm=$vm" "dist=$dist" >> "$GITHUB_OUTPUT"
+          echo "Conformance: ${conformance:-none yet}. VM tests: ${vm:-none yet}. Release checks: ${dist:-none yet}." >> "$GITHUB_STEP_SUMMARY"
+
+  lint:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - *checkout
+      - uses: ./.github/actions/setup
+        with:
+          cargo-cache: lint
+      - run: .github/each just 'fmt --ci' lint wasm
+
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-26.04, ubuntu-26.04-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - *checkout
+      - uses: ./.github/actions/setup
+        with:
+          cargo-cache: test
+      - run: .github/each just test deps schema-check
+
+  # Real programs, and real guests where a test starts them.
+  e2e:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    steps:
+      - *checkout
+      - uses: ./.github/actions/setup
+        with:
+          store: true
+          cargo-cache: e2e
+      - run: .github/each 'just e2e' $(basename --suffix .rs crates/berth-e2e/tests/*.rs)
+
+  conformance:
+    needs: plan
+    if: needs.plan.outputs.conformance != ''
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    steps:
+      - *checkout
+      - uses: ./.github/actions/setup
+        with:
+          store: true
+          cargo-cache: conformance
+      - run: .github/each 'just conformance' $BACKENDS
+        env:
+          BACKENDS: ${{ needs.plan.outputs.conformance }}
+
+  nix:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    steps:
+      - *checkout
+      - uses: ./.github/actions/setup
+        with:
+          store: true
+          save-store: true
+      - run: nix build $NIXFLAGS --no-link .#berth .#berth-node .#berth-bundle
+      - run: nix flake check $NIXFLAGS
+
+  vm:
+    needs: plan
+    if: needs.plan.outputs.vm != ''
+    runs-on: ubuntu-26.04
+    timeout-minutes: 90
+    steps:
+      - *checkout
+      - uses: ./.github/actions/setup
+        with:
+          store: true
+      - run: .github/each 'just vm' $VM_TESTS
+        env:
+          VM_TESTS: ${{ needs.plan.outputs.vm }}
+
+  macos:
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - *checkout
+      - uses: ./.github/actions/setup
+        with:
+          cargo-cache: client
+      - run: cargo nextest run --package berth --package berth-client --package berth-converge
+
+  # The packages for other systems. Without a cache, for which there is no room, so they take long.
+  packages:
+    if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-26.04-arm
+            packages: .#berth .#berth-node .#berth-bundle
+          - os: macos-26
+            packages: .#berth
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - *checkout
+      - uses: ./.github/actions/setup
+      - run: nix build $NIXFLAGS --no-link ${{ matrix.packages }}
+
+  dist:
+    needs: plan
+    if: needs.plan.outputs.dist != '' && (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-26.04
+    timeout-minutes: 180
+    steps:
+      - *checkout
+      - uses: ./.github/actions/setup
+        with:
+          store: true
+      - run: just dist-check

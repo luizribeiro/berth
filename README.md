@@ -44,6 +44,10 @@ Common tasks are available through [just](https://github.com/casey/just):
 | `just e2e <file>`         | Run one file of end-to-end tests (needs KVM)         |
 | `just vm <name>`          | Run one NixOS VM test (needs KVM)                    |
 
+GitHub Actions runs the same recipes for every push to `main` or `ci/**` and
+every pull request (`.github/workflows/ci.yml`). It finds end-to-end tests,
+conformance cases and VM tests by itself; a job with nothing to run is skipped.
+
 ## Repository layout
 
 ```

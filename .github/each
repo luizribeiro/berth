@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# Usage: each <command> <arguments...>. Runs the command once with every argument, also after one has
+# failed, so that one run shows everything that is wrong. Command and arguments may have several words.
+set -uo pipefail
+command=$1; shift
+(($#)) || { echo "$command: nothing to run" >&2; exit 1; }
+failed=0
+for argument; do
+  echo "::group::$command $argument"
+  start=$SECONDS result=passed
+  # shellcheck disable=SC2086
+  $command $argument || result=FAILED failed=1
+  echo "::endgroup::"
+  echo "$command $argument: $result after $((SECONDS - start)) s" | tee -a "$GITHUB_STEP_SUMMARY"
+done
+exit $failed
