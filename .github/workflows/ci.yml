@@ -17,6 +17,7 @@ concurrency:
 env:
   NIXFLAGS: --max-jobs 2 --cores 4 --print-build-logs
   CARGO_BUILD_JOBS: 4
+  NEXTEST_PROFILE: ci
 
 defaults:
   run:
