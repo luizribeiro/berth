@@ -1,0 +1,442 @@
+#![allow(clippy::unwrap_used)]
+
+//! The launcher as systemd would start it, with a script in the place of every program. It runs as
+//! the user: `berth-conformance` starts it as root, to see it change its account.
+
+use std::{
+    collections::BTreeMap,
+    fs::{self, File},
+    os::unix::fs::{MetadataExt, PermissionsExt},
+    path::{Path, PathBuf},
+    process::{Command, Output},
+    sync::LazyLock,
+};
+
+use berth_hostfx::{
+    Bundle, Executor, MemoryUnits, Paths, StartRecord, find_volume, prepare_user, read_start,
+};
+use berth_privd_proto::{
+    Arg, BundleProgram, CoreRequest, HostMode, HostRequest, LaunchLimits, LaunchProcess,
+    LaunchResource, LaunchResourceKind, LaunchStop, PoolId, ProcessRole, RenderedLaunch,
+    SidecarRole, SlotName, SocketFile, StorageRequest, VolumeFormat, VolumeOp,
+};
+use berth_types::{Blake3, Generation, GiB, MiB, Millis, Name, UnixMillis, VmId, VolumeId};
+use rustix::io::{FdFlags, fcntl_setfd};
+use tempfile::TempDir;
+
+const REFUSED: Option<i32> = Some(78);
+const FAILED: Option<i32> = Some(1);
+
+static VM: LazyLock<VmId> = LazyLock::new(|| VmId::new(UnixMillis(1), [1; 10]));
+static NVRAM: LazyLock<VolumeId> = LazyLock::new(|| volume(2));
+static DISK: LazyLock<VolumeId> = LazyLock::new(|| volume(3));
+
+fn volume(number: u8) -> VolumeId {
+    VolumeId::new(UnixMillis(1), [number; 10])
+}
+
+struct Host {
+    dir: TempDir,
+    executor: Executor<MemoryUnits>,
+    launch: RenderedLaunch,
+}
+
+fn which(program: &str) -> String {
+    let path = std::env::var_os("PATH").unwrap();
+    let found = std::env::split_paths(&path)
+        .map(|dir| dir.join(program))
+        .find(|path| path.exists());
+    found.unwrap().display().to_string()
+}
+
+/// A program that writes down how it was started, in a file called like itself with `.seen`.
+fn stub(path: &Path) {
+    let (cat, ls) = (which("cat"), which("ls"));
+    let script = format!(
+        "#!/bin/sh\n\
+         exec >{0}.seen\n\
+         for arg in \"$@\"; do echo \"arg $arg\"; done\n\
+         {cat} /proc/$$/environ | {1} '\\0' '\\n' | {2} 's/^/env /'\n\
+         {cat} /proc/$$/status /proc/$$/limits\n\
+         {ls} -l /proc/$$/fd\n",
+        path.display(),
+        which("tr"),
+        which("sed"),
+    );
+    fs::write(path, script).unwrap();
+    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+fn slot(name: &str) -> SlotName {
+    name.parse().unwrap()
+}
+
+fn lit(text: &str) -> Arg {
+    Arg::Lit(text.into())
+}
+
+impl Host {
+    fn new() -> Self {
+        let dir = tempfile::Builder::new()
+            .prefix("berth-test-")
+            .tempdir()
+            .unwrap();
+        let env: BTreeMap<String, String> = [("XDG_STATE_HOME", "s"), ("XDG_RUNTIME_DIR", "r")]
+            .map(|(name, sub)| {
+                let path = dir.path().join(sub);
+                fs::create_dir(&path).unwrap();
+                (name.to_owned(), path.display().to_string())
+            })
+            .into();
+        let paths = Paths::new(HostMode::User, Some(&"t".parse().unwrap()), &env).unwrap();
+        prepare_user(&paths).unwrap();
+
+        let mut manifest = String::new();
+        for name in [
+            "qemu",
+            "qemu-img",
+            "passt",
+            "systemctl",
+            "vhost-device-vsock",
+            "vmm-proxy",
+        ] {
+            let path = dir.path().join(name);
+            stub(&path);
+            manifest += &format!("{name} = \"{}\"\n", path.display());
+        }
+        for name in ["ovmf-code", "ovmf-vars"] {
+            let path = dir.path().join(name);
+            fs::write(&path, name).unwrap();
+            manifest += &format!("{name} = \"{}\"\n", path.display());
+        }
+        let bundle = dir.path().join("bundle.toml");
+        fs::write(&bundle, manifest).unwrap();
+        let bundle = Bundle::load(&bundle).unwrap();
+
+        let resource = |name: &str, kind| LaunchResource {
+            slot: slot(name),
+            kind,
+        };
+        let launch = RenderedLaunch {
+            v: 1,
+            vm: *VM,
+            generation: Generation(1),
+            runtime: bundle.id(),
+            vmm: LaunchProcess {
+                role: ProcessRole::Vmm,
+                program: BundleProgram::Qemu,
+                argv: vec![
+                    lit("-monitor"),
+                    Arg::Joined(vec![lit("fd="), Arg::Fd(slot("qmp"))]),
+                    Arg::RuntimePath(SocketFile::Vhost),
+                ],
+            },
+            sidecars: Vec::new(),
+            net: None,
+            resources: vec![
+                resource("firmware", LaunchResourceKind::FirmwareCode),
+                resource("nvram", LaunchResourceKind::Nvram { volume: *NVRAM }),
+                resource("disk", disk(*DISK)),
+                resource(
+                    "qmp",
+                    LaunchResourceKind::Listener {
+                        socket: SocketFile::Qmp,
+                    },
+                ),
+            ],
+            limits: LaunchLimits {
+                memory_max: MiB(512),
+                tasks_max: 64,
+                nofile: 1024,
+                cpu_weight: 100,
+            },
+            bringup_timeout: Millis(1000),
+            stop: LaunchStop {
+                acpi: true,
+                graceful: Millis(1000),
+                quit_grace: Millis(1000),
+            },
+            backend: "test".into(),
+            native_digest: Blake3::of(b""),
+        };
+        let host = Self {
+            dir,
+            executor: Executor::new(paths, bundle, MemoryUnits::default()),
+            launch,
+        };
+        let pool = PoolId(Name::default_storage());
+        host.ask(StorageRequest::PutPool {
+            pool: pool.clone(),
+            path: None,
+        });
+        host.ask(CoreRequest::AllocateUid { vm: *VM });
+        host.ask(VolumeOp::CreateNvram {
+            id: *NVRAM,
+            vm: *VM,
+            pool,
+        });
+        host.create_disk(*DISK, *VM);
+        host
+    }
+
+    fn ask(&self, request: impl Into<HostRequest>) {
+        self.executor.handle(request.into()).unwrap();
+    }
+
+    fn create_disk(&self, id: VolumeId, vm: VmId) {
+        self.ask(VolumeOp::CreateBlank {
+            id,
+            vm: Some(vm),
+            pool: PoolId(Name::default_storage()),
+            size: GiB(1),
+        });
+    }
+
+    fn paths(&self) -> &Paths {
+        self.executor.paths()
+    }
+
+    fn apply(&self) {
+        self.ask(CoreRequest::Apply {
+            launch: Box::new(self.launch.clone()),
+            autostart: None,
+        });
+    }
+
+    fn launch(&self, role: &str) -> Output {
+        Command::new(env!("CARGO_BIN_EXE_berth-launch"))
+            .args(["--role", role, &VM.to_string()])
+            .env_clear()
+            .envs(self.paths().environment().iter().cloned())
+            .env("SECRET", "of the service manager")
+            .output()
+            .unwrap()
+    }
+
+    fn succeeds(&self, role: &str) {
+        let output = self.launch(role);
+        let errors = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{errors}");
+    }
+
+    /// Fails with this exit code, says why, and starts nothing.
+    fn fails(&self, role: &str, code: Option<i32>, why: &str) {
+        let output = self.launch(role);
+        let errors = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), code, "{errors}");
+        assert!(errors.contains(why), "{errors}");
+        for program in ["qemu", "passt", "vmm-proxy"] {
+            assert!(!self.seen_file(program).exists(), "{program} was started");
+        }
+    }
+
+    fn seen_file(&self, program: &str) -> PathBuf {
+        self.dir.path().join(format!("{program}.seen"))
+    }
+
+    fn seen(&self, program: &str) -> Seen {
+        Seen(fs::read_to_string(self.seen_file(program)).unwrap())
+    }
+}
+
+fn disk(volume: VolumeId) -> LaunchResourceKind {
+    LaunchResourceKind::Volume {
+        volume,
+        writable: true,
+        format: VolumeFormat::Raw,
+    }
+}
+
+struct Seen(String);
+
+impl Seen {
+    fn all(&self, prefix: &str) -> Vec<&str> {
+        let lines = self.0.lines();
+        lines.filter_map(|line| line.strip_prefix(prefix)).collect()
+    }
+
+    fn status(&self, field: &str) -> &str {
+        self.all(&format!("{field}:"))[0].trim()
+    }
+
+    fn descriptors(&self) -> BTreeMap<u32, &str> {
+        let links = self.0.lines().filter_map(|line| line.split_once(" -> "));
+        links
+            .filter_map(|(entry, target)| {
+                let number = entry.rsplit(' ').next()?.parse().ok()?;
+                Some((number, target))
+            })
+            .collect()
+    }
+}
+
+#[test]
+fn the_vmm_gets_what_the_launch_file_says_and_nothing_else() {
+    let host = Host::new();
+    host.apply();
+    // Whoever starts the launcher may be careless.
+    let leaked = File::open(host.dir.path()).unwrap();
+    fcntl_setfd(&leaked, FdFlags::empty()).unwrap();
+    host.succeeds("vmm");
+
+    let seen = host.seen("qemu");
+    let runtime = host.paths().vm_private(&VM);
+    let vhost = runtime.join("vhost.sock").display().to_string();
+    assert_eq!(seen.all("arg "), ["-monitor", "fd=6", &vhost]);
+    assert_eq!(seen.all("env "), [""; 0]);
+    assert_eq!(seen.status("NoNewPrivs"), "1");
+    for set in ["CapInh", "CapPrm", "CapEff", "CapAmb"] {
+        assert_eq!(seen.status(set), "0000000000000000", "{set}");
+    }
+
+    let core = seen.all("Max core file size")[0].split_whitespace();
+    assert_eq!(core.collect::<Vec<_>>(), ["0", "0", "bytes"]);
+
+    let descriptors = seen.descriptors();
+    let path_of = |id| {
+        let (path, _) = find_volume(host.paths(), id).unwrap().unwrap();
+        path.canonicalize().unwrap().display().to_string()
+    };
+    let firmware = host.dir.path().join("ovmf-code").canonicalize().unwrap();
+    assert_eq!(descriptors[&0], "/dev/null");
+    assert_eq!(descriptors[&3], firmware.display().to_string());
+    assert_eq!(descriptors[&4], path_of(&NVRAM));
+    assert_eq!(descriptors[&5], path_of(&DISK));
+    assert!(descriptors[&6].starts_with("socket:"));
+    let shell_script = host.dir.path().join("qemu").display().to_string();
+    let others = descriptors
+        .range(7..)
+        .filter(|(_, target)| **target != shell_script);
+    assert_eq!(others.count(), 0, "{descriptors:?}");
+
+    let socket = fs::metadata(runtime.join("qmp.sock")).unwrap();
+    assert_eq!(socket.mode() & 0o777, 0o600);
+}
+
+#[test]
+fn every_start_has_a_name_of_its_own() {
+    let host = Host::new();
+    host.apply();
+    let start = || -> StartRecord {
+        host.succeeds("vmm");
+        read_start(host.paths(), &VM).unwrap().unwrap()
+    };
+    let (first, second) = (start(), start());
+    assert_eq!(first.generation, Generation(1));
+    assert_ne!(first.incarnation, second.incarnation);
+}
+
+#[test]
+fn a_vm_without_a_launch_file_does_not_start() {
+    Host::new().fails("vmm", FAILED, "no applied generation");
+}
+
+#[test]
+fn the_disk_of_another_vm_is_refused() {
+    let mut host = Host::new();
+    let other = volume(4);
+    let stranger = VmId::new(UnixMillis(1), [9; 10]);
+    host.ask(CoreRequest::AllocateUid { vm: stranger });
+    host.create_disk(other, stranger);
+    host.apply();
+    // A launch file that berth would not have written.
+    host.launch.resources[2].kind = disk(other);
+    host.overwrite();
+    host.fails("vmm", REFUSED, "does not belong to this VM");
+}
+
+#[test]
+fn a_volume_that_was_made_for_something_else_is_refused() {
+    let mut host = Host::new();
+    host.apply();
+    host.launch.resources[2].kind = disk(*NVRAM);
+    host.launch.resources.remove(1);
+    host.overwrite();
+    host.fails("vmm", REFUSED, "made for something else");
+}
+
+#[test]
+fn an_unknown_version_is_refused() {
+    let mut host = Host::new();
+    host.apply();
+    host.launch.v = 2;
+    host.overwrite();
+    host.fails("vmm", REFUSED, "version");
+}
+
+#[test]
+fn a_damaged_launch_file_is_refused() {
+    let host = Host::new();
+    host.apply();
+    fs::write(host.launch_file(), b"\xff\xff\xff\xff\xff").unwrap();
+    host.fails("vmm", REFUSED, "");
+}
+
+/// Even where it is damaged, for the damage could be aimed at whoever reads it.
+#[test]
+fn a_launch_file_that_others_may_write_is_not_read() {
+    let host = Host::new();
+    host.apply();
+    fs::write(host.launch_file(), b"\xff\xff\xff\xff\xff").unwrap();
+    fs::set_permissions(host.launch_file(), fs::Permissions::from_mode(0o666)).unwrap();
+    host.fails("vmm", REFUSED, "written by somebody else");
+}
+
+#[test]
+fn a_link_in_place_of_a_disk_is_not_followed() {
+    let host = Host::new();
+    host.apply();
+    let (path, _) = find_volume(host.paths(), &DISK).unwrap().unwrap();
+    fs::remove_file(&path).unwrap();
+    std::os::unix::fs::symlink("/etc/hostname", &path).unwrap();
+    let output = host.launch("vmm");
+    assert!(!output.status.success());
+    assert!(!host.seen_file("qemu").exists());
+}
+
+#[test]
+fn a_sidecar_that_ends_early_stops_the_start() {
+    let mut host = Host::new();
+    host.launch.sidecars.push(LaunchProcess {
+        role: ProcessRole::Sidecar(SidecarRole::Vsock),
+        program: BundleProgram::VhostDeviceVsock,
+        argv: vec![lit("--vm")],
+    });
+    host.apply();
+    host.fails("vmm", FAILED, "ended before it was ready");
+    let seen = host.seen("vhost-device-vsock");
+    assert_eq!(seen.all("arg "), ["--vm"]);
+    assert_eq!(seen.all("env "), [""; 0]);
+}
+
+#[test]
+fn the_proxy_learns_the_vm_and_where_berth_is() {
+    let host = Host::new();
+    host.apply();
+    host.succeeds("proxy");
+    let seen = host.seen("vmm-proxy");
+    assert_eq!(seen.all("arg "), [VM.to_string()]);
+    let mut expected: Vec<_> = host.paths().environment().iter().collect();
+    expected.sort();
+    let mut env = seen.all("env ");
+    env.sort_unstable();
+    let expected: Vec<_> = expected
+        .iter()
+        .map(|(name, value)| format!("{}={}", name, value))
+        .collect();
+    assert_eq!(env, expected);
+}
+
+impl Host {
+    fn launch_file(&self) -> PathBuf {
+        self.paths().current(&VM).join("launch.bin")
+    }
+
+    fn overwrite(&self) {
+        fs::write(
+            self.launch_file(),
+            postcard::to_stdvec(&self.launch).unwrap(),
+        )
+        .unwrap();
+    }
+}
