@@ -65,6 +65,24 @@ pub enum FromBackend {
     /// One HTTP/1.1 connection from the guest, already filtered; its descriptor rides with the
     /// frame. Sent with [`crate::FrameKind::GuestRequest`].
     GuestRequest { conn: u64 },
+    /// Connections that the filter turned away. At most one frame per second and reason.
+    GuestRefused {
+        reason: GuestRefusal,
+        method: String,
+        path_prefix: String,
+        count: u32,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum GuestRefusal {
+    Malformed,
+    RefusedHeader,
+    TooLarge,
+    TooManyConnections,
+    OverBudget,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

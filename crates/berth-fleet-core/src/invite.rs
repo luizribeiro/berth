@@ -1,4 +1,4 @@
-use std::{fmt, str::FromStr};
+use std::{collections::BTreeSet, fmt, str::FromStr};
 
 use berth_auth::{PublicKey, Signed, SignedPayload};
 use berth_types::{Arch, FleetId, InviteId, Labels, Name, ParseError, UnixMillis};
@@ -26,11 +26,12 @@ impl SignedPayload for InviteGrant {
 pub enum InviteKind {
     Node {
         labels: Labels,
-        pool: Option<Name>,
+        pools: BTreeSet<Name>,
         explicit_only: bool,
     },
     Device {
         user: Name,
+        roles_ceiling: Option<Name>,
     },
 }
 

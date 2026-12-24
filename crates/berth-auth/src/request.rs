@@ -1,10 +1,11 @@
+use std::{fmt, str::FromStr};
+
 use berth_types::{
-    Blake3, DeviceId, FleetId, InviteId, Millis, Name, NodeId, Sha256, TokenId, UnixMillis,
+    Blake3, DeviceId, FleetId, Millis, Name, NodeId, ParseError, Sha256, TokenId, UnixMillis, VmId,
 };
-use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::{Principal, PublicKey, Signed, SignedPayload, VerifyError};
+use crate::{Principal, PublicKey, Signed, SignedPayload, VerifyError, WorkloadId};
 
 pub const MAX_PROOF_LIFETIME: Millis = Millis(60_000);
 pub const CLOCK_SKEW: Millis = Millis(30_000);
@@ -12,22 +13,43 @@ pub const CLOCK_SKEW: Millis = Millis(30_000);
 /// Headers that change what a request means. Sorted, so the digest over them is canonical.
 pub const COVERED_HEADERS: &[&str] = &[
     "berth-manager",
-    "berth-on-behalf",
     "content-type",
     "if-match",
     "if-none-match",
     "upgrade",
 ];
 
-#[derive(
-    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
-)]
-#[serde(rename_all = "camelCase")]
+/// The prefix of the id says which kind of key it is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum SignerId {
     Device(DeviceId),
     Token(TokenId),
     Node(NodeId),
 }
+
+impl fmt::Display for SignerId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Device(id) => id.fmt(f),
+            Self::Token(id) => id.fmt(f),
+            Self::Node(id) => id.fmt(f),
+        }
+    }
+}
+
+impl FromStr for SignerId {
+    type Err = ParseError;
+
+    fn from_str(text: &str) -> Result<Self, ParseError> {
+        let device = text.parse().map(Self::Device);
+        device
+            .or_else(|_| text.parse().map(Self::Token))
+            .or_else(|_| text.parse().map(Self::Node))
+            .map_err(|_| ParseError::new("SignerId", "must be a device, token or node id"))
+    }
+}
+
+berth_types::text_serde!(SignerId, "SignerId", "^[dtn]_[a-z2-7]{26}$");
 
 /// Where a request may run. A node refuses a proof that does not name it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -43,6 +65,15 @@ pub enum RequestTarget {
     },
 }
 
+/// Who spoke on one of the signing node's own channels. The node itself is the signer, and services
+/// are never forwarded.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ChannelPrincipal {
+    LocalAdmin { uid: u32, manifest: Option<Name> },
+    LocalUser { uid: u32, user: Name },
+    Workload(WorkloadId),
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum BodyDigest {
     Empty,
@@ -55,6 +86,8 @@ pub enum BodyDigest {
 pub struct RequestProof {
     pub fleet: FleetId,
     pub signer: SignerId,
+    /// Only when the signer is a node.
+    pub on_behalf: Option<ChannelPrincipal>,
     pub target: RequestTarget,
     pub method: String,
     pub path_and_query: String,
@@ -79,6 +112,28 @@ pub struct RequestView<'a> {
     pub path_and_query: &'a str,
     pub headers: &'a [(&'a str, &'a [u8])],
     pub body: ObservedBody<'a>,
+    /// The fleet node at the other end of the transport.
+    pub delivered_by: Option<NodeId>,
+}
+
+#[derive(Clone, Copy)]
+pub struct VerifyContext<'a> {
+    pub me: NodeId,
+    pub keys: &'a dyn KeyDirectory,
+    pub now: UnixMillis,
+    /// Older proofs are refused, because the replay cache does not survive a restart.
+    pub started: UnixMillis,
+}
+
+/// How a nonce may be used again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NonceUse {
+    Once,
+    /// The same create again is the same create.
+    Create {
+        vm: VmId,
+        body: Blake3,
+    },
 }
 
 impl RequestView<'_> {
@@ -102,11 +157,14 @@ pub struct KeyRecord {
     pub name: Name,
     pub revoked: bool,
     pub not_after: Option<UnixMillis>,
+    pub roles_ceiling: Option<Name>,
 }
 
 pub trait KeyDirectory: Send + Sync {
     fn fleet(&self) -> FleetId;
     fn key(&self, id: &SignerId) -> Option<KeyRecord>;
+    /// The user that a Unix account of a node belongs to.
+    fn local_user(&self, node: &NodeId, uid: u32) -> Option<Name>;
 }
 
 /// Remembers nonces until their proofs expire. Bounded: when full it refuses, it never forgets.
@@ -118,11 +176,12 @@ pub struct ReplayCache {
 impl ReplayCache {
     pub const MAX_ENTRIES: usize = 100_000;
 
-    pub fn check_and_insert(
+    pub fn consume(
         &mut self,
         _signer: &SignerId,
         _nonce: &[u8; 16],
         _exp: UnixMillis,
+        _use: NonceUse,
         _now: UnixMillis,
     ) -> Result<(), VerifyError> {
         let _ = &mut self.seen;
@@ -134,38 +193,8 @@ impl ReplayCache {
 pub fn verify_request(
     _proof: &Signed<RequestProof>,
     _request: &RequestView<'_>,
-    _me: NodeId,
-    _keys: &dyn KeyDirectory,
+    _cx: &VerifyContext<'_>,
     _replay: &mut ReplayCache,
-    _now: UnixMillis,
 ) -> Result<Principal, VerifyError> {
     todo!()
-}
-
-/// Sent first on a transport whose endpoint key is not in the roster. Admission only: every request
-/// still needs its own proof.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PeerHello {
-    pub fleet: FleetId,
-    pub endpoint: [u8; 32],
-    pub audience: HelloAudience,
-    pub signer: HelloSigner,
-    pub exp: UnixMillis,
-}
-
-impl SignedPayload for PeerHello {
-    const DOMAIN: &'static str = "berth/peer-hello/v1";
-    const MAX_LEN: usize = 2 << 10;
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub enum HelloAudience {
-    Relay(String),
-    Node(NodeId),
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub enum HelloSigner {
-    Key(SignerId),
-    Invite(InviteId),
 }

@@ -1,46 +1,34 @@
-use berth_auth::{Lease, Principal, RequestProof, Signed, SignedPayload, WorkloadId};
-use berth_types::{Blake3, FleetId, NodeId, UnixMillis};
+use berth_auth::{Lease, Principal, ReplayCache, RequestProof, Signed, VerifyContext, VerifyError};
+use berth_types::{Blake3, NodeId, VmId};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 /// Lets the node that will run a VM check for itself who asked for it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
-pub enum CallerEvidence {
-    /// The caller's own proof. Its target must list the node, and its digest the body.
-    Signed { proof: Signed<RequestProof> },
-    /// The entry node about a caller on its local socket.
-    Local(Signed<LocalAttestation>),
-    /// The hosting node about its guest, with capacity leased by the home node.
-    Workload {
-        attestation: Signed<WorkloadAttestation>,
-        lease: Signed<Lease>,
+pub struct CallerEvidence {
+    /// The caller's own proof, or that of the node on whose channel the caller spoke.
+    pub proof: Signed<RequestProof>,
+    /// Capacity set aside by the home node. Only and always for guests.
+    pub lease: Option<Signed<Lease>>,
+}
+
+pub enum EvidenceUse<'a> {
+    /// Leaves the nonce unused.
+    Quote,
+    Reserve {
+        vm: VmId,
+        replay: &'a mut ReplayCache,
     },
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct LocalAttestation {
-    pub fleet: FleetId,
-    pub node: NodeId,
-    pub principal: Principal,
-    pub body: Blake3,
-    pub exp: UnixMillis,
-}
-
-impl SignedPayload for LocalAttestation {
-    const DOMAIN: &'static str = "berth/evidence/v1/local";
-    const MAX_LEN: usize = 4 << 10;
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct WorkloadAttestation {
-    pub fleet: FleetId,
-    pub who: WorkloadId,
-    pub body: Blake3,
-    pub exp: UnixMillis,
-}
-
-impl SignedPayload for WorkloadAttestation {
-    const DOMAIN: &'static str = "berth/evidence/v1/workload";
-    const MAX_LEN: usize = 4 << 10;
+/// `create` is the digest of the exact body of the create request.
+pub fn verify_evidence(
+    _evidence: &CallerEvidence,
+    _create: Blake3,
+    _delivered_by: NodeId,
+    _cx: &VerifyContext<'_>,
+    _use: EvidenceUse<'_>,
+) -> Result<Principal, VerifyError> {
+    todo!()
 }

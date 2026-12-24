@@ -1,11 +1,14 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
-use berth_types::{GiB, MiB, Name, NetworkName, NodeId, UnixMillis};
+use berth_types::{
+    GiB, InviteId, MiB, Name, NetworkName, NodeId, OperationId, Sha256, UnixMillis, VmId,
+};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Ceilings, OwnerChain, Policy, PolicyChange, Principal, Privilege, PrivilegeSet, ScopePath,
+    DelegateSpec, OwnerChain, Policy, PolicyChange, PolicyKind, Principal, Privilege, PrivilegeSet,
+    ScopePath, SignerId,
 };
 
 /// Whether a guest may call an operation at all.
@@ -37,6 +40,23 @@ berth_types::keyed_enum!(TargetKind {
     System => "system",
 });
 
+/// Which object a request is about, when the path that covers it does not say.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ObjectRef {
+    Policy { kind: PolicyKind, name: Name },
+    Key(SignerId),
+    Relay(Name),
+    Invite(InviteId),
+    Operation(OperationId),
+}
+
+/// The class of a VM, as far as authorization cares.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VmClassTag {
+    Pet,
+    Sandbox,
+}
+
 /// What a request is about, resolved by the server before authorization.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Target {
@@ -44,8 +64,11 @@ pub struct Target {
     /// Every scope path that covers the target.
     pub paths: Vec<ScopePath>,
     pub own: ScopePath,
+    pub object: Option<ObjectRef>,
     pub project: Option<Name>,
     pub node: Option<NodeId>,
+    pub vm: Option<VmId>,
+    pub class: Option<VmClassTag>,
     pub chain: Option<OwnerChain>,
     pub managed_by: Option<Name>,
 }
@@ -65,11 +88,25 @@ pub struct Demand {
     pub memory: MiB,
     pub disk: GiB,
     pub ttl_seconds: Option<u64>,
-    pub images: BTreeSet<Name>,
+    /// The digest that each named image had when the request was made.
+    pub images: BTreeMap<Name, Sha256>,
     pub networks: BTreeSet<NetworkName>,
+    pub storage: BTreeSet<Name>,
+    pub host_forwards: u16,
+    /// Whether a forward listens on more than the host's loopback address.
+    pub exposes: bool,
     pub nodes: Vec<NodeId>,
     pub sandbox: bool,
-    pub delegate: Option<Ceilings>,
+    pub delegate: Option<DelegateSpec>,
+}
+
+/// What a decision depends on besides the request.
+#[derive(Clone, Copy, Debug)]
+pub struct AuthContext<'a> {
+    pub policy: &'a Policy,
+    pub me: NodeId,
+    pub home: NodeId,
+    pub now: UnixMillis,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -82,7 +119,6 @@ pub struct AccessRequest<'a> {
     pub uses: &'a [Use<'a>],
     pub demand: Option<&'a Demand>,
     pub manager: Option<&'a Name>,
-    pub now: UnixMillis,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -93,14 +129,22 @@ pub enum DenyCode {
     NotOwned,
     NotSelf,
     NoGrant,
-    CeilingExceeded { field: String },
-    UseDenied { index: usize },
+    /// Whoever wrote the grant could no longer do this itself.
+    CreatorLost,
+    CeilingExceeded {
+        field: String,
+    },
+    UseDenied {
+        index: usize,
+    },
     ManagedByOther,
     Escalation,
     LastAdmin,
     Disabled,
     Revoked,
     Expired,
+    /// The permit was issued for another operation.
+    WrongOp,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -142,10 +186,13 @@ pub struct Permit {
 
 impl Permit {
     /// For work berthd does on its own. Audited as `system:<task>`.
-    pub fn system(task: SystemTask, target: Target) -> Self {
+    pub fn system(_authority: &SystemAuthority, task: SystemTask, target: Target) -> Self {
         Self {
             principal: None,
-            op: "system",
+            op: match task {
+                SystemTask::TtlReaper => "vm.delete",
+                SystemTask::Reconcile | SystemTask::Autostart => "vm.start",
+            },
             target,
             reason: AllowReason::System(task),
         }
@@ -154,6 +201,22 @@ impl Permit {
     /// `None` for work berthd does on its own.
     pub fn principal(&self) -> Option<&Principal> {
         self.principal.as_ref()
+    }
+
+    /// Refuses a permit for another operation. The first thing every service method does.
+    pub fn require(&self, op: &'static str) -> Result<(), Denied> {
+        if self.op == op {
+            Ok(())
+        } else {
+            Err(Denied {
+                code: DenyCode::WrongOp,
+                detail: format!("allowed {} and not {op}", self.op),
+            })
+        }
+    }
+
+    pub fn vm(&self) -> Option<VmId> {
+        self.target.vm
     }
 
     pub fn op(&self) -> &'static str {
@@ -169,19 +232,30 @@ impl Permit {
     }
 }
 
+/// The right to act without a principal.
+#[derive(Debug)]
+pub struct SystemAuthority(());
+
+impl SystemAuthority {
+    /// `cargo xtask deps` checks that only the file that wires services together calls this.
+    pub fn for_wiring() -> Self {
+        Self(())
+    }
+}
+
 /// Decides whether a request may proceed. Anything not explicitly allowed is denied.
-pub fn authorize(_policy: &Policy, _request: &AccessRequest<'_>) -> Result<Permit, Denied> {
+pub fn authorize(_cx: &AuthContext<'_>, _request: &AccessRequest<'_>) -> Result<Permit, Denied> {
     todo!()
 }
 
 /// The privileges a principal holds at a path.
-pub fn effective(_policy: &Policy, _principal: &Principal, _path: &ScopePath) -> PrivilegeSet {
+pub fn effective(_cx: &AuthContext<'_>, _principal: &Principal, _path: &ScopePath) -> PrivilegeSet {
     todo!()
 }
 
 /// Nobody may hand out what they do not hold, and the last admin cannot be removed.
 pub fn check_policy_change(
-    _policy: &Policy,
+    _cx: &AuthContext<'_>,
     _by: &Principal,
     _change: &PolicyChange,
 ) -> Result<(), Denied> {

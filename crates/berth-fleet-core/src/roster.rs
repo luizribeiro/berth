@@ -1,12 +1,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use berth_auth::{
-    HelloAudience, KeyDirectory, KeyRecord, PeerHello, Policy, PublicKey, Signed, SignerId,
-    VerifyError,
-};
-use berth_types::{Blake3, FleetId, InviteId, Name, NodeId, UnixMillis};
+use berth_auth::{KeyDirectory, KeyRecord, Policy, PublicKey, Signed, SignerId, VerifyError};
+use berth_types::{Blake3, Epoch, FleetId, InviteId, Name, NodeId, UnixMillis};
 
-use crate::{Change, Genesis, NodeRecord, RelayRecord};
+use crate::{
+    Assurance, Change, Genesis, HelloAudience, NodeRecord, PeerHello, RelayRecord, Tombstone,
+};
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum RosterError {
@@ -46,10 +45,11 @@ pub enum Admitted {
 #[derive(Clone, Debug)]
 pub struct Roster {
     fleet: FleetId,
+    epoch: Epoch,
     seq: u64,
     head: Blake3,
     home: NodeId,
-    authorities: BTreeMap<PublicKey, Name>,
+    authorities: BTreeMap<PublicKey, (Name, Assurance)>,
     nodes: BTreeMap<NodeId, NodeRecord>,
     relays: BTreeMap<Name, RelayRecord>,
     keys: BTreeMap<SignerId, KeyRecord>,
@@ -68,16 +68,18 @@ impl Roster {
         todo!()
     }
 
+    /// Returns whether the removal is new.
+    pub fn bury(&mut self, _tombstone: &Signed<Tombstone>) -> Result<bool, RosterError> {
+        todo!()
+    }
+
     pub fn fleet_id(&self) -> FleetId {
         self.fleet
     }
 
-    pub fn seq(&self) -> u64 {
-        self.seq
-    }
-
-    pub fn head(&self) -> Blake3 {
-        self.head
+    /// Epoch, sequence number and digest of the last change.
+    pub fn head(&self) -> (Epoch, u64, Blake3) {
+        (self.epoch, self.seq, self.head)
     }
 
     pub fn home(&self) -> NodeId {
@@ -88,7 +90,7 @@ impl Roster {
         &self.policy
     }
 
-    pub fn authorities(&self) -> &BTreeMap<PublicKey, Name> {
+    pub fn authorities(&self) -> &BTreeMap<PublicKey, (Name, Assurance)> {
         &self.authorities
     }
 
@@ -133,5 +135,9 @@ impl KeyDirectory for Roster {
 
     fn key(&self, id: &SignerId) -> Option<KeyRecord> {
         self.keys.get(id).cloned()
+    }
+
+    fn local_user(&self, _node: &NodeId, _uid: u32) -> Option<Name> {
+        todo!()
     }
 }

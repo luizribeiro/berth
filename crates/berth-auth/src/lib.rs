@@ -13,22 +13,24 @@ mod scope;
 mod signed;
 
 pub use authorize::{
-    AccessRequest, AllowReason, Demand, Denied, DenyCode, GuestExposure, Permit, SystemTask,
-    Target, TargetKind, Use, authorize, check_policy_change, effective,
+    AccessRequest, AllowReason, AuthContext, Demand, Denied, DenyCode, GuestExposure, ObjectRef,
+    Permit, SystemAuthority, SystemTask, Target, TargetKind, Use, VmClassTag, authorize,
+    check_policy_change, effective,
 };
-pub use ceilings::{Ceilings, NodeCeiling};
+pub use ceilings::{Ceilings, DelegateSpec, NodeCeiling};
 pub use key::{PublicKey, SignError, Signature, Signer, SoftwareKey};
-pub use lease::{Lease, LeaseBook, Usage};
+pub use lease::{Lease, LeaseAsk, LeaseBook, Usage};
 pub use policy::{
-    AclSpec, DeviceSpec, GrantSpec, GroupSpec, Policy, PolicyChange, PolicyEntry, PolicyKind,
-    PolicyObject, PolicySpec, ProjectSpec, RoleSpec, Subject, TokenRole, TokenSpec, UserSpec,
+    AclSpec, DeviceSpec, GrantEntry, GrantResolved, GrantSpec, GroupSpec, Policy, PolicyChange,
+    PolicyEntry, PolicyKind, PolicyObject, PolicySpec, ProjectSpec, RoleSpec, Subject, TokenRole,
+    TokenSpec, UserSpec,
 };
-pub use principal::{OwnerChain, Principal, UserVia, WorkloadId};
-pub use privilege::{BuiltinRole, Privilege, PrivilegeSet};
+pub use principal::{Creator, OwnerChain, OwnerLink, Principal, UserVia, WorkloadId};
+pub use privilege::{BuiltinRole, GUEST_GRANTABLE, Privilege, PrivilegeSet};
 pub use request::{
-    BodyDigest, CLOCK_SKEW, COVERED_HEADERS, HelloAudience, HelloSigner, KeyDirectory, KeyRecord,
-    MAX_PROOF_LIFETIME, ObservedBody, PeerHello, ReplayCache, RequestProof, RequestTarget,
-    RequestView, SignerId, verify_request,
+    BodyDigest, CLOCK_SKEW, COVERED_HEADERS, ChannelPrincipal, KeyDirectory, KeyRecord,
+    MAX_PROOF_LIFETIME, NonceUse, ObservedBody, ReplayCache, RequestProof, RequestTarget,
+    RequestView, SignerId, VerifyContext, verify_request,
 };
 pub use scope::{NodeRef, ScopePath};
 pub use signed::{Signed, SignedPayload, Verified, VerifyError};

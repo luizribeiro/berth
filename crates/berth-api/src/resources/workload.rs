@@ -1,6 +1,6 @@
 use berth_auth::{Ceilings, Demand, Lease, Signed, Usage, WorkloadId};
-use berth_fleet_core::{Reservation, WorkloadAttestation};
-use berth_types::{Name, NodeId, ReservationId, UnixMillis, VmId};
+use berth_fleet_core::Reservation;
+use berth_types::{Bytes64, Name, NodeId, ReservationId, UnixMillis, VmId};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -39,12 +39,16 @@ pub struct GrantQuota {
     pub expires_at: Option<UnixMillis>,
 }
 
-/// From the node that hosts a guest to the home node, which keeps the only ledger of grants.
+/// From the node that hosts a guest to the home node, which keeps the only ledger of grants. The
+/// signed request names the guest, so the body does not.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct LeaseRequest {
-    pub attestation: Signed<WorkloadAttestation>,
-    pub child: VmId,
+    /// Chosen by the sender. The same request again gets the same lease.
+    pub request: Bytes64,
+    /// May be left out by a guest that has one grant.
+    #[serde(default)]
+    pub grant: Option<Name>,
     pub demand: Demand,
 }
 

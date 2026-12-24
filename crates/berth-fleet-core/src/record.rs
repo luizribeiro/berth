@@ -1,4 +1,7 @@
-use std::net::{IpAddr, SocketAddr};
+use std::{
+    collections::BTreeSet,
+    net::{IpAddr, SocketAddr},
+};
 
 use berth_auth::PublicKey;
 use berth_types::{Arch, Labels, Name, NodeId, UnixMillis};
@@ -14,7 +17,7 @@ pub struct NodeRecord {
     pub transport_key: [u8; 32],
     pub arch: Arch,
     pub labels: Labels,
-    pub pool: Option<Name>,
+    pub pools: BTreeSet<Name>,
     /// Never chosen unless a spec names the node.
     pub explicit_only: bool,
     /// Hints only: the transport key decides who answers.

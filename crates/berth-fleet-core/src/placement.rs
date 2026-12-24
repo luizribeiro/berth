@@ -1,5 +1,6 @@
 use std::collections::BTreeSet;
 
+use berth_auth::SignedPayload;
 use berth_caps::CapSet;
 use berth_spec::{ImageRef, PlacementSpec, VmSpec};
 use berth_types::{Arch, GiB, ImageFormat, MiB, Millis, Name, NodeId, Sha256, UnixMillis};
@@ -19,8 +20,11 @@ pub struct Capacity {
 /// What a node says about itself. Pool, labels and explicit-only come from the roster instead, so a
 /// node cannot attract VMs by claiming them.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct NodeAdvert {
+    pub schema: u16,
+    /// Rises with every advert of the node, so an old one cannot replace a newer one.
+    pub seq: u64,
     pub node: NodeId,
     pub at: UnixMillis,
     pub arch: Arch,
@@ -34,8 +38,13 @@ pub struct NodeAdvert {
     pub version: String,
 }
 
+impl SignedPayload for NodeAdvert {
+    const DOMAIN: &'static str = "berth/advert/v1";
+    const MAX_LEN: usize = 256 << 10;
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct StorageAdvert {
     pub name: Name,
     pub free: GiB,

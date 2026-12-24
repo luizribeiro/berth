@@ -1,10 +1,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use berth_types::{DeviceId, Generation, Labels, Name, TokenId, UnixMillis, VmRef};
+use berth_types::{
+    DeviceId, Generation, Labels, Name, NodeId, Sha256, TokenId, UnixMillis, VmId, VmRef,
+};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::{Ceilings, PrivilegeSet, PublicKey, ScopePath};
+use crate::{Ceilings, Creator, PrivilegeSet, PublicKey, ScopePath};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields, default)]
@@ -41,7 +43,11 @@ pub enum Subject {
     User(Name),
     Group(Name),
     Token(Name),
-    Service(Name),
+    /// A program on one node, which it is known by.
+    Service {
+        name: Name,
+        node: Name,
+    },
 }
 
 fn enabled() -> bool {
@@ -93,6 +99,11 @@ impl TokenSpec {
 pub struct DeviceSpec {
     pub user: Name,
     pub public_key: PublicKey,
+    /// The role that bounds what the user can do from this device.
+    #[serde(default)]
+    pub roles_ceiling: Option<Name>,
+    #[serde(default)]
+    pub not_after: Option<UnixMillis>,
     #[serde(default)]
     pub revoked: bool,
 }
@@ -110,10 +121,28 @@ pub struct GrantSpec {
     pub project: Name,
     #[serde(default)]
     pub bind: BTreeSet<VmRef>,
+    /// What the bound VMs may do with the VMs they create.
+    #[serde(default)]
+    pub privileges: PrivilegeSet,
     #[serde(default)]
     pub ceilings: Ceilings,
     #[serde(default)]
     pub expires_at: Option<UnixMillis>,
+}
+
+/// What the home node found out when a grant was written, so that a name never changes its meaning
+/// afterwards.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GrantResolved {
+    pub creator: Creator,
+    pub bound: BTreeMap<VmId, NodeId>,
+    pub images: BTreeMap<Name, Sha256>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GrantEntry {
+    pub entry: PolicyEntry<GrantSpec>,
+    pub resolved: GrantResolved,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -147,7 +176,7 @@ pub struct Policy {
     pub acl: BTreeMap<Name, PolicyEntry<AclSpec>>,
     pub tokens: BTreeMap<Name, PolicyEntry<TokenSpec>>,
     pub devices: BTreeMap<Name, PolicyEntry<DeviceSpec>>,
-    pub grants: BTreeMap<Name, PolicyEntry<GrantSpec>>,
+    pub grants: BTreeMap<Name, GrantEntry>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -177,12 +206,17 @@ impl PolicySpec {
     }
 }
 
+/// A policy object as it is signed. The spec is JSON, so its type can grow without a new format of
+/// the signed message.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PolicyObject {
+    pub kind: PolicyKind,
     pub name: Name,
     pub labels: Labels,
     pub managed_by: Option<Name>,
-    pub spec: PolicySpec,
+    pub spec_json: Vec<u8>,
+    /// A [`GrantResolved`], or empty for the other kinds.
+    pub resolved_json: Vec<u8>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

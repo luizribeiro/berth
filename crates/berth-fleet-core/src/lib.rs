@@ -5,18 +5,23 @@
 mod change;
 mod coordinator;
 mod evidence;
+mod hello;
 mod invite;
 mod placement;
 mod record;
 mod roster;
 
-pub use change::{Change, Genesis, KeyBinding, KeyEvidence, KeyGrant, KeyOwner, Origin, RosterOp};
+pub use change::{
+    Assurance, Change, Genesis, KeyBinding, KeyEvidence, KeyGrant, KeyOwner, Origin, Removed,
+    RosterOp, Tombstone,
+};
 pub use coordinator::{
     CommitReply, Coordinator, CoordinatorIn, CoordinatorOut, Lost, MAX_ALTERNATES, OutcomeReply,
     PlacementOutcome, QUOTE_DEADLINE, QuoteReply, QuoteRequest, RESERVATION_TTL, Refusal,
-    RefusalClass, Reservation, ReserveReply, ReserveRequest, VmSummary,
+    RefusalClass, Reservation, ReserveReply, ReserveRequest, VmRecord,
 };
-pub use evidence::{CallerEvidence, LocalAttestation, WorkloadAttestation};
+pub use evidence::{CallerEvidence, EvidenceUse, verify_evidence};
+pub use hello::{HelloAudience, HelloSigner, PeerHello};
 pub use invite::{InviteAccept, InviteGrant, InviteKind, InviteToken, SecretBytes};
 pub use placement::{
     Candidate, Capacity, Decision, ImageFacts, NodeAdvert, RejectedNode, Requirements, ScoredNode,

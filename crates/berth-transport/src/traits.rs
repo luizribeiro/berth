@@ -1,8 +1,8 @@
 use std::{io, sync::Arc};
 
 use async_trait::async_trait;
-use berth_auth::{HelloAudience, PeerHello, Signed};
-use berth_fleet_core::{Admitted, NodeAddr, RosterError};
+use berth_auth::Signed;
+use berth_fleet_core::{Admitted, HelloAudience, NodeAddr, PeerHello, RosterError};
 use berth_types::{Incarnation, VmId};
 use tokio::io::{AsyncRead, AsyncWrite};
 

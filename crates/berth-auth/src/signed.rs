@@ -37,6 +37,8 @@ pub enum VerifyError {
     NotYetValid,
     #[error("the signature is valid for too long")]
     LifetimeTooLong,
+    #[error("signed before this node started; sign the request again")]
+    ProofStale,
     #[error("the request was already used")]
     Replayed,
     #[error("too many requests are pending expiry")]

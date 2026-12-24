@@ -4,15 +4,18 @@ use berth_types::{GiB, LeaseId, MiB, Name, NodeId, UnixMillis, VmId};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::{Demand, Denied, OwnerChain, Policy, SignedPayload, WorkloadId};
+use crate::{AuthContext, Demand, Denied, OwnerChain, PrivilegeSet, SignedPayload, WorkloadId};
 
 /// Capacity from a grant, set aside for one child VM. Signed by the home node.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Lease {
     pub id: LeaseId,
     pub grant: Name,
-    pub holder: OwnerChain,
     pub child: VmId,
+    /// Up to and including the parent.
+    pub chain: OwnerChain,
+    pub project: Name,
+    pub privileges: PrivilegeSet,
     pub demand: Demand,
     pub nodes: Vec<NodeId>,
     pub not_after: UnixMillis,
@@ -32,6 +35,16 @@ pub struct Usage {
     pub disk: GiB,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub struct LeaseAsk<'a> {
+    /// The same request again gets the same lease.
+    pub request: [u8; 16],
+    pub who: &'a WorkloadId,
+    /// `None` when the caller is bound to one grant only.
+    pub grant: Option<&'a Name>,
+    pub demand: &'a Demand,
+}
+
 /// The one ledger of what each grant has given out. Lives on the home node.
 #[derive(Clone, Debug, Default)]
 pub struct LeaseBook {
@@ -48,16 +61,19 @@ impl LeaseBook {
         }
     }
 
-    /// Idempotent on `child`.
+    /// `id` and `child` are minted by the home node and never taken from the request.
     pub fn reserve(
         &mut self,
-        _policy: &Policy,
+        _cx: &AuthContext<'_>,
+        _ask: LeaseAsk<'_>,
         _id: LeaseId,
-        _who: &WorkloadId,
         _child: VmId,
-        _demand: &Demand,
-        _now: UnixMillis,
     ) -> Result<Lease, Denied> {
+        todo!()
+    }
+
+    /// Records where a child landed. It may act only from there.
+    pub fn settle(&mut self, _child: &VmId, _node: NodeId) {
         todo!()
     }
 

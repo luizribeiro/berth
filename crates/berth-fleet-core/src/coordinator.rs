@@ -1,6 +1,5 @@
-use berth_auth::{Signed, SignedPayload};
-use berth_spec::VmPhase;
-use berth_types::{Blake3, Millis, Name, NodeId, ReservationId, VmId};
+use berth_auth::{OwnerChain, Signed, SignedPayload};
+use berth_types::{Blake3, Epoch, Millis, Name, NodeId, ReservationId, UnixMillis, VmId};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -10,20 +9,32 @@ pub const QUOTE_DEADLINE: Millis = Millis(800);
 pub const RESERVATION_TTL: Millis = Millis(15_000);
 pub const MAX_ALTERNATES: usize = 3;
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct VmSummary {
-    pub id: VmId,
+/// Where a VM lives, signed by the node that runs it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VmRecord {
+    pub vm: VmId,
+    pub node: NodeId,
+    /// Rises when the VM moves to another node.
+    pub epoch: Epoch,
     pub name: Name,
     pub project: Name,
-    pub node: NodeId,
-    pub phase: VmPhase,
+    pub spec_hash: Blake3,
+    pub chain: OwnerChain,
+    pub reservation: ReservationId,
+    pub at: UnixMillis,
+}
+
+impl SignedPayload for VmRecord {
+    const DOMAIN: &'static str = "berth/vm/v1";
+    const MAX_LEN: usize = 16 << 10;
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct QuoteRequest {
     pub vm: VmId,
+    /// Digest of the body of the create request.
+    pub create: Blake3,
     pub requirements: Requirements,
     pub evidence: CallerEvidence,
 }
@@ -31,7 +42,7 @@ pub struct QuoteRequest {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum QuoteReply {
-    Offer { advert: Box<NodeAdvert> },
+    Offer { advert: Signed<NodeAdvert> },
     Refuse(Refusal),
 }
 
@@ -50,6 +61,7 @@ pub struct Reservation {
     pub id: ReservationId,
     pub vm: VmId,
     pub node: NodeId,
+    pub epoch: Epoch,
     pub body: Blake3,
     pub ttl: Millis,
 }
@@ -63,15 +75,18 @@ impl SignedPayload for Reservation {
 #[serde(rename_all = "camelCase")]
 pub enum ReserveReply {
     Reserved(Signed<Reservation>),
-    /// The node already has this VM, so an earlier commit got through.
-    Existing(VmSummary),
+    /// The node already has this VM from the same principal and body, so an earlier commit got
+    /// through.
+    Existing(Signed<VmRecord>),
+    /// Another VM has this id or name.
+    Conflict,
     Refuse(Refusal),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum CommitReply {
-    Committed(VmSummary),
+    Committed(Signed<VmRecord>),
     Refuse(Refusal),
     Expired,
 }
@@ -81,7 +96,7 @@ pub enum CommitReply {
 pub enum OutcomeReply {
     Unknown,
     Reserved,
-    Committed(VmSummary),
+    Committed(Signed<VmRecord>),
     Released,
 }
 
@@ -131,7 +146,7 @@ pub enum CoordinatorOut {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PlacementOutcome {
-    Placed(VmSummary, Decision),
+    Placed(Signed<VmRecord>, Decision),
     NoCandidate(Decision),
     Refused(NodeId, Refusal),
     /// The commit's answer was lost. A pet is never created elsewhere after this.

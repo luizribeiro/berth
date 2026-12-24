@@ -16,6 +16,7 @@ pub use frame::{
     Decoded, FrameDecoder, FrameError, FrameKind, HEADER_LEN, Header, MAX_BODY, encode,
 };
 pub use message::{
-    BackendBuild, FromBackend, Hosting, InstanceId, PROTO, ProtoVersion, ToBackend, VmSummary,
+    BackendBuild, FromBackend, GuestRefusal, Hosting, InstanceId, PROTO, ProtoVersion, ToBackend,
+    VmSummary,
 };
 pub use state::{ExitInfo, LaunchStage, PauseReason, RunClass, RunState, StopCause};

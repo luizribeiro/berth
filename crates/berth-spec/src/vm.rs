@@ -1,6 +1,6 @@
 use std::{collections::BTreeMap, fmt, net::Ipv4Addr, str::FromStr};
 
-use berth_auth::Ceilings;
+use berth_auth::DelegateSpec;
 use berth_types::{Arch, GiB, Mac, MiB, Name, NetworkName, ParseError, Protocol, Sha256};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -227,12 +227,6 @@ impl Default for StopPolicy {
             graceful_timeout_seconds: 90,
         }
     }
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields, default)]
-pub struct DelegateSpec {
-    pub ceilings: Ceilings,
 }
 
 berth_types::keyed_enum!(VmPhase {

@@ -24,6 +24,8 @@ berth_types::keyed_enum!(Privilege {
     StorageUse => "storage.use",
     StorageModify => "storage.modify",
     NetworkUse => "network.use",
+    /// Forward ports of the host that are not on its loopback address.
+    NetworkExpose => "network.expose",
     NodeRead => "node.read",
     NodeModify => "node.modify",
     NodeTarget => "node.target",
@@ -43,12 +45,23 @@ berth_types::keyed_enum!(Privilege {
     AuditRead => "audit.read",
     OperationRead => "operation.read",
     ManagedOverride => "managed.override",
-    AccessEscalate => "access.escalate",
     SelfRead => "self.read",
     SelfWrite => "self.write",
     SelfDelete => "self.delete",
     NodeRpc => "node.rpc",
 });
+
+/// All that a grant may give to a guest.
+pub const GUEST_GRANTABLE: &[Privilege] = &[
+    Privilege::VmRead,
+    Privilege::VmCreate,
+    Privilege::VmPower,
+    Privilege::VmConsole,
+    Privilege::VmExec,
+    Privilege::VmConnect,
+    Privilege::VmDelete,
+    Privilege::OperationRead,
+];
 
 berth_types::keyed_enum!(
     /// Roles that exist in every fleet and cannot be edited, deleted or shadowed.
