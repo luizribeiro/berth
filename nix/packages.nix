@@ -17,6 +17,7 @@
             "berth-launch"
             "berth-vmm-proxy"
             "berth-privd"
+            "berth-relay"
           ];
           pname = "berth-node";
           nativeBuildInputs = [ pkgs.makeWrapper ];
