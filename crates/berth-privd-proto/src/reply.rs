@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use berth_types::{Arch, Generation, Incarnation, MiB, UnixMillis, VmId};
+use berth_types::{Arch, Generation, Incarnation, MiB, RuntimeId, UnixMillis, VmId};
 use serde::{Deserialize, Serialize};
 
 use crate::BundleProgram;
@@ -42,6 +42,8 @@ pub struct HostFactsRaw {
     pub cpu_model: String,
     pub cpu_threads: u16,
     pub memory: MiB,
+    /// The current bundle, for the launch of a new generation.
+    pub runtime: RuntimeId,
     /// Where the programs of the current bundle are.
     pub programs: BTreeMap<BundleProgram, String>,
 }

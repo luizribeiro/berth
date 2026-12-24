@@ -35,6 +35,7 @@ pub(crate) fn gather(bundle: &Bundle) -> Result<HostFactsRaw, HostError> {
             .and_then(|threads| threads.get().try_into().ok())
             .unwrap_or(1),
         memory: parse_memory(&read("/proc/meminfo")?)?,
+        runtime: bundle.id(),
         programs: programs
             .into_iter()
             .filter_map(|program| Some((program, bundle.program(program)?.display().to_string())))
