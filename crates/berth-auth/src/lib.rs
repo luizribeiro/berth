@@ -13,6 +13,8 @@ mod request;
 mod scope;
 mod signed;
 mod target;
+#[cfg(test)]
+mod testing;
 
 pub use authorize::{
     AccessRequest, AllowReason, AuthContext, Demand, Denied, DenyCode, GuestExposure, ObjectRef,
