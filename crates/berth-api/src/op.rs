@@ -1,0 +1,113 @@
+use std::{fmt, marker::PhantomData};
+
+use berth_auth::{GuestExposure, Privilege, TargetKind};
+use schemars::{Schema, SchemaGenerator};
+
+use crate::{Payload, PayloadKind, params::PathParams};
+
+berth_types::keyed_enum!(Method {
+    Get => "GET",
+    Post => "POST",
+    Put => "PUT",
+    Patch => "PATCH",
+    Delete => "DELETE",
+});
+
+/// What a caller must prove before authorization.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AuthKind {
+    /// Nothing. Only for facts that are safe to give to anyone.
+    Public,
+    /// The one-time key of an invite.
+    Invite,
+    /// A change signed by a fleet authority.
+    Authority,
+    /// Administrative access on this node's local socket.
+    LocalAdmin,
+    /// Any authenticated principal, which `authorize` then checks.
+    Principal,
+}
+
+/// Which node executes the operation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OpScope {
+    /// Whichever node the caller asks.
+    Local,
+    Home,
+    /// The node that hosts the target.
+    Host,
+    /// The node that placement chooses.
+    Place,
+    /// Every node; the entry node merges the answers.
+    Fanout,
+}
+
+type SchemaFn = fn(&mut SchemaGenerator) -> Option<Schema>;
+
+#[derive(Clone, Copy)]
+pub struct OpSpec {
+    pub id: &'static str,
+    pub method: Method,
+    pub path: &'static str,
+    pub path_params: &'static [&'static str],
+    pub auth: AuthKind,
+    /// `None` when any principal may call it, or when the service checks more than the table says.
+    pub privilege: Option<Privilege>,
+    /// Checked instead of `privilege` when the target does not exist yet.
+    pub create_privilege: Option<Privilege>,
+    pub target: TargetKind,
+    pub guest: GuestExposure,
+    /// Only other nodes of the fleet may call it.
+    pub node_only: bool,
+    pub scope: OpScope,
+    pub body: PayloadKind,
+    pub reply: PayloadKind,
+    pub success: u16,
+    pub summary: &'static str,
+    pub query_schema: SchemaFn,
+    pub request_schema: SchemaFn,
+    pub response_schema: SchemaFn,
+}
+
+impl fmt::Debug for OpSpec {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} ({} {})", self.id, self.method, self.path)
+    }
+}
+
+/// An operation with the types of its path, query, body and reply.
+pub struct Op<P, Q, B, R> {
+    pub spec: &'static OpSpec,
+    _types: PhantomData<fn(P, Q, B) -> R>,
+}
+
+impl<P, Q, B, R> Clone for Op<P, Q, B, R> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<P, Q, B, R> Copy for Op<P, Q, B, R> {}
+
+impl<P: PathParams, Q, B: Payload, R: Payload> Op<P, Q, B, R> {
+    pub(crate) const fn new(spec: &'static OpSpec) -> Self {
+        Self {
+            spec,
+            _types: PhantomData,
+        }
+    }
+
+    /// Fills the path template. Parameter types only allow characters that are safe in a path.
+    pub fn path(&self, params: &P) -> String {
+        params
+            .values()
+            .into_iter()
+            .fold(self.spec.path.to_owned(), |path, (name, value)| {
+                path.replace(&format!("{{{name}}}"), &value)
+            })
+    }
+}
+
+pub fn find(id: &str) -> Option<&'static OpSpec> {
+    crate::OPS.iter().copied().find(|op| op.id == id)
+}

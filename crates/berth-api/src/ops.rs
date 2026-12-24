@@ -1,0 +1,593 @@
+//! Every route of the API. A route that is not here does not exist.
+
+use berth_auth::{
+    AclSpec, DeviceSpec, GrantSpec, GroupSpec, GuestExposure, Privilege, ProjectSpec, RoleSpec,
+    TargetKind, TokenSpec, UserSpec,
+};
+use berth_fleet_core::{
+    CommitReply, Decision, NodeAdvert, OutcomeReply, QuoteReply, QuoteRequest, ReserveReply,
+    ReserveRequest,
+};
+use serde_json::Value;
+
+use crate::{
+    AuthKind, Method, Op, OpScope, OpSpec,
+    params::*,
+    payload::{Bytes, NoBody, Payload, PayloadKind, Upgrade, json_schema},
+    resources::*,
+};
+
+/// Privilege, target, guest exposure and scope have no defaults, so nobody can forget them.
+macro_rules! ops {
+    (@privilege Any) => { None };
+    (@privilege $privilege:ident) => { Some(Privilege::$privilege) };
+    ($(
+        $name:ident: $id:literal $method:ident $path:literal
+        ($params:ty, $query:ty, $body:ty) -> $reply:ty
+        [$privilege:ident, $target:ident, $guest:ident, $scope:ident]
+        $({ $($field:ident: $value:expr),* })?
+        $summary:literal;
+    )*) => {
+        $(
+            #[doc = $summary]
+            pub const $name: Op<$params, $query, $body, $reply> = Op::new(&OpSpec {
+                id: $id,
+                method: Method::$method,
+                path: $path,
+                path_params: <$params as PathParams>::NAMES,
+                privilege: ops!(@privilege $privilege),
+                target: TargetKind::$target,
+                guest: GuestExposure::$guest,
+                scope: OpScope::$scope,
+                body: <$body as Payload>::KIND,
+                reply: <$reply as Payload>::KIND,
+                summary: $summary,
+                query_schema: json_schema::<$query>,
+                request_schema: <$body as Payload>::schema,
+                response_schema: <$reply as Payload>::schema,
+                $($($field: $value,)*)?
+                ..COMMON
+            });
+        )*
+
+        pub static OPS: &[&OpSpec] = &[$($name.spec),*];
+    };
+}
+
+const COMMON: OpSpec = OpSpec {
+    id: "",
+    method: Method::Get,
+    path: "",
+    path_params: &[],
+    auth: AuthKind::Principal,
+    privilege: None,
+    create_privilege: None,
+    target: TargetKind::System,
+    guest: GuestExposure::Never,
+    node_only: false,
+    scope: OpScope::Local,
+    body: PayloadKind::Empty,
+    reply: PayloadKind::Empty,
+    success: 200,
+    summary: "",
+    query_schema: json_schema::<NoQuery>,
+    request_schema: <NoBody as Payload>::schema,
+    response_schema: <NoBody as Payload>::schema,
+};
+
+ops! {
+    VERSION_GET: "version.get" Get "/v1/version"
+        (NoPath, NoQuery, NoBody) -> Version
+        [Any, System, SelfOnly, Local] { auth: AuthKind::Public }
+        "Show the version of berth and of its API";
+
+    OPENAPI_GET: "openapi.get" Get "/v1/openapi.json"
+        (NoPath, NoQuery, NoBody) -> Value
+        [Any, System, Never, Local] { auth: AuthKind::Public }
+        "Show the OpenAPI document";
+
+    WHOAMI_GET: "whoami.get" Get "/v1/whoami"
+        (NoPath, NoQuery, NoBody) -> WhoAmI
+        [Any, System, SelfOnly, Local]
+        "Show who the caller is";
+
+    VM_LIST: "vm.list" Get "/v1/vms"
+        (NoPath, ListQuery, NoBody) -> List<Vm>
+        [VmRead, Vm, Granted, Fanout]
+        "List the VMs that the caller may see";
+
+    VM_CREATE: "vm.create" Post "/v1/vms"
+        (NoPath, NoQuery, CreateVm) -> VmCreated
+        [VmCreate, Vm, Granted, Place] { success: 202 }
+        "Create a VM on the node that placement chooses";
+
+    VM_PUT: "vm.put" Put "/v1/vms/{vm}"
+        (VmPath, PutQuery, PutVm) -> Applied<Vm>
+        [VmConfigure, Vm, Never, Host] { create_privilege: Some(Privilege::VmCreate) }
+        "Create or replace a VM";
+
+    VM_GET: "vm.get" Get "/v1/vms/{vm}"
+        (VmPath, ProjectQuery, NoBody) -> Vm
+        [VmRead, Vm, Granted, Host]
+        "Show a VM";
+
+    VM_PATCH: "vm.patch" Patch "/v1/vms/{vm}"
+        (VmPath, PutQuery, PatchVm) -> Applied<Vm>
+        [VmConfigure, Vm, Never, Host]
+        "Change part of a VM";
+
+    VM_DELETE: "vm.delete" Delete "/v1/vms/{vm}"
+        (VmPath, DeleteVmQuery, NoBody) -> Operation
+        [VmDelete, Vm, Granted, Host] { success: 202 }
+        "Stop and delete a VM";
+
+    VM_START: "vm.start" Post "/v1/vms/{vm}/start"
+        (VmPath, PowerQuery, NoBody) -> Operation
+        [VmPower, Vm, Granted, Host] { success: 202 }
+        "Start a VM";
+
+    VM_STOP: "vm.stop" Post "/v1/vms/{vm}/stop"
+        (VmPath, PowerQuery, NoBody) -> Operation
+        [VmPower, Vm, Granted, Host] { success: 202 }
+        "Shut a VM down";
+
+    VM_RESTART: "vm.restart" Post "/v1/vms/{vm}/restart"
+        (VmPath, PowerQuery, NoBody) -> Operation
+        [VmPower, Vm, Granted, Host] { success: 202 }
+        "Shut a VM down and start it with its current spec";
+
+    VM_RESET: "vm.reset" Post "/v1/vms/{vm}/reset"
+        (VmPath, PowerQuery, NoBody) -> Operation
+        [VmPower, Vm, Granted, Host] { success: 202 }
+        "Reset a VM without shutting it down";
+
+    VM_UNLOCK: "vm.unlock" Post "/v1/vms/{vm}/unlock"
+        (VmPath, ProjectQuery, NoBody) -> Vm
+        [VmUnlock, Vm, Never, Host]
+        "Release the lock of an operation that is stuck";
+
+    VM_CLONE: "vm.clone" Post "/v1/vms/{vm}/clone"
+        (VmPath, ProjectQuery, CloneVm) -> VmCreated
+        [VmRead, Vm, Never, Host] { success: 202, create_privilege: Some(Privilege::VmCreate) }
+        "Copy a stopped VM under a new identity";
+
+    VM_CONSOLE: "vm.console" Get "/v1/vms/{vm}/console"
+        (VmPath, ConsoleQuery, NoBody) -> Upgrade
+        [VmConsole, Vm, Granted, Host] { success: 101 }
+        "Attach to the serial console";
+
+    VM_EXEC: "vm.exec" Get "/v1/vms/{vm}/exec"
+        (VmPath, ExecQuery, NoBody) -> Upgrade
+        [VmExec, Vm, Granted, Host] { success: 101 }
+        "Run a command in the guest";
+
+    VM_CONNECT: "vm.connect" Get "/v1/vms/{vm}/connect"
+        (VmPath, ConnectQuery, NoBody) -> Upgrade
+        [VmConnect, Vm, Granted, Host] { success: 101 }
+        "Connect to a port in the guest";
+
+    SANDBOX_RUN: "sandbox.run" Post "/v1/sandboxes"
+        (NoPath, NoQuery, RunSandbox) -> VmCreated
+        [VmCreate, Vm, Granted, Place] { success: 202 }
+        "Create a disposable VM from an image";
+
+    PLACEMENT_PLAN: "placement.plan" Post "/v1/placement/plan"
+        (NoPath, NoQuery, PlanRequest) -> Decision
+        [VmCreate, Vm, Granted, Local]
+        "Show where a VM would run, and why";
+
+    IMAGE_LIST: "image.list" Get "/v1/images"
+        (NoPath, ListQuery, NoBody) -> List<Image>
+        [ImageRead, Image, Never, Fanout]
+        "List images";
+
+    IMAGE_GET: "image.get" Get "/v1/images/{image}"
+        (ImagePath, ProjectQuery, NoBody) -> Image
+        [ImageRead, Image, Never, Local]
+        "Show an image";
+
+    IMAGE_PUT: "image.put" Put "/v1/images/{image}"
+        (ImagePath, PutQuery, PutRequest<ImageSpec>) -> Applied<Image>
+        [ImageImport, Image, Never, Local]
+        "Create or replace an image";
+
+    IMAGE_DELETE: "image.delete" Delete "/v1/images/{image}"
+        (ImagePath, DeleteQuery, NoBody) -> NoBody
+        [ImageDelete, Image, Never, Local] { success: 204 }
+        "Delete an image";
+
+    IMAGE_IMPORT: "image.import" Post "/v1/images/{image}/content"
+        (ImagePath, ImportQuery, Bytes) -> Image
+        [ImageImport, Image, Never, Local] { success: 201 }
+        "Upload an image";
+
+    IMAGE_CONTENT: "image.content" Get "/v1/images/by-digest/{sha256}/content"
+        (DigestPath, NoQuery, NoBody) -> Bytes
+        [ImageUse, Image, Never, Local] { node_only: true }
+        "Download an image to another node";
+
+    VOLUME_LIST: "volume.list" Get "/v1/volumes"
+        (NoPath, ListQuery, NoBody) -> List<Volume>
+        [VolumeRead, Volume, Never, Local]
+        "List volumes";
+
+    VOLUME_GET: "volume.get" Get "/v1/volumes/{volume}"
+        (VolumePath, ProjectQuery, NoBody) -> Volume
+        [VolumeRead, Volume, Never, Local]
+        "Show a volume";
+
+    VOLUME_PUT: "volume.put" Put "/v1/volumes/{volume}"
+        (VolumePath, PutQuery, PutRequest<VolumeSpec>) -> Applied<Volume>
+        [VolumeCreate, Volume, Never, Local]
+        "Create or replace a volume";
+
+    VOLUME_DELETE: "volume.delete" Delete "/v1/volumes/{volume}"
+        (VolumePath, DeleteQuery, NoBody) -> NoBody
+        [VolumeDelete, Volume, Never, Local] { success: 204 }
+        "Delete a volume";
+
+    STORAGE_LIST: "storage.list" Get "/v1/storage-pools"
+        (NoPath, ListQuery, NoBody) -> List<StoragePool>
+        [StorageRead, Storage, Never, Local]
+        "List storage pools";
+
+    STORAGE_GET: "storage.get" Get "/v1/storage-pools/{pool}"
+        (PoolPath, ProjectQuery, NoBody) -> StoragePool
+        [StorageRead, Storage, Never, Local]
+        "Show a storage pool";
+
+    STORAGE_PUT: "storage.put" Put "/v1/storage-pools/{pool}"
+        (PoolPath, PutQuery, PutRequest<StoragePoolSpec>) -> Applied<StoragePool>
+        [StorageModify, Storage, Never, Local]
+        "Create or replace a storage pool";
+
+    STORAGE_DELETE: "storage.delete" Delete "/v1/storage-pools/{pool}"
+        (PoolPath, DeleteQuery, NoBody) -> NoBody
+        [StorageModify, Storage, Never, Local] { success: 204 }
+        "Delete a storage pool";
+
+    NODE_LIST: "node.list" Get "/v1/nodes"
+        (NoPath, ListQuery, NoBody) -> List<Node>
+        [NodeRead, Node, Never, Fanout]
+        "List nodes";
+
+    NODE_GET: "node.get" Get "/v1/nodes/{node}"
+        (NodePath, ProjectQuery, NoBody) -> Node
+        [NodeRead, Node, Never, Local]
+        "Show a node";
+
+    NODE_PUT: "node.put" Put "/v1/nodes/{node}"
+        (NodePath, PutQuery, PutRequest<NodeSpec>) -> Applied<Node>
+        [NodeModify, Node, Never, Home]
+        "Create or replace a node";
+
+    NODE_DELETE: "node.delete" Delete "/v1/nodes/{node}"
+        (NodePath, DeleteQuery, NoBody) -> NoBody
+        [FleetModify, Node, Never, Home] { success: 204 }
+        "Delete a node";
+
+    NODE_SETTINGS_GET: "node.settings.get" Get "/v1/nodes/{node}/settings"
+        (NodePath, NoQuery, NoBody) -> NodeSettingsObject
+        [NodeRead, Node, Never, Host]
+        "Show the settings of a node";
+
+    NODE_SETTINGS_PUT: "node.settings.put" Put "/v1/nodes/{node}/settings"
+        (NodePath, PutQuery, PutRequest<NodeSettings>) -> Applied<NodeSettingsObject>
+        [NodeModify, Node, Never, Host]
+        "Replace the settings of a node";
+
+    PROJECT_LIST: "project.list" Get "/v1/access/projects"
+        (NoPath, ListQuery, NoBody) -> List<Project>
+        [ProjectRead, Project, Never, Local]
+        "List projects";
+
+    PROJECT_GET: "project.get" Get "/v1/access/projects/{name}"
+        (NamePath, NoQuery, NoBody) -> Project
+        [ProjectRead, Project, Never, Local]
+        "Show a project";
+
+    PROJECT_PUT: "project.put" Put "/v1/access/projects/{name}"
+        (NamePath, PutQuery, PutRequest<ProjectSpec>) -> Applied<Project>
+        [ProjectModify, Project, Never, Home]
+        "Create or replace a project";
+
+    PROJECT_DELETE: "project.delete" Delete "/v1/access/projects/{name}"
+        (NamePath, DeleteQuery, NoBody) -> NoBody
+        [ProjectModify, Project, Never, Home] { success: 204 }
+        "Delete a project";
+
+    USER_LIST: "user.list" Get "/v1/access/users"
+        (NoPath, ListQuery, NoBody) -> List<User>
+        [AccessRead, Access, Never, Local]
+        "List users";
+
+    USER_GET: "user.get" Get "/v1/access/users/{name}"
+        (NamePath, NoQuery, NoBody) -> User
+        [AccessRead, Access, Never, Local]
+        "Show a user";
+
+    USER_PUT: "user.put" Put "/v1/access/users/{name}"
+        (NamePath, PutQuery, PutRequest<UserSpec>) -> Applied<User>
+        [AccessModify, Access, Never, Home]
+        "Create or replace a user";
+
+    USER_DELETE: "user.delete" Delete "/v1/access/users/{name}"
+        (NamePath, DeleteQuery, NoBody) -> NoBody
+        [AccessModify, Access, Never, Home] { success: 204 }
+        "Delete a user";
+
+    GROUP_LIST: "group.list" Get "/v1/access/groups"
+        (NoPath, ListQuery, NoBody) -> List<Group>
+        [AccessRead, Access, Never, Local]
+        "List groups";
+
+    GROUP_GET: "group.get" Get "/v1/access/groups/{name}"
+        (NamePath, NoQuery, NoBody) -> Group
+        [AccessRead, Access, Never, Local]
+        "Show a group";
+
+    GROUP_PUT: "group.put" Put "/v1/access/groups/{name}"
+        (NamePath, PutQuery, PutRequest<GroupSpec>) -> Applied<Group>
+        [AccessModify, Access, Never, Home]
+        "Create or replace a group";
+
+    GROUP_DELETE: "group.delete" Delete "/v1/access/groups/{name}"
+        (NamePath, DeleteQuery, NoBody) -> NoBody
+        [AccessModify, Access, Never, Home] { success: 204 }
+        "Delete a group";
+
+    ROLE_LIST: "role.list" Get "/v1/access/roles"
+        (NoPath, ListQuery, NoBody) -> List<Role>
+        [AccessRead, Access, Never, Local]
+        "List roles";
+
+    ROLE_GET: "role.get" Get "/v1/access/roles/{name}"
+        (NamePath, NoQuery, NoBody) -> Role
+        [AccessRead, Access, Never, Local]
+        "Show a role";
+
+    ROLE_PUT: "role.put" Put "/v1/access/roles/{name}"
+        (NamePath, PutQuery, PutRequest<RoleSpec>) -> Applied<Role>
+        [AccessModify, Access, Never, Home]
+        "Create or replace a role";
+
+    ROLE_DELETE: "role.delete" Delete "/v1/access/roles/{name}"
+        (NamePath, DeleteQuery, NoBody) -> NoBody
+        [AccessModify, Access, Never, Home] { success: 204 }
+        "Delete a role";
+
+    ACL_LIST: "acl.list" Get "/v1/access/acl"
+        (NoPath, ListQuery, NoBody) -> List<AclEntry>
+        [AccessRead, Access, Never, Local]
+        "List ACL entries";
+
+    ACL_GET: "acl.get" Get "/v1/access/acl/{name}"
+        (NamePath, NoQuery, NoBody) -> AclEntry
+        [AccessRead, Access, Never, Local]
+        "Show an ACL entry";
+
+    ACL_PUT: "acl.put" Put "/v1/access/acl/{name}"
+        (NamePath, PutQuery, PutRequest<AclSpec>) -> Applied<AclEntry>
+        [AccessModify, Access, Never, Home]
+        "Create or replace an ACL entry";
+
+    ACL_DELETE: "acl.delete" Delete "/v1/access/acl/{name}"
+        (NamePath, DeleteQuery, NoBody) -> NoBody
+        [AccessModify, Access, Never, Home] { success: 204 }
+        "Delete an ACL entry";
+
+    GRANT_LIST: "grant.list" Get "/v1/access/grants"
+        (NoPath, ListQuery, NoBody) -> List<Grant>
+        [GrantRead, Grant, Never, Local]
+        "List grants";
+
+    GRANT_GET: "grant.get" Get "/v1/access/grants/{name}"
+        (NamePath, NoQuery, NoBody) -> Grant
+        [GrantRead, Grant, Never, Local]
+        "Show a grant";
+
+    GRANT_PUT: "grant.put" Put "/v1/access/grants/{name}"
+        (NamePath, PutQuery, PutRequest<GrantSpec>) -> Applied<Grant>
+        [GrantModify, Grant, Never, Home]
+        "Create or replace a grant";
+
+    GRANT_DELETE: "grant.delete" Delete "/v1/access/grants/{name}"
+        (NamePath, DeleteQuery, NoBody) -> NoBody
+        [GrantModify, Grant, Never, Home] { success: 204 }
+        "Delete a grant";
+
+    TOKEN_LIST: "token.list" Get "/v1/access/tokens"
+        (NoPath, ListQuery, NoBody) -> List<Token>
+        [KeyRead, Key, Never, Local]
+        "List API tokens";
+
+    TOKEN_GET: "token.get" Get "/v1/access/tokens/{name}"
+        (NamePath, NoQuery, NoBody) -> Token
+        [KeyRead, Key, Never, Local]
+        "Show an API token";
+
+    TOKEN_PUT: "token.put" Put "/v1/access/tokens/{name}"
+        (NamePath, PutQuery, PutRequest<TokenSpec>) -> Applied<Token>
+        [KeyManage, Key, Never, Home]
+        "Create or replace an API token";
+
+    TOKEN_DELETE: "token.delete" Delete "/v1/access/tokens/{name}"
+        (NamePath, DeleteQuery, NoBody) -> NoBody
+        [KeyManage, Key, Never, Home] { success: 204 }
+        "Delete an API token";
+
+    DEVICE_LIST: "device.list" Get "/v1/access/devices"
+        (NoPath, ListQuery, NoBody) -> List<Device>
+        [KeyRead, Key, Never, Local]
+        "List devices";
+
+    DEVICE_GET: "device.get" Get "/v1/access/devices/{name}"
+        (NamePath, NoQuery, NoBody) -> Device
+        [KeyRead, Key, Never, Local]
+        "Show a device";
+
+    DEVICE_PUT: "device.put" Put "/v1/access/devices/{name}"
+        (NamePath, PutQuery, PutRequest<DeviceSpec>) -> Applied<Device>
+        [KeyManage, Key, Never, Home]
+        "Create or replace a device";
+
+    DEVICE_DELETE: "device.delete" Delete "/v1/access/devices/{name}"
+        (NamePath, DeleteQuery, NoBody) -> NoBody
+        [KeyManage, Key, Never, Home] { success: 204 }
+        "Delete a device";
+
+    ACCESS_EFFECTIVE: "access.effective" Get "/v1/access/effective"
+        (NoPath, EffectiveQuery, NoBody) -> EffectiveAccess
+        [Any, Access, Never, Local]
+        "Show what a user or token may do at a path";
+
+    RELAY_LIST: "relay.list" Get "/v1/fleet/relays"
+        (NoPath, ListQuery, NoBody) -> List<Relay>
+        [RelayRead, Relay, Never, Local]
+        "List relays";
+
+    RELAY_GET: "relay.get" Get "/v1/fleet/relays/{name}"
+        (NamePath, NoQuery, NoBody) -> Relay
+        [RelayRead, Relay, Never, Local]
+        "Show a relay";
+
+    RELAY_PUT: "relay.put" Put "/v1/fleet/relays/{name}"
+        (NamePath, PutQuery, PutRequest<RelaySpec>) -> Applied<Relay>
+        [RelayModify, Relay, Never, Home]
+        "Create or replace a relay";
+
+    RELAY_DELETE: "relay.delete" Delete "/v1/fleet/relays/{name}"
+        (NamePath, DeleteQuery, NoBody) -> NoBody
+        [RelayModify, Relay, Never, Home] { success: 204 }
+        "Delete a relay";
+
+    FLEET_GET: "fleet.get" Get "/v1/fleet"
+        (NoPath, NoQuery, NoBody) -> Fleet
+        [FleetRead, Fleet, Never, Local]
+        "Show the fleet this node belongs to";
+
+    ROSTER_GET: "roster.get" Get "/v1/fleet/roster"
+        (NoPath, RosterQuery, NoBody) -> RosterPage
+        [FleetRead, Fleet, Never, Local]
+        "Show the signed changes of the fleet";
+
+    ROSTER_APPEND: "roster.append" Post "/v1/fleet/roster"
+        (NoPath, NoQuery, AppendChange) -> RosterHead
+        [Any, Fleet, Never, Home] { auth: AuthKind::Authority }
+        "Append a change signed by an authority";
+
+    FLEET_CLAIM: "fleet.claim" Post "/v1/fleet/claim"
+        (NoPath, NoQuery, ClaimFleet) -> Fleet
+        [FleetModify, Fleet, Never, Local] { auth: AuthKind::LocalAdmin }
+        "Make a device key the authority of this node's new fleet";
+
+    FLEET_JOIN: "fleet.join" Post "/v1/fleet/join"
+        (NoPath, NoQuery, JoinFleet) -> Fleet
+        [NodeModify, Fleet, Never, Local] { auth: AuthKind::LocalAdmin }
+        "Move this node into the fleet that issued an invite";
+
+    INVITE_LIST: "invite.list" Get "/v1/fleet/invites"
+        (NoPath, NoQuery, NoBody) -> List<Invite>
+        [FleetModify, Fleet, Never, Home]
+        "List invites";
+
+    INVITE_CREATE: "invite.create" Post "/v1/fleet/invites"
+        (NoPath, NoQuery, CreateInvite) -> Invite
+        [FleetModify, Fleet, Never, Home] { success: 201 }
+        "Announce an invite signed by an authority";
+
+    INVITE_DELETE: "invite.delete" Delete "/v1/fleet/invites/{invite}"
+        (InvitePath, NoQuery, NoBody) -> NoBody
+        [FleetModify, Fleet, Never, Home] { success: 204 }
+        "Revoke an invite";
+
+    INVITE_ACCEPT: "invite.accept" Post "/v1/fleet/accept"
+        (NoPath, NoQuery, AcceptInvite) -> RosterPage
+        [Any, Fleet, Never, Home] { auth: AuthKind::Invite }
+        "Join the fleet with an invite";
+
+    OPERATION_LIST: "operation.list" Get "/v1/operations"
+        (NoPath, ListQuery, NoBody) -> List<Operation>
+        [OperationRead, Operation, Granted, Host]
+        "List recent operations";
+
+    OPERATION_GET: "operation.get" Get "/v1/operations/{operation}"
+        (OperationPath, NoQuery, NoBody) -> Operation
+        [OperationRead, Operation, Granted, Host]
+        "Show an operation";
+
+    EVENT_WATCH: "event.watch" Get "/v1/events"
+        (NoPath, EventQuery, NoBody) -> Event
+        [VmRead, Vm, Never, Local]
+        "Follow changes as they happen";
+
+    AUDIT_LIST: "audit.list" Get "/v1/audit"
+        (NoPath, AuditQuery, NoBody) -> List<AuditRecord>
+        [AuditRead, Audit, Never, Fanout]
+        "List authorization decisions";
+
+    SELF_GET: "self.get" Get "/v1/self"
+        (NoPath, NoQuery, NoBody) -> SelfInfo
+        [SelfRead, Workload, SelfOnly, Local]
+        "Show the calling VM";
+
+    SELF_METADATA: "self.metadata" Get "/v1/self/metadata"
+        (NoPath, NoQuery, NoBody) -> SelfMetadata
+        [SelfRead, Workload, SelfOnly, Local]
+        "Show the metadata of the calling VM";
+
+    SELF_QUOTA: "self.quota" Get "/v1/self/quota"
+        (NoPath, NoQuery, NoBody) -> Quota
+        [SelfRead, Workload, SelfOnly, Local]
+        "Show what the calling VM may still create";
+
+    SELF_READY: "self.ready" Post "/v1/self/ready"
+        (NoPath, NoQuery, NoBody) -> NoBody
+        [SelfWrite, Workload, SelfOnly, Local] { success: 204 }
+        "Report that the calling VM is ready";
+
+    SELF_DELETE: "self.delete" Delete "/v1/self"
+        (NoPath, NoQuery, NoBody) -> Operation
+        [SelfDelete, Workload, SelfOnly, Local] { success: 202 }
+        "Delete the calling VM";
+
+    NODERPC_QUOTE: "noderpc.quote" Post "/v1/node/quote"
+        (NoPath, NoQuery, QuoteRequest) -> QuoteReply
+        [NodeRpc, Node, Never, Local] { node_only: true }
+        "Ask whether this node can take a VM";
+
+    NODERPC_RESERVE: "noderpc.reserve" Post "/v1/node/reserve"
+        (NoPath, NoQuery, ReserveRequest) -> ReserveReply
+        [NodeRpc, Node, Never, Local] { node_only: true }
+        "Hold capacity on this node";
+
+    NODERPC_COMMIT: "noderpc.commit" Post "/v1/node/commit"
+        (NoPath, NoQuery, CommitRequest) -> CommitReply
+        [NodeRpc, Node, Never, Local] { node_only: true }
+        "Turn a reservation into a VM";
+
+    NODERPC_RELEASE: "noderpc.release" Post "/v1/node/release"
+        (NoPath, NoQuery, ReleaseRequest) -> NoBody
+        [NodeRpc, Node, Never, Local] { node_only: true, success: 204 }
+        "Give a reservation back";
+
+    NODERPC_OUTCOME: "noderpc.outcome" Post "/v1/node/outcome"
+        (NoPath, NoQuery, OutcomeRequest) -> OutcomeReply
+        [NodeRpc, Node, Never, Local] { node_only: true }
+        "Ask what became of a commit";
+
+    NODERPC_ADVERT: "noderpc.advert" Post "/v1/node/advert"
+        (NoPath, NoQuery, AdvertRequest) -> NodeAdvert
+        [NodeRpc, Node, Never, Local] { node_only: true }
+        "Ask a node what it offers";
+
+    NODERPC_LEASE: "noderpc.lease" Post "/v1/node/lease"
+        (NoPath, NoQuery, LeaseRequest) -> LeaseReply
+        [NodeRpc, Grant, Never, Home] { node_only: true }
+        "Take capacity out of a guest's grant";
+
+    NODERPC_UNLEASE: "noderpc.unlease" Post "/v1/node/unlease"
+        (NoPath, NoQuery, UnleaseRequest) -> NoBody
+        [NodeRpc, Grant, Never, Home] { node_only: true, success: 204 }
+        "Return leased capacity";
+}

@@ -1,0 +1,84 @@
+use berth_types::{Arch, GiB, ImageFormat, Name, NodeId, Sha256, UnixMillis, VmId, VolumeId};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+use crate::Resource;
+
+pub type Image = Resource<ImageSpec, ImageStatus>;
+pub type Volume = Resource<VolumeSpec, VolumeStatus>;
+pub type StoragePool = Resource<StoragePoolSpec, StoragePoolStatus>;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ImageSpec {
+    /// Where to download the image. Absent for an image that was uploaded.
+    #[serde(default)]
+    pub url: Option<String>,
+    pub sha256: Sha256,
+    /// Never guessed from the content.
+    pub format: ImageFormat,
+    #[serde(default)]
+    pub arch: Option<Arch>,
+    #[serde(default = "Name::default_storage")]
+    pub storage: Name,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ImageStatus {
+    pub state: ImageState,
+    pub node: NodeId,
+    /// In bytes.
+    pub size: u64,
+    /// In bytes.
+    pub virtual_size: u64,
+    pub imported_at: Option<UnixMillis>,
+    pub used_by: Vec<VmId>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum ImageState {
+    Pending,
+    Downloading { received: u64 },
+    Verifying,
+    Ready,
+    Failed { reason: String },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct VolumeSpec {
+    pub size: GiB,
+    #[serde(default = "Name::default_storage")]
+    pub storage: Name,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct VolumeStatus {
+    pub id: VolumeId,
+    pub node: NodeId,
+    pub attached_to: Option<VmId>,
+    /// In bytes.
+    pub allocated: u64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields, default)]
+pub struct StoragePoolSpec {
+    /// A directory under one of the node's storage roots. Absent for the node's own state directory.
+    pub path: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StoragePoolStatus {
+    pub node: NodeId,
+    /// In bytes.
+    pub total: u64,
+    /// In bytes.
+    pub used: u64,
+    /// In bytes.
+    pub free: u64,
+}

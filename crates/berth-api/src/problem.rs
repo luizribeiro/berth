@@ -1,0 +1,176 @@
+use std::fmt;
+
+use berth_auth::{Denied, DenyCode, VerifyError};
+use berth_spec::FieldError;
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+use crate::payload::json_payload;
+
+macro_rules! problem_codes {
+    ($($(#[$doc:meta])* $variant:ident => $key:literal, $status:literal, $title:literal;)*) => {
+        berth_types::keyed_enum!(ProblemCode { $($(#[$doc])* $variant => $key,)* });
+
+        impl ProblemCode {
+            pub const fn status(self) -> u16 {
+                match self { $(Self::$variant => $status,)* }
+            }
+
+            pub const fn title(self) -> &'static str {
+                match self { $(Self::$variant => $title,)* }
+            }
+        }
+    };
+}
+
+problem_codes! {
+    Invalid => "invalid", 400, "The request is not valid";
+    Unauthenticated => "unauthenticated", 401, "The request is not authenticated";
+    /// Also for objects that do not exist, when the caller may not know that.
+    Forbidden => "forbidden", 403, "Not allowed";
+    NotFound => "not_found", 404, "Not found";
+    MethodNotAllowed => "method_not_allowed", 405, "Method not allowed";
+    AlreadyExists => "already_exists", 409, "Already exists";
+    Conflict => "conflict", 409, "Conflicts with the current state";
+    ManagedByOther => "managed_by_other", 409, "Managed by something else";
+    Locked => "locked", 409, "The object is locked by an operation";
+    PreconditionFailed => "precondition_failed", 412, "The object changed in the meantime";
+    TooLarge => "too_large", 413, "The request is too large";
+    /// The node that can serve the request is in `hint`.
+    Misdirected => "misdirected", 421, "Another node must serve this request";
+    Unprocessable => "unprocessable", 422, "The object is not valid";
+    RateLimited => "rate_limited", 429, "Too many requests";
+    Internal => "internal", 500, "Internal error";
+    NotImplemented => "not_implemented", 501, "Not implemented";
+    OutcomeUnknown => "outcome_unknown", 502, "The outcome is unknown";
+    Unreachable => "unreachable", 502, "A node could not be reached";
+    NoCapacity => "no_capacity", 503, "No node can take this VM";
+    Unavailable => "unavailable", 503, "Temporarily unavailable";
+    Timeout => "timeout", 504, "Timed out";
+}
+
+/// The body of every error reply (RFC 9457).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Problem {
+    pub r#type: String,
+    pub title: String,
+    pub status: u16,
+    pub code: ProblemCode,
+    pub detail: String,
+    /// Filled in by the server; matches the audit log.
+    #[serde(default)]
+    pub request_id: String,
+    #[serde(default)]
+    pub fields: Vec<FieldError>,
+    #[serde(default)]
+    pub hint: Option<String>,
+}
+
+json_payload!(Problem);
+
+impl Problem {
+    pub fn new(code: ProblemCode, detail: impl Into<String>) -> Self {
+        Self {
+            r#type: format!("urn:berth:problem:{code}"),
+            title: code.title().to_owned(),
+            status: code.status(),
+            code,
+            detail: detail.into(),
+            request_id: String::new(),
+            fields: Vec::new(),
+            hint: None,
+        }
+    }
+
+    pub fn not_implemented(what: &str) -> Self {
+        Self::new(
+            ProblemCode::NotImplemented,
+            format!("{what} is not implemented yet"),
+        )
+    }
+
+    pub fn unprocessable(fields: Vec<FieldError>) -> Self {
+        let detail = fields
+            .iter()
+            .map(FieldError::to_string)
+            .collect::<Vec<_>>()
+            .join("; ");
+        Self {
+            fields,
+            ..Self::new(ProblemCode::Unprocessable, detail)
+        }
+    }
+
+    #[must_use]
+    pub fn with_hint(mut self, hint: impl Into<String>) -> Self {
+        self.hint = Some(hint.into());
+        self
+    }
+}
+
+impl fmt::Display for Problem {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}: {}", self.title, self.detail)
+    }
+}
+
+impl std::error::Error for Problem {}
+
+impl From<Denied> for Problem {
+    fn from(denied: Denied) -> Self {
+        let code = match denied.code {
+            DenyCode::ManagedByOther => ProblemCode::ManagedByOther,
+            _ => ProblemCode::Forbidden,
+        };
+        Self::new(code, denied.detail)
+    }
+}
+
+impl From<VerifyError> for Problem {
+    fn from(error: VerifyError) -> Self {
+        Self::new(ProblemCode::Unauthenticated, error.to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_problem_carries_the_status_of_its_code() {
+        for &code in ProblemCode::ALL {
+            let problem = Problem::new(code, "detail");
+            assert_eq!(problem.status, code.status());
+            assert!((400..600).contains(&problem.status), "{code}");
+        }
+        assert_eq!(Problem::not_implemented("backups").status, 501);
+    }
+
+    #[test]
+    fn invalid_fields_are_listed_and_summarised() {
+        let problem = Problem::unprocessable(vec![FieldError {
+            path: "cpu.vcpus".into(),
+            code: "out_of_range".into(),
+            message: "must be at least 1".into(),
+        }]);
+        let json = serde_json::to_value(&problem).unwrap();
+        assert_eq!(json["code"], "unprocessable");
+        assert_eq!(json["type"], "urn:berth:problem:unprocessable");
+        assert_eq!(json["fields"][0]["path"], "cpu.vcpus");
+        assert_eq!(json["detail"], "cpu.vcpus: must be at least 1");
+        assert_eq!(serde_json::from_value::<Problem>(json).unwrap(), problem);
+    }
+
+    #[test]
+    fn denials_are_403_except_for_foreign_managers() {
+        let denied = |code| Denied {
+            code,
+            detail: "no".into(),
+        };
+        assert_eq!(Problem::from(denied(DenyCode::NoRole)).status, 403);
+        assert_eq!(Problem::from(denied(DenyCode::GuestNever)).status, 403);
+        assert_eq!(Problem::from(denied(DenyCode::ManagedByOther)).status, 409);
+        assert_eq!(Problem::from(VerifyError::Replayed).status, 401);
+    }
+}

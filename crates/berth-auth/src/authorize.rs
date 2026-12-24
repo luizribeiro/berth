@@ -58,7 +58,7 @@ pub struct Use<'a> {
 }
 
 /// What a new VM would consume, compared with a grant's ceilings field by field.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Demand {
     pub vcpus: u16,
