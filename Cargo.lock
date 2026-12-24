@@ -268,6 +268,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "berth-backend-fake"
+version = "0.1.0"
+dependencies = [
+ "berth-caps",
+ "berth-lower",
+ "berth-privd-proto",
+ "berth-spec",
+ "berth-translate",
+ "berth-types",
+ "berth-vmm-proto",
+ "insta",
+ "proptest",
+ "serde",
+ "serde_json",
+ "uuid",
+]
+
+[[package]]
 name = "berth-backend-qemu"
 version = "0.1.0"
 dependencies = [
