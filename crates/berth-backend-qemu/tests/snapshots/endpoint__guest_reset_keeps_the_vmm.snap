@@ -1,0 +1,7 @@
+---
+source: crates/berth-backend-qemu/tests/endpoint.rs
+expression: "replay(transcript, & [START, Act::Guest(GuestAction::Reboot)])"
+---
+{"t":"observed","c":{"run":{"t":"created"},"incarnation":"00000000-0001-7202-8202-020202020202","vmm_version":"11.1.2","machine":"pc-q35-11.1","devices":["disk-d0"],"caps":["boot.uefi","nvram.persistent","console.serial","abi.mac","abi.disk-serial","abi.smbios","identity.vmgenid","stop.acpi","lifecycle.pause","lifecycle.reset","guest-channel.vsock","lifecycle.readopt","stop.cause.panic"],"console_lost_bytes":{}}}
+{"t":"state","c":{"t":"running"}}
+{"t":"hint","c":{"t":"reset","c":{"guest_initiated":true}}}

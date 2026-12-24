@@ -1,17 +1,121 @@
-use berth_lower::RuntimeView;
-use berth_translate::{ChannelId, Completion, Correlation, EventSource, Rpc, Signal, StreamRecipe};
-use berth_vmm_proto::{BackendError, Observed, StreamKind, VmmCommand};
+use std::collections::BTreeMap;
+
+use berth_lower::{Arg, RuntimeView, SocketFile};
+use berth_translate::{
+    ChannelId, Completion, Condition, Correlation, EventSource, Rpc, Signal, StreamRecipe,
+};
+use berth_types::{DeviceSlot, MachineType, Millis, SemVer};
+use berth_vmm_proto::{
+    Ack, BackendError, Hint, NativeError, Observed, PauseReason, RunState, StopMode, StreamKind,
+    VmStats, VmmCommand,
+};
+use serde_json::{Value, json};
 
 use crate::{QemuArgv, QemuLower, QmpCodec, QmpIn, QmpOut};
 
+/// How long QEMU may take to flush its disks after `quit`.
+const QUIT_TIME: Millis = Millis(10_000);
+/// Where QEMU keeps the devices that have a name.
+const PERIPHERAL: &str = "/machine/peripheral";
+
 pub struct QemuRpc {
     runtime: RuntimeView,
+    disks: BTreeMap<String, DeviceSlot>,
+    /// `system_reset` was accepted and `cont` has not been sent yet.
+    resetting: bool,
 }
 
 impl QemuRpc {
     pub const fn runtime(&self) -> &RuntimeView {
         &self.runtime
     }
+
+    /// The disk whose last request failed. QEMU does not say it in its state.
+    fn failed_disk(&self, blocks: &Value) -> Option<DeviceSlot> {
+        let failed = |block: &&Value| {
+            let status = block["io-status"].as_str();
+            status.is_some_and(|status| status != "ok")
+        };
+        let block = blocks.as_array()?.iter().find(failed)?;
+        let node = block["inserted"]["node-name"].as_str()?;
+        self.disks.get(node).cloned()
+    }
+
+    fn run(&self, status: &str, blocks: &Value) -> RunState {
+        let paused = |reason| RunState::Paused { reason };
+        match status {
+            "prelaunch" => RunState::Created,
+            // After the last two, QEMU ends by itself, as `-action` tells it to.
+            "running" | "guest-panicked" | "shutdown" => RunState::Running,
+            "paused" => paused(PauseReason::User),
+            "io-error" => paused(
+                self.failed_disk(blocks)
+                    .map_or(PauseReason::Unknown, PauseReason::IoError),
+            ),
+            "suspended" => paused(PauseReason::GuestSuspended),
+            "watchdog" => paused(PauseReason::Watchdog),
+            "internal-error" => paused(PauseReason::NeedsReset),
+            _ => RunState::Unknown,
+        }
+    }
+}
+
+fn value(reply: Option<&QmpIn>) -> Result<&Value, BackendError> {
+    match reply {
+        Some(QmpIn::Return { value, .. }) => Ok(value),
+        Some(QmpIn::Error {
+            class, description, ..
+        }) => Err(BackendError::native(NativeError {
+            system: "qmp".into(),
+            class: class.clone(),
+            description: description.clone(),
+        })),
+        _ => Err(BackendError::protocol("not a reply")),
+    }
+}
+
+fn disks(args: &[Arg]) -> BTreeMap<String, DeviceSlot> {
+    let devices = args.iter().filter_map(|arg| match arg {
+        Arg::Lit(text) => serde_json::from_str::<Value>(text).ok(),
+        _ => None,
+    });
+    devices
+        .filter_map(|device| {
+            let slot = device["id"].as_str()?.parse().ok()?;
+            Some((device["drive"].as_str()?.to_owned(), slot))
+        })
+        .collect()
+}
+
+fn version(reply: &Value) -> Option<SemVer> {
+    let part = |name: &str| reply["qemu"][name].as_u64()?.try_into().ok();
+    Some(SemVer::new(part("major")?, part("minor")?, part("micro")?))
+}
+
+/// Disks and network interfaces, without what the backend adds for itself.
+fn devices(reply: &Value) -> Vec<DeviceSlot> {
+    let names = reply.as_array().into_iter().flatten();
+    let mut devices: Vec<_> = names
+        .filter_map(|device| device["name"].as_str())
+        .filter(|name| name.starts_with("disk-") || name.starts_with("nic-"))
+        .filter_map(|name| name.parse().ok())
+        .collect();
+    devices.sort_unstable();
+    devices
+}
+
+fn stats(reply: &Value) -> VmStats {
+    let blocks = reply.as_array().into_iter().flatten().filter(|block| {
+        let device = block["qdev"].as_str();
+        device.is_some_and(|device| device.starts_with(PERIPHERAL))
+    });
+    blocks.fold(VmStats::default(), |sum, block| {
+        let count = |name: &str| block["stats"][name].as_u64().unwrap_or(0);
+        VmStats {
+            block_read_bytes: sum.block_read_bytes.saturating_add(count("rd_bytes")),
+            block_written_bytes: sum.block_written_bytes.saturating_add(count("wr_bytes")),
+        }
+    })
 }
 
 impl Rpc for QemuRpc {
@@ -19,8 +123,12 @@ impl Rpc for QemuRpc {
     type Codec = QmpCodec;
     const EVENTS: EventSource = EventSource::Channel(ChannelId::Events);
 
-    fn attach(_plan: &QemuArgv, runtime: &RuntimeView) -> Self {
-        Self { runtime: *runtime }
+    fn attach(plan: &QemuArgv, runtime: &RuntimeView) -> Self {
+        Self {
+            runtime: *runtime,
+            disks: disks(&plan.args),
+            resetting: false,
+        }
     }
 
     fn correlate(msg: &QmpIn) -> Correlation {
@@ -36,34 +144,111 @@ impl Rpc for QemuRpc {
     }
 
     fn handshake(&self) -> Vec<QmpOut> {
-        todo!()
+        vec![QmpOut::new("qmp_capabilities")]
     }
 
     fn observe(&self) -> Vec<QmpOut> {
-        todo!()
+        vec![
+            QmpOut::new("query-status"),
+            QmpOut::new("query-block"),
+            QmpOut::new("query-version"),
+            QmpOut::with("qom-get", json!({ "path": "/machine", "property": "type" })),
+            QmpOut::with("qom-list", json!({ "path": PERIPHERAL })),
+        ]
     }
 
-    fn fold_observed(&self, _replies: &[QmpIn]) -> Result<Observed, BackendError> {
-        todo!()
+    fn fold_observed(&self, replies: &[QmpIn]) -> Result<Observed, BackendError> {
+        let reply = |index: usize| value(replies.get(index));
+        let status = reply(0)?["status"]
+            .as_str()
+            .ok_or_else(|| BackendError::protocol("not a status"))?;
+        let machine: Option<MachineType> = reply(3)?
+            .as_str()
+            .and_then(|name| name.strip_suffix("-machine")?.parse().ok());
+        Ok(Observed {
+            vmm_version: version(reply(2)?),
+            machine,
+            devices: devices(reply(4)?),
+            ..Observed::new(self.run(status, reply(1)?), self.runtime.incarnation)
+        })
     }
 
-    fn command(&mut self, _cmd: &VmmCommand) -> Result<Vec<QmpOut>, BackendError> {
-        todo!()
-    }
-
-    fn stream(&self, _kind: &StreamKind) -> Result<StreamRecipe, BackendError> {
-        todo!()
+    fn command(&mut self, cmd: &VmmCommand) -> Result<Vec<QmpOut>, BackendError> {
+        // Commands that change nothing may come while QEMU still answers a reset.
+        if *cmd == VmmCommand::Reset {
+            self.resetting = true;
+        }
+        let request = match cmd {
+            VmmCommand::Bringup | VmmCommand::Resume => "cont",
+            VmmCommand::Pause => "stop",
+            VmmCommand::Reset => "system_reset",
+            VmmCommand::Stop(StopMode::Acpi) => "system_powerdown",
+            VmmCommand::Stop(StopMode::Quit) => "quit",
+            VmmCommand::QueryStats => "query-blockstats",
+            other => return Err(BackendError::bug(format!("no request for {other:?}"))),
+        };
+        Ok(vec![QmpOut::new(request)])
     }
 
     fn complete(
         &mut self,
-        _cmd: &VmmCommand,
-        _replies: &[QmpIn],
+        cmd: &VmmCommand,
+        replies: &[QmpIn],
     ) -> Result<Completion<Self>, BackendError> {
-        todo!()
+        let reply = value(replies.first())?;
+        Ok(match cmd {
+            VmmCommand::Bringup => Completion::Done(Ack::BroughtUp),
+            // QEMU resets once it has answered, and refuses to continue a dead guest before that.
+            VmmCommand::Reset if std::mem::take(&mut self.resetting) => {
+                Completion::Then(vec![QmpOut::new("cont")])
+            }
+            VmmCommand::Stop(StopMode::Quit) => Completion::Await {
+                until: Condition::ControlClosed,
+                within: QUIT_TIME,
+                then: Ack::Done,
+            },
+            VmmCommand::QueryStats => Completion::Done(Ack::Stats(stats(reply))),
+            _ => Completion::Done(Ack::Done),
+        })
     }
 
-    fn event(&mut self, _msg: &QmpIn) -> Option<Signal> {
-        todo!()
+    fn stream(&self, kind: &StreamKind) -> Result<StreamRecipe, BackendError> {
+        match kind {
+            StreamKind::Serial { .. } => Ok(StreamRecipe::Connect {
+                socket: SocketFile::Serial,
+            }),
+            StreamKind::Vsock { port } => Ok(StreamRecipe::HybridVsock {
+                socket: SocketFile::VsockBase,
+                port: *port,
+            }),
+            _ => Err(BackendError::bug("not a stream of the VMM")),
+        }
+    }
+
+    fn event(&mut self, msg: &QmpIn) -> Option<Signal> {
+        let QmpIn::Event { name, data } = msg else {
+            return None;
+        };
+        let guest_initiated = data["guest"] == true;
+        let hint = match name.as_str() {
+            "STOP" | "RESUME" | "SUSPEND" | "WAKEUP" => return Some(Signal::StateChanged),
+            // It came after the panic, which says more.
+            "SHUTDOWN" if data["reason"] == "guest-panic" => return None,
+            "SHUTDOWN" => Hint::GuestShutdown {
+                guest_initiated,
+                reason: data["reason"].as_str().map(str::to_owned),
+            },
+            "RESET" => Hint::Reset { guest_initiated },
+            "GUEST_PANICKED" => Hint::GuestPanicked {
+                info: data.get("info").map(Value::to_string),
+            },
+            "WATCHDOG" => Hint::Watchdog,
+            "BLOCK_IO_ERROR" if data["action"] == "stop" => Hint::BlockIoError {
+                slot: self.disks.get(data["node-name"].as_str()?)?.clone(),
+                no_space: data["nospace"] == true,
+            },
+            _ => return None,
+        };
+        Some(Signal::Hint(hint))
     }
 }

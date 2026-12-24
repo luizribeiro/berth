@@ -1,0 +1,11 @@
+---
+source: crates/berth-backend-qemu/tests/endpoint.rs
+expression: "replay(transcript, &\n[START, command(VmmCommand::Stop(StopMode::Acpi)),\ncommand(VmmCommand::Stop(StopMode::Quit)),])"
+---
+{"t":"observed","c":{"run":{"t":"created"},"incarnation":"00000000-0001-7202-8202-020202020202","vmm_version":"11.1.2","machine":"pc-q35-11.1","devices":["disk-d0"],"caps":["boot.uefi","nvram.persistent","console.serial","abi.mac","abi.disk-serial","abi.smbios","identity.vmgenid","stop.acpi","lifecycle.pause","lifecycle.reset","guest-channel.vsock","lifecycle.readopt","stop.cause.panic"],"console_lost_bytes":{}}}
+{"t":"state","c":{"t":"running"}}
+{"t":"state","c":{"t":"stopping","c":{"mode":"acpi"}}}
+{"t":"hint","c":{"t":"guest_shutdown","c":{"guest_initiated":false,"reason":"host-qmp-quit"}}}
+{"t":"state","c":{"t":"stopping","c":{"mode":"quit"}}}
+{"t":"control_lost","c":{"reason":{"t":"io","c":"Connection reset by peer (os error 104)"}}}
+{"t":"exited","c":{"cause":{"t":"host_requested","c":{"mode":"quit"}}}}

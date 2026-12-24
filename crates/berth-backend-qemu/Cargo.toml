@@ -23,6 +23,8 @@ serde_json.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+# Its own tests cover the endpoint too.
+berth-backend-qemu = { path = ".", features = ["endpoint"] }
 berth-lower = { workspace = true, features = ["props"] }
 insta.workspace = true
 proptest.workspace = true

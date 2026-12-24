@@ -1,5 +1,4 @@
 //! QEMU q35 with UEFI firmware, every file passed as a descriptor and controlled over QMP.
-#![cfg_attr(feature = "endpoint", allow(clippy::todo))]
 
 mod facts;
 mod lower;
