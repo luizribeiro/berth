@@ -291,6 +291,7 @@ impl Admission for Handle {
             let pending = state.pending.remove(&vm);
             match (committed, pending) {
                 (Ok(()), Some(pending)) => pending,
+                (Ok(()), None) => return Ok(CommitReply::Pending),
                 _ => return Ok(CommitReply::Expired),
             }
         };

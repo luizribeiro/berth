@@ -87,7 +87,10 @@ pub enum ReserveReply {
 pub enum CommitReply {
     Committed(Signed<VmRecord>),
     Refuse(Refusal),
+    /// Nothing was made and nothing will be.
     Expired,
+    /// An earlier commit of the same reservation is not finished. The outcome will tell.
+    Pending,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -386,8 +389,10 @@ impl Coordinator {
             Ok(CommitReply::Refuse(refusal)) => self.refused(now, node, refusal),
             Ok(CommitReply::Expired) => self.pass_over(now, node, "let the reservation expire"),
             // The node says that it took the VM, so a record that proves nothing is no refusal.
-            Ok(CommitReply::Committed(_)) | Err(_) if in_doubt => Vec::new(),
-            Ok(CommitReply::Committed(_)) | Err(_) => self.doubt(now, node, 1),
+            Ok(CommitReply::Committed(_) | CommitReply::Pending) | Err(_) if in_doubt => Vec::new(),
+            Ok(CommitReply::Committed(_) | CommitReply::Pending) | Err(_) => {
+                self.doubt(now, node, 1)
+            }
         }
     }
 
@@ -844,6 +849,23 @@ mod tests {
                 PlacementOutcome::OutcomeUnknown(node(ATTIC))
             );
         }
+    }
+
+    /// A repeated create must not move on while the node still stores the first one.
+    #[test]
+    fn a_commit_that_is_under_way_is_waited_for() {
+        let (mut coordinator, _) = quoted();
+        coordinator.step(START, reserved(ATTIC));
+        let pending = || CoordinatorIn::Commit(node(ATTIC), Ok(CommitReply::Pending));
+        let out = coordinator.step(START, pending());
+        assert_eq!(asked(&out), [&CoordinatorOut::AskOutcome(node(ATTIC))]);
+        assert_eq!(coordinator.step(START, pending()), []);
+        let outcome = OutcomeReply::Committed(placed_on(ATTIC));
+        let out = coordinator.step(START, CoordinatorIn::Outcome(node(ATTIC), Ok(outcome)));
+        assert!(matches!(
+            &out[..],
+            [CoordinatorOut::Finished(PlacementOutcome::Placed(..))]
+        ));
     }
 
     #[test]
