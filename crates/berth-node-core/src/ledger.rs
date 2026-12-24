@@ -156,8 +156,18 @@ impl Ledger {
         self.capacity
     }
 
+    /// What VMs hold already stays theirs, also when it is more than that.
+    pub fn set_capacity(&mut self, capacity: Capacity) {
+        self.capacity = capacity;
+    }
+
     pub fn state(&self, vm: &VmId) -> Option<LedgerState> {
         self.entries.get(vm).map(|entry| entry.state)
+    }
+
+    /// `None` for a VM that was there before this ledger.
+    pub fn reservation(&self, vm: &VmId) -> Option<ReservationId> {
+        self.entries.get(vm)?.reservation
     }
 
     pub fn holding(&self, vm: &VmId) -> Option<&Holding> {
@@ -493,6 +503,23 @@ mod tests {
             .reserve(vm(1), origin("ana"), reservation(4), &want, Millis(20), TTL)
             .unwrap();
         assert_eq!(held.state, LedgerState::Committed);
+        assert_eq!(ledger.reservation(&vm(1)), Some(id));
+    }
+
+    #[test]
+    fn less_capacity_takes_nothing_from_a_vm() {
+        let mut ledger = ledger();
+        let want = demand(4, Vec::new());
+        ledger
+            .reserve(vm(1), origin("a"), reservation(1), &want, Millis(0), TTL)
+            .unwrap();
+        ledger.set_capacity(Capacity {
+            vcpus: 2,
+            ..CAPACITY
+        });
+        ledger.commit(&vm(1), &reservation(1), Millis(1)).unwrap();
+        assert_eq!(ledger.free(Millis(1)).vcpus, 0);
+        assert!(ledger.holding(&vm(1)).is_some());
     }
 
     #[test]
