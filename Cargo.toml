@@ -7,3 +7,11 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.100.1"
 publish = false
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+
+[workspace.lints.clippy]
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"

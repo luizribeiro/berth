@@ -9,3 +9,6 @@ description = "Command-line interface for the berth virtualization platform"
 [[bin]]
 name = "berth"
 path = "src/main.rs"
+
+[lints]
+workspace = true
