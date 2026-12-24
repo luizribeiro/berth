@@ -9,7 +9,7 @@ use berth_vmm_proto::{
     Ack, AgentCommand, AgentEvent, BackendError, ClientRole, CloseReason, CmdId, CmdIds, Decoded,
     EndpointHello, ErrorKind, FrameDecoder, FrameError, FrameKind, FromBackend, GuestBudget,
     GuestPolicy, GuestRefusal, GuestRefused, HEADER_LEN, Hint, Hosting, MAX_AGENT_ITEMS,
-    MAX_AGENT_TEXT, MAX_BODY, MAX_FDS, MAX_TEXT, Message, NativeError, Observed, PROTO,
+    MAX_AGENT_TEXT, MAX_BODY, MAX_FDS, MAX_ITEMS, MAX_TEXT, Message, NativeError, Observed, PROTO,
     PauseReason, Phase, Retry, RunState, StopCause, StopCauseKind, StopMode, StreamEnd, StreamId,
     StreamKind, ToBackend, VmStats, VmmCommand, VmmEvent, encode,
 };
@@ -393,6 +393,18 @@ fn text_from_a_hostile_proxy_is_cut_and_cleaned() {
     let hint: Hint =
         serde_json::from_value(json!({ "t": "vmm_fault", "c": { "detail": long } })).unwrap();
     assert!(matches!(hint, Hint::VmmFault { detail: Some(text) } if text.len() == MAX_TEXT));
+}
+
+#[test]
+fn lists_from_a_hostile_proxy_are_cut() {
+    let mut hostile =
+        serde_json::to_value(Observed::new(RunState::Running, incarnation())).unwrap();
+    hostile["devices"] = vec!["disk-root"; 1 << 16].into();
+    let lost = (0..1 << 16).map(|stream| (stream.to_string(), json!(1)));
+    hostile["console_lost_bytes"] = Value::Object(lost.collect());
+    let observed: Observed = serde_json::from_value(hostile).unwrap();
+    assert_eq!(observed.devices.len(), MAX_ITEMS);
+    assert_eq!(observed.console_lost_bytes.len(), MAX_ITEMS);
 }
 
 #[test]

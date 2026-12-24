@@ -79,10 +79,12 @@ pub struct Observed {
     /// Known once the VMM has said it.
     pub vmm_version: Option<SemVer>,
     pub machine: Option<MachineType>,
+    #[serde(deserialize_with = "wire::list")]
     pub devices: Vec<DeviceSlot>,
     #[serde(deserialize_with = "known_caps")]
     pub caps: CapSet,
     /// Console bytes dropped because a reader was too slow.
+    #[serde(deserialize_with = "wire::map")]
     pub console_lost_bytes: BTreeMap<StreamId, u64>,
 }
 

@@ -1,8 +1,13 @@
 //! Reading what the other side wrote. A proxy runs as its VM's account, so its text may come from a
 //! hostile guest, and it may be older or newer than berthd.
 
+use std::{collections::BTreeMap, fmt, marker::PhantomData};
+
 use berth_types::GuestReport;
-use serde::{Deserialize, Deserializer, de::IgnoredAny};
+use serde::{
+    Deserialize, Deserializer,
+    de::{IgnoredAny, MapAccess, SeqAccess, Visitor},
+};
 
 use crate::ErrorKind;
 
@@ -12,6 +17,8 @@ pub const MAX_TEXT: usize = 1024;
 pub const MAX_AGENT_TEXT: usize = 256;
 /// Limit for each list in a guest's report.
 pub const MAX_AGENT_ITEMS: usize = 64;
+/// Limit for every other list that a proxy sends. No machine has more devices.
+pub const MAX_ITEMS: usize = 256;
 
 /// Cuts `text` to `max` bytes, and turns control characters into spaces so that they cannot drive the
 /// terminal of whoever reads it.
@@ -87,6 +94,66 @@ pub(crate) fn error_kind<'de, D: Deserializer<'de>>(
 ) -> Result<ErrorKind, D::Error> {
     let kind = serde_json::Value::deserialize(deserializer)?;
     Ok(ErrorKind::deserialize(kind).unwrap_or(ErrorKind::Unknown))
+}
+
+/// Keeps the first [`MAX_ITEMS`] and reads past the rest, so that a frame of short items cannot grow
+/// to many times its size in memory.
+pub(crate) fn list<'de, T: Deserialize<'de>, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Vec<T>, D::Error> {
+    deserializer.deserialize_seq(Bounded::<Vec<T>>(PhantomData))
+}
+
+/// Like [`list`].
+pub(crate) fn map<'de, K, V, D>(deserializer: D) -> Result<BTreeMap<K, V>, D::Error>
+where
+    K: Deserialize<'de> + Ord,
+    V: Deserialize<'de>,
+    D: Deserializer<'de>,
+{
+    deserializer.deserialize_map(Bounded::<BTreeMap<K, V>>(PhantomData))
+}
+
+struct Bounded<T>(PhantomData<T>);
+
+impl<'de, T: Deserialize<'de>> Visitor<'de> for Bounded<Vec<T>> {
+    type Value = Vec<T>;
+
+    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("a list")
+    }
+
+    fn visit_seq<A: SeqAccess<'de>>(self, mut items: A) -> Result<Self::Value, A::Error> {
+        let mut list = Vec::new();
+        while list.len() < MAX_ITEMS {
+            let Some(item) = items.next_element()? else {
+                return Ok(list);
+            };
+            list.push(item);
+        }
+        while items.next_element::<IgnoredAny>()?.is_some() {}
+        Ok(list)
+    }
+}
+
+impl<'de, K: Deserialize<'de> + Ord, V: Deserialize<'de>> Visitor<'de> for Bounded<BTreeMap<K, V>> {
+    type Value = BTreeMap<K, V>;
+
+    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("a map")
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, mut entries: A) -> Result<Self::Value, A::Error> {
+        let mut map = BTreeMap::new();
+        while map.len() < MAX_ITEMS {
+            let Some((key, value)) = entries.next_entry()? else {
+                return Ok(map);
+            };
+            map.insert(key, value);
+        }
+        while entries.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
+        Ok(map)
+    }
 }
 
 /// For a `#[serde(other)]` variant, which otherwise accepts no content.

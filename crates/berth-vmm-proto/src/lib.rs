@@ -31,4 +31,4 @@ pub use message::{
 pub use state::{
     ExitInfo, LaunchStage, PauseReason, RunClass, RunState, StopCause, StopCauseKind, Verdict,
 };
-pub use wire::{MAX_AGENT_ITEMS, MAX_AGENT_TEXT, MAX_TEXT, clean};
+pub use wire::{MAX_AGENT_ITEMS, MAX_AGENT_TEXT, MAX_ITEMS, MAX_TEXT, clean};
