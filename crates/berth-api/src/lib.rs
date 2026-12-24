@@ -11,7 +11,10 @@ mod resources;
 mod stream;
 
 pub use berth_spec::FieldError;
-pub use manifest::{Manifest, ManifestEntry, ProjectEntry};
+pub use manifest::{
+    Declaration, KeyEntry, Manifest, ManifestEntry, ManifestImage, ManifestImageSource, OnRemove,
+    ProjectEntry, RestartPolicy, VmEntry,
+};
 pub use op::{AuthKind, Method, Op, OpScope, OpSpec, find};
 pub use ops::OPS;
 pub use params::*;

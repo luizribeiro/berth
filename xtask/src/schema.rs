@@ -4,13 +4,17 @@ use std::{
 };
 
 use anyhow::{Context as _, bail};
-use berth_api::{ImageSpec, Kind, NodeSettings, NodeSpec, RelaySpec, StoragePoolSpec, VolumeSpec};
+use berth_api::{
+    ImageSpec, Kind, Manifest, NodeSettings, NodeSpec, RelaySpec, StoragePoolSpec, VolumeSpec,
+};
 use berth_auth::{
     AclSpec, DeviceSpec, GrantSpec, GroupSpec, ProjectSpec, RoleSpec, TokenSpec, UserSpec,
 };
 use berth_spec::VmSpec;
 use schemars::{JsonSchema, Schema, schema_for};
+use serde::Serialize;
 
+/// Holds nothing but generated files, so others in it are deleted.
 const SCHEMA_DIR: &str = "crates/berth-api/schema";
 
 /// Contents by path, relative to the repository.
@@ -42,13 +46,18 @@ fn spec_schema(kind: Kind) -> Option<Schema> {
 }
 
 pub fn generated() -> anyhow::Result<Files> {
+    fn json(value: &impl Serialize) -> anyhow::Result<String> {
+        Ok(serde_json::to_string_pretty(value)? + "\n")
+    }
+    let schema = |name: &str| Path::new(SCHEMA_DIR).join(format!("{name}.json"));
+
     let mut files = Files::new();
     for kind in Kind::ALL {
-        if let Some(schema) = spec_schema(*kind) {
-            let path = Path::new(SCHEMA_DIR).join(format!("{kind}.json"));
-            files.insert(path, serde_json::to_string_pretty(&schema)? + "\n");
+        if let Some(spec) = spec_schema(*kind) {
+            files.insert(schema(kind.key()), json(&spec)?);
         }
     }
+    files.insert(schema("manifest"), json(&schema_for!(Manifest))?);
     Ok(files)
 }
 
@@ -100,6 +109,16 @@ pub fn check(root: &Path, files: &Files) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_kind_of_a_manifest_has_a_schema() {
+        let files = generated().unwrap();
+        for name in ["vm", "nodeSettings", "manifest"] {
+            let path = Path::new(SCHEMA_DIR).join(format!("{name}.json"));
+            assert!(files.contains_key(&path), "{name}");
+        }
+        assert!(!files.keys().any(|path| path.ends_with("unknown.json")));
+    }
 
     #[test]
     fn check_finds_changed_missing_and_extra_files() {
