@@ -1,0 +1,60 @@
+---
+source: crates/berth-backend-qemu/tests/lowering.rs
+expression: "render(&\nlower(&\n{\n    let mut spec =\n    with_nic(with_disk(with_disk(bare(), \"a\", None), \"b\", None), &[]); let\n    removed = spec.disks.remove(0).slot;\n    spec.identity.disk_serials.remove(&removed);\n    spec.identity.ports.remove(&removed); spec\n}))"
+---
+-name guest=00000000-0001-7101-8101-010101010101,debug-threads=on
+-nodefaults
+-no-user-config
+-S
+-display none
+-sandbox on,obsolete=deny,elevateprivileges=deny,spawn=deny,resourcecontrol=deny
+-add-fd fd=<kvm>,set=<kvm>
+-accel kvm,device=/dev/fdset/<kvm>
+-machine pc-q35-11.1,memory-backend=ram,pflash0=firmware,pflash1=nvram,smm=off,hpet=off,vmport=off,dump-guest-core=off
+-cpu host
+-smp cpus=2,sockets=1,cores=2,threads=1
+-m size=2048M
+-object {"id":"ram","qom-type":"memory-backend-memfd","share":true,"size":2147483648}
+-uuid 11111111-1111-1111-1111-111111111111
+-rtc base=utc,driftfix=slew
+-action reboot=reset,shutdown=poweroff,panic=shutdown,watchdog=reset
+-global ICH9-LPC.disable_s3=1
+-global ICH9-LPC.disable_s4=1
+-device {"driver":"vmgenid","guid":"22222222-2222-2222-2222-222222222222","id":"vmgenid"}
+-chardev socket,id=qmp,server=on,wait=off,fd=<qmp>
+-object {"chardev":"qmp","id":"monitor-qmp","qom-type":"monitor-qmp"}
+-chardev socket,id=events,server=on,wait=off,fd=<events>
+-object {"chardev":"events","id":"monitor-events","qom-type":"monitor-qmp"}
+-chardev socket,id=serial,server=on,wait=off,fd=<serial>
+-device {"chardev":"serial","driver":"isa-serial","id":"com1"}
+-add-fd fd=<firmware>,set=<firmware>
+-blockdev {"discard":"unmap","driver":"raw","file":{"discard":"unmap","driver":"file","filename":"/dev/fdset/<firmware>","read-only":true},"node-name":"firmware","read-only":true,"size":3653632}
+-add-fd fd=<nvram>,set=<nvram>
+-blockdev {"discard":"unmap","driver":"raw","file":{"discard":"unmap","driver":"file","filename":"/dev/fdset/<nvram>","read-only":false},"node-name":"nvram","read-only":false,"size":540672}
+-device {"addr":"0x2.0","bus":"pcie.0","chassis":1,"driver":"pcie-root-port","id":"port-0","io-reserve":0,"multifunction":true}
+-device {"addr":"0x2.1","bus":"pcie.0","chassis":2,"driver":"pcie-root-port","id":"port-1","io-reserve":0,"multifunction":false}
+-device {"addr":"0x2.2","bus":"pcie.0","chassis":3,"driver":"pcie-root-port","id":"port-2","io-reserve":0,"multifunction":false}
+-device {"addr":"0x2.3","bus":"pcie.0","chassis":4,"driver":"pcie-root-port","id":"port-3","io-reserve":0,"multifunction":false}
+-device {"addr":"0x2.4","bus":"pcie.0","chassis":5,"driver":"pcie-root-port","id":"port-4","io-reserve":0,"multifunction":false}
+-device {"addr":"0x2.5","bus":"pcie.0","chassis":6,"driver":"pcie-root-port","id":"port-5","io-reserve":0,"multifunction":false}
+-chardev socket,id=vsock,path=<vhost.sock>
+-device {"addr":"0x0","bus":"port-0","chardev":"vsock","driver":"vhost-user-vsock-pci","id":"vsock"}
+-object {"id":"entropy","qom-type":"rng-builtin"}
+-device {"addr":"0x0","bus":"port-1","driver":"virtio-rng-pci","id":"rng","rng":"entropy"}
+-device {"addr":"0x0","bus":"port-2","driver":"pvpanic-pci","id":"pvpanic"}
+-add-fd fd=<disk-0>,set=<disk-0>
+-blockdev {"discard":"unmap","driver":"raw","file":{"discard":"unmap","driver":"file","filename":"/dev/fdset/<disk-0>","read-only":false},"node-name":"disk-0","read-only":false}
+-device {"addr":"0x0","bootindex":0,"bus":"port-4","drive":"disk-0","driver":"virtio-blk-pci","id":"disk-b","rerror":"stop","serial":"SERIAL1","werror":"stop"}
+-netdev {"addr":{"path":"<net.sock>","type":"unix"},"id":"net-0","reconnect-ms":1000,"server":false,"type":"stream"}
+-device {"addr":"0x0","bus":"port-5","driver":"virtio-net-pci","id":"nic-lan","mac":"02:00:00:00:00:02","netdev":"net-0","romfile":""}
+VhostDeviceVsock: --vm guest-cid=3,socket=<vhost.sock>,uds-path=<vsock>
+fd 3: Kvm
+fd 4: FirmwareCode
+fd 5: Nvram { volume: VolumeId(00000000-0001-7000-8000-000000000000) }
+fd 6: Volume { volume: VolumeId(00000000-0001-7202-8202-020202020202), writable: true, format: Raw }
+fd 7: Listener { socket: Qmp }
+fd 8: Listener { socket: Events }
+fd 9: Listener { socket: Serial }
+net: 02:00:00:00:00:02 []
+LaunchLimits { memory_max: MiB(2576), tasks_max: 258, nofile: 4096, cpu_weight: 100 }
+AbiPin { backend: "qemu", machine: MachineType("pc-q35-11.1"), platform_rev: 1, digest: Blake3(92e02ae109d5f75b5aa34588d77a9df2782ce8f991a220ca9aaf883631b9a1f5) }

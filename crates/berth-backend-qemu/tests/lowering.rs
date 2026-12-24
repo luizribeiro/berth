@@ -1,0 +1,342 @@
+#![allow(clippy::unwrap_used)]
+
+mod common;
+
+use std::fmt::Write as _;
+
+use berth_backend_qemu::{QemuArgv, QemuFacts, QemuLower};
+use berth_caps::{Need, PlatformFacts};
+use berth_lower::{Arg, LaunchPlan, Lower, LowerInput, SocketFile, props};
+use berth_spec::{CpuModel, ResolvedForward, ResolvedNic, ResolvedVmSpec};
+use berth_types::{Arch, DeviceSlot, ImageFormat, Mac, MiB, Protocol, UnixMillis, VmId};
+use common::{QCOW2, bare, facts, lower, name, next_port, volume, with_disk};
+use proptest::prelude::*;
+use uuid::Uuid;
+
+fn refused(spec: &ResolvedVmSpec, facts: &PlatformFacts<QemuFacts>) -> Vec<(String, Need)> {
+    let rejections = QemuLower::lower(&LowerInput { spec, facts }).unwrap_err().0;
+    let reasons = rejections.into_iter();
+    reasons.map(|reason| (reason.path, reason.needs)).collect()
+}
+
+fn with_nic(mut spec: ResolvedVmSpec, forwards: &[(Protocol, u16, u16)]) -> ResolvedVmSpec {
+    let slot = DeviceSlot::nic(&name("lan"));
+    let port = next_port(&spec);
+    let forwards = forwards.iter().map(|&(protocol, host, guest_port)| {
+        let host = format!("127.0.0.1:{host}").parse().unwrap();
+        ResolvedForward {
+            protocol,
+            host,
+            guest_port,
+        }
+    });
+    spec.nics.push(ResolvedNic {
+        slot: slot.clone(),
+        forwards: forwards.collect(),
+    });
+    let identity = &mut spec.identity;
+    let mac = Mac::new([2, 0, 0, 0, 0, port]);
+    identity.macs.insert(slot.clone(), mac);
+    identity.ports.insert(slot, port);
+    spec
+}
+
+fn print(arg: &Arg) -> String {
+    match arg {
+        Arg::Lit(text) => text.clone(),
+        Arg::Fd(slot) | Arg::FdSet(slot) => format!("<{slot}>"),
+        Arg::RuntimePath(socket) => format!("<{}>", socket.file_name()),
+        Arg::Joined(parts) => parts.iter().map(print).collect(),
+    }
+}
+
+/// Everything that the plan decides, one argument to a line.
+fn render(plan: &LaunchPlan<QemuArgv>) -> String {
+    let mut text = String::new();
+    let mut args = plan.native.args.iter().map(print).peekable();
+    while let Some(arg) = args.next() {
+        let value = args.next_if(|value| !value.starts_with('-'));
+        writeln!(text, "{arg} {}", value.unwrap_or_default()).unwrap();
+    }
+    for sidecar in &plan.sidecars {
+        let argv: Vec<_> = sidecar.argv.iter().map(print).collect();
+        writeln!(text, "{:?}: {}", sidecar.program, argv.join(" ")).unwrap();
+    }
+    for (index, resource) in plan.resources.iter().enumerate() {
+        writeln!(text, "fd {}: {:?}", 3 + index, resource.kind).unwrap();
+    }
+    if let Some(net) = &plan.net {
+        writeln!(text, "net: {} {:?}", net.mac, net.forwards).unwrap();
+    }
+    writeln!(text, "{:?}", plan.limits).unwrap();
+    writeln!(text, "{:?}", plan.pin()).unwrap();
+    text.lines()
+        .map(|line| format!("{}\n", line.trim_end()))
+        .collect()
+}
+
+/// A change to a golden file of a released revision means that existing VMs no longer start.
+macro_rules! golden {
+    ($($name:ident: $spec:expr,)*) => {$(
+        #[test]
+        fn $name() {
+            insta::assert_snapshot!(stringify!($name), render(&lower(&$spec)));
+        }
+    )*};
+}
+
+golden! {
+    golden_bare: bare(),
+    golden_blank_disk: with_disk(bare(), "data", None),
+    golden_overlay_on_qcow2: with_disk(bare(), "root", QCOW2),
+    golden_overlay_on_raw: with_disk(bare(), "root", Some((2, ImageFormat::Raw))),
+    golden_two_disks_on_one_image: with_disk(with_disk(bare(), "a", QCOW2), "b", QCOW2),
+    golden_read_only_disk: {
+        let mut spec = with_disk(with_disk(bare(), "root", QCOW2), "tools", QCOW2);
+        spec.disks[1].read_only = true;
+        spec
+    },
+    golden_boot_order: {
+        let mut spec = with_disk(with_disk(with_disk(bare(), "a", None), "b", None), "c", None);
+        spec.disks[1].boot_order = Some(2);
+        spec.disks[2].boot_order = Some(1);
+        spec
+    },
+    golden_nic: with_nic(bare(), &[]),
+    golden_forwards: with_nic(
+        with_disk(bare(), "root", QCOW2),
+        &[(Protocol::Tcp, 2222, 22), (Protocol::Udp, 5353, 53)],
+    ),
+    golden_seed: {
+        let mut spec = with_nic(with_disk(bare(), "root", QCOW2), &[]);
+        spec.seed = Some(volume(200));
+        spec
+    },
+    golden_clone: {
+        let mut spec = with_nic(with_disk(bare(), "root", QCOW2), &[]);
+        spec.vm = VmId::new(UnixMillis(2), [9; 10]);
+        spec.identity.smbios_uuid = Uuid::from_bytes([0x33; 16]);
+        spec.identity.vmgenid = Uuid::from_bytes([0x44; 16]);
+        spec.identity.macs.values_mut().for_each(|mac| *mac = Mac::new([2, 9, 9, 9, 9, 9]));
+        spec.identity.disk_serials.values_mut().for_each(|serial| *serial = "CLONE".into());
+        spec
+    },
+    golden_removed_disk_keeps_its_port_free: {
+        let mut spec = with_nic(with_disk(with_disk(bare(), "a", None), "b", None), &[]);
+        let removed = spec.disks.remove(0).slot;
+        spec.identity.disk_serials.remove(&removed);
+        spec.identity.ports.remove(&removed);
+        spec
+    },
+    golden_sixteen_disks: (0..16).fold(with_nic(bare(), &[]), |spec, index| {
+        with_disk(spec, &format!("d{index}"), None)
+    }),
+    golden_named_cpu: {
+        let mut spec = bare();
+        spec.cpu_model = CpuModel::Named("EPYC-v4".into());
+        spec.vcpus = 16;
+        spec.memory = MiB(65536);
+        spec
+    },
+}
+
+#[test]
+fn what_the_host_lacks_is_named() {
+    let host_config = |what: &str| Need::HostConfig(what.into());
+    let mut spec = bare();
+    spec.cpu_model = CpuModel::Named("Skylake-Server-v5".into());
+    let mut facts = facts();
+    let cpu = (
+        "cpu.model".to_owned(),
+        host_config("a Skylake-Server-v5 CPU"),
+    );
+    assert_eq!(refused(&spec, &facts), std::slice::from_ref(&cpu));
+
+    facts.host.kvm = false;
+    facts.native.machines.clear();
+    let arch = |what| ("arch".to_owned(), host_config(what));
+    let reasons = refused(&spec, &facts);
+    assert_eq!(reasons, [arch("KVM"), arch("pc-q35-11.1"), cpu]);
+}
+
+/// In system mode berthd has no access to KVM, and only the launcher does.
+#[test]
+fn without_kvm_the_probe_only_costs_the_named_cpu_models() {
+    let mut facts = facts();
+    facts.native.cpu_models = None;
+    let mut spec = bare();
+    let input = LowerInput {
+        spec: &spec,
+        facts: &facts,
+    };
+    QemuLower::lower(&input).unwrap();
+    spec.cpu_model = CpuModel::Named("EPYC-v4".into());
+    let cpu = Need::HostConfig("a EPYC-v4 CPU".into());
+    assert_eq!(refused(&spec, &facts), [("cpu.model".to_owned(), cpu)]);
+}
+
+#[test]
+fn nothing_from_a_spec_can_become_an_option() {
+    let mut spec = with_disk(bare(), "root", None);
+    spec.cpu_model = CpuModel::Named("host,kvm=off".into());
+    let slot = spec.disks[0].slot.clone();
+    let paths = |spec: &ResolvedVmSpec| {
+        let mut facts = facts();
+        if let CpuModel::Named(model) = &spec.cpu_model {
+            facts.native.cpu_models = Some([model.clone()].into());
+        }
+        let reasons = refused(spec, &facts).into_iter();
+        reasons.map(|(path, _)| path).collect::<Vec<_>>()
+    };
+    assert_eq!(paths(&spec), ["cpu.model"]);
+    spec.cpu_model = CpuModel::Host;
+    for serial in ["", "@", "a,b", "a\"b", "123456789012345678901"] {
+        let serials = &mut spec.identity.disk_serials;
+        serials.insert(slot.clone(), serial.into());
+        assert_eq!(
+            paths(&spec),
+            ["identity.disk_serials.disk-root"],
+            "{serial}"
+        );
+    }
+}
+
+/// A guest calls its first disk `vda`, and people write such names down.
+#[test]
+fn a_seed_is_the_last_device_and_moves_no_other() {
+    let mut spec = with_nic(with_disk(bare(), "root", QCOW2), &[]);
+    let without = lower(&spec).abi.pci;
+    spec.seed = Some(volume(200));
+    let mut pci = lower(&spec).abi.pci;
+    let last = pci.iter().max_by_key(|device| device.addr.bus).unwrap();
+    assert_eq!(last.slot.to_string(), "seed");
+    pci.retain(|device| without.contains(device));
+    assert_eq!(pci, without);
+}
+
+#[test]
+fn ports_must_exist_and_belong_to_one_device() {
+    let mut spec = with_disk(with_disk(bare(), "a", None), "b", None);
+    let slot = spec.disks[0].slot.clone();
+    spec.identity.ports.insert(slot.clone(), 1);
+    let path = |spec: &ResolvedVmSpec| refused(spec, &facts()).swap_remove(0).0;
+    assert_eq!(path(&spec), "identity.ports");
+    spec.identity.ports.insert(slot, 60);
+    assert_eq!(path(&spec), "identity.ports.disk-a");
+}
+
+fn change(plan: &QemuArgv, from: &str, to: &str) -> QemuArgv {
+    let change = |arg: &Arg| match arg {
+        Arg::Lit(text) => Arg::Lit(text.replace(from, to)),
+        Arg::Joined(parts) => Arg::Joined(
+            parts
+                .iter()
+                .map(|part| match part {
+                    Arg::Lit(text) => Arg::Lit(text.replace(from, to)),
+                    other => other.clone(),
+                })
+                .collect(),
+        ),
+        other => other.clone(),
+    };
+    QemuArgv {
+        args: plan.args.iter().map(change).collect(),
+    }
+}
+
+#[test]
+fn readback_sees_a_wrong_rendering() {
+    let spec = with_nic(with_disk(bare(), "root", QCOW2), &[]);
+    let plan = lower(&spec);
+    for (from, to) in [
+        ("pc-q35-11.1", "pc-q35-11.0"),
+        ("host", "max"),
+        ("cpus=2,sockets=1,cores=2", "cpus=3,sockets=1,cores=3"),
+        ("SERIAL0", "SERIAL1"),
+        ("02:00:00", "02:00:01"),
+        ("11111111-", "11111112-"),
+        ("22222222-", "22222223-"),
+        ("3653632", "4096"),
+        ("\"0x2.4\"", "\"0x3.0\""),
+        (
+            "port-4\",\"driver\":\"virtio-net",
+            "port-3\",\"driver\":\"virtio-net",
+        ),
+    ] {
+        let wrong = change(&plan.native, from, to);
+        let read = QemuLower::readback(&wrong);
+        assert_ne!(read.as_ref(), Ok(&plan.abi), "{from} to {to}");
+    }
+    for (from, to) in [
+        ("\"backing\":null,", ""),
+        ("\"backing\":\"base-0\"", "\"backing\":\"other\""),
+        ("/dev/fdset/", "/etc/"),
+        ("\"driver\":\"file\"", "\"driver\":\"nbd\""),
+        ("virtio-rng-pci", "vfio-pci"),
+        ("monitor-qmp", "secret"),
+        ("-rtc", "-fw_cfg"),
+        ("cores=2", "cores=1"),
+        ("size=2048M", "size=1024M"),
+        ("smm=off", "smm=on"),
+        ("hpet=off,", ""),
+        ("driftfix=slew", "driftfix=none"),
+        ("panic=shutdown", "panic=pause"),
+        ("disable_s3=1", "disable_s3=0"),
+        ("\"netdev\":\"net-0\"", "\"netdev\":\"net-1\""),
+    ] {
+        let wrong = change(&plan.native, from, to);
+        assert_ne!(wrong, plan.native, "{from} is not in the plan");
+        QemuLower::readback(&wrong).unwrap_err();
+    }
+
+    let mut spec = bare();
+    spec.cpu_model = CpuModel::Named("EPYC-v4".into());
+    let wrong = change(&lower(&spec).native, "enforce=on", "enforce=off");
+    QemuLower::readback(&wrong).unwrap_err();
+}
+
+#[test]
+fn a_new_disk_moves_no_other_device() {
+    let small = with_nic(with_disk(bare(), "root", QCOW2), &[]);
+    let large = with_disk(small.clone(), "data", None);
+    let (small, large) = (lower(&small).abi, lower(&large).abi);
+    assert_ne!(small.digest(), large.digest());
+    for device in small.pci {
+        assert!(large.pci.contains(&device), "{device:?} moved");
+    }
+}
+
+proptest! {
+    #[test]
+    fn plans_hold_what_they_claim(spec in props::spec(Arch::X86_64)) {
+        let facts = facts();
+        let input = LowerInput { spec: &spec, facts: &facts };
+        let plan = props::audit::<QemuLower>(&input).map_err(TestCaseError::fail)?;
+        let plan = plan.expect("a complete spec was refused");
+        let paths = plan.native.args.iter().filter(|arg| match arg {
+            Arg::Joined(parts) => parts.contains(&Arg::RuntimePath(SocketFile::Net)),
+            _ => false,
+        });
+        prop_assert_eq!(paths.count(), spec.nics.len());
+    }
+
+    #[test]
+    fn a_host_of_another_architecture_is_refused(spec in props::spec(Arch::Aarch64)) {
+        let native = facts().native;
+        for arch in [Arch::X86_64, Arch::Aarch64] {
+            let facts = props::facts::<QemuLower>(arch, native.clone());
+            let input = LowerInput { spec: &spec, facts: &facts };
+            prop_assert_eq!(props::audit::<QemuLower>(&input), Ok(None));
+        }
+    }
+
+    #[test]
+    fn strange_arguments_and_probes_never_panic(
+        args in proptest::collection::vec("-(device|blockdev|smp|m|object|cpu)|.*", 0..8),
+        probe in proptest::collection::vec(any::<u8>(), 0..200),
+    ) {
+        let args = args.into_iter().map(Arg::Lit).collect();
+        let _ = QemuLower::readback(&QemuArgv { args });
+        let _ = QemuLower::interpret(&props::host(Arch::X86_64), &probe);
+    }
+}

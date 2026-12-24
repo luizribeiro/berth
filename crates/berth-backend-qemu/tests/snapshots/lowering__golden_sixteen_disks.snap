@@ -1,0 +1,134 @@
+---
+source: crates/berth-backend-qemu/tests/lowering.rs
+expression: "render(&\nlower(&\n(0..16).fold(with_nic(bare(), &[]), |spec, index|\n{ with_disk(spec, &format!(\"d{index}\"), None) })))"
+---
+-name guest=00000000-0001-7101-8101-010101010101,debug-threads=on
+-nodefaults
+-no-user-config
+-S
+-display none
+-sandbox on,obsolete=deny,elevateprivileges=deny,spawn=deny,resourcecontrol=deny
+-add-fd fd=<kvm>,set=<kvm>
+-accel kvm,device=/dev/fdset/<kvm>
+-machine pc-q35-11.1,memory-backend=ram,pflash0=firmware,pflash1=nvram,smm=off,hpet=off,vmport=off,dump-guest-core=off
+-cpu host
+-smp cpus=2,sockets=1,cores=2,threads=1
+-m size=2048M
+-object {"id":"ram","qom-type":"memory-backend-memfd","share":true,"size":2147483648}
+-uuid 11111111-1111-1111-1111-111111111111
+-rtc base=utc,driftfix=slew
+-action reboot=reset,shutdown=poweroff,panic=shutdown,watchdog=reset
+-global ICH9-LPC.disable_s3=1
+-global ICH9-LPC.disable_s4=1
+-device {"driver":"vmgenid","guid":"22222222-2222-2222-2222-222222222222","id":"vmgenid"}
+-chardev socket,id=qmp,server=on,wait=off,fd=<qmp>
+-object {"chardev":"qmp","id":"monitor-qmp","qom-type":"monitor-qmp"}
+-chardev socket,id=events,server=on,wait=off,fd=<events>
+-object {"chardev":"events","id":"monitor-events","qom-type":"monitor-qmp"}
+-chardev socket,id=serial,server=on,wait=off,fd=<serial>
+-device {"chardev":"serial","driver":"isa-serial","id":"com1"}
+-add-fd fd=<firmware>,set=<firmware>
+-blockdev {"discard":"unmap","driver":"raw","file":{"discard":"unmap","driver":"file","filename":"/dev/fdset/<firmware>","read-only":true},"node-name":"firmware","read-only":true,"size":3653632}
+-add-fd fd=<nvram>,set=<nvram>
+-blockdev {"discard":"unmap","driver":"raw","file":{"discard":"unmap","driver":"file","filename":"/dev/fdset/<nvram>","read-only":false},"node-name":"nvram","read-only":false,"size":540672}
+-device {"addr":"0x2.0","bus":"pcie.0","chassis":1,"driver":"pcie-root-port","id":"port-0","io-reserve":0,"multifunction":true}
+-device {"addr":"0x2.1","bus":"pcie.0","chassis":2,"driver":"pcie-root-port","id":"port-1","io-reserve":0,"multifunction":false}
+-device {"addr":"0x2.2","bus":"pcie.0","chassis":3,"driver":"pcie-root-port","id":"port-2","io-reserve":0,"multifunction":false}
+-device {"addr":"0x2.3","bus":"pcie.0","chassis":4,"driver":"pcie-root-port","id":"port-3","io-reserve":0,"multifunction":false}
+-device {"addr":"0x2.4","bus":"pcie.0","chassis":5,"driver":"pcie-root-port","id":"port-4","io-reserve":0,"multifunction":false}
+-device {"addr":"0x2.5","bus":"pcie.0","chassis":6,"driver":"pcie-root-port","id":"port-5","io-reserve":0,"multifunction":false}
+-device {"addr":"0x2.6","bus":"pcie.0","chassis":7,"driver":"pcie-root-port","id":"port-6","io-reserve":0,"multifunction":false}
+-device {"addr":"0x2.7","bus":"pcie.0","chassis":8,"driver":"pcie-root-port","id":"port-7","io-reserve":0,"multifunction":false}
+-device {"addr":"0x3.0","bus":"pcie.0","chassis":9,"driver":"pcie-root-port","id":"port-8","io-reserve":0,"multifunction":true}
+-device {"addr":"0x3.1","bus":"pcie.0","chassis":10,"driver":"pcie-root-port","id":"port-9","io-reserve":0,"multifunction":false}
+-device {"addr":"0x3.2","bus":"pcie.0","chassis":11,"driver":"pcie-root-port","id":"port-10","io-reserve":0,"multifunction":false}
+-device {"addr":"0x3.3","bus":"pcie.0","chassis":12,"driver":"pcie-root-port","id":"port-11","io-reserve":0,"multifunction":false}
+-device {"addr":"0x3.4","bus":"pcie.0","chassis":13,"driver":"pcie-root-port","id":"port-12","io-reserve":0,"multifunction":false}
+-device {"addr":"0x3.5","bus":"pcie.0","chassis":14,"driver":"pcie-root-port","id":"port-13","io-reserve":0,"multifunction":false}
+-device {"addr":"0x3.6","bus":"pcie.0","chassis":15,"driver":"pcie-root-port","id":"port-14","io-reserve":0,"multifunction":false}
+-device {"addr":"0x3.7","bus":"pcie.0","chassis":16,"driver":"pcie-root-port","id":"port-15","io-reserve":0,"multifunction":false}
+-device {"addr":"0x4.0","bus":"pcie.0","chassis":17,"driver":"pcie-root-port","id":"port-16","io-reserve":0,"multifunction":true}
+-device {"addr":"0x4.1","bus":"pcie.0","chassis":18,"driver":"pcie-root-port","id":"port-17","io-reserve":0,"multifunction":false}
+-device {"addr":"0x4.2","bus":"pcie.0","chassis":19,"driver":"pcie-root-port","id":"port-18","io-reserve":0,"multifunction":false}
+-device {"addr":"0x4.3","bus":"pcie.0","chassis":20,"driver":"pcie-root-port","id":"port-19","io-reserve":0,"multifunction":false}
+-chardev socket,id=vsock,path=<vhost.sock>
+-device {"addr":"0x0","bus":"port-0","chardev":"vsock","driver":"vhost-user-vsock-pci","id":"vsock"}
+-object {"id":"entropy","qom-type":"rng-builtin"}
+-device {"addr":"0x0","bus":"port-1","driver":"virtio-rng-pci","id":"rng","rng":"entropy"}
+-device {"addr":"0x0","bus":"port-2","driver":"pvpanic-pci","id":"pvpanic"}
+-add-fd fd=<disk-0>,set=<disk-0>
+-blockdev {"discard":"unmap","driver":"raw","file":{"discard":"unmap","driver":"file","filename":"/dev/fdset/<disk-0>","read-only":false},"node-name":"disk-0","read-only":false}
+-device {"addr":"0x0","bootindex":0,"bus":"port-4","drive":"disk-0","driver":"virtio-blk-pci","id":"disk-d0","rerror":"stop","serial":"SERIAL1","werror":"stop"}
+-add-fd fd=<disk-1>,set=<disk-1>
+-blockdev {"discard":"unmap","driver":"raw","file":{"discard":"unmap","driver":"file","filename":"/dev/fdset/<disk-1>","read-only":false},"node-name":"disk-1","read-only":false}
+-device {"addr":"0x0","bootindex":1,"bus":"port-5","drive":"disk-1","driver":"virtio-blk-pci","id":"disk-d1","rerror":"stop","serial":"SERIAL2","werror":"stop"}
+-add-fd fd=<disk-2>,set=<disk-2>
+-blockdev {"discard":"unmap","driver":"raw","file":{"discard":"unmap","driver":"file","filename":"/dev/fdset/<disk-2>","read-only":false},"node-name":"disk-2","read-only":false}
+-device {"addr":"0x0","bootindex":2,"bus":"port-6","drive":"disk-2","driver":"virtio-blk-pci","id":"disk-d2","rerror":"stop","serial":"SERIAL3","werror":"stop"}
+-add-fd fd=<disk-3>,set=<disk-3>
+-blockdev {"discard":"unmap","driver":"raw","file":{"discard":"unmap","driver":"file","filename":"/dev/fdset/<disk-3>","read-only":false},"node-name":"disk-3","read-only":false}
+-device {"addr":"0x0","bootindex":3,"bus":"port-7","drive":"disk-3","driver":"virtio-blk-pci","id":"disk-d3","rerror":"stop","serial":"SERIAL4","werror":"stop"}
+-add-fd fd=<disk-4>,set=<disk-4>
+-blockdev {"discard":"unmap","driver":"raw","file":{"discard":"unmap","driver":"file","filename":"/dev/fdset/<disk-4>","read-only":false},"node-name":"disk-4","read-only":false}
+-device {"addr":"0x0","bootindex":4,"bus":"port-8","drive":"disk-4","driver":"virtio-blk-pci","id":"disk-d4","rerror":"stop","serial":"SERIAL5","werror":"stop"}
+-add-fd fd=<disk-5>,set=<disk-5>
+-blockdev {"discard":"unmap","driver":"raw","file":{"discard":"unmap","driver":"file","filename":"/dev/fdset/<disk-5>","read-only":false},"node-name":"disk-5","read-only":false}
+-device {"addr":"0x0","bootindex":5,"bus":"port-9","drive":"disk-5","driver":"virtio-blk-pci","id":"disk-d5","rerror":"stop","serial":"SERIAL6","werror":"stop"}
+-add-fd fd=<disk-6>,set=<disk-6>
+-blockdev {"discard":"unmap","driver":"raw","file":{"discard":"unmap","driver":"file","filename":"/dev/fdset/<disk-6>","read-only":false},"node-name":"disk-6","read-only":false}
+-device {"addr":"0x0","bootindex":6,"bus":"port-10","drive":"disk-6","driver":"virtio-blk-pci","id":"disk-d6","rerror":"stop","serial":"SERIAL7","werror":"stop"}
+-add-fd fd=<disk-7>,set=<disk-7>
+-blockdev {"discard":"unmap","driver":"raw","file":{"discard":"unmap","driver":"file","filename":"/dev/fdset/<disk-7>","read-only":false},"node-name":"disk-7","read-only":false}
+-device {"addr":"0x0","bootindex":7,"bus":"port-11","drive":"disk-7","driver":"virtio-blk-pci","id":"disk-d7","rerror":"stop","serial":"SERIAL8","werror":"stop"}
+-add-fd fd=<disk-8>,set=<disk-8>
+-blockdev {"discard":"unmap","driver":"raw","file":{"discard":"unmap","driver":"file","filename":"/dev/fdset/<disk-8>","read-only":false},"node-name":"disk-8","read-only":false}
+-device {"addr":"0x0","bootindex":8,"bus":"port-12","drive":"disk-8","driver":"virtio-blk-pci","id":"disk-d8","rerror":"stop","serial":"SERIAL9","werror":"stop"}
+-add-fd fd=<disk-9>,set=<disk-9>
+-blockdev {"discard":"unmap","driver":"raw","file":{"discard":"unmap","driver":"file","filename":"/dev/fdset/<disk-9>","read-only":false},"node-name":"disk-9","read-only":false}
+-device {"addr":"0x0","bootindex":9,"bus":"port-13","drive":"disk-9","driver":"virtio-blk-pci","id":"disk-d9","rerror":"stop","serial":"SERIAL10","werror":"stop"}
+-add-fd fd=<disk-10>,set=<disk-10>
+-blockdev {"discard":"unmap","driver":"raw","file":{"discard":"unmap","driver":"file","filename":"/dev/fdset/<disk-10>","read-only":false},"node-name":"disk-10","read-only":false}
+-device {"addr":"0x0","bootindex":10,"bus":"port-14","drive":"disk-10","driver":"virtio-blk-pci","id":"disk-d10","rerror":"stop","serial":"SERIAL11","werror":"stop"}
+-add-fd fd=<disk-11>,set=<disk-11>
+-blockdev {"discard":"unmap","driver":"raw","file":{"discard":"unmap","driver":"file","filename":"/dev/fdset/<disk-11>","read-only":false},"node-name":"disk-11","read-only":false}
+-device {"addr":"0x0","bootindex":11,"bus":"port-15","drive":"disk-11","driver":"virtio-blk-pci","id":"disk-d11","rerror":"stop","serial":"SERIAL12","werror":"stop"}
+-add-fd fd=<disk-12>,set=<disk-12>
+-blockdev {"discard":"unmap","driver":"raw","file":{"discard":"unmap","driver":"file","filename":"/dev/fdset/<disk-12>","read-only":false},"node-name":"disk-12","read-only":false}
+-device {"addr":"0x0","bootindex":12,"bus":"port-16","drive":"disk-12","driver":"virtio-blk-pci","id":"disk-d12","rerror":"stop","serial":"SERIAL13","werror":"stop"}
+-add-fd fd=<disk-13>,set=<disk-13>
+-blockdev {"discard":"unmap","driver":"raw","file":{"discard":"unmap","driver":"file","filename":"/dev/fdset/<disk-13>","read-only":false},"node-name":"disk-13","read-only":false}
+-device {"addr":"0x0","bootindex":13,"bus":"port-17","drive":"disk-13","driver":"virtio-blk-pci","id":"disk-d13","rerror":"stop","serial":"SERIAL14","werror":"stop"}
+-add-fd fd=<disk-14>,set=<disk-14>
+-blockdev {"discard":"unmap","driver":"raw","file":{"discard":"unmap","driver":"file","filename":"/dev/fdset/<disk-14>","read-only":false},"node-name":"disk-14","read-only":false}
+-device {"addr":"0x0","bootindex":14,"bus":"port-18","drive":"disk-14","driver":"virtio-blk-pci","id":"disk-d14","rerror":"stop","serial":"SERIAL15","werror":"stop"}
+-add-fd fd=<disk-15>,set=<disk-15>
+-blockdev {"discard":"unmap","driver":"raw","file":{"discard":"unmap","driver":"file","filename":"/dev/fdset/<disk-15>","read-only":false},"node-name":"disk-15","read-only":false}
+-device {"addr":"0x0","bootindex":15,"bus":"port-19","drive":"disk-15","driver":"virtio-blk-pci","id":"disk-d15","rerror":"stop","serial":"SERIAL16","werror":"stop"}
+-netdev {"addr":{"path":"<net.sock>","type":"unix"},"id":"net-0","reconnect-ms":1000,"server":false,"type":"stream"}
+-device {"addr":"0x0","bus":"port-3","driver":"virtio-net-pci","id":"nic-lan","mac":"02:00:00:00:00:00","netdev":"net-0","romfile":""}
+VhostDeviceVsock: --vm guest-cid=3,socket=<vhost.sock>,uds-path=<vsock>
+fd 3: Kvm
+fd 4: FirmwareCode
+fd 5: Nvram { volume: VolumeId(00000000-0001-7000-8000-000000000000) }
+fd 6: Volume { volume: VolumeId(00000000-0001-7202-8202-020202020202), writable: true, format: Raw }
+fd 7: Volume { volume: VolumeId(00000000-0001-7303-8303-030303030303), writable: true, format: Raw }
+fd 8: Volume { volume: VolumeId(00000000-0001-7404-8404-040404040404), writable: true, format: Raw }
+fd 9: Volume { volume: VolumeId(00000000-0001-7505-8505-050505050505), writable: true, format: Raw }
+fd 10: Volume { volume: VolumeId(00000000-0001-7606-8606-060606060606), writable: true, format: Raw }
+fd 11: Volume { volume: VolumeId(00000000-0001-7707-8707-070707070707), writable: true, format: Raw }
+fd 12: Volume { volume: VolumeId(00000000-0001-7808-8808-080808080808), writable: true, format: Raw }
+fd 13: Volume { volume: VolumeId(00000000-0001-7909-8909-090909090909), writable: true, format: Raw }
+fd 14: Volume { volume: VolumeId(00000000-0001-7a0a-8a0a-0a0a0a0a0a0a), writable: true, format: Raw }
+fd 15: Volume { volume: VolumeId(00000000-0001-7b0b-8b0b-0b0b0b0b0b0b), writable: true, format: Raw }
+fd 16: Volume { volume: VolumeId(00000000-0001-7c0c-8c0c-0c0c0c0c0c0c), writable: true, format: Raw }
+fd 17: Volume { volume: VolumeId(00000000-0001-7d0d-8d0d-0d0d0d0d0d0d), writable: true, format: Raw }
+fd 18: Volume { volume: VolumeId(00000000-0001-7e0e-8e0e-0e0e0e0e0e0e), writable: true, format: Raw }
+fd 19: Volume { volume: VolumeId(00000000-0001-7f0f-8f0f-0f0f0f0f0f0f), writable: true, format: Raw }
+fd 20: Volume { volume: VolumeId(00000000-0001-7010-9010-101010101010), writable: true, format: Raw }
+fd 21: Volume { volume: VolumeId(00000000-0001-7111-9111-111111111111), writable: true, format: Raw }
+fd 22: Listener { socket: Qmp }
+fd 23: Listener { socket: Events }
+fd 24: Listener { socket: Serial }
+net: 02:00:00:00:00:00 []
+LaunchLimits { memory_max: MiB(2576), tasks_max: 258, nofile: 4096, cpu_weight: 100 }
+AbiPin { backend: "qemu", machine: MachineType("pc-q35-11.1"), platform_rev: 1, digest: Blake3(e592503889355c02467a25e24c87fec6c54f4cd623e13431dd78b5bf56ba9453) }

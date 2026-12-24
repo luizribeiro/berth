@@ -1,12 +1,16 @@
-use berth_caps::{CapReport, CapSet, HostFacts, PlatformFacts, Rejections};
+use berth_caps::{Cap, CapReport, CapSet, HostFacts, Need, PlatformFacts, Rejections};
 use berth_lower::{
-    Arg, BundleProgram, ControlPlan, LaunchPlan, LaunchProcess, Lower, LowerInput, NativePlan,
-    Probe, ProcessRole, ReadError, SocketFile,
+    Arg, BundleProgram, ControlPlan, HostForward, LaunchLimits, LaunchPlan, LaunchProcess,
+    LaunchResource, LaunchResourceKind, Lower, LowerInput, NativePlan, NetProcess, Probe,
+    ProcessRole, ReadError, SidecarRole, SlotName, SocketFile, StopHints, check, resources,
+    slot_name,
 };
-use berth_spec::GuestAbi;
+use berth_spec::{CpuModel, FirmwareAbi, GuestAbi, PciDevice, ResolvedDisk, ResolvedVmSpec};
+use berth_types::{Arch, DeviceSlot, ImageFormat, MachineType, MiB, Millis, PciAddr, Sha256};
 use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 
-use crate::{QemuFacts, facts};
+use crate::{QemuFacts, facts, readback};
 
 pub struct QemuLower;
 
@@ -15,6 +19,48 @@ pub struct QemuLower;
 pub struct QemuArgv {
     pub args: Vec<Arg>,
 }
+
+/// Belongs to the revision, so an upgrade of QEMU does not change the hardware of a VM.
+const MACHINE: &str = "pc-q35-11.1";
+/// Every choice in this file that the guest can see is part of it. A VM never starts on another.
+const PLATFORM_REV: u16 = 1;
+/// Parts of `-machine` that are the same for every VM.
+pub(crate) const MACHINE_OPTIONS: [&str; 4] =
+    ["smm=off", "hpet=off", "vmport=off", "dump-guest-core=off"];
+/// Of a named CPU model. Otherwise the guest silently gets fewer features on a host that lacks some.
+pub(crate) const ENFORCE: &str = "enforce=on";
+/// Arguments that are the same for every VM.
+pub(crate) const FIXED: [(&str, &str); 4] = [
+    ("-rtc", "base=utc,driftfix=slew"),
+    (
+        "-action",
+        "reboot=reset,shutdown=poweroff,panic=shutdown,watchdog=reset",
+    ),
+    // Nothing here could wake a sleeping guest up.
+    ("-global", "ICH9-LPC.disable_s3=1"),
+    ("-global", "ICH9-LPC.disable_s4=1"),
+];
+/// The layout of the OVMF builds with 4 MiB of flash.
+const FIRMWARE: FirmwareAbi = FirmwareAbi {
+    code_size: 3568 << 10,
+    vars_size: 528 << 10,
+};
+
+/// Each VM has a vhost-user backend of its own, so all of them can have the same CID.
+const GUEST_CID: u32 = 3;
+
+/// Behind the first root ports, in this order. The devices of the spec follow.
+const OWN_DEVICES: [&str; 3] = ["vsock", "rng", "pvpanic"];
+/// Devices 0, 1 and 0x1f of a q35 machine are taken or may be by a display.
+const FIRST_PORT_DEVICE: usize = 2;
+const FUNCTIONS: usize = 8;
+/// Far more than a spec can ask for, and few enough for the bus numbers and the argument list.
+const MAX_PORTS: usize = 64;
+
+/// virtio-blk cuts off the rest without a word.
+const MAX_SERIAL: usize = 20;
+/// For QEMU itself and its sidecars.
+const MEMORY_OVERHEAD: MiB = MiB(512);
 
 impl NativePlan for QemuArgv {
     fn process(&self) -> LaunchProcess {
@@ -39,8 +85,13 @@ impl NativePlan for QemuArgv {
     }
 
     fn caps(&self) -> CapSet {
-        todo!()
+        caps()
     }
+}
+
+fn caps() -> CapSet {
+    let caps = Cap::ALL.iter().copied();
+    caps.filter(|cap| *cap != Cap::DirectKernel).collect()
 }
 
 impl Lower for QemuLower {
@@ -53,15 +104,590 @@ impl Lower for QemuLower {
         facts::interpret(host, probe)
     }
 
-    fn declared(_facts: &PlatformFacts<QemuFacts>) -> CapReport {
-        todo!()
+    fn declared(facts: &PlatformFacts<QemuFacts>) -> CapReport {
+        CapReport::new(caps(), facts.limits)
     }
 
-    fn lower(_input: &LowerInput<'_, QemuFacts>) -> Result<LaunchPlan<QemuArgv>, Rejections> {
-        todo!()
+    fn lower(input: &LowerInput<'_, QemuFacts>) -> Result<LaunchPlan<QemuArgv>, Rejections> {
+        let mut rejections = check(input, &Self::declared(input.facts));
+        check_host(input, &mut rejections);
+        check_spec(input.spec, &mut rejections);
+        rejections.into_result()?;
+
+        let spec = input.spec;
+        let sockets = [SocketFile::Qmp, SocketFile::Events, SocketFile::Serial];
+        let resources = resources(spec, &sockets);
+        let mut argv = Argv::default();
+        argv.process(spec);
+        argv.board();
+        argv.cpu(spec);
+        argv.memory(spec);
+        argv.option("-uuid", spec.identity.smbios_uuid.to_string());
+        argv.fixed();
+        argv.vmgenid(spec);
+        argv.monitors();
+        argv.flash();
+        argv.ports(spec);
+        argv.own_devices(spec);
+        argv.disks(spec, &resources);
+        argv.nics(spec);
+
+        Ok(LaunchPlan {
+            backend: Self::ID.into(),
+            platform_rev: PLATFORM_REV,
+            abi: abi(spec),
+            native: QemuArgv { args: argv.0 },
+            resources,
+            sidecars: vec![vsock_sidecar()],
+            net: net(spec),
+            limits: LaunchLimits {
+                memory_max: memory_max(spec),
+                // Besides the vCPUs, QEMU has up to 64 threads for files, and there are the sidecars.
+                tasks_max: u32::from(spec.vcpus) + 256,
+                nofile: 4096,
+                cpu_weight: 100,
+            },
+            stop: StopHints {
+                acpi: true,
+                quit_grace: Millis(10_000),
+            },
+            bringup_timeout: Millis(60_000),
+        })
     }
 
-    fn readback(_native: &QemuArgv) -> Result<GuestAbi, ReadError> {
-        todo!()
+    fn readback(native: &QemuArgv) -> Result<GuestAbi, ReadError> {
+        readback::readback(&native.args)
     }
+}
+
+/// What the guest's memory and QEMU itself may take together.
+fn memory_max(spec: &ResolvedVmSpec) -> MiB {
+    // KVM and QEMU both map every page of 4 KiB with 8 bytes, and those count too.
+    let page_tables = spec.memory.0.div_ceil(256);
+    let vcpus = 4 * u64::from(spec.vcpus);
+    MiB(spec.memory.0 + page_tables + MEMORY_OVERHEAD.0 + vcpus)
+}
+
+fn check_host(input: &LowerInput<'_, QemuFacts>, rejections: &mut Rejections) {
+    let facts = input.facts;
+    let mut lacks = |path: &str, what: String, hint: String| {
+        rejections.push(path, Need::HostConfig(what), hint);
+    };
+    if facts.host.arch != Arch::X86_64 {
+        lacks(
+            "arch",
+            "an x86_64 processor".into(),
+            "the QEMU backend runs x86_64 guests only".into(),
+        );
+    }
+    if !facts.host.kvm {
+        lacks(
+            "arch",
+            "KVM".into(),
+            "/dev/kvm is missing or not accessible".into(),
+        );
+    }
+    let machines = &facts.native.machines;
+    if !machines.iter().any(|known| known.name.as_str() == MACHINE) {
+        lacks(
+            "arch",
+            MACHINE.into(),
+            format!(
+                "QEMU {} does not have the machine {MACHINE}",
+                facts.vmm_version
+            ),
+        );
+    }
+    if let CpuModel::Named(model) = &input.spec.cpu_model {
+        let hint = match &facts.native.cpu_models {
+            Some(known) if known.contains(model) => return,
+            Some(_) => format!("this host cannot provide every feature of {model}"),
+            None => "berth could not ask KVM which CPU models this host has".into(),
+        };
+        lacks("cpu.model", format!("a {model} CPU"), hint);
+    }
+}
+
+/// What would end up in an argument with another meaning, or not reach the guest as it is.
+fn check_spec(spec: &ResolvedVmSpec, rejections: &mut Rejections) {
+    let mut wrong = |path: String, hint: &str| {
+        rejections.push(path, Need::ConsistentSpec, hint);
+    };
+    let plain = |text: &str| {
+        let allowed = |b: u8| b.is_ascii_alphanumeric() || b"._-".contains(&b);
+        !text.is_empty() && text.bytes().all(allowed)
+    };
+    if let CpuModel::Named(model) = &spec.cpu_model
+        && !plain(model)
+    {
+        wrong("cpu.model".into(), "this is not the name of a CPU model");
+    }
+    let identity = &spec.identity;
+    for (slot, serial) in &identity.disk_serials {
+        if serial.len() > MAX_SERIAL || !plain(serial) {
+            wrong(
+                format!("identity.disk_serials.{slot}"),
+                "a serial number has 1 to 20 letters, digits, dots, dashes or underscores",
+            );
+        }
+    }
+    for (slot, port) in &identity.ports {
+        // Even the last device leaves a port for the seed.
+        if OWN_DEVICES.len() + usize::from(*port) + 1 >= MAX_PORTS {
+            wrong(
+                format!("identity.ports.{slot}"),
+                "the machine does not have so many ports",
+            );
+        }
+    }
+    let mut ports: Vec<_> = identity.ports.values().collect();
+    ports.sort_unstable();
+    if ports.windows(2).any(|pair| pair[0] == pair[1]) {
+        wrong("identity.ports".into(), "two devices share a port");
+    }
+}
+
+/// The root ports up to the last one in use. Firmware numbers the buses in the order of the ports, so
+/// a hole keeps its port, or every device behind it would move.
+fn port_count(spec: &ResolvedVmSpec) -> usize {
+    seed_port(spec) + usize::from(spec.seed.is_some())
+}
+
+/// Behind everything else. Guests name disks in the order of their ports, so in front of them it
+/// would be the first disk, and every other name would depend on whether there is a seed. It may
+/// move, because guests look for its label.
+fn seed_port(spec: &ResolvedVmSpec) -> usize {
+    let last = spec.identity.ports.values().max();
+    OWN_DEVICES.len() + last.map_or(0, |port| usize::from(*port) + 1)
+}
+
+fn port_of(spec: &ResolvedVmSpec, slot: &DeviceSlot) -> usize {
+    let port = spec.identity.ports.get(slot).copied().unwrap_or_default();
+    OWN_DEVICES.len() + usize::from(port)
+}
+
+fn own_port(device: &str) -> usize {
+    let position = OWN_DEVICES.iter().position(|own| *own == device);
+    position.unwrap_or_else(|| panic!("{device} has no port"))
+}
+
+/// By boot order first, and then as in the spec.
+fn boot_index(spec: &ResolvedVmSpec, disk: &ResolvedDisk) -> usize {
+    let rank = |disk: &ResolvedDisk| disk.boot_order.map_or(u16::MAX, u16::from);
+    let before = |index: usize, other: &ResolvedDisk| {
+        let position = spec.disks.iter().position(|known| known.slot == disk.slot);
+        (rank(other), Some(index)) < (rank(disk), position)
+    };
+    spec.disks
+        .iter()
+        .enumerate()
+        .filter(|(index, other)| before(*index, other))
+        .count()
+}
+
+const fn format_name(format: ImageFormat) -> &'static str {
+    match format {
+        ImageFormat::Raw => "raw",
+        ImageFormat::Qcow2 => "qcow2",
+    }
+}
+
+/// Stands in a JSON argument where another part goes. Nothing else that ends up in one has it.
+const HOLE: &str = "@";
+fn json_with(value: &Value, part: Arg) -> Arg {
+    let text = value.to_string();
+    let Some((before, after)) = text.split_once(HOLE) else {
+        panic!("{text} has no place for {part:?}");
+    };
+    Arg::Joined(vec![
+        Arg::Lit(before.to_owned()),
+        part,
+        Arg::Lit(after.to_owned()),
+    ])
+}
+
+#[derive(Default)]
+struct Argv(Vec<Arg>);
+
+impl Argv {
+    fn flag(&mut self, flag: &str) {
+        self.0.push(Arg::Lit(flag.to_owned()));
+    }
+
+    fn option(&mut self, flag: &str, value: impl Into<String>) {
+        self.flag(flag);
+        self.0.push(Arg::Lit(value.into()));
+    }
+
+    fn joined(&mut self, flag: &str, parts: Vec<Arg>) {
+        self.flag(flag);
+        self.0.push(Arg::Joined(parts));
+    }
+
+    fn json(&mut self, flag: &str, value: &Value) {
+        self.option(flag, value.to_string());
+    }
+
+    /// What the host sees of QEMU.
+    fn process(&mut self, spec: &ResolvedVmSpec) {
+        self.option("-name", format!("guest={},debug-threads=on", spec.vm));
+        for flag in ["-nodefaults", "-no-user-config", "-S"] {
+            self.flag(flag);
+        }
+        self.option("-display", "none");
+        self.option(
+            "-sandbox",
+            "on,obsolete=deny,elevateprivileges=deny,spawn=deny,resourcecontrol=deny",
+        );
+    }
+
+    fn board(&mut self) {
+        // The VM's account need not be allowed to open the device itself.
+        self.descriptor(&slot_name("kvm"));
+        self.joined(
+            "-accel",
+            vec![
+                Arg::Lit("kvm,device=/dev/fdset/".into()),
+                Arg::FdSet(slot_name("kvm")),
+            ],
+        );
+        self.option(
+            "-machine",
+            format!(
+                "{MACHINE},memory-backend=ram,pflash0=firmware,pflash1=nvram,{}",
+                MACHINE_OPTIONS.join(",")
+            ),
+        );
+    }
+
+    fn cpu(&mut self, spec: &ResolvedVmSpec) {
+        let vcpus = spec.vcpus;
+        let cpu = match &spec.cpu_model {
+            CpuModel::Host => "host".to_owned(),
+            CpuModel::Named(model) => format!("{model},{ENFORCE}"),
+        };
+        self.option("-cpu", cpu);
+        self.option(
+            "-smp",
+            format!("cpus={vcpus},sockets=1,cores={vcpus},threads=1"),
+        );
+    }
+
+    fn memory(&mut self, spec: &ResolvedVmSpec) {
+        self.option("-m", format!("size={}M", spec.memory.0));
+        // The vhost-user backends map the guest's memory.
+        self.json(
+            "-object",
+            &json!({
+                "qom-type": "memory-backend-memfd",
+                "id": "ram",
+                "size": spec.memory.0 << 20,
+                "share": true,
+            }),
+        );
+    }
+
+    fn fixed(&mut self) {
+        for (flag, value) in FIXED {
+            self.option(flag, value);
+        }
+    }
+
+    fn vmgenid(&mut self, spec: &ResolvedVmSpec) {
+        self.json(
+            "-device",
+            &json!({
+                "driver": "vmgenid",
+                "id": "vmgenid",
+                "guid": spec.identity.vmgenid.to_string(),
+            }),
+        );
+    }
+
+    fn listener(&mut self, id: &str) {
+        let parts = vec![
+            Arg::Lit(format!("socket,id={id},server=on,wait=off,fd=")),
+            Arg::Fd(slot_name(id)),
+        ];
+        self.joined("-chardev", parts);
+    }
+
+    fn monitors(&mut self) {
+        for monitor in ["qmp", "events"] {
+            self.listener(monitor);
+            self.json(
+                "-object",
+                &json!({
+                    "qom-type": "monitor-qmp",
+                    "id": format!("monitor-{monitor}"),
+                    "chardev": monitor,
+                }),
+            );
+        }
+        self.listener("serial");
+        self.json(
+            "-device",
+            &json!({ "driver": "isa-serial", "id": "com1", "chardev": "serial" }),
+        );
+    }
+
+    fn descriptor(&mut self, slot: &SlotName) {
+        let set = vec![
+            Arg::Lit("fd=".into()),
+            Arg::Fd(slot.clone()),
+            Arg::Lit(",set=".into()),
+            Arg::FdSet(slot.clone()),
+        ];
+        self.joined("-add-fd", set);
+    }
+
+    fn block(&mut self, slot: &SlotName, format: ImageFormat, read_only: bool, more: &Value) {
+        self.descriptor(slot);
+        let mut node = json!({
+            "node-name": slot.as_str(),
+            "driver": format_name(format),
+            "read-only": read_only,
+            "discard": "unmap",
+            "file": {
+                "driver": "file",
+                "filename": format!("/dev/fdset/{HOLE}"),
+                "read-only": read_only,
+                "discard": "unmap",
+            },
+        });
+        if let (Value::Object(node), Value::Object(more)) = (&mut node, more) {
+            node.extend(more.clone());
+        }
+        self.flag("-blockdev");
+        self.0.push(json_with(&node, Arg::FdSet(slot.clone())));
+    }
+
+    fn flash(&mut self) {
+        let raw = ImageFormat::Raw;
+        let size = |size: u64| json!({ "size": size });
+        self.block(&slot_name("firmware"), raw, true, &size(FIRMWARE.code_size));
+        self.block(&slot_name("nvram"), raw, false, &size(FIRMWARE.vars_size));
+    }
+
+    fn ports(&mut self, spec: &ResolvedVmSpec) {
+        for port in 0..port_count(spec) {
+            let PciAddr {
+                device, function, ..
+            } = port_addr(port);
+            self.json(
+                "-device",
+                &json!({
+                    "driver": "pcie-root-port",
+                    "id": format!("port-{port}"),
+                    "bus": "pcie.0",
+                    "addr": format!("{device:#x}.{function}"),
+                    "multifunction": function == 0,
+                    "chassis": port + 1,
+                    // The devices are all modern, and the machine has too few I/O ports for each
+                    // bus to get some.
+                    "io-reserve": 0,
+                }),
+            );
+        }
+    }
+
+    fn device(&mut self, port: usize, mut device: Value) {
+        device["bus"] = json!(format!("port-{port}"));
+        device["addr"] = json!("0x0");
+        self.json("-device", &device);
+    }
+
+    fn own_devices(&mut self, spec: &ResolvedVmSpec) {
+        let vhost = vec![
+            Arg::Lit("socket,id=vsock,path=".into()),
+            Arg::RuntimePath(SocketFile::Vhost),
+        ];
+        self.joined("-chardev", vhost);
+        let vsock = json!({ "driver": "vhost-user-vsock-pci", "id": "vsock", "chardev": "vsock" });
+        self.device(own_port("vsock"), vsock);
+
+        self.json(
+            "-object",
+            &json!({ "qom-type": "rng-builtin", "id": "entropy" }),
+        );
+        let rng = json!({ "driver": "virtio-rng-pci", "id": "rng", "rng": "entropy" });
+        self.device(own_port("rng"), rng);
+
+        let pvpanic = json!({ "driver": "pvpanic-pci", "id": "pvpanic" });
+        self.device(own_port("pvpanic"), pvpanic);
+
+        if spec.seed.is_some() {
+            self.block(&slot_name("seed"), ImageFormat::Raw, true, &json!({}));
+            let seed = json!({ "driver": "virtio-blk-pci", "id": "seed", "drive": "seed" });
+            self.device(seed_port(spec), seed);
+        }
+    }
+
+    fn disks(&mut self, spec: &ResolvedVmSpec, resources: &[LaunchResource]) {
+        for LaunchResource { slot, kind } in resources {
+            if let LaunchResourceKind::Image { format, .. } = kind {
+                // A header that names another file must not make QEMU look for it.
+                let more = match format {
+                    ImageFormat::Qcow2 => json!({ "backing": null }),
+                    ImageFormat::Raw => json!({}),
+                };
+                self.block(slot, *format, true, &more);
+            }
+        }
+        for (index, disk) in spec.disks.iter().enumerate() {
+            let slot = slot_name(&format!("disk-{index}"));
+            let more = match disk.base {
+                Some((digest, _)) => json!({ "backing": base_slot(resources, &digest) }),
+                None => json!({}),
+            };
+            self.block(&slot, disk.format, disk.read_only, &more);
+            let device = json!({
+                "driver": "virtio-blk-pci",
+                "id": disk.slot,
+                "drive": slot.as_str(),
+                "serial": spec.identity.disk_serials.get(&disk.slot),
+                "bootindex": boot_index(spec, disk),
+                // A full pool pauses the guest, which would lose data if it got an error.
+                "werror": "stop",
+                "rerror": "stop",
+            });
+            self.device(port_of(spec, &disk.slot), device);
+        }
+    }
+
+    fn nics(&mut self, spec: &ResolvedVmSpec) {
+        for (index, nic) in spec.nics.iter().enumerate() {
+            let netdev = json!({
+                "type": "stream",
+                "id": format!("net-{index}"),
+                "server": false,
+                "addr": { "type": "unix", "path": HOLE },
+                // passt may be restarted while the guest runs.
+                "reconnect-ms": 1000,
+            });
+            self.flag("-netdev");
+            self.0
+                .push(json_with(&netdev, Arg::RuntimePath(SocketFile::Net)));
+            let device = json!({
+                "driver": "virtio-net-pci",
+                "id": nic.slot,
+                "netdev": format!("net-{index}"),
+                "mac": spec.identity.macs.get(&nic.slot),
+                "romfile": "",
+            });
+            self.device(port_of(spec, &nic.slot), device);
+        }
+    }
+}
+
+fn base_slot(resources: &[LaunchResource], wanted: &Sha256) -> Option<String> {
+    resources.iter().find_map(|resource| match &resource.kind {
+        LaunchResourceKind::Image { digest, .. } if digest == wanted => {
+            Some(resource.slot.to_string())
+        }
+        _ => None,
+    })
+}
+
+fn vsock_sidecar() -> LaunchProcess {
+    LaunchProcess {
+        role: ProcessRole::Sidecar(SidecarRole::Vsock),
+        program: BundleProgram::VhostDeviceVsock,
+        argv: vec![
+            Arg::Lit("--vm".into()),
+            Arg::Joined(vec![
+                Arg::Lit(format!("guest-cid={GUEST_CID},socket=")),
+                Arg::RuntimePath(SocketFile::Vhost),
+                Arg::Lit(",uds-path=".into()),
+                Arg::RuntimePath(SocketFile::VsockBase),
+            ]),
+        ],
+    }
+}
+
+fn net(spec: &ResolvedVmSpec) -> Option<NetProcess> {
+    let nic = spec.nics.first()?;
+    let forwards = nic.forwards.iter().map(|forward| HostForward {
+        protocol: forward.protocol,
+        host: forward.host,
+        guest_port: forward.guest_port,
+    });
+    Some(NetProcess {
+        mac: *spec.identity.macs.get(&nic.slot)?,
+        forwards: forwards.collect(),
+    })
+}
+
+fn port_addr(port: usize) -> PciAddr {
+    PciAddr {
+        bus: 0,
+        device: narrow(FIRST_PORT_DEVICE + port / FUNCTIONS),
+        function: narrow(port % FUNCTIONS),
+    }
+}
+
+fn narrow(number: usize) -> u8 {
+    number
+        .try_into()
+        .unwrap_or_else(|_| panic!("{number} is more than MAX_PORTS allows"))
+}
+
+fn abi(spec: &ResolvedVmSpec) -> GuestAbi {
+    let behind = |port: usize, model: &str, slot: DeviceSlot| PciDevice {
+        addr: PciAddr {
+            bus: narrow(port + 1),
+            device: 0,
+            function: 0,
+        },
+        model: model.to_owned(),
+        slot,
+    };
+    let own = |name: &str, model: &str| behind(own_port(name), model, device_slot(name));
+    let seed = || behind(seed_port(spec), "virtio-blk-pci", device_slot("seed"));
+    let ports = (0..port_count(spec)).map(|port| PciDevice {
+        addr: port_addr(port),
+        model: "pcie-root-port".into(),
+        slot: device_slot(&format!("port-{port}")),
+    });
+    let mut pci: Vec<_> = ports.collect();
+    pci.extend([
+        own("vsock", "vhost-user-vsock-pci"),
+        own("rng", "virtio-rng-pci"),
+        own("pvpanic", "pvpanic-pci"),
+    ]);
+    pci.extend(spec.seed.map(|_| seed()));
+    let disks = spec.disks.iter().map(|disk| (&disk.slot, "virtio-blk-pci"));
+    let nics = spec.nics.iter().map(|nic| (&nic.slot, "virtio-net-pci"));
+    pci.extend(
+        disks
+            .chain(nics)
+            .map(|(slot, model)| behind(port_of(spec, slot), model, slot.clone())),
+    );
+    let identity = &spec.identity;
+    GuestAbi {
+        machine: machine(),
+        cpu_model: match &spec.cpu_model {
+            CpuModel::Host => "host".into(),
+            CpuModel::Named(model) => model.clone(),
+        },
+        vcpus: spec.vcpus,
+        memory: spec.memory,
+        firmware: FIRMWARE,
+        pci,
+        macs: identity.macs.clone(),
+        disk_serials: identity.disk_serials.clone(),
+        smbios_uuid: identity.smbios_uuid,
+        vmgenid: identity.vmgenid,
+    }
+}
+
+fn machine() -> MachineType {
+    MACHINE
+        .parse()
+        .unwrap_or_else(|_| panic!("{MACHINE} is not a machine type"))
+}
+
+fn device_slot(name: &str) -> DeviceSlot {
+    name.parse()
+        .unwrap_or_else(|_| panic!("{name} is not a device slot"))
 }
