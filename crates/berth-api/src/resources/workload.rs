@@ -136,7 +136,7 @@ mod tests {
     use std::collections::{BTreeMap, BTreeSet};
 
     use berth_auth::{Creator, OwnerChain, Signer as _, SoftwareKey};
-    use berth_types::{Blake3, Epoch, GiB, LeaseId, MiB, NodeId, UnixMillis};
+    use berth_types::{Blake3, Epoch, FleetId, GiB, LeaseId, MiB, NodeId, UnixMillis};
 
     use super::*;
 
@@ -148,7 +148,9 @@ mod tests {
         let (parent, child) = (VmId::new(NOW, [1; 10]), VmId::new(NOW, [2; 10]));
         let project: Name = "lab".parse().unwrap();
         let chain = OwnerChain::new(Creator::LocalAdmin { node, uid: 0 }, parent, node);
+        let fleet = FleetId::new([1; 16]);
         let lease = Lease {
+            fleet,
             id: LeaseId::new(NOW, [3; 10]),
             grant: "agents".parse().unwrap(),
             child,
@@ -173,6 +175,7 @@ mod tests {
             not_after: UnixMillis(2_000),
         };
         let record = VmRecord {
+            fleet,
             vm: child,
             node,
             epoch: Epoch(0),

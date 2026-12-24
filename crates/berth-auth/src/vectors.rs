@@ -93,6 +93,7 @@ fn requests() {
 fn leases() {
     let world = World::new();
     let lease = Lease {
+        fleet: fleet(),
         id: LeaseId::new(NOW, [6; 10]),
         grant: name("agents"),
         child: vm(2),

@@ -332,7 +332,8 @@ impl Client {
             VmRef::Id(id) => record.vm == *id,
             VmRef::Name(name) => record.name == *name && record.project == *project,
         };
-        if !asked_for_it {
+        let in_this_fleet = (self.context()).is_none_or(|context| context.fleet == record.fleet);
+        if !asked_for_it || !in_this_fleet {
             return Err(ClientError::Reply("the record of another VM".into()));
         }
         let by_id = Hosted::Vm(VmRef::Id(record.vm), None);

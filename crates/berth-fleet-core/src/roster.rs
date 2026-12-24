@@ -152,6 +152,7 @@ impl Roster {
     /// Everything [`berth_auth::authorize`] needs on this node.
     pub fn auth(&self, me: NodeId, now: UnixMillis) -> AuthContext<'_> {
         AuthContext {
+            fleet: self.fleet_id(),
             policy: &self.view.policy,
             nodes: &self.view.facts,
             me,

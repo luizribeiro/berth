@@ -5,11 +5,11 @@ use std::time::Duration;
 use berth_api::{DeleteVmQuery, NoBody, OpState, ProblemCode, ops::VM_DELETE};
 use berth_client::ClientError;
 use berth_fleet_core::VmRecord;
-use berth_types::{Name, VmRef};
+use berth_types::{FleetId, Name, VmRef};
 
 use crate::{
     fleet::{Answer, Fleet, misdirected, name, node, ok, problem, status},
-    objects::{by_name, code, operation, record, vm_id},
+    objects::{by_name, code, operation, record, record_in, vm_id},
 };
 
 async fn locate(answer: Answer, vm: &VmRef) -> Result<VmRecord, ClientError> {
@@ -32,6 +32,9 @@ async fn a_vm_is_located_by_the_signature_of_its_node() {
 
     let forged = locate(ok(&record(vm_id(1), node(2), 3)), &web).await;
     assert!(matches!(forged, Err(ClientError::Reply(_))));
+    let old = record_in(FleetId::new([1; 16]), vm_id(1), node(2), 2);
+    let of_an_old_fleet = locate(ok(&old), &web).await;
+    assert!(matches!(of_an_old_fleet, Err(ClientError::Reply(_))));
     for other in [VmRef::Id(vm_id(2)), VmRef::Name(name("db"))] {
         assert!(matches!(
             locate(good(), &other).await,

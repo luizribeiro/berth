@@ -229,6 +229,7 @@ impl World {
 
     pub fn cx(&self) -> AuthContext<'_> {
         AuthContext {
+            fleet: fleet(),
             policy: &self.policy,
             nodes: &self.nodes,
             me: self.me,

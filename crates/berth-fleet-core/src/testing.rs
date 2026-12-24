@@ -162,6 +162,7 @@ pub fn accept_node(once: u8, record: &NodeRecord) -> InviteAccept {
 pub fn vm_record(n: u8, on: u8, called: &str) -> VmRecord {
     let creator = Creator::Subject(Subject::User(name("alice")));
     VmRecord {
+        fleet: Lab::new().fleet(),
         vm: vm(n),
         node: node(on),
         epoch: Epoch(1),

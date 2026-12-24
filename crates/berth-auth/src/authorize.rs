@@ -1,4 +1,4 @@
-use berth_types::{Name, NodeId, UnixMillis, VmId};
+use berth_types::{FleetId, Name, NodeId, UnixMillis, VmId};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -28,6 +28,7 @@ pub struct Use<'a> {
 /// What a decision depends on besides the request. All of it is the deciding node's own.
 #[derive(Clone, Copy, Debug)]
 pub struct AuthContext<'a> {
+    pub fleet: FleetId,
     pub policy: &'a Policy,
     pub nodes: &'a Nodes,
     pub me: NodeId,

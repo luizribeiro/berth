@@ -84,6 +84,9 @@ pub fn verify_evidence(
             let home = SignerId::Node(cx.keys.home());
             let home = cx.keys.key(&home).ok_or(VerifyError::UnknownSigner)?;
             let lease = lease.verify(&home.key)?.into_inner();
+            if lease.fleet != cx.keys.fleet() {
+                return Err(VerifyError::WrongFleet);
+            }
             if lease.not_after <= cx.now {
                 return Err(VerifyError::Expired);
             }
@@ -172,6 +175,7 @@ mod tests {
 
     fn lease() -> Lease {
         Lease {
+            fleet: Lab::new().fleet(),
             id: LeaseId::new(NOW, [2; 10]),
             grant: name("agents"),
             child: vm(2),
@@ -416,8 +420,9 @@ mod tests {
         for by in [CELLAR, ATTIC, ALICE, NOBODY] {
             assert_eq!(with(by, &lease()), Err(VerifyError::WrongKey));
         }
-        let table: [(Bend, VerifyError); 3] = [
+        let table: [(Bend, VerifyError); 4] = [
             (|l| l.not_after = NOW, VerifyError::Expired),
+            (|l| l.fleet = FleetId::new([1; 16]), VerifyError::WrongFleet),
             (
                 |l| l.nodes = vec![node(HOME)],
                 VerifyError::Mismatch("lease"),

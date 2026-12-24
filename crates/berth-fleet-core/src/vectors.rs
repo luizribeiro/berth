@@ -278,6 +278,7 @@ fn hellos() {
 #[test]
 fn placement() {
     let reservation = Reservation {
+        fleet: FLEET,
         id: ReservationId::new(NOW, [3; 10]),
         vm: vm(1),
         node: node(ATTIC),
@@ -291,6 +292,7 @@ fn placement() {
         disk: GiB(u64::from(n) * 10),
     };
     let advert = NodeAdvert {
+        fleet: FLEET,
         seq: 77,
         node: node(ATTIC),
         at: NOW,

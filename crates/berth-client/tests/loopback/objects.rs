@@ -9,11 +9,11 @@ use berth_client::ClientError;
 use berth_fleet_core::{Decision, RejectedNode, ScoredNode, VmRecord};
 use berth_spec::{VmPhase, VmSpec};
 use berth_types::{
-    Blake3, Epoch, Generation, Labels, Name, NodeId, OperationId, ReservationId, UnixMillis, VmId,
-    VmRef,
+    Blake3, Epoch, FleetId, Generation, Labels, Name, NodeId, OperationId, ReservationId,
+    UnixMillis, VmId, VmRef,
 };
 
-use crate::fleet::{name, node, node_key};
+use crate::fleet::{FLEET, name, node, node_key};
 
 pub fn code(error: &ClientError) -> Option<ProblemCode> {
     error.problem().map(|problem| problem.code)
@@ -118,11 +118,16 @@ pub fn plan(nodes: impl IntoIterator<Item = u8>) -> PlanReply {
 
 /// A claim to hold the VM `web`, signed by node `signer`.
 pub fn record(vm: VmId, holder: NodeId, signer: u8) -> Signed<VmRecord> {
+    record_in(FLEET, vm, holder, signer)
+}
+
+pub fn record_in(fleet: FleetId, vm: VmId, holder: NodeId, signer: u8) -> Signed<VmRecord> {
     let creator = Creator::LocalAdmin {
         node: holder,
         uid: 0,
     };
     let record = VmRecord {
+        fleet,
         vm,
         node: holder,
         epoch: Epoch(1),

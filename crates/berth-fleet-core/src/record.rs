@@ -4,7 +4,9 @@ use std::{
 };
 
 use berth_auth::{NodeFacts, OwnerChain, PublicKey, SignedPayload};
-use berth_types::{Arch, Blake3, Epoch, Labels, Name, NodeId, ReservationId, UnixMillis, VmId};
+use berth_types::{
+    Arch, Blake3, Epoch, FleetId, Labels, Name, NodeId, ReservationId, UnixMillis, VmId,
+};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -67,6 +69,7 @@ pub struct NodeAddr {
 /// Where a VM lives. Signed by the node that runs it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VmRecord {
+    pub fleet: FleetId,
     pub vm: VmId,
     pub node: NodeId,
     /// Rises when the VM moves to another node.

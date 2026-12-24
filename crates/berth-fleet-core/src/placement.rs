@@ -6,7 +6,7 @@ use std::{
 use berth_auth::SignedPayload;
 use berth_caps::{Cap, CapSet};
 use berth_spec::{DiskSource, ImageRef, PlacementSpec, PlacementTarget, Strategy, VmSpec};
-use berth_types::{Arch, GiB, ImageFormat, MiB, Millis, Name, NodeId, Sha256, UnixMillis};
+use berth_types::{Arch, FleetId, GiB, ImageFormat, MiB, Millis, Name, NodeId, Sha256, UnixMillis};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -25,6 +25,7 @@ pub struct Capacity {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct NodeAdvert {
+    pub fleet: FleetId,
     /// Rises with every advert of the node, so an old one cannot replace a newer one.
     pub seq: u64,
     pub node: NodeId,
@@ -344,6 +345,7 @@ mod tests {
 
     fn advert(n: u8) -> NodeAdvert {
         NodeAdvert {
+            fleet: Lab::new().fleet(),
             seq: 1,
             node: node(n),
             at: NOW,

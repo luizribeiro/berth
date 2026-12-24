@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use berth_types::{GiB, LeaseId, MiB, Millis, Name, NodeId, ParseError, UnixMillis, VmId};
+use berth_types::{FleetId, GiB, LeaseId, MiB, Millis, Name, NodeId, ParseError, UnixMillis, VmId};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -15,6 +15,8 @@ pub const LEASE_LIFETIME: Millis = Millis(120_000);
 /// Capacity from a grant, set aside for one child VM. Signed by the home node.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Lease {
+    /// Node keys outlive a move to another fleet, where this lease must be worth nothing.
+    pub fleet: FleetId,
     pub id: LeaseId,
     pub grant: Name,
     /// Chosen by the home node. A guest never picks an id.
@@ -215,6 +217,7 @@ impl LeaseBook {
             .reduce(|a, b| a.intersection(&b).copied().collect())
             .unwrap_or_default();
         let lease = Lease {
+            fleet: cx.fleet,
             id,
             grant: name.clone(),
             child,

@@ -5,7 +5,7 @@ use std::{
 
 use berth_auth::{Signed, SignedPayload};
 use berth_spec::PlacementSpec;
-use berth_types::{Blake3, Bytes64, Epoch, Millis, NodeId, ReservationId, VmId};
+use berth_types::{Blake3, Bytes64, Epoch, FleetId, Millis, NodeId, ReservationId, VmId};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -55,6 +55,7 @@ pub struct ReserveRequest {
 /// The clock starts at the node that issued it; other nodes only know the length.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Reservation {
+    pub fleet: FleetId,
     pub id: ReservationId,
     pub vm: VmId,
     pub node: NodeId,
@@ -471,36 +472,39 @@ impl Coordinator {
         self.trusted(node, record).is_some()
     }
 
-    /// The payload, if the node signed it and it is about this node and this VM.
+    /// The payload, if the node signed it and it is about this fleet, this node and this VM.
     fn trusted<T: Issued>(&self, node: NodeId, signed: &Signed<T>) -> Option<T> {
         let key = self.roster.node(&node)?.sign_key;
         let payload = signed.verify(&key).ok()?.into_inner();
-        let (issuer, vm) = payload.about();
-        (issuer == node && vm.is_none_or(|vm| vm == self.ask.vm)).then_some(payload)
+        let (fleet, issuer, vm) = payload.about();
+        let fits = fleet == self.roster.fleet_id()
+            && issuer == node
+            && vm.is_none_or(|vm| vm == self.ask.vm);
+        fits.then_some(payload)
     }
 }
 
 /// What a node signs during a placement.
 trait Issued: SignedPayload {
-    /// The node that it is about, and the VM if it is about one.
-    fn about(&self) -> (NodeId, Option<VmId>);
+    /// The fleet and the node that it is about, and the VM if it is about one.
+    fn about(&self) -> (FleetId, NodeId, Option<VmId>);
 }
 
 impl Issued for NodeAdvert {
-    fn about(&self) -> (NodeId, Option<VmId>) {
-        (self.node, None)
+    fn about(&self) -> (FleetId, NodeId, Option<VmId>) {
+        (self.fleet, self.node, None)
     }
 }
 
 impl Issued for Reservation {
-    fn about(&self) -> (NodeId, Option<VmId>) {
-        (self.node, Some(self.vm))
+    fn about(&self) -> (FleetId, NodeId, Option<VmId>) {
+        (self.fleet, self.node, Some(self.vm))
     }
 }
 
 impl Issued for VmRecord {
-    fn about(&self) -> (NodeId, Option<VmId>) {
-        (self.node, Some(self.vm))
+    fn about(&self) -> (FleetId, NodeId, Option<VmId>) {
+        (self.fleet, self.node, Some(self.vm))
     }
 }
 
@@ -516,6 +520,8 @@ mod tests {
     };
 
     const BODY: &[u8] = b"{}";
+    /// One that the nodes were in before, with the same keys.
+    const OLD_FLEET: FleetId = FleetId::new([1; 16]);
     const START: Millis = Millis(1_000);
 
     fn vcpus(vcpus: u32) -> Capacity {
@@ -550,6 +556,7 @@ mod tests {
 
     fn advert(on: u8, free: u32) -> NodeAdvert {
         NodeAdvert {
+            fleet: Lab::new().fleet(),
             seq: 1,
             node: node(on),
             at: NOW,
@@ -570,6 +577,7 @@ mod tests {
 
     fn reservation(on: u8) -> Reservation {
         Reservation {
+            fleet: Lab::new().fleet(),
             id: ReservationId::new(NOW, [on; 10]),
             vm: vm(1),
             node: node(on),
@@ -678,14 +686,18 @@ mod tests {
 
     #[test]
     fn an_offer_counts_only_from_the_node_that_signed_it() {
-        let forged = |by: u8, about: u8| {
-            let advert = sign(by, &advert(about, 4));
-            CoordinatorIn::Quote(node(ATTIC), Ok(QuoteReply::Offer { advert }))
+        let from_attic =
+            |advert| CoordinatorIn::Quote(node(ATTIC), Ok(QuoteReply::Offer { advert }));
+        let forged = |by: u8, about: u8| from_attic(sign(by, &advert(about, 4)));
+        let old = NodeAdvert {
+            fleet: OLD_FLEET,
+            ..advert(ATTIC, 4)
         };
         for bad in [
             forged(CELLAR, ATTIC),
             forged(ATTIC, CELLAR),
             forged(NOBODY, ATTIC),
+            from_attic(sign(ATTIC, &old)),
         ] {
             let mut coordinator = Coordinator::new(ask(1, &[ATTIC]), roster());
             coordinator.step(START, CoordinatorIn::Tick);
@@ -742,7 +754,8 @@ mod tests {
     #[test]
     fn a_reservation_for_something_else_is_not_used() {
         type Bend = fn(&mut Reservation);
-        let table: [(u8, Bend); 5] = [
+        let table: [(u8, Bend); 6] = [
+            (ATTIC, |r| r.fleet = OLD_FLEET),
             (ATTIC, |r| r.vm = vm(2)),
             (ATTIC, |r| r.node = node(CELLAR)),
             (ATTIC, |r| r.body = Blake3::of(b"other")),
@@ -792,7 +805,11 @@ mod tests {
 
         // Another node cannot claim it, and neither can this one claim another VM.
         let other_vm = sign(ATTIC, &vm_record(2, ATTIC, "web"));
-        for bad in [placed_on(CELLAR), other_vm] {
+        let old = VmRecord {
+            fleet: OLD_FLEET,
+            ..vm_record(1, ATTIC, "web")
+        };
+        for bad in [placed_on(CELLAR), other_vm, sign(ATTIC, &old)] {
             let (mut coordinator, _) = quoted();
             let reply = Ok(ReserveReply::Existing(bad));
             let out = coordinator.step(START, CoordinatorIn::Reserve(node(ATTIC), reply));

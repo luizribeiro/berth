@@ -10,7 +10,7 @@ use berth_ops::VmOp;
 use berth_service::{Admission, failpoint};
 use berth_spec::{RunStrategy, mint, spec_hash};
 use berth_store::{Expect, StoreError, Tx, Versioned};
-use berth_types::{Blake3, Epoch, Generation, Name, ReservationId, VmId, VolumeId};
+use berth_types::{Blake3, Epoch, FleetId, Generation, Name, ReservationId, VmId, VolumeId};
 
 use crate::{
     Handle, Node, asked_by, internal,
@@ -40,6 +40,10 @@ fn named<'a>(rows: &'a [Versioned<VmRow>], create: &CreateVm) -> Option<&'a VmRo
 }
 
 impl Node {
+    fn fleet(&self) -> Result<FleetId, Problem> {
+        Ok(self.deps.late.fleet()?.roster().fleet_id())
+    }
+
     fn check_caller(&self, request: &QuoteRequest) -> Result<Principal, Problem> {
         let fleet = self.deps.late.fleet()?;
         let (me, roster) = (self.deps.node.id, fleet.roster());
@@ -60,15 +64,21 @@ impl Node {
         Ok(caller.principal().clone())
     }
 
-    fn reservation(&self, id: ReservationId, vm: VmId, body: Blake3) -> Reservation {
-        Reservation {
+    fn reservation(
+        &self,
+        id: ReservationId,
+        vm: VmId,
+        body: Blake3,
+    ) -> Result<Reservation, Problem> {
+        Ok(Reservation {
+            fleet: self.fleet()?,
             id,
             vm,
             node: self.deps.node.id,
             epoch: Epoch(1),
             body,
             ttl: RESERVATION_TTL,
-        }
+        })
     }
 
     /// The records of a VM that nobody can take back any more.
@@ -81,6 +91,7 @@ impl Node {
         let volume = || VolumeId::new(now, rand::random());
         let identity = mint(None, &create.spec, &mut rand::rng());
         let record = VmRecord {
+            fleet: self.fleet()?,
             vm,
             node: self.deps.node.id,
             epoch: Epoch(1),
@@ -138,6 +149,7 @@ impl Admission for Handle {
     async fn advert(&self) -> Result<Signed<NodeAdvert>, Problem> {
         let storage = Name::default_storage();
         let on_disk = free_disk(&self.deps, &storage).await?;
+        let fleet = self.fleet()?;
         let now = self.deps.clock.now();
         let advert = {
             let mut state = self.state();
@@ -145,6 +157,7 @@ impl Admission for Handle {
             let mut free = state.ledger.free(self.deps.clock.monotonic());
             free.disk = free.disk.min(on_disk);
             NodeAdvert {
+                fleet,
                 seq: state.last_advert,
                 node: self.deps.node.id,
                 at: now,
@@ -257,13 +270,16 @@ impl Admission for Handle {
             return Err(internal("a VM holds capacity without a record"));
         };
         failpoint!("create.after_reserve");
-        let reservation = sign(self, &self.reservation(id, vm, body))?;
+        let reservation = sign(self, &self.reservation(id, vm, body)?)?;
         Ok(ReserveReply::Reserved(reservation))
     }
 
     async fn commit(&self, reservation: Signed<Reservation>) -> Result<CommitReply, Problem> {
         let own_key = self.deps.node.signer.public();
         let reservation = reservation.verify(&own_key)?.into_inner();
+        if reservation.fleet != self.fleet()? {
+            return Err(VerifyError::WrongFleet.into());
+        }
         let vm = reservation.vm;
         if let Ok(stored) = self.row(vm).await {
             return Ok(CommitReply::Committed(stored.record.signed));
