@@ -23,6 +23,7 @@
       ];
       imports = [
         ./nix/rust.nix
+        ./nix/devshell.nix
       ];
     };
 }
