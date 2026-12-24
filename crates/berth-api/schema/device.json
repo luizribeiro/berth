@@ -3,7 +3,7 @@
   "title": "DeviceSpec",
   "type": "object",
   "properties": {
-    "notAfter": {
+    "expiresAt": {
       "anyOf": [
         {
           "$ref": "#/$defs/UnixMillis"
@@ -16,10 +16,6 @@
     },
     "publicKey": {
       "$ref": "#/$defs/PublicKey"
-    },
-    "revoked": {
-      "type": "boolean",
-      "default": false
     },
     "rolesCeiling": {
       "description": "The device can do nothing that this role lacks, whatever its user may do.",

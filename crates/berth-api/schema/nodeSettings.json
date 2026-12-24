@@ -17,12 +17,6 @@
       "type": "boolean",
       "default": true
     },
-    "quoteTimeoutMs": {
-      "type": "integer",
-      "format": "uint32",
-      "default": 800,
-      "minimum": 0
-    },
     "relay": {
       "description": "Runs a relay on this node when set.",
       "anyOf": [

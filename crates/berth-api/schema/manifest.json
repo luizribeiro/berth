@@ -873,7 +873,7 @@
     "DeviceSpec": {
       "type": "object",
       "properties": {
-        "notAfter": {
+        "expiresAt": {
           "anyOf": [
             {
               "$ref": "#/$defs/UnixMillis"
@@ -886,10 +886,6 @@
         },
         "publicKey": {
           "$ref": "#/$defs/PublicKey"
-        },
-        "revoked": {
-          "type": "boolean",
-          "default": false
         },
         "rolesCeiling": {
           "description": "The device can do nothing that this role lacks, whatever its user may do.",
@@ -1289,12 +1285,6 @@
           "description": "Whether guests may talk to the API at all.",
           "type": "boolean",
           "default": true
-        },
-        "quoteTimeoutMs": {
-          "type": "integer",
-          "format": "uint32",
-          "default": 800,
-          "minimum": 0
         },
         "relay": {
           "description": "Runs a relay on this node when set.",
@@ -1905,10 +1895,6 @@
         },
         "publicKey": {
           "$ref": "#/$defs/PublicKey"
-        },
-        "revoked": {
-          "type": "boolean",
-          "default": false
         },
         "roles": {
           "type": "array",

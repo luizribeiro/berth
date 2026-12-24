@@ -729,6 +729,24 @@
         "additionalProperties": false,
         "description": "Lets the node that will run a VM check for itself who asked for it.",
         "properties": {
+          "headers": {
+            "default": [],
+            "description": "The headers of the request that the proof covers, from [`berth_auth::covered_headers`].",
+            "items": {
+              "maxItems": 2,
+              "minItems": 2,
+              "prefixItems": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "string"
+                }
+              ],
+              "type": "array"
+            },
+            "type": "array"
+          },
           "lease": {
             "anyOf": [
               {
@@ -1045,12 +1063,6 @@
       "CommitReply": {
         "oneOf": [
           {
-            "enum": [
-              "expired"
-            ],
-            "type": "string"
-          },
-          {
             "additionalProperties": false,
             "properties": {
               "committed": {
@@ -1073,6 +1085,16 @@
               "refuse"
             ],
             "type": "object"
+          },
+          {
+            "const": "expired",
+            "description": "Nothing was made and nothing will be.",
+            "type": "string"
+          },
+          {
+            "const": "pending",
+            "description": "An earlier commit of the same reservation is not finished. The outcome will tell.",
+            "type": "string"
           }
         ]
       },
@@ -1508,7 +1530,7 @@
       "DeviceSpec": {
         "additionalProperties": false,
         "properties": {
-          "notAfter": {
+          "expiresAt": {
             "anyOf": [
               {
                 "$ref": "#/components/schemas/UnixMillis"
@@ -1521,10 +1543,6 @@
           },
           "publicKey": {
             "$ref": "#/components/schemas/PublicKey"
-          },
-          "revoked": {
-            "default": false,
-            "type": "boolean"
           },
           "rolesCeiling": {
             "anyOf": [
@@ -1598,10 +1616,15 @@
         "properties": {
           "id": {
             "$ref": "#/components/schemas/DeviceId"
+          },
+          "revoked": {
+            "description": "For good. The name can be given to another key.",
+            "type": "boolean"
           }
         },
         "required": [
-          "id"
+          "id",
+          "revoked"
         ],
         "type": "object"
       },
@@ -2913,12 +2936,6 @@
             "default": true,
             "description": "Whether guests may talk to the API at all.",
             "type": "boolean"
-          },
-          "quoteTimeoutMs": {
-            "default": 800,
-            "format": "uint32",
-            "minimum": 0,
-            "type": "integer"
           },
           "relay": {
             "anyOf": [
@@ -4746,11 +4763,16 @@
             "uniqueItems": true
           },
           "storage": {
+            "additionalProperties": false,
             "description": "Disk needed in each storage pool.",
-            "items": {
-              "$ref": "#/components/schemas/StorageAdvert"
+            "patternProperties": {
+              "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$": {
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              }
             },
-            "type": "array"
+            "type": "object"
           }
         },
         "required": [
@@ -5351,23 +5373,6 @@
         ],
         "type": "object"
       },
-      "StorageAdvert": {
-        "properties": {
-          "free": {
-            "format": "uint64",
-            "minimum": 0,
-            "type": "integer"
-          },
-          "name": {
-            "$ref": "#/components/schemas/Name"
-          }
-        },
-        "required": [
-          "name",
-          "free"
-        ],
-        "type": "object"
-      },
       "StoragePoolSpec": {
         "additionalProperties": false,
         "properties": {
@@ -5586,10 +5591,6 @@
           "publicKey": {
             "$ref": "#/components/schemas/PublicKey"
           },
-          "revoked": {
-            "default": false,
-            "type": "boolean"
-          },
           "roles": {
             "default": [],
             "items": {
@@ -5654,10 +5655,15 @@
         "properties": {
           "id": {
             "$ref": "#/components/schemas/TokenId"
+          },
+          "revoked": {
+            "description": "For good. The name can be given to another key.",
+            "type": "boolean"
           }
         },
         "required": [
-          "id"
+          "id",
+          "revoked"
         ],
         "type": "object"
       },
@@ -6873,7 +6879,7 @@
             "$ref": "#/components/responses/Problem"
           }
         },
-        "summary": "Delete a device",
+        "summary": "Revoke a device for good and free its name",
         "tags": [
           "device"
         ],
@@ -8376,7 +8382,7 @@
             "$ref": "#/components/responses/Problem"
           }
         },
-        "summary": "Delete an API token",
+        "summary": "Revoke an API token for good and free its name",
         "tags": [
           "token"
         ],
@@ -9015,7 +9021,24 @@
     "/v1/fleet/claim": {
       "post": {
         "operationId": "fleet.claim",
-        "parameters": [],
+        "parameters": [
+          {
+            "description": "Whoever manages the object, such as `nix`",
+            "in": "header",
+            "name": "berth-manager",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Refuse if the object has another version",
+            "in": "header",
+            "name": "if-match",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -9087,7 +9110,24 @@
       },
       "post": {
         "operationId": "invite.create",
-        "parameters": [],
+        "parameters": [
+          {
+            "description": "Whoever manages the object, such as `nix`",
+            "in": "header",
+            "name": "berth-manager",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Refuse if the object has another version",
+            "in": "header",
+            "name": "if-match",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -9183,7 +9223,24 @@
     "/v1/fleet/join": {
       "post": {
         "operationId": "fleet.join",
-        "parameters": [],
+        "parameters": [
+          {
+            "description": "Whoever manages the object, such as `nix`",
+            "in": "header",
+            "name": "berth-manager",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Refuse if the object has another version",
+            "in": "header",
+            "name": "if-match",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
