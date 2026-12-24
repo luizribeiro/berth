@@ -10,7 +10,7 @@ mod select;
 mod sign;
 
 pub use client::{ApiStream, Client, ConnectOptions, Upload};
-pub use context::{Context, ContextStore, KeyRef};
+pub use context::{Context, ContextStore, KeyKind, KeyRef, load_key, save_key};
 pub use error::ClientError;
-pub use select::{GUEST_SOCKET, Selection, SelectionInput, select};
+pub use select::{GUEST_SOCKET, SYSTEM_SOCKET, Selection, SelectionInput, select};
 pub use sign::{ProofScope, RequestSigner};

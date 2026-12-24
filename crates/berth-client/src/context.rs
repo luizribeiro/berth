@@ -1,15 +1,26 @@
-use std::path::{Path, PathBuf};
+use std::{
+    fs::{self, DirBuilder, File},
+    io::{self, Read, Write},
+    os::unix::fs::{DirBuilderExt, PermissionsExt},
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use berth_auth::{PublicKey, SoftwareKey};
 use berth_fleet_core::{NodeAddr, RelayRecord};
 use berth_types::{FleetId, Name};
 use serde::{Deserialize, Serialize};
+use tempfile::NamedTempFile;
+use zeroize::Zeroizing;
 
-use crate::ClientError;
+use crate::{ClientError, RequestSigner};
+
+/// Larger than any context or key, and small enough to read at once.
+const MAX_FILE: u64 = 1 << 20;
 
 /// A fleet this device may use, and what it trusted when it logged in.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct Context {
     pub name: Name,
     pub fleet: FleetId,
@@ -20,18 +31,82 @@ pub struct Context {
     pub authorities: Vec<PublicKey>,
 }
 
-/// Where the device's private key is. The key itself never appears in a context.
+impl Context {
+    /// Loads the key that signs for this context.
+    pub fn signer(&self) -> Result<RequestSigner, ClientError> {
+        let key = Arc::new(self.signer.load()?);
+        Ok(match self.signer.kind {
+            KeyKind::Device => RequestSigner::device(self.fleet, key),
+            KeyKind::Token => RequestSigner::token(self.fleet, key),
+        })
+    }
+}
+
+/// Where the private key is. The key itself never appears in a context.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub enum KeyRef {
-    File(PathBuf),
+pub struct KeyRef {
+    pub kind: KeyKind,
+    pub file: PathBuf,
+}
+
+/// The same key would have another id as a device than as a token.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum KeyKind {
+    Device,
+    Token,
 }
 
 impl KeyRef {
     /// Refuses a key file that others can read.
     pub fn load(&self) -> Result<SoftwareKey, ClientError> {
-        todo!()
+        load_key(&self.file)
     }
+}
+
+pub fn load_key(path: &Path) -> Result<SoftwareKey, ClientError> {
+    let invalid = |why: &dyn std::fmt::Display| {
+        ClientError::Context(format!("the key {}: {why}", path.display()))
+    };
+    let file = File::open(path).map_err(|error| invalid(&error))?;
+    let mode = file.metadata()?.permissions().mode() & 0o777;
+    if mode & 0o077 != 0 {
+        return Err(invalid(&format_args!(
+            "other users can read it (mode {mode:o}); it must be 600"
+        )));
+    }
+    let mut pem = Zeroizing::new(String::new());
+    file.take(MAX_FILE).read_to_string(&mut pem)?;
+    SoftwareKey::from_pem(&pem).map_err(|error| invalid(&error))
+}
+
+/// Stores a new key that only its owner can read. Never overwrites: whoever loses a key loses
+/// what it opens.
+pub fn save_key(path: &Path, key: &SoftwareKey) -> Result<(), ClientError> {
+    let file = private_file(path, key.to_pem()?.as_bytes())?;
+    file.persist_noclobber(path).map_err(|error| {
+        ClientError::Context(format!("the key {}: {}", path.display(), error.error))
+    })?;
+    Ok(())
+}
+
+/// A complete, synced file next to `path`, readable by its owner only, ready to be renamed.
+fn private_file(path: &Path, content: &[u8]) -> io::Result<NamedTempFile> {
+    let directory = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
+    DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(directory)?;
+    let mut file = NamedTempFile::new_in(directory)?;
+    file.write_all(content)?;
+    file.as_file().sync_all()?;
+    Ok(file)
+}
+
+fn replace(path: &Path, content: &[u8]) -> io::Result<()> {
+    private_file(path, content)?.persist(path)?;
+    Ok(())
 }
 
 /// The contexts in the user's configuration directory.
@@ -50,26 +125,239 @@ impl ContextStore {
     }
 
     pub fn list(&self) -> Result<Vec<Context>, ClientError> {
-        todo!()
+        let files = match fs::read_dir(self.contexts()) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            files => files?,
+        };
+        let mut names = Vec::new();
+        for file in files {
+            let name = file?.file_name();
+            let name = name.to_str().and_then(|name| name.strip_suffix(".toml"));
+            names.extend(name.and_then(|name| name.parse::<Name>().ok()));
+        }
+        names.sort();
+        names.iter().map(|name| self.get(name)).collect()
     }
 
-    pub fn get(&self, _name: &Name) -> Result<Context, ClientError> {
-        todo!()
+    pub fn get(&self, name: &Name) -> Result<Context, ClientError> {
+        let path = self.file(name);
+        let file = match File::open(&path) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                return Err(ClientError::Context(format!("there is no context {name}")));
+            }
+            file => file?,
+        };
+        let mut text = String::new();
+        file.take(MAX_FILE).read_to_string(&mut text)?;
+        let context: Context = toml::from_str(&text)
+            .map_err(|error| ClientError::Context(format!("{}: {error}", path.display())))?;
+        if context.name != *name {
+            return Err(ClientError::Context(format!(
+                "{} is named {} inside",
+                path.display(),
+                context.name
+            )));
+        }
+        Ok(context)
     }
 
-    pub fn put(&self, _context: &Context) -> Result<(), ClientError> {
-        todo!()
+    pub fn put(&self, context: &Context) -> Result<(), ClientError> {
+        let text = toml::to_string(context)
+            .map_err(|error| ClientError::Context(format!("cannot be written: {error}")))?;
+        Ok(replace(&self.file(&context.name), text.as_bytes())?)
     }
 
-    pub fn delete(&self, _name: &Name) -> Result<(), ClientError> {
-        todo!()
+    /// Also forgets that it was the current one. The key stays.
+    pub fn delete(&self, name: &Name) -> Result<(), ClientError> {
+        self.get(name)?;
+        if self.current()?.as_ref() == Some(name) {
+            fs::remove_file(self.current_file())?;
+        }
+        Ok(fs::remove_file(self.file(name))?)
     }
 
     pub fn current(&self) -> Result<Option<Name>, ClientError> {
-        todo!()
+        match fs::read_to_string(self.current_file()) {
+            Ok(name) => name.trim().parse().map(Some).map_err(|error| {
+                ClientError::Context(format!("{}: {error}", self.current_file().display()))
+            }),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error.into()),
+        }
     }
 
-    pub fn set_current(&self, _name: &Name) -> Result<(), ClientError> {
-        todo!()
+    pub fn set_current(&self, name: &Name) -> Result<(), ClientError> {
+        self.get(name)?;
+        Ok(replace(
+            &self.current_file(),
+            format!("{name}\n").as_bytes(),
+        )?)
+    }
+
+    fn contexts(&self) -> PathBuf {
+        self.dir.join("contexts")
+    }
+
+    fn file(&self, name: &Name) -> PathBuf {
+        self.contexts().join(format!("{name}.toml"))
+    }
+
+    fn current_file(&self) -> PathBuf {
+        self.dir.join("current-context")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use berth_auth::{Signer, SignerId};
+    use berth_types::NodeId;
+    use tempfile::TempDir;
+
+    use super::*;
+
+    fn context(name: &str, key: &Path) -> Context {
+        let relay = RelayRecord {
+            name: "home".parse().unwrap(),
+            url: "https://relay.example:8443".into(),
+            host_hints: vec!["192.0.2.1".parse().unwrap()],
+            node: None,
+            disabled: false,
+        };
+        Context {
+            name: name.parse().unwrap(),
+            fleet: FleetId::new([1; 16]),
+            signer: KeyRef {
+                kind: KeyKind::Device,
+                file: key.to_owned(),
+            },
+            user: "ana".parse().unwrap(),
+            nodes: vec![NodeAddr {
+                node: NodeId::new([2; 16]),
+                transport_key: [3; 32],
+                direct: vec!["192.0.2.1:7000".parse().unwrap()],
+                relays: vec![relay.clone()],
+            }],
+            relays: vec![relay],
+            authorities: Vec::new(),
+        }
+    }
+
+    fn store() -> (TempDir, ContextStore) {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ContextStore::new(dir.path().join("berth"));
+        (dir, store)
+    }
+
+    fn mode(path: &Path) -> u32 {
+        fs::metadata(path).unwrap().permissions().mode() & 0o777
+    }
+
+    #[test]
+    fn contexts_survive_a_round_trip_and_are_private() {
+        let (_dir, store) = store();
+        assert_eq!(store.list().unwrap(), []);
+        let (b, a) = (context("b", Path::new("/k")), context("a", Path::new("/k")));
+        store.put(&b).unwrap();
+        store.put(&a).unwrap();
+        assert_eq!(store.get(&b.name).unwrap(), b);
+        assert_eq!(store.list().unwrap(), [a, b.clone()]);
+        assert_eq!(mode(&store.file(&b.name)), 0o600);
+        assert_eq!(mode(store.dir()), 0o700);
+    }
+
+    #[test]
+    fn replacing_a_context_leaves_nothing_else_behind() {
+        let (_dir, store) = store();
+        let mut context = context("a", Path::new("/k"));
+        store.put(&context).unwrap();
+        context.user = "eva".parse().unwrap();
+        store.put(&context).unwrap();
+        assert_eq!(store.get(&context.name).unwrap(), context);
+        assert_eq!(fs::read_dir(store.contexts()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn the_current_context_must_exist_and_goes_away_with_it() {
+        let (_dir, store) = store();
+        let name: Name = "a".parse().unwrap();
+        assert_eq!(store.current().unwrap(), None);
+        assert!(store.set_current(&name).is_err());
+        store.put(&context("a", Path::new("/k"))).unwrap();
+        store.set_current(&name).unwrap();
+        assert_eq!(store.current().unwrap(), Some(name.clone()));
+        store.delete(&name).unwrap();
+        assert_eq!(store.current().unwrap(), None);
+        assert!(store.get(&name).is_err());
+        assert!(store.delete(&name).is_err());
+    }
+
+    #[test]
+    fn a_damaged_context_is_reported_with_its_file() {
+        let (_dir, store) = store();
+        store.put(&context("a", Path::new("/k"))).unwrap();
+        fs::rename(
+            store.file(&"a".parse().unwrap()),
+            store.file(&"b".parse().unwrap()),
+        )
+        .unwrap();
+        for text in [None, Some("name = 1")] {
+            let file = store.file(&"b".parse().unwrap());
+            if let Some(text) = text {
+                fs::write(&file, text).unwrap();
+            }
+            let error = store.list().unwrap_err().to_string();
+            assert!(error.contains("b.toml"), "{error}");
+        }
+    }
+
+    #[test]
+    fn fields_of_a_newer_release_are_ignored() {
+        let (_dir, store) = store();
+        let context = context("a", Path::new("/k"));
+        store.put(&context).unwrap();
+        let file = store.file(&context.name);
+        let text = fs::read_to_string(&file).unwrap();
+        fs::write(&file, format!("colour = \"blue\"\n{text}")).unwrap();
+        assert_eq!(store.get(&context.name).unwrap(), context);
+    }
+
+    #[test]
+    fn a_key_is_private_and_never_replaced() {
+        let (dir, _) = store();
+        let path = dir.path().join("keys/laptop.pem");
+        let key = SoftwareKey::from_secret(&[1; 32]).unwrap();
+        save_key(&path, &key).unwrap();
+        assert_eq!(mode(&path), 0o600);
+        assert_eq!(load_key(&path).unwrap().public(), key.public());
+
+        let other = SoftwareKey::from_secret(&[2; 32]).unwrap();
+        assert!(save_key(&path, &other).is_err());
+        assert_eq!(load_key(&path).unwrap().public(), key.public());
+        assert_eq!(fs::read_dir(path.parent().unwrap()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn a_key_that_others_can_read_is_refused() {
+        let (dir, _) = store();
+        let path = dir.path().join("key.pem");
+        save_key(&path, &SoftwareKey::from_secret(&[1; 32]).unwrap()).unwrap();
+        for bad in [0o640, 0o604, 0o620] {
+            fs::set_permissions(&path, fs::Permissions::from_mode(bad)).unwrap();
+            let error = load_key(&path).err().unwrap().to_string();
+            assert!(error.contains("must be 600"), "{error}");
+        }
+    }
+
+    #[test]
+    fn the_same_key_has_another_id_as_a_token() {
+        let (dir, _) = store();
+        let path = dir.path().join("key.pem");
+        save_key(&path, &SoftwareKey::from_secret(&[1; 32]).unwrap()).unwrap();
+        let mut context = context("a", &path);
+        let device = context.signer().unwrap().id();
+        context.signer.kind = KeyKind::Token;
+        let token = context.signer().unwrap().id();
+        assert!(matches!(device, SignerId::Device(_)), "{device:?}");
+        assert!(matches!(token, SignerId::Token(_)), "{token:?}");
     }
 }

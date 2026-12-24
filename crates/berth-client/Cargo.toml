@@ -24,10 +24,10 @@ http-body-util.workspace = true
 hyper.workspace = true
 hyper-util.workspace = true
 rand.workspace = true
-rustix = { workspace = true, features = ["fs"] }
 serde.workspace = true
 serde_json.workspace = true
 serde_urlencoded.workspace = true
+tempfile.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = [
   "fs",
@@ -43,7 +43,6 @@ tracing.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]
-tempfile.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 
 [lints]
