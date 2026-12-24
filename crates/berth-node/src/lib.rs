@@ -1,31 +1,114 @@
 //! Owns the records of the VMs that run here. VMMs are systemd units, so they outlive this process.
 
 mod admission;
+mod operations;
+mod platform;
+mod records;
+mod render;
+mod view;
 mod vms;
 
-use std::sync::Arc;
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
+};
 
-use berth_auth::SystemAuthority;
+use berth_api::{OpState, Problem, ProblemCode};
+use berth_auth::{Principal, SystemAuthority};
+use berth_node_core::{Ledger, Origin};
 use berth_service::{Admission, Deps, VmService};
+use berth_types::{Blake3, UnixMillis, VmId};
+
+use admission::Pending;
+use platform::Platform;
+use records::{OperationRow, VmRow};
 
 pub struct NodeServices {
     pub vms: Arc<dyn VmService>,
     pub admission: Arc<dyn Admission>,
 }
 
+/// Counts what the VMs of this node hold, and continues the operations that were cut short.
 /// `authority` lets the node act on its own: it ends VMs whose time is up, and restarts others.
-pub fn new(deps: Deps, authority: SystemAuthority) -> NodeServices {
+pub async fn new(deps: Deps, authority: SystemAuthority) -> Result<NodeServices, Problem> {
+    let platform = Platform::detect(&deps).await?;
+    let (vms, operations) = deps
+        .store
+        .read(|tx| Ok((tx.list::<VmRow>()?, tx.list::<OperationRow>()?)))
+        .await?;
+    let mut ledger = Ledger::new(platform.capacity, DYNAMIC_PORTS);
+    for vm in vms {
+        ledger.adopt(vm.record.id, vm.record.holding());
+    }
     let node = Arc::new(Node {
-        _deps: deps,
+        started: deps.clock.now(),
+        state: Mutex::new(State {
+            ledger,
+            pending: BTreeMap::new(),
+            last_advert: 0,
+        }),
+        platform,
+        deps,
         _authority: authority,
     });
-    NodeServices {
+    for row in operations {
+        if row.record.operation.state == OpState::Running {
+            node.clone().run(row.record);
+        }
+    }
+    let node = Arc::new(Handle(node));
+    Ok(NodeServices {
         vms: node.clone(),
         admission: node,
+    })
+}
+
+/// What the services hold, so that an operation can outlive the request that began it.
+struct Handle(Arc<Node>);
+
+impl std::ops::Deref for Handle {
+    type Target = Arc<Node>;
+
+    fn deref(&self) -> &Arc<Node> {
+        &self.0
     }
 }
 
+/// Host ports for forwards that do not choose one.
+const DYNAMIC_PORTS: std::ops::RangeInclusive<u16> = 30_000..=32_767;
+
 struct Node {
-    _deps: Deps,
+    deps: Deps,
+    platform: Platform,
+    /// Requests that were signed before this may have been used already.
+    started: UnixMillis,
+    state: Mutex<State>,
     _authority: SystemAuthority,
+}
+
+struct State {
+    ledger: Ledger,
+    /// Creates that this node promised to accept.
+    pending: BTreeMap<VmId, Pending>,
+    last_advert: u64,
+}
+
+impl Node {
+    /// Never held across an await.
+    fn state(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+fn internal(what: impl Into<String>) -> Problem {
+    Problem::new(ProblemCode::Internal, what)
+}
+
+/// Names a principal in records, to tell a repeated create from somebody else's.
+fn asked_by(principal: &Principal) -> Result<String, Problem> {
+    serde_json::to_string(principal).map_err(|error| internal(error.to_string()))
+}
+
+fn origin(asked_by: &str, body: &Blake3) -> Origin {
+    Origin::new(asked_by, body)
 }
