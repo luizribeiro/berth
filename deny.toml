@@ -22,6 +22,8 @@ allow = [
   "Unicode-3.0",
   "Zlib",
   "CC0-1.0",
+  # The Mozilla root certificate data in webpki-roots.
+  "CDLA-Permissive-2.0",
 ]
 unused-allowed-license = "allow"
 private = { ignore = true }
