@@ -8,4 +8,5 @@ targets = [
   "x86_64-unknown-linux-musl",
   "aarch64-unknown-linux-musl",
   "aarch64-apple-darwin",
+  "wasm32-unknown-unknown",
 ]
