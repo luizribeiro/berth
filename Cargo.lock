@@ -151,6 +151,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "berth-ops"
+version = "0.1.0"
+dependencies = [
+ "berth-agent-proto",
+ "berth-api",
+ "berth-fleet-core",
+ "berth-privd-proto",
+ "berth-spec",
+ "berth-types",
+ "berth-vmm-proto",
+ "proptest",
+ "serde",
+]
+
+[[package]]
 name = "berth-privd-proto"
 version = "0.1.0"
 dependencies = [

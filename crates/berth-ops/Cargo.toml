@@ -1,0 +1,23 @@
+[package]
+name = "berth-ops"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "Long-running VM operations as state machines without I/O"
+
+[dependencies]
+berth-agent-proto.workspace = true
+berth-api.workspace = true
+berth-fleet-core.workspace = true
+berth-privd-proto.workspace = true
+berth-spec.workspace = true
+berth-types.workspace = true
+berth-vmm-proto.workspace = true
+serde.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+
+[lints]
+workspace = true
