@@ -134,3 +134,16 @@ proptest! {
         let _ = (text.parse::<Mac>(), text.parse::<SemVer>(), text.parse::<VmId>());
     }
 }
+
+berth_types::keyed_enum!(Verb {
+    Read => "vm.read",
+    Delete => "vm.delete",
+});
+
+#[test]
+fn keyed_enums_use_their_key_on_the_wire() {
+    for verb in Verb::ALL {
+        round_trips(verb, &format!("\"{}\"", verb.key()));
+    }
+    assert!(serde_json::from_str::<Verb>("\"Read\"").is_err());
+}

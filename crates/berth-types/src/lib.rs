@@ -3,6 +3,7 @@
 mod digest;
 mod error;
 mod ids;
+mod keyed;
 mod names;
 mod net;
 mod platform;

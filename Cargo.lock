@@ -25,7 +25,6 @@ dependencies = [
  "berth-types",
  "schemars",
  "serde",
- "serde_json",
 ]
 
 [[package]]

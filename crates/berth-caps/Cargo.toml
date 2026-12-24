@@ -13,7 +13,6 @@ schema = ["berth-types/schema", "dep:schemars"]
 berth-types.workspace = true
 schemars = { workspace = true, optional = true }
 serde.workspace = true
-serde_json.workspace = true
 
 [lints]
 workspace = true

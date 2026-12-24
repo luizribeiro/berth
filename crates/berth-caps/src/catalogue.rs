@@ -1,11 +1,8 @@
-use std::{collections::BTreeSet, fmt, str::FromStr};
-
-use berth_types::ParseError;
+use std::collections::BTreeSet;
 
 pub type CapSet = BTreeSet<Cap>;
 
 pub struct CapMeta {
-    pub key: &'static str,
     pub requires: &'static [Cap],
     pub doc: &'static str,
 }
@@ -13,49 +10,21 @@ pub struct CapMeta {
 /// Generates [`Cap`]. The key is the capability's wire name and the id of its conformance group.
 macro_rules! caps {
     ($($variant:ident => $key:literal [$($requires:ident),*], $doc:literal;)*) => {
-        #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-        #[non_exhaustive]
-        pub enum Cap {
-            $(#[doc = $doc] $variant,)*
-        }
+        berth_types::keyed_enum!(
+            #[non_exhaustive]
+            Cap {
+                $(#[doc = $doc] $variant => $key,)*
+            }
+        );
 
         impl Cap {
-            pub const ALL: &'static [Self] = &[$(Self::$variant),*];
-
             pub const fn meta(self) -> &'static CapMeta {
                 match self {
                     $(Self::$variant => &CapMeta {
-                        key: $key,
                         requires: &[$(Self::$requires),*],
                         doc: $doc,
                     },)*
                 }
-            }
-
-            pub const fn key(self) -> &'static str {
-                self.meta().key
-            }
-        }
-
-        impl FromStr for Cap {
-            type Err = ParseError;
-
-            fn from_str(text: &str) -> Result<Self, ParseError> {
-                match text {
-                    $($key => Ok(Self::$variant),)*
-                    _ => Err(ParseError::new("Cap", "unknown capability key")),
-                }
-            }
-        }
-
-        #[cfg(feature = "schema")]
-        impl schemars::JsonSchema for Cap {
-            fn schema_name() -> std::borrow::Cow<'static, str> {
-                "Cap".into()
-            }
-
-            fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
-                schemars::json_schema!({ "type": "string", "enum": [$($key),*] })
             }
         }
     };
@@ -79,42 +48,14 @@ caps! {
     GuestPanicEvent => "stop.cause.panic" [], "A guest panic is reported as such.";
 }
 
-impl fmt::Display for Cap {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.key())
-    }
-}
-
-impl serde::Serialize for Cap {
-    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        s.collect_str(self)
-    }
-}
-
-impl<'de> serde::Deserialize<'de> for Cap {
-    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        String::deserialize(d)?
-            .parse()
-            .map_err(serde::de::Error::custom)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn keys_are_unique_and_parse_back() {
+    fn keys_are_unique() {
         let keys: BTreeSet<_> = Cap::ALL.iter().map(|cap| cap.key()).collect();
         assert_eq!(keys.len(), Cap::ALL.len());
-        for cap in Cap::ALL {
-            assert_eq!(cap.key().parse(), Ok(*cap));
-            assert_eq!(
-                serde_json::to_value(cap).unwrap(),
-                serde_json::json!(cap.key())
-            );
-        }
-        assert!("boot.floppy".parse::<Cap>().is_err());
     }
 
     #[test]
