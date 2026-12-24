@@ -1,5 +1,8 @@
 //! Images are verified before anything parses them, and parsed only by a separate process.
 
+mod addresses;
+#[allow(dead_code)]
+mod fetch;
 mod images;
 pub mod inspect;
 mod iso;
