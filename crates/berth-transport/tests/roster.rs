@@ -3,7 +3,10 @@
 
 mod fleet;
 
-use std::{fs, os::unix::fs::PermissionsExt};
+use std::{
+    fs,
+    os::unix::fs::{MetadataExt, PermissionsExt},
+};
 
 use berth_api::{RelayLimits, RelayServerSpec, RelayTls};
 use berth_fleet_core::{Admitted, HelloAudience, Removed};
@@ -117,8 +120,17 @@ fn the_relay_reads_what_berthd_wrote() {
 
     // The relay of a system service runs as another user of the same group.
     let mode = |path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
-    assert_eq!(mode(config.roster), 0o640);
+    assert_eq!(mode(config.roster.clone()), 0o640);
     assert_eq!(mode(refusals_log(directory.path())), 0o660);
+
+    // berthd describes the fleet again and again, and the relay looks only at new files.
+    let file = || fs::metadata(&config.roster).unwrap().ino();
+    let before = file();
+    write_relay_files(directory.path(), &server(), &fleet.chain()).unwrap();
+    assert_eq!(file(), before);
+    fleet.add_device(LAPTOP + 1);
+    write_relay_files(directory.path(), &server(), &fleet.chain()).unwrap();
+    assert_ne!(file(), before);
 }
 
 #[test]

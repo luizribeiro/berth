@@ -152,6 +152,10 @@ fn read(path: &Path, limit: u64) -> Result<Vec<u8>, RelayFilesError> {
 
 /// The relay reads whenever it likes, so it must never see half a file.
 fn replace(path: &Path, content: &[u8]) -> Result<(), RelayFilesError> {
+    // Every new file makes the relay verify the whole roster again.
+    if fs::read(path).is_ok_and(|old| old == content) {
+        return Ok(());
+    }
     let write = || {
         let directory = path.parent().unwrap_or(Path::new("."));
         let mut file = NamedTempFile::new_in(directory)?;
