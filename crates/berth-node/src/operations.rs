@@ -9,7 +9,8 @@ use berth_privd_proto::UnitState;
 use berth_service::{ImageSource, failpoint};
 use berth_spec::{DiskSource, ImageRef};
 use berth_store::{Expect, NewEvent, StoreError, Tx, Version, Versioned};
-use berth_types::{OperationId, UnixMillis, VmId};
+use berth_types::{Millis, OperationId, UnixMillis, VmId};
+use tokio::task::JoinHandle;
 
 use crate::{
     Node, internal,
@@ -66,6 +67,12 @@ impl Drop for Claim {
     }
 }
 
+pub struct Begun {
+    pub operation: Operation,
+    /// Ends with the operation.
+    pub done: JoinHandle<()>,
+}
+
 impl Node {
     pub async fn row(&self, vm: VmId) -> Result<Versioned<VmRow>, Problem> {
         let key = vm.to_string();
@@ -106,7 +113,7 @@ impl Node {
         vm: VmId,
         if_match: Option<Version>,
         change: impl FnOnce(&mut VmRow) -> Result<Change, Problem> + Send + 'static,
-    ) -> Result<Operation, Problem> {
+    ) -> Result<Begun, Problem> {
         let node = self.clone();
         let begun = self.deps.store.write(move |tx| {
             let stored = tx.get::<VmRow>(&vm.to_string())?.ok_or_else(no_vm)?;
@@ -124,11 +131,10 @@ impl Node {
             Ok((operation, claim))
         });
         match begun.await {
-            Ok((row, claim)) => {
-                let operation = row.operation.clone();
-                self.clone().run(row, claim);
-                Ok(operation)
-            }
+            Ok((row, claim)) => Ok(Begun {
+                operation: row.operation.clone(),
+                done: self.clone().run(row, claim),
+            }),
             Err(error) => {
                 self.hold_as_recorded(vm).await;
                 Err(error.into())
@@ -152,7 +158,7 @@ impl Node {
     }
 
     /// Goes on without the caller. After a crash, the next berthd continues from the journal.
-    pub fn run(self: Arc<Self>, row: OperationRow, claim: Claim) {
+    pub fn run(self: Arc<Self>, row: OperationRow, claim: Claim) -> JoinHandle<()> {
         let id = row.operation.id;
         tokio::spawn(async move {
             let driven = self.drive(row).await;
@@ -164,7 +170,7 @@ impl Node {
                     tracing::error!(operation = %id, %problem, "cannot continue an operation");
                 }
             }
-        });
+        })
     }
 
     /// Continues an operation that nobody drives: berthd ended in the middle of it, or could not
@@ -456,3 +462,6 @@ async fn reached(kind: OpKind, record: &StepRecord) {
         _ => {}
     }
 }
+
+/// The longest that a write waits for its operation. The operation goes on.
+pub const PATIENCE: Millis = Millis(30_000);

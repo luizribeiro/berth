@@ -3,10 +3,10 @@
 
 mod common;
 
-use berth_api::{DesiredPower, OpState, Operation};
+use berth_api::{DesiredPower, OpKind, OpState, Operation, PatchVm};
 use berth_fleet_core::ReserveReply;
 use berth_privd_proto::{CoreRequest, HostRefusal, HostRequest, RefusalKind};
-use berth_service::{DeleteOptions, PowerOptions, PowerVerb};
+use berth_service::{DeleteOptions, PowerOptions, PowerVerb, WriteOptions};
 use berth_spec::VmPhase;
 use berth_types::{OperationId, VmId};
 use serde_json::{Value, json};
@@ -94,6 +94,35 @@ fn a_create_survives_a_crash_at_any_point() {
 }
 
 #[test]
+fn a_restart_with_new_hardware_survives_a_crash_at_any_point() {
+    let kills = killed_everywhere(
+        async |world, node| {
+            world.storage.add_volume("photos", 1).await;
+            let mut spec = spec();
+            spec["disks"]["photos"] = json!({ "source": { "volume": "photos" } });
+            let vm = id(&node.create("web", spec).await);
+            let patch = json!({ "disks": { "photos": null } });
+            let patched = node.patch(vm, patch, WriteOptions::default());
+            patched.await.unwrap();
+            vm
+        },
+        async |node, vm| begin_power(node, vm, PowerVerb::Restart).await,
+        async |world, node, vm| {
+            let vm = node.settled(vm, VmPhase::Running).await;
+            assert_eq!(vm.status.pending_restart, Vec::<String>::new());
+            let photos = json!({ "disks": { "photos": { "source": { "volume": "photos" } } } });
+            let other = node.create("other", photos).await;
+            let operation = delete(node, id(&other)).await;
+            node.finished(&operation).await;
+            let operation = delete(node, id(&vm)).await;
+            assert_eq!(node.finished(&operation).await.error, None);
+            assert_eq!(world.leftovers().len(), 2, "only the volume and its record");
+        },
+    );
+    assert!(kills > 4, "{kills}");
+}
+
+#[test]
 fn a_start_survives_a_crash_at_any_point() {
     let kills = killed_everywhere(
         async |_, node| {
@@ -120,6 +149,40 @@ fn a_stop_survives_a_crash_at_any_point() {
         },
     );
     assert!(kills > 0, "{kills}");
+}
+
+#[test]
+fn a_change_survives_a_crash_at_any_point() {
+    let kills = killed_everywhere(
+        async |_, node| id(&node.create("web", spec()).await),
+        async |node, vm| {
+            let patch = PatchVm {
+                labels: None,
+                spec: Some(json!({
+                    "memory": { "mib": 512 },
+                    "disks": { "more": { "source": "blank", "size": 1 } },
+                })),
+            };
+            let (vms, permit) = (node.vms.clone(), node.on("vm.patch", vm).await);
+            // It waits for its operation, which may never end.
+            tokio::spawn(async move {
+                let _ = vms.patch(&permit, patch, WriteOptions::default()).await;
+            });
+            node.eventually("the change begins", async || {
+                let all = node.vms.operations(&node.admin()).await.unwrap();
+                (all.into_iter()).find(|operation| operation.kind == OpKind::Reconfigure)
+            })
+            .await
+        },
+        async |world, node, vm| {
+            let changed = node.settled(vm, VmPhase::Running).await;
+            assert_eq!(changed.status.pending_restart, ["disks.more", "memory.mib"]);
+            let restarted = node.power(vm, PowerVerb::Restart).await;
+            assert_eq!(restarted.status.pending_restart, Vec::<String>::new());
+            all_is_well(world, node, vm).await;
+        },
+    );
+    assert!(kills > 1, "{kills}");
 }
 
 #[test]

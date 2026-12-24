@@ -5,10 +5,14 @@ mod common;
 
 use std::net::{Ipv4Addr, TcpListener};
 
-use berth_api::{LocateRequest, OpState, PatchVm, ProblemCode, PutVm, StopReason};
+use berth_api::{
+    Applied, LocateRequest, OpState, PatchVm, Problem, ProblemCode, PutVm, StopReason, Vm,
+};
 use berth_auth::{Principal, Target, VmClassTag, WorkloadId};
 use berth_fleet_core::ReserveReply;
-use berth_privd_proto::{CoreRequest, HostRequest, RenderedLaunch, UnitVerb};
+use berth_privd_proto::{
+    CoreRequest, HostRefusal, HostRequest, RefusalKind, RenderedLaunch, UnitVerb,
+};
 use berth_service::{DeleteOptions, PowerOptions, PowerVerb, StreamRequest, WriteOptions};
 use berth_spec::{VmPhase, VmSpec};
 use berth_types::{Labels, VmId, VmRef};
@@ -38,6 +42,222 @@ impl Node {
 
 fn forward(port: Value) -> Value {
     json!({ "lan": { "forwards": { "ssh": { "guestPort": 22, "hostPort": port } } } })
+}
+
+fn applies(world: &World) -> usize {
+    let requests = world.host.fake.requests();
+    let applies = requests
+        .iter()
+        .filter(|request| matches!(request, HostRequest::Core(CoreRequest::Apply { .. })));
+    applies.count()
+}
+
+#[tokio::test]
+async fn a_running_vm_gets_new_hardware_at_its_next_start() {
+    let world = World::new();
+    let node = world.boot().await;
+    let vm = node
+        .create("web", json!({ "memory": { "mib": 256 } }))
+        .await;
+    let (vm, first) = (id(&vm), vm.status.incarnation);
+
+    let change = json!({
+        "memory": { "mib": 512 },
+        "disks": { "data": { "source": "blank", "size": 1 } },
+        "ttlSeconds": 1_000_000,
+    });
+    let changed = node
+        .patch(vm, change.clone(), WriteOptions::default())
+        .await;
+    let Applied { changed, object } = changed.unwrap();
+    assert!(changed);
+    assert_eq!(object.status.pending_restart, ["disks.data", "memory.mib"]);
+    assert_eq!(
+        (
+            object.metadata.generation.0,
+            object.status.observed_generation.0
+        ),
+        (2, 1)
+    );
+    assert_eq!(object.status.incarnation, first, "nobody restarted the VM");
+    assert!(object.status.expires_at.is_some());
+    let again = node
+        .patch(vm, change, WriteOptions::default())
+        .await
+        .unwrap();
+    assert!(!again.changed);
+
+    let back = json!({ "memory": { "mib": 256 }, "disks": null });
+    let object = node
+        .patch(vm, back, WriteOptions::default())
+        .await
+        .unwrap()
+        .object;
+    assert_eq!(object.status.pending_restart, Vec::<String>::new());
+
+    let more = json!({ "memory": { "mib": 512 } });
+    node.patch(vm, more, WriteOptions::default()).await.unwrap();
+    let after = node.power(vm, PowerVerb::Restart).await;
+    assert_ne!(after.status.incarnation, first);
+    assert_eq!(after.status.pending_restart, Vec::<String>::new());
+    assert_eq!(after.status.observed_generation, after.metadata.generation);
+
+    node.delete(vm).await;
+    assert_eq!(world.leftovers(), Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn what_the_guest_cannot_see_changes_at_once() {
+    let world = World::new();
+    let node = world.boot().await;
+    let vm = id(&node.create("web", json!({})).await);
+    let before = applies(&world);
+    let change = json!({ "runStrategy": "manual", "ttlSeconds": 60 });
+    let after = node
+        .patch(vm, change, WriteOptions::default())
+        .await
+        .unwrap();
+    assert_eq!(after.object.status.pending_restart, Vec::<String>::new());
+    assert_eq!(after.object.metadata.generation.0, 2);
+    assert_eq!(after.object.status.observed_generation.0, 2);
+    assert_eq!(applies(&world), before);
+}
+
+#[tokio::test]
+async fn a_disk_keeps_its_data_and_a_vm_its_class() {
+    let world = World::new();
+    let node = world.boot().await;
+    let spec = json!({ "disks": { "data": { "source": "blank", "size": 1 } } });
+    let vm = id(&node.create("web", spec).await);
+    for (change, path) in [
+        (json!({ "class": "sandbox", "ttlSeconds": 60 }), "class"),
+        (
+            json!({ "disks": { "data": { "size": 2 } } }),
+            "disks.data.size",
+        ),
+        (
+            json!({ "disks": { "data": { "storage": "fast" } } }),
+            "disks.data.storage",
+        ),
+    ] {
+        let problem = node
+            .patch(vm, change, WriteOptions::default())
+            .await
+            .unwrap_err();
+        assert_eq!(problem.code, ProblemCode::Unprocessable, "{problem:?}");
+        assert!(
+            problem.fields.iter().any(|field| field.path == path),
+            "{problem:?}"
+        );
+    }
+    let named = json!({ "disks": { "root": { "source": { "image": "debian" } } } });
+    let problem = node
+        .patch(vm, named, WriteOptions::default())
+        .await
+        .unwrap_err();
+    assert_eq!(problem.fields[0].path, "disks.root.source");
+}
+
+#[tokio::test]
+async fn a_change_that_fails_leaves_the_vm_as_it_was() {
+    let world = World::new();
+    let node = world.boot().await;
+    let vm = id(&node
+        .create("web", json!({ "memory": { "mib": 256 } }))
+        .await);
+    let before = node.vm(vm).await;
+    let volumes = world.leftovers().len();
+    world.host.fake.refuse_next(
+        |request| matches!(request, HostRequest::Core(CoreRequest::Apply { .. })),
+        HostRefusal::new(RefusalKind::NoSpace, "the disk is full"),
+    );
+    let change = json!({
+        "memory": { "mib": 512 },
+        "disks": { "data": { "source": "blank", "size": 1 } },
+    });
+    let problem = node
+        .patch(vm, change, WriteOptions::default())
+        .await
+        .unwrap_err();
+    assert!(problem.detail.contains("the disk is full"), "{problem:?}");
+    let after = node.vm(vm).await;
+    assert_eq!(after.spec, before.spec);
+    assert_eq!(after.metadata.generation, before.metadata.generation);
+    assert!(!after.status.conditions.is_empty());
+    let restarted = node.power(vm, PowerVerb::Restart).await;
+    assert_eq!(restarted.status.conditions, []);
+    assert_eq!(world.leftovers().len(), volumes, "the new disk is gone");
+}
+
+#[tokio::test]
+async fn a_write_respects_versions_managers_and_dry_runs() {
+    let world = World::new();
+    let node = world.boot().await;
+    let vm = id(&node.create("web", json!({})).await);
+    let change = json!({ "ttlSeconds": 60 });
+    let code = |result: Result<Applied<Vm>, Problem>| result.unwrap_err().code;
+
+    let stale = WriteOptions {
+        if_match: Some("1".into()),
+        ..WriteOptions::default()
+    };
+    let result = node.patch(vm, change.clone(), stale).await;
+    assert_eq!(code(result), ProblemCode::PreconditionFailed);
+
+    let dry = WriteOptions {
+        dry_run: true,
+        ..WriteOptions::default()
+    };
+    let before = node.vm(vm).await;
+    let memory = json!({ "memory": { "mib": 512 } });
+    let result = node.patch(vm, memory, dry).await.unwrap();
+    assert!(result.changed);
+    assert_eq!(result.object.spec.memory.mib.0, 512);
+    assert_eq!(node.vm(vm).await, before);
+
+    let by = |manager: Option<&str>| WriteOptions {
+        manager: manager.map(name),
+        ..WriteOptions::default()
+    };
+    let result = node.patch(vm, change.clone(), by(Some("nix"))).await;
+    assert_eq!(code(result), ProblemCode::ExistsUnmanaged);
+    let adopt = WriteOptions {
+        adopt: true,
+        ..by(Some("nix"))
+    };
+    let adopted = node.patch(vm, change.clone(), adopt).await.unwrap().object;
+    assert_eq!(adopted.metadata.managed_by, Some(name("nix")));
+
+    let other = json!({ "ttlSeconds": 90 });
+    for manager in [None, Some("terraform")] {
+        let result = node.patch(vm, other.clone(), by(manager)).await;
+        assert_eq!(code(result), ProblemCode::ManagedByOther);
+    }
+    let permit = node.on("vm.delete", vm).await;
+    let deleted = node.vms.delete(&permit, DeleteOptions::default()).await;
+    assert_eq!(deleted.unwrap_err().code, ProblemCode::ManagedByOther);
+    node.patch(vm, other.clone(), by(Some("nix")))
+        .await
+        .unwrap();
+    // A verb is not a change of the object.
+    node.power(vm, PowerVerb::Restart).await;
+
+    let release = WriteOptions {
+        release: true,
+        ..by(Some("nix"))
+    };
+    let permit = node.on("vm.put", vm).await;
+    let put = PutVm {
+        labels: Labels::default(),
+        spec: VmSpec::default(),
+    };
+    let released = node.vms.put(&permit, put, release).await.unwrap().object;
+    assert_eq!(released.metadata.managed_by, None);
+    assert_eq!(
+        released.spec.ttl_seconds,
+        Some(90),
+        "only the manager changed"
+    );
 }
 
 fn launches(world: &World) -> Vec<RenderedLaunch> {
@@ -78,6 +298,22 @@ async fn deleting_a_vm_spares_the_volumes_of_others() {
         (*world.workload.released.lock().unwrap() == [vm, early]).then_some(())
     })
     .await;
+}
+
+#[tokio::test]
+async fn a_disk_that_is_removed_from_a_running_vm_goes_when_it_can() {
+    let world = World::new();
+    let node = world.boot().await;
+    world.storage.add_volume("photos", 1).await;
+    let spec = json!({ "disks": { "photos": { "source": { "volume": "photos" } } } });
+    let vm = id(&node.create("web", spec.clone()).await);
+    let without = json!({ "disks": { "photos": null } });
+    node.patch(vm, without, WriteOptions::default())
+        .await
+        .unwrap();
+    node.power(vm, PowerVerb::Restart).await;
+    // The volume is free now.
+    node.create("other", spec).await;
 }
 
 #[tokio::test]
@@ -191,6 +427,45 @@ async fn an_operation_says_which_steps_it_took() {
 }
 
 #[tokio::test]
+async fn a_node_tells_others_which_vms_it_has() {
+    let world = World::new();
+    let node = world.boot().await;
+    let vm = node.create("web", json!({})).await;
+    let [record] = &node.vms.records().await.unwrap()[..] else {
+        panic!("not one record");
+    };
+    let own_key = node.deps.node.signer.public();
+    let verified = record.clone().verify(&own_key).unwrap().into_inner();
+    assert_eq!((verified.vm, verified.node), (id(&vm), node.me()));
+    let before = verified.spec_hash;
+    let change = json!({ "ttlSeconds": 60 });
+    node.patch(id(&vm), change, WriteOptions::default())
+        .await
+        .unwrap();
+    let record = node.vms.records().await.unwrap().remove(0);
+    assert_ne!(record.peek_unverified().unwrap().spec_hash, before);
+
+    let roster = node.deps.late.fleet().unwrap().roster();
+    let peer = Principal::Node { node: node.me() };
+    let context = roster.auth(node.me(), node.deps.clock.now());
+    let target = Target::node(node.me(), roster.facts());
+    let permit = node.permit_for(&context, &peer, "noderpc.locate", &target, None);
+    for (vm, project, held) in [
+        ("web", "default", 1),
+        ("web", "lab", 0),
+        (vm.metadata.id.as_str(), "lab", 1),
+        ("other", "default", 0),
+    ] {
+        let request = LocateRequest {
+            vm: vm.parse().unwrap(),
+            project: name(project),
+        };
+        let reply = node.vms.held(&permit, request).await.unwrap();
+        assert_eq!(reply.records.len(), held, "{vm} in {project}");
+    }
+}
+
+#[tokio::test]
 async fn a_permit_reaches_only_its_own_vm_and_operation() {
     let world = World::new();
     let node = world.boot().await;
@@ -221,6 +496,28 @@ async fn a_permit_reaches_only_its_own_vm_and_operation() {
     assert_eq!(operation.vm, Some(vm));
     node.finished(&operation).await;
     assert_eq!(node.vm(other).await.status.phase, VmPhase::Running);
+}
+
+#[tokio::test]
+async fn starting_a_vm_that_runs_changes_nothing() {
+    let world = World::new();
+    let node = world.boot().await;
+    let small = json!({ "memory": { "mib": 256 } });
+    let vm = id(&node.create("web", small).await);
+    let more = json!({ "memory": { "mib": 512 } });
+    let before = node.patch(vm, more, WriteOptions::default()).await;
+    let before = before.unwrap().object.status;
+    assert_eq!(before.pending_restart, ["memory.mib"]);
+    world.host.fake.refuse_next(
+        |request| {
+            let is_unit = |verb: &UnitVerb| matches!(verb, UnitVerb::ResetFailed | UnitVerb::Start);
+            matches!(request, HostRequest::Core(CoreRequest::Unit { verb, .. }) if is_unit(verb))
+        },
+        HostRefusal::new(RefusalKind::Io, "systemd does not answer"),
+    );
+    let after = node.power(vm, PowerVerb::Start).await.status;
+    assert_eq!(after.incarnation, before.incarnation);
+    assert_eq!(after.pending_restart, before.pending_restart);
 }
 
 #[tokio::test]
@@ -344,6 +641,28 @@ async fn an_update_of_berth_reaches_a_vm_at_its_next_restart() {
     };
     assert_ne!(first.runtime, second.runtime);
     assert_eq!(first.vmm, second.vmm, "the guest sees the same hardware");
+}
+
+#[tokio::test]
+async fn an_update_that_would_change_the_hardware_of_a_guest_is_refused() {
+    let world = World::new();
+    let old = world.boot().await;
+    let before = old.create("web", json!({})).await;
+    let vm = id(&before);
+    let another = |row: &mut Value| row["definition"]["abi"]["platformRev"] = json!(77);
+    old.rewrite(vm, another).await;
+    world.host.update();
+    let node = world.boot().await;
+    let permit = node.on("vm.restart", vm).await;
+    let restart = node
+        .vms
+        .power(&permit, PowerVerb::Restart, PowerOptions::default());
+    assert_eq!(restart.await.unwrap_err().code, ProblemCode::AbiChanged);
+    let memory = json!({ "memory": { "mib": 512 } });
+    let change = node.patch(vm, memory, WriteOptions::default()).await;
+    assert_eq!(change.unwrap_err().code, ProblemCode::AbiChanged);
+    let after = node.vm(vm).await.status;
+    assert_eq!(after.incarnation, before.status.incarnation);
 }
 
 #[tokio::test]

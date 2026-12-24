@@ -18,9 +18,9 @@ use tokio::sync::mpsc;
 use crate::{
     Handle, Node,
     definition::graceful,
-    operations::{Change, no_vm},
+    operations::{Begun, Change, no_vm},
     platform::is_up,
-    reconfigure::{check_manager, version},
+    reconfigure::{check_manager, merge, version},
     records::{Before, Definition, OperationRow, VmRow},
 };
 
@@ -66,7 +66,7 @@ impl Node {
             };
             Ok(plan_power(row, verb, options, next, is_up))
         });
-        begun.await
+        begun.await.map(|begun| begun.operation)
     }
 
     pub async fn delete(
@@ -91,20 +91,22 @@ impl Node {
         }
         let vm = permit.vm_id()?;
         let expected = write.if_match.as_deref().map(version).transpose()?;
-        self.begin(vm, expected, move |row| {
-            check_manager(row, &write)?;
-            let graceful = if power_off {
-                Millis(0)
-            } else {
-                graceful(row.spec())
-            };
-            Ok(Change::from(VmOp::Delete {
-                vm,
-                graceful,
-                volumes: row.volumes(),
-            }))
-        })
-        .await
+        let begun: Begun = self
+            .begin(vm, expected, move |row| {
+                check_manager(row, &write)?;
+                let graceful = if power_off {
+                    Millis(0)
+                } else {
+                    graceful(row.spec())
+                };
+                Ok(Change::from(VmOp::Delete {
+                    vm,
+                    graceful,
+                    volumes: row.volumes(),
+                }))
+            })
+            .await?;
+        Ok(begun.operation)
     }
 }
 
@@ -209,21 +211,34 @@ impl VmService for Handle {
     async fn put(
         &self,
         permit: &Permit,
-        _vm: PutVm,
-        _options: WriteOptions,
+        vm: PutVm,
+        options: WriteOptions,
     ) -> Result<Applied<Vm>, Problem> {
         permit.require("vm.put")?;
-        Err(Problem::not_implemented("changing a VM"))
+        let PutVm { labels, spec } = vm;
+        self.write(permit, Some(labels), |_| Ok(spec), options)
+            .await
     }
 
     async fn patch(
         &self,
         permit: &Permit,
-        _patch: PatchVm,
-        _options: WriteOptions,
+        patch: PatchVm,
+        options: WriteOptions,
     ) -> Result<Applied<Vm>, Problem> {
         permit.require("vm.patch")?;
-        Err(Problem::not_implemented("changing a VM"))
+        let PatchVm { labels, spec } = patch;
+        let change = |current: &berth_spec::VmSpec| {
+            let Some(patch) = spec else {
+                return Ok(current.clone());
+            };
+            let invalid =
+                |error: serde_json::Error| Problem::new(ProblemCode::Invalid, error.to_string());
+            let mut spec = serde_json::to_value(current).map_err(invalid)?;
+            merge(&mut spec, patch);
+            serde_json::from_value(spec).map_err(invalid)
+        };
+        self.write(permit, labels, change, options).await
     }
 
     async fn delete(&self, permit: &Permit, options: DeleteOptions) -> Result<Operation, Problem> {
