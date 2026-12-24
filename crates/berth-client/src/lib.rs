@@ -3,11 +3,14 @@
 #![allow(clippy::todo)]
 
 mod client;
+mod clock;
 mod context;
 mod error;
 mod select;
+mod sign;
 
 pub use client::{ApiStream, Client, ConnectOptions, Upload};
 pub use context::{Context, ContextStore, KeyRef};
 pub use error::ClientError;
 pub use select::{GUEST_SOCKET, Selection, SelectionInput, select};
+pub use sign::{ProofScope, RequestSigner};
