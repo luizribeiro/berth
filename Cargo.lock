@@ -586,6 +586,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "berth-launch"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "berth-hostfx",
+ "berth-privd-proto",
+ "berth-types",
+ "postcard",
+ "rustix",
+ "tempfile",
+]
+
+[[package]]
 name = "berth-lower"
 version = "0.1.0"
 dependencies = [

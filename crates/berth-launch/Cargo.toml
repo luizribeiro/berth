@@ -1,0 +1,27 @@
+[package]
+name = "berth-launch"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "Starts one VMM from its applied launch file, without privileges it does not need"
+
+[dependencies]
+anyhow.workspace = true
+berth-hostfx.workspace = true
+berth-privd-proto.workspace = true
+berth-types.workspace = true
+postcard.workspace = true
+rustix = { workspace = true, features = [
+  "fs",
+  "mm",
+  "net",
+  "process",
+  "thread",
+] }
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true
