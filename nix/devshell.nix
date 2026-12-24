@@ -1,4 +1,7 @@
+{ inputs, ... }:
 {
+  imports = [ inputs.git-hooks.flakeModule ];
+
   perSystem =
     {
       config,
@@ -15,6 +18,12 @@
       };
     in
     {
+      pre-commit = {
+        # checks.treefmt already runs the same formatters.
+        check.enable = false;
+        settings.hooks.treefmt.enable = true;
+      };
+
       devShells.default = pkgs.mkShell {
         packages = [
           rustToolchain
@@ -36,6 +45,7 @@
           pkgs.mold
         ];
         env = lib.optionalAttrs isLinux fastLinkEnv;
+        shellHook = config.pre-commit.installationScript;
       };
     };
 }
