@@ -7,15 +7,19 @@ use std::{
     sync::{Arc, Mutex, MutexGuard},
 };
 
-use berth_api::{NodeSpec, Problem, ProblemCode, PutQuery, RelaySpec, StoragePoolSpec, VolumeSpec};
+use berth_api::{
+    ImageSpec, ImportQuery, NodeSettings, NodeSpec, Problem, ProblemCode, PutQuery, RelaySpec,
+    StoragePoolSpec, VolumeSpec,
+};
 use berth_auth::{
     AclSpec, Creator, DeviceSpec, GrantResolved, GrantSpec, GroupSpec, NodeFacts, Policy,
-    PolicyKind, PolicyObject, PolicySpec, ProjectSpec, RoleSpec, SoftwareKey, TokenSpec, UserSpec,
+    PolicyKind, PolicyObject, PolicySpec, ProjectSpec, RoleSpec, SignerId, SoftwareKey, TokenSpec,
+    UserSpec,
 };
 use berth_client::{Client, ConnectOptions, Context, KeyKind, KeyRef, RequestSigner};
 use berth_fleet_core::NodeAddr;
 use berth_transport::{MemoryTransport, ServerLimits, serve};
-use berth_types::{FleetId, Labels, Name, NodeId, UnixMillis};
+use berth_types::{FleetId, Labels, Name, NodeId, Sha256, UnixMillis};
 use bytes::Bytes;
 use http::{Method, Request, Response, StatusCode};
 use http_body_util::{BodyExt, Full};
@@ -53,10 +57,13 @@ type Reply = Result<(u16, Value), Problem>;
 pub struct State {
     /// By path. For the kinds with a project, that is always the default one.
     pub objects: BTreeMap<String, Value>,
+    pub revoked: BTreeSet<SignerId>,
+    pub uploads: BTreeMap<Sha256, usize>,
     /// `<method> <path>` and the refusal it gets.
     pub refuse: BTreeMap<String, Problem>,
     /// Refuses this many requests before it answers again.
     pub busy: u32,
+    pub tombstones: Vec<Value>,
     pub home: Option<NodeId>,
     /// The body of the last PUT of each path, dry runs included.
     pub puts: BTreeMap<String, Value>,
@@ -144,6 +151,11 @@ impl Node {
         let object = state.object(path, &body, manager.map(name));
         state.objects.insert(path.to_owned(), object);
     }
+
+    /// Changes an object as if something had happened to it.
+    pub fn edit(&self, path: &str, change: impl FnOnce(&mut Value)) {
+        change(self.state().objects.get_mut(path).unwrap());
+    }
 }
 
 struct Call {
@@ -206,6 +218,7 @@ fn split(path: &str) -> (&str, &str) {
 }
 
 const COLLECTIONS: &[(&str, &str)] = &[
+    ("/v1/images", "image"),
     ("/v1/volumes", "volume"),
     ("/v1/storage-pools", "storagePool"),
     ("/v1/nodes", "node"),
@@ -236,6 +249,18 @@ impl State {
         let collection = COLLECTIONS.iter().find(|(prefix, _)| *prefix == path);
         match (call.method.as_str(), path) {
             ("GET", "/v1/fleet") => Ok((200, self.fleet())),
+            ("GET", "/v1/fleet/roster") => {
+                let mut page = self.head();
+                // Nobody reads the genesis here.
+                page["genesis"] = self.tombstones.first().cloned().unwrap_or(json!(null));
+                page["changes"] = json!([]);
+                page["tombstones"] = json!(self.tombstones);
+                Ok((200, page))
+            }
+            ("POST", "/v1/fleet/roster") => {
+                self.tombstones.push(call.json()["tombstone"].clone());
+                Ok((200, self.head()))
+            }
             ("GET", _) if collection.is_some() => {
                 let objects = self.objects.iter();
                 let items: Vec<_> = objects
@@ -246,6 +271,17 @@ impl State {
             ("GET", _) => self.get(path).map(|object| (200, object)),
             ("PUT", _) => self.put(call),
             ("DELETE", _) => self.delete(call),
+            ("POST", _) if path.ends_with("/content") => self.import(call),
+            ("POST", _) if path.ends_with("/revoke") => {
+                let key = path.strip_suffix("/revoke").unwrap();
+                let key: SignerId = split(key).1.parse().unwrap();
+                let changed = if reads {
+                    !self.revoked.contains(&key)
+                } else {
+                    self.revoked.insert(key)
+                };
+                Ok((200, json!({ "changed": changed, "object": { "key": key } })))
+            }
             _ => panic!("unexpected request {request}"),
         }
     }
@@ -316,6 +352,14 @@ impl State {
             }
         }
         if !dry_run {
+            if collection == "/v1/images" {
+                object["status"] = status("image", &object["spec"]);
+                let sha256: Sha256 =
+                    serde_json::from_value(object["spec"]["sha256"].clone()).unwrap();
+                if object["spec"]["url"].is_null() && !self.uploads.contains_key(&sha256) {
+                    object["status"]["state"] = failed("was not uploaded");
+                }
+            }
             self.objects.insert(path.clone(), object.clone());
         }
         Ok((200, json!({ "changed": changed, "object": object })))
@@ -345,12 +389,38 @@ impl State {
         Ok((200, Value::Null))
     }
 
+    fn import(&mut self, call: &Call) -> Reply {
+        let query: ImportQuery = call.query();
+        let sha256 = query.sha256.unwrap();
+        assert_eq!(sha256, Sha256::of(&call.body));
+        let path = call.path.strip_suffix("/content").unwrap();
+        if let Some(old) = self.objects.get(path) {
+            let ours = old["metadata"]["managedBy"] == json!(call.manager);
+            if !ours && !query.adopt {
+                return Err(refuse(ProblemCode::ExistsUnmanaged, path));
+            }
+        }
+        self.uploads.insert(sha256, call.body.len());
+        let spec = json!({
+            "url": null, "sha256": sha256, "format": query.format,
+            "arch": query.arch, "storage": query.storage,
+        });
+        let object = self.object(path, &json!({ "spec": spec }), call.manager.clone());
+        self.objects.insert(path.to_owned(), object.clone());
+        Ok((201, object))
+    }
+
     /// What a request makes of an object, stored or not.
     fn object(&mut self, path: &str, body: &Value, manager: Option<Name>) -> Value {
         self.writes += 1;
         let (collection, own) = split(path);
+        let settings = path.ends_with("/settings");
         let kind = COLLECTIONS.iter().find(|(prefix, _)| *prefix == collection);
-        let kind = kind.unwrap().1;
+        let kind = if settings {
+            "nodeSettings"
+        } else {
+            kind.unwrap().1
+        };
         let project = (kind == "volume").then_some("default");
         let metadata = json!({
             "id": own,
@@ -471,9 +541,11 @@ fn normal(kind: &str, spec: &Value) -> Value {
         json!(serde_json::from_value::<S>(spec.clone()).unwrap())
     }
     match kind {
+        "image" => through::<ImageSpec>(spec),
         "volume" => through::<VolumeSpec>(spec),
         "storagePool" => through::<StoragePoolSpec>(spec),
         "node" => through::<NodeSpec>(spec),
+        "nodeSettings" => through::<NodeSettings>(spec),
         "project" => through::<ProjectSpec>(spec),
         "user" => through::<UserSpec>(spec),
         "group" => through::<GroupSpec>(spec),
@@ -487,9 +559,17 @@ fn normal(kind: &str, spec: &Value) -> Value {
     }
 }
 
+pub fn failed(reason: &str) -> Value {
+    json!({ "failed": { "reason": reason } })
+}
+
 fn status(kind: &str, spec: &Value) -> Value {
     let capacity = json!({ "vcpus": 4, "memory": 8192, "disk": 100 });
     match kind {
+        "image" => json!({
+            "state": "ready", "node": id(1), "size": 1, "virtualSize": 1,
+            "importedAt": 0, "usedBy": [],
+        }),
         "volume" => json!({
             "id": berth_types::VolumeId::new(UnixMillis(0), [1; 10]),
             "node": id(1), "attachedTo": null, "allocated": 0,

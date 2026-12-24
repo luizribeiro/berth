@@ -1,15 +1,16 @@
 use std::fmt::Debug;
 
 use berth_api::{
-    Applied, DeleteQuery, DeviceStatus, KeyEntry, ListQuery, Manifest, ManifestEntry, Metadata,
-    NamePath, NoBody, NoPath, NodePath, NodeSpec, PoolPath, ProjectEntry, PutKey, PutQuery,
-    PutRequest, RelaySpec, Resource, StoragePoolSpec, TokenStatus, VolumePath, VolumeSpec, ops::*,
+    Applied, DeleteQuery, DeviceStatus, ImagePath, ImageSpec, KeyEntry, ListQuery, Manifest,
+    ManifestEntry, ManifestImage, Metadata, NamePath, NoBody, NoPath, NodePath, NodeSpec, PoolPath,
+    ProjectEntry, PutKey, PutQuery, PutRequest, RelaySpec, Resource, StoragePoolSpec, TokenStatus,
+    VolumePath, VolumeSpec, ops::*,
 };
 use berth_auth::{
     AclSpec, DeviceSpec, GrantSpec, GroupSpec, NodeRef, ProjectSpec, RoleSpec, TokenSpec, UserSpec,
 };
 use berth_client::{Client, ClientError};
-use berth_types::{Labels, Name, VolumeRef};
+use berth_types::{Labels, Name, Sha256, VolumeRef};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -142,6 +143,14 @@ impl<S: Clone> Entry<PutKey<S>> for KeyEntry<S> {
     }
 }
 
+/// The digest of a local file must have been filled in.
+impl Entry<PutRequest<ImageSpec>> for ManifestImage {
+    fn wanted(&self, name: &Name) -> Wanted<PutRequest<ImageSpec>> {
+        let sha256 = self.sha256.unwrap_or(Sha256::new([0; 32]));
+        Wanted::new(None, name, self.adopt, self.put(sha256))
+    }
+}
+
 macro_rules! declarable {
     ($(
         $kind:ident($spec:ty, $body:ident) = $field:ident $name:literal, $reach:ident $({ $($extra:tt)* })?;
@@ -235,6 +244,9 @@ declarable! {
 
     StoragePools(StoragePoolSpec, PutRequest) = storage_pools "storagePools", Node;
     STORAGE_LIST STORAGE_PUT STORAGE_DELETE, name => PoolPath { pool: name.clone() }, |_| false;
+
+    Images(ImageSpec, PutRequest) = images "images", Node;
+    IMAGE_LIST IMAGE_PUT IMAGE_DELETE, name => ImagePath { image: name.clone() }, |_| false;
 
     Volumes(VolumeSpec, PutRequest) = volumes "volumes", Node;
     VOLUME_LIST VOLUME_PUT VOLUME_DELETE, name => VolumePath { volume: VolumeRef::Name(name.clone()) }, |_| false;

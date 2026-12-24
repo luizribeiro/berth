@@ -11,8 +11,8 @@ use tokio::time::sleep;
 use crate::{
     ApplyError, ObjectReport, Outcome, Report,
     kinds::{
-        Acl, Body as _, Declarable, Devices, Existing, Grants, Groups, Nodes, Projects, Reach,
-        Relays, Roles, StoragePools, Tokens, Users, Volumes, Wanted,
+        Acl, Body as _, Declarable, Devices, Existing, Grants, Groups, Images, Nodes, Projects,
+        Reach, Relays, Roles, StoragePools, Tokens, Users, Volumes, Wanted,
     },
     report::{differences, document, problem},
 };
@@ -22,6 +22,8 @@ pub struct ApplyOptions {
     /// Delete objects of the client's manager that the manifest does not name.
     pub prune: bool,
     pub dry_run: bool,
+    /// For one download.
+    pub timeout: Duration,
 }
 
 pub(crate) struct Run<'a> {
@@ -66,6 +68,16 @@ pub async fn run(
         },
     };
 
+    let Manifest {
+        node_settings,
+        images,
+        revoked_keys,
+        signed_changes,
+        ..
+    } = manifest;
+
+    run.signed_changes(signed_changes).await;
+    run.revoked_keys(revoked_keys).await;
     run.apply::<Projects>(manifest).await;
     run.apply::<Users>(manifest).await;
     run.apply::<Groups>(manifest).await;
@@ -74,7 +86,7 @@ pub async fn run(
     run.apply::<Tokens>(manifest).await;
     run.apply::<Devices>(manifest).await;
     run.apply::<Acl>(manifest).await;
-    // Rights should not outlast their entry.
+    // Rights should not outlast their entry while an image downloads.
     run.prune::<Acl>(manifest).await;
     run.prune::<Grants>(manifest).await;
     run.prune::<Devices>(manifest).await;
@@ -85,11 +97,14 @@ pub async fn run(
     run.prune::<Roles>(manifest).await;
     run.apply::<Relays>(manifest).await;
     run.apply::<Nodes>(manifest).await;
+    run.node_settings(node_settings.as_ref()).await;
     run.apply::<StoragePools>(manifest).await;
+    run.images(images).await;
     run.apply::<Volumes>(manifest).await;
     run.apply::<Grants>(manifest).await;
 
     run.prune::<Volumes>(manifest).await;
+    run.prune::<Images>(manifest).await;
     run.prune::<StoragePools>(manifest).await;
     run.prune::<Nodes>(manifest).await;
     run.prune::<Relays>(manifest).await;

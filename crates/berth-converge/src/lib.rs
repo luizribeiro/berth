@@ -2,6 +2,7 @@
 //! is no different from one made by hand.
 
 mod kinds;
+mod local;
 mod report;
 mod run;
 

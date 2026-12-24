@@ -4,13 +4,18 @@
 
 mod node;
 
+use std::time::Duration;
+
 use berth_api::{Manifest, Problem, ProblemCode};
 use berth_auth::{Signed, Signer, SoftwareKey};
 use berth_converge::{ApplyError, ApplyOptions, Outcome, Report, run};
-use berth_fleet_core::{Assurance, KeyBinding, KeyGrant, KeyOwner};
-use berth_types::FleetId;
-use node::{Node, id};
+use berth_fleet_core::{Assurance, KeyBinding, KeyGrant, KeyOwner, Removed, Tombstone};
+use berth_types::{DeviceId, FleetId, Sha256, UnixMillis};
+use node::{Node, failed, id};
 use serde_json::{Value, json};
+use tempfile::TempDir;
+
+const URL: &str = "https://example.org/debian.qcow2";
 
 fn key(n: u8) -> SoftwareKey {
     SoftwareKey::from_secret(&[n; 32]).unwrap()
@@ -31,7 +36,13 @@ fn everything() -> Value {
         "devices": { "laptop": { "spec": { "user": "ana", "publicKey": key(8).public() } } },
         "relays": { "porch": { "spec": { "url": "https://relay.example.org" } } },
         "nodes": { "attic": { "spec": { "pools": ["quiet"] } } },
+        "nodeSettings": { "guestApi": false },
         "storagePools": { "fast": { "spec": { "path": "/srv/fast" } } },
+        "images": {
+            "debian": {
+                "source": { "url": URL }, "sha256": Sha256::of(b"debian"), "format": "qcow2",
+            },
+        },
         "volumes": { "data": { "spec": { "size": 8, "storage": "fast" } } },
         "grants": { "runner": { "spec": { "project": "lab" } } },
     })
@@ -39,19 +50,26 @@ fn everything() -> Value {
 
 struct Bench {
     node: Node,
+    state: TempDir,
 }
 
 impl Bench {
     fn new() -> Self {
         let node = Node::start();
         node.insert("/v1/nodes/attic", None, json!({}));
-        Self { node }
+        let settings = format!("/v1/nodes/{}/settings", id(1));
+        node.insert(&settings, None, json!({}));
+        Self {
+            node,
+            state: tempfile::tempdir().unwrap(),
+        }
     }
 
     fn options(&self) -> ApplyOptions {
         ApplyOptions {
             prune: true,
             dry_run: false,
+            timeout: Duration::from_secs(10),
         }
     }
 
@@ -115,10 +133,11 @@ async fn everything_is_created_in_an_order_that_works() {
     let report = bench.apply(&everything()).await;
     assert!(!report.failed(), "{report}");
     let created: Vec<_> = changes(&report);
-    assert_eq!(created.len(), 13, "{report}");
+    assert_eq!(created.len(), 15, "{report}");
     for (entry, outcome) in created {
         let expected = match entry {
             "nodes.attic" => updated(&["managedBy", "spec.pools"]),
+            "nodeSettings" => updated(&["spec.guestApi"]),
             _ => Outcome::Created,
         };
         assert_eq!(*outcome, expected, "{entry}");
@@ -133,7 +152,7 @@ async fn a_second_run_writes_nothing() {
     assert!(!bench.node.writes().is_empty());
     let report = bench.apply(&everything()).await;
     assert!(!report.changed(), "{report}");
-    assert_eq!(report.objects.len(), 13);
+    assert_eq!(report.objects.len(), 15);
     assert_eq!(bench.node.writes(), [""; 0]);
 }
 
@@ -274,6 +293,7 @@ async fn pruning_takes_only_what_this_manager_made() {
             "users.ana deleted",
             "roles.starter deleted",
             "volumes.data deleted",
+            "images.debian deleted",
             "storagePools.fast deleted",
             "nodes.attic released",
             "relays.porch deleted",
@@ -392,8 +412,159 @@ async fn the_policy_of_the_fleet_is_pruned_only_on_its_home() {
         .into_iter()
         .map(|(entry, _)| entry)
         .collect();
-    let local = ["volumes.data", "storagePools.fast"];
+    let local = ["volumes.data", "images.debian", "storagePools.fast"];
     assert_eq!(entries, local);
+}
+
+#[tokio::test]
+async fn what_is_in_use_is_kept_for_a_later_run() {
+    let bench = Bench::new();
+    bench.apply(&everything()).await;
+    let problem = Problem::new(ProblemCode::Conflict, "a VM uses it");
+    let request = "DELETE /v1/images/debian".to_owned();
+    bench.node.state().refuse.insert(request, problem);
+    let report = bench.apply(&json!({})).await;
+    assert!(!report.failed(), "{report}");
+    let kept = report.objects.iter().find(|o| o.entry == "images.debian");
+    assert_eq!(code(&kept.unwrap().outcome), ProblemCode::Conflict);
+    bench.node.state().refuse.clear();
+    let report = bench.apply(&json!({})).await;
+    assert_eq!(changes(&report), [("images.debian", &Outcome::Deleted)]);
+}
+
+#[tokio::test]
+async fn a_download_that_failed_is_tried_again() {
+    let bench = Bench::new();
+    bench.apply(&everything()).await;
+    let failure = failed("no route to example.org");
+    bench.node.edit("/v1/images/debian", |image| {
+        image["status"]["state"] = failure
+    });
+    let dry = bench.dry_run(&everything()).await;
+    assert!(!dry.changed());
+    bench.node.writes();
+    let report = bench.apply(&everything()).await;
+    let [("images.debian", Outcome::Failed(problem))] = changes(&report)[..] else {
+        panic!("{report}");
+    };
+    assert_eq!(problem.detail, "no route to example.org");
+    assert_eq!(bench.node.writes(), ["PUT /v1/images/debian"]);
+    assert!(!bench.apply(&everything()).await.changed());
+}
+
+#[tokio::test]
+async fn a_file_replaces_a_download_that_failed() {
+    let bench = Bench::new();
+    let mut manifest = json!({ "images": everything()["images"] });
+    bench.apply(&manifest).await;
+    let failure = failed("no route to example.org");
+    bench.node.edit("/v1/images/debian", |image| {
+        image["status"]["state"] = failure
+    });
+
+    let file = bench.state.path().join("debian.qcow2");
+    std::fs::write(&file, b"debian").unwrap();
+    manifest["images"]["debian"]["source"] = json!({ "file": file });
+    let report = bench.apply(&manifest).await;
+    assert_eq!(
+        changes(&report),
+        [("images.debian", &updated(&["content"]))]
+    );
+    assert_eq!(bench.node.state().uploads.len(), 1);
+    assert!(!bench.apply(&manifest).await.changed());
+}
+
+#[tokio::test]
+async fn an_image_from_a_file_is_uploaded_when_its_content_changes() {
+    let bench = Bench::new();
+    let file = bench.state.path().join("nixos.qcow2");
+    let manifest = |labels: Value| {
+        json!({ "images": { "nixos": {
+            "source": { "file": file }, "format": "qcow2", "labels": labels,
+        } } })
+    };
+    let write = |content: &[u8]| std::fs::write(&file, content).unwrap();
+    let uploads = || bench.node.state().uploads.len();
+
+    write(b"one");
+    let report = bench.apply(&manifest(json!({ "os": "nixos" }))).await;
+    assert_eq!(changes(&report), [("images.nixos", &Outcome::Created)]);
+    let image = bench.node.state().objects["/v1/images/nixos"].clone();
+    assert_eq!(image["spec"]["sha256"], json!(Sha256::of(b"one")));
+    assert_eq!(image["metadata"]["labels"], json!({ "os": "nixos" }));
+
+    let report = bench.apply(&manifest(json!({}))).await;
+    assert_eq!(
+        changes(&report),
+        [("images.nixos", &updated(&["labels.os"]))]
+    );
+    assert_eq!(uploads(), 1, "the content was the same");
+
+    write(b"two");
+    let dry = bench.dry_run(&manifest(json!({}))).await;
+    assert_eq!(uploads(), 1);
+    let report = bench.apply(&manifest(json!({}))).await;
+    assert_eq!(dry.objects, report.objects);
+    assert_eq!(
+        changes(&report),
+        [("images.nixos", &updated(&["spec.sha256"]))]
+    );
+    assert_eq!(uploads(), 2);
+
+    let mut wrong = manifest(json!({}));
+    wrong["images"]["nixos"]["sha256"] = json!(Sha256::of(b"one"));
+    let report = bench.apply(&wrong).await;
+    assert_eq!(code(&report.objects[0].outcome), ProblemCode::PinMismatch);
+
+    std::fs::remove_file(&file).unwrap();
+    let report = bench.apply(&manifest(json!({}))).await;
+    assert_eq!(code(&report.objects[0].outcome), ProblemCode::Unprocessable);
+}
+
+#[tokio::test]
+async fn a_key_is_revoked_once_and_never_brought_back() {
+    let bench = Bench::new();
+    let laptop = DeviceId::from_digest(&key(8).public().digest());
+    let manifest = json!({ "revokedKeys": [laptop] });
+    let entry = format!("revokedKeys.{laptop}");
+    let revoke = format!("POST /v1/access/keys/{laptop}/revoke");
+    for (dry_run, outcome, writes) in [
+        (true, Outcome::Created, vec![]),
+        (false, Outcome::Created, vec![revoke]),
+        (false, Outcome::Unchanged, vec![]),
+    ] {
+        let options = ApplyOptions {
+            dry_run,
+            ..bench.options()
+        };
+        let report = bench.try_apply(&manifest, &options).await.unwrap();
+        assert_eq!(report.objects[0].entry, entry);
+        assert_eq!(report.objects[0].outcome, outcome);
+        assert_eq!(bench.node.writes(), writes);
+    }
+    bench.apply(&json!({})).await;
+    assert_eq!(bench.node.state().revoked.len(), 1);
+}
+
+#[tokio::test]
+async fn a_signed_change_is_handed_in_once() {
+    let bench = Bench::new();
+    let tombstone = |n: u8| {
+        let tombstone = Tombstone {
+            fleet: FleetId::new([9; 16]),
+            what: Removed::Node(id(n)),
+            at: UnixMillis(0),
+        };
+        json!(Signed::sign(&tombstone, &key(1)).unwrap())
+    };
+    bench.node.state().tombstones.push(tombstone(7));
+    let manifest = json!({ "signedChanges": [
+        { "tombstone": tombstone(7) }, { "tombstone": tombstone(8) },
+    ] });
+    let report = bench.apply(&manifest).await;
+    assert_eq!(changes(&report), [("signedChanges.1", &Outcome::Created)]);
+    assert_eq!(bench.node.writes(), ["POST /v1/fleet/roster"]);
+    assert!(!bench.apply(&manifest).await.changed());
 }
 
 #[tokio::test]
@@ -405,7 +576,9 @@ async fn from_afar_what_belongs_to_one_node_needs_to_know_which() {
     let client = bench.node.fleet_client("nix", None);
     let report = run(&client, &manifest, &bench.options()).await.unwrap();
     let expected = [
+        ("nodeSettings", ProblemCode::Unprocessable),
         ("storagePools.fast", ProblemCode::Unprocessable),
+        ("images.debian", ProblemCode::Unprocessable),
         ("volumes.data", ProblemCode::Unprocessable),
     ];
     assert_eq!(failures(&report), expected);
@@ -461,7 +634,7 @@ async fn a_node_that_is_gone_ends_the_run() {
 async fn a_manifest_is_checked_before_anything_is_sent() {
     let bench = Bench::new();
     let manifest = json!({ "images": {
-        "debian": { "source": { "url": "https://example.org/debian.qcow2" }, "format": "qcow2" },
+        "debian": { "source": { "url": URL }, "format": "qcow2" },
     } });
     let error = bench.try_apply(&manifest, &bench.options()).await;
     assert!(matches!(error, Err(ApplyError::Invalid(_))));
