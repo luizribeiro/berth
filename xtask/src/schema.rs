@@ -1,0 +1,127 @@
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::{Path, PathBuf},
+};
+
+use anyhow::{Context as _, bail};
+use berth_api::{ImageSpec, Kind, NodeSettings, NodeSpec, RelaySpec, StoragePoolSpec, VolumeSpec};
+use berth_auth::{
+    AclSpec, DeviceSpec, GrantSpec, GroupSpec, ProjectSpec, RoleSpec, TokenSpec, UserSpec,
+};
+use berth_spec::VmSpec;
+use schemars::{JsonSchema, Schema, schema_for};
+
+const SCHEMA_DIR: &str = "crates/berth-api/schema";
+
+/// Contents by path, relative to the repository.
+pub type Files = BTreeMap<PathBuf, String>;
+
+/// `None` for kinds that nobody can declare.
+fn spec_schema(kind: Kind) -> Option<Schema> {
+    fn of<T: JsonSchema>() -> Option<Schema> {
+        Some(schema_for!(T))
+    }
+    match kind {
+        Kind::Vm => of::<VmSpec>(),
+        Kind::Image => of::<ImageSpec>(),
+        Kind::Volume => of::<VolumeSpec>(),
+        Kind::StoragePool => of::<StoragePoolSpec>(),
+        Kind::Project => of::<ProjectSpec>(),
+        Kind::User => of::<UserSpec>(),
+        Kind::Group => of::<GroupSpec>(),
+        Kind::Role => of::<RoleSpec>(),
+        Kind::AclEntry => of::<AclSpec>(),
+        Kind::Grant => of::<GrantSpec>(),
+        Kind::Token => of::<TokenSpec>(),
+        Kind::Device => of::<DeviceSpec>(),
+        Kind::Relay => of::<RelaySpec>(),
+        Kind::Node => of::<NodeSpec>(),
+        Kind::NodeSettings => of::<NodeSettings>(),
+        Kind::Invite => None,
+    }
+}
+
+pub fn generated() -> anyhow::Result<Files> {
+    let mut files = Files::new();
+    for kind in Kind::ALL {
+        if let Some(schema) = spec_schema(*kind) {
+            let path = Path::new(SCHEMA_DIR).join(format!("{kind}.json"));
+            files.insert(path, serde_json::to_string_pretty(&schema)? + "\n");
+        }
+    }
+    Ok(files)
+}
+
+fn existing(root: &Path) -> anyhow::Result<BTreeSet<PathBuf>> {
+    let dir = root.join(SCHEMA_DIR);
+    if !dir.exists() {
+        return Ok(BTreeSet::new());
+    }
+    std::fs::read_dir(&dir)
+        .with_context(|| format!("reading {}", dir.display()))?
+        .map(|entry| Ok(Path::new(SCHEMA_DIR).join(entry?.file_name())))
+        .collect()
+}
+
+pub fn write(root: &Path, files: &Files) -> anyhow::Result<()> {
+    for path in existing(root)? {
+        if !files.contains_key(&path) {
+            std::fs::remove_file(root.join(path))?;
+        }
+    }
+    for (path, content) in files {
+        let path = root.join(path);
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        std::fs::write(&path, content).with_context(|| format!("writing {}", path.display()))?;
+    }
+    Ok(())
+}
+
+pub fn check(root: &Path, files: &Files) -> anyhow::Result<()> {
+    let mut wrong: BTreeSet<_> = existing(root)?;
+    wrong.retain(|path| !files.contains_key(path));
+    for (path, content) in files {
+        if std::fs::read_to_string(root.join(path)).ok().as_ref() != Some(content) {
+            wrong.insert(path.clone());
+        }
+    }
+    if wrong.is_empty() {
+        return Ok(());
+    }
+    let list: Vec<_> = wrong
+        .iter()
+        .map(|path| path.display().to_string())
+        .collect();
+    bail!("out of date; run `just schema`:\n  {}", list.join("\n  "))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn check_finds_changed_missing_and_extra_files() {
+        let root = tempfile::tempdir().unwrap();
+        let files = generated().unwrap();
+        assert!(check(root.path(), &files).is_err());
+
+        write(root.path(), &files).unwrap();
+        check(root.path(), &files).unwrap();
+
+        let vm = root.path().join(SCHEMA_DIR).join("vm.json");
+        std::fs::write(&vm, "{}").unwrap();
+        let extra = root.path().join(SCHEMA_DIR).join("gone.json");
+        std::fs::write(&extra, "{}").unwrap();
+        let error = check(root.path(), &files).unwrap_err().to_string();
+        assert!(
+            error.contains("vm.json") && error.contains("gone.json"),
+            "{error}"
+        );
+
+        write(root.path(), &files).unwrap();
+        check(root.path(), &files).unwrap();
+        assert!(!extra.exists());
+    }
+}

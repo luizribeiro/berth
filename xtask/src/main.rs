@@ -1,4 +1,5 @@
 mod deps;
+mod schema;
 
 use std::path::Path;
 
@@ -11,6 +12,12 @@ enum Task {
     Deps,
     /// Build the portable crates for WebAssembly, where there is no OS to depend on.
     Wasm,
+    /// Write the files generated from the API's types.
+    Schema {
+        /// Fail instead if a file is out of date.
+        #[arg(long)]
+        check: bool,
+    },
 }
 
 fn main() -> anyhow::Result<()> {
@@ -20,5 +27,7 @@ fn main() -> anyhow::Result<()> {
     match Task::parse() {
         Task::Deps => deps::check(root),
         Task::Wasm => deps::wasm(root),
+        Task::Schema { check: false } => schema::write(root, &schema::generated()?),
+        Task::Schema { check: true } => schema::check(root, &schema::generated()?),
     }
 }

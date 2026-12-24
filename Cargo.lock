@@ -5977,9 +5977,15 @@ name = "xtask"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "berth-api",
+ "berth-auth",
+ "berth-spec",
  "cargo_metadata",
  "clap",
+ "schemars",
  "serde",
+ "serde_json",
+ "tempfile",
  "toml",
 ]
 

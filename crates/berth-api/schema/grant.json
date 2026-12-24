@@ -1,0 +1,186 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GrantSpec",
+  "description": "Lets the VMs it is bound to create VMs of their own.",
+  "type": "object",
+  "properties": {
+    "bind": {
+      "type": "array",
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/VmRef"
+      },
+      "uniqueItems": true
+    },
+    "ceilings": {
+      "$ref": "#/$defs/Ceilings",
+      "default": {
+        "images": [],
+        "maxDepth": 0,
+        "maxTtlSeconds": 0,
+        "maxVms": 0,
+        "networks": [],
+        "nodes": "host",
+        "totalDisk": 0,
+        "totalMemory": 0,
+        "totalVcpus": 0,
+        "vmDisk": 0,
+        "vmMemory": 0,
+        "vmVcpus": 0
+      }
+    },
+    "expiresAt": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/UnixMillis"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "project": {
+      "$ref": "#/$defs/Name"
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "project"
+  ],
+  "$defs": {
+    "Ceilings": {
+      "description": "The most a grant allows. A sub-grant can only shrink it.",
+      "type": "object",
+      "properties": {
+        "images": {
+          "type": "array",
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/Name"
+          },
+          "uniqueItems": true
+        },
+        "maxDepth": {
+          "description": "How many more generations of VMs may be created below the holder.",
+          "type": "integer",
+          "format": "uint8",
+          "default": 0,
+          "maximum": 255,
+          "minimum": 0
+        },
+        "maxTtlSeconds": {
+          "type": "integer",
+          "format": "uint64",
+          "default": 0,
+          "minimum": 0
+        },
+        "maxVms": {
+          "type": "integer",
+          "format": "uint32",
+          "default": 0,
+          "minimum": 0
+        },
+        "networks": {
+          "type": "array",
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/NetworkName"
+          },
+          "uniqueItems": true
+        },
+        "nodes": {
+          "$ref": "#/$defs/NodeCeiling",
+          "default": "host"
+        },
+        "totalDisk": {
+          "type": "integer",
+          "format": "uint64",
+          "default": 0,
+          "minimum": 0
+        },
+        "totalMemory": {
+          "type": "integer",
+          "format": "uint64",
+          "default": 0,
+          "minimum": 0
+        },
+        "totalVcpus": {
+          "type": "integer",
+          "format": "uint32",
+          "default": 0,
+          "minimum": 0
+        },
+        "vmDisk": {
+          "type": "integer",
+          "format": "uint64",
+          "default": 0,
+          "minimum": 0
+        },
+        "vmMemory": {
+          "type": "integer",
+          "format": "uint64",
+          "default": 0,
+          "minimum": 0
+        },
+        "vmVcpus": {
+          "type": "integer",
+          "format": "uint16",
+          "default": 0,
+          "maximum": 65535,
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    },
+    "Name": {
+      "type": "string",
+      "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"
+    },
+    "NetworkName": {
+      "type": "string",
+      "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"
+    },
+    "NodeCeiling": {
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "any"
+          ]
+        },
+        {
+          "description": "Only the node that runs the holder.",
+          "type": "string",
+          "const": "host"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "named": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Name"
+              },
+              "uniqueItems": true
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "named"
+          ]
+        }
+      ]
+    },
+    "UnixMillis": {
+      "description": "Wall-clock milliseconds since the Unix epoch.",
+      "type": "integer",
+      "format": "uint64",
+      "minimum": 0
+    },
+    "VmRef": {
+      "type": "string",
+      "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"
+    }
+  }
+}

@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "UserSpec",
+  "type": "object",
+  "properties": {
+    "disabled": {
+      "type": "boolean",
+      "default": false
+    },
+    "displayName": {
+      "type": "string",
+      "default": ""
+    },
+    "localUids": {
+      "description": "The Unix user that is this user on each node, by node name.",
+      "type": "object",
+      "additionalProperties": false,
+      "default": {},
+      "patternProperties": {
+        "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      }
+    }
+  },
+  "additionalProperties": false
+}

@@ -1,0 +1,163 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "NodeSettings",
+  "description": "What a node decides about itself.",
+  "type": "object",
+  "properties": {
+    "capacity": {
+      "$ref": "#/$defs/CapacityOverride",
+      "default": {
+        "disk": null,
+        "memory": null,
+        "vcpus": null
+      }
+    },
+    "explicitOnly": {
+      "type": "boolean",
+      "default": false
+    },
+    "guestApi": {
+      "description": "Whether guests may talk to the API at all.",
+      "type": "boolean",
+      "default": true
+    },
+    "quoteTimeoutMs": {
+      "type": "integer",
+      "format": "uint32",
+      "default": 800,
+      "minimum": 0
+    },
+    "relay": {
+      "description": "Runs a relay on this node when set.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/RelayServerSpec"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "CapacityOverride": {
+      "description": "Offers less than the machine has. Absent fields are detected.",
+      "type": "object",
+      "properties": {
+        "disk": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "default": null,
+          "minimum": 0
+        },
+        "memory": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "default": null,
+          "minimum": 0
+        },
+        "vcpus": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "default": null,
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    },
+    "RelayLimits": {
+      "type": "object",
+      "properties": {
+        "bytesPerSecond": {
+          "description": "Per endpoint.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "default": null,
+          "minimum": 0
+        },
+        "maxConnections": {
+          "type": "integer",
+          "format": "uint32",
+          "default": 1024,
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    },
+    "RelayServerSpec": {
+      "type": "object",
+      "properties": {
+        "bind": {
+          "type": "string"
+        },
+        "limits": {
+          "$ref": "#/$defs/RelayLimits",
+          "default": {
+            "bytesPerSecond": null,
+            "maxConnections": 1024
+          }
+        },
+        "tls": {
+          "$ref": "#/$defs/RelayTls",
+          "default": "none"
+        },
+        "url": {
+          "description": "The URL clients use; a hello must be signed for exactly this one.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "bind",
+        "url"
+      ]
+    },
+    "RelayTls": {
+      "oneOf": [
+        {
+          "description": "Plain HTTP, for a reverse proxy or a test network.",
+          "type": "string",
+          "const": "none"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "files": {
+              "type": "object",
+              "properties": {
+                "cert": {
+                  "type": "string"
+                },
+                "key": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "cert",
+                "key"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "files"
+          ]
+        }
+      ]
+    }
+  }
+}

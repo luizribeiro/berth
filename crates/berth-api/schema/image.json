@@ -1,0 +1,66 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ImageSpec",
+  "type": "object",
+  "properties": {
+    "arch": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Arch"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "format": {
+      "description": "Never guessed from the content.",
+      "$ref": "#/$defs/ImageFormat"
+    },
+    "sha256": {
+      "$ref": "#/$defs/Sha256"
+    },
+    "storage": {
+      "$ref": "#/$defs/Name",
+      "default": "default"
+    },
+    "url": {
+      "description": "Where to download the image. Absent for an image that was uploaded.",
+      "type": [
+        "string",
+        "null"
+      ],
+      "default": null
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "sha256",
+    "format"
+  ],
+  "$defs": {
+    "Arch": {
+      "type": "string",
+      "enum": [
+        "x86_64",
+        "aarch64"
+      ]
+    },
+    "ImageFormat": {
+      "type": "string",
+      "enum": [
+        "qcow2",
+        "raw"
+      ]
+    },
+    "Name": {
+      "type": "string",
+      "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"
+    },
+    "Sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    }
+  }
+}

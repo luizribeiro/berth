@@ -1,0 +1,72 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "RoleSpec",
+  "type": "object",
+  "properties": {
+    "description": {
+      "type": "string",
+      "default": ""
+    },
+    "privileges": {
+      "type": "array",
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/Privilege"
+      },
+      "uniqueItems": true
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "Privilege": {
+      "type": "string",
+      "enum": [
+        "vm.read",
+        "vm.create",
+        "vm.configure",
+        "vm.power",
+        "vm.console",
+        "vm.exec",
+        "vm.connect",
+        "vm.delete",
+        "vm.unlock",
+        "volume.read",
+        "volume.create",
+        "volume.use",
+        "volume.delete",
+        "image.read",
+        "image.import",
+        "image.use",
+        "image.delete",
+        "storage.read",
+        "storage.use",
+        "storage.modify",
+        "network.use",
+        "node.read",
+        "node.modify",
+        "node.target",
+        "project.read",
+        "project.modify",
+        "fleet.read",
+        "fleet.modify",
+        "access.read",
+        "access.modify",
+        "grant.read",
+        "grant.modify",
+        "grant.bind",
+        "key.read",
+        "key.manage",
+        "relay.read",
+        "relay.modify",
+        "audit.read",
+        "operation.read",
+        "managed.override",
+        "access.escalate",
+        "self.read",
+        "self.write",
+        "self.delete",
+        "node.rpc"
+      ]
+    }
+  }
+}

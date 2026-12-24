@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "StoragePoolSpec",
+  "type": "object",
+  "properties": {
+    "path": {
+      "description": "A directory under one of the node's storage roots. Absent for the node's own state directory.",
+      "type": [
+        "string",
+        "null"
+      ],
+      "default": null
+    }
+  },
+  "additionalProperties": false
+}

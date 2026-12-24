@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "DeviceSpec",
+  "type": "object",
+  "properties": {
+    "publicKey": {
+      "$ref": "#/$defs/PublicKey"
+    },
+    "revoked": {
+      "type": "boolean",
+      "default": false
+    },
+    "user": {
+      "$ref": "#/$defs/Name"
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "user",
+    "publicKey"
+  ],
+  "$defs": {
+    "Name": {
+      "type": "string",
+      "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"
+    },
+    "PublicKey": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{44}$"
+    }
+  }
+}

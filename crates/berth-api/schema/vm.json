@@ -1,0 +1,731 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "VmSpec",
+  "description": "The desired state of a VM. Every field has a default, so `{}` is valid JSON for it.",
+  "type": "object",
+  "properties": {
+    "arch": {
+      "description": "Taken from the root image, or else from the node, when absent.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Arch"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "autostart": {
+      "description": "Start the VM when its host boots.",
+      "type": "boolean",
+      "default": false
+    },
+    "class": {
+      "$ref": "#/$defs/VmClass",
+      "default": "pet"
+    },
+    "cloudInit": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/CloudInitSpec"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "cpu": {
+      "$ref": "#/$defs/CpuSpec",
+      "default": {
+        "model": "host",
+        "vcpus": 2
+      }
+    },
+    "delegate": {
+      "description": "What the new VM may create itself. Only a creator that holds as much may give it.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/DelegateSpec"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "disks": {
+      "type": "object",
+      "additionalProperties": false,
+      "default": {},
+      "patternProperties": {
+        "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$": {
+          "$ref": "#/$defs/DiskSpec"
+        }
+      }
+    },
+    "firmware": {
+      "$ref": "#/$defs/FirmwareSpec",
+      "default": {
+        "kind": "uefi",
+        "secureBoot": false
+      }
+    },
+    "memory": {
+      "$ref": "#/$defs/MemorySpec",
+      "default": {
+        "mib": 2048
+      }
+    },
+    "nics": {
+      "description": "No entry means no network.",
+      "type": "object",
+      "additionalProperties": false,
+      "default": {},
+      "patternProperties": {
+        "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$": {
+          "$ref": "#/$defs/NicSpec"
+        }
+      }
+    },
+    "placement": {
+      "$ref": "#/$defs/PlacementSpec",
+      "default": {
+        "prefer": {
+          "near": null,
+          "strategy": "balanced"
+        },
+        "require": {
+          "arch": null,
+          "nodeLabels": {},
+          "notOn": []
+        },
+        "target": "auto"
+      }
+    },
+    "runStrategy": {
+      "$ref": "#/$defs/RunStrategy",
+      "default": "always"
+    },
+    "stop": {
+      "$ref": "#/$defs/StopPolicy",
+      "default": {
+        "gracefulTimeoutSeconds": 90
+      }
+    },
+    "ttlSeconds": {
+      "description": "Delete the VM this long after its creation.",
+      "type": [
+        "integer",
+        "null"
+      ],
+      "format": "uint64",
+      "default": null,
+      "minimum": 0
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "Arch": {
+      "type": "string",
+      "enum": [
+        "x86_64",
+        "aarch64"
+      ]
+    },
+    "Ceilings": {
+      "description": "The most a grant allows. A sub-grant can only shrink it.",
+      "type": "object",
+      "properties": {
+        "images": {
+          "type": "array",
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/Name"
+          },
+          "uniqueItems": true
+        },
+        "maxDepth": {
+          "description": "How many more generations of VMs may be created below the holder.",
+          "type": "integer",
+          "format": "uint8",
+          "default": 0,
+          "maximum": 255,
+          "minimum": 0
+        },
+        "maxTtlSeconds": {
+          "type": "integer",
+          "format": "uint64",
+          "default": 0,
+          "minimum": 0
+        },
+        "maxVms": {
+          "type": "integer",
+          "format": "uint32",
+          "default": 0,
+          "minimum": 0
+        },
+        "networks": {
+          "type": "array",
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/NetworkName"
+          },
+          "uniqueItems": true
+        },
+        "nodes": {
+          "$ref": "#/$defs/NodeCeiling",
+          "default": "host"
+        },
+        "totalDisk": {
+          "type": "integer",
+          "format": "uint64",
+          "default": 0,
+          "minimum": 0
+        },
+        "totalMemory": {
+          "type": "integer",
+          "format": "uint64",
+          "default": 0,
+          "minimum": 0
+        },
+        "totalVcpus": {
+          "type": "integer",
+          "format": "uint32",
+          "default": 0,
+          "minimum": 0
+        },
+        "vmDisk": {
+          "type": "integer",
+          "format": "uint64",
+          "default": 0,
+          "minimum": 0
+        },
+        "vmMemory": {
+          "type": "integer",
+          "format": "uint64",
+          "default": 0,
+          "minimum": 0
+        },
+        "vmVcpus": {
+          "type": "integer",
+          "format": "uint16",
+          "default": 0,
+          "maximum": 65535,
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    },
+    "CloudInitSpec": {
+      "type": "object",
+      "properties": {
+        "hostname": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "sshAuthorizedKeys": {
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "string"
+          }
+        },
+        "user": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Name"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "userData": {
+          "description": "Passed through as is. Cannot be combined with `user` or `sshAuthorizedKeys`.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        }
+      },
+      "additionalProperties": false
+    },
+    "CpuModel": {
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "host"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "named": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "named"
+          ]
+        }
+      ]
+    },
+    "CpuSpec": {
+      "type": "object",
+      "properties": {
+        "model": {
+          "$ref": "#/$defs/CpuModel",
+          "default": "host"
+        },
+        "vcpus": {
+          "type": "integer",
+          "format": "uint16",
+          "default": 2,
+          "maximum": 65535,
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    },
+    "DelegateSpec": {
+      "type": "object",
+      "properties": {
+        "ceilings": {
+          "$ref": "#/$defs/Ceilings",
+          "default": {
+            "images": [],
+            "maxDepth": 0,
+            "maxTtlSeconds": 0,
+            "maxVms": 0,
+            "networks": [],
+            "nodes": "host",
+            "totalDisk": 0,
+            "totalMemory": 0,
+            "totalVcpus": 0,
+            "vmDisk": 0,
+            "vmMemory": 0,
+            "vmVcpus": 0
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "DiskSource": {
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "blank"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "image": {
+              "$ref": "#/$defs/ImageRef"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "image"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "volume": {
+              "$ref": "#/$defs/Name"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "volume"
+          ]
+        }
+      ]
+    },
+    "DiskSpec": {
+      "type": "object",
+      "properties": {
+        "bootOrder": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint8",
+          "default": null,
+          "maximum": 255,
+          "minimum": 0
+        },
+        "readOnly": {
+          "type": "boolean",
+          "default": false
+        },
+        "size": {
+          "description": "Grows the image to this size, or sets the size of a blank disk.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "default": null,
+          "minimum": 0
+        },
+        "source": {
+          "$ref": "#/$defs/DiskSource"
+        },
+        "storage": {
+          "description": "The storage pool that holds the disk.",
+          "$ref": "#/$defs/Name",
+          "default": "default"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "source"
+      ]
+    },
+    "FirmwareKind": {
+      "type": "string",
+      "enum": [
+        "uefi"
+      ]
+    },
+    "FirmwareSpec": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/FirmwareKind",
+          "default": "uefi"
+        },
+        "secureBoot": {
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "ImageRef": {
+      "type": "string",
+      "pattern": "^(sha256:[0-9a-f]{64}|[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)$"
+    },
+    "LabelValue": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9._-]{0,63}$"
+    },
+    "Mac": {
+      "type": "string",
+      "pattern": "^([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$"
+    },
+    "MemorySpec": {
+      "type": "object",
+      "properties": {
+        "mib": {
+          "type": "integer",
+          "format": "uint64",
+          "default": 2048,
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    },
+    "Name": {
+      "type": "string",
+      "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"
+    },
+    "NetworkName": {
+      "type": "string",
+      "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"
+    },
+    "NicSpec": {
+      "type": "object",
+      "properties": {
+        "forwards": {
+          "type": "object",
+          "additionalProperties": false,
+          "default": {},
+          "patternProperties": {
+            "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$": {
+              "$ref": "#/$defs/PortForward"
+            }
+          }
+        },
+        "mac": {
+          "description": "Generated once and then kept when absent.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Mac"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "network": {
+          "$ref": "#/$defs/NetworkName",
+          "default": "user"
+        }
+      },
+      "additionalProperties": false
+    },
+    "NodeCeiling": {
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "any"
+          ]
+        },
+        {
+          "description": "Only the node that runs the holder.",
+          "type": "string",
+          "const": "host"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "named": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Name"
+              },
+              "uniqueItems": true
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "named"
+          ]
+        }
+      ]
+    },
+    "PlacementPrefer": {
+      "description": "Only changes the order of the nodes that qualify.",
+      "type": "object",
+      "properties": {
+        "near": {
+          "description": "Prefer the node that runs this VM.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Name"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "strategy": {
+          "$ref": "#/$defs/Strategy",
+          "default": "balanced"
+        }
+      },
+      "additionalProperties": false
+    },
+    "PlacementRequire": {
+      "description": "A node that misses any of these is never chosen.",
+      "type": "object",
+      "properties": {
+        "arch": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Arch"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "nodeLabels": {
+          "type": "object",
+          "additionalProperties": false,
+          "default": {},
+          "patternProperties": {
+            "^[A-Za-z0-9]([A-Za-z0-9._/-]{0,61}[A-Za-z0-9])?$": {
+              "$ref": "#/$defs/LabelValue"
+            }
+          }
+        },
+        "notOn": {
+          "type": "array",
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/Name"
+          },
+          "uniqueItems": true
+        }
+      },
+      "additionalProperties": false
+    },
+    "PlacementSpec": {
+      "type": "object",
+      "properties": {
+        "prefer": {
+          "$ref": "#/$defs/PlacementPrefer",
+          "default": {
+            "near": null,
+            "strategy": "balanced"
+          }
+        },
+        "require": {
+          "$ref": "#/$defs/PlacementRequire",
+          "default": {
+            "arch": null,
+            "nodeLabels": {},
+            "notOn": []
+          }
+        },
+        "target": {
+          "$ref": "#/$defs/PlacementTarget",
+          "default": "auto"
+        }
+      },
+      "additionalProperties": false
+    },
+    "PlacementTarget": {
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "auto"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "node": {
+              "$ref": "#/$defs/Name"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "node"
+          ]
+        },
+        {
+          "description": "Any node of this node pool.",
+          "type": "object",
+          "properties": {
+            "pool": {
+              "$ref": "#/$defs/Name"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "pool"
+          ]
+        }
+      ]
+    },
+    "PortForward": {
+      "type": "object",
+      "properties": {
+        "guestPort": {
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "hostAddress": {
+          "type": "string",
+          "default": "127.0.0.1"
+        },
+        "hostPort": {
+          "description": "A free port is chosen when absent.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint16",
+          "default": null,
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "protocol": {
+          "$ref": "#/$defs/Protocol",
+          "default": "tcp"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "guestPort"
+      ]
+    },
+    "Protocol": {
+      "type": "string",
+      "enum": [
+        "tcp",
+        "udp"
+      ]
+    },
+    "RunStrategy": {
+      "oneOf": [
+        {
+          "description": "Started again whenever it stops.",
+          "type": "string",
+          "const": "always"
+        },
+        {
+          "description": "Started again only when it fails.",
+          "type": "string",
+          "const": "rerunOnFailure"
+        },
+        {
+          "description": "Started and stopped only on request.",
+          "type": "string",
+          "const": "manual"
+        },
+        {
+          "description": "Kept stopped.",
+          "type": "string",
+          "const": "halted"
+        }
+      ]
+    },
+    "StopPolicy": {
+      "type": "object",
+      "properties": {
+        "gracefulTimeoutSeconds": {
+          "description": "How long the guest may take to shut down before it is powered off.",
+          "type": "integer",
+          "format": "uint32",
+          "default": 90,
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    },
+    "Strategy": {
+      "type": "string",
+      "enum": [
+        "balanced",
+        "pack"
+      ]
+    },
+    "VmClass": {
+      "oneOf": [
+        {
+          "description": "A long-lived VM that is never created twice.",
+          "type": "string",
+          "const": "pet"
+        },
+        {
+          "description": "Disposable, and always with a time to live.",
+          "type": "string",
+          "const": "sandbox"
+        }
+      ]
+    }
+  }
+}

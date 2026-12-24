@@ -1,0 +1,90 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "AclSpec",
+  "type": "object",
+  "properties": {
+    "path": {
+      "$ref": "#/$defs/ScopePath"
+    },
+    "propagate": {
+      "description": "Whether the entry also covers everything below `path`.",
+      "type": "boolean",
+      "default": true
+    },
+    "role": {
+      "$ref": "#/$defs/Name"
+    },
+    "subject": {
+      "$ref": "#/$defs/Subject"
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "path",
+    "subject",
+    "role"
+  ],
+  "$defs": {
+    "Name": {
+      "type": "string",
+      "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"
+    },
+    "ScopePath": {
+      "type": "string",
+      "pattern": "^/(|images|access|fleet|(projects|pools|storage|nodes|vms|images|volumes)/[a-z0-9_-]+)$"
+    },
+    "Subject": {
+      "description": "Guests never appear here: they only get grants.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "user": {
+              "$ref": "#/$defs/Name"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "user"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "group": {
+              "$ref": "#/$defs/Name"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "group"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "token": {
+              "$ref": "#/$defs/Name"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "token"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "service": {
+              "$ref": "#/$defs/Name"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "service"
+          ]
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,44 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "RelaySpec",
+  "type": "object",
+  "properties": {
+    "disabled": {
+      "type": "boolean",
+      "default": false
+    },
+    "hostHints": {
+      "description": "Addresses for the URL's host, for clients that cannot or should not resolve it.",
+      "type": "array",
+      "default": [],
+      "items": {
+        "type": "string"
+      }
+    },
+    "node": {
+      "description": "The node that runs the relay, if it is one of the fleet's.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Name"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "url": {
+      "type": "string"
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "url"
+  ],
+  "$defs": {
+    "Name": {
+      "type": "string",
+      "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"
+    }
+  }
+}
