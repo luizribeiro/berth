@@ -532,6 +532,7 @@ dependencies = [
  "berth-backend-fake",
  "berth-backend-qemu",
  "berth-caps",
+ "berth-host",
  "berth-hostfx",
  "berth-lower",
  "berth-privd-proto",
@@ -641,11 +642,11 @@ dependencies = [
  "berth-hostfx",
  "berth-privd-proto",
  "berth-types",
+ "berth-vmm-proto",
  "clap",
  "rustix",
  "tempfile",
  "tokio",
- "tracing",
 ]
 
 [[package]]
@@ -727,13 +728,12 @@ dependencies = [
 name = "berth-node-core"
 version = "0.1.0"
 dependencies = [
- "berth-api",
  "berth-fleet-core",
  "berth-privd-proto",
  "berth-spec",
  "berth-types",
  "proptest",
- "serde",
+ "thiserror 2.0.24",
 ]
 
 [[package]]
@@ -748,6 +748,7 @@ dependencies = [
  "berth-vmm-proto",
  "proptest",
  "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -957,6 +958,7 @@ name = "berth-vmctl"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "berth-host",
  "berth-hostfx",
  "berth-ops",
  "berth-privd-proto",
