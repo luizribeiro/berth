@@ -1,0 +1,28 @@
+[package]
+name = "berth-conformance"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "One case catalogue that every VMM backend must pass"
+
+[dependencies]
+anyhow.workspace = true
+berth-backend-fake.workspace = true
+berth-backend-qemu.workspace = true
+berth-caps.workspace = true
+berth-hostfx.workspace = true
+berth-lower.workspace = true
+berth-privd-proto.workspace = true
+berth-spec.workspace = true
+berth-translate.workspace = true
+berth-types.workspace = true
+berth-vmm-proto.workspace = true
+clap.workspace = true
+libtest-mimic.workspace = true
+rustix = { workspace = true, features = ["net", "process"] }
+serde_json.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true
