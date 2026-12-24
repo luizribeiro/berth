@@ -61,6 +61,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "berth-privd-proto"
+version = "0.1.0"
+dependencies = [
+ "berth-types",
+ "postcard",
+ "proptest",
+ "serde",
+ "thiserror",
+]
+
+[[package]]
 name = "berth-spec"
 version = "0.1.0"
 dependencies = [
