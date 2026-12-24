@@ -133,6 +133,14 @@ fn a_launch_file_reads_back_unchanged() {
     }
 }
 
+/// VMs start from files that an earlier berthd wrote. A new shape needs a new version, and the reader
+/// for this one has to stay.
+#[test]
+fn version_1_stays_readable() {
+    let bytes = include_bytes!("launch-v1.bin");
+    assert_eq!(RenderedLaunch::from_bytes(bytes).unwrap(), launch());
+}
+
 #[test]
 fn a_launch_file_of_another_version_is_named_as_such() {
     let mut bytes = launch().to_bytes().unwrap();
