@@ -4,9 +4,12 @@ use berth_types::{
     DeviceId, Generation, Labels, Name, NodeId, Sha256, TokenId, UnixMillis, VmId, VmRef,
 };
 use schemars::JsonSchema;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
-use crate::{Ceilings, Creator, PrivilegeSet, PublicKey, ScopePath};
+use crate::{
+    BuiltinRole, Ceilings, Creator, GUEST_GRANTABLE, NodeCeiling, NodeRef, Nodes, PrivilegeSet,
+    PublicKey, ScopePath,
+};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields, default)]
@@ -38,12 +41,12 @@ pub struct RoleSpec {
 
 /// Guests never appear here: they only get grants.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum Subject {
     User(Name),
     Group(Name),
     Token(Name),
-    /// A program on one node, which it is known by.
+    /// A program on one node. The same program on another node is another subject.
     Service {
         name: Name,
         node: Name,
@@ -99,7 +102,7 @@ impl TokenSpec {
 pub struct DeviceSpec {
     pub user: Name,
     pub public_key: PublicKey,
-    /// The role that bounds what the user can do from this device.
+    /// The device can do nothing that this role lacks, whatever its user may do.
     #[serde(default)]
     pub roles_ceiling: Option<Name>,
     #[serde(default)]
@@ -121,7 +124,7 @@ pub struct GrantSpec {
     pub project: Name,
     #[serde(default)]
     pub bind: BTreeSet<VmRef>,
-    /// What the bound VMs may do with the VMs they create.
+    /// What the holder may do with the VMs it creates. Only privileges that guests may have.
     #[serde(default)]
     pub privileges: PrivilegeSet,
     #[serde(default)]
@@ -130,19 +133,13 @@ pub struct GrantSpec {
     pub expires_at: Option<UnixMillis>,
 }
 
-/// What the home node found out when a grant was written, so that a name never changes its meaning
-/// afterwards.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// What the home node worked out when a grant was written. Names can be reused, these cannot.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct GrantResolved {
     pub creator: Creator,
     pub bound: BTreeMap<VmId, NodeId>,
     pub images: BTreeMap<Name, Sha256>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct GrantEntry {
-    pub entry: PolicyEntry<GrantSpec>,
-    pub resolved: GrantResolved,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -153,6 +150,12 @@ pub struct PolicyEntry<S> {
     pub generation: Generation,
     pub created_at: UnixMillis,
     pub updated_at: UnixMillis,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GrantEntry {
+    pub entry: PolicyEntry<GrantSpec>,
+    pub resolved: GrantResolved,
 }
 
 berth_types::keyed_enum!(PolicyKind {
@@ -188,7 +191,10 @@ pub enum PolicySpec {
     Acl(AclSpec),
     Token(TokenSpec),
     Device(DeviceSpec),
-    Grant(GrantSpec),
+    Grant {
+        spec: Box<GrantSpec>,
+        resolved: GrantResolved,
+    },
 }
 
 impl PolicySpec {
@@ -201,13 +207,13 @@ impl PolicySpec {
             Self::Acl(_) => PolicyKind::Acl,
             Self::Token(_) => PolicyKind::Token,
             Self::Device(_) => PolicyKind::Device,
-            Self::Grant(_) => PolicyKind::Grant,
+            Self::Grant { .. } => PolicyKind::Grant,
         }
     }
 }
 
-/// A policy object as it is signed. The spec is JSON, so its type can grow without a new format of
-/// the signed message.
+/// A policy object as it is signed. The specs are exact JSON bytes, because a signed postcard
+/// struct could never gain a field and these are API types, which do.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PolicyObject {
     pub kind: PolicyKind,
@@ -215,12 +221,737 @@ pub struct PolicyObject {
     pub labels: Labels,
     pub managed_by: Option<Name>,
     pub spec_json: Vec<u8>,
-    /// A [`GrantResolved`], or empty for the other kinds.
+    /// A [`GrantResolved`] for a grant, and empty for every other kind.
     pub resolved_json: Vec<u8>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PolicyChange {
-    Put(Box<PolicyObject>),
-    Delete { kind: PolicyKind, name: Name },
+    Put {
+        object: Box<PolicyObject>,
+        /// The project of each VM that a grant binds, from the VMs' own records.
+        projects: BTreeMap<VmId, Name>,
+    },
+    Delete {
+        kind: PolicyKind,
+        name: Name,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum PolicyError {
+    #[error("cannot read the {kind}: {reason}")]
+    Unreadable { kind: PolicyKind, reason: String },
+    #[error("the role {0} is built in")]
+    BuiltinRole(Name),
+    #[error("there is no {kind} named {name}")]
+    Unknown { kind: &'static str, name: Name },
+    #[error("{field}: {reason}")]
+    Invalid {
+        field: &'static str,
+        reason: &'static str,
+    },
+}
+
+impl PolicyError {
+    fn unknown(kind: &'static str, name: &Name) -> Self {
+        Self::Unknown {
+            kind,
+            name: name.clone(),
+        }
+    }
+}
+
+fn read<T: DeserializeOwned>(kind: PolicyKind, json: &[u8]) -> Result<T, PolicyError> {
+    serde_json::from_slice(json).map_err(|error| PolicyError::Unreadable {
+        kind,
+        reason: error.to_string(),
+    })
+}
+
+impl PolicyObject {
+    pub fn new(
+        name: Name,
+        labels: Labels,
+        managed_by: Option<Name>,
+        spec: &PolicySpec,
+    ) -> Result<Self, PolicyError> {
+        fn json(kind: PolicyKind, value: &impl Serialize) -> Result<Vec<u8>, PolicyError> {
+            serde_json::to_vec(value).map_err(|error| PolicyError::Unreadable {
+                kind,
+                reason: error.to_string(),
+            })
+        }
+        let kind = spec.kind();
+        let mut resolved_json = Vec::new();
+        let spec_json = match spec {
+            PolicySpec::Project(spec) => json(kind, spec),
+            PolicySpec::User(spec) => json(kind, spec),
+            PolicySpec::Group(spec) => json(kind, spec),
+            PolicySpec::Role(spec) => json(kind, spec),
+            PolicySpec::Acl(spec) => json(kind, spec),
+            PolicySpec::Token(spec) => json(kind, spec),
+            PolicySpec::Device(spec) => json(kind, spec),
+            PolicySpec::Grant { spec, resolved } => {
+                resolved_json = json(kind, resolved)?;
+                json(kind, spec)
+            }
+        }?;
+        Ok(Self {
+            kind,
+            name,
+            labels,
+            managed_by,
+            spec_json,
+            resolved_json,
+        })
+    }
+
+    pub fn spec(&self) -> Result<PolicySpec, PolicyError> {
+        let (kind, json) = (self.kind, &self.spec_json);
+        if kind != PolicyKind::Grant && !self.resolved_json.is_empty() {
+            return Err(PolicyError::Unreadable {
+                kind,
+                reason: "only a grant has a resolved part".to_owned(),
+            });
+        }
+        Ok(match kind {
+            PolicyKind::Project => PolicySpec::Project(read(kind, json)?),
+            PolicyKind::User => PolicySpec::User(read(kind, json)?),
+            PolicyKind::Group => PolicySpec::Group(read(kind, json)?),
+            PolicyKind::Role => PolicySpec::Role(read(kind, json)?),
+            PolicyKind::Acl => PolicySpec::Acl(read(kind, json)?),
+            PolicyKind::Token => PolicySpec::Token(read(kind, json)?),
+            PolicyKind::Device => PolicySpec::Device(read(kind, json)?),
+            PolicyKind::Grant => PolicySpec::Grant {
+                spec: read(kind, json)?,
+                resolved: read(kind, &self.resolved_json)?,
+            },
+        })
+    }
+}
+
+/// Replaces the spec of an entry, or adds the entry.
+fn put<S>(
+    map: &mut BTreeMap<Name, PolicyEntry<S>>,
+    object: &PolicyObject,
+    spec: S,
+    at: UnixMillis,
+) {
+    let entry = PolicyEntry::next(map.get(&object.name), object, spec, at);
+    map.insert(object.name.clone(), entry);
+}
+
+impl<S> PolicyEntry<S> {
+    fn next(before: Option<&Self>, object: &PolicyObject, spec: S, at: UnixMillis) -> Self {
+        Self {
+            spec,
+            labels: object.labels.clone(),
+            managed_by: object.managed_by.clone(),
+            generation: Generation(before.map_or(1, |entry| entry.generation.0 + 1)),
+            created_at: before.map_or(at, |entry| entry.created_at),
+            updated_at: at,
+        }
+    }
+}
+
+impl Policy {
+    /// The privileges of a role. A role that does not exist has none.
+    pub fn role(&self, name: &Name) -> PrivilegeSet {
+        BuiltinRole::named(name).map_or_else(
+            || {
+                self.roles
+                    .get(name)
+                    .map(|role| role.spec.privileges.clone())
+                    .unwrap_or_default()
+            },
+            BuiltinRole::privileges,
+        )
+    }
+
+    pub fn token(&self, id: &TokenId) -> Option<(&Name, &TokenSpec)> {
+        self.tokens
+            .iter()
+            .map(|(name, entry)| (name, &entry.spec))
+            .find(|(_, spec)| spec.id() == *id)
+    }
+
+    pub fn device(&self, id: &DeviceId) -> Option<(&Name, &DeviceSpec)> {
+        self.devices
+            .iter()
+            .map(|(name, entry)| (name, &entry.spec))
+            .find(|(_, spec)| spec.id() == *id)
+    }
+
+    /// The user that a Unix account of a node belongs to.
+    pub fn local_user(&self, node: &Name, uid: u32) -> Option<&Name> {
+        self.users
+            .iter()
+            .find(|(_, user)| user.spec.local_uids.get(node) == Some(&uid))
+            .map(|(name, _)| name)
+    }
+
+    /// Whether a put would admit a key that the policy does not know under this name.
+    pub fn introduces_key(&self, name: &Name, spec: &PolicySpec) -> bool {
+        match spec {
+            PolicySpec::Token(token) => self
+                .tokens
+                .get(name)
+                .is_none_or(|old| old.spec.public_key != token.public_key),
+            PolicySpec::Device(device) => self
+                .devices
+                .get(name)
+                .is_none_or(|old| old.spec.public_key != device.public_key),
+            _ => false,
+        }
+    }
+
+    /// Checks an object on its own and against the objects it refers to.
+    pub fn check(&self, name: &Name, spec: &PolicySpec, nodes: &Nodes) -> Result<(), PolicyError> {
+        let user = |name: &Name| {
+            (self.users.contains_key(name))
+                .then_some(())
+                .ok_or_else(|| PolicyError::unknown("user", name))
+        };
+        let role = |name: &Name| {
+            (self.roles.contains_key(name) || BuiltinRole::named(name).is_some())
+                .then_some(())
+                .ok_or_else(|| PolicyError::unknown("role", name))
+        };
+        let node = |name: &Name| {
+            (nodes.values().any(|node| node.name == *name))
+                .then_some(())
+                .ok_or_else(|| PolicyError::unknown("node", name))
+        };
+        match spec {
+            PolicySpec::Project(_) => Ok(()),
+            PolicySpec::User(spec) => spec.local_uids.iter().try_for_each(|(on, uid)| {
+                node(on)?;
+                match self.local_user(on, *uid) {
+                    Some(other) if other != name => Err(PolicyError::Invalid {
+                        field: "localUids",
+                        reason: "another user already has this account",
+                    }),
+                    _ => Ok(()),
+                }
+            }),
+            PolicySpec::Group(spec) => spec.members.iter().try_for_each(user),
+            PolicySpec::Role(spec) => {
+                if BuiltinRole::named(name).is_some() {
+                    return Err(PolicyError::BuiltinRole(name.clone()));
+                }
+                if spec.privileges.iter().any(|p| !p.fits_a_role()) {
+                    return Err(PolicyError::Invalid {
+                        field: "privileges",
+                        reason: "self.* and node.rpc cannot be given to a role",
+                    });
+                }
+                Ok(())
+            }
+            PolicySpec::Acl(spec) => {
+                role(&spec.role)?;
+                match &spec.subject {
+                    Subject::User(name) => user(name),
+                    Subject::Group(name) => (self.groups.contains_key(name))
+                        .then_some(())
+                        .ok_or_else(|| PolicyError::unknown("group", name)),
+                    Subject::Token(name) => (self.tokens.contains_key(name))
+                        .then_some(())
+                        .ok_or_else(|| PolicyError::unknown("token", name)),
+                    Subject::Service { node: on, .. } => node(on),
+                }
+            }
+            PolicySpec::Token(spec) => {
+                user(&spec.owner)?;
+                spec.roles.iter().try_for_each(|entry| role(&entry.role))?;
+                let was_revoked = self.tokens.get(name).is_some_and(|old| old.spec.revoked);
+                Self::stays_revoked(was_revoked, spec.revoked)
+            }
+            PolicySpec::Device(spec) => {
+                user(&spec.user)?;
+                spec.roles_ceiling.iter().try_for_each(role)?;
+                let was_revoked = self.devices.get(name).is_some_and(|old| old.spec.revoked);
+                Self::stays_revoked(was_revoked, spec.revoked)
+            }
+            PolicySpec::Grant { spec, resolved } => {
+                if let NodeCeiling::Named(names) = &spec.ceilings.nodes {
+                    names.iter().try_for_each(node)?;
+                }
+                self.check_grant(spec, resolved)
+            }
+        }
+    }
+
+    pub fn check_delete(&self, kind: PolicyKind, name: &Name) -> Result<(), PolicyError> {
+        if kind == PolicyKind::Role && BuiltinRole::named(name).is_some() {
+            return Err(PolicyError::BuiltinRole(name.clone()));
+        }
+        if !self.contains(kind, name) {
+            return Err(PolicyError::unknown(kind.key(), name));
+        }
+        Ok(())
+    }
+
+    fn stays_revoked(before: bool, after: bool) -> Result<(), PolicyError> {
+        if before && !after {
+            return Err(PolicyError::Invalid {
+                field: "revoked",
+                reason: "a revoked key never works again",
+            });
+        }
+        Ok(())
+    }
+
+    fn check_grant(&self, spec: &GrantSpec, resolved: &GrantResolved) -> Result<(), PolicyError> {
+        if !self.projects.contains_key(&spec.project) {
+            return Err(PolicyError::unknown("project", &spec.project));
+        }
+        if spec.privileges.iter().any(|p| !GUEST_GRANTABLE.contains(p)) {
+            return Err(PolicyError::Invalid {
+                field: "privileges",
+                reason: "a guest can never have one of these",
+            });
+        }
+        if resolved.bound.len() > spec.bind.len() {
+            return Err(PolicyError::Invalid {
+                field: "bind",
+                reason: "more VMs are bound than the grant names",
+            });
+        }
+        if !resolved.images.keys().eq(spec.ceilings.images.iter()) {
+            return Err(PolicyError::Invalid {
+                field: "ceilings.images",
+                reason: "every image must have a known digest",
+            });
+        }
+        Ok(())
+    }
+
+    /// Stores an object that [`Policy::check`] accepts.
+    pub fn put(&mut self, object: &PolicyObject, spec: PolicySpec, at: UnixMillis) {
+        match spec {
+            PolicySpec::Project(spec) => put(&mut self.projects, object, spec, at),
+            PolicySpec::User(spec) => put(&mut self.users, object, spec, at),
+            PolicySpec::Group(spec) => put(&mut self.groups, object, spec, at),
+            PolicySpec::Role(spec) => put(&mut self.roles, object, spec, at),
+            PolicySpec::Acl(spec) => put(&mut self.acl, object, spec, at),
+            PolicySpec::Token(spec) => put(&mut self.tokens, object, spec, at),
+            PolicySpec::Device(spec) => put(&mut self.devices, object, spec, at),
+            PolicySpec::Grant { spec, resolved } => {
+                let before = self.grants.get(&object.name).map(|grant| &grant.entry);
+                let entry = PolicyEntry::next(before, object, *spec, at);
+                self.grants
+                    .insert(object.name.clone(), GrantEntry { entry, resolved });
+            }
+        }
+    }
+
+    pub fn contains(&self, kind: PolicyKind, name: &Name) -> bool {
+        match kind {
+            PolicyKind::Project => self.projects.contains_key(name),
+            PolicyKind::User => self.users.contains_key(name),
+            PolicyKind::Group => self.groups.contains_key(name),
+            PolicyKind::Role => self.roles.contains_key(name),
+            PolicyKind::Acl => self.acl.contains_key(name),
+            PolicyKind::Token => self.tokens.contains_key(name),
+            PolicyKind::Device => self.devices.contains_key(name),
+            PolicyKind::Grant => self.grants.contains_key(name),
+        }
+    }
+
+    /// Removes an object and every right that was given to it or on it, so that a later object of
+    /// the same name starts with nothing. Keys are revoked and stay on record.
+    pub fn delete(&mut self, kind: PolicyKind, name: &Name) {
+        match kind {
+            PolicyKind::Project => {
+                self.projects.remove(name);
+                self.acl
+                    .retain(|_, acl| acl.spec.path != ScopePath::Project(name.clone()));
+                self.grants
+                    .retain(|_, grant| grant.entry.spec.project != *name);
+            }
+            PolicyKind::User => {
+                self.users.remove(name);
+                self.drop_subject(&Subject::User(name.clone()));
+                for group in self.groups.values_mut() {
+                    group.spec.members.remove(name);
+                }
+                for device in self.devices.values_mut() {
+                    device.spec.revoked |= device.spec.user == *name;
+                }
+                for token in self.tokens.values_mut() {
+                    token.spec.revoked |= token.spec.owner == *name;
+                }
+            }
+            PolicyKind::Group => {
+                self.groups.remove(name);
+                self.drop_subject(&Subject::Group(name.clone()));
+            }
+            PolicyKind::Role => {
+                self.roles.remove(name);
+            }
+            PolicyKind::Acl => {
+                self.acl.remove(name);
+            }
+            PolicyKind::Token => {
+                self.drop_subject(&Subject::Token(name.clone()));
+                if let Some(token) = self.tokens.get_mut(name) {
+                    token.spec.revoked = true;
+                }
+            }
+            PolicyKind::Device => {
+                if let Some(device) = self.devices.get_mut(name) {
+                    device.spec.revoked = true;
+                }
+            }
+            PolicyKind::Grant => {
+                self.grants.remove(name);
+            }
+        }
+    }
+
+    fn drop_subject(&mut self, subject: &Subject) {
+        self.acl.retain(|_, acl| acl.spec.subject != *subject);
+    }
+
+    /// Drops everything that is said about a removed node. Its name may be given to another
+    /// machine, which must not inherit any of it.
+    pub fn forget_node(&mut self, name: &Name) {
+        for user in self.users.values_mut() {
+            user.spec.local_uids.remove(name);
+        }
+        let path = ScopePath::Node(NodeRef::Name(name.clone()));
+        self.acl.retain(|_, acl| {
+            acl.spec.path != path
+                && !matches!(&acl.spec.subject, Subject::Service { node, .. } if node == name)
+        });
+        for token in self.tokens.values_mut() {
+            token.spec.roles.retain(|role| role.path != path);
+        }
+        for grant in self.grants.values_mut() {
+            if let NodeCeiling::Named(names) = &mut grant.entry.spec.ceilings.nodes {
+                names.remove(name);
+            }
+        }
+    }
+
+    /// Keeps everything that is said about a node attached to it when its name changes.
+    pub fn rename_node(&mut self, from: &Name, to: &Name) {
+        let rename_path = |path: &mut ScopePath| {
+            if *path == ScopePath::Node(NodeRef::Name(from.clone())) {
+                *path = ScopePath::Node(NodeRef::Name(to.clone()));
+            }
+        };
+        let rename_subject = |subject: &mut Subject| {
+            if let Subject::Service { node, .. } = subject
+                && node == from
+            {
+                *node = to.clone();
+            }
+        };
+        for user in self.users.values_mut() {
+            if let Some(uid) = user.spec.local_uids.remove(from) {
+                user.spec.local_uids.insert(to.clone(), uid);
+            }
+        }
+        for acl in self.acl.values_mut() {
+            rename_path(&mut acl.spec.path);
+            rename_subject(&mut acl.spec.subject);
+        }
+        for token in self.tokens.values_mut() {
+            for role in &mut token.spec.roles {
+                rename_path(&mut role.path);
+            }
+        }
+        for grant in self.grants.values_mut() {
+            if let Creator::Subject(subject) = &mut grant.resolved.creator {
+                rename_subject(subject);
+            }
+            if let NodeCeiling::Named(names) = &mut grant.entry.spec.ceilings.nodes
+                && names.remove(from)
+            {
+                names.insert(to.clone());
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        Privilege,
+        testing::{World, acl, device_key, grant, name, node, public, user, vm},
+    };
+
+    fn invalid(field: &'static str) -> impl Fn(&PolicyError) -> bool {
+        move |error| matches!(error, PolicyError::Invalid { field: at, .. } if *at == field)
+    }
+
+    fn unknown(kind: &'static str) -> impl Fn(&PolicyError) -> bool {
+        move |error| matches!(error, PolicyError::Unknown { kind: of, .. } if *of == kind)
+    }
+
+    fn role(privilege: Privilege) -> PolicySpec {
+        PolicySpec::Role(RoleSpec {
+            privileges: [privilege].into(),
+            ..Default::default()
+        })
+    }
+
+    fn grant_with(change: impl Fn(&mut GrantSpec, &mut GrantResolved)) -> PolicySpec {
+        let PolicySpec::Grant {
+            mut spec,
+            mut resolved,
+        } = grant(Creator::Subject(user("alice")))
+        else {
+            unreachable!()
+        };
+        change(&mut spec, &mut resolved);
+        PolicySpec::Grant { spec, resolved }
+    }
+
+    #[test]
+    fn bad_objects_are_refused() {
+        type Expect = Box<dyn Fn(&PolicyError) -> bool>;
+        let uid = |node: &str| {
+            PolicySpec::User(UserSpec {
+                local_uids: [(name(node), 1000)].into(),
+                ..Default::default()
+            })
+        };
+        let mut world = World::new();
+        let cases: Vec<(&str, PolicySpec, Expect)> = vec![
+            (
+                "admin",
+                role(Privilege::VmRead),
+                Box::new(|e| matches!(e, PolicyError::BuiltinRole(_))),
+            ),
+            (
+                "guests",
+                role(Privilege::SelfRead),
+                Box::new(invalid("privileges")),
+            ),
+            (
+                "nodes",
+                role(Privilege::NodeRpc),
+                Box::new(invalid("privileges")),
+            ),
+            ("mallory", uid("home"), Box::new(invalid("localUids"))),
+            ("mallory", uid("nowhere"), Box::new(unknown("node"))),
+            (
+                "team",
+                PolicySpec::Group(GroupSpec {
+                    members: [name("nobody")].into(),
+                }),
+                Box::new(unknown("user")),
+            ),
+            (
+                "a",
+                acl("/", user("nobody"), "admin", true),
+                Box::new(unknown("user")),
+            ),
+            (
+                "a",
+                acl("/", user("bob"), "wizard", true),
+                Box::new(unknown("role")),
+            ),
+            (
+                "a",
+                acl("/", Subject::Group(name("nobody")), "admin", true),
+                Box::new(unknown("group")),
+            ),
+            (
+                "a",
+                acl("/", Subject::Token(name("none")), "admin", true),
+                Box::new(unknown("token")),
+            ),
+            (
+                "a",
+                acl(
+                    "/",
+                    Subject::Service {
+                        name: name("nix"),
+                        node: name("nowhere"),
+                    },
+                    "admin",
+                    true,
+                ),
+                Box::new(unknown("node")),
+            ),
+            (
+                "g",
+                grant_with(|spec, _| spec.project = name("none")),
+                Box::new(unknown("project")),
+            ),
+            (
+                "g",
+                grant_with(|spec, _| spec.privileges.extend([Privilege::VmConfigure])),
+                Box::new(invalid("privileges")),
+            ),
+            (
+                "g",
+                grant_with(|_, resolved| {
+                    resolved.bound.extend([(vm(9), node(1))]);
+                }),
+                Box::new(invalid("bind")),
+            ),
+            (
+                "g",
+                grant_with(|_, resolved| resolved.images.clear()),
+                Box::new(invalid("ceilings.images")),
+            ),
+            (
+                "g",
+                grant_with(|spec, _| {
+                    spec.ceilings.nodes = NodeCeiling::Named([name("nowhere")].into())
+                }),
+                Box::new(unknown("node")),
+            ),
+        ];
+        let before = world.policy.clone();
+        for (called, spec, expected) in cases {
+            let error = world.try_put(called, spec.clone()).unwrap_err();
+            assert!(expected(&error), "{called} {spec:?}: {error}");
+        }
+        assert_eq!(world.policy, before);
+    }
+
+    #[test]
+    fn a_revoked_key_stays_revoked() {
+        let mut world = World::new();
+        world.policy.delete(PolicyKind::Device, &name("bob"));
+        let mut device = world.policy.devices[&name("bob")].spec.clone();
+        assert!(device.revoked);
+        device.revoked = false;
+        let error = world
+            .try_put("bob", PolicySpec::Device(device))
+            .unwrap_err();
+        assert!(invalid("revoked")(&error));
+    }
+
+    #[test]
+    fn an_object_with_a_reused_name_starts_with_nothing() {
+        let mut world = World::new();
+        let members = [name("bob")].into();
+        world.put("crew", PolicySpec::Group(GroupSpec { members }));
+        world.policy.delete(PolicyKind::User, &name("bob"));
+        assert!(!world.policy.acl.contains_key(&name("lab-bob")));
+        assert!(world.policy.groups[&name("crew")].spec.members.is_empty());
+        assert!(world.policy.devices[&name("bob")].spec.revoked);
+        assert!(world.policy.tokens[&name("ci")].spec.revoked);
+
+        world.policy.delete(PolicyKind::Project, &name("lab"));
+        assert!(world.policy.grants.is_empty());
+    }
+
+    #[test]
+    fn a_removed_node_leaves_nothing_to_its_name() {
+        let mut world = World::new();
+        let service = Subject::Service {
+            name: name("nix"),
+            node: name("home"),
+        };
+        world.allow("on-home", "/nodes/home", user("eve"), "operator");
+        world.allow("service", "/", service, "viewer");
+        world.policy.forget_node(&name("home"));
+        assert_eq!(world.policy.local_user(&name("home"), 1000), None);
+        assert!(!world.policy.acl.contains_key(&name("on-home")));
+        assert!(!world.policy.acl.contains_key(&name("service")));
+        let ceilings = &world.policy.grants[&name("agents")].entry.spec.ceilings;
+        assert_eq!(ceilings.nodes, NodeCeiling::Named([name("attic")].into()));
+    }
+
+    #[test]
+    fn a_renamed_node_keeps_what_was_said_about_it() {
+        let mut world = World::new();
+        let service = Subject::Service {
+            name: name("nix"),
+            node: name("home"),
+        };
+        world.allow("on-home", "/nodes/home", service, "operator");
+        world.policy.rename_node(&name("home"), &name("den"));
+        assert_eq!(
+            world.policy.local_user(&name("den"), 1000),
+            Some(&name("alice"))
+        );
+        let AclSpec { path, subject, .. } = &world.policy.acl[&name("on-home")].spec;
+        assert_eq!(path.to_string(), "/nodes/den");
+        assert_eq!(
+            *subject,
+            Subject::Service {
+                name: name("nix"),
+                node: name("den")
+            }
+        );
+        let ceilings = &world.policy.grants[&name("agents")].entry.spec.ceilings;
+        assert_eq!(
+            ceilings.nodes,
+            NodeCeiling::Named([name("attic"), name("den")].into())
+        );
+    }
+
+    #[test]
+    fn objects_survive_signing_format() {
+        let world = World::new();
+        let grant = &world.policy.grants[&name("agents")];
+        let specs = [
+            PolicySpec::Device(world.policy.devices[&name("bob")].spec.clone()),
+            PolicySpec::Token(world.policy.tokens[&name("ci")].spec.clone()),
+            PolicySpec::Acl(world.policy.acl[&name("admins")].spec.clone()),
+            PolicySpec::Grant {
+                spec: Box::new(grant.entry.spec.clone()),
+                resolved: grant.resolved.clone(),
+            },
+        ];
+        for spec in specs {
+            let object = PolicyObject::new(name("x"), Labels::default(), None, &spec).unwrap();
+            assert_eq!(object.kind, spec.kind());
+            assert_eq!(object.spec(), Ok(spec));
+        }
+    }
+
+    #[test]
+    fn a_spec_with_unknown_or_misplaced_parts_is_unreadable() {
+        let object = |kind, spec_json: &str, resolved_json: &str| PolicyObject {
+            kind,
+            name: name("x"),
+            labels: Labels::default(),
+            managed_by: None,
+            spec_json: spec_json.into(),
+            resolved_json: resolved_json.into(),
+        };
+        for bad in [
+            object(PolicyKind::Project, r#"{"later":1}"#, ""),
+            object(PolicyKind::Project, "{}", "{}"),
+            object(PolicyKind::Grant, r#"{"project":"lab"}"#, ""),
+            object(PolicyKind::Role, "", ""),
+        ] {
+            assert!(
+                matches!(bad.spec(), Err(PolicyError::Unreadable { .. })),
+                "{bad:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_put_with_another_key_introduces_it() {
+        let world = World::new();
+        let known = world.policy.devices[&name("bob")].spec.clone();
+        assert_eq!(known.public_key, public(device_key("bob")));
+        let other = DeviceSpec {
+            public_key: public(9),
+            ..known.clone()
+        };
+        assert!(
+            !world
+                .policy
+                .introduces_key(&name("bob"), &PolicySpec::Device(known))
+        );
+        assert!(
+            world
+                .policy
+                .introduces_key(&name("bob"), &PolicySpec::Device(other))
+        );
+    }
 }

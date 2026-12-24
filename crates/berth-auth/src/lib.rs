@@ -27,8 +27,8 @@ pub use lease::{Lease, LeaseAsk, LeaseBook, Usage};
 pub use node::{NodeFacts, Nodes};
 pub use policy::{
     AclSpec, DeviceSpec, GrantEntry, GrantResolved, GrantSpec, GroupSpec, Policy, PolicyChange,
-    PolicyEntry, PolicyKind, PolicyObject, PolicySpec, ProjectSpec, RoleSpec, Subject, TokenRole,
-    TokenSpec, UserSpec,
+    PolicyEntry, PolicyError, PolicyKind, PolicyObject, PolicySpec, ProjectSpec, RoleSpec, Subject,
+    TokenRole, TokenSpec, UserSpec,
 };
 pub use principal::{Creator, OwnerChain, OwnerLink, Principal, UserVia, WorkloadId};
 pub use privilege::{BuiltinRole, GUEST_GRANTABLE, Privilege, PrivilegeSet};

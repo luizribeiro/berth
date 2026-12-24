@@ -1,17 +1,24 @@
 //! Values that are the same in every run.
 
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, sync::OnceLock};
 
-use berth_types::{GiB, MiB, Name, NodeId, UnixMillis, VmId};
+use berth_types::{GiB, Labels, MiB, Name, NodeId, Sha256, UnixMillis, VmId};
 use proptest::prelude::*;
 
 use crate::{
-    Ceilings, Creator, GUEST_GRANTABLE, NodeCeiling, OwnerChain, OwnerLink, Signer as _,
-    SoftwareKey, Subject,
+    AclSpec, Ceilings, Creator, DeviceSpec, GUEST_GRANTABLE, GrantResolved, GrantSpec, GroupSpec,
+    NodeCeiling, NodeFacts, Nodes, OwnerChain, OwnerLink, Policy, PolicyError, PolicyObject,
+    PolicySpec, PublicKey, Signer as _, SoftwareKey, Subject, TokenRole, TokenSpec, UserSpec,
 };
 
 pub fn key(n: u8) -> SoftwareKey {
     SoftwareKey::from_secret(&[n; 32]).unwrap()
+}
+
+/// Deriving a public key takes milliseconds without optimization, and property tests need many.
+pub fn public(n: u8) -> PublicKey {
+    static KNOWN: [OnceLock<PublicKey>; 256] = [const { OnceLock::new() }; 256];
+    *KNOWN[usize::from(n)].get_or_init(|| key(n).public())
 }
 
 pub fn name(text: &str) -> Name {
@@ -23,7 +30,7 @@ pub fn vm(n: u8) -> VmId {
 }
 
 pub fn node(n: u8) -> NodeId {
-    NodeId::from_digest(&key(n).public().digest())
+    NodeId::from_digest(&public(n).digest())
 }
 
 /// A VM that its parent created under the grant `agents`.
@@ -95,4 +102,151 @@ pub fn ceilings() -> impl Strategy<Value = Ceilings> {
             }
         },
     )
+}
+
+pub const NOW: UnixMillis = UnixMillis(1_000_000);
+
+pub fn user(text: &str) -> Subject {
+    Subject::User(name(text))
+}
+
+/// The number of the key of a user's only device.
+pub fn device_key(of: &str) -> u8 {
+    100 + of.as_bytes()[0] - b'a'
+}
+
+pub fn token_key(of: &str) -> u8 {
+    150 + of.as_bytes()[0] - b'a'
+}
+
+/// Three nodes: `home`, which decides, `attic` in the pool `rack`, and `cellar` in `rack` and
+/// `ssd`. Alice administers everything, bob operates the project `lab`, and eve may do nothing. Each
+/// has a device, and bob has the token `ci`. VM 1 on `home` holds the grant `agents`, by alice.
+#[derive(Clone, Debug)]
+pub struct World {
+    pub policy: Policy,
+    pub nodes: Nodes,
+}
+
+impl World {
+    pub fn new() -> Self {
+        let facts = [
+            (1, "home", vec![]),
+            (2, "attic", vec!["rack"]),
+            (3, "cellar", vec!["rack", "ssd"]),
+        ];
+        let nodes = facts.into_iter().map(|(n, called, pools)| {
+            let facts = NodeFacts {
+                id: node(n),
+                name: name(called),
+                labels: Labels::default(),
+                pools: pools.into_iter().map(name).collect(),
+                explicit_only: false,
+            };
+            (facts.id, facts)
+        });
+        let mut world = Self {
+            policy: Policy::default(),
+            nodes: nodes.collect(),
+        };
+        for project in ["default", "lab"] {
+            world.put(project, PolicySpec::Project(Default::default()));
+        }
+        for (user, uid) in [("alice", 1000), ("bob", 1001), ("eve", 1002)] {
+            let local_uids = [(name("home"), uid)].into();
+            world.put(
+                user,
+                PolicySpec::User(UserSpec {
+                    local_uids,
+                    ..Default::default()
+                }),
+            );
+            world.put(
+                user,
+                PolicySpec::Device(DeviceSpec {
+                    user: name(user),
+                    public_key: public(device_key(user)),
+                    roles_ceiling: None,
+                    not_after: None,
+                    revoked: false,
+                }),
+            );
+        }
+        world.put("crew", PolicySpec::Group(GroupSpec::default()));
+        world.allow("admins", "/", user("alice"), "admin");
+        world.allow("lab-bob", "/projects/lab", user("bob"), "operator");
+        world.put(
+            "ci",
+            PolicySpec::Token(TokenSpec {
+                owner: name("bob"),
+                public_key: public(token_key("ci")),
+                roles: vec![TokenRole {
+                    path: "/projects/lab".parse().unwrap(),
+                    role: name("viewer"),
+                    propagate: true,
+                }],
+                expires_at: None,
+                revoked: false,
+            }),
+        );
+        world.put("agents", grant(Creator::Subject(user("alice"))));
+        world
+    }
+
+    pub fn try_put(&mut self, called: &str, spec: PolicySpec) -> Result<(), PolicyError> {
+        self.policy.check(&name(called), &spec, &self.nodes)?;
+        let object = PolicyObject::new(name(called), Labels::default(), None, &spec)?;
+        self.policy.put(&object, spec, NOW);
+        Ok(())
+    }
+
+    pub fn put(&mut self, called: &str, spec: PolicySpec) {
+        self.try_put(called, spec).unwrap();
+    }
+
+    pub fn allow(&mut self, called: &str, path: &str, subject: Subject, role: &str) {
+        self.put(called, acl(path, subject, role, true));
+    }
+}
+
+pub fn acl(path: &str, subject: Subject, role: &str, propagate: bool) -> PolicySpec {
+    PolicySpec::Acl(AclSpec {
+        path: path.parse().unwrap(),
+        subject,
+        role: name(role),
+        propagate,
+    })
+}
+
+pub fn grant(creator: Creator) -> PolicySpec {
+    PolicySpec::Grant {
+        spec: Box::new(GrantSpec {
+            project: name("lab"),
+            bind: ["parent".parse().unwrap()].into(),
+            privileges: GUEST_GRANTABLE.iter().copied().collect(),
+            ceilings: Ceilings {
+                max_vms: 4,
+                total_vcpus: 6,
+                total_memory: MiB(8192),
+                total_disk: GiB(40),
+                vm_vcpus: 2,
+                vm_memory: MiB(4096),
+                vm_disk: GiB(20),
+                max_ttl_seconds: 3600,
+                persistent: false,
+                images: [name("debian")].into(),
+                networks: ["user".parse().unwrap()].into(),
+                storage: [name("default")].into(),
+                host_forwards: 1,
+                nodes: NodeCeiling::Named([name("home"), name("attic")].into()),
+                max_depth: 2,
+            },
+            expires_at: None,
+        }),
+        resolved: GrantResolved {
+            creator,
+            bound: [(vm(1), node(1))].into(),
+            images: [(name("debian"), Sha256::of(b"debian"))].into(),
+        },
+    }
 }
