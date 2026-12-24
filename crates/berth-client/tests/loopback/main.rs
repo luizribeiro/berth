@@ -1,0 +1,7 @@
+//! The client against servers on the memory transport, which check proofs as a real node does.
+
+#![allow(clippy::unwrap_used)]
+
+mod fleet;
+mod objects;
+mod routing;

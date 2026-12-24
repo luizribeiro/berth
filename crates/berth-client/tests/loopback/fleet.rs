@@ -1,0 +1,307 @@
+//! A fleet in memory. Every node answers as the test says, once the proof has been checked.
+
+use std::{
+    collections::VecDeque,
+    path::Path,
+    sync::{Arc, Mutex},
+};
+
+use berth_api::{PROOF_HEADER, Problem, ProblemCode};
+use berth_auth::{
+    KeyDirectory, KeyRecord, ObservedBody, Principal, ReplayCache, RequestProof, RequestTarget,
+    RequestView, Signed, Signer, SignerId, SoftwareKey, VerifyContext, verify_request,
+};
+use berth_client::{Client, ConnectOptions, Context, KeyKind, KeyRef, RequestSigner};
+use berth_fleet_core::NodeAddr;
+use berth_transport::{MemoryTransport, PeerIdentity, ServerLimits, serve};
+use berth_types::{DeviceId, FleetId, Name, NodeId, UnixMillis};
+use bytes::Bytes;
+use http::{HeaderMap, Request, Response, StatusCode};
+use http_body_util::{BodyExt, Full};
+use hyper::{body::Incoming, service::service_fn};
+use serde::Serialize;
+
+pub const FLEET: FleetId = FleetId::new([9; 16]);
+
+pub fn name(name: &str) -> Name {
+    name.parse().unwrap()
+}
+
+pub fn now() -> UnixMillis {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    UnixMillis(now.unwrap().as_millis().try_into().unwrap())
+}
+
+/// Knows one device of the user `ana`.
+struct Directory(berth_auth::PublicKey);
+
+impl KeyDirectory for Directory {
+    fn home(&self) -> NodeId {
+        node(1)
+    }
+
+    fn fleet(&self) -> FleetId {
+        FLEET
+    }
+
+    fn key(&self, id: &SignerId) -> Option<KeyRecord> {
+        let device = DeviceId::from_digest(&self.0.digest());
+        (*id == SignerId::Device(device)).then(|| KeyRecord {
+            key: self.0,
+            owner: Some(name("ana")),
+            name: name("laptop"),
+            revoked: false,
+            not_after: None,
+            roles_ceiling: None,
+        })
+    }
+
+    fn local_user(&self, _: &NodeId, _: u32) -> Option<Name> {
+        None
+    }
+}
+
+/// A request that a node accepted as genuine.
+#[derive(Clone, Debug)]
+pub struct Seen {
+    pub node: NodeId,
+    pub method: String,
+    pub path: String,
+    pub headers: HeaderMap,
+    pub body: Bytes,
+    pub proof: Option<RequestProof>,
+    pub token: Option<String>,
+}
+
+impl Seen {
+    pub fn target(&self) -> &RequestTarget {
+        &self.proof.as_ref().unwrap().target
+    }
+}
+
+pub enum Answer {
+    Json(u16, String),
+    Raw(u16, &'static str),
+    /// Drops the connection without a reply.
+    HangUp,
+    /// Never replies.
+    Silence,
+}
+
+pub fn ok(body: &impl Serialize) -> Answer {
+    status(200, body)
+}
+
+pub fn status(status: u16, body: &impl Serialize) -> Answer {
+    Answer::Json(status, serde_json::to_string(body).unwrap())
+}
+
+pub fn problem(code: ProblemCode) -> Answer {
+    refuse(Problem::new(code, "because the test says so"))
+}
+
+pub fn misdirected(to: NodeId) -> Answer {
+    refuse(Problem::new(ProblemCode::Misdirected, "not here").with_hint(to.to_string()))
+}
+
+pub fn refuse(problem: Problem) -> Answer {
+    status(problem.status, &problem)
+}
+
+type Script = Box<dyn FnMut(&Seen) -> Answer + Send>;
+
+struct NodeState {
+    id: NodeId,
+    device: berth_auth::PublicKey,
+    started: UnixMillis,
+    replay: Mutex<ReplayCache>,
+    script: Mutex<Script>,
+    log: Arc<Mutex<Vec<Seen>>>,
+}
+
+pub struct Fleet {
+    pub transport: MemoryTransport,
+    pub device: Arc<SoftwareKey>,
+    log: Arc<Mutex<Vec<Seen>>>,
+}
+
+pub fn node(n: u8) -> NodeId {
+    NodeId::from_digest(&node_key(n).public().digest())
+}
+
+pub fn node_key(n: u8) -> SoftwareKey {
+    SoftwareKey::from_secret(&[n; 32]).unwrap()
+}
+
+pub fn addr(n: u8) -> NodeAddr {
+    NodeAddr {
+        node: node(n),
+        transport_key: [n; 32],
+        direct: Vec::new(),
+        relays: Vec::new(),
+    }
+}
+
+impl Default for Fleet {
+    fn default() -> Self {
+        Self {
+            transport: MemoryTransport::default(),
+            device: Arc::new(SoftwareKey::from_secret(&[200; 32]).unwrap()),
+            log: Arc::default(),
+        }
+    }
+}
+
+impl Fleet {
+    /// Starts a node that answers with `script`.
+    pub fn start(&self, n: u8, script: impl FnMut(&Seen) -> Answer + Send + 'static) {
+        self.start_since(n, UnixMillis(0), script);
+    }
+
+    /// The node refuses proofs from before `started`.
+    pub fn start_since(
+        &self,
+        n: u8,
+        started: UnixMillis,
+        script: impl FnMut(&Seen) -> Answer + Send + 'static,
+    ) {
+        let state = Arc::new(NodeState {
+            id: node(n),
+            device: self.device.public(),
+            started,
+            replay: Mutex::default(),
+            script: Mutex::new(Box::new(script)),
+            log: self.log.clone(),
+        });
+        let listener = self.transport.listen(node(n));
+        tokio::spawn(async move {
+            let service = service_fn(move |request| handle(state.clone(), request));
+            let never = std::future::pending();
+            serve(&*listener, service, ServerLimits::default(), never).await;
+        });
+    }
+
+    /// Answers with each of these in turn.
+    pub fn start_with(&self, n: u8, answers: impl IntoIterator<Item = Answer>) {
+        let mut answers: VecDeque<_> = answers.into_iter().collect();
+        self.start(n, move |seen| {
+            answers
+                .pop_front()
+                .unwrap_or_else(|| panic!("unexpected request {} {}", seen.method, seen.path))
+        });
+    }
+
+    pub fn context(&self, nodes: impl IntoIterator<Item = u8>) -> Context {
+        Context {
+            name: name("test"),
+            fleet: FLEET,
+            signer: KeyRef {
+                kind: KeyKind::Device,
+                file: Path::new("/nonexistent").to_owned(),
+            },
+            user: name("ana"),
+            nodes: nodes.into_iter().map(addr).collect(),
+            relays: Vec::new(),
+            authorities: Vec::new(),
+        }
+    }
+
+    pub fn client(&self, nodes: impl IntoIterator<Item = u8>) -> Client {
+        self.client_with(nodes, ConnectOptions::default())
+    }
+
+    pub fn client_with(
+        &self,
+        nodes: impl IntoIterator<Item = u8>,
+        options: ConnectOptions,
+    ) -> Client {
+        Client::with_dialer(
+            Arc::new(self.transport.clone()),
+            RequestSigner::device(FLEET, self.device.clone()),
+            self.context(nodes),
+            options,
+        )
+    }
+
+    /// Every request so far, in order.
+    pub fn seen(&self) -> Vec<Seen> {
+        self.log.lock().unwrap().clone()
+    }
+
+    /// The node and path of every request so far.
+    pub fn trace(&self) -> Vec<(NodeId, String)> {
+        let seen = self.seen();
+        seen.into_iter()
+            .map(|seen| (seen.node, seen.path))
+            .collect()
+    }
+}
+
+/// `None` hangs up.
+async fn handle(
+    state: Arc<NodeState>,
+    request: Request<Incoming>,
+) -> Result<Response<Full<Bytes>>, std::io::Error> {
+    assert!(request.extensions().get::<PeerIdentity>().is_some());
+    let (head, body) = request.into_parts();
+    let token = head.headers.get(PROOF_HEADER);
+    let token = token.map(|token| token.to_str().unwrap().to_owned());
+    let signed: Option<Signed<RequestProof>> = token.as_ref().map(|token| token.parse().unwrap());
+
+    let view = |body| {
+        let headers: Vec<_> = head
+            .headers
+            .iter()
+            .map(|(name, value)| (name.as_str(), value.as_bytes()))
+            .collect();
+        let Some(signed) = &signed else {
+            return Ok(None);
+        };
+        let request = RequestView {
+            method: head.method.as_str(),
+            path_and_query: head.uri.path_and_query().unwrap().as_str(),
+            headers: &headers,
+            body,
+            delivered_by: None,
+        };
+        let keys = Directory(state.device);
+        let context = VerifyContext {
+            me: state.id,
+            keys: &keys,
+            now: now(),
+            started: state.started,
+        };
+        let mut replay = state.replay.lock().unwrap();
+        verify_request(signed, &request, &context, &mut replay)
+            .map(|verified| Some(verified.into_principal()))
+    };
+    let body = body.collect().await.map_err(std::io::Error::other)?;
+    let body = body.to_bytes();
+    let verified = view(ObservedBody::Complete(&body));
+    let answer = match verified {
+        Err(error) => refuse(error.into()),
+        Ok(principal) => {
+            assert!(matches!(principal, None | Some(Principal::User { .. })));
+            let seen = Seen {
+                node: state.id,
+                method: head.method.to_string(),
+                path: head.uri.to_string(),
+                headers: head.headers.clone(),
+                body,
+                proof: signed.map(|proof| proof.peek_unverified().unwrap()),
+                token,
+            };
+            state.log.lock().unwrap().push(seen.clone());
+            (state.script.lock().unwrap())(&seen)
+        }
+    };
+    let (status, body) = match answer {
+        Answer::Json(status, body) => (status, body),
+        Answer::Raw(status, body) => (status, body.to_owned()),
+        Answer::HangUp => return Err(std::io::ErrorKind::ConnectionAborted.into()),
+        Answer::Silence => std::future::pending().await,
+    };
+    let mut reply = Response::new(Full::from(body));
+    *reply.status_mut() = StatusCode::from_u16(status).unwrap();
+    Ok(reply)
+}

@@ -1,16 +1,40 @@
-use std::{path::Path, sync::Arc, time::Duration};
+use std::{
+    path::Path,
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    time::Duration,
+};
 
-use berth_api::{Op, Operation, PathParams, Payload, StreamChannel};
-use berth_auth::Signer;
-use berth_fleet_core::NodeAddr;
-use berth_transport::{BoxIo, Dialer, PathInfo};
-use berth_types::{Name, NodeId, VmRef};
+use berth_api::{
+    AuthKind, NoPath, Op, OpScope, PathParams, Payload, PayloadKind, PlanReply, Problem,
+    ProblemCode, RosterPage, RosterQuery, ops::ROSTER_GET,
+};
+use berth_auth::{NodeRef, RequestTarget, SignerId, SoftwareKey};
+use berth_fleet_core::{InviteToken, NodeAddr, Roster};
+use berth_transport::{BoxIo, Dialer, PathInfo, UnixDialer, send};
+use berth_transport_iroh::{IrohConfig, IrohTransport, PathPolicy};
+use berth_types::{Name, NodeId};
 use bytes::Bytes;
+use futures_util::{StreamExt, stream::FuturesUnordered};
+use http::{HeaderValue, Response};
+use http_body_util::{BodyExt, Limited};
+use hyper::body::Incoming;
+use iroh::SecretKey;
 use serde::{Serialize, de::DeserializeOwned};
-use tokio::io::AsyncRead;
-use tokio_tungstenite::WebSocketStream;
+use tokio::time::{sleep, timeout};
 
-use crate::{ClientError, Context};
+use crate::{
+    ClientError, Context, ContextStore, GUEST_SOCKET, RequestSigner, Selection,
+    draft::{Content, Draft, Extras},
+    place::{Placed, candidates, learn},
+    route::{Destination, Learned, Route, address, verify_roster},
+    sign::{InviteHello, ProofScope},
+};
+
+const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
+/// The next node is tried this long after the one before it, whether or not that one failed.
+const STAGGER: Duration = Duration::from_millis(250);
+/// A reply that is larger is not read to the end.
+const MAX_REPLY: usize = 64 << 20;
 
 #[derive(Clone, Debug, Default)]
 pub struct ConnectOptions {
@@ -18,71 +42,187 @@ pub struct ConnectOptions {
     pub relay_only: bool,
     /// Ask this node instead of the first one that answers.
     pub node: Option<NodeId>,
+    /// Tags what this client creates, and lets it change what has that tag.
     pub manager: Option<Name>,
+    /// For a whole call.
     pub timeout: Option<Duration>,
 }
 
 /// Cheap to clone. Clones share connections.
 #[derive(Clone)]
 pub struct Client {
-    inner: Arc<Inner>,
+    shared: Arc<Shared>,
+    extras: Extras,
 }
 
-struct Inner {
+struct Shared {
     dialer: Arc<dyn Dialer>,
-    /// Absent on a Unix socket, where the kernel says who is calling.
-    signer: Option<Arc<dyn Signer>>,
-    context: Option<Context>,
+    /// The transport behind `dialer`, if this client made it.
+    transport: Option<IrohTransport>,
+    route: Route,
     options: ConnectOptions,
-}
-
-/// A body of known length.
-pub struct Upload<R: AsyncRead + Send + Unpin> {
-    pub bytes: R,
-    pub len: u64,
+    learned: Mutex<Learned>,
 }
 
 impl Client {
-    pub async fn local(_socket: &Path) -> Result<Self, ClientError> {
-        todo!()
+    /// Connects to whatever [`select`](crate::select) chose.
+    pub async fn connect(
+        selection: &Selection,
+        contexts: &ContextStore,
+        options: ConnectOptions,
+    ) -> Result<Self, ClientError> {
+        match selection {
+            Selection::Context(name) => Self::fleet(&contexts.get(name)?, options).await,
+            Selection::Guest => Self::local_with(Path::new(GUEST_SOCKET), options).await,
+            Selection::Socket(path) => Self::local_with(path, options).await,
+        }
     }
 
-    pub async fn fleet(_context: &Context, _options: ConnectOptions) -> Result<Self, ClientError> {
-        todo!()
+    /// Talks to the daemon behind a Unix socket, which asks the kernel who is calling.
+    pub async fn local(socket: &Path) -> Result<Self, ClientError> {
+        Self::local_with(socket, ConnectOptions::default()).await
     }
 
-    /// Uses a transport the caller already has.
+    pub async fn local_with(socket: &Path, options: ConnectOptions) -> Result<Self, ClientError> {
+        let node = nowhere();
+        let dialer = Arc::new(UnixDialer::new(socket));
+        dialer.dial(&node).await?;
+        Ok(Self::with_channel(dialer, node, options))
+    }
+
+    /// Talks to a fleet from anywhere, with an endpoint key that lasts as long as the client.
+    pub async fn fleet(context: &Context, options: ConnectOptions) -> Result<Self, ClientError> {
+        let signer = context.signer()?;
+        let transport = bind(context.relays.clone(), &options, Arc::new(signer.clone())).await?;
+        let route = Route::Fleet {
+            signer,
+            context: context.clone(),
+        };
+        Ok(Self::new(
+            transport.dialer(),
+            Some(transport),
+            route,
+            options,
+        ))
+    }
+
+    /// Reaches the home node with nothing but an invite, in order to accept it.
+    pub async fn invited(
+        invite: &InviteToken,
+        options: ConnectOptions,
+    ) -> Result<Self, ClientError> {
+        let invalid = |error: &dyn std::fmt::Display| {
+            ClientError::Context(format!("the invite cannot be used: {error}"))
+        };
+        let hello = InviteHello {
+            fleet: invite
+                .grant
+                .peek_unverified()
+                .map_err(|error| invalid(&error))?
+                .fleet,
+            key: SoftwareKey::from_secret(invite.secret.expose())
+                .map_err(|error| invalid(&error))?,
+            invite: invite.grant.clone(),
+        };
+        let transport = bind(invite.relays.clone(), &options, Arc::new(hello)).await?;
+        let route = Route::Channel(invite.home.clone());
+        Ok(Self::new(
+            transport.dialer(),
+            Some(transport),
+            route,
+            options,
+        ))
+    }
+
+    /// Talks to one node over a transport the caller has, without signing anything.
+    pub fn with_channel(dialer: Arc<dyn Dialer>, node: NodeAddr, options: ConnectOptions) -> Self {
+        Self::new(dialer, None, Route::Channel(node), options)
+    }
+
+    /// Talks to a fleet over a transport the caller has.
     pub fn with_dialer(
         dialer: Arc<dyn Dialer>,
-        signer: Option<Arc<dyn Signer>>,
-        context: Option<Context>,
+        signer: RequestSigner,
+        context: Context,
+        options: ConnectOptions,
+    ) -> Self {
+        Self::new(dialer, None, Route::Fleet { signer, context }, options)
+    }
+
+    fn new(
+        dialer: Arc<dyn Dialer>,
+        transport: Option<IrohTransport>,
+        route: Route,
         options: ConnectOptions,
     ) -> Self {
         Self {
-            inner: Arc::new(Inner {
+            extras: Extras {
+                manager: options.manager.clone(),
+                if_match: None,
+            },
+            shared: Arc::new(Shared {
                 dialer,
-                signer,
-                context,
+                transport,
+                route,
                 options,
+                learned: Mutex::default(),
             }),
         }
     }
 
     pub fn context(&self) -> Option<&Context> {
-        self.inner.context.as_ref()
+        match &self.shared.route {
+            Route::Channel(_) => None,
+            Route::Fleet { context, .. } => Some(context),
+        }
     }
 
     pub fn options(&self) -> &ConnectOptions {
-        &self.inner.options
+        &self.shared.options
+    }
+
+    /// Whose key signs the requests. `None` on a channel that identifies the caller itself.
+    pub fn signer(&self) -> Option<SignerId> {
+        match &self.shared.route {
+            Route::Channel(_) => None,
+            Route::Fleet { signer, .. } => Some(signer.id()),
+        }
+    }
+
+    /// Changes made through the returned client fail with `precondition_failed` unless the object
+    /// still has this [`resource_version`](berth_api::Metadata::resource_version).
+    pub fn if_match(&self, resource_version: &str) -> Result<Self, ClientError> {
+        let value = HeaderValue::from_str(&format!("\"{resource_version}\""))
+            .map_err(|error| ClientError::Io(std::io::Error::other(error)))?;
+        let mut client = self.clone();
+        client.extras.if_match = Some(value);
+        Ok(client)
+    }
+
+    /// How this client reaches a node now, or `None` before the first request to it.
+    pub fn path(&self, node: &NodeId) -> Option<PathInfo> {
+        let learned = self.learned();
+        learned
+            .connections
+            .get(node)
+            .map(|connection| connection.path())
+    }
+
+    /// Closes the connections of every clone.
+    pub async fn close(&self) {
+        self.learned().connections.clear();
+        if let Some(transport) = &self.shared.transport {
+            transport.close().await;
+        }
     }
 
     /// Picks the node from the operation's scope, and signs the request for that node.
     pub async fn call<P, Q, B, R>(
         &self,
-        _op: &Op<P, Q, B, R>,
-        _path: P,
-        _query: Q,
-        _body: B,
+        op: &Op<P, Q, B, R>,
+        path: P,
+        query: Q,
+        body: B,
     ) -> Result<R, ClientError>
     where
         P: PathParams,
@@ -90,79 +230,365 @@ impl Client {
         B: Payload + Serialize,
         R: Payload + DeserializeOwned,
     {
-        let _ = (&self.inner.dialer, &self.inner.signer);
-        todo!()
+        const { assert!(matches!(R::KIND, PayloadKind::Json | PayloadKind::Empty)) };
+        let content = match B::KIND {
+            PayloadKind::Empty => Content::Empty,
+            _ => Content::json(&body)?,
+        };
+        let mut draft = Draft::new(op, &path, &query, content)?;
+        let limit = self.timeout();
+        let reply = async {
+            let (node, reply) = self.execute(&mut draft).await?;
+            self.collect(&mut draft, node, reply).await
+        };
+        let bytes = match timeout(limit, reply).await {
+            Ok(bytes) => bytes?,
+            Err(_) => return Err(draft.unanswered(ClientError::Timeout)),
+        };
+        decode(&bytes)
     }
 
-    pub async fn upload<P, Q, R, S>(
+    /// Fetches the roster and checks every signature in it.
+    pub async fn roster(&self) -> Result<Arc<Roster>, ClientError> {
+        let query = RosterQuery::default();
+        let mut draft = Draft::new(&ROSTER_GET, &NoPath {}, &query, Content::Empty)?;
+        let limit = self.timeout();
+        let reply = async {
+            // Any node will do, and the one in the options may be why the roster is needed.
+            let to = match &self.shared.route {
+                Route::Channel(node) => Destination::channel(node.clone()),
+                Route::Fleet { .. } => Destination::node(self.any_node().await?),
+            };
+            let reply = self.exchange(&to, &mut draft).await?;
+            self.collect(&mut draft, to.node.node, reply).await
+        };
+        let bytes = timeout(limit, reply)
+            .await
+            .map_err(|_| ClientError::Timeout)??;
+        let page: RosterPage = decode(&bytes)?;
+        let fleet = self.context().map(|context| context.fleet);
+        let roster = Arc::new(verify_roster(fleet, &page)?);
+        if let Some(transport) = &self.shared.transport {
+            transport.set_relays(&roster.relays().cloned().collect::<Vec<_>>());
+        }
+        self.learned().roster = Some(roster.clone());
+        Ok(roster)
+    }
+
+    fn learned(&self) -> MutexGuard<'_, Learned> {
+        self.shared
+            .learned
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn timeout(&self) -> Duration {
+        self.shared.options.timeout.unwrap_or(DEFAULT_TIMEOUT)
+    }
+
+    /// Sends the request where it belongs, and once more when that turns out to be elsewhere.
+    async fn execute(
         &self,
-        _op: &Op<P, Q, berth_api::Bytes, R>,
-        _path: P,
-        _query: Q,
-        _body: Upload<S>,
-    ) -> Result<R, ClientError>
-    where
-        P: PathParams,
-        Q: Serialize,
-        R: Payload + DeserializeOwned,
-        S: AsyncRead + Send + Unpin,
-    {
-        todo!()
+        draft: &mut Draft,
+    ) -> Result<(NodeId, Response<Incoming>), ClientError> {
+        let to = self.destination(draft).await?;
+        let error = match self.exchange(&to, draft).await {
+            Ok(reply) => return Ok((to.node.node, reply)),
+            Err(error) => error,
+        };
+        let Some(to) = self.reroute(&to, draft, &error).await? else {
+            return Err(error);
+        };
+        let reply = self.exchange(&to, draft).await?;
+        Ok((to.node.node, reply))
     }
 
-    pub async fn stream<P, Q>(
+    async fn destination(&self, draft: &mut Draft) -> Result<Destination, ClientError> {
+        if let Route::Channel(node) = &self.shared.route {
+            let to = Destination::channel(node.clone());
+            if draft.spec.scope == OpScope::Place {
+                self.plan(&to, draft).await?;
+            }
+            return Ok(to);
+        }
+        let known = match draft.spec.scope {
+            OpScope::Home => self.learned().home,
+            OpScope::Host => self.known_host(draft),
+            OpScope::Local | OpScope::Place | OpScope::Fanout => None,
+        };
+        if let Some(node) = known {
+            return Ok(Destination {
+                remembered: true,
+                ..Destination::node(self.address(node).await?)
+            });
+        }
+        let mut to = Destination::node(self.entry().await?);
+        let via = to.node.node;
+        match draft.spec.scope {
+            OpScope::Place => {
+                let nodes = self.plan(&to, draft).await?;
+                to.target = Some(RequestTarget::Place { via, nodes });
+            }
+            OpScope::Fanout if !draft.one_node => {
+                to.target = Some(RequestTarget::Fanout { via });
+            }
+            // For the last two this is a guess, and the reply corrects it.
+            OpScope::Fanout | OpScope::Local | OpScope::Home | OpScope::Host => {}
+        }
+        Ok(to)
+    }
+
+    /// Asks the entry node which nodes could take the VM, and what the images in its spec are.
+    async fn plan(&self, to: &Destination, draft: &mut Draft) -> Result<Vec<NodeId>, ClientError> {
+        let body = Placed::of(draft)?;
+        let mut plan = body.plan()?;
+        let reply = self.exchange(to, &mut plan).await?;
+        let plan: PlanReply = decode(&self.collect(&mut plan, to.node.node, reply).await?)?;
+        draft.content = body.pinned(plan.pins.clone(), to.target.is_some())?;
+        candidates(&plan)
+    }
+
+    fn known_host(&self, draft: &Draft) -> Option<NodeId> {
+        let learned = self.learned();
+        let hosted = draft.hosted.as_ref();
+        if let Some(node) = hosted.and_then(|hosted| learned.hosts.get(hosted)) {
+            return Some(*node);
+        }
+        match draft.node.as_ref()? {
+            NodeRef::Id(node) => Some(*node),
+            NodeRef::Name(name) => {
+                let mut nodes = learned.roster.as_ref()?.nodes();
+                Some(nodes.find(|node| node.name == *name)?.id)
+            }
+        }
+    }
+
+    /// Where to send a request that failed, if there is a better place. A claim about where
+    /// something is only leads to a node of this fleet, which then decides for itself.
+    async fn reroute(
         &self,
-        _op: &Op<P, Q, berth_api::NoBody, berth_api::Upgrade>,
-        _path: P,
-        _query: Q,
-    ) -> Result<ApiStream, ClientError>
-    where
-        P: PathParams,
-        Q: Serialize,
-    {
-        todo!()
+        failed: &Destination,
+        draft: &mut Draft,
+        error: &ClientError,
+    ) -> Result<Option<Destination>, ClientError> {
+        if failed.target.is_none() {
+            return Ok(None);
+        }
+        let scope = draft.spec.scope;
+        let forget = match error {
+            ClientError::Api(problem) if problem.code == ProblemCode::Misdirected => {
+                let right = problem.hint.as_deref().and_then(|hint| hint.parse().ok());
+                let known_elsewhere = matches!(scope, OpScope::Home | OpScope::Host);
+                let right = right.filter(|right| known_elsewhere && *right != failed.node.node);
+                return match right {
+                    Some(right) => Ok(Some(Destination::node(self.address(right).await?))),
+                    None => Ok(None),
+                };
+            }
+            // The VM may have been deleted and created again on another node.
+            ClientError::Api(problem) => {
+                failed.remembered
+                    && scope == OpScope::Host
+                    && matches!(problem.code, ProblemCode::NotFound | ProblemCode::Forbidden)
+            }
+            // The home may have moved. A VM does not move, so its host is just down.
+            ClientError::Dial(_) if failed.remembered => scope == OpScope::Home,
+            ClientError::Dial(_) => self.shared.options.node.is_none(),
+            _ => false,
+        };
+        if !forget {
+            return Ok(None);
+        }
+        {
+            let mut learned = self.learned();
+            if !failed.remembered {
+                learned.entry = None;
+            } else if scope == OpScope::Home {
+                learned.home = None;
+            } else if let Some(hosted) = &draft.hosted {
+                learned.hosts.remove(hosted);
+            }
+        }
+        self.destination(draft).await.map(Some)
     }
 
-    pub async fn locate(&self, _vm: &VmRef, _project: &Name) -> Result<NodeAddr, ClientError> {
-        todo!()
+    /// The node that answers what any node can answer.
+    async fn entry(&self) -> Result<NodeAddr, ClientError> {
+        match self.shared.options.node {
+            Some(node) => self.address(node).await,
+            None => self.any_node().await,
+        }
     }
 
-    /// Returns the finished operation, whether it succeeded or not.
-    pub async fn wait(
+    /// The first node of the context that answers, and from then on always that one.
+    async fn any_node(&self) -> Result<NodeAddr, ClientError> {
+        let known = self.learned().entry.clone();
+        if let Some(entry) = known {
+            return Ok(entry);
+        }
+        let nodes = self.context().map_or(&[][..], |context| &context.nodes);
+        let mut dials: FuturesUnordered<_> = (0u32..)
+            .zip(nodes)
+            .map(|(n, node)| async move {
+                sleep(STAGGER * n).await;
+                (node, self.shared.dialer.dial(node).await)
+            })
+            .collect();
+        let mut last = ClientError::Context("it has no nodes".into());
+        while let Some((node, dialed)) = dials.next().await {
+            match dialed {
+                Ok(_) => {
+                    self.learned().entry = Some(node.clone());
+                    return Ok(node.clone());
+                }
+                Err(error) => last = error.into(),
+            }
+        }
+        Err(last)
+    }
+
+    async fn address(&self, node: NodeId) -> Result<NodeAddr, ClientError> {
+        let known = self.learned().roster.clone();
+        if let Some(address) = known.as_ref().and_then(|roster| lookup(roster, node)) {
+            return Ok(address);
+        }
+        let nodes = self.context().map_or(&[][..], |context| &context.nodes);
+        if let Some(address) = nodes.iter().find(|address| address.node == node) {
+            return Ok(address.clone());
+        }
+        lookup(&*self.roster().await?, node).ok_or(ClientError::UnknownNode(node))
+    }
+
+    /// One request and its answer. A node that has just restarted refuses proofs from before,
+    /// so the request is signed again once.
+    async fn exchange(
         &self,
-        _operation: &Operation,
-        _timeout: Duration,
-    ) -> Result<Operation, ClientError> {
-        todo!()
+        to: &Destination,
+        draft: &mut Draft,
+    ) -> Result<Response<Incoming>, ClientError> {
+        match self.attempt(to, draft).await {
+            Err(ClientError::Api(problem)) if problem.code == ProblemCode::ProofStale => {
+                self.attempt(to, draft).await
+            }
+            reply => reply,
+        }
     }
 
-    /// How this client reaches a node now, or `None` before the first request.
-    pub fn path(&self, _node: &NodeId) -> Option<PathInfo> {
-        todo!()
+    async fn attempt(
+        &self,
+        to: &Destination,
+        draft: &mut Draft,
+    ) -> Result<Response<Incoming>, ClientError> {
+        let io = self.open_stream(&to.node).await?;
+        let (mut head, digest) = draft.head(&self.extras)?;
+        if let (Route::Fleet { signer, .. }, Some(target), true) =
+            (&self.shared.route, &to.target, needs_proof(draft.spec.auth))
+        {
+            let mut scope = ProofScope::new(target.clone(), digest);
+            let roster = self.learned().roster.clone();
+            scope.roster_head = roster.map(|roster| roster.head().2);
+            signer.sign(&mut head, scope)?;
+        }
+        let request = head.map(|()| draft.body());
+        draft.sent = true;
+        let reply = send(io, request)
+            .await
+            .map_err(|error| draft.unanswered(ClientError::Lost(error.to_string())))?;
+        if reply.status().is_success() {
+            return Ok(reply);
+        }
+        // A refusal is an answer: nothing was changed.
+        draft.sent = false;
+        Err(refusal(reply).await)
+    }
+
+    async fn open_stream(&self, to: &NodeAddr) -> Result<BoxIo, ClientError> {
+        let mut last = None;
+        // A connection that was kept may have died since it was used.
+        for _ in 0..2 {
+            let connection = self.shared.dialer.dial(to).await?;
+            self.learned()
+                .connections
+                .insert(to.node, connection.clone());
+            match connection.open().await {
+                Ok(io) => return Ok(io),
+                Err(error) => last = Some(error),
+            }
+        }
+        let error = last.unwrap_or_else(|| std::io::ErrorKind::NotConnected.into());
+        Err(ClientError::Dial(error.into()))
+    }
+
+    async fn collect(
+        &self,
+        draft: &mut Draft,
+        node: NodeId,
+        reply: Response<Incoming>,
+    ) -> Result<Bytes, ClientError> {
+        let body = Limited::new(reply.into_body(), MAX_REPLY).collect().await;
+        let bytes = body
+            .map_err(|error| draft.unanswered(ClientError::Lost(error.to_string())))?
+            .to_bytes();
+        if let Route::Fleet { .. } = self.shared.route {
+            learn(&mut self.learned(), draft, node, &bytes);
+        }
+        Ok(bytes)
     }
 }
 
-/// A console, a command or a port in a guest.
-pub struct ApiStream {
-    socket: WebSocketStream<BoxIo>,
+/// What a dialer that knows only one node is asked for.
+fn nowhere() -> NodeAddr {
+    NodeAddr {
+        node: NodeId::new([0; 16]),
+        transport_key: [0; 32],
+        direct: Vec::new(),
+        relays: Vec::new(),
+    }
 }
 
-impl ApiStream {
-    pub fn new(socket: WebSocketStream<BoxIo>) -> Self {
-        Self { socket }
-    }
+fn lookup(roster: &Roster, node: NodeId) -> Option<NodeAddr> {
+    roster.node(&node).map(|node| address(roster, node))
+}
 
-    /// `None` once the other side has closed the stream.
-    pub async fn recv(&mut self) -> Result<Option<(StreamChannel, Bytes)>, ClientError> {
-        let _ = &self.socket;
-        todo!()
-    }
+/// The other kinds are public, or carry their proof in the body.
+fn needs_proof(auth: AuthKind) -> bool {
+    matches!(auth, AuthKind::Principal | AuthKind::LocalAdmin)
+}
 
-    pub async fn send(&mut self, _channel: StreamChannel, _data: Bytes) -> Result<(), ClientError> {
-        todo!()
-    }
+async fn bind(
+    relays: Vec<berth_fleet_core::RelayRecord>,
+    options: &ConnectOptions,
+    hello: Arc<dyn berth_transport::HelloSource>,
+) -> Result<IrohTransport, ClientError> {
+    let config = IrohConfig {
+        key: SecretKey::from_bytes(&rand::random()),
+        relays,
+        paths: if options.relay_only {
+            PathPolicy::RelayOnly
+        } else {
+            PathPolicy::Any
+        },
+        bind: None,
+    };
+    Ok(IrohTransport::bind(config, hello, None).await?)
+}
 
-    pub async fn close(self) -> Result<(), ClientError> {
-        todo!()
+fn decode<R: Payload + DeserializeOwned>(bytes: &[u8]) -> Result<R, ClientError> {
+    let json = match R::KIND {
+        PayloadKind::Empty => b"null",
+        _ => bytes,
+    };
+    serde_json::from_slice(json).map_err(|error| ClientError::Reply(error.to_string()))
+}
+
+async fn refusal(reply: Response<Incoming>) -> ClientError {
+    let status = reply.status();
+    let body = Limited::new(reply.into_body(), MAX_REPLY).collect().await;
+    let problem = body
+        .ok()
+        .and_then(|body| serde_json::from_slice::<Problem>(&body.to_bytes()).ok());
+    match problem {
+        Some(problem) => problem.into(),
+        None => ClientError::Reply(format!("{status} without an explanation")),
     }
 }

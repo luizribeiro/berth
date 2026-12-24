@@ -7,7 +7,7 @@ use std::{
 };
 
 use berth_auth::{PublicKey, SoftwareKey};
-use berth_fleet_core::{NodeAddr, RelayRecord};
+use berth_fleet_core::{NodeAddr, RelayRecord, Roster};
 use berth_types::{FleetId, Name};
 use serde::{Deserialize, Serialize};
 use tempfile::NamedTempFile;
@@ -32,6 +32,24 @@ pub struct Context {
 }
 
 impl Context {
+    /// Takes over the nodes, relays and authorities of a roster that was verified for this fleet.
+    pub fn update(&mut self, roster: &Roster) -> Result<(), ClientError> {
+        if roster.fleet_id() != self.fleet {
+            return Err(ClientError::Context(format!(
+                "the roster is of fleet {}, not {}",
+                roster.fleet_id(),
+                self.fleet
+            )));
+        }
+        self.nodes = roster
+            .nodes()
+            .map(|node| crate::route::address(roster, node))
+            .collect();
+        self.relays = roster.relays().cloned().collect();
+        self.authorities = roster.authorities().keys().copied().collect();
+        Ok(())
+    }
+
     /// Loads the key that signs for this context.
     pub fn signer(&self) -> Result<RequestSigner, ClientError> {
         let key = Arc::new(self.signer.load()?);

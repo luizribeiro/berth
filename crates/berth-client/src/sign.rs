@@ -3,9 +3,9 @@ use std::sync::Arc;
 use berth_api::PROOF_HEADER;
 use berth_auth::{
     BodyDigest, ChannelPrincipal, MAX_PROOF_LIFETIME, RequestProof, RequestTarget, SignError,
-    Signed, Signer, SignerId, headers_digest,
+    Signed, Signer, SignerId, SoftwareKey, headers_digest,
 };
-use berth_fleet_core::{HelloAudience, HelloSigner, PeerHello};
+use berth_fleet_core::{HelloAudience, HelloSigner, InviteGrant, PeerHello};
 use berth_transport::HelloSource;
 use berth_types::{Blake3, DeviceId, FleetId, NodeId, TokenId, UnixMillis};
 use http::{HeaderValue, Request};
@@ -118,6 +118,21 @@ impl HelloSource for RequestSigner {
     }
 }
 
+/// Introduces an endpoint that has only an invite.
+pub(crate) struct InviteHello {
+    pub(crate) fleet: FleetId,
+    pub(crate) invite: Signed<InviteGrant>,
+    /// The one-time key of the invite.
+    pub(crate) key: SoftwareKey,
+}
+
+impl HelloSource for InviteHello {
+    fn hello(&self, endpoint: &[u8; 32], audience: HelloAudience) -> Option<Signed<PeerHello>> {
+        let signer = HelloSigner::Invite(self.invite.clone());
+        sign_hello(self.fleet, endpoint, audience, signer, &self.key)
+    }
+}
+
 fn sign_hello(
     fleet: FleetId,
     endpoint: &[u8; 32],
@@ -139,7 +154,6 @@ fn sign_hello(
 
 #[cfg(test)]
 mod tests {
-    use berth_auth::SoftwareKey;
     use berth_types::Name;
 
     use super::*;

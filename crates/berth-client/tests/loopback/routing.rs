@@ -1,0 +1,474 @@
+//! Which node a request goes to, and what its proof allows there.
+
+use std::time::Duration;
+
+use berth_api::{
+    CreateVm, DeleteVmQuery, ListQuery, NoBody, NoPath, NoQuery, ProblemCode, ProjectQuery,
+    PutQuery, PutRequest,
+    ops::{
+        FLEET_GET, IMAGE_DELETE, NODE_SETTINGS_GET, USER_PUT, VERSION_GET, VM_CREATE, VM_DELETE,
+        VM_GET, VM_LIST, WHOAMI_GET,
+    },
+};
+use berth_auth::{BodyDigest, NodeRef, RequestTarget, UserSpec};
+use berth_client::{Client, ClientError, ConnectOptions};
+use berth_transport::{Dialer, PathInfo};
+use berth_types::{Blake3, Name, Sha256};
+
+use crate::{
+    fleet::{Answer, Fleet, addr, misdirected, name, node, now, ok, problem, status},
+    objects::{by_id, by_name, code, created, plan, vm, vm_id},
+};
+
+fn no_project() -> ProjectQuery {
+    ProjectQuery::default()
+}
+
+fn a_user() -> PutRequest<UserSpec> {
+    PutRequest {
+        labels: Default::default(),
+        spec: UserSpec {
+            display_name: "Ana".into(),
+            disabled: false,
+            local_uids: Default::default(),
+        },
+    }
+}
+
+#[tokio::test]
+async fn a_local_operation_goes_to_the_first_node_that_answers() {
+    let fleet = Fleet::default();
+    fleet.start(2, |_| ok(&serde_json::json!([])));
+    let client = fleet.client([1, 2]);
+    for _ in 0..2 {
+        // The reply is not a fleet, but the request was made.
+        let reply = client.call(&FLEET_GET, NoPath {}, NoQuery {}, NoBody).await;
+        assert!(matches!(reply, Err(ClientError::Reply(_))));
+    }
+    let seen = fleet.seen();
+    assert_eq!(seen.len(), 2);
+    for request in &seen {
+        assert_eq!(request.target(), &RequestTarget::Node(node(2)));
+        let proof = request.proof.as_ref().unwrap();
+        assert_eq!(proof.body, BodyDigest::Empty);
+        assert!(proof.on_behalf.is_none());
+        assert!(proof.exp > proof.iat && proof.iat <= now());
+    }
+    let nonce = |n: usize| seen[n].proof.as_ref().unwrap().nonce;
+    assert_ne!(nonce(0), nonce(1));
+    assert_eq!(client.path(&node(2)), Some(PathInfo::Local));
+    assert_eq!(client.path(&node(1)), None);
+}
+
+#[tokio::test]
+async fn another_node_takes_over_when_the_first_one_is_lost() {
+    let fleet = Fleet::default();
+    fleet.start(1, |_| ok(&NoBody));
+    fleet.start(2, |_| ok(&NoBody));
+    let client = fleet.client([1, 2]);
+    let ask = || client.call(&WHOAMI_GET, NoPath {}, NoQuery {}, NoBody);
+    ask().await.unwrap_err();
+    fleet.transport.disconnect(&node(1));
+    ask().await.unwrap_err();
+    let nodes: Vec<_> = fleet.trace().into_iter().map(|(node, _)| node).collect();
+    assert_eq!(nodes, [node(1), node(2)]);
+}
+
+#[tokio::test]
+async fn a_node_that_was_asked_for_is_never_replaced() {
+    let fleet = Fleet::default();
+    fleet.start(1, |_| ok(&NoBody));
+    let options = ConnectOptions {
+        node: Some(node(2)),
+        ..ConnectOptions::default()
+    };
+    let client = fleet.client_with([1, 2], options);
+    let error = client
+        .call(&WHOAMI_GET, NoPath {}, NoQuery {}, NoBody)
+        .await;
+    assert!(matches!(error, Err(ClientError::Dial(_))));
+    assert!(fleet.seen().is_empty());
+}
+
+#[tokio::test]
+async fn a_public_operation_is_not_signed() {
+    let fleet = Fleet::default();
+    fleet.start(1, |_| {
+        ok(&serde_json::json!({ "version": "1", "api": "v1" }))
+    });
+    let client = fleet.client([1]);
+    client
+        .call(&VERSION_GET, NoPath {}, NoQuery {}, NoBody)
+        .await
+        .unwrap();
+    assert!(fleet.seen()[0].proof.is_none());
+}
+
+#[tokio::test]
+async fn a_change_of_policy_finds_the_home_node_and_remembers_it() {
+    let fleet = Fleet::default();
+    fleet.start(1, |_| misdirected(node(2)));
+    fleet.start(2, |_| problem(ProblemCode::Forbidden));
+    let options = ConnectOptions {
+        manager: Some(name("nix")),
+        ..ConnectOptions::default()
+    };
+    let client = fleet.client_with([1, 2], options).if_match("v7").unwrap();
+    let query = PutQuery {
+        dry_run: true,
+        ..PutQuery::default()
+    };
+    let path = berth_api::NamePath { name: name("ana") };
+    let error = client
+        .call(&USER_PUT, path, query, a_user())
+        .await
+        .unwrap_err();
+    assert_eq!(code(&error), Some(ProblemCode::Forbidden));
+
+    let seen = fleet.seen();
+    assert_eq!(seen.len(), 2);
+    for (request, n) in seen.iter().zip([1, 2]) {
+        assert_eq!(
+            (request.node, request.target()),
+            (node(n), &RequestTarget::Node(node(n)))
+        );
+        assert_eq!(request.method, "PUT");
+        assert_eq!(
+            request.path,
+            "/v1/access/users/ana?dryRun=true&force=false&adopt=false&release=false"
+        );
+        assert_eq!(request.headers["berth-manager"], "nix");
+        assert_eq!(request.headers["if-match"], "\"v7\"");
+        assert_eq!(request.headers["content-type"], "application/json");
+        let digest = BodyDigest::Blake3(Blake3::of(&request.body));
+        assert_eq!(request.proof.as_ref().unwrap().body, digest);
+    }
+}
+
+#[tokio::test]
+async fn a_request_for_a_vm_follows_it_and_then_goes_straight_there() {
+    let fleet = Fleet::default();
+    let host = vm(vm_id(1), &name("web"), node(2));
+    fleet.start(1, |_| misdirected(node(2)));
+    fleet.start(2, move |_| ok(&host));
+    let client = fleet.client([1, 2]);
+    for _ in 0..2 {
+        client
+            .call(&VM_GET, by_name("web"), no_project(), NoBody)
+            .await
+            .unwrap();
+    }
+    let nodes: Vec<_> = fleet.trace().into_iter().map(|(node, _)| node).collect();
+    assert_eq!(nodes, [node(1), node(2), node(2)]);
+}
+
+#[tokio::test]
+async fn a_vm_that_was_created_again_elsewhere_is_found_again() {
+    let fleet = Fleet::default();
+    let there = vm(vm_id(1), &name("web"), node(2));
+    let here = vm(vm_id(2), &name("web"), node(1));
+    fleet.start_with(1, [misdirected(node(2)), ok(&here)]);
+    fleet.start_with(2, [ok(&there), problem(ProblemCode::Forbidden)]);
+    let client = fleet.client([1, 2]);
+    let get = || client.call(&VM_GET, by_name("web"), no_project(), NoBody);
+    assert_eq!(get().await.unwrap().metadata.id, vm_id(1).to_string());
+    assert_eq!(get().await.unwrap().metadata.id, vm_id(2).to_string());
+}
+
+#[tokio::test]
+async fn a_wrong_answer_about_the_place_is_followed_only_once() {
+    let fleet = Fleet::default();
+    fleet.start(1, |_| misdirected(node(2)));
+    fleet.start(2, |_| misdirected(node(1)));
+    let client = fleet.client([1, 2]);
+    let reply = client.call(&VM_GET, by_id(1), no_project(), NoBody).await;
+    assert_eq!(code(&reply.unwrap_err()), Some(ProblemCode::Misdirected));
+    assert_eq!(fleet.seen().len(), 2);
+}
+
+#[tokio::test]
+async fn a_node_outside_the_fleet_is_not_dialed() {
+    let fleet = Fleet::default();
+    fleet.start(1, |seen| match seen.path.as_str() {
+        path if path.starts_with("/v1/fleet/roster") => problem(ProblemCode::Forbidden),
+        _ => misdirected(node(66)),
+    });
+    fleet.start(66, |_| ok(&NoBody));
+    let client = fleet.client([1]);
+    let reply = client.call(&VM_GET, by_id(1), no_project(), NoBody).await;
+    assert_eq!(code(&reply.unwrap_err()), Some(ProblemCode::Forbidden));
+    assert!(fleet.seen().iter().all(|seen| seen.node == node(1)));
+}
+
+#[tokio::test]
+async fn the_settings_of_a_node_are_asked_from_that_node() {
+    let fleet = Fleet::default();
+    fleet.start(1, |_| ok(&NoBody));
+    fleet.start(2, |_| ok(&NoBody));
+    let client = fleet.client([1, 2]);
+    let path = berth_api::NodePath {
+        node: NodeRef::Id(node(2)),
+    };
+    let reply = client
+        .call(&NODE_SETTINGS_GET, path, NoQuery {}, NoBody)
+        .await;
+    assert!(matches!(reply, Err(ClientError::Reply(_))));
+    assert_eq!(fleet.seen()[0].target(), &RequestTarget::Node(node(2)));
+}
+
+#[tokio::test]
+async fn a_list_asks_every_node_unless_only_one_is_wanted() {
+    let fleet = Fleet::default();
+    fleet.start(1, |_| ok(&serde_json::json!({ "items": [] })));
+    let client = fleet.client([1]);
+    for local in [false, true] {
+        let query = ListQuery {
+            local,
+            ..ListQuery::default()
+        };
+        client
+            .call(&VM_LIST, NoPath {}, query, NoBody)
+            .await
+            .unwrap();
+    }
+    let seen = fleet.seen();
+    assert_eq!(seen[0].target(), &RequestTarget::Fanout { via: node(1) });
+    assert_eq!(seen[1].target(), &RequestTarget::Node(node(1)));
+}
+
+fn create(pins: &[(&str, Sha256)]) -> CreateVm {
+    CreateVm {
+        id: None,
+        name: name("web"),
+        project: Name::default_project(),
+        labels: Default::default(),
+        spec: Default::default(),
+        pins: pins
+            .iter()
+            .map(|(image, pin)| (name(image), *pin))
+            .collect(),
+    }
+}
+
+#[tokio::test]
+async fn a_new_vm_is_planned_pinned_and_signed_for_the_candidates() {
+    let fleet = Fleet::default();
+    let id = vm_id(1);
+    fleet.start_with(1, [ok(&plan([2, 3])), status(202, &created(id, node(3)))]);
+    fleet.start(3, move |_| ok(&vm(id, &name("web"), node(3))));
+    let client = fleet.client([1, 3]);
+    let mine = Sha256::of(b"mine");
+    let body = create(&[("arch", mine)]);
+    let made = client
+        .call(&VM_CREATE, NoPath {}, NoQuery {}, body)
+        .await
+        .unwrap();
+    assert_eq!(made.vm.status.node.id, node(3));
+
+    let seen = fleet.seen();
+    assert_eq!(seen[0].path, "/v1/placement/plan");
+    assert_eq!(seen[0].target(), &RequestTarget::Node(node(1)));
+    let nodes = vec![node(2), node(3)];
+    assert_eq!(
+        seen[1].target(),
+        &RequestTarget::Place {
+            via: node(1),
+            nodes
+        }
+    );
+    let sent: CreateVm = serde_json::from_slice(&seen[1].body).unwrap();
+    assert!(sent.id.is_some());
+    assert_eq!(
+        sent.pins,
+        [
+            (name("arch"), mine),
+            (name("debian"), Sha256::of(b"debian"))
+        ]
+        .into()
+    );
+
+    // The reply says where the VM is, so nobody else is asked.
+    client
+        .call(&VM_GET, by_id(1), no_project(), NoBody)
+        .await
+        .unwrap();
+    assert_eq!(fleet.seen()[2].node, node(3));
+}
+
+#[tokio::test]
+async fn a_pin_and_an_id_that_the_caller_chose_are_kept() {
+    let fleet = Fleet::default();
+    let id = vm_id(1);
+    fleet.start_with(1, [ok(&plan([1])), status(202, &created(id, node(1)))]);
+    let mine = Sha256::of(b"mine");
+    let body = CreateVm {
+        id: Some(id),
+        ..create(&[("debian", mine)])
+    };
+    let client = fleet.client([1]);
+    client
+        .call(&VM_CREATE, NoPath {}, NoQuery {}, body)
+        .await
+        .unwrap();
+    let sent: CreateVm = serde_json::from_slice(&fleet.seen()[1].body).unwrap();
+    assert_eq!(
+        (sent.id, sent.pins),
+        (Some(id), [(name("debian"), mine)].into())
+    );
+}
+
+#[tokio::test]
+async fn a_vm_that_fits_nowhere_is_not_requested() {
+    let fleet = Fleet::default();
+    fleet.start_with(1, [ok(&plan([]))]);
+    let client = fleet.client([1]);
+    let reply = client
+        .call(&VM_CREATE, NoPath {}, NoQuery {}, create(&[]))
+        .await;
+    let error = reply.unwrap_err();
+    assert_eq!(code(&error), Some(ProblemCode::NoCapacity));
+    assert!(
+        error.to_string().contains("full: needs 2 GiB more"),
+        "{error}"
+    );
+}
+
+#[tokio::test]
+async fn a_channel_that_knows_its_caller_gets_no_proof_and_no_id() {
+    let fleet = Fleet::default();
+    let id = vm_id(1);
+    fleet.start_with(
+        1,
+        [
+            ok(&plan([1])),
+            status(202, &created(id, node(1))),
+            misdirected(node(2)),
+        ],
+    );
+    let dialer = std::sync::Arc::new(fleet.transport.clone());
+    let client = Client::with_channel(dialer, addr(1), ConnectOptions::default());
+    client
+        .call(&VM_CREATE, NoPath {}, NoQuery {}, create(&[]))
+        .await
+        .unwrap();
+    let reply = client.call(&VM_GET, by_id(1), no_project(), NoBody).await;
+    assert_eq!(code(&reply.unwrap_err()), Some(ProblemCode::Misdirected));
+
+    let seen = fleet.seen();
+    assert!(
+        seen.iter()
+            .all(|seen| seen.proof.is_none() && seen.node == node(1))
+    );
+    let sent: CreateVm = serde_json::from_slice(&seen[1].body).unwrap();
+    assert_eq!(sent.id, None);
+    assert!(sent.pins.contains_key(&name("debian")));
+}
+
+#[tokio::test]
+async fn a_stale_proof_is_replaced_once() {
+    let fleet = Fleet::default();
+    let body = vm(vm_id(1), &name("web"), node(1));
+    fleet.start_with(1, [problem(ProblemCode::ProofStale), ok(&body)]);
+    let client = fleet.client([1]);
+    client
+        .call(&VM_GET, by_id(1), no_project(), NoBody)
+        .await
+        .unwrap();
+    let seen = fleet.seen();
+    assert_eq!(seen.len(), 2);
+    assert_ne!(seen[0].token, seen[1].token);
+
+    // A real check, against a node that claims to have started later than now.
+    let started = berth_types::UnixMillis(now().0 + 60_000);
+    fleet.start_since(2, started, |_| panic!("the proof is stale"));
+    let client = fleet.client([2]);
+    let reply = client.call(&VM_GET, by_id(1), no_project(), NoBody).await;
+    assert_eq!(code(&reply.unwrap_err()), Some(ProblemCode::ProofStale));
+}
+
+#[tokio::test]
+async fn a_lost_answer_is_unknown_for_a_change_and_harmless_for_a_read() {
+    for answer in [|| Answer::HangUp, || Answer::Silence] {
+        let fleet = Fleet::default();
+        fleet.start(1, move |_| answer());
+        let options = ConnectOptions {
+            timeout: Some(Duration::from_millis(200)),
+            ..ConnectOptions::default()
+        };
+        let client = fleet.client_with([1], options);
+        let read = client.call(&VM_GET, by_id(1), no_project(), NoBody).await;
+        assert!(matches!(
+            read,
+            Err(ClientError::Lost(_) | ClientError::Timeout)
+        ));
+        let query = DeleteVmQuery::default();
+        let change = client.call(&VM_DELETE, by_id(1), query, NoBody).await;
+        assert!(matches!(change, Err(ClientError::UnknownOutcome)));
+        assert_eq!(fleet.seen().len(), 2);
+    }
+}
+
+#[tokio::test]
+async fn a_plan_without_an_answer_changed_nothing() {
+    let fleet = Fleet::default();
+    fleet.start(1, |_| Answer::HangUp);
+    let client = fleet.client([1]);
+    let reply = client.call(&VM_CREATE, NoPath {}, NoQuery {}, create(&[]));
+    assert!(matches!(reply.await, Err(ClientError::Lost(_))));
+}
+
+#[tokio::test]
+async fn a_reply_without_a_body_is_a_success() {
+    let fleet = Fleet::default();
+    fleet.start(1, |_| Answer::Raw(204, ""));
+    let client = fleet.client([1]);
+    let path = berth_api::ImagePath {
+        image: name("debian"),
+    };
+    let query = berth_api::DeleteQuery::default();
+    client
+        .call(&IMAGE_DELETE, path, query, NoBody)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn an_unreachable_node_is_not_an_unknown_outcome() {
+    let fleet = Fleet::default();
+    let client = fleet.client([1]);
+    let change = client.call(&VM_DELETE, by_id(1), DeleteVmQuery::default(), NoBody);
+    assert!(matches!(change.await, Err(ClientError::Dial(_))));
+}
+
+#[tokio::test]
+async fn a_reply_that_is_not_a_problem_is_reported_with_its_status() {
+    let fleet = Fleet::default();
+    fleet.start(1, |_| Answer::Raw(502, "<html>"));
+    let client = fleet.client([1]);
+    let reply = client.call(&VM_GET, by_id(1), no_project(), NoBody).await;
+    let error = reply.unwrap_err().to_string();
+    assert!(error.contains("502"), "{error}");
+}
+
+#[tokio::test]
+async fn a_request_signed_for_one_node_is_refused_by_another() {
+    let fleet = Fleet::default();
+    fleet.start(1, |_| ok(&NoBody));
+    fleet.start(2, |_| panic!("the proof names another node"));
+    let client = fleet.client([1]);
+    client
+        .call(&WHOAMI_GET, NoPath {}, NoQuery {}, NoBody)
+        .await
+        .unwrap_err();
+    let seen = fleet.seen().remove(0);
+
+    let connection = fleet.transport.dial(&addr(2)).await.unwrap();
+    let request = http::Request::get(&seen.path)
+        .header("host", "berth")
+        .header(berth_api::PROOF_HEADER, seen.token.unwrap())
+        .body(http_body_util::Empty::<bytes::Bytes>::new())
+        .unwrap();
+    let io = connection.open().await.unwrap();
+    let reply = berth_transport::send(io, request).await.unwrap();
+    assert_eq!(reply.status(), 401);
+}

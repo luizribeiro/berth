@@ -1,0 +1,113 @@
+//! Replies of the API with as little in them as possible.
+
+use berth_api::{
+    AgentStatus, DesiredPower, Kind, Metadata, NodeSummary, OpKind, OpState, Operation, PlanReply,
+    ProblemCode, Resource, Vm, VmCreated, VmPath, VmStatus,
+};
+use berth_client::ClientError;
+use berth_fleet_core::{Decision, RejectedNode, ScoredNode};
+use berth_spec::{VmPhase, VmSpec};
+use berth_types::{Generation, Labels, Name, NodeId, OperationId, UnixMillis, VmId, VmRef};
+
+use crate::fleet::{name, node};
+
+pub fn code(error: &ClientError) -> Option<ProblemCode> {
+    error.problem().map(|problem| problem.code)
+}
+
+pub fn by_name(vm: &str) -> VmPath {
+    VmPath {
+        vm: VmRef::Name(name(vm)),
+    }
+}
+
+pub fn by_id(n: u8) -> VmPath {
+    VmPath {
+        vm: VmRef::Id(vm_id(n)),
+    }
+}
+
+pub fn vm_id(n: u8) -> VmId {
+    VmId::new(UnixMillis(1_700_000_000_000), [n; 10])
+}
+
+pub fn vm(id: VmId, vm_name: &Name, host: NodeId) -> Vm {
+    Resource {
+        kind: Kind::Vm,
+        metadata: Metadata {
+            id: id.to_string(),
+            name: vm_name.clone(),
+            project: Some(Name::default_project()),
+            labels: Labels::default(),
+            generation: Generation(1),
+            resource_version: "v1".into(),
+            managed_by: None,
+            created_at: UnixMillis(0),
+            owner: None,
+        },
+        spec: VmSpec::default(),
+        status: VmStatus {
+            phase: VmPhase::Pending,
+            desired_power: DesiredPower::Running,
+            node: NodeSummary {
+                id: host,
+                name: name("host"),
+            },
+            observed_generation: Generation(1),
+            incarnation: None,
+            last_stop: None,
+            agent: AgentStatus::default(),
+            forwards: Vec::new(),
+            pending_restart: Vec::new(),
+            expires_at: None,
+            lock: None,
+            conditions: Vec::new(),
+            user_data_digest: None,
+            abi: None,
+        },
+    }
+}
+
+pub fn operation(n: u8, vm: VmId, host: NodeId, state: OpState) -> Operation {
+    Operation {
+        id: OperationId::new(UnixMillis(0), [n; 10]),
+        node: host,
+        vm: Some(vm),
+        kind: OpKind::Create,
+        state,
+        error: None,
+        steps: Vec::new(),
+        created_at: UnixMillis(0),
+        finished_at: None,
+    }
+}
+
+pub fn created(id: VmId, host: NodeId) -> VmCreated {
+    VmCreated {
+        vm: vm(id, &name("web"), host),
+        operation: operation(1, id, host, OpState::Running),
+    }
+}
+
+pub fn plan(nodes: impl IntoIterator<Item = u8>) -> PlanReply {
+    let chosen = nodes.into_iter().map(|n| ScoredNode {
+        node: node(n),
+        name: name("candidate"),
+        total: 1,
+        headroom: 1,
+        cached: 1,
+        near: 1,
+        history: 1,
+    });
+    PlanReply {
+        decision: Decision {
+            chosen: chosen.collect(),
+            rejected: vec![RejectedNode {
+                node: node(250),
+                name: name("full"),
+                reasons: vec!["needs 2 GiB more".into()],
+            }],
+        },
+        pins: [(name("debian"), berth_types::Sha256::of(b"debian"))].into(),
+    }
+}
