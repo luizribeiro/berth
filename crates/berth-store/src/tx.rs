@@ -147,11 +147,7 @@ impl<'a> Tx<'a> {
     }
 
     pub fn append_event(&mut self, event: NewEvent) -> Result<u64, StoreError> {
-        let last: Option<i64> = self
-            .connection
-            .prepare_cached("SELECT max(seq) FROM event")?
-            .query_row([], |row| row.get(0))?;
-        let seq = last.map_or(0, i64::unsigned_abs) + 1;
+        let seq = self.last_event()? + 1;
         let event = Event {
             seq,
             at: event.at,
@@ -167,6 +163,15 @@ impl<'a> Tx<'a> {
             .execute(params![to_int(seq)?, encode(&event)?])?;
         self.events.push(event);
         Ok(seq)
+    }
+
+    /// The number of the newest event, and 0 before the first one.
+    pub fn last_event(&self) -> Result<u64, StoreError> {
+        let last: Option<i64> = self
+            .connection
+            .prepare_cached("SELECT max(seq) FROM event")?
+            .query_row([], |row| row.get(0))?;
+        Ok(last.map_or(0, i64::unsigned_abs))
     }
 
     /// After `seq`, oldest first. Numbers have no gaps, so a first event after `seq + 1` shows that

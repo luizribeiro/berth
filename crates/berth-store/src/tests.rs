@@ -143,12 +143,14 @@ async fn watchers_hear_of_what_was_committed_in_order() {
 #[tokio::test]
 async fn old_events_are_dropped() {
     let store = Store::in_memory().unwrap();
+    assert_eq!(store.read(|tx| tx.last_event()).await.unwrap(), 0);
     store
         .write(|tx| (0..10_005).try_for_each(|id| tx.append_event(event(id)).map(|_| ())))
         .await
         .unwrap();
     let first = store.read(|tx| tx.events_since(0, 1)).await.unwrap();
     assert_eq!(first[0].seq, 6);
+    assert_eq!(store.read(|tx| tx.last_event()).await.unwrap(), 10_005);
     let next = store.write(|tx| tx.append_event(event(0))).await.unwrap();
     assert_eq!(next, 10_006);
 }
