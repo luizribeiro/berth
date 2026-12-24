@@ -40,6 +40,7 @@ pub struct Instance {
     state: PathBuf,
     runtime: PathBuf,
     options: InstanceOptions,
+    failpoints: String,
     daemon: Option<Child>,
 }
 
@@ -88,6 +89,7 @@ impl Instance {
             root,
             state,
             options,
+            failpoints: String::new(),
             daemon: None,
         };
         instance.start_daemon().await?;
@@ -176,6 +178,11 @@ impl Instance {
         }
     }
 
+    /// For every daemon that starts from now on: `<name>=abort|pause[,…]`.
+    pub fn set_failpoints(&mut self, spec: &str) {
+        spec.clone_into(&mut self.failpoints);
+    }
+
     pub async fn start_daemon(&mut self) -> anyhow::Result<()> {
         ensure!(self.daemon.is_none(), "berthd is running already");
         let log = File::options()
@@ -189,6 +196,7 @@ impl Instance {
             .env("HOME", self.root.path())
             .env("XDG_STATE_HOME", self.root.path().join("state"))
             .env("XDG_RUNTIME_DIR", self.runtime_home())
+            .env("BERTH_FAILPOINTS", &self.failpoints)
             .stdin(Stdio::null())
             .stdout(log.try_clone()?)
             .stderr(log)
