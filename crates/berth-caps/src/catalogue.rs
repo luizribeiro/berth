@@ -1,6 +1,14 @@
 use std::collections::BTreeSet;
 
+use serde::{Deserialize, Deserializer};
+
 pub type CapSet = BTreeSet<Cap>;
+
+/// For `#[serde(deserialize_with)]` in replies: skips capabilities that only a newer release knows.
+pub fn known_caps<'de, D: Deserializer<'de>>(deserializer: D) -> Result<CapSet, D::Error> {
+    let keys = BTreeSet::<String>::deserialize(deserializer)?;
+    Ok(keys.iter().filter_map(|key| key.parse().ok()).collect())
+}
 
 pub struct CapMeta {
     pub requires: &'static [Cap],
@@ -56,6 +64,12 @@ mod tests {
     fn keys_are_unique() {
         let keys: BTreeSet<_> = Cap::ALL.iter().map(|cap| cap.key()).collect();
         assert_eq!(keys.len(), Cap::ALL.len());
+    }
+
+    #[test]
+    fn caps_of_a_newer_release_are_skipped() {
+        let mut json = serde_json::Deserializer::from_str(r#"["snapshot.memory","stop.acpi"]"#);
+        assert_eq!(known_caps(&mut json).unwrap(), [Cap::AcpiShutdown].into());
     }
 
     #[test]

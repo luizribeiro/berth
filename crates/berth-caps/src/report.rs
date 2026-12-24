@@ -6,7 +6,6 @@ use crate::{Cap, CapSet, Limits};
 
 /// What a backend declares for one platform.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct CapReport {
     pub caps: CapSet,
     /// Works, but is never used for placement unless a spec opts in.
@@ -30,11 +29,31 @@ impl CapReport {
         }
     }
 
+    /// Declared and usable now. A capability goes when one that it requires goes.
     pub fn effective(&self) -> CapSet {
-        self.caps
-            .iter()
-            .copied()
-            .filter(|cap| !self.unavailable.contains_key(cap))
+        let mut caps = self.caps.clone();
+        caps.retain(|cap| !self.unavailable.contains_key(cap));
+        loop {
+            let before = caps.len();
+            let present = caps.clone();
+            caps.retain(|cap| {
+                cap.meta()
+                    .requires
+                    .iter()
+                    .all(|need| present.contains(need))
+            });
+            if caps.len() == before {
+                return caps;
+            }
+        }
+    }
+
+    /// Capabilities declared without one they require, which is a mistake in the backend.
+    pub fn incomplete(&self) -> Vec<(Cap, Cap)> {
+        let declared = self.caps.iter().chain(&self.experimental);
+        declared
+            .flat_map(|&cap| cap.meta().requires.iter().map(move |&need| (cap, need)))
+            .filter(|(_, need)| !self.caps.contains(need) && !self.experimental.contains(need))
             .collect()
     }
 }
@@ -55,6 +74,8 @@ pub enum Unavailability {
 #[non_exhaustive]
 pub enum Relaxation {
     PanicIndistinguishable,
+    /// The VMM may end while control is lost, and then its exit status does not say why.
+    UnheardExit,
 }
 
 #[cfg(test)]
@@ -63,18 +84,30 @@ mod tests {
 
     use super::*;
 
-    #[test]
-    fn unavailable_caps_are_not_effective() {
+    fn report(caps: impl Into<CapSet>) -> CapReport {
         let limits = Limits {
             max_vcpus: 8,
             max_memory: MiB(4096),
             max_vms: None,
         };
-        let mut report = CapReport::new([Cap::BootUefi, Cap::Pause].into(), limits);
-        report.unavailable.insert(
-            Cap::Pause,
-            Unavailability::KernelLacks("userfaultfd".into()),
+        CapReport::new(caps.into(), limits)
+    }
+
+    #[test]
+    fn an_unavailable_cap_takes_its_dependents_along() {
+        let mut report = report([Cap::BootUefi, Cap::PersistentNvram, Cap::Pause]);
+        report
+            .unavailable
+            .insert(Cap::BootUefi, Unavailability::MissingProgram("OVMF".into()));
+        assert_eq!(report.effective(), [Cap::Pause].into());
+        assert!(report.incomplete().is_empty());
+    }
+
+    #[test]
+    fn a_missing_requirement_is_found() {
+        assert_eq!(
+            report([Cap::PersistentNvram]).incomplete(),
+            [(Cap::PersistentNvram, Cap::BootUefi)]
         );
-        assert_eq!(report.effective(), [Cap::BootUefi].into());
     }
 }

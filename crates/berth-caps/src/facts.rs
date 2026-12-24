@@ -41,7 +41,6 @@ berth_types::text_serde!(BackendId, "BackendId", "^[a-z0-9-]{1,32}$");
 
 /// Everything lowering may know about the machine it lowers for.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct PlatformFacts<F = ()> {
     pub backend: BackendId,
     pub vmm_version: SemVer,
@@ -52,7 +51,6 @@ pub struct PlatformFacts<F = ()> {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct HostFacts {
     pub arch: Arch,
     pub kernel: String,
@@ -64,7 +62,6 @@ pub struct HostFacts {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct CpuFacts {
     pub vendor: String,
     pub model: String,
@@ -73,9 +70,32 @@ pub struct CpuFacts {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
 pub struct Limits {
     pub max_vcpus: u16,
     pub max_memory: MiB,
     pub max_vms: Option<u32>,
+}
+
+#[cfg(test)]
+mod tests {
+    use proptest::prelude::*;
+
+    use super::*;
+
+    #[test]
+    fn facts_from_a_newer_release_still_parse() {
+        let limits = r#"{"max_vcpus":8,"max_memory":4096,"max_vms":null,"max_queues":4}"#;
+        let limits: Limits = serde_json::from_str(limits).unwrap();
+        assert_eq!(limits.max_memory, MiB(4096));
+    }
+
+    proptest! {
+        #[test]
+        fn a_backend_id_is_valid_or_refused(text in ".{0,40}") {
+            if let Ok(id) = text.parse::<BackendId>() {
+                prop_assert_eq!(id.as_str(), &text);
+                prop_assert!(!text.is_empty() && !text.contains('/'));
+            }
+        }
+    }
 }
