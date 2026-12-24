@@ -1,0 +1,277 @@
+//! Volumes that live longer than a VM.
+
+use std::os::unix::fs::MetadataExt;
+
+use berth_api::{Applied, Kind, Problem, PutRequest, Vm, Volume, VolumeSpec, VolumeStatus};
+use berth_auth::{Permit, Target};
+use berth_privd_proto::{PoolId, VolumeOp};
+use berth_service::{About, WriteOptions};
+use berth_spec::{DiskSource, code};
+use berth_store::{Expect, Record, StoreError, Versioned};
+use berth_types::{Name, VmId, VolumeId, VolumeRef};
+use serde::{Deserialize, Serialize};
+
+use crate::{
+    conflict, invalid,
+    objects::{self, Meta, Object, WithMeta},
+    service::Storage,
+};
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VolumeRow {
+    pub id: VolumeId,
+    pub project: Name,
+    pub name: Name,
+    pub meta: Meta,
+    pub spec: VolumeSpec,
+    /// False between the record and the file, so a crash there can be made good.
+    pub made: bool,
+}
+
+impl Record for VolumeRow {
+    const KIND: &'static str = "volume";
+    const SCHEMA: u16 = 1;
+
+    fn key(&self) -> String {
+        key(&self.project, &self.name)
+    }
+}
+
+fn key(project: &Name, name: &Name) -> String {
+    format!("{project}/{name}")
+}
+
+fn key_of(permit: &Permit) -> Result<String, Problem> {
+    match permit.volume_ref()? {
+        VolumeRef::Name(name) => Ok(key(permit.project_name()?, name)),
+        // Resolving the target found nothing.
+        VolumeRef::Id(_) => Err(objects::missing(Kind::Volume)),
+    }
+}
+
+impl Object for VolumeRow {
+    const API_KIND: Kind = Kind::Volume;
+
+    fn meta(&self) -> &Meta {
+        &self.meta
+    }
+
+    fn name(&self) -> &Name {
+        &self.name
+    }
+
+    fn id(&self) -> String {
+        self.id.to_string()
+    }
+
+    fn project(&self) -> Option<&Name> {
+        Some(&self.project)
+    }
+}
+
+impl WithMeta for VolumeRow {
+    fn with_meta(self, meta: Meta) -> Self {
+        Self { meta, ..self }
+    }
+}
+
+impl VolumeRow {
+    fn attached_to(&self, vms: &[Vm]) -> Option<VmId> {
+        let uses = |vm: &&Vm| {
+            let mut disks = vm.spec.disks.values();
+            vm.metadata.project.as_ref() == Some(&self.project)
+                && disks.any(|disk| disk.source == DiskSource::Volume(self.name.clone()))
+        };
+        vms.iter().find(uses)?.metadata.id.parse().ok()
+    }
+}
+
+impl Storage {
+    async fn volume_rows(&self) -> Result<Vec<Versioned<VolumeRow>>, Problem> {
+        Ok(self.deps.store.read(|tx| tx.list::<VolumeRow>()).await?)
+    }
+
+    fn volume_view(&self, stored: &Versioned<VolumeRow>, vms: &[Vm]) -> Volume {
+        let row = &stored.record;
+        let path = PoolId(row.spec.storage.clone());
+        let path = self.deps.host.paths().volume(&path, &row.id);
+        // In system mode berthd may not look into the directory of the volumes, so it can only say
+        // how large the volume may become.
+        let allocated = match path.metadata() {
+            Ok(file) => file.blocks() * 512,
+            Err(_) => row.spec.size.checked_bytes().unwrap_or(u64::MAX),
+        };
+        let status = VolumeStatus {
+            id: row.id,
+            node: self.deps.node.id,
+            attached_to: row.attached_to(vms),
+            allocated,
+        };
+        objects::resource(stored, row.spec.clone(), status)
+    }
+
+    /// Always by name, so that a rule about the name also holds for a request by id.
+    pub async fn volume_target(
+        &self,
+        volume: &VolumeRef,
+        project: &Name,
+    ) -> Result<Target, Problem> {
+        let me = self.deps.node.id;
+        let mut rows = self.volume_rows().await?.into_iter().map(|row| row.record);
+        let row = rows.find(|row| match volume {
+            VolumeRef::Id(id) => row.id == *id,
+            VolumeRef::Name(name) => (&row.project, &row.name) == (project, name),
+        });
+        Ok(match row {
+            Some(row) => {
+                let mut target = Target::volume(VolumeRef::Name(row.name), me, row.project);
+                target.managed_by = row.meta.managed_by;
+                target
+            }
+            None => Target::volume(volume.clone(), me, project.clone()),
+        })
+    }
+
+    pub async fn volumes(&self) -> Result<Vec<Volume>, Problem> {
+        let (rows, vms) = (self.volume_rows().await?, self.vms().await?);
+        Ok(rows.iter().map(|row| self.volume_view(row, &vms)).collect())
+    }
+
+    pub async fn volume(&self, permit: &Permit) -> Result<Volume, Problem> {
+        let row = objects::get(&self.deps.store, key_of(permit)?).await?;
+        Ok(self.volume_view(&row, &self.vms().await?))
+    }
+
+    pub async fn put_volume(
+        &self,
+        permit: &Permit,
+        put: PutRequest<VolumeSpec>,
+        options: WriteOptions,
+    ) -> Result<Applied<Volume>, Problem> {
+        let project = permit.project_name()?.clone();
+        let VolumeRef::Name(name) = permit.volume_ref()?.clone() else {
+            return Err(objects::missing(Kind::Volume));
+        };
+        if !options.release {
+            self.known_pool(&put.spec.storage).await?;
+        }
+        let vms = self.vms().await?;
+
+        let dry_run = options.dry_run;
+        let now = self.now();
+        let new = VolumeId::new(now, rand::random());
+        let (key, write) = (key(&project, &name), options.clone());
+        let applied = objects::put(&self.deps.store, key, options, now, move |_, current| {
+            let current: Option<&VolumeRow> = current;
+            let same = match current {
+                Some(current) if current.spec.size != put.spec.size => {
+                    let message = "the size of a volume cannot change yet";
+                    return Err(invalid("size", code::UNSUPPORTED, message).into());
+                }
+                Some(current) if current.spec != put.spec => {
+                    let message = "a volume cannot move to another storage pool yet";
+                    return Err(invalid("storage", code::UNSUPPORTED, message).into());
+                }
+                current => current.is_some(),
+            };
+            let meta = current.map(|current| &current.meta);
+            Ok(VolumeRow {
+                id: current.map_or(new, |current| current.id),
+                made: current.is_some_and(|current| current.made),
+                meta: Meta::next(meta, put.labels, same, &write, now),
+                project,
+                name,
+                spec: put.spec,
+            })
+        });
+        let Applied {
+            changed,
+            mut object,
+        } = applied.await?;
+        if !dry_run && !object.record.made {
+            object = self.make_volume(object.record.key()).await?;
+        }
+        Ok(Applied {
+            changed,
+            object: self.volume_view(&object, &vms),
+        })
+    }
+
+    /// Makes the file of a new volume. If the host refuses, there is no volume.
+    async fn make_volume(&self, key: String) -> Result<Versioned<VolumeRow>, Problem> {
+        let _turn = self.volumes.take(key.clone()).await;
+        let stored: Option<Versioned<VolumeRow>> =
+            objects::find(&self.deps.store, key.clone()).await?;
+        let Some(stored) = stored else {
+            return Err(conflict("the volume was given up in the meantime"));
+        };
+        if stored.record.made {
+            return Ok(stored);
+        }
+        let row = &stored.record;
+        let (id, pool, size) = (row.id, PoolId(row.spec.storage.clone()), row.spec.size);
+        let vm = None;
+        if let Err(problem) = self.ask(VolumeOp::CreateBlank { id, vm, pool, size }).await {
+            self.give_up(stored).await;
+            return Err(problem);
+        }
+        let made = self.deps.store.write(move |tx| {
+            let Versioned { version, record } = tx.get(&key)?.ok_or(StoreError::Missing)?;
+            let record = VolumeRow {
+                made: true,
+                ..record
+            };
+            let version = tx.put(&record, Expect::Version(version))?;
+            Ok(Versioned { version, record })
+        });
+        Ok(made.await?)
+    }
+
+    /// The host may have made the file although its answer was lost, so the volume stays on record
+    /// until there surely is none. The caller has the turn.
+    async fn give_up(&self, stored: Versioned<VolumeRow>) {
+        let (id, name) = (stored.record.id, stored.record.name.clone());
+        let forgotten = match self.ask_to_remove(VolumeOp::Remove { id }).await {
+            Ok(()) => objects::delete(&self.deps.store, stored, self.now()).await,
+            refused => refused,
+        };
+        if let Err(problem) = forgotten {
+            tracing::warn!(volume = %name, %problem, "an unfinished volume stays on record");
+        }
+    }
+
+    pub async fn resume_volumes(&self) -> Result<(), Problem> {
+        for row in self.volume_rows().await? {
+            if row.record.made {
+                continue;
+            }
+            let name = row.record.name.clone();
+            if let Err(problem) = self.make_volume(row.record.key()).await {
+                tracing::warn!(volume = %name, %problem, "a volume could not be made");
+            }
+        }
+        Ok(())
+    }
+
+    pub async fn delete_volume(
+        &self,
+        permit: &Permit,
+        options: WriteOptions,
+    ) -> Result<(), Problem> {
+        let key = key_of(permit)?;
+        // Its file may just be made.
+        let _turn = self.volumes.take(key.clone()).await;
+        let row = objects::get::<VolumeRow>(&self.deps.store, key).await?;
+        objects::check(Some(&row), &options)?;
+        if let Some(vm) = row.record.attached_to(&self.vms().await?) {
+            return Err(conflict(format!("the volume is attached to VM {vm}")));
+        }
+        if options.dry_run {
+            return Ok(());
+        }
+        let id = row.record.id;
+        self.ask_to_remove(VolumeOp::Remove { id }).await?;
+        objects::delete(&self.deps.store, row, self.now()).await
+    }
+}

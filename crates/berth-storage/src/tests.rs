@@ -1,0 +1,214 @@
+//! The service on real files, with pretended VMs.
+
+use std::{
+    collections::BTreeSet,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
+};
+
+use async_trait::async_trait;
+use berth_api::{Problem, ProblemCode, PutRequest, Vm};
+use berth_auth::{
+    AccessRequest, AuthContext, GuestExposure, NodeFacts, Nodes, Permit, Policy, Principal,
+    SoftwareKey, Target, authorize,
+};
+use berth_host::FakeEffects;
+use berth_hostfx::{Env, Paths};
+use berth_privd_proto::{HostMode, HostRefusal, PoolId, RefusalKind, StorageRequest};
+use berth_service::{
+    Backend, Clock, Deps, Late, NodeConfig, NodeIdentity, StorageService, WriteOptions,
+};
+use berth_store::Store;
+use berth_types::{FleetId, Labels, Millis, Name, NodeId, UnixMillis, VmId};
+use serde_json::json;
+
+use crate::{
+    service::{Handle, Storage},
+    world::World,
+};
+
+mod volumes;
+
+const NOW: u64 = 1_700_000_000_000;
+const ME: NodeId = NodeId::new([1; 16]);
+
+struct TestClock(AtomicU64);
+
+impl Clock for TestClock {
+    fn now(&self) -> UnixMillis {
+        UnixMillis(self.0.load(Ordering::Relaxed))
+    }
+
+    fn monotonic(&self) -> Millis {
+        Millis(self.0.load(Ordering::Relaxed))
+    }
+}
+
+#[derive(Clone, Default)]
+struct TestWorld {
+    vms: Arc<Mutex<Vec<Vm>>>,
+}
+
+fn nodes() -> Nodes {
+    let facts = NodeFacts {
+        id: ME,
+        name: name("attic"),
+        labels: Labels::default(),
+        pools: BTreeSet::new(),
+        explicit_only: false,
+    };
+    Nodes::from([(ME, facts)])
+}
+
+#[async_trait]
+impl World for TestWorld {
+    async fn vms(&self) -> Result<Vec<Vm>, Problem> {
+        Ok(self.vms.lock().unwrap().clone())
+    }
+
+    fn pool_target(&self, pool: Name) -> Result<Target, Problem> {
+        Ok(Target::storage(pool, ME, &nodes()))
+    }
+}
+
+fn with_policy<R>(f: impl FnOnce(&AuthContext<'_>) -> R) -> R {
+    let (policy, nodes) = (Policy::default(), nodes());
+    f(&AuthContext {
+        fleet: FleetId::new([9; 16]),
+        policy: &policy,
+        nodes: &nodes,
+        me: ME,
+        home: ME,
+        now: UnixMillis(NOW),
+    })
+}
+
+fn name(text: &str) -> Name {
+    text.parse().unwrap()
+}
+
+fn user(uid: u32) -> Principal {
+    Principal::LocalAdmin {
+        node: ME,
+        uid,
+        manifest: None,
+    }
+}
+
+fn permit(uid: u32, op: &'static str, target: &Target) -> Permit {
+    let spec = berth_api::OPS.iter().find(|spec| spec.id == op).unwrap();
+    let request = AccessRequest {
+        op,
+        privilege: spec.privilege.unwrap(),
+        guest: GuestExposure::Never,
+        principal: &user(uid),
+        target,
+        uses: &[],
+        demand: None,
+        grant: None,
+        manager: target.managed_by.as_ref(),
+    };
+    with_policy(|context| authorize(context, &request)).unwrap()
+}
+
+struct Fixture {
+    directory: tempfile::TempDir,
+    service: Handle,
+    host: Arc<FakeEffects>,
+    world: TestWorld,
+}
+
+struct TestEnv(std::path::PathBuf);
+
+impl Env for TestEnv {
+    fn var(&self, name: &str) -> Option<std::ffi::OsString> {
+        ["HOME", "XDG_STATE_HOME", "XDG_RUNTIME_DIR"]
+            .contains(&name)
+            .then(|| self.0.clone().into())
+    }
+}
+
+fn paths(directory: &tempfile::TempDir) -> Paths {
+    let env = TestEnv(directory.path().to_owned());
+    let instance = "test".parse().unwrap();
+    Paths::new(HostMode::User, Some(&instance), &env).unwrap()
+}
+
+impl Fixture {
+    async fn new() -> Self {
+        let directory = tempfile::tempdir().unwrap();
+        let host = Arc::new(FakeEffects::new(paths(&directory)).unwrap());
+        let clock = Arc::new(TestClock(AtomicU64::new(NOW)));
+        let world = TestWorld::default();
+        let store = Store::in_memory().unwrap();
+        let service = service(&host, &clock, &world, &store);
+        let pool = PoolId(Name::default_storage());
+        let make = StorageRequest::PutPool { pool, path: None };
+        service.0.ask(make).await.unwrap();
+        Self {
+            directory,
+            service,
+            host,
+            world,
+        }
+    }
+
+    fn files(&self, part: &str) -> usize {
+        let state = self.directory.path();
+        let pool = state.join("berth/test/pools/default");
+        let entries = pool.join(part).read_dir().unwrap();
+        entries.count()
+    }
+
+    /// Only the disks matter.
+    fn add_vm(&self, created_at: u64, disks: serde_json::Value) -> VmId {
+        let id = VmId::new(UnixMillis(created_at), rand::random());
+        let vm = json!({
+            "kind": "vm",
+            "metadata": {
+                "id": id, "name": "web", "project": "lab", "labels": {}, "generation": 1,
+                "resourceVersion": "1", "managedBy": null, "createdAt": created_at, "owner": null,
+            },
+            "spec": { "disks": disks },
+            "status": {
+                "phase": "running", "desiredPower": "running",
+                "node": { "id": ME, "name": "attic" }, "observedGeneration": 1,
+                "incarnation": null, "lastStop": null, "agent": berth_api::AgentStatus::default(),
+                "forwards": [], "pendingRestart": [], "expiresAt": null, "lock": null,
+                "conditions": [], "userDataDigest": null, "abi": null,
+            },
+        });
+        self.world
+            .vms
+            .lock()
+            .unwrap()
+            .push(serde_json::from_value(vm).unwrap());
+        id
+    }
+}
+
+fn service(
+    host: &Arc<FakeEffects>,
+    clock: &Arc<TestClock>,
+    world: &TestWorld,
+    store: &Store,
+) -> Handle {
+    let deps = Deps {
+        store: store.clone(),
+        host: host.clone(),
+        clock: clock.clone(),
+        node: NodeIdentity {
+            id: ME,
+            name: name("attic"),
+            signer: Arc::new(SoftwareKey::from_secret(&[1; 32]).unwrap()),
+            transport_key: [0; 32],
+        },
+        config: Arc::new(NodeConfig::default()),
+        backend: Backend::Fake,
+        late: Late::default(),
+    };
+    let world = Box::new(world.clone());
+    Handle(Storage::new(deps, world))
+}

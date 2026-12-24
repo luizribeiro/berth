@@ -1,0 +1,195 @@
+use berth_api::{StoragePool, StoragePoolSpec, Volume, VolumeSpec};
+use berth_types::{GiB, VolumeRef};
+
+use super::*;
+
+impl Fixture {
+    async fn volume_permit(&self, op: &'static str, volume: &str) -> Permit {
+        let volume: VolumeRef = volume.parse().unwrap();
+        let target = self.service.volume_target(&volume, &name("lab")).await;
+        permit(0, op, &target.unwrap())
+    }
+
+    async fn put_volume(&self, volume: &str, size: u64) -> Result<Volume, Problem> {
+        self.put_volume_in("default", volume, size).await
+    }
+
+    async fn put_volume_in(&self, pool: &str, volume: &str, size: u64) -> Result<Volume, Problem> {
+        let permit = self.volume_permit("volume.put", volume).await;
+        let put = PutRequest {
+            labels: Labels::default(),
+            spec: VolumeSpec {
+                size: GiB(size),
+                storage: name(pool),
+            },
+        };
+        let options = WriteOptions::default();
+        Ok(self.service.put_volume(&permit, put, options).await?.object)
+    }
+
+    async fn delete_volume(&self, volume: &str) -> Result<(), Problem> {
+        let permit = self.volume_permit("volume.delete", volume).await;
+        let options = WriteOptions::default();
+        self.service.delete_volume(&permit, options).await
+    }
+
+    fn pool_permit(&self, op: &'static str, pool: &str) -> Permit {
+        permit(0, op, &Target::storage(name(pool), ME, &nodes()))
+    }
+
+    async fn put_pool(&self, pool: &str, path: Option<&str>) -> Result<StoragePool, Problem> {
+        self.put_pool_with(pool, path, Labels::default(), WriteOptions::default())
+            .await
+    }
+
+    async fn put_pool_with(
+        &self,
+        pool: &str,
+        path: Option<&str>,
+        labels: Labels,
+        options: WriteOptions,
+    ) -> Result<StoragePool, Problem> {
+        let put = PutRequest {
+            labels,
+            spec: StoragePoolSpec {
+                path: path.map(str::to_owned),
+            },
+        };
+        let permit = self.pool_permit("storage.put", pool);
+        Ok(self.service.put_pool(&permit, put, options).await?.object)
+    }
+
+    async fn delete_pool(&self, pool: &str) -> Result<(), Problem> {
+        let permit = self.pool_permit("storage.delete", pool);
+        let options = WriteOptions::default();
+        self.service.delete_pool(&permit, options).await
+    }
+}
+
+#[tokio::test]
+async fn a_volume_stays_as_it_was_made() {
+    let node = Fixture::new().await;
+    let volume = node.put_volume("data", 5).await.unwrap();
+    assert_eq!(volume.metadata.project, Some(name("lab")));
+    assert_eq!(volume.metadata.id, volume.status.id.to_string());
+    assert!(volume.status.allocated < 1 << 20, "{:?}", volume.status);
+    assert_eq!(node.files("volumes"), 2);
+
+    let again = node.put_volume("data", 5).await.unwrap();
+    assert_eq!(again, volume);
+    let grown = node.put_volume("data", 6).await.unwrap_err();
+    assert_eq!(grown.fields[0].path, "size");
+
+    let by_id = node.volume_permit("volume.get", &volume.metadata.id).await;
+    assert_eq!(by_id.target().own.to_string(), "/volumes/data");
+    assert_eq!(node.service.volume(&by_id).await.unwrap(), volume);
+    node.delete_volume("data").await.unwrap();
+    assert_eq!(node.files("volumes"), 0);
+    let missing = node.delete_volume("data").await.unwrap_err();
+    assert_eq!(missing.code, ProblemCode::NotFound);
+}
+
+#[tokio::test]
+async fn an_attached_volume_is_not_deleted() {
+    let node = Fixture::new().await;
+    node.put_volume("data", 1).await.unwrap();
+    let vm = node.add_vm(NOW, json!({ "data": { "source": { "volume": "data" } } }));
+    let permit = node.volume_permit("volume.get", "data").await;
+    let volume = node.service.volume(&permit).await.unwrap();
+    assert_eq!(volume.status.attached_to, Some(vm));
+    let refused = node.delete_volume("data").await.unwrap_err();
+    assert_eq!(refused.code, ProblemCode::Conflict);
+    node.world.vms.lock().unwrap().clear();
+    node.delete_volume("data").await.unwrap();
+}
+
+#[tokio::test]
+async fn a_volume_that_the_host_refuses_does_not_exist() {
+    let node = Fixture::new().await;
+    let refusal = HostRefusal::new(RefusalKind::NoSpace, "the disk is full");
+    node.host.refuse_next(|_| true, refusal);
+    let problem = node.put_volume("data", 1).await.unwrap_err();
+    assert_eq!(problem.code, ProblemCode::NoCapacity);
+    let principal = user(0);
+    assert_eq!(node.service.volumes(&principal).await, Ok(Vec::new()));
+
+    // Nobody knows whether the host made this one.
+    for _ in 0..2 {
+        let refusal = HostRefusal::new(RefusalKind::Internal, "the connection broke");
+        node.host.refuse_next(|_| true, refusal);
+    }
+    node.put_volume("data", 1).await.unwrap_err();
+    assert_eq!(node.service.volumes(&principal).await.unwrap().len(), 1);
+    assert_eq!(node.files("volumes"), 0);
+    node.service.0.resume_volumes().await.unwrap();
+    assert_eq!(node.files("volumes"), 2);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn equal_requests_make_one_volume() {
+    let node = Fixture::new().await;
+    for _ in 0..20 {
+        let (one, other) = tokio::join!(node.put_volume("data", 1), node.put_volume("data", 1));
+        assert_eq!(one.unwrap(), other.unwrap());
+        assert_eq!(node.files("volumes"), 2);
+        let (put, deleted) = tokio::join!(node.put_volume("data", 1), node.delete_volume("data"));
+        deleted.unwrap();
+        // Either there still was a volume, or this made a new one.
+        if node.delete_volume("data").await.is_err() {
+            assert_eq!(node.files("volumes"), 0, "{put:?}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn the_default_pool_is_always_there() {
+    let node = Fixture::new().await;
+    let pools = node.service.pools(&user(0)).await.unwrap();
+    assert_eq!(pools.len(), 1);
+    assert_eq!(pools[0].metadata.name, Name::default_storage());
+    assert!(pools[0].status.free > 0);
+    let kept = node.delete_pool("default").await.unwrap_err();
+    assert_eq!(kept.code, ProblemCode::Conflict);
+    let moved = node.put_pool("default", Some("/srv/x")).await.unwrap_err();
+    assert_eq!(moved.fields[0].path, "path");
+
+    let seen = WriteOptions {
+        if_match: Some(pools[0].metadata.resource_version.clone()),
+        ..WriteOptions::default()
+    };
+    let release = WriteOptions {
+        release: true,
+        ..WriteOptions::default()
+    };
+    node.put_pool_with("default", None, Labels::default(), release)
+        .await
+        .unwrap();
+    let labels = Labels([("disk".parse().unwrap(), "fast".parse().unwrap())].into());
+    let put = async || {
+        let (labels, options) = (labels.clone(), seen.clone());
+        node.put_pool_with("default", None, labels, options).await
+    };
+    let labelled = put().await.unwrap();
+    assert_eq!(labelled.metadata.labels, labels);
+    let pools = node.service.pools(&user(0)).await.unwrap();
+    assert_eq!(pools[0].metadata, labelled.metadata);
+    let stale = put().await.unwrap_err();
+    assert_eq!(stale.code, ProblemCode::PreconditionFailed);
+}
+
+#[tokio::test]
+async fn a_pool_is_deleted_only_when_it_is_empty() {
+    let node = Fixture::new().await;
+    let outside = node.put_pool("fast", Some("/srv/berth")).await.unwrap_err();
+    assert_eq!(outside.fields[0].path, "path");
+    node.put_pool("fast", None).await.unwrap();
+
+    node.put_volume_in("fast", "data", 1).await.unwrap();
+    let used = node.delete_pool("fast").await.unwrap_err();
+    assert!(used.detail.contains("volume data"), "{used}");
+    node.delete_volume("data").await.unwrap();
+    node.delete_pool("fast").await.unwrap();
+    assert_eq!(node.service.pools(&user(0)).await.unwrap().len(), 1);
+    let missing = node.put_volume_in("fast", "data", 1).await.unwrap_err();
+    assert_eq!(missing.fields[0].path, "storage");
+}
