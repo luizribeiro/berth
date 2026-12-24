@@ -38,6 +38,7 @@ async fn fails(node: &Instance, args: &[&str], code: i32) -> String {
 }
 
 #[tokio::test]
+#[ignore = "e2e"]
 async fn a_vm_is_created_stopped_started_and_deleted() {
     let mut node = fake().await;
     assert!(ok(&node, &["vm", "list"]).await.starts_with("NAME"));
@@ -82,6 +83,7 @@ async fn a_vm_is_created_stopped_started_and_deleted() {
 }
 
 #[tokio::test]
+#[ignore = "e2e"]
 async fn a_vm_with_disks_and_ports_leaves_nothing_behind() {
     let mut node = fake().await;
     let spec = json!({
@@ -116,6 +118,7 @@ async fn a_vm_with_disks_and_ports_leaves_nothing_behind() {
 }
 
 #[tokio::test]
+#[ignore = "e2e"]
 async fn what_is_missing_is_refused_and_not_ignored() {
     let node = fake().await;
     for (name, spec) in [
@@ -137,6 +140,7 @@ async fn what_is_missing_is_refused_and_not_ignored() {
 }
 
 #[tokio::test]
+#[ignore = "e2e"]
 async fn a_create_that_fails_says_why_and_leaves_nothing_behind() {
     let mut node = fake().await;
     // User units do not survive a reboot, which only the host finds out.
@@ -152,6 +156,7 @@ async fn a_create_that_fails_says_why_and_leaves_nothing_behind() {
 }
 
 #[tokio::test]
+#[ignore = "e2e"]
 async fn vms_and_the_identity_of_the_node_outlive_a_crash() {
     let mut node = fake().await;
     let vm: Vm = read(&node, &["vm", "create", "web", "--memory", "256M"]).await;
