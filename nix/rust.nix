@@ -61,6 +61,14 @@
           }
         );
         audit = craneLib.cargoAudit (commonArgs // { inherit (inputs) advisory-db; });
+        rust-version =
+          let
+            inherit ((lib.importTOML ../Cargo.toml).workspace.package) rust-version;
+            inherit ((lib.importTOML ../rust-toolchain.toml).toolchain) channel;
+          in
+          lib.throwIfNot (rust-version == channel)
+            "Cargo.toml rust-version ${rust-version} must equal the rust-toolchain.toml channel ${channel}"
+            pkgs.emptyFile;
       };
     };
 }
