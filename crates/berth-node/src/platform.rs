@@ -1,19 +1,24 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    process::Stdio,
+    time::Duration,
+};
 
 use berth_api::Problem;
 use berth_backend_fake::FakeLower;
 use berth_backend_qemu::QemuLower;
 use berth_caps::{CapSet, CpuFacts, HostFacts, PlatformFacts};
 use berth_fleet_core::Capacity;
-use berth_lower::{LaunchContext, Lower, LowerInput};
+use berth_lower::{LaunchContext, Lower, LowerInput, Probe};
 use berth_ops::host_problem;
 use berth_privd_proto::{
-    CoreRequest, HostReply, HostRequest, PoolId, RenderedLaunch, StorageRequest, UnitState,
-    VolumeOp, VolumeReply,
+    BundleProgram, CoreRequest, HostReply, HostRequest, PoolId, RenderedLaunch, StorageRequest,
+    UnitState, VolumeOp, VolumeReply,
 };
 use berth_service::{Backend, Deps};
 use berth_spec::{AbiPin, FieldError, ResolvedVmSpec, code};
 use berth_types::{Arch, GiB, MiB, Millis, Name, RuntimeId};
+use tokio::{io::AsyncWriteExt, process::Command};
 
 use crate::{Node, internal};
 
@@ -70,15 +75,62 @@ where
     }
 }
 
-fn on<L: Lower>(host: &HostFacts) -> Result<(CapSet, Box<dyn Launches>), Problem>
+async fn on<L: Lower>(
+    host: &HostFacts,
+    programs: &BTreeMap<BundleProgram, String>,
+) -> Result<(CapSet, Box<dyn Launches>), Problem>
 where
     L::Facts: Send + Sync,
 {
-    let facts = L::interpret(host, &[]).map_err(|error| internal(error.to_string()))?;
+    let answer = match &L::PROBE {
+        Some(probe) => ask_vmm(probe, programs).await?,
+        None => Vec::new(),
+    };
+    let facts = L::interpret(host, &answer).map_err(|error| internal(error.to_string()))?;
     Ok((
         L::declared(&facts).effective(),
         Box::new(On::<L>(facts)) as _,
     ))
+}
+
+/// The probe ends by itself. A VMM that hangs must not keep berthd from starting for good.
+const PROBE_TIME: Duration = Duration::from_secs(60);
+
+async fn ask_vmm(
+    probe: &Probe,
+    programs: &BTreeMap<BundleProgram, String>,
+) -> Result<Vec<u8>, Problem> {
+    let program = programs
+        .get(&probe.program)
+        .ok_or_else(|| internal(format!("this runtime has no program {:?}", probe.program)))?;
+    let failed = |error: &dyn std::fmt::Display| {
+        internal(format!("cannot ask {program} what it can do: {error}"))
+    };
+    let mut child = Command::new(program)
+        .args(probe.args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .map_err(|error| failed(&error))?;
+    let input = child.stdin.take();
+    let talk = async {
+        if let Some(mut input) = input {
+            // One that ended already says why in its status.
+            let _ = input.write_all(probe.input.as_bytes()).await;
+        }
+        child.wait_with_output().await
+    };
+    let output = tokio::time::timeout(PROBE_TIME, talk)
+        .await
+        .map_err(|_| failed(&"no answer"))?
+        .map_err(|error| failed(&error))?;
+    if !output.status.success() {
+        let words = String::from_utf8_lossy(&output.stderr);
+        return Err(failed(&format!("{}: {}", output.status, words.trim())));
+    }
+    Ok(output.stdout)
 }
 
 /// Memory that VMs never get, so the host itself and its page cache keep working.
@@ -107,8 +159,8 @@ impl Platform {
             memory: raw.memory,
         };
         let (caps, backend) = match deps.backend {
-            Backend::Fake => on::<FakeLower>(&host)?,
-            Backend::Qemu => on::<QemuLower>(&host)?,
+            Backend::Fake => on::<FakeLower>(&host, &raw.programs).await?,
+            Backend::Qemu => on::<QemuLower>(&host, &raw.programs).await?,
             Backend::CloudHypervisor => {
                 return Err(Problem::not_implemented("the Cloud Hypervisor backend"));
             }
@@ -192,4 +244,31 @@ impl Node {
 
 pub fn is_up(unit: &UnitState) -> bool {
     !unit.vmm.is_down()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    async fn ask(program: &str, args: &'static [&'static str]) -> Result<Vec<u8>, Problem> {
+        let probe = Probe {
+            program: BundleProgram::Qemu,
+            args,
+            input: "what can you do?",
+        };
+        let programs = [(BundleProgram::Qemu, program.to_owned())].into();
+        ask_vmm(&probe, &programs).await
+    }
+
+    #[tokio::test]
+    async fn a_vmm_answers_or_says_why_not() {
+        assert_eq!(ask("cat", &[]).await.unwrap(), b"what can you do?");
+        for (program, args, reason) in [
+            ("sh", &["-c", "echo no KVM >&2; exit 3"][..], "no KVM"),
+            ("/nowhere/qemu", &[], "/nowhere/qemu"),
+        ] {
+            let problem = ask(program, args).await.unwrap_err();
+            assert!(problem.detail.contains(reason), "{problem:?}");
+        }
+    }
 }
