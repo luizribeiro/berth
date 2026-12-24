@@ -2,6 +2,7 @@
 
 mod admission;
 mod definition;
+mod events;
 mod link;
 mod operations;
 mod platform;

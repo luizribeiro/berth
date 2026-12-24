@@ -293,9 +293,9 @@ impl VmService for Handle {
     async fn events(
         &self,
         _principal: &Principal,
-        _query: EventQuery,
+        query: EventQuery,
     ) -> Result<mpsc::Receiver<Event>, Problem> {
-        Err(Problem::not_implemented("the events of VMs"))
+        self.follow(query).await
     }
 
     async fn records(&self) -> Result<Vec<Signed<VmRecord>>, Problem> {

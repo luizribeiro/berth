@@ -6,8 +6,8 @@ mod common;
 use std::net::{Ipv4Addr, TcpListener};
 
 use berth_api::{
-    Applied, CloneVm, DesiredPower, LocateRequest, OpState, PatchVm, Problem, ProblemCode, PutVm,
-    StopReason, Vm,
+    Applied, CloneVm, DesiredPower, EventAction, EventQuery, LocateRequest, OpState, PatchVm,
+    Problem, ProblemCode, PutVm, StopReason, Vm,
 };
 use berth_auth::{Principal, Target, VmClassTag, WorkloadId};
 use berth_fleet_core::ReserveReply;
@@ -495,6 +495,45 @@ async fn an_operation_says_which_steps_it_took() {
             .iter()
             .all(|step| step.state == OpState::Succeeded)
     );
+}
+
+#[tokio::test]
+async fn events_say_what_happened_since() {
+    let world = World::new();
+    let node = world.boot().await;
+    let admin = node.admin();
+    node.create("early", json!({})).await;
+    let query = |since, project: Option<&str>| EventQuery {
+        project: project.map(name),
+        since,
+    };
+    let mut news = node.vms.events(&admin, query(None, None)).await.unwrap();
+    let mut elsewhere = node
+        .vms
+        .events(&admin, query(Some(0), Some("lab")))
+        .await
+        .unwrap();
+    let vm = node.create("web", json!({})).await;
+    let first = news.recv().await.unwrap();
+    assert_eq!(
+        (first.action, &first.id),
+        (EventAction::Created, &vm.metadata.id)
+    );
+    assert_eq!(first.name, Some(name("web")));
+
+    node.delete(id(&vm)).await;
+    let last = loop {
+        let event = news.recv().await.unwrap();
+        if event.action == EventAction::Deleted {
+            break event;
+        }
+    };
+    assert_eq!(last.id, vm.metadata.id);
+    let mut all = node.vms.events(&admin, query(Some(0), None)).await.unwrap();
+    for seq in 1..=last.seq {
+        assert_eq!(all.recv().await.unwrap().seq, seq);
+    }
+    assert!(elsewhere.try_recv().is_err());
 }
 
 #[tokio::test]
