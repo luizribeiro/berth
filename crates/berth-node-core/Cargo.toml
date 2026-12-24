@@ -13,6 +13,7 @@ berth-privd-proto.workspace = true
 berth-spec.workspace = true
 berth-types.workspace = true
 serde.workspace = true
+thiserror.workspace = true
 
 [dev-dependencies]
 proptest.workspace = true

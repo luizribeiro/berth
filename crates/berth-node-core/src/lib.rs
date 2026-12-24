@@ -4,5 +4,7 @@
 mod ledger;
 mod reconcile;
 
-pub use ledger::{Ledger, LedgerState};
+pub use ledger::{
+    Demand, Held, Holding, HostPort, Ledger, LedgerError, LedgerState, Origin, PortDemand,
+};
 pub use reconcile::{ReconcileAction, VmRecord, plan_reconcile};

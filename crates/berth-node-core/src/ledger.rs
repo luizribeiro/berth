@@ -1,20 +1,91 @@
-use std::collections::BTreeMap;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fmt,
+    net::Ipv4Addr,
+    ops::RangeInclusive,
+};
 
-use berth_fleet_core::{Capacity, Refusal};
-use berth_types::{Millis, ReservationId, VmId};
+use berth_fleet_core::{Capacity, Refusal, RefusalClass};
+use berth_types::{Blake3, Millis, Protocol, ReservationId, VmId};
 
-/// The node's only record of promised capacity. Overcommit is refused, and every call is
-/// idempotent on the VM's id.
-#[derive(Clone, Debug)]
+/// The node's only record of promised capacity and host ports. Overcommit is refused.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Ledger {
     capacity: Capacity,
+    dynamic: RangeInclusive<u16>,
     entries: BTreeMap<VmId, Entry>,
+    /// Ports in the dynamic range that some other program on this host uses.
+    foreign: BTreeSet<(Protocol, u16)>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct Entry {
-    amount: Capacity,
+    holding: Holding,
+    reservation: Option<ReservationId>,
     state: LedgerState,
+}
+
+/// Who asked for a VM, and with which request. A repeated request is the same one only if both
+/// match.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Origin(Blake3);
+
+impl Origin {
+    pub fn new(principal: &str, body: &Blake3) -> Self {
+        let mut input = body.as_bytes().to_vec();
+        input.extend(principal.as_bytes());
+        Self(Blake3::of(&input))
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Demand {
+    pub capacity: Capacity,
+    pub ports: Vec<PortDemand>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PortDemand {
+    pub protocol: Protocol,
+    pub address: Ipv4Addr,
+    /// The ledger chooses one if absent.
+    pub port: Option<u16>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct HostPort {
+    pub protocol: Protocol,
+    pub address: Ipv4Addr,
+    pub port: u16,
+}
+
+impl HostPort {
+    /// The unspecified address stands for all of them.
+    fn conflicts(&self, other: &Self) -> bool {
+        self.protocol == other.protocol
+            && self.port == other.port
+            && (self.address == other.address
+                || self.address.is_unspecified()
+                || other.address.is_unspecified())
+    }
+}
+
+impl fmt::Display for HostPort {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let protocol = match self.protocol {
+            Protocol::Tcp => "tcp",
+            Protocol::Udp => "udp",
+        };
+        write!(f, "{protocol} port {} on {}", self.port, self.address)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Holding {
+    pub origin: Origin,
+    pub capacity: Capacity,
+    /// In the order of the demand.
+    pub ports: Vec<HostPort>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -27,11 +98,57 @@ pub enum LedgerState {
     Committed,
 }
 
+/// What a request got, now or the first time it was made.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Held {
+    pub state: LedgerState,
+    pub ports: Vec<HostPort>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum LedgerError {
+    /// Says nothing about the VM, because the caller may not know that it exists.
+    #[error("the VM id is taken")]
+    Taken,
+    #[error("not enough {what}: {wanted} wanted, {free} free")]
+    Capacity {
+        what: &'static str,
+        wanted: u64,
+        free: u64,
+    },
+    #[error("{0} is in use")]
+    PortTaken(HostPort),
+    #[error("no host port is free")]
+    NoFreePort,
+    #[error("the reservation lapsed")]
+    Lapsed,
+}
+
+impl From<LedgerError> for Refusal {
+    fn from(error: LedgerError) -> Self {
+        let class = match error {
+            LedgerError::Capacity { .. } | LedgerError::PortTaken(_) | LedgerError::NoFreePort => {
+                RefusalClass::Capacity
+            }
+            LedgerError::Lapsed => RefusalClass::Busy,
+            LedgerError::Taken => RefusalClass::Invalid,
+        };
+        Self {
+            class,
+            reason: error.to_string(),
+            field: None,
+        }
+    }
+}
+
 impl Ledger {
-    pub fn new(capacity: Capacity) -> Self {
+    /// `dynamic` is where ports come from that nobody chose.
+    pub fn new(capacity: Capacity, dynamic: RangeInclusive<u16>) -> Self {
         Self {
             capacity,
+            dynamic,
             entries: BTreeMap::new(),
+            foreign: BTreeSet::new(),
         }
     }
 
@@ -43,39 +160,218 @@ impl Ledger {
         self.entries.get(vm).map(|entry| entry.state)
     }
 
-    pub fn committed(&self) -> impl Iterator<Item = (&VmId, &Capacity)> {
+    pub fn holding(&self, vm: &VmId) -> Option<&Holding> {
+        self.entries.get(vm).map(|entry| &entry.holding)
+    }
+
+    pub fn free(&self, now: Millis) -> Capacity {
+        self.free_without(None, now)
+    }
+
+    fn live(&self, now: Millis) -> impl Iterator<Item = (&VmId, &Entry)> {
         self.entries
             .iter()
-            .filter(|(_, entry)| entry.state == LedgerState::Committed)
-            .map(|(vm, entry)| (vm, &entry.amount))
+            .filter(move |(_, entry)| !lapsed(entry, now))
     }
 
-    pub fn free(&self, _now: Millis) -> Capacity {
-        todo!()
+    fn free_without(&self, vm: Option<&VmId>, now: Millis) -> Capacity {
+        self.live(now).filter(|(other, _)| Some(*other) != vm).fold(
+            self.capacity,
+            |free, (_, entry)| {
+                let used = entry.holding.capacity;
+                Capacity {
+                    vcpus: free.vcpus.saturating_sub(used.vcpus),
+                    memory: free.memory.saturating_sub(used.memory),
+                    disk: free.disk.saturating_sub(used.disk),
+                }
+            },
+        )
     }
 
+    /// A repeated request gets the same answer, and its reservation lasts longer.
     pub fn reserve(
         &mut self,
-        _vm: VmId,
-        _id: ReservationId,
-        _amount: Capacity,
-        _now: Millis,
-    ) -> Result<ReservationId, Refusal> {
-        todo!()
+        vm: VmId,
+        origin: Origin,
+        id: ReservationId,
+        demand: &Demand,
+        now: Millis,
+        ttl: Millis,
+    ) -> Result<Held, LedgerError> {
+        self.expire(now);
+        let until = now.saturating_add(ttl);
+        if let Some(entry) = self.entries.get_mut(&vm) {
+            if entry.holding.origin != origin {
+                return Err(LedgerError::Taken);
+            }
+            if let LedgerState::Reserved { until: old, .. } = &mut entry.state {
+                *old = until.max(*old);
+            }
+            return Ok(entry.held());
+        }
+        let holding = self.fit(&vm, origin, demand, now)?;
+        let entry = Entry {
+            holding,
+            reservation: Some(id),
+            state: LedgerState::Reserved { id, until },
+        };
+        let held = entry.held();
+        self.entries.insert(vm, entry);
+        Ok(held)
     }
 
-    /// Fails when the reservation lapsed or belongs to another VM.
-    pub fn commit(&mut self, _vm: &VmId, _id: &ReservationId, _now: Millis) -> Result<(), Refusal> {
-        todo!()
+    /// Checks a demand against everything that other VMs hold.
+    fn fit(
+        &self,
+        vm: &VmId,
+        origin: Origin,
+        demand: &Demand,
+        now: Millis,
+    ) -> Result<Holding, LedgerError> {
+        let free = self.free_without(Some(vm), now);
+        let wanted = demand.capacity;
+        for (what, wanted, free) in [
+            ("vCPUs", wanted.vcpus.into(), free.vcpus.into()),
+            ("MiB of memory", wanted.memory.0, free.memory.0),
+            ("GiB of disk", wanted.disk.0, free.disk.0),
+        ] {
+            if wanted > free {
+                return Err(LedgerError::Capacity { what, wanted, free });
+            }
+        }
+        Ok(Holding {
+            origin,
+            capacity: wanted,
+            ports: self.choose_ports(vm, &demand.ports, now)?,
+        })
     }
 
-    /// For VMs that already run when berthd starts. Never refused, even above capacity.
-    pub fn adopt(&mut self, _vm: VmId, _amount: Capacity) {
-        todo!()
+    fn choose_ports(
+        &self,
+        vm: &VmId,
+        demand: &[PortDemand],
+        now: Millis,
+    ) -> Result<Vec<HostPort>, LedgerError> {
+        let mut taken: Vec<HostPort> = self
+            .live(now)
+            .filter(|(other, _)| *other != vm)
+            .flat_map(|(_, entry)| entry.holding.ports.iter().copied())
+            .collect();
+        let mut chosen = vec![None; demand.len()];
+        // Chosen by somebody, so they go before those that can be any port.
+        for (slot, want) in chosen.iter_mut().zip(demand) {
+            let Some(port) = want.port.map(|port| want.at(port)) else {
+                continue;
+            };
+            if taken.iter().any(|other| other.conflicts(&port)) {
+                return Err(LedgerError::PortTaken(port));
+            }
+            taken.push(port);
+            *slot = Some(port);
+        }
+        // A VM keeps the ports it has, so clients find it where it was.
+        let mut own = self
+            .entries
+            .get(vm)
+            .map_or_else(Vec::new, |entry| entry.holding.ports.clone());
+        for (slot, want) in chosen.iter_mut().zip(demand) {
+            if slot.is_some() {
+                continue;
+            }
+            let is_free = |port: &HostPort| {
+                !self.foreign.contains(&(port.protocol, port.port))
+                    && !taken.iter().any(|other| other.conflicts(port))
+            };
+            let is_ours = |port: &HostPort| {
+                (port.protocol, port.address) == (want.protocol, want.address)
+                    && self.dynamic.contains(&port.port)
+                    && is_free(port)
+            };
+            let port = match own.iter().position(is_ours) {
+                Some(index) => own.remove(index),
+                None => self
+                    .dynamic
+                    .clone()
+                    .map(|port| want.at(port))
+                    .find(is_free)
+                    .ok_or(LedgerError::NoFreePort)?,
+            };
+            taken.push(port);
+            *slot = Some(port);
+        }
+        Ok(chosen.into_iter().flatten().collect())
     }
 
-    pub fn resize(&mut self, _vm: &VmId, _amount: Capacity, _now: Millis) -> Result<(), Refusal> {
-        todo!()
+    /// May be repeated.
+    pub fn commit(
+        &mut self,
+        vm: &VmId,
+        id: &ReservationId,
+        now: Millis,
+    ) -> Result<(), LedgerError> {
+        self.expire(now);
+        let entry = self
+            .entries
+            .get_mut(vm)
+            .filter(|entry| entry.reservation == Some(*id))
+            .ok_or(LedgerError::Lapsed)?;
+        entry.state = LedgerState::Committed;
+        Ok(())
+    }
+
+    /// For VMs that exist already when berthd starts. Never refused, even above capacity.
+    pub fn adopt(&mut self, vm: VmId, holding: Holding) {
+        let entry = Entry {
+            holding,
+            reservation: None,
+            state: LedgerState::Committed,
+        };
+        self.entries.insert(vm, entry);
+    }
+
+    /// All or nothing. Returns the ports the VM has from now on.
+    pub fn resize(
+        &mut self,
+        vm: &VmId,
+        demand: &Demand,
+        now: Millis,
+    ) -> Result<Vec<HostPort>, LedgerError> {
+        self.expire(now);
+        let origin = self.holding(vm).ok_or(LedgerError::Lapsed)?.origin;
+        let holding = self.fit(vm, origin, demand, now)?;
+        let entry = self.entries.get_mut(vm).ok_or(LedgerError::Lapsed)?;
+        entry.holding = holding;
+        Ok(entry.holding.ports.clone())
+    }
+
+    /// Chooses another port for a VM because some other program uses this one. Only for ports that
+    /// the ledger chose.
+    pub fn reassign_port(&mut self, vm: &VmId, port: HostPort) -> Result<HostPort, LedgerError> {
+        self.foreign.insert((port.protocol, port.port));
+        let entry = self.entries.get(vm).ok_or(LedgerError::Lapsed)?;
+        let index = entry
+            .holding
+            .ports
+            .iter()
+            .position(|held| *held == port)
+            .ok_or(LedgerError::Lapsed)?;
+        let taken = |port: &HostPort| {
+            let mut held = self.entries.values().flat_map(|entry| &entry.holding.ports);
+            held.any(|other| other.conflicts(port))
+        };
+        let next = self
+            .dynamic
+            .clone()
+            .map(|number| HostPort {
+                port: number,
+                ..port
+            })
+            .find(|port| !self.foreign.contains(&(port.protocol, port.port)) && !taken(port))
+            .ok_or(LedgerError::NoFreePort)?;
+        if let Some(entry) = self.entries.get_mut(vm) {
+            entry.holding.ports[index] = next;
+        }
+        Ok(next)
     }
 
     pub fn release(&mut self, vm: &VmId) -> bool {
@@ -83,7 +379,282 @@ impl Ledger {
     }
 
     /// Drops lapsed reservations and names them.
-    pub fn expire(&mut self, _now: Millis) -> Vec<VmId> {
-        todo!()
+    pub fn expire(&mut self, now: Millis) -> Vec<VmId> {
+        self.entries
+            .extract_if(.., |_, entry| lapsed(entry, now))
+            .map(|(vm, _)| vm)
+            .collect()
+    }
+}
+
+impl PortDemand {
+    fn at(&self, port: u16) -> HostPort {
+        HostPort {
+            protocol: self.protocol,
+            address: self.address,
+            port,
+        }
+    }
+}
+
+impl Entry {
+    fn held(&self) -> Held {
+        Held {
+            state: self.state,
+            ports: self.holding.ports.clone(),
+        }
+    }
+}
+
+fn lapsed(entry: &Entry, now: Millis) -> bool {
+    matches!(entry.state, LedgerState::Reserved { until, .. } if until <= now)
+}
+
+#[cfg(test)]
+mod tests {
+    use berth_types::{GiB, MiB, UnixMillis};
+    use proptest::prelude::*;
+
+    use super::*;
+
+    const TTL: Millis = Millis(15_000);
+    const CAPACITY: Capacity = Capacity {
+        vcpus: 8,
+        memory: MiB(8_192),
+        disk: GiB(100),
+    };
+
+    fn ledger() -> Ledger {
+        Ledger::new(CAPACITY, 20_000..=20_003)
+    }
+
+    fn vm(n: u8) -> VmId {
+        VmId::new(UnixMillis(1), [n; 10])
+    }
+
+    fn reservation(n: u8) -> ReservationId {
+        ReservationId::new(UnixMillis(1), [n; 10])
+    }
+
+    fn origin(who: &str) -> Origin {
+        Origin::new(who, &Blake3::of(b"body"))
+    }
+
+    fn port(address: Ipv4Addr, port: Option<u16>) -> PortDemand {
+        PortDemand {
+            protocol: Protocol::Tcp,
+            address,
+            port,
+        }
+    }
+
+    fn demand(vcpus: u32, ports: Vec<PortDemand>) -> Demand {
+        Demand {
+            capacity: Capacity {
+                vcpus,
+                memory: MiB(1_024),
+                disk: GiB(1),
+            },
+            ports,
+        }
+    }
+
+    fn numbers(ports: &[HostPort]) -> Vec<u16> {
+        ports.iter().map(|port| port.port).collect()
+    }
+
+    #[test]
+    fn a_repeated_request_changes_nothing_and_another_one_learns_nothing() {
+        let mut ledger = ledger();
+        let want = demand(4, vec![port(Ipv4Addr::LOCALHOST, None)]);
+        let first = ledger
+            .reserve(vm(1), origin("ana"), reservation(1), &want, Millis(0), TTL)
+            .unwrap();
+        let again = ledger
+            .reserve(vm(1), origin("ana"), reservation(2), &want, Millis(9), TTL)
+            .unwrap();
+        assert_eq!(again.ports, first.ports);
+        let until = Millis(15_009);
+        let id = reservation(1);
+        assert_eq!(again.state, LedgerState::Reserved { id, until });
+        ledger.commit(&vm(1), &id, Millis(10)).unwrap();
+        ledger.commit(&vm(1), &id, Millis(90_000)).unwrap();
+
+        for origin in [
+            origin("eve"),
+            Origin::new("ana", &Blake3::of(b"other body")),
+        ] {
+            let error = ledger
+                .reserve(vm(1), origin, reservation(3), &want, Millis(20), TTL)
+                .unwrap_err();
+            assert_eq!(error, LedgerError::Taken);
+        }
+        let held = ledger
+            .reserve(vm(1), origin("ana"), reservation(4), &want, Millis(20), TTL)
+            .unwrap();
+        assert_eq!(held.state, LedgerState::Committed);
+    }
+
+    #[test]
+    fn a_lapsed_reservation_cannot_be_committed() {
+        let mut ledger = ledger();
+        let want = demand(8, Vec::new());
+        ledger
+            .reserve(vm(1), origin("a"), reservation(1), &want, Millis(0), TTL)
+            .unwrap();
+        let refused = ledger.reserve(vm(2), origin("a"), reservation(2), &want, Millis(1), TTL);
+        assert!(matches!(
+            refused,
+            Err(LedgerError::Capacity { what: "vCPUs", .. })
+        ));
+        ledger
+            .reserve(vm(2), origin("a"), reservation(2), &want, TTL, TTL)
+            .unwrap();
+        let late = ledger.commit(&vm(1), &reservation(1), TTL);
+        assert_eq!(late, Err(LedgerError::Lapsed));
+        let stolen = ledger.commit(&vm(2), &reservation(1), TTL);
+        assert_eq!(stolen, Err(LedgerError::Lapsed));
+    }
+
+    #[test]
+    fn an_adopted_vm_may_exceed_what_the_node_has() {
+        let mut ledger = ledger();
+        let holding = Holding {
+            origin: origin("a"),
+            capacity: Capacity {
+                vcpus: u32::MAX,
+                memory: MiB(u64::MAX),
+                disk: GiB(1),
+            },
+            ports: Vec::new(),
+        };
+        ledger.adopt(vm(1), holding.clone());
+        ledger.adopt(vm(2), holding);
+        let free = ledger.free(Millis(0));
+        assert_eq!((free.vcpus, free.memory, free.disk), (0, MiB(0), GiB(98)));
+    }
+
+    #[test]
+    fn ports_are_kept_apart_and_kept() {
+        let mut ledger = ledger();
+        let (local, any) = (Ipv4Addr::LOCALHOST, Ipv4Addr::UNSPECIFIED);
+        let mut reserve = |n, ports| {
+            let want = demand(1, ports);
+            ledger
+                .reserve(vm(n), origin("a"), reservation(n), &want, Millis(0), TTL)
+                .map(|held| numbers(&held.ports))
+        };
+        // The chosen port wins over one that can be anything.
+        assert_eq!(
+            reserve(1, vec![port(local, None), port(local, Some(20_000))]),
+            Ok(vec![20_001, 20_000])
+        );
+        let clash = reserve(2, vec![port(any, Some(20_001))]);
+        assert!(matches!(clash, Err(LedgerError::PortTaken(_))));
+        let twice = reserve(2, vec![port(any, Some(80)), port(local, Some(80))]);
+        assert!(matches!(twice, Err(LedgerError::PortTaken(_))));
+        assert_eq!(reserve(2, vec![port(any, None)]), Ok(vec![20_002]));
+        assert_eq!(reserve(3, vec![port(local, None)]), Ok(vec![20_003]));
+        assert_eq!(
+            reserve(4, vec![port(local, None)]),
+            Err(LedgerError::NoFreePort)
+        );
+
+        ledger.release(&vm(1));
+        let more = demand(2, vec![port(any, Some(443)), port(any, None)]);
+        let ports = ledger.resize(&vm(2), &more, Millis(0)).unwrap();
+        assert_eq!(numbers(&ports), [443, 20_002]);
+
+        let moved = ledger.reassign_port(&vm(2), ports[1]).unwrap();
+        assert_eq!(moved.port, 20_000);
+        ledger.release(&vm(2));
+        let want = demand(1, vec![port(local, None); 2]);
+        let held = ledger.reserve(vm(5), origin("a"), reservation(5), &want, Millis(0), TTL);
+        assert_eq!(numbers(&held.unwrap().ports), [20_000, 20_001]);
+    }
+
+    #[derive(Clone, Debug)]
+    enum Step {
+        Reserve(u8, u8, Demand),
+        Commit(u8),
+        Resize(u8, Demand),
+        Release(u8),
+        Reassign(u8),
+        Wait(u64),
+    }
+
+    fn steps() -> impl Strategy<Value = Vec<Step>> {
+        let address = prop_oneof![Just(Ipv4Addr::LOCALHOST), Just(Ipv4Addr::UNSPECIFIED)];
+        let port = (address, prop::option::of(20_000..20_006u16))
+            .prop_map(|(address, number)| port(address, number));
+        let demand = (0..6u32, prop::collection::vec(port, 0..3))
+            .prop_map(|(vcpus, ports)| demand(vcpus, ports))
+            .boxed();
+        let vm = 0..5u8;
+        let step = prop_oneof![
+            4 => (vm.clone(), 0..2u8, demand.clone()).prop_map(|(n, who, d)| Step::Reserve(n, who, d)),
+            3 => vm.clone().prop_map(Step::Commit),
+            2 => (vm.clone(), demand).prop_map(|(n, d)| Step::Resize(n, d)),
+            1 => vm.clone().prop_map(Step::Release),
+            1 => vm.prop_map(Step::Reassign),
+            2 => (0..20_000u64).prop_map(Step::Wait),
+        ];
+        prop::collection::vec(step, 0..60)
+    }
+
+    fn check(ledger: &Ledger, now: Millis) {
+        let live: Vec<_> = ledger.live(now).map(|(_, entry)| &entry.holding).collect();
+        let vcpus: u32 = live.iter().map(|holding| holding.capacity.vcpus).sum();
+        assert_eq!(ledger.free(now).vcpus, CAPACITY.vcpus - vcpus);
+        let ports: Vec<_> = live.iter().flat_map(|holding| &holding.ports).collect();
+        for (index, port) in ports.iter().enumerate() {
+            assert!(
+                ports[index + 1..]
+                    .iter()
+                    .all(|other| !other.conflicts(port))
+            );
+        }
+    }
+
+    proptest! {
+        #[test]
+        fn nothing_is_promised_twice(steps in steps()) {
+            let mut ledger = ledger();
+            let mut now = Millis(0);
+            for step in steps {
+                ledger.expire(now);
+                let before = ledger.clone();
+                let result = match step {
+                    Step::Reserve(n, who, demand) => ledger
+                        .reserve(vm(n), origin(&who.to_string()), reservation(n), &demand, now, TTL)
+                        .map(|held| assert_eq!(held.ports, ledger.holding(&vm(n)).unwrap().ports)),
+                    Step::Commit(n) => ledger.commit(&vm(n), &reservation(n), now),
+                    Step::Resize(n, demand) => ledger
+                        .resize(&vm(n), &demand, now)
+                        .map(|ports| assert_eq!(ports.len(), demand.ports.len())),
+                    Step::Release(n) => {
+                        ledger.release(&vm(n));
+                        assert_eq!(ledger.state(&vm(n)), None);
+                        Ok(())
+                    }
+                    Step::Reassign(n) => {
+                        let held = ledger.holding(&vm(n)).and_then(|h| h.ports.first().copied());
+                        if let Some(port) = held {
+                            let moved = ledger.reassign_port(&vm(n), port);
+                            assert_ne!(moved, Ok(port));
+                        }
+                        Ok(())
+                    }
+                    Step::Wait(time) => {
+                        now = now.saturating_add(Millis(time));
+                        Ok(())
+                    }
+                };
+                if result.is_err() {
+                    assert_eq!(ledger, before, "a refusal changes nothing");
+                }
+                check(&ledger, now);
+            }
+        }
     }
 }
