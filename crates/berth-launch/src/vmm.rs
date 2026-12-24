@@ -1,6 +1,7 @@
 use std::{
+    fs::File,
     os::{
-        fd::OwnedFd,
+        fd::{AsFd, OwnedFd},
         unix::{net::UnixListener, process::CommandExt},
     },
     path::{Path, PathBuf},
@@ -18,7 +19,11 @@ use rustix::{
     rand::{GetRandomFlags, getrandom},
 };
 
-use crate::{Launcher, become_program, descriptors, files, privileges, refused};
+use crate::{
+    Launcher, become_program, descriptors, files, privileges,
+    qcow2::{self, Expected},
+    refused,
+};
 
 /// Sockets that an earlier run may have left. The network's belongs to another unit.
 const STALE: [SocketFile; 5] = [
@@ -35,6 +40,11 @@ const SIDECAR_POLL: Duration = Duration::from_millis(5);
 enum Resource {
     Open(OwnedFd),
     Listen(PathBuf),
+}
+
+struct Opened {
+    resource: Resource,
+    header: Option<Expected>,
 }
 
 pub fn run(launcher: &Launcher) -> anyhow::Result<()> {
@@ -120,17 +130,19 @@ impl Launcher {
         Ok(self.launch.argv(process, &path)?)
     }
 
-    fn open(&self, kind: &LaunchResourceKind) -> anyhow::Result<Resource> {
-        let descriptor = match kind {
-            LaunchResourceKind::Kvm => kvm()?,
-            LaunchResourceKind::FirmwareCode => files::open(self.bundle.ovmf_code(), false)?,
+    fn open(&self, kind: &LaunchResourceKind) -> anyhow::Result<Opened> {
+        let (descriptor, header) = match kind {
+            LaunchResourceKind::Kvm => (kvm()?, None),
+            LaunchResourceKind::FirmwareCode => {
+                (files::open(self.bundle.ovmf_code(), false)?, None)
+            }
             LaunchResourceKind::Nvram { volume } => {
                 let path = self.volume(volume, Purpose::Nvram, VolumeFormat::Raw)?;
-                files::open(&path, true)?
+                (files::open(&path, true)?, None)
             }
             LaunchResourceKind::Seed { volume } => {
                 let path = self.volume(volume, Purpose::Seed, VolumeFormat::Raw)?;
-                files::open(&path, false)?
+                (files::open(&path, false)?, None)
             }
             LaunchResourceKind::Volume {
                 volume,
@@ -138,23 +150,41 @@ impl Launcher {
                 format,
             } => {
                 let path = self.volume(volume, Purpose::Disk, *format)?;
-                files::open(&path, *writable)?
+                let header = match *format {
+                    VolumeFormat::Raw => None,
+                    VolumeFormat::Overlay { base, size } => Some(Expected::Overlay { base, size }),
+                };
+                (files::open(&path, *writable)?, header)
             }
             LaunchResourceKind::Image { digest, format } => self.image(digest, *format)?,
             LaunchResourceKind::Listener { socket } => {
-                return Ok(Resource::Listen(self.socket(*socket)));
+                return Ok(Opened {
+                    resource: Resource::Listen(self.socket(*socket)),
+                    header: None,
+                });
             }
         };
-        Ok(Resource::Open(descriptor))
+        Ok(Opened {
+            resource: Resource::Open(descriptor),
+            header,
+        })
     }
 
-    fn image(&self, digest: &Sha256, format: ImageFormat) -> anyhow::Result<OwnedFd> {
+    fn image(
+        &self,
+        digest: &Sha256,
+        format: ImageFormat,
+    ) -> anyhow::Result<(OwnedFd, Option<Expected>)> {
         let (path, record) =
             find_image(&self.paths, digest)?.with_context(|| format!("no image {digest}"))?;
         if record.format != format {
             return Err(refused(format!("image {digest} has another format")));
         }
-        files::open(&path, false)
+        let header = match format {
+            ImageFormat::Raw => None,
+            ImageFormat::Qcow2 => Some(Expected::Base),
+        };
+        Ok((files::open(&path, false)?, header))
     }
 
     fn volume(
@@ -225,13 +255,18 @@ fn is_listening(socket: &Path) -> anyhow::Result<bool> {
     }))
 }
 
-impl Resource {
+impl Opened {
     fn finish(self) -> anyhow::Result<OwnedFd> {
-        Ok(match self {
-            Self::Open(descriptor) => descriptor,
-            Self::Listen(path) => UnixListener::bind(&path)
+        let descriptor = match self.resource {
+            Resource::Open(descriptor) => descriptor,
+            Resource::Listen(path) => UnixListener::bind(&path)
                 .with_context(|| format!("binding {}", path.display()))?
                 .into(),
-        })
+        };
+        if let Some(expected) = self.header {
+            let file = File::from(descriptor.as_fd().try_clone_to_owned()?);
+            qcow2::check(&file, &expected)?;
+        }
+        Ok(descriptor)
     }
 }

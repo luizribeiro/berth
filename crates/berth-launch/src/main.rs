@@ -4,6 +4,7 @@
 mod descriptors;
 mod files;
 mod privileges;
+mod qcow2;
 mod vmm;
 
 use std::{
