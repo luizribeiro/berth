@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 
 use berth_types::{GiB, LeaseId, MiB, Name, NodeId, UnixMillis, VmId};
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::{Demand, Denied, OwnerChain, Policy, SignedPayload, WorkloadId};
@@ -22,7 +23,7 @@ impl SignedPayload for Lease {
     const MAX_LEN: usize = 16 << 10;
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Usage {
     pub vms: u32,
