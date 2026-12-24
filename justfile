@@ -24,8 +24,8 @@ test:
 lint:
     {{ build_slot }} cargo clippy --workspace --all-targets -- --deny warnings
 
-fmt:
-    nix fmt
+fmt *args:
+    nix fmt -- {{ args }}
 
 watch:
     bacon
