@@ -12,6 +12,7 @@ use berth_service::{
     About, DeleteOptions, PowerOptions, PowerVerb, StreamRequest, VmService, VmStream, WriteOptions,
 };
 use berth_spec::RunStrategy;
+use berth_store::Version;
 use berth_types::{Generation, Millis, Name, OperationId, VmRef};
 use tokio::sync::mpsc;
 
@@ -44,6 +45,7 @@ impl Node {
         permit: &Permit,
         verb: PowerVerb,
         options: PowerOptions,
+        if_match: Option<Version>,
     ) -> Result<Operation, Problem> {
         permit.require(verb.op())?;
         let vm = permit.vm_id()?;
@@ -57,7 +59,7 @@ impl Node {
         }
         let is_up = self.unit(vm).await?.is_some();
         let node = self.clone();
-        let begun = self.begin(vm, None, move |row| {
+        let begun = self.begin(vm, if_match, move |row| {
             check_power(row.spec().run_strategy, verb, is_up)?;
             let next = match verb {
                 PowerVerb::Start if !is_up => node.refreshed(row, true)?,
@@ -251,7 +253,7 @@ impl VmService for Handle {
         verb: PowerVerb,
         options: PowerOptions,
     ) -> Result<Operation, Problem> {
-        self.0.power(permit, verb, options).await
+        self.0.power(permit, verb, options, None).await
     }
 
     async fn unlock(&self, permit: &Permit) -> Result<Vm, Problem> {

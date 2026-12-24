@@ -289,6 +289,7 @@ impl Node {
         id: OperationId,
         result: Result<(), Problem>,
     ) -> Result<(), Problem> {
+        let failed = result.is_err();
         // Written together with the end, so that the version of the VM then stays what it is.
         let units = self.units().await.ok();
         let node = self.clone();
@@ -296,16 +297,28 @@ impl Node {
             let units = units.as_deref();
             node.write_end(tx, id, result, units)
         });
-        Ok(written.await?)
+        let Some((vm, kind, gone)) = written.await? else {
+            return Ok(());
+        };
+        let monotonic = self.deps.clock.monotonic();
+        let mut state = self.state();
+        if gone {
+            state.watches.remove(&vm);
+        } else {
+            let watch = state.watches.entry(vm).or_default();
+            watch.operation_ended(kind, failed, monotonic);
+        }
+        Ok(())
     }
 
+    /// Returns the VM, what was done to it, and whether it is gone now.
     fn write_end(
         &self,
         tx: &mut Tx<'_>,
         id: OperationId,
         result: Result<(), Problem>,
         units: Option<&[UnitState]>,
-    ) -> Result<(), StoreError> {
+    ) -> Result<Option<(VmId, OpKind, bool)>, StoreError> {
         let now = self.deps.clock.now();
         let problem = result.err();
         let done = change(tx, id, |row| row.end(now, problem.clone()))?;
@@ -315,14 +328,15 @@ impl Node {
         }
         let (vm, kind) = (done.op.vm(), done.op.kind());
         let Some(stored) = tx.get::<VmRow>(&vm.to_string())? else {
-            return Ok(());
+            return Ok(None);
         };
         let mut row = stored.record;
         let message = match &problem {
             None => format!("{kind} succeeded"),
             Some(problem) => format!("{kind} failed: {}", problem.detail),
         };
-        if done.leaves_no_vm() {
+        let gone = done.leaves_no_vm();
+        if gone {
             bury(tx, &row, stored.version, now)?;
             tx.append_event(event(&row, now, EventAction::Deleted, &message))?;
             self.state().ledger.release(&vm);
@@ -337,7 +351,7 @@ impl Node {
             tx.append_event(event(&row, now, EventAction::Status, &message))?;
             self.state().ledger.adopt(vm, row.holding());
         }
-        Ok(())
+        Ok(Some((vm, kind, gone)))
     }
 
     /// Gives up an operation that nothing drives any more.

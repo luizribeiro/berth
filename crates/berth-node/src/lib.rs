@@ -25,6 +25,7 @@ use tokio::sync::Notify;
 
 use admission::Pending;
 use platform::Platform;
+use reconcile::Watch;
 use records::VmRow;
 
 pub struct NodeServices {
@@ -32,8 +33,9 @@ pub struct NodeServices {
     pub admission: Arc<dyn Admission>,
 }
 
-/// Counts what the VMs of this node hold, and looks after them from then on.
-pub async fn new(deps: Deps, _authority: SystemAuthority) -> Result<NodeServices, Problem> {
+/// Counts what the VMs of this node hold, and looks after them from then on. `authority` lets the
+/// node act on its own: it ends VMs whose time is up, and restarts others.
+pub async fn new(deps: Deps, authority: SystemAuthority) -> Result<NodeServices, Problem> {
     let platform = Platform::detect(&deps).await?;
     let vms = deps.store.read(|tx| tx.list::<VmRow>()).await?;
     let mut ledger = Ledger::new(platform.capacity, DYNAMIC_PORTS);
@@ -45,11 +47,14 @@ pub async fn new(deps: Deps, _authority: SystemAuthority) -> Result<NodeServices
             ledger,
             running: BTreeSet::new(),
             pending: BTreeMap::new(),
+            watches: BTreeMap::new(),
+            orphans: BTreeSet::new(),
             last_advert: 0,
         }),
         changed: Arc::default(),
         platform,
         deps,
+        authority,
     });
     node.look_after();
     let node = Arc::new(Handle(node));
@@ -79,6 +84,7 @@ struct Node {
     state: Mutex<State>,
     /// Something ended or changed that the node may have to act on.
     changed: Arc<Notify>,
+    authority: SystemAuthority,
 }
 
 struct State {
@@ -87,6 +93,9 @@ struct State {
     running: BTreeSet<OperationId>,
     /// Creates that this node promised to accept.
     pending: BTreeMap<VmId, Pending>,
+    watches: BTreeMap<VmId, Watch>,
+    /// VMs without a record that were reported already.
+    orphans: BTreeSet<VmId>,
     last_advert: u64,
 }
 

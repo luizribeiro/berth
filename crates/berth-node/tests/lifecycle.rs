@@ -53,6 +53,17 @@ fn applies(world: &World) -> usize {
 }
 
 #[tokio::test]
+async fn a_finished_operation_leaves_the_version_alone() {
+    let world = World::new();
+    let node = world.boot().await;
+    let created = node.create("web", json!({})).await;
+    world.host.looked().await;
+    let later = node.vm(id(&created)).await;
+    let version = |vm: &Vm| vm.metadata.resource_version.clone();
+    assert_eq!(version(&later), version(&created));
+}
+
+#[tokio::test]
 async fn a_running_vm_gets_new_hardware_at_its_next_start() {
     let world = World::new();
     let node = world.boot().await;
@@ -561,6 +572,34 @@ async fn a_start_that_fails_gives_no_port_away() {
         .await;
     assert_eq!(node.finished(&started).await.error, None);
     assert_eq!(node.vm(id(&vm)).await.status.forwards, before);
+}
+
+#[tokio::test]
+async fn a_restart_does_not_undo_a_change_made_meanwhile() {
+    let world = World::new();
+    let node = world.boot().await;
+    let small = json!({ "memory": { "mib": 256 } });
+    let vm = id(&node.create("web", small).await);
+    let permit = node.on("vm.restart", vm).await;
+    // With the node's own look out of the way, the next one is that of the restart.
+    let look = world.host.hold_a_look().await;
+    let gate = world
+        .host
+        .hold_next(|request| matches!(request, HostRequest::Core(CoreRequest::UnitStates)));
+    let options = PowerOptions::default();
+    let restart = node.vms.power(&permit, PowerVerb::Restart, options);
+    let change = async {
+        gate.reached.notified().await;
+        let more = json!({ "memory": { "mib": 512 } });
+        node.patch(vm, more, WriteOptions::default()).await.unwrap();
+        gate.open.notify_one();
+    };
+    let (restart, ()) = tokio::join!(restart, change);
+    assert_eq!(node.finished(&restart.unwrap()).await.error, None);
+    look.open.notify_one();
+    let after = node.vm(vm).await;
+    assert_eq!(after.spec.memory.mib.0, 512);
+    assert_eq!(after.status.pending_restart, Vec::<String>::new());
 }
 
 #[tokio::test]

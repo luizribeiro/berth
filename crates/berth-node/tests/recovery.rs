@@ -3,12 +3,19 @@
 
 mod common;
 
-use berth_api::{DesiredPower, OpKind, OpState, Operation, PatchVm};
+use std::net::{Ipv4Addr, TcpListener};
+
+use berth_api::{
+    Condition, DesiredPower, OpKind, OpState, Operation, PatchVm, PeerKind, ProblemCode,
+    StopReason, Verdict, Vm,
+};
+use berth_auth::{AllowReason, SystemTask};
 use berth_fleet_core::ReserveReply;
+use berth_host::HostEffects;
 use berth_privd_proto::{CoreRequest, HostRefusal, HostRequest, RefusalKind};
 use berth_service::{DeleteOptions, PowerOptions, PowerVerb, WriteOptions};
 use berth_spec::VmPhase;
-use berth_types::{OperationId, VmId};
+use berth_types::{Millis, OperationId, VmId};
 use serde_json::{Value, json};
 
 use common::{Cut, Node, World, berthd, create, id};
@@ -224,6 +231,181 @@ fn a_vm_outlives_berthd() {
 }
 
 #[tokio::test]
+async fn a_vm_that_ends_by_itself_is_started_as_its_strategy_says() {
+    let world = World::new();
+    let node = world.boot().await;
+    let vm = |strategy: &str| json!({ "runStrategy": strategy });
+    let always = node.create("always", vm("always")).await;
+    let on_failure = node.create("on-failure", vm("rerunOnFailure")).await;
+    let failing = node.create("failing", vm("rerunOnFailure")).await;
+    let manual = node.create("manual", vm("always")).await;
+    node.power(id(&manual), PowerVerb::Stop).await;
+
+    for (vm, status) in [(&always, 0), (&on_failure, 0), (&failing, 1)] {
+        world.host.fake.exit(&id(vm), status).unwrap();
+    }
+    let again = async |vm: &Vm| again(&node, vm).await;
+    let last_stop = |vm: &Vm| vm.status.last_stop.clone().unwrap().reason;
+    assert_eq!(last_stop(&again(&always).await), StopReason::Guest);
+    assert_eq!(last_stop(&again(&failing).await), StopReason::Crashed);
+    let down = node.vm(id(&on_failure)).await;
+    assert_eq!(down.status.phase, VmPhase::Stopped);
+    assert_eq!(last_stop(&down), StopReason::Guest);
+    let stopped = node.vm(id(&manual)).await;
+    assert_eq!(stopped.status.phase, VmPhase::Stopped);
+
+    let system = |record: &berth_api::AuditRecord| {
+        let task = SystemTask::Reconcile;
+        record.peer == PeerKind::System
+            && record.op == "vm.start"
+            && record.verdict
+                == Verdict::Allow {
+                    reason: AllowReason::System(task),
+                }
+    };
+    let audit = node.audit().await;
+    assert_eq!(audit.iter().filter(|record| system(record)).count(), 2);
+}
+
+#[test]
+fn vms_come_back_after_the_host_went_down() {
+    let world = World::new();
+    let (always, manual) = berthd(async {
+        let node = world.boot().await;
+        let always = node.create("always", json!({})).await;
+        let manual = json!({ "runStrategy": "manual" });
+        let manual = node.create("manual", manual).await;
+        node.power(id(&manual), PowerVerb::Start).await;
+        // The node has to see the run before it can miss it.
+        world.host.looked().await;
+        (id(&always), id(&manual))
+    });
+    world.host.reboot(&[always, manual]);
+    berthd(async {
+        let node = world.boot().await;
+        let vm = node.settled(always, VmPhase::Running).await;
+        let stop = vm.status.last_stop.unwrap();
+        assert_eq!(stop.reason, StopReason::HostShutdown);
+        let vm = node.settled(manual, VmPhase::Stopped).await;
+        let stop = vm.status.last_stop.unwrap();
+        assert_eq!(stop.reason, StopReason::HostShutdown);
+    });
+}
+
+#[tokio::test]
+async fn a_vm_ends_when_its_time_is_up() {
+    let world = World::new();
+    let node = world.boot().await;
+    let vm = id(&node.create("web", json!({ "ttlSeconds": 3600 })).await);
+    let other = id(&node.create("other", json!({ "ttlSeconds": 7200 })).await);
+    world.clock.pass(Millis(3_601_000));
+    node.eventually("the VM is gone", async || {
+        let all = node.vms.list(&node.admin()).await.unwrap();
+        (all.len() == 1 && id(&all[0]) == other).then_some(())
+    })
+    .await;
+    node.eventually("its grants know", async || {
+        (*world.workload.released.lock().unwrap() == [vm]).then_some(())
+    })
+    .await;
+    let reaped = node.audit().await.into_iter().find(|record| {
+        let reason = AllowReason::System(SystemTask::TtlReaper);
+        record.verdict == Verdict::Allow { reason }
+    });
+    let reaped = reaped.unwrap();
+    assert_eq!((reaped.op.as_str(), reaped.principal), ("vm.delete", None));
+    assert!(reaped.target.contains(&vm.to_string()));
+}
+
+#[test]
+fn a_vm_without_a_record_is_left_alone() {
+    let mut world = World::new();
+    let vm = berthd(async {
+        let node = world.boot().await;
+        id(&node.create("web", json!({})).await)
+    });
+    world.forget_records();
+    let before = world.host.fake.requests().len();
+    berthd(async {
+        let node = world.boot().await;
+        world.host.looked().await;
+        assert_eq!(node.vms.list(&node.admin()).await.unwrap(), []);
+    });
+    let requests = world.host.fake.requests();
+    let touched = |request: &HostRequest| match request {
+        HostRequest::Core(CoreRequest::Unit { vm: unit, .. }) => *unit == vm,
+        _ => false,
+    };
+    assert!(!requests[before..].iter().any(touched));
+}
+
+/// A look at the VMs that began before a change must not act on what it saw.
+#[tokio::test]
+async fn a_vm_that_just_got_more_time_lives_on() {
+    let world = World::new();
+    let node = world.boot().await;
+    let vm = id(&node.create("web", json!({ "ttlSeconds": 3600 })).await);
+    let look = world.host.hold_a_look().await;
+    world.clock.pass(Millis(3_601_000));
+    let more = json!({ "ttlSeconds": 7200 });
+    node.patch(vm, more, WriteOptions::default()).await.unwrap();
+    look.open.notify_one();
+    world.host.looked().await;
+    let after = node.vm(vm).await;
+    assert_eq!(after.status.phase, VmPhase::Running);
+    assert_eq!(after.status.lock, None);
+}
+
+/// Waits until the VM runs, but not in the same run as before.
+async fn again(node: &Node, before: &Vm) -> Vm {
+    node.eventually("the VM runs again", async || {
+        let now = node.vm(id(before)).await;
+        let runs = now.status.phase == VmPhase::Running;
+        (runs && now.status.incarnation != before.status.incarnation).then_some(now)
+    })
+    .await
+}
+
+#[tokio::test]
+async fn trouble_with_one_vm_is_not_trouble_for_the_others() {
+    let world = World::new();
+    let node = world.boot().await;
+    let mut vms = Vec::new();
+    for called in ["damaged", "unreadable", "web"] {
+        vms.push(node.create(called, json!({})).await);
+    }
+    let [damaged, unreadable, web] = &vms[..] else {
+        unreachable!()
+    };
+    let record = |vm: &Vm| world.host.fake.paths().vm_record(&id(vm)).join("exit.bin");
+    {
+        let look = world.host.hold_a_look().await;
+        for vm in &vms {
+            world.host.fake.exit(&id(vm), 1).unwrap();
+        }
+        std::fs::write(record(damaged), "?").unwrap();
+        std::fs::remove_file(record(unreadable)).unwrap();
+        std::fs::create_dir(record(unreadable)).unwrap();
+        look.open.notify_one();
+    }
+    let reason = |vm: &Vm| vm.status.last_stop.clone().unwrap().reason;
+    assert_eq!(reason(&again(&node, web).await), StopReason::Crashed);
+    assert_eq!(reason(&again(&node, damaged).await), StopReason::Unknown);
+
+    let all = node.vms.list(&node.admin()).await.unwrap();
+    let down = all.iter().find(|vm| id(vm) == id(unreadable)).unwrap();
+    assert_ne!(down.status.phase, VmPhase::Running);
+    let conditions = &down.status.conditions;
+    assert!(
+        conditions
+            .iter()
+            .any(|condition| condition.kind == "lastStop")
+    );
+    std::fs::remove_dir(record(unreadable)).unwrap();
+    again(&node, unreadable).await;
+}
+
+#[tokio::test]
 async fn an_operation_ends_even_if_nobody_can_tell_why_the_vm_stopped() {
     let world = World::new();
     let node = world.boot().await;
@@ -263,4 +445,73 @@ async fn an_operation_that_nobody_drives_is_picked_up() {
     let all = node.vms.operations(&node.admin()).await.unwrap();
     let ended = all.iter().find(|operation| operation.id == stranded);
     assert_eq!(ended.unwrap().state, OpState::Succeeded);
+}
+
+#[tokio::test]
+async fn an_unlock_gives_up_an_operation_that_nobody_drives() {
+    let world = World::new();
+    let node = world.boot().await;
+    let vm = id(&node.create("web", json!({})).await);
+    let look = world.host.hold_a_look().await;
+    let stranded = strand(&node, vm).await;
+    let permit = node.on("vm.unlock", vm).await;
+    let unlocked = node.vms.unlock(&permit).await.unwrap();
+    assert_eq!(unlocked.status.lock, None);
+    look.open.notify_one();
+    let all = node.vms.operations(&node.admin()).await.unwrap();
+    let ended = all.iter().find(|operation| operation.id == stranded);
+    let error = ended.unwrap().error.clone().unwrap();
+    assert_eq!(error.code, ProblemCode::Conflict);
+    node.power(vm, PowerVerb::Stop).await;
+}
+
+#[tokio::test]
+async fn a_start_that_is_refused_is_not_tried_all_the_time() {
+    let world = World::new();
+    let node = world.boot().await;
+    let other = id(&node.create("other", json!({})).await);
+    let port = {
+        let anyone = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        anyone.local_addr().unwrap().port()
+    };
+    let forwards = json!({ "web": { "guestPort": 80, "hostPort": port } });
+    let spec = json!({ "nics": { "lan": { "forwards": forwards } } });
+    let vm = node.create("web", spec).await;
+    let stranger = node.occupy((Ipv4Addr::LOCALHOST, port)).await;
+    world.host.fake.exit(&id(&vm), 1).unwrap();
+    let failure = node
+        .eventually("the VM says why it is down", async || {
+            failed_start(&node.vm(id(&vm)).await)
+        })
+        .await;
+    assert!(!failure.ok);
+    assert!(failure.message.contains(&port.to_string()), "{failure:?}");
+
+    let tries = async || {
+        let audit = node.audit().await;
+        audit.iter().filter(|entry| entry.op == "vm.start").count()
+    };
+    let before = tries().await;
+    // The node looks at all VMs whenever one of them changes.
+    for ttl in 1_000..1_020 {
+        let change = json!({ "ttlSeconds": ttl });
+        let changed = node.patch(other, change, WriteOptions::default()).await;
+        changed.unwrap();
+        world.clock.pass(Millis(100));
+    }
+    world.host.looked().await;
+    let more = tries().await - before;
+    assert!(more < 5, "{more} more tries in a few seconds");
+
+    drop(stranger);
+    world.clock.pass(Millis(300_000));
+    again(&node, &vm).await;
+    let after = node.settled(id(&vm), VmPhase::Running).await;
+    assert_eq!(failed_start(&after), None);
+}
+
+fn failed_start(vm: &Vm) -> Option<Condition> {
+    let mut conditions = vm.status.conditions.iter();
+    let failure = conditions.find(|condition| condition.kind == "start");
+    failure.cloned()
 }

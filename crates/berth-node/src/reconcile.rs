@@ -2,13 +2,78 @@
 
 use std::{sync::Arc, time::Duration};
 
-use berth_api::Problem;
+use berth_api::{
+    AuditRecord, DesiredPower, EventAction, OpKind, PeerKind, Problem, ProblemCode, StopReason,
+    Verdict,
+};
+use berth_auth::{Permit, SystemTask};
 use berth_fleet_core::Capacity;
+use berth_node_core::{Backoff, DesiredVm, ReconcileAction, plan_reconcile, rearm};
+use berth_privd_proto::UnitState;
+use berth_service::{DeleteOptions, PowerOptions, PowerVerb, WriteOptions};
+use berth_store::{Expect, Tx, Version, Versioned};
+use berth_types::{Millis, UnixMillis, VmId};
 
-use crate::{Node, State};
+use crate::{
+    Node, State,
+    operations::{event, failure},
+    platform::is_up,
+    records::VmRow,
+};
 
-/// How long the node waits before it tries again what did not work.
+/// How long a VM that ended by itself goes unnoticed at most.
 const EVERY: Duration = Duration::from_secs(2);
+
+/// What the node remembers of a VM between two looks at it. All of it can start afresh.
+#[derive(Default)]
+pub struct Watch {
+    backoff: Backoff,
+    up_since: Option<Millis>,
+    restart_at: Millis,
+    /// An end of life, and when that is on the monotonic clock. Worked out once, so that nobody
+    /// moves it by setting the clock.
+    reap: Option<(UnixMillis, Millis)>,
+    /// What the last look could not do. It is logged once, or it would fill the log.
+    trouble: Option<Problem>,
+}
+
+impl Watch {
+    pub fn operation_ended(&mut self, kind: OpKind, failed: bool, now: Millis) {
+        match kind {
+            OpKind::Create | OpKind::Start | OpKind::Restart if !failed => {
+                self.up_since = Some(now);
+            }
+            OpKind::Start | OpKind::Restart | OpKind::Create => {
+                self.up_since = None;
+                self.restart_at = now.saturating_add(self.backoff.next(Millis(0)));
+            }
+            OpKind::Delete => {
+                let again = now.saturating_add(self.backoff.next(Millis(0)));
+                self.reap = self.reap.map(|(end, at)| (end, at.max(again)));
+            }
+            _ => {}
+        }
+    }
+
+    fn is_up(&mut self, now: Millis) {
+        self.up_since.get_or_insert(now);
+    }
+
+    fn is_down(&mut self, now: Millis) {
+        if let Some(since) = self.up_since.take() {
+            let ran_for = Millis(now.0.saturating_sub(since.0));
+            self.restart_at = now.saturating_add(self.backoff.next(ran_for));
+        }
+    }
+
+    fn reap_at(&mut self, row: &VmRow, wall: UnixMillis, now: Millis) -> Option<Millis> {
+        let (end, ttl) = (row.expires_at()?, row.ttl()?);
+        let known = self.reap.filter(|(known, _)| *known == end);
+        let (_, at) = known.unwrap_or_else(|| (end, rearm(end, ttl, wall, now)));
+        self.reap = Some((end, at));
+        Some(at)
+    }
+}
 
 impl Node {
     /// Looks after the VMs for as long as the node exists.
@@ -41,9 +106,29 @@ impl Node {
     async fn reconcile(self: &Arc<Self>) -> Result<(), Problem> {
         self.follow_settings();
         self.forget_lapsed();
-        for row in self.rows().await? {
-            if let Some(lock) = &row.record.lock {
-                self.pick_up(lock.operation).await?;
+        // The other way round, an operation that ends in between would look like a crash.
+        let rows = self.rows().await?;
+        let units = self.units().await?;
+        let mut desired = Vec::with_capacity(rows.len());
+        for stored in &rows {
+            let unit = units.iter().find(|unit| unit.vm == stored.record.id);
+            let (vm, trouble) = self.look_at(stored, unit).await;
+            desired.push(vm);
+            self.report(stored.record.id, trouble);
+        }
+        let now = self.deps.clock.monotonic();
+        for action in plan_reconcile(&desired, &units, now) {
+            let done = match action {
+                ReconcileAction::Adopt(_) => Ok(()),
+                ReconcileAction::Start(vm) => self.act(&rows, vm, false).await,
+                ReconcileAction::Reap(vm) => self.act(&rows, vm, true).await,
+                ReconcileAction::ReportOrphan(vm) => {
+                    self.report_orphan(vm);
+                    Ok(())
+                }
+            };
+            if let Err(problem) = done {
+                tracing::warn!(?action, %problem, "cannot act on a VM");
             }
         }
         self.release_grants().await
@@ -61,6 +146,196 @@ impl Node {
             memory: offers.memory.unwrap_or(has.memory).min(has.memory),
             disk: offers.disk.unwrap_or(has.disk).min(has.disk),
         });
+    }
+
+    fn report(&self, vm: VmId, trouble: Option<Problem>) {
+        let mut state = self.state();
+        let watch = state.watches.entry(vm).or_default();
+        if let Some(problem) = trouble.as_ref().filter(|_| trouble != watch.trouble) {
+            tracing::warn!(%vm, %problem, "cannot look after a VM");
+        }
+        watch.trouble = trouble;
+    }
+
+    /// Writes down what happened to a VM since the last look, and says what it should be. Trouble
+    /// with one VM must not keep the node from looking after the others.
+    async fn look_at(
+        self: &Arc<Self>,
+        stored: &Versioned<VmRow>,
+        unit: Option<&UnitState>,
+    ) -> (DesiredVm, Option<Problem>) {
+        let row = &stored.record;
+        let up = unit.filter(|unit| is_up(unit));
+        let mut last_stop = row.last_stop.clone();
+        let noted = match (&row.lock, up) {
+            (Some(lock), _) => self.pick_up(lock.operation).await,
+            (None, Some(unit)) => self.note_run(stored, unit).await,
+            (None, None) => {
+                let stop = self.note_stop(row.id, false).await;
+                stop.map(|stop| last_stop = stop)
+            }
+        };
+        let (wall, now) = (self.deps.clock.now(), self.deps.clock.monotonic());
+        let busy = row.lock.is_some();
+        let mut state = self.state();
+        let watch = state.watches.entry(row.id).or_default();
+        match (busy, up) {
+            (true, _) => {}
+            (_, Some(_)) => watch.is_up(now),
+            (_, None) => watch.is_down(now),
+        }
+        let desired = DesiredVm {
+            vm: row.id,
+            // Without the reason why it is down, nobody knows whether it should be up again.
+            should_run: row.desired_power == DesiredPower::Running && noted.is_ok(),
+            strategy: row.spec().run_strategy,
+            ended_well: last_stop.is_some_and(|stop| stop.reason == StopReason::Guest),
+            restart_at: watch.restart_at,
+            reap_at: watch.reap_at(row, wall, now),
+            // There is no connection to its proxy yet.
+            adopted: true,
+            busy,
+        };
+        (desired, noted.err())
+    }
+
+    async fn note_run(
+        self: &Arc<Self>,
+        stored: &Versioned<VmRow>,
+        unit: &UnitState,
+    ) -> Result<(), Problem> {
+        let mut row = stored.record.clone();
+        row.follow(Some(unit));
+        if (row.last_run, &row.running) == (stored.record.last_run, &stored.record.running) {
+            return Ok(());
+        }
+        self.store_if_unchanged(row, stored.version).await
+    }
+
+    /// Somebody else's change is news as well, and the next look sees both.
+    async fn store_if_unchanged(
+        self: &Arc<Self>,
+        row: VmRow,
+        version: Version,
+    ) -> Result<(), Problem> {
+        let node = self.clone();
+        let write = self.deps.store.write(move |tx: &mut Tx<'_>| {
+            let current = tx.get::<VmRow>(&row.id.to_string())?;
+            if current.is_some_and(|current| current.version == version) {
+                tx.put(&row, Expect::Version(version))?;
+                node.state().ledger.adopt(row.id, row.holding());
+            }
+            Ok(())
+        });
+        Ok(write.await?)
+    }
+
+    /// Does what the node may do on its own. If that is refused, the node takes its time before it
+    /// tries again, and the VM says why.
+    async fn act(
+        self: &Arc<Self>,
+        rows: &[Versioned<VmRow>],
+        vm: VmId,
+        reap: bool,
+    ) -> Result<(), Problem> {
+        let seen = rows.iter().find(|row| row.record.id == vm);
+        let current = self.row(vm).await;
+        let Some(row) = seen.filter(|seen| current.is_ok_and(|now| now.version == seen.version))
+        else {
+            // Somebody changed the VM, perhaps so that this is not wanted any more.
+            return Ok(());
+        };
+        let Err(problem) = self.try_to_act(row, reap).await else {
+            return Ok(());
+        };
+        if matches!(
+            problem.code,
+            ProblemCode::PreconditionFailed | ProblemCode::Locked
+        ) {
+            return Ok(());
+        }
+        let kind = if reap { OpKind::Delete } else { OpKind::Start };
+        let now = self.deps.clock.monotonic();
+        {
+            let mut state = self.state();
+            let watch = state.watches.entry(vm).or_default();
+            watch.operation_ended(kind, true, now);
+        }
+        self.note_failure(vm, kind, &problem).await?;
+        Err(problem)
+    }
+
+    async fn note_failure(&self, vm: VmId, kind: OpKind, problem: &Problem) -> Result<(), Problem> {
+        let failure = failure(kind, problem, self.deps.clock.now());
+        let write = self.deps.store.write(move |tx: &mut Tx<'_>| {
+            let Some(stored) = tx.get::<VmRow>(&vm.to_string())? else {
+                return Ok(());
+            };
+            let mut row = stored.record;
+            let known = row.failure.as_ref().map(|known| &known.message);
+            if row.lock.is_some() || known == Some(&failure.message) {
+                return Ok(());
+            }
+            let message = format!("{kind} failed: {}", failure.message);
+            let news = event(&row, failure.since, EventAction::Status, &message);
+            row.failure = Some(failure);
+            tx.put(&row, Expect::Version(stored.version))?;
+            tx.append_event(news)?;
+            Ok(())
+        });
+        Ok(write.await?)
+    }
+
+    /// Leaves a trace of it first.
+    async fn try_to_act(
+        self: &Arc<Self>,
+        row: &Versioned<VmRow>,
+        reap: bool,
+    ) -> Result<(), Problem> {
+        let task = if reap {
+            SystemTask::TtlReaper
+        } else {
+            SystemTask::Reconcile
+        };
+        let target = row.record.target(self.deps.node.id, None);
+        let permit = Permit::system(&self.authority, task, target);
+        let record = AuditRecord {
+            at: self.deps.clock.now(),
+            node: self.deps.node.id,
+            request_id: format!("system-{:016x}", rand::random::<u64>()),
+            principal: None,
+            op: permit.op().to_owned(),
+            target: permit.target().own.to_string(),
+            verdict: Verdict::Allow {
+                reason: permit.reason().clone(),
+            },
+            peer: PeerKind::System,
+            proof: None,
+            count: 1,
+        };
+        self.deps.late.access()?.audit(record).await?;
+        if reap {
+            let options = DeleteOptions {
+                write: WriteOptions {
+                    force: true,
+                    if_match: Some(row.version.0.to_string()),
+                    ..WriteOptions::default()
+                },
+                ..DeleteOptions::default()
+            };
+            self.delete(&permit, options).await?;
+        } else {
+            let (verb, options) = (PowerVerb::Start, PowerOptions::default());
+            self.power(&permit, verb, options, Some(row.version))
+                .await?;
+        }
+        Ok(())
+    }
+
+    fn report_orphan(&self, vm: VmId) {
+        if self.state().orphans.insert(vm) {
+            tracing::warn!(%vm, "a VM runs here that has no record; it is left alone");
+        }
     }
 
     /// Gives back what was reserved for creates that nobody committed.

@@ -452,6 +452,22 @@ async fn reserved(node: &Node, vm: VmId, called: &str) -> Signed<Reservation> {
 }
 
 #[tokio::test]
+async fn a_reservation_that_lapsed_gives_its_name_back() {
+    let world = World::new();
+    let node = world.boot().await;
+    // Between two looks of the node, so that only the requests can notice the time.
+    let _look = world.host.hold_a_look().await;
+    let (lapsed, kept) = (node.new_id(), node.new_id());
+    reserved(&node, lapsed, "web").await;
+    world.clock.pass(Millis(RESERVATION_TTL.0 * 2 / 3));
+    let kept = reserved(&node, kept, "other").await;
+    world.clock.pass(Millis(RESERVATION_TTL.0 * 2 / 3));
+    let reply = node.admission.commit(kept).await.unwrap();
+    assert!(matches!(reply, CommitReply::Committed(_)), "{reply:?}");
+    reserved(&node, node.new_id(), "web").await;
+}
+
+#[tokio::test]
 async fn a_late_commit_does_not_spoil_a_newer_reservation() {
     let world = World::new();
     let node = world.boot().await;
