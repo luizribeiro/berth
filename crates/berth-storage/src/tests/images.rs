@@ -1,14 +1,8 @@
-use std::{
-    io,
-    pin::Pin,
-    task::{Context, Poll},
-};
-
 use berth_api::{Image, ImageSpec, ImageState};
 use berth_privd_proto::{CoreRequest, VolumeOp};
 use berth_service::{ImageSource, ImportImage};
 use berth_spec::ImageRef;
-use berth_types::{GiB, ImageFormat, Sha256, VolumeId};
+use berth_types::{GiB, ImageFormat, VolumeId};
 use tokio::io::{AsyncRead, AsyncReadExt, ReadBuf};
 
 use super::*;
@@ -311,14 +305,6 @@ async fn a_name_that_moved_no_longer_fits_the_pin() {
     let problem = node.ensure("debian", &old).await.unwrap_err();
     assert_eq!(problem.code, ProblemCode::PinMismatch);
     node.ensure("debian", &new).await.unwrap();
-
-    let elsewhere = [ImageSource::Node(ME)];
-    let (image, pool) = ("debian".parse().unwrap(), Name::default_storage());
-    let asked = node
-        .service
-        .ensure_image(&image, Sha256::of(&old), &pool, &elsewhere)
-        .await;
-    assert_eq!(asked.unwrap_err().code, ProblemCode::NotImplemented);
 }
 
 #[tokio::test]
@@ -363,6 +349,71 @@ async fn another_node_gets_only_what_it_can_name() {
         let known = known.map(name);
         let opened = node.service.open_content(&permit, &digest, known.as_ref());
         assert_eq!(opened.await.err().unwrap().code, code);
+    }
+}
+
+#[tokio::test]
+async fn an_image_can_come_from_a_node_that_knows_it_by_the_same_name() {
+    let (node, other) = (Fixture::new().await, Fixture::new().await);
+    let content = qcow2(1);
+    other.import("debian", &content).await.unwrap();
+    let peer = |sends| {
+        *lock(&node.world.peer) = Some(Peer {
+            storage: Arc::clone(&other.service.0),
+            sends,
+        });
+    };
+    let (pin, pool) = (Sha256::of(&content), Name::default_storage());
+    let from_peers = async |image: &str| {
+        let sources = [ImageSource::Node(ME), ImageSource::Node(PEER)];
+        let image = image.parse().unwrap();
+        let ensured = node.service.ensure_image(&image, pin, &pool, &sources);
+        ensured.await.map(|facts| facts.virtual_size)
+    };
+
+    peer(Sends::SomethingElse);
+    let refused = from_peers("debian").await.unwrap_err();
+    assert_eq!(refused.code, ProblemCode::Unprocessable);
+    assert_eq!((node.files("staging"), node.files("images")), (0, 0));
+    peer(Sends::Image);
+    let refused = from_peers("fedora").await.unwrap_err();
+    assert_eq!(refused.code, ProblemCode::PinMismatch);
+
+    let both = tokio::join!(from_peers("debian"), from_peers("debian"));
+    assert_eq!(both, (Ok(DISK), Ok(DISK)));
+    assert_eq!((node.files("staging"), node.files("images")), (0, 2));
+    // A copy has no name here, and having it does not make other names mean it.
+    assert_eq!(node.service.images(&user(0)).await, Ok(Vec::new()));
+    let refused = from_peers("fedora").await.unwrap_err();
+    assert_eq!(refused.code, ProblemCode::PinMismatch);
+
+    lock(&node.world.peer).take();
+    assert_eq!(from_peers(&format!("sha256:{pin}")).await, Ok(DISK));
+}
+
+#[tokio::test]
+async fn a_slow_node_holds_up_nobody_else() {
+    let (node, other) = (Fixture::new().await, Fixture::new().await);
+    let content = qcow2(1);
+    other.import("debian", &content).await.unwrap();
+    *lock(&node.world.peer) = Some(Peer {
+        storage: Arc::clone(&other.service.0),
+        sends: Sends::Nothing,
+    });
+    let (image, pool) = ("debian".parse().unwrap(), Name::default_storage());
+    let sources = [ImageSource::Node(PEER)];
+    let copy = node
+        .service
+        .ensure_image(&image, Sha256::of(&content), &pool, &sources);
+    let others = async {
+        until("a copy", async || node.files("staging") == 1).await;
+        node.import("mine", &content).await.unwrap();
+        node.ensure("mine", &content).await.unwrap();
+        node.delete("mine").await.unwrap();
+    };
+    tokio::select! {
+        copied = copy => panic!("{copied:?}"),
+        () = others => {}
     }
 }
 

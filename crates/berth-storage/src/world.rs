@@ -3,8 +3,8 @@
 use async_trait::async_trait;
 use berth_api::{Problem, Vm};
 use berth_auth::{Principal, Privilege, PrivilegeSet, Target, effective_on};
-use berth_service::Deps;
-use berth_types::Name;
+use berth_service::{Deps, ImageContent};
+use berth_types::{Name, NodeId, Sha256};
 
 #[async_trait]
 pub trait World: Send + Sync {
@@ -12,6 +12,13 @@ pub trait World: Send + Sync {
     async fn vms(&self) -> Result<Vec<Vm>, Problem>;
     fn privileges(&self, who: &Principal, target: &Target) -> Result<PrivilegeSet, Problem>;
     fn pool_target(&self, pool: Name) -> Result<Target, Problem>;
+    /// An image of another node. Nobody has checked its digest yet.
+    async fn peer_image(
+        &self,
+        node: NodeId,
+        digest: &Sha256,
+        name: Option<&Name>,
+    ) -> Result<ImageContent, Problem>;
 }
 
 /// The services of this berthd.
@@ -36,6 +43,15 @@ impl World for Services {
     fn pool_target(&self, pool: Name) -> Result<Target, Problem> {
         let nodes = self.0.late.fleet()?.node_facts();
         Ok(Target::storage(pool, self.0.node.id, &nodes))
+    }
+
+    async fn peer_image(
+        &self,
+        node: NodeId,
+        digest: &Sha256,
+        name: Option<&Name>,
+    ) -> Result<ImageContent, Problem> {
+        self.0.late.fleet()?.open_image(node, digest, name).await
     }
 }
 

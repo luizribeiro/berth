@@ -17,7 +17,7 @@ use berth_service::{
     BoxRead, Deps, ImageContent, ImageSource, ImportImage, StorageService, WriteOptions,
 };
 use berth_spec::{CloudInitSpec, ImageRef};
-use berth_types::{GuestMetadata, Name, Sha256, UnixMillis, VolumeRef};
+use berth_types::{GuestMetadata, Name, NodeId, Sha256, UnixMillis, VolumeRef};
 use reqwest::Certificate;
 use tokio::sync::Semaphore;
 
@@ -32,6 +32,8 @@ use crate::{
 };
 
 const DOWNLOADS: usize = 4;
+/// Copies from other nodes do not wait for servers that a user chose.
+const COPIES: usize = 4;
 const UPLOADS: usize = 8;
 const SWEEP_EVERY: Duration = Duration::from_secs(3600);
 
@@ -47,8 +49,10 @@ pub struct Storage {
     pub contents: Turns<Sha256>,
     /// By the project and the name of the volume.
     pub volumes: Turns<String>,
+    pub copies: Turns<(NodeId, Sha256)>,
     pub pulls: Pulls,
     pub downloading: Semaphore,
+    pub copying: Semaphore,
     pub uploading: Semaphore,
 }
 
@@ -118,8 +122,10 @@ impl Storage {
             roots: roots.to_vec(),
             contents: Turns::default(),
             volumes: Turns::default(),
+            copies: Turns::default(),
             pulls: Pulls::default(),
             downloading: Semaphore::new(DOWNLOADS),
+            copying: Semaphore::new(COPIES),
             uploading: Semaphore::new(UPLOADS),
         })
     }

@@ -2,10 +2,13 @@
 
 use std::{
     collections::BTreeSet,
+    io,
+    pin::Pin,
     sync::{
         Arc, Mutex,
         atomic::{AtomicU64, Ordering},
     },
+    task::{Context, Poll},
     time::Duration,
 };
 
@@ -19,10 +22,11 @@ use berth_host::FakeEffects;
 use berth_hostfx::{Env, Paths};
 use berth_privd_proto::{HostMode, HostRefusal, HostRequest, PoolId, RefusalKind, StorageRequest};
 use berth_service::{
-    Backend, Clock, Deps, Late, NodeConfig, NodeIdentity, StorageService, WriteOptions,
+    Backend, Clock, Deps, ImageContent, Late, NodeConfig, NodeIdentity, StorageService,
+    WriteOptions,
 };
 use berth_store::Store;
-use berth_types::{FleetId, Labels, Millis, Name, NodeId, UnixMillis, VmId};
+use berth_types::{FleetId, Labels, Millis, Name, NodeId, Sha256, UnixMillis, VmId};
 use serde_json::json;
 
 use crate::{
@@ -57,7 +61,36 @@ impl Clock for TestClock {
 struct TestWorld {
     vms: Arc<Mutex<Vec<Vm>>>,
     rights: Arc<Mutex<Vec<(Privilege, ScopePath)>>>,
+    peer: Arc<Mutex<Option<Peer>>>,
 }
+
+/// Another node that has images.
+#[derive(Clone)]
+struct Peer {
+    storage: Arc<Storage>,
+    sends: Sends,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Sends {
+    Image,
+    SomethingElse,
+    Nothing,
+}
+
+struct Silent;
+
+impl tokio::io::AsyncRead for Silent {
+    fn poll_read(
+        self: Pin<&mut Self>,
+        _: &mut Context<'_>,
+        _: &mut tokio::io::ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        Poll::Pending
+    }
+}
+
+const PEER: NodeId = NodeId::new([2; 16]);
 
 fn nodes() -> Nodes {
     let facts = NodeFacts {
@@ -89,6 +122,23 @@ impl World for TestWorld {
 
     fn pool_target(&self, pool: Name) -> Result<Target, Problem> {
         Ok(Target::storage(pool, ME, &nodes()))
+    }
+
+    async fn peer_image(
+        &self,
+        node: NodeId,
+        digest: &Sha256,
+        name: Option<&Name>,
+    ) -> Result<ImageContent, Problem> {
+        let peer = lock(&self.peer).clone().filter(|_| node == PEER);
+        let peer = peer.ok_or_else(|| Problem::new(ProblemCode::Unavailable, "no such node"))?;
+        let mut content = peer.storage.open_content(digest, name).await?;
+        match peer.sends {
+            Sends::Image => {}
+            Sends::SomethingElse => content.bytes = Box::pin(io::Cursor::new(b"lies")),
+            Sends::Nothing => content.bytes = Box::pin(Silent),
+        }
+        Ok(content)
     }
 }
 

@@ -17,7 +17,7 @@ use berth_privd_proto::{AdmitImage, PoolId, StorageRequest};
 use berth_service::{About, BoxRead, ImageContent, ImageSource, ImportImage, WriteOptions};
 use berth_spec::{DiskSource, ImageRef, code};
 use berth_store::{Expect, Record, StoreError, Tx, Versioned};
-use berth_types::{Arch, ImageFormat, Labels, Name, Sha256, UnixMillis, VmId};
+use berth_types::{Arch, ImageFormat, Labels, Name, NodeId, Sha256, UnixMillis, VmId};
 use serde::{Deserialize, Serialize};
 use tokio::{io::AsyncReadExt, time::timeout};
 
@@ -625,7 +625,7 @@ impl Storage {
         self: &Arc<Self>,
         image: &ImageRef,
         pin: Sha256,
-        _storage: &Name,
+        storage: &Name,
         sources: &[ImageSource],
     ) -> Result<ImageFacts, Problem> {
         let name = match image {
@@ -647,13 +647,22 @@ impl Storage {
                 None
             }
         };
-        if sources
-            .iter()
-            .any(|source| matches!(source, ImageSource::Node(_)))
-        {
-            return Err(Problem::not_implemented(
-                "copying an image from another node",
-            ));
+        let mut failure = None;
+        for source in sources {
+            let ImageSource::Node(node) = source else {
+                continue;
+            };
+            let (from, name) = (*node, name.cloned());
+            let (this, pool) = (Arc::clone(self), storage.clone());
+            // Others may wait for the same copy, so it goes on without the caller.
+            let copied = tokio::spawn(async move { this.copy(from, pin, name, pool).await });
+            match copied.await.map_err(|error| internal(error.to_string()))? {
+                Ok(facts) => return Ok(facts),
+                Err(problem) => failure = Some(problem),
+            }
+        }
+        if let Some(problem) = failure {
+            return Err(problem);
         }
         match name {
             Some(name) => Err(changed(name)),
@@ -691,6 +700,37 @@ impl Storage {
         self.note_use(&content).await?;
         let arch = self.named(digest).await?.and_then(|row| row.spec.arch);
         Ok(Some(content.facts(arch)))
+    }
+
+    /// The other node sends the content only if it knows it by this name, which also is what allows
+    /// this node to use content that it has already.
+    async fn copy(
+        &self,
+        from: NodeId,
+        digest: Sha256,
+        name: Option<Name>,
+        pool: Name,
+    ) -> Result<ImageFacts, Problem> {
+        let pool = self.known_pool(&pool).await?;
+        let _copy = self.copies.take((from, digest)).await;
+        let _slot = self.copying.acquire().await;
+        let remote = self.world.peer_image(from, &digest, name.as_ref()).await?;
+        let ImageContent { facts, bytes } = remote;
+        if let Some(known) = self.ensure_present(&digest).await? {
+            let arch = facts.arch.or(known.arch);
+            return Ok(ImageFacts { arch, ..known });
+        }
+        let mut staged = self.stage(&pool, Arc::default()).await?;
+        staged.expect(facts.size)?;
+        receive(bytes, &mut staged).await?;
+        let declared = Declared {
+            digest,
+            format: facts.format,
+            arch: facts.arch,
+            pool,
+        };
+        let _turn = self.contents.take(digest).await;
+        Ok(self.admit(staged, declared).await?.facts(None))
     }
 
     pub async fn open_content(
