@@ -14,11 +14,17 @@ berth-transport.workspace = true
 berth-types.workspace = true
 futures-util.workspace = true
 iroh.workspace = true
-iroh-relay.workspace = true
-n0-dns-resolver.workspace = true
+n0-error.workspace = true
 postcard.workspace = true
 thiserror.workspace = true
-tokio = { workspace = true, features = ["io-util", "rt", "sync", "time"] }
+tokio = { workspace = true, features = [
+  "io-util",
+  "macros",
+  "net",
+  "rt",
+  "sync",
+  "time",
+] }
 tracing.workspace = true
 
 [dev-dependencies]

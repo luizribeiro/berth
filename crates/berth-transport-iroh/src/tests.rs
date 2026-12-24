@@ -1,0 +1,342 @@
+//! Endpoints on 127.0.0.1, without relays.
+#![allow(clippy::unwrap_used)]
+
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
+
+use berth_auth::Signer as _;
+use berth_fleet_core::{Admitted, HelloAudience, InviteGrant, NodeAddr, Removed};
+use berth_transport::{
+    ALPN, Connection, DialError, HelloSource, Incoming, NoHello, PathInfo, PeerIdentity,
+};
+use iroh::{Endpoint, EndpointAddr, RelayMode, endpoint::presets};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    time::timeout,
+};
+
+use crate::{IrohConfig, IrohTransport, PathPolicy, endpoint_key};
+
+#[path = "../../berth-transport/tests/fleet/mod.rs"]
+mod fleet;
+
+use fleet::{Fleet, HOUR, addr, device, key, node};
+
+const HOME: u8 = 1;
+const ATTIC: u8 = 2;
+const LAPTOP: u8 = 20;
+
+/// The endpoint of node or client `n`.
+fn config(n: u8) -> IrohConfig {
+    IrohConfig {
+        key: [n; 32].into(),
+        relays: Vec::new(),
+        paths: PathPolicy::Any,
+        bind: Some("127.0.0.1:0".parse().unwrap()),
+    }
+}
+
+fn transport_key(n: u8) -> [u8; 32] {
+    endpoint_key(&[n; 32])
+}
+
+fn new_fleet() -> Fleet {
+    let fleet = Fleet::new(HOME, transport_key(HOME));
+    fleet.add_node(ATTIC, transport_key(ATTIC), 40);
+    fleet.add_device(LAPTOP);
+    fleet
+}
+
+struct Node {
+    transport: IrohTransport,
+    addr: NodeAddr,
+}
+
+/// A node that sends back whatever it gets.
+async fn start(fleet: &Fleet, n: u8) -> Node {
+    let transport = IrohTransport::bind(config(n), Arc::new(NoHello), Some(fleet.admission()))
+        .await
+        .unwrap();
+    let listener = transport.listener();
+    tokio::spawn(async move {
+        while let Some(Incoming { io, .. }) = listener.accept().await {
+            tokio::spawn(async move {
+                let (mut read, mut write) = tokio::io::split(io);
+                let _ = tokio::io::copy(&mut read, &mut write).await;
+                let _ = write.shutdown().await;
+            });
+        }
+    });
+    let mut addr = addr(n, transport_key(n), &[]);
+    addr.direct = transport.bound().await;
+    Node { transport, addr }
+}
+
+async fn client(hello: impl HelloSource + 'static) -> IrohTransport {
+    IrohTransport::bind(config(99), Arc::new(hello), None)
+        .await
+        .unwrap()
+}
+
+async fn echo(connection: &dyn Connection) -> std::io::Result<()> {
+    let mut io = connection.open().await?;
+    io.write_all(b"hello").await?;
+    io.shutdown().await?;
+    let mut reply = Vec::new();
+    io.read_to_end(&mut reply).await?;
+    assert_eq!(reply, b"hello");
+    Ok(())
+}
+
+async fn dial(from: &IrohTransport, to: &NodeAddr) -> Result<Arc<dyn Connection>, DialError> {
+    from.dialer().dial(to).await
+}
+
+fn refusal(dialed: Result<Arc<dyn Connection>, DialError>) -> String {
+    match dialed {
+        Err(DialError::NotAdmitted(reason)) => reason,
+        Err(other) => panic!("{other:?}"),
+        Ok(_) => panic!("it was admitted"),
+    }
+}
+
+#[tokio::test]
+async fn nodes_know_each_other_by_their_endpoint_keys() {
+    let fleet = new_fleet();
+    let home = start(&fleet, HOME).await;
+    let attic = start(&fleet, ATTIC).await;
+
+    let connection = dial(&attic.transport, &home.addr).await.unwrap();
+    assert_eq!(connection.peer().node(), Some(node(HOME)));
+    echo(&*connection).await.unwrap();
+    assert_eq!(connection.path(), PathInfo::Direct);
+
+    let again = dial(&attic.transport, &home.addr).await.unwrap();
+    assert!(Arc::ptr_eq(&connection, &again));
+}
+
+#[tokio::test]
+async fn the_listener_says_who_opened_a_stream() {
+    let fleet = new_fleet();
+    let home = IrohTransport::bind(config(HOME), Arc::new(NoHello), Some(fleet.admission()))
+        .await
+        .unwrap();
+    let mut to = addr(HOME, transport_key(HOME), &[]);
+    to.direct = home.bound().await;
+    let laptop = client(fleet.device(LAPTOP)).await;
+    let connection = dial(&laptop, &to).await.unwrap();
+    let mut stream = connection.open().await.unwrap();
+    stream.write_all(b"x").await.unwrap();
+
+    let listener = home.listener();
+    let incoming = listener.accept().await.unwrap();
+    assert_eq!(
+        incoming.peer,
+        PeerIdentity::Endpoint {
+            key: transport_key(99),
+            admitted: Admitted::Signer(device(LAPTOP)),
+        }
+    );
+    home.close().await;
+    assert!(listener.accept().await.is_none());
+}
+
+#[tokio::test]
+async fn strangers_are_told_why_they_may_not_enter() {
+    let fleet = new_fleet();
+    let home = start(&fleet, HOME).await;
+
+    let stranger = client(NoHello).await;
+    let reason = refusal(dial(&stranger, &home.addr).await);
+    assert!(reason.contains("endpoint key"), "{reason}");
+
+    let mut late = fleet.device(LAPTOP);
+    late.clock = -300_000;
+    let reason = refusal(dial(&client(late).await, &home.addr).await);
+    assert!(reason.contains("clock"), "{reason}");
+
+    let mut elsewhere = fleet.device(LAPTOP);
+    elsewhere.audience = Some(HelloAudience::Node(node(ATTIC)));
+    refusal(dial(&client(elsewhere).await, &home.addr).await);
+
+    // A device that nobody added.
+    refusal(dial(&client(fleet.device(77)).await, &home.addr).await);
+}
+
+#[tokio::test]
+async fn an_invite_reaches_only_the_home_node() {
+    let fleet = new_fleet();
+    let home = start(&fleet, HOME).await;
+    let attic = start(&fleet, ATTIC).await;
+    let guest = client(fleet.invited(50, HOUR)).await;
+    refusal(dial(&guest, &attic.addr).await);
+    let connection = dial(&guest, &home.addr).await.unwrap();
+    echo(&*connection).await.unwrap();
+
+    let invite = Removed::Invite(InviteGrant::id_of(&key(50).public()));
+    fleet.bury(invite);
+    ends(&*connection).await;
+}
+
+#[tokio::test]
+async fn an_invited_peer_leaves_when_its_invite_ends() {
+    let fleet = new_fleet();
+    let home = start(&fleet, HOME).await;
+    let guest = client(fleet.invited(51, berth_types::Millis(2_000))).await;
+    let connection = dial(&guest, &home.addr).await.unwrap();
+    echo(&*connection).await.unwrap();
+    ends(&*connection).await;
+}
+
+async fn ends(connection: &dyn Connection) {
+    let end = async {
+        while echo(connection).await.is_ok() {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    };
+    timeout(Duration::from_secs(5), end).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_revoked_device_loses_its_connection_and_gets_no_other() {
+    let fleet = new_fleet();
+    let home = start(&fleet, HOME).await;
+    let laptop = client(fleet.device(LAPTOP)).await;
+    let connection = dial(&laptop, &home.addr).await.unwrap();
+    let mut open = connection.open().await.unwrap();
+    open.write_all(b"x").await.unwrap();
+    assert_eq!(open.read_u8().await.unwrap(), b'x');
+
+    fleet.bury(Removed::Key(device(LAPTOP)));
+    let end = timeout(Duration::from_secs(5), open.read_u8()).await;
+    assert!(end.unwrap().is_err());
+    refusal(dial(&laptop, &home.addr).await);
+}
+
+#[tokio::test]
+async fn another_node_at_the_address_is_not_taken_for_the_right_one() {
+    let fleet = new_fleet();
+    let home = start(&fleet, HOME).await;
+    let laptop = client(fleet.device(LAPTOP)).await;
+    let mut to = addr(ATTIC, transport_key(ATTIC), &[]);
+    to.direct = home.addr.direct.clone();
+    let dialed = dial(&laptop, &to).await.map(|_| ());
+    assert!(matches!(dialed, Err(DialError::WrongPeer)), "{dialed:?}");
+}
+
+#[tokio::test]
+async fn a_node_with_another_protocol_is_not_taken_for_another_node() {
+    let fleet = new_fleet();
+    let foreign = Endpoint::builder(presets::Minimal)
+        .secret_key([ATTIC; 32].into())
+        .relay_mode(RelayMode::Disabled)
+        .alpns(vec![b"berth/2".to_vec()])
+        .clear_ip_transports()
+        .bind_addr("127.0.0.1:0")
+        .unwrap()
+        .bind()
+        .await
+        .unwrap();
+    let accepting = foreign.clone();
+    tokio::spawn(async move {
+        while let Some(incoming) = accepting.accept().await {
+            let _ = incoming.await;
+        }
+    });
+    let mut to = addr(ATTIC, transport_key(ATTIC), &[]);
+    to.direct = foreign.bound_sockets();
+    let laptop = client(fleet.device(LAPTOP)).await;
+    let error = dial(&laptop, &to).await.map(|_| ()).unwrap_err();
+    assert!(error.to_string().contains("another version"), "{error:?}");
+    foreign.close().await;
+}
+
+#[tokio::test]
+async fn callers_of_a_node_that_is_gone_do_not_wait_in_line() {
+    let fleet = new_fleet();
+    let laptop = client(fleet.device(LAPTOP)).await;
+    // The socket stays open and never answers.
+    let silent = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    let mut to = addr(ATTIC, transport_key(ATTIC), &[]);
+    to.direct = vec![silent.local_addr().unwrap()];
+
+    let began = Instant::now();
+    let hasty = timeout(Duration::from_secs(10), dial(&laptop, &to));
+    let (hasty, patient) = tokio::join!(hasty, dial(&laptop, &to));
+    assert!(hasty.is_err());
+    let patient = patient.map(|_| ());
+    assert!(matches!(patient, Err(DialError::Timeout)), "{patient:?}");
+    // Twice in a row, or once more after the hasty one, would take 25 s and more.
+    assert!(began.elapsed() < Duration::from_secs(24));
+
+    // The next caller tries again, and with an address that works.
+    let attic = start(&fleet, ATTIC).await;
+    let (wrong, right) = tokio::join!(dial(&laptop, &to), dial(&laptop, &attic.addr));
+    assert!(wrong.is_ok() || matches!(wrong, Err(DialError::Timeout)));
+    echo(&*right.unwrap()).await.unwrap();
+}
+
+#[tokio::test]
+async fn relay_only_uses_no_address_of_the_node() {
+    let fleet = new_fleet();
+    let home = start(&fleet, HOME).await;
+    let mut config = config(99);
+    config.paths = PathPolicy::RelayOnly;
+    let laptop = IrohTransport::bind(config, Arc::new(fleet.device(LAPTOP)), None)
+        .await
+        .unwrap();
+    assert!(laptop.bound().await.is_empty());
+    let dialed = dial(&laptop, &home.addr).await.map(|_| ());
+    assert!(
+        matches!(dialed, Err(DialError::Unreachable(_))),
+        "{dialed:?}"
+    );
+}
+
+#[tokio::test]
+async fn an_idle_connection_is_closed_and_one_in_use_is_not() {
+    let fleet = new_fleet();
+    let home = start(&fleet, HOME).await;
+    let laptop = client(fleet.device(LAPTOP)).await;
+    let connection = dial(&laptop, &home.addr).await.unwrap();
+    let stream = connection.open().await.unwrap();
+    laptop.pool.sweep(Duration::ZERO);
+    echo(&*connection).await.unwrap();
+
+    drop(stream);
+    laptop.pool.sweep(Duration::from_secs(60));
+    echo(&*connection).await.unwrap();
+    laptop.pool.sweep(Duration::ZERO);
+    assert!(connection.open().await.is_err());
+
+    let again = dial(&laptop, &home.addr).await.unwrap();
+    assert!(!Arc::ptr_eq(&connection, &again));
+    echo(&*again).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_peer_that_speaks_something_else_is_refused_at_once() {
+    let fleet = new_fleet();
+    let home = start(&fleet, HOME).await;
+    let endpoint = Endpoint::builder(presets::Minimal)
+        .relay_mode(RelayMode::Disabled)
+        .bind()
+        .await
+        .unwrap();
+    let direct = home.addr.direct.iter().copied();
+    let to = EndpointAddr::from_parts(
+        iroh::PublicKey::from_bytes(&home.addr.transport_key).unwrap(),
+        direct.map(iroh::TransportAddr::Ip),
+    );
+    let connection = endpoint.connect(to, ALPN).await.unwrap();
+    let (mut send, _receive) = connection.open_bi().await.unwrap();
+    send.write_all(b"GET / HTTP/1.1\r\n\r\n").await.unwrap();
+    let reason = timeout(Duration::from_secs(2), connection.closed())
+        .await
+        .unwrap()
+        .to_string();
+    assert!(reason.contains("not a greeting"), "{reason}");
+    endpoint.close().await;
+}
