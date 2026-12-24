@@ -14,6 +14,15 @@ behind them does not, and nothing runs a VM yet.
 
 berth will be managed through a web UI, an HTTP API, a CLI and Nix.
 
+## Packages
+
+The flake builds the programs in two ways:
+
+- `berth-dist` (the CLI) and `berth-node-dist` (everything a node runs) are the
+  ones to install.
+- `berth` and `berth-node` are for tests. They build faster, but still contain
+  the addresses of public relays that berth never uses.
+
 ## Development quickstart
 
 The development environment is provided by a Nix flake. With
@@ -35,6 +44,7 @@ Common tasks are available through [just](https://github.com/casey/just):
 | ------------------------- | ---------------------------------------------------- |
 | `just`                    | List recipes                                         |
 | `just check`              | Run all checks (`nix flake check` and `just wasm`)   |
+| `just dist-check`         | Build the packages to install and check them (slow)  |
 | `just test`               | Run tests (`cargo nextest run --workspace`)          |
 | `just lint`               | Run clippy, denying warnings                         |
 | `just fmt`                | Format the tree (`nix fmt`)                          |

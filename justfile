@@ -38,6 +38,10 @@ deps:
 wasm:
     {{ build_slot }} cargo xtask wasm
 
+# Build the packages for people to install and check them. This is slow, so `check` leaves it out.
+dist-check:
+    {{ build_slot }} {{ nix }} build --no-link --print-build-logs .#distChecks.no-foreign-hosts
+
 # Regenerate the files that come from the API's types.
 schema:
     {{ build_slot }} cargo xtask schema

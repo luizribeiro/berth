@@ -144,6 +144,13 @@ zeroize = { version = "1.9.2", features = ["derive"] }
 [profile.dev]
 debug = "line-tables-only"
 
+# For the programs that people install. iroh's builder can also choose the public relays of its
+# authors. Only across all crates can the linker see that berth never does, and leave their
+# addresses out. It takes too long for every build.
+[profile.dist]
+inherits = "release"
+lto = "fat"
+
 [profile.dev.package."*"]
 debug = false
 
