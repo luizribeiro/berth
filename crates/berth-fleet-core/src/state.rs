@@ -1,8 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use berth_auth::{
-    DeviceSpec, Nodes, Policy, PolicyError, PolicyKind, PolicyObject, PolicySpec, ProjectSpec,
-    PublicKey, Signed, SignerId, TokenSpec, VerifyError,
+    CLOCK_SKEW, DeviceSpec, Nodes, Policy, PolicyError, PolicyKind, PolicyObject, PolicySpec,
+    ProjectSpec, PublicKey, Signed, SignerId, TokenSpec, VerifyError,
 };
 use berth_types::{Blake3, Epoch, FleetId, InviteId, Labels, Name, NodeId, UnixMillis};
 
@@ -34,6 +34,8 @@ pub(crate) struct State {
     pub epoch: Epoch,
     pub seq: u64,
     pub head: Blake3,
+    /// The latest time that any change of this home node names.
+    pub latest: UnixMillis,
     /// Digest of the change that opened the epoch.
     pub opening: Blake3,
     pub home: NodeId,
@@ -103,6 +105,7 @@ impl State {
             epoch: Epoch(0),
             seq: 0,
             head: digest,
+            latest: genesis.created,
             opening: digest,
             home: home.id,
             authorities: [(genesis.authority, root)].into(),
@@ -209,6 +212,14 @@ impl State {
         if !allowed {
             return Err(RosterError::NotAllowed);
         }
+        // Expiry is judged by this time, so a home node that could go back could use what expired.
+        // Only an authority can end the reign of a clock that ran ahead.
+        if matches!(op, RosterOp::TransferHome { .. }) {
+            self.latest = at;
+        } else if at.0.saturating_add(CLOCK_SKEW.0) < self.latest.0 {
+            return Err(RosterError::Backdated);
+        }
+        self.latest = self.latest.max(at);
         match op {
             RosterOp::AddAuthority {
                 key,
@@ -737,6 +748,30 @@ mod tests {
             matches!(result, Err(RosterError::BadEvidence(_))),
             "{case}: {result:?}"
         );
+    }
+
+    #[test]
+    fn a_home_node_cannot_go_back_in_time() {
+        let mut lab = Lab::new();
+        let at = |lab: &Lab, at| Change {
+            at,
+            ..lab.change(a_role())
+        };
+        let ahead = UnixMillis(NOW.0 + 500_000);
+        lab.0.append(sign(HOME, &at(&lab, ahead))).unwrap();
+        // Small steps do not add up.
+        let within_skew = UnixMillis(ahead.0 - CLOCK_SKEW.0);
+        for _ in 0..3 {
+            lab.0.append(sign(HOME, &at(&lab, within_skew))).unwrap();
+        }
+        let too_early = UnixMillis(within_skew.0 - 1);
+        let result = lab.0.append(sign(HOME, &at(&lab, too_early)));
+        assert_eq!(result, Err(RosterError::Backdated));
+        let checked = lab.roster().check(&a_role(), too_early);
+        assert_eq!(checked, Err(RosterError::Backdated));
+
+        lab.push(ROOT, RosterOp::TransferHome { node: node(ATTIC) });
+        lab.push(ATTIC, a_role());
     }
 
     fn a_role() -> RosterOp {

@@ -25,6 +25,8 @@ pub enum RosterError {
     OutOfOrder { expected: u64, got: u64 },
     #[error("expected epoch {expected}, got {got}")]
     WrongEpoch { expected: Epoch, got: Epoch },
+    #[error("the change is dated before one that it follows")]
+    Backdated,
     #[error("the change does not follow the current head")]
     Fork,
     #[error("the stored chain is older than what this node had already")]
