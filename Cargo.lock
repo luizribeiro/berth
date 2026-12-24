@@ -103,6 +103,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "berth-vmm-proto"
+version = "0.1.0"
+dependencies = [
+ "berth-caps",
+ "berth-types",
+ "proptest",
+ "serde",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
 name = "bitflags"
 version = "2.13.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
