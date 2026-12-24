@@ -19,6 +19,16 @@ name = "berth"
 version = "0.1.0"
 
 [[package]]
+name = "berth-caps"
+version = "0.1.0"
+dependencies = [
+ "berth-types",
+ "schemars",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "berth-types"
 version = "0.1.0"
 dependencies = [
