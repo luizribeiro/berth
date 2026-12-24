@@ -4,16 +4,6 @@ use berth_types::{GiB, MiB, Name, NetworkName};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::PrivilegeSet;
-
-/// What a new VM may do itself. Only a creator that holds as much may give it.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields, default)]
-pub struct DelegateSpec {
-    pub privileges: PrivilegeSet,
-    pub ceilings: Ceilings,
-}
-
 /// The most a grant allows. A sub-grant can only shrink it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields, default)]

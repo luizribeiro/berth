@@ -2,13 +2,16 @@
 
 use std::{collections::BTreeSet, sync::OnceLock};
 
-use berth_types::{GiB, Labels, MiB, Name, NodeId, Sha256, UnixMillis, VmId};
+use berth_types::{
+    DeviceId, GiB, Incarnation, Labels, MiB, Name, NodeId, Sha256, TokenId, UnixMillis, VmId,
+};
 use proptest::prelude::*;
 
 use crate::{
-    AclSpec, Ceilings, Creator, DeviceSpec, GUEST_GRANTABLE, GrantResolved, GrantSpec, GroupSpec,
-    NodeCeiling, NodeFacts, Nodes, OwnerChain, OwnerLink, Policy, PolicyError, PolicyObject,
-    PolicySpec, PublicKey, Signer as _, SoftwareKey, Subject, TokenRole, TokenSpec, UserSpec,
+    AclSpec, AuthContext, Ceilings, Creator, Demand, DeviceSpec, GUEST_GRANTABLE, GrantResolved,
+    GrantSpec, GroupSpec, NodeCeiling, NodeFacts, Nodes, OwnerChain, OwnerLink, Policy,
+    PolicyError, PolicyObject, PolicySpec, Principal, PublicKey, Signer as _, SoftwareKey, Subject,
+    TokenRole, TokenSpec, UserSpec, UserVia, WorkloadId,
 };
 
 pub fn key(n: u8) -> SoftwareKey {
@@ -119,6 +122,33 @@ pub fn token_key(of: &str) -> u8 {
     150 + of.as_bytes()[0] - b'a'
 }
 
+pub fn device_id(of: &str) -> DeviceId {
+    DeviceId::from_digest(&public(device_key(of)).digest())
+}
+
+pub fn token_id(of: &str) -> TokenId {
+    TokenId::from_digest(&public(token_key(of)).digest())
+}
+
+pub fn on_device(of: &str) -> Principal {
+    Principal::User {
+        user: name(of),
+        via: UserVia::Device(device_id(of)),
+    }
+}
+
+pub fn root_on(n: u8) -> Principal {
+    Principal::LocalAdmin {
+        node: node(n),
+        uid: 0,
+        manifest: None,
+    }
+}
+
+pub fn debian() -> Sha256 {
+    Sha256::of(b"debian")
+}
+
 /// Three nodes: `home`, which decides, `attic` in the pool `rack`, and `cellar` in `rack` and
 /// `ssd`. Alice administers everything, bob operates the project `lab`, and eve may do nothing. Each
 /// has a device, and bob has the token `ci`. VM 1 on `home` holds the grant `agents`, by alice.
@@ -126,6 +156,7 @@ pub fn token_key(of: &str) -> u8 {
 pub struct World {
     pub policy: Policy,
     pub nodes: Nodes,
+    pub me: NodeId,
 }
 
 impl World {
@@ -148,6 +179,7 @@ impl World {
         let mut world = Self {
             policy: Policy::default(),
             nodes: nodes.collect(),
+            me: node(1),
         };
         for project in ["default", "lab"] {
             world.put(project, PolicySpec::Project(Default::default()));
@@ -191,6 +223,16 @@ impl World {
         );
         world.put("agents", grant(Creator::Subject(user("alice"))));
         world
+    }
+
+    pub fn cx(&self) -> AuthContext<'_> {
+        AuthContext {
+            policy: &self.policy,
+            nodes: &self.nodes,
+            me: self.me,
+            home: node(1),
+            now: NOW,
+        }
     }
 
     pub fn try_put(&mut self, called: &str, spec: PolicySpec) -> Result<(), PolicyError> {
@@ -246,7 +288,49 @@ pub fn grant(creator: Creator) -> PolicySpec {
         resolved: GrantResolved {
             creator,
             bound: [(vm(1), node(1))].into(),
-            images: [(name("debian"), Sha256::of(b"debian"))].into(),
+            images: [(name("debian"), debian())].into(),
         },
     }
+}
+
+/// A demand that the grant of [`World`] allows.
+pub fn demand() -> Demand {
+    Demand {
+        vcpus: 1,
+        memory: MiB(1024),
+        disk: GiB(10),
+        ttl_seconds: Some(600),
+        images: [(name("debian"), debian())].into(),
+        networks: ["user".parse().unwrap()].into(),
+        storage: [name("default")].into(),
+        host_forwards: 0,
+        exposes: false,
+        nodes: vec![node(1)],
+        sandbox: true,
+        delegate: None,
+    }
+}
+
+pub fn incarnation(n: u8) -> Incarnation {
+    Incarnation::new(UnixMillis(n.into()), [n; 10])
+}
+
+/// The last VM of a chain.
+pub fn guest(links: &[(u8, u8)]) -> WorkloadId {
+    let &(this, on) = links.last().unwrap();
+    WorkloadId {
+        vm: vm(this),
+        incarnation: incarnation(1),
+        node: node(on),
+        project: name("lab"),
+        chain: chain(links),
+    }
+}
+
+pub fn ceilings_of(world: &World) -> Ceilings {
+    world.policy.grants[&name("agents")]
+        .entry
+        .spec
+        .ceilings
+        .clone()
 }

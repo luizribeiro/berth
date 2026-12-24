@@ -4,7 +4,7 @@ use berth_types::{DeviceId, Incarnation, Name, NodeId, ParseError, TokenId, VmId
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::{PrivilegeSet, Subject};
+use crate::{Nodes, PrivilegeSet, Subject};
 
 /// Who is asking. Always built by the node that decides, from its own roster and its own sockets.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -42,6 +42,28 @@ pub enum Principal {
 pub enum UserVia {
     Device(DeviceId),
     LocalSocket { node: NodeId, uid: u32 },
+}
+
+impl Principal {
+    /// Who answers for what the principal creates. None for guests, whose own creator does, and
+    /// for nodes, which create nothing.
+    pub fn creator(&self, nodes: &Nodes) -> Option<Creator> {
+        match self {
+            Self::User { user, .. } => Some(Creator::Subject(Subject::User(user.clone()))),
+            Self::Token { name, .. } => Some(Creator::Subject(Subject::Token(name.clone()))),
+            Self::Service { name, node } => nodes.get(node).map(|node| {
+                Creator::Subject(Subject::Service {
+                    name: name.clone(),
+                    node: node.name.clone(),
+                })
+            }),
+            Self::LocalAdmin { node, uid, .. } => Some(Creator::LocalAdmin {
+                node: *node,
+                uid: *uid,
+            }),
+            Self::Workload(_) | Self::Node { .. } => None,
+        }
+    }
 }
 
 /// A guest, known by the socket it speaks on and never by anything it says.

@@ -1,0 +1,241 @@
+use berth_types::{Name, NodeId, TokenId, UnixMillis};
+
+use crate::{
+    AllowReason, AuthContext, BuiltinRole, Creator, Denied, DenyCode, Policy, Principal, Privilege,
+    PrivilegeSet, ScopePath, Subject, Target, TargetKind, UserVia,
+};
+
+/// The one service that has a role without an ACL entry, on the node it runs on.
+const CONVERGER: &str = "nix";
+
+/// Privileges that one ACL entry, or one role of a token, gives at a path.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Holding {
+    pub source: Name,
+    pub path: ScopePath,
+    pub propagate: bool,
+    pub privileges: PrivilegeSet,
+}
+
+/// What somebody may do, before it is clear to what. Every kind of caller except a guest ends up
+/// here, so there is one place that says what a role covers.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Rights {
+    /// Root on the home node.
+    Everything,
+    /// Root on a node, which counts for that node's own objects and there only.
+    OwnNode(NodeId),
+    Held {
+        /// Each layer must allow. Within a layer, holdings only add.
+        layers: Vec<Vec<Holding>>,
+        /// Cuts whatever it lacks.
+        ceiling: Option<PrivilegeSet>,
+    },
+}
+
+fn live(revoked: bool, not_after: Option<UnixMillis>, now: UnixMillis) -> Result<(), Denied> {
+    if revoked {
+        return Err(Denied::new(DenyCode::Revoked, "the key was revoked"));
+    }
+    if not_after.is_some_and(|end| end <= now) {
+        return Err(Denied::new(DenyCode::Expired, "the key has expired"));
+    }
+    Ok(())
+}
+
+impl Rights {
+    /// Step 1 of [`crate::authorize`] and what the principal holds. Fails when it is not live.
+    pub fn of(cx: &AuthContext<'_>, who: &Principal) -> Result<Self, Denied> {
+        match who {
+            Principal::User { user, via } => {
+                let ceiling = match via {
+                    UserVia::Device(id) => {
+                        let device = cx.policy.device(id).map(|(_, device)| device);
+                        let device =
+                            device
+                                .filter(|device| device.user == *user)
+                                .ok_or_else(|| {
+                                    Denied::new(DenyCode::Revoked, "the device is not the user's")
+                                })?;
+                        live(device.revoked, device.not_after, cx.now)?;
+                        device
+                            .roles_ceiling
+                            .as_ref()
+                            .map(|role| cx.policy.role(role))
+                    }
+                    UserVia::LocalSocket { node, uid } => {
+                        let mapped = (cx.nodes.get(node))
+                            .and_then(|node| cx.policy.local_user(&node.name, *uid));
+                        if mapped != Some(user) {
+                            return Err(Denied::new(
+                                DenyCode::Revoked,
+                                "the local account is not the user's",
+                            ));
+                        }
+                        None
+                    }
+                };
+                let layers = vec![of_user(cx.policy, user)?];
+                Ok(Self::Held { layers, ceiling })
+            }
+            Principal::Token { id, owner, .. } => of_token(cx, id, Some(owner)),
+            Principal::Service { name, node } => Ok(of_service(cx, name, node)),
+            Principal::LocalAdmin { node, .. } => Ok(Self::of_local_admin(cx, *node)),
+            Principal::Workload(_) | Principal::Node { .. } => Ok(Self::Held {
+                layers: Vec::new(),
+                ceiling: Some(PrivilegeSet::new()),
+            }),
+        }
+    }
+
+    /// What the author of a grant can do now, whichever credential was used to write it.
+    pub fn of_creator(cx: &AuthContext<'_>, creator: &Creator) -> Result<Self, Denied> {
+        let gone = |what: &str| Denied::new(DenyCode::Revoked, format!("the {what} is gone"));
+        match creator {
+            Creator::LocalAdmin { node, .. } => Ok(Self::of_local_admin(cx, *node)),
+            Creator::Subject(Subject::User(user)) => Ok(Self::Held {
+                layers: vec![of_user(cx.policy, user)?],
+                ceiling: None,
+            }),
+            Creator::Subject(Subject::Token(name)) => {
+                let token = cx.policy.tokens.get(name).ok_or_else(|| gone("token"))?;
+                of_token(cx, &token.spec.id(), None)
+            }
+            Creator::Subject(Subject::Service { name, node }) => {
+                let node = crate::node::node_named(cx.nodes, node).ok_or_else(|| gone("node"))?;
+                Ok(of_service(cx, name, &node.id))
+            }
+            Creator::Subject(Subject::Group(_)) => Err(gone("author")),
+        }
+    }
+
+    fn of_local_admin(cx: &AuthContext<'_>, node: NodeId) -> Self {
+        if node == cx.home {
+            Self::Everything
+        } else {
+            Self::OwnNode(node)
+        }
+    }
+
+    pub fn on(&self, cx: &AuthContext<'_>, target: &Target) -> PrivilegeSet {
+        let admin = || BuiltinRole::Admin.privileges();
+        match self {
+            Self::Everything => admin(),
+            Self::OwnNode(node) => {
+                if *node == cx.me && target.node == Some(*node) {
+                    return admin();
+                }
+                let read = match target.kind {
+                    TargetKind::Node => Some(Privilege::NodeRead),
+                    TargetKind::Fleet => Some(Privilege::FleetRead),
+                    _ => None,
+                };
+                read.into_iter().collect()
+            }
+            Self::Held { layers, ceiling } => {
+                let layer = |holdings: &Vec<Holding>| -> PrivilegeSet {
+                    (holdings.iter())
+                        .filter(|held| target.is_covered_by(&held.path, held.propagate, cx.nodes))
+                        .flat_map(|held| held.privileges.iter().copied())
+                        .collect()
+                };
+                (layers.iter().map(layer))
+                    .chain(ceiling.clone())
+                    .reduce(|a, b| a.intersection(&b).copied().collect())
+                    .unwrap_or_default()
+            }
+        }
+    }
+
+    /// Why the privilege is held on the target, if it is.
+    pub fn reason(
+        &self,
+        cx: &AuthContext<'_>,
+        privilege: Privilege,
+        target: &Target,
+    ) -> Option<AllowReason> {
+        if !self.on(cx, target).contains(&privilege) {
+            return None;
+        }
+        let Self::Held { layers, .. } = self else {
+            return Some(AllowReason::LocalAdmin);
+        };
+        let held = layers.first()?.iter().find(|held| {
+            held.privileges.contains(&privilege)
+                && target.is_covered_by(&held.path, held.propagate, cx.nodes)
+        })?;
+        Some(AllowReason::Acl {
+            entry: held.source.clone(),
+        })
+    }
+}
+
+fn entries(policy: &Policy, matches: impl Fn(&Subject) -> bool) -> Vec<Holding> {
+    (policy.acl.iter())
+        .filter(|(_, acl)| matches(&acl.spec.subject))
+        .map(|(name, acl)| Holding {
+            source: name.clone(),
+            path: acl.spec.path.clone(),
+            propagate: acl.spec.propagate,
+            privileges: policy.role(&acl.spec.role),
+        })
+        .collect()
+}
+
+fn of_user(policy: &Policy, user: &Name) -> Result<Vec<Holding>, Denied> {
+    let known = policy.users.get(user);
+    if known.is_none_or(|entry| entry.spec.disabled) {
+        return Err(Denied::new(
+            DenyCode::Disabled,
+            format!("the user {user} is disabled or gone"),
+        ));
+    }
+    Ok(entries(policy, |subject| match subject {
+        Subject::User(name) => name == user,
+        Subject::Group(name) => {
+            (policy.groups.get(name)).is_some_and(|group| group.spec.members.contains(user))
+        }
+        Subject::Token(_) | Subject::Service { .. } => false,
+    }))
+}
+
+fn of_token(cx: &AuthContext<'_>, id: &TokenId, owner: Option<&Name>) -> Result<Rights, Denied> {
+    let (name, token) = (cx.policy.token(id))
+        .filter(|(_, token)| owner.is_none_or(|owner| *owner == token.owner))
+        .ok_or_else(|| Denied::new(DenyCode::Revoked, "the token is gone"))?;
+    live(token.revoked, token.expires_at, cx.now)?;
+    let mut own = entries(
+        cx.policy,
+        |subject| matches!(subject, Subject::Token(token) if token == name),
+    );
+    own.extend(token.roles.iter().map(|role| Holding {
+        source: name.clone(),
+        path: role.path.clone(),
+        propagate: role.propagate,
+        privileges: cx.policy.role(&role.role),
+    }));
+    Ok(Rights::Held {
+        layers: vec![of_user(cx.policy, &token.owner)?, own],
+        ceiling: None,
+    })
+}
+
+fn of_service(cx: &AuthContext<'_>, name: &Name, node: &NodeId) -> Rights {
+    let on = cx.nodes.get(node).map(|node| &node.name);
+    let mut held = entries(
+        cx.policy,
+        |subject| matches!(subject, Subject::Service { name: service, node } if service == name && Some(node) == on),
+    );
+    if name.as_str() == CONVERGER && *node == cx.me {
+        held.push(Holding {
+            source: name.clone(),
+            path: ScopePath::Root,
+            propagate: true,
+            privileges: BuiltinRole::Converger.privileges(),
+        });
+    }
+    Rights::Held {
+        layers: vec![held],
+        ceiling: None,
+    }
+}

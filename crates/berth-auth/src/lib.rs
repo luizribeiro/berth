@@ -3,6 +3,7 @@
 
 mod authorize;
 mod ceilings;
+mod demand;
 mod key;
 mod lease;
 mod node;
@@ -10,6 +11,7 @@ mod policy;
 mod principal;
 mod privilege;
 mod request;
+mod rights;
 mod scope;
 mod signed;
 mod target;
@@ -17,11 +19,11 @@ mod target;
 mod testing;
 
 pub use authorize::{
-    AccessRequest, AllowReason, AuthContext, Demand, Denied, DenyCode, GuestExposure, ObjectRef,
-    Permit, SystemAuthority, SystemTask, Target, TargetKind, Use, VmClassTag, authorize,
-    check_policy_change, effective,
+    AccessRequest, AllowReason, AuthContext, Denied, DenyCode, GuestExposure, Permit,
+    SystemAuthority, SystemTask, Use, authorize, authorize_open, effective, effective_on, grant_of,
 };
-pub use ceilings::{Ceilings, DelegateSpec, NodeCeiling};
+pub use ceilings::{Ceilings, NodeCeiling};
+pub use demand::{DelegateSpec, Demand};
 pub use key::{PublicKey, SignError, Signature, Signer, SoftwareKey};
 pub use lease::{Lease, LeaseAsk, LeaseBook, Usage};
 pub use node::{NodeFacts, Nodes};
@@ -39,3 +41,4 @@ pub use request::{
 };
 pub use scope::{NodeRef, ScopePath};
 pub use signed::{Signed, SignedPayload, Verified, VerifyError};
+pub use target::{ObjectRef, Target, TargetKind, VmClassTag};

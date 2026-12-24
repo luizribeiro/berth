@@ -88,6 +88,28 @@ impl Privilege {
     pub fn fits_a_role(self) -> bool {
         !NEVER_IN_A_ROLE.contains(&self)
     }
+
+    /// Whether it changes what somebody declared. Power, consoles and commands do not, so they need
+    /// nothing from the manager of an object.
+    pub(crate) fn changes_objects(self) -> bool {
+        matches!(
+            self,
+            Self::VmConfigure
+                | Self::VmDelete
+                | Self::VolumeCreate
+                | Self::VolumeDelete
+                | Self::ImageImport
+                | Self::ImageDelete
+                | Self::StorageModify
+                | Self::NodeModify
+                | Self::ProjectModify
+                | Self::FleetModify
+                | Self::AccessModify
+                | Self::GrantModify
+                | Self::KeyManage
+                | Self::RelayModify
+        )
+    }
 }
 
 impl BuiltinRole {

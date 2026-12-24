@@ -1,0 +1,121 @@
+use std::collections::{BTreeMap, BTreeSet};
+
+use berth_types::{GiB, MiB, Name, NetworkName, NodeId, Sha256};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+use crate::{
+    AuthContext, Ceilings, Denied, DenyCode, GrantEntry, NodeCeiling, Privilege, PrivilegeSet,
+    ScopePath, Use,
+};
+
+/// What a new VM may do itself. Only a creator that holds as much may give it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields, default)]
+pub struct DelegateSpec {
+    pub privileges: PrivilegeSet,
+    pub ceilings: Ceilings,
+}
+
+/// What a new VM would consume, compared with a grant's ceilings field by field.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Demand {
+    pub vcpus: u16,
+    pub memory: MiB,
+    pub disk: GiB,
+    pub ttl_seconds: Option<u64>,
+    /// The digest that each named image had when the request was made.
+    pub images: BTreeMap<Name, Sha256>,
+    pub networks: BTreeSet<NetworkName>,
+    pub storage: BTreeSet<Name>,
+    /// Ports on the host that lead into the VM.
+    pub host_forwards: u16,
+    /// Whether a forward listens on more than the host's loopback address.
+    pub exposes: bool,
+    /// The nodes that may run the VM.
+    pub nodes: Vec<NodeId>,
+    pub sandbox: bool,
+    pub delegate: Option<DelegateSpec>,
+}
+
+impl Demand {
+    /// Compares every field with what one holder of a grant may give to a single VM. `holder` is
+    /// the node that runs the holder.
+    pub(crate) fn fits(
+        &self,
+        cx: &AuthContext<'_>,
+        grant: &GrantEntry,
+        ceilings: &Ceilings,
+        privileges: &PrivilegeSet,
+        holder: &NodeId,
+    ) -> Result<(), Denied> {
+        let within = |ok: bool, field| {
+            if ok {
+                Ok(())
+            } else {
+                Err(Denied::ceiling(field))
+            }
+        };
+        within(ceilings.max_vms > 0, "maxVms")?;
+        within(ceilings.max_depth > 0, "maxDepth")?;
+        within(self.vcpus <= ceilings.vm_vcpus, "vmVcpus")?;
+        within(self.memory <= ceilings.vm_memory, "vmMemory")?;
+        within(self.disk <= ceilings.vm_disk, "vmDisk")?;
+        match self.ttl_seconds {
+            None => within(ceilings.persistent, "persistent")?,
+            Some(ttl) => within(ttl <= ceilings.max_ttl_seconds, "maxTtlSeconds")?,
+        }
+        let known_image = |(image, digest): (&Name, &Sha256)| {
+            ceilings.images.contains(image) && grant.resolved.images.get(image) == Some(digest)
+        };
+        within(self.images.iter().all(known_image), "images")?;
+        within(self.networks.is_subset(&ceilings.networks), "networks")?;
+        within(self.storage.is_subset(&ceilings.storage), "storage")?;
+        within(self.host_forwards <= ceilings.host_forwards, "hostForwards")?;
+        within(!self.exposes, "exposes")?;
+        let allowed_node = |id: &NodeId| match &ceilings.nodes {
+            NodeCeiling::Host => id == holder,
+            NodeCeiling::Any => cx.nodes.contains_key(id),
+            NodeCeiling::Named(names) => {
+                (cx.nodes.get(id)).is_some_and(|node| names.contains(&node.name))
+            }
+        };
+        let nodes_fit = !self.nodes.is_empty() && self.nodes.iter().all(allowed_node);
+        within(nodes_fit, "nodes")?;
+        if let Some(delegate) = &self.delegate {
+            let below = Ceilings {
+                max_depth: ceilings.max_depth - 1,
+                ..ceilings.clone()
+            };
+            within(delegate.ceilings.le(&below), "delegate.ceilings")?;
+            within(
+                delegate.privileges.is_subset(privileges),
+                "delegate.privileges",
+            )?;
+        }
+        Ok(())
+    }
+
+    /// Checks that the server asked for every privilege that the demand needs, so that a use that
+    /// it forgot is a refusal and not a gift.
+    pub(crate) fn is_covered_by(&self, uses: &[Use<'_>]) -> Result<(), Denied> {
+        let has = |privilege| uses.iter().any(|used| used.privilege == privilege);
+        let names = |privilege, own: ScopePath| {
+            (uses.iter()).any(|used| used.privilege == privilege && used.target.own == own)
+        };
+        let covered = (self.images.keys())
+            .all(|image| names(Privilege::ImageUse, ScopePath::Image(image.clone())))
+            && (self.storage.iter())
+                .all(|pool| names(Privilege::StorageUse, ScopePath::Storage(pool.clone())))
+            && (self.networks.is_empty() || has(Privilege::NetworkUse))
+            && (!self.exposes || has(Privilege::NetworkExpose));
+        if covered {
+            return Ok(());
+        }
+        Err(Denied::new(
+            DenyCode::UseDenied { index: uses.len() },
+            "the request needs something that nobody checked",
+        ))
+    }
+}

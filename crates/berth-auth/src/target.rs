@@ -1,8 +1,67 @@
-use berth_types::{Incarnation, Name, NodeId, OperationId, VmId, VolumeRef};
+use berth_types::{Incarnation, InviteId, Name, NodeId, OperationId, VmId, VolumeRef};
 
 use crate::{
-    NodeRef, Nodes, ObjectRef, OwnerChain, PolicyKind, ScopePath, Target, TargetKind, VmClassTag,
+    NodeRef, Nodes, OwnerChain, PolicyKind, ScopePath, SignerId,
+    node::{node_named, same_place},
 };
+
+berth_types::keyed_enum!(TargetKind {
+    Vm => "vm",
+    Image => "image",
+    Volume => "volume",
+    Storage => "storage",
+    Node => "node",
+    Project => "project",
+    Access => "access",
+    Grant => "grant",
+    Key => "key",
+    Fleet => "fleet",
+    Relay => "relay",
+    Audit => "audit",
+    Operation => "operation",
+    Network => "network",
+    Workload => "self",
+    System => "system",
+});
+
+/// The class of a VM, as far as authorization cares.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VmClassTag {
+    Pet,
+    Sandbox,
+}
+
+/// Which object a request is about, when its path does not say.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ObjectRef {
+    Policy { kind: PolicyKind, name: Name },
+    Key(SignerId),
+    Relay(Name),
+    Invite(InviteId),
+    Operation(OperationId),
+}
+
+/// What a request is about, resolved by the server before authorization.
+///
+/// Build one with the constructor of its kind. `authorize` refuses a target whose `paths` say more
+/// than its other fields support.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Target {
+    pub kind: TargetKind,
+    /// Every scope path that covers the target.
+    pub paths: Vec<ScopePath>,
+    pub own: ScopePath,
+    pub object: Option<ObjectRef>,
+    pub project: Option<Name>,
+    /// The node that holds the object. None for what the whole fleet shares.
+    pub node: Option<NodeId>,
+    pub vm: Option<VmId>,
+    /// The VM's current run.
+    pub incarnation: Option<Incarnation>,
+    pub class: Option<VmClassTag>,
+    pub chain: Option<OwnerChain>,
+    pub managed_by: Option<Name>,
+}
 
 impl Target {
     fn new(kind: TargetKind, own: ScopePath) -> Self {
@@ -177,14 +236,41 @@ impl Target {
         }
     }
 
-    fn covered(mut self, nodes: &Nodes) -> Self {
+    /// Whatever is at a path, as far as the path alone says.
+    pub(crate) fn at(path: &ScopePath, nodes: &Nodes) -> Self {
+        let kind = match path {
+            ScopePath::Root => TargetKind::System,
+            ScopePath::Project(name) => return Self::project(name.clone()),
+            ScopePath::Node(NodeRef::Id(id)) => return Self::node(*id, nodes),
+            ScopePath::Node(NodeRef::Name(name)) => {
+                return match node_named(nodes, name) {
+                    Some(node) => Self::node(node.id, nodes),
+                    None => Self::new(TargetKind::Node, path.clone()).covered(nodes),
+                };
+            }
+            ScopePath::Pool(_) => TargetKind::Node,
+            ScopePath::Storage(_) => TargetKind::Storage,
+            ScopePath::Vm(_) => TargetKind::Vm,
+            ScopePath::Images | ScopePath::Image(_) => TargetKind::Image,
+            ScopePath::Volume(_) => TargetKind::Volume,
+            ScopePath::Access => TargetKind::Access,
+            ScopePath::Fleet => TargetKind::Fleet,
+        };
+        let mut target = Self::new(kind, path.clone()).covered(nodes);
+        if !target.paths.contains(path) {
+            target.paths.push(path.clone());
+        }
+        target
+    }
+
+    pub(crate) fn covered(mut self, nodes: &Nodes) -> Self {
         self.paths = self.coverage(nodes);
         self
     }
 
     /// The only paths that cover a target of this kind. Where placement puts a VM never decides who
     /// controls it, so no node or pool covers a VM.
-    fn coverage(&self, nodes: &Nodes) -> Vec<ScopePath> {
+    pub(crate) fn coverage(&self, nodes: &Nodes) -> Vec<ScopePath> {
         let own = || Some(self.own.clone());
         let project = || self.project.clone().map(ScopePath::Project);
         let node = || self.node.as_ref().and_then(|id| nodes.get(id));
@@ -215,75 +301,43 @@ impl Target {
         paths.push(ScopePath::Root);
         paths
     }
-}
 
-#[cfg(test)]
-mod tests {
-    use std::collections::BTreeSet;
-
-    use berth_types::{Labels, UnixMillis};
-
-    use super::*;
-    use crate::{Creator, NodeFacts};
-
-    fn name(text: &str) -> Name {
-        text.parse().unwrap()
+    /// Whether every path that the server claims is one that the other fields support.
+    pub(crate) fn is_sound(&self, nodes: &Nodes) -> bool {
+        let coverage = self.coverage(nodes);
+        self.paths
+            .iter()
+            .all(|path| coverage.iter().any(|real| same_place(nodes, path, real)))
+            && !(self.kind == TargetKind::Vm && self.vm.is_some() && self.project.is_none())
     }
 
-    #[test]
-    fn nothing_but_the_table_of_the_plan_covers_a_target() {
-        let node = NodeId::new([1; 16]);
-        let facts = NodeFacts {
-            id: node,
-            name: name("attic"),
-            labels: Labels::default(),
-            pools: BTreeSet::from([name("rack-1"), name("arm")]),
-            explicit_only: false,
-        };
-        let nodes = Nodes::from([(node, facts)]);
-        let id = VmId::new(UnixMillis(0), [0; 10]);
-        let vm = || {
-            let chain = OwnerChain::new(Creator::LocalAdmin { node, uid: 0 }, id, node);
-            Target::vm(id, node, name("lab"), chain)
-        };
-        let vm_paths = format!("/vms/{id} /projects/lab /");
-        for (target, expected) in [
-            (vm(), vm_paths.as_str()),
-            (
-                Target::operation(OperationId::new(UnixMillis(0), [0; 10]), vm()),
-                &vm_paths,
-            ),
-            (Target::new_vm(name("lab"), node), "/projects/lab /"),
-            (
-                Target::volume("data".parse().unwrap(), node, name("lab")),
-                "/volumes/data /projects/lab /",
-            ),
-            (
-                Target::image(name("debian"), node),
-                "/images/debian /images /",
-            ),
-            (
-                Target::storage(name("fast"), node, &nodes),
-                "/storage/fast /nodes/attic /pools/arm /pools/rack-1 /",
-            ),
-            (
-                Target::node(node, &nodes),
-                "/nodes/attic /pools/arm /pools/rack-1 /",
-            ),
-            (Target::network(name("lab"), node), "/projects/lab /"),
-            (Target::project(name("lab")), "/projects/lab /"),
-            (
-                Target::grant(name("agents"), name("lab")),
-                "/projects/lab /access /",
-            ),
-            (Target::access(None), "/access /"),
-            (Target::fleet(), "/fleet /"),
-            (Target::relay(name("near")), "/fleet /"),
-            (Target::of_node(TargetKind::Audit, node), "/"),
-            (Target::workload(id, node, None, VmClassTag::Pet), ""),
-        ] {
-            let paths: Vec<_> = target.paths.iter().map(ScopePath::to_string).collect();
-            assert_eq!(paths.join(" "), expected, "{:?}", target.kind);
+    /// Whether `path` names this very object, so that even an entry that does not propagate counts.
+    fn is_at(&self, path: &ScopePath, nodes: &Nodes) -> bool {
+        let names_itself = matches!(
+            (self.kind, &self.own),
+            (TargetKind::Vm | TargetKind::Operation, ScopePath::Vm(_))
+                | (TargetKind::Volume, ScopePath::Volume(_))
+                | (TargetKind::Image, ScopePath::Image(_) | ScopePath::Images)
+                | (TargetKind::Storage, ScopePath::Storage(_))
+                | (TargetKind::Node, ScopePath::Node(_) | ScopePath::Pool(_))
+                | (TargetKind::Project, ScopePath::Project(_))
+                | (TargetKind::Access, ScopePath::Access)
+                | (TargetKind::Fleet, ScopePath::Fleet)
+                | (TargetKind::Audit | TargetKind::System, ScopePath::Root)
+        );
+        names_itself && same_place(nodes, &self.own, path) && self.is_under(path, nodes)
+    }
+
+    fn is_under(&self, path: &ScopePath, nodes: &Nodes) -> bool {
+        self.paths.iter().any(|own| same_place(nodes, own, path))
+    }
+
+    /// Whether an entry at `path` applies to this target.
+    pub(crate) fn is_covered_by(&self, path: &ScopePath, propagate: bool, nodes: &Nodes) -> bool {
+        if propagate {
+            self.is_under(path, nodes)
+        } else {
+            self.is_at(path, nodes)
         }
     }
 }
