@@ -12,7 +12,7 @@ use async_trait::async_trait;
 use berth_api::{Problem, ProblemCode, PutRequest, Vm};
 use berth_auth::{
     AccessRequest, AuthContext, GuestExposure, NodeFacts, Nodes, Permit, Policy, Principal,
-    SoftwareKey, Target, authorize,
+    Privilege, PrivilegeSet, ScopePath, SoftwareKey, Target, authorize, effective_on,
 };
 use berth_host::FakeEffects;
 use berth_hostfx::{Env, Paths};
@@ -25,10 +25,12 @@ use berth_types::{FleetId, Labels, Millis, Name, NodeId, UnixMillis, VmId};
 use serde_json::json;
 
 use crate::{
-    service::{Handle, Storage},
+    inspect::InProcess,
+    service::{Handle, Storage, lock},
     world::World,
 };
 
+mod images;
 mod volumes;
 
 const NOW: u64 = 1_700_000_000_000;
@@ -46,9 +48,11 @@ impl Clock for TestClock {
     }
 }
 
+/// The user 0 may do everything, and others only what is in `rights`.
 #[derive(Clone, Default)]
 struct TestWorld {
     vms: Arc<Mutex<Vec<Vm>>>,
+    rights: Arc<Mutex<Vec<(Privilege, ScopePath)>>>,
 }
 
 fn nodes() -> Nodes {
@@ -66,6 +70,17 @@ fn nodes() -> Nodes {
 impl World for TestWorld {
     async fn vms(&self) -> Result<Vec<Vm>, Problem> {
         Ok(self.vms.lock().unwrap().clone())
+    }
+
+    fn privileges(&self, who: &Principal, target: &Target) -> Result<PrivilegeSet, Problem> {
+        if *who == user(0) {
+            return Ok(with_policy(|context| effective_on(context, who, target)));
+        }
+        let rights = lock(&self.rights);
+        let rights = rights
+            .iter()
+            .filter(|(_, path)| target.paths.contains(path));
+        Ok(rights.map(|(privilege, _)| *privilege).collect())
     }
 
     fn pool_target(&self, pool: Name) -> Result<Target, Problem> {
@@ -117,6 +132,7 @@ struct Fixture {
     directory: tempfile::TempDir,
     service: Handle,
     host: Arc<FakeEffects>,
+    clock: Arc<TestClock>,
     world: TestWorld,
 }
 
@@ -151,6 +167,7 @@ impl Fixture {
             directory,
             service,
             host,
+            clock,
             world,
         }
     }
@@ -210,5 +227,5 @@ fn service(
         late: Late::default(),
     };
     let world = Box::new(world.clone());
-    Handle(Storage::new(deps, world))
+    Handle(Storage::new(deps, world, Box::new(InProcess)))
 }

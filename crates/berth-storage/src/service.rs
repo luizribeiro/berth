@@ -1,6 +1,6 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
-    sync::{Arc, Weak},
+    sync::{Arc, Mutex, PoisonError, Weak},
 };
 
 use async_trait::async_trait;
@@ -11,34 +11,62 @@ use berth_api::{
 use berth_auth::{Permit, Principal, Target};
 use berth_fleet_core::ImageFacts;
 use berth_ops::host_problem;
-use berth_privd_proto::{HostReply, HostRequest, RefusalKind};
+use berth_privd_proto::{HostReply, HostRequest, PoolId, RefusalKind};
 use berth_service::{
     BoxRead, Deps, ImageContent, ImageSource, ImportImage, StorageService, WriteOptions,
 };
 use berth_spec::{CloudInitSpec, ImageRef};
 use berth_types::{GuestMetadata, Name, Sha256, UnixMillis, VolumeRef};
+use tokio::sync::Semaphore;
 
 use crate::{
-    seed,
+    inspect::{ChildInspector, Inspector},
+    internal, seed, staging,
     turns::Turns,
     world::{Services, World},
 };
 
+const UPLOADS: usize = 8;
+
 pub struct Storage {
     pub deps: Deps,
     pub world: Box<dyn World>,
+    pub inspector: Box<dyn Inspector>,
+    /// For whoever adds or removes content, or a name that means it. Nobody has one while bytes
+    /// arrive, because others who use the same content would wait for them.
+    pub contents: Turns<Sha256>,
     /// By the project and the name of the volume.
     pub volumes: Turns<String>,
+    pub uploading: Semaphore,
 }
 
 /// Lets work outlive the request that began it.
 pub struct Handle(pub Arc<Storage>);
 
 pub fn new(deps: Deps) -> Arc<dyn StorageService> {
+    let inspector = std::env::current_exe().map(|program| ChildInspector { program });
+    let inspector: Box<dyn Inspector> = match inspector {
+        Ok(inspector) => Box::new(inspector),
+        Err(error) => Box::new(NoInspector(error.to_string())),
+    };
     let world = Box::new(Services(deps.clone()));
-    let storage = Storage::new(deps, world);
+    let storage = Storage::new(deps, world, inspector);
+    storage.clean();
     tokio::spawn(run(Arc::downgrade(&storage)));
     Arc::new(Handle(storage))
+}
+
+struct NoInspector(String);
+
+#[async_trait]
+impl Inspector for NoInspector {
+    async fn inspect(
+        &self,
+        _image: std::fs::File,
+        _format: berth_types::ImageFormat,
+    ) -> Result<u64, Problem> {
+        Err(internal(format!("the path of berthd: {}", self.0)))
+    }
 }
 
 /// Finishes what the last berthd began.
@@ -52,16 +80,36 @@ async fn run(storage: Weak<Storage>) {
 }
 
 impl Storage {
-    pub fn new(deps: Deps, world: Box<dyn World>) -> Arc<Self> {
+    pub fn new(deps: Deps, world: Box<dyn World>, inspector: Box<dyn Inspector>) -> Arc<Self> {
         Arc::new(Self {
             deps,
             world,
+            inspector,
+            contents: Turns::default(),
             volumes: Turns::default(),
+            uploading: Semaphore::new(UPLOADS),
         })
     }
 
     pub fn now(&self) -> UnixMillis {
         self.deps.clock.now()
+    }
+
+    /// Runs before anything can be staged.
+    fn clean(&self) {
+        let default = self
+            .deps
+            .host
+            .paths()
+            .pool(&PoolId(Name::default_storage()));
+        let pools = default.parent().and_then(|pools| pools.read_dir().ok());
+        let names = pools.into_iter().flatten().flatten();
+        let names = names.filter_map(|entry| entry.file_name().to_str()?.parse().ok());
+        for pool in names.map(PoolId) {
+            if let Err(error) = staging::clean(&self.deps.host.paths().staging(&pool)) {
+                tracing::warn!(pool = %pool.0, %error, "cannot clean the staging directory");
+            }
+        }
     }
 
     pub async fn ask(&self, request: impl Into<HostRequest>) -> Result<HostReply, Problem> {
@@ -86,69 +134,74 @@ impl Storage {
     }
 }
 
+/// A lock whose holders never panic halfway through a change.
+pub fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 #[async_trait]
 impl StorageService for Handle {
-    async fn image_target(&self, _image: &ImageRef) -> Result<Target, Problem> {
-        Err(Problem::not_implemented("storage.image_target"))
+    async fn image_target(&self, image: &ImageRef) -> Result<Target, Problem> {
+        self.0.image_target(image).await
     }
 
     async fn images(&self, _principal: &Principal) -> Result<Vec<Image>, Problem> {
-        Err(Problem::not_implemented("storage.images"))
+        self.0.images().await
     }
 
     async fn image(&self, permit: &Permit) -> Result<Image, Problem> {
         permit.require("image.get")?;
-        Err(Problem::not_implemented("storage.image"))
+        self.0.image(permit).await
     }
 
     async fn put_image(
         &self,
         permit: &Permit,
-        _image: PutRequest<ImageSpec>,
-        _options: WriteOptions,
+        image: PutRequest<ImageSpec>,
+        options: WriteOptions,
     ) -> Result<Applied<Image>, Problem> {
         permit.require("image.put")?;
-        Err(Problem::not_implemented("storage.put_image"))
+        self.0.put_image(permit, image, options).await
     }
 
     async fn import_image(
         &self,
         permit: &Permit,
-        _import: ImportImage,
-        _bytes: BoxRead,
-        _options: WriteOptions,
+        import: ImportImage,
+        bytes: BoxRead,
+        options: WriteOptions,
     ) -> Result<Image, Problem> {
         permit.require("image.import")?;
-        Err(Problem::not_implemented("storage.import_image"))
+        self.0.import_image(permit, import, bytes, options).await
     }
 
-    async fn delete_image(&self, permit: &Permit, _options: WriteOptions) -> Result<(), Problem> {
+    async fn delete_image(&self, permit: &Permit, options: WriteOptions) -> Result<(), Problem> {
         permit.require("image.delete")?;
-        Err(Problem::not_implemented("storage.delete_image"))
+        self.0.delete_image(permit, options).await
     }
 
-    async fn pin_images(&self, _names: &BTreeSet<Name>) -> Result<BTreeMap<Name, Sha256>, Problem> {
-        Err(Problem::not_implemented("storage.pin_images"))
+    async fn pin_images(&self, names: &BTreeSet<Name>) -> Result<BTreeMap<Name, Sha256>, Problem> {
+        self.0.pin_images(names).await
     }
 
     async fn ensure_image(
         &self,
-        _image: &ImageRef,
-        _pin: Sha256,
-        _storage: &Name,
-        _sources: &[ImageSource],
+        image: &ImageRef,
+        pin: Sha256,
+        storage: &Name,
+        sources: &[ImageSource],
     ) -> Result<ImageFacts, Problem> {
-        Err(Problem::not_implemented("storage.ensure_image"))
+        self.0.ensure_image(image, pin, storage, sources).await
     }
 
     async fn open_content(
         &self,
         permit: &Permit,
-        _digest: &Sha256,
-        _name: Option<&Name>,
+        digest: &Sha256,
+        name: Option<&Name>,
     ) -> Result<ImageContent, Problem> {
         permit.require("image.content")?;
-        Err(Problem::not_implemented("storage.open_content"))
+        self.0.open_content(digest, name).await
     }
 
     async fn volume_target(&self, volume: &VolumeRef, project: &Name) -> Result<Target, Problem> {

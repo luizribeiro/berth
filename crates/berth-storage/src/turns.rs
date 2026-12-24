@@ -1,9 +1,11 @@
 use std::{
     collections::BTreeMap,
-    sync::{Arc, Mutex, PoisonError, Weak},
+    sync::{Arc, Mutex, Weak},
 };
 
 use tokio::sync::{Mutex as AsyncMutex, OwnedMutexGuard};
+
+use crate::service::lock;
 
 /// One lock for each key, which exists only while somebody has it or waits for it.
 pub struct Turns<K>(Mutex<BTreeMap<K, Weak<AsyncMutex<()>>>>);
@@ -17,7 +19,7 @@ impl<K> Default for Turns<K> {
 impl<K: Ord> Turns<K> {
     pub async fn take(&self, key: K) -> OwnedMutexGuard<()> {
         let turn = {
-            let mut turns = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut turns = lock(&self.0);
             turns.retain(|_, turn| turn.strong_count() > 0);
             let known = turns.get(&key).and_then(Weak::upgrade);
             known.unwrap_or_else(|| {

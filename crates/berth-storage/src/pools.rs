@@ -1,6 +1,6 @@
 //! Storage pools: directories for volumes and images.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use berth_api::{
     Applied, Kind, Problem, PutRequest, StoragePool, StoragePoolSpec, StoragePoolStatus,
@@ -15,7 +15,9 @@ use berth_types::{Generation, Labels, Name, UnixMillis};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    conflict, internal, invalid,
+    conflict,
+    images::{ContentRow, ImageRow},
+    internal, invalid,
     objects::{self, Meta, Object, WithMeta},
     service::Storage,
     volumes::VolumeRow,
@@ -230,9 +232,24 @@ impl Storage {
         let users = self.deps.store.read(move |tx| {
             let volumes = tx.list::<VolumeRow>()?.into_iter().map(|row| row.record);
             let volumes = volumes.filter(|volume| volume.spec.storage == wanted);
-            Ok(volumes
+            let mut users: BTreeSet<_> = volumes
                 .map(|volume| format!("volume {}", volume.name))
-                .collect::<BTreeSet<_>>())
+                .collect();
+            let contents = tx.list::<ContentRow>()?.into_iter().map(|row| row.record);
+            // Content stays where it was first added, whatever its names say.
+            let mut here: BTreeMap<_, _> = contents
+                .filter(|content| content.pool == wanted)
+                .map(|content| (content.digest, false))
+                .collect();
+            for image in tx.list::<ImageRow>()?.into_iter().map(|row| row.record) {
+                let named = here.get_mut(&image.spec.sha256).map(|named| *named = true);
+                if named.is_some() || image.spec.storage == wanted {
+                    users.insert(format!("image {}", image.name));
+                }
+            }
+            let nameless = here.into_iter().filter(|(_, named)| !named);
+            users.extend(nameless.map(|(digest, _)| format!("the content {digest}")));
+            Ok(users)
         });
         let mut users = users.await?;
         for vm in self.vms().await? {

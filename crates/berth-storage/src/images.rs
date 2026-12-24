@@ -1,0 +1,626 @@
+//! Images. A name says which content it means, and content is stored once, by its digest.
+//!
+//! A digest alone gives nobody access to content that is here already: whoever adds a name for it
+//! must be allowed to use it under another name, or bring the content along.
+
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
+
+use berth_api::{
+    Applied, Image, ImageSpec, ImageState, ImageStatus, Kind, Problem, ProblemCode, PutRequest, Vm,
+};
+use berth_auth::{Permit, Principal, Privilege, Target};
+use berth_fleet_core::ImageFacts;
+use berth_privd_proto::{AdmitImage, PoolId, StorageRequest};
+use berth_service::{About, BoxRead, ImageContent, ImageSource, ImportImage, WriteOptions};
+use berth_spec::{DiskSource, ImageRef, code};
+use berth_store::{Expect, Record, StoreError, Tx, Versioned};
+use berth_types::{Arch, ImageFormat, Labels, Name, Sha256, UnixMillis, VmId};
+use serde::{Deserialize, Serialize};
+use tokio::{io::AsyncReadExt, time::timeout};
+
+use crate::{
+    conflict,
+    inspect::format_key,
+    internal, invalid,
+    objects::{self, Meta, Object, WithMeta},
+    service::Storage,
+    staging::{STALLED, Staged, Transfer},
+    world::holds,
+};
+
+const READ_BUFFER: usize = 256 << 10;
+
+/// What a name means.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImageRow {
+    pub name: Name,
+    pub meta: Meta,
+    pub spec: ImageSpec,
+    /// Whether this name may be used for the content, if the content is here.
+    proven: bool,
+    /// Since when the name has this digest. VMs that are older use what it meant before.
+    since: UnixMillis,
+}
+
+impl Record for ImageRow {
+    const KIND: &'static str = "image";
+    const SCHEMA: u16 = 1;
+
+    fn key(&self) -> String {
+        self.name.to_string()
+    }
+}
+
+impl Object for ImageRow {
+    const API_KIND: Kind = Kind::Image;
+
+    fn meta(&self) -> &Meta {
+        &self.meta
+    }
+
+    fn name(&self) -> &Name {
+        &self.name
+    }
+}
+
+impl WithMeta for ImageRow {
+    fn with_meta(self, meta: Meta) -> Self {
+        Self { meta, ..self }
+    }
+}
+
+impl ImageRow {
+    fn used_by(&self, vms: &[Vm]) -> Vec<VmId> {
+        let uses = |vm: &&Vm| {
+            vm.spec.disks.values().any(|disk| match &disk.source {
+                DiskSource::Image(ImageRef::Name(name)) => {
+                    *name == self.name && vm.metadata.created_at >= self.since
+                }
+                DiskSource::Image(ImageRef::Digest(digest)) => *digest == self.spec.sha256,
+                DiskSource::Blank | DiskSource::Volume(_) => false,
+            })
+        };
+        let vms = vms.iter().filter(uses);
+        vms.filter_map(|vm| vm.metadata.id.parse().ok()).collect()
+    }
+}
+
+/// A write of an image that was found to be allowed.
+struct Change {
+    name: Name,
+    /// `None` keeps them.
+    labels: Option<Labels>,
+    spec: ImageSpec,
+    proven: bool,
+}
+
+impl Change {
+    fn apply(
+        self,
+        current: Option<&ImageRow>,
+        options: &WriteOptions,
+        now: UnixMillis,
+    ) -> ImageRow {
+        let same = current.filter(|current| current.spec == self.spec);
+        let same_content = current.filter(|current| current.spec.sha256 == self.spec.sha256);
+        let meta = current.map(|current| &current.meta);
+        let labels = self.labels.or_else(|| Some(meta?.labels.clone()));
+        ImageRow {
+            meta: Meta::next(
+                meta,
+                labels.unwrap_or_default(),
+                same.is_some(),
+                options,
+                now,
+            ),
+            name: self.name,
+            proven: self.proven,
+            since: same_content.map_or(now, |current| current.since),
+            spec: self.spec,
+        }
+    }
+}
+
+/// A verified image on this node.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ContentRow {
+    pub digest: Sha256,
+    pub format: ImageFormat,
+    /// Known only for content that came from another node.
+    arch: Option<Arch>,
+    size: u64,
+    pub virtual_size: u64,
+    pub pool: Name,
+    imported_at: UnixMillis,
+}
+
+impl Record for ContentRow {
+    const KIND: &'static str = "image-content";
+    const SCHEMA: u16 = 1;
+
+    fn key(&self) -> String {
+        self.digest.to_string()
+    }
+}
+
+impl ContentRow {
+    pub fn facts(&self, declared: Option<Arch>) -> ImageFacts {
+        ImageFacts {
+            digest: self.digest,
+            format: self.format,
+            arch: declared.or(self.arch),
+            size: self.size,
+            virtual_size: self.virtual_size,
+        }
+    }
+}
+
+/// How verified content is described when it is added.
+struct Declared {
+    digest: Sha256,
+    format: ImageFormat,
+    arch: Option<Arch>,
+    pool: PoolId,
+}
+
+fn changed(name: &Name) -> Problem {
+    let detail = format!("the image {name} is not the content that the request was made for");
+    Problem::new(ProblemCode::PinMismatch, detail)
+}
+
+fn other_format(format: ImageFormat) -> Problem {
+    let message = format!("this content is {}", format_key(format));
+    invalid("format", code::INVALID, message)
+}
+
+async fn receive(mut bytes: BoxRead, staged: &mut Staged) -> Result<(), Problem> {
+    let mut buffer = vec![0; READ_BUFFER];
+    loop {
+        let read = timeout(STALLED, bytes.read(&mut buffer)).await;
+        let read = read
+            .map_err(|_| Problem::new(ProblemCode::Timeout, "the image stopped arriving"))?
+            .map_err(|_| Problem::new(ProblemCode::Invalid, "the image ended early"))?;
+        if read == 0 {
+            return Ok(());
+        }
+        staged.write(&buffer[..read]).await?;
+    }
+}
+
+impl Storage {
+    async fn image_rows(&self) -> Result<Vec<Versioned<ImageRow>>, Problem> {
+        Ok(self.deps.store.read(|tx| tx.list::<ImageRow>()).await?)
+    }
+
+    async fn image_row(&self, name: &Name) -> Result<Option<Versioned<ImageRow>>, Problem> {
+        objects::find(&self.deps.store, name.to_string()).await
+    }
+
+    async fn content(&self, digest: &Sha256) -> Result<Option<ContentRow>, Problem> {
+        let key = digest.to_string();
+        let row = self.deps.store.read(move |tx| tx.get(&key)).await?;
+        Ok(row.map(|row| row.record))
+    }
+
+    fn image_view(
+        &self,
+        stored: &Versioned<ImageRow>,
+        content: Option<&ContentRow>,
+        vms: &[Vm],
+    ) -> Image {
+        let row = &stored.record;
+        let content = content.filter(|_| row.proven);
+        let state = match content {
+            Some(_) => ImageState::Ready,
+            None => ImageState::Pending,
+        };
+        let status = ImageStatus {
+            state,
+            node: self.deps.node.id,
+            size: content.map_or(0, |content| content.size),
+            virtual_size: content.map_or(0, |content| content.virtual_size),
+            imported_at: content.map(|content| content.imported_at),
+            used_by: row.used_by(vms),
+        };
+        objects::resource(stored, row.spec.clone(), status)
+    }
+
+    /// A digest stands for the name that it has here.
+    pub async fn image_target(&self, image: &ImageRef) -> Result<Target, Problem> {
+        let row = match image {
+            ImageRef::Name(name) => self.image_row(name).await?.map(|row| row.record),
+            ImageRef::Digest(digest) => Some(
+                self.named(digest)
+                    .await?
+                    .ok_or_else(|| objects::missing(Kind::Image))?,
+            ),
+        };
+        let name = match (image, &row) {
+            (_, Some(row)) => row.name.clone(),
+            (ImageRef::Name(name), None) => name.clone(),
+            (ImageRef::Digest(_), None) => return Err(objects::missing(Kind::Image)),
+        };
+        let mut target = Target::image(name, self.deps.node.id);
+        target.managed_by = row.and_then(|row| row.meta.managed_by);
+        Ok(target)
+    }
+
+    /// One of the names that content may be used by.
+    async fn named(&self, digest: &Sha256) -> Result<Option<ImageRow>, Problem> {
+        let mut rows = self.image_rows().await?.into_iter().map(|row| row.record);
+        Ok(rows.find(|row| row.proven && row.spec.sha256 == *digest))
+    }
+
+    pub async fn images(&self) -> Result<Vec<Image>, Problem> {
+        let vms = self.vms().await?;
+        let (rows, contents) = self
+            .deps
+            .store
+            .read(|tx| Ok((tx.list::<ImageRow>()?, tx.list::<ContentRow>()?)))
+            .await?;
+        let contents = contents
+            .into_iter()
+            .map(|row| (row.record.digest, row.record));
+        let contents: BTreeMap<_, _> = contents.collect();
+        let views = rows.iter().map(|row| {
+            let content = contents.get(&row.record.spec.sha256);
+            self.image_view(row, content, &vms)
+        });
+        Ok(views.collect())
+    }
+
+    async fn show(&self, row: &Versioned<ImageRow>) -> Result<Image, Problem> {
+        let content = self.content(&row.record.spec.sha256).await?;
+        Ok(self.image_view(row, content.as_ref(), &self.vms().await?))
+    }
+
+    pub async fn image(&self, permit: &Permit) -> Result<Image, Problem> {
+        let row = objects::get(&self.deps.store, permit.image_name()?.to_string()).await?;
+        self.show(&row).await
+    }
+
+    /// Whether the caller may use this content under some name already.
+    async fn may_use(&self, who: Option<&Principal>, digest: &Sha256) -> Result<bool, Problem> {
+        for row in self.image_rows().await?.into_iter().map(|row| row.record) {
+            let target = Target::image(row.name.clone(), self.deps.node.id);
+            if row.proven
+                && row.spec.sha256 == *digest
+                && holds(&*self.world, who, Privilege::ImageUse, &target)?
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// Whether the caller may use the content that the image is declared to be, and it is here. The
+    /// caller has the turn for its digest.
+    async fn is_usable(
+        &self,
+        who: Option<&Principal>,
+        spec: &ImageSpec,
+        current: Option<&ImageRow>,
+    ) -> Result<bool, Problem> {
+        if spec.url.is_some() {
+            return Err(Problem::not_implemented("downloading images"));
+        }
+        self.known_pool(&spec.storage).await?;
+        let Some(content) = self.content(&spec.sha256).await? else {
+            return Ok(false);
+        };
+        let keeps =
+            current.is_some_and(|current| current.proven && current.spec.sha256 == spec.sha256);
+        let usable = keeps || self.may_use(who, &spec.sha256).await?;
+        if usable && content.format != spec.format {
+            return Err(other_format(content.format));
+        }
+        Ok(usable)
+    }
+
+    pub async fn put_image(
+        &self,
+        permit: &Permit,
+        put: PutRequest<ImageSpec>,
+        options: WriteOptions,
+    ) -> Result<Applied<Image>, Problem> {
+        let name = permit.image_name()?.clone();
+        // Until the name is on record, nobody would know that it needs the content.
+        let _turn = self.contents.take(put.spec.sha256).await;
+        let current = self.image_row(&name).await?;
+        objects::check(current.as_ref(), &options)?;
+        let mut proven = false;
+        if !options.release {
+            let current = current.as_ref().map(|current| &current.record);
+            proven = self
+                .is_usable(permit.principal(), &put.spec, current)
+                .await?;
+            if !proven && !options.dry_run {
+                let problem = conflict("the content of the image is not here");
+                return Err(problem.with_hint("upload it"));
+            }
+        }
+        let change = Change {
+            name,
+            labels: Some(put.labels),
+            spec: put.spec,
+            proven,
+        };
+        let applied = self.write_image(change, options).await?;
+        Ok(Applied {
+            changed: applied.changed,
+            object: self.show(&applied.object).await?,
+        })
+    }
+
+    async fn write_image(
+        &self,
+        change: Change,
+        options: WriteOptions,
+    ) -> Result<Applied<Versioned<ImageRow>>, Problem> {
+        let (key, now, write) = (change.name.to_string(), self.now(), options.clone());
+        let next =
+            move |_: &Tx<'_>, current: Option<&ImageRow>| Ok(change.apply(current, &write, now));
+        objects::put(&self.deps.store, key, options, now, next).await
+    }
+
+    async fn stage(&self, pool: &PoolId, transfer: Arc<Transfer>) -> Result<Staged, Problem> {
+        Staged::create(self.deps.host.paths().staging(pool), transfer).await
+    }
+
+    /// Verifies staged content and adds it, unless it is here already. The caller has the turn for
+    /// its digest.
+    async fn admit(&self, mut staged: Staged, declared: Declared) -> Result<ContentRow, Problem> {
+        let Declared {
+            digest,
+            format,
+            arch,
+            pool,
+        } = declared;
+        let size = staged.finish(&digest).await?;
+        if let Some(existing) = self.content(&digest).await? {
+            return if existing.format == format {
+                Ok(existing)
+            } else {
+                Err(other_format(existing.format))
+            };
+        }
+        let virtual_size = self.inspector.inspect(staged.open()?, format).await?;
+        let request = StorageRequest::AdmitImage(AdmitImage {
+            pool: pool.clone(),
+            staged: staged.name.clone(),
+            sha256: digest,
+            format,
+            virtual_size,
+        });
+        self.ask(request).await?;
+        let now = self.now();
+        let content = ContentRow {
+            digest,
+            format,
+            arch,
+            size,
+            virtual_size,
+            pool: pool.0,
+            imported_at: now,
+        };
+        let row = content.clone();
+        let stored = self.deps.store.write(move |tx| tx.put(&row, Expect::Any));
+        stored.await?;
+        Ok(content)
+    }
+
+    pub async fn import_image(
+        &self,
+        permit: &Permit,
+        import: ImportImage,
+        bytes: BoxRead,
+        options: WriteOptions,
+    ) -> Result<Image, Problem> {
+        let name = permit.image_name()?.clone();
+        // Before the content arrives, because that may take long.
+        objects::check(self.image_row(&name).await?.as_ref(), &options)?;
+        let pool = self.known_pool(&import.storage).await?;
+        let _slot = self.uploading.try_acquire().map_err(|_| {
+            Problem::new(ProblemCode::Unavailable, "too many images arrive already")
+        })?;
+        let mut staged = self.stage(&pool, Arc::default()).await?;
+        receive(bytes, &mut staged).await?;
+
+        // Until the name is on record, nobody would know that it needs the content.
+        let _turn = self.contents.take(import.sha256).await;
+        let declared = Declared {
+            digest: import.sha256,
+            format: import.format,
+            arch: None,
+            pool,
+        };
+        self.admit(staged, declared).await?;
+        let change = Change {
+            name,
+            labels: None,
+            spec: ImageSpec {
+                url: None,
+                sha256: import.sha256,
+                format: import.format,
+                arch: import.arch,
+                storage: import.storage,
+            },
+            proven: true,
+        };
+        self.show(&self.write_image(change, options).await?.object)
+            .await
+    }
+
+    pub async fn delete_image(
+        &self,
+        permit: &Permit,
+        options: WriteOptions,
+    ) -> Result<(), Problem> {
+        let name = permit.image_name()?;
+        let get = || objects::get::<ImageRow>(&self.deps.store, name.to_string());
+        let digest = get().await?.record.spec.sha256;
+        // Whoever creates a VM has this turn after the VM is on record, so none is missed below.
+        let _turn = self.contents.take(digest).await;
+        let row = get().await?;
+        if row.record.spec.sha256 != digest {
+            return Err(StoreError::Stale.into());
+        }
+        objects::check(Some(&row), &options)?;
+        let users = row.record.used_by(&self.vms().await?);
+        if !users.is_empty() {
+            let count = users.len();
+            return Err(conflict(format!("the image is used by {count} VMs")));
+        }
+        if options.dry_run {
+            return Ok(());
+        }
+        if self.names_of(&digest).await? == [name.clone()].into() {
+            self.remove_content(&digest).await?;
+        }
+        objects::delete(&self.deps.store, row, self.now()).await
+    }
+
+    /// The names that need the content to stay.
+    async fn names_of(&self, digest: &Sha256) -> Result<BTreeSet<Name>, Problem> {
+        let rows = self.image_rows().await?.into_iter().map(|row| row.record);
+        let rows = rows.filter(|row| row.proven && row.spec.sha256 == *digest);
+        Ok(rows.map(|row| row.name).collect())
+    }
+
+    /// The host refuses while a volume needs the content. The caller has the turn.
+    async fn remove_content(&self, digest: &Sha256) -> Result<(), Problem> {
+        let Some(content) = self.content(digest).await? else {
+            return Ok(());
+        };
+        let request = StorageRequest::RemoveImage {
+            pool: PoolId(content.pool),
+            digest: *digest,
+        };
+        self.ask_to_remove(request).await?;
+        let key = digest.to_string();
+        let forgotten = self
+            .deps
+            .store
+            .write(move |tx| tx.delete::<ContentRow>(&key, Expect::Any));
+        Ok(forgotten.await?)
+    }
+
+    pub async fn pin_images(
+        &self,
+        names: &BTreeSet<Name>,
+    ) -> Result<BTreeMap<Name, Sha256>, Problem> {
+        let mut pins = BTreeMap::new();
+        for name in names {
+            let row = self.image_row(name).await?.ok_or_else(|| {
+                Problem::new(ProblemCode::NotFound, format!("there is no image {name}"))
+            })?;
+            pins.insert(name.clone(), row.record.spec.sha256);
+        }
+        Ok(pins)
+    }
+
+    pub async fn ensure_image(
+        &self,
+        image: &ImageRef,
+        pin: Sha256,
+        _storage: &Name,
+        sources: &[ImageSource],
+    ) -> Result<ImageFacts, Problem> {
+        let name = match image {
+            ImageRef::Name(name) => {
+                let row = self.image_row(name).await?;
+                if row.is_some_and(|row| row.record.spec.sha256 == pin) {
+                    let (row, content) = self.meaning(name, pin).await?;
+                    let content = content.ok_or_else(|| {
+                        conflict(format!("the image {name} was not uploaded yet"))
+                    })?;
+                    return Ok(content.facts(row.spec.arch));
+                }
+                Some(name)
+            }
+            ImageRef::Digest(digest) => {
+                if *digest != pin {
+                    let detail = "the image and its pin are different digests";
+                    return Err(Problem::new(ProblemCode::PinMismatch, detail));
+                }
+                if let Some(facts) = self.ensure_present(&pin).await? {
+                    return Ok(facts);
+                }
+                None
+            }
+        };
+        if sources
+            .iter()
+            .any(|source| matches!(source, ImageSource::Node(_)))
+        {
+            return Err(Problem::not_implemented(
+                "copying an image from another node",
+            ));
+        }
+        match name {
+            Some(name) => Err(changed(name)),
+            None if sources.is_empty() => Err(objects::missing(Kind::Image)),
+            // A URL does not say which format the image has.
+            None => Err(Problem::not_implemented(
+                "fetching an image by its digest alone",
+            )),
+        }
+    }
+
+    /// What a name means, if that still is this content, and the content if the name can be used.
+    async fn meaning(
+        &self,
+        name: &Name,
+        digest: Sha256,
+    ) -> Result<(ImageRow, Option<ContentRow>), Problem> {
+        let _turn = self.contents.take(digest).await;
+        let row = self.image_row(name).await?.map(|row| row.record);
+        let row = row
+            .filter(|row| row.spec.sha256 == digest)
+            .ok_or_else(|| changed(name))?;
+        let content = self.content(&digest).await?.filter(|_| row.proven);
+        Ok((row, content))
+    }
+
+    async fn ensure_present(&self, digest: &Sha256) -> Result<Option<ImageFacts>, Problem> {
+        let _turn = self.contents.take(*digest).await;
+        let Some(content) = self.content(digest).await? else {
+            return Ok(None);
+        };
+        let arch = self.named(digest).await?.and_then(|row| row.spec.arch);
+        Ok(Some(content.facts(arch)))
+    }
+
+    pub async fn open_content(
+        &self,
+        digest: &Sha256,
+        name: Option<&Name>,
+    ) -> Result<ImageContent, Problem> {
+        let row = match name {
+            Some(name) => {
+                let row = self.image_row(name).await?.map(|row| row.record);
+                let row = row.filter(|row| row.proven && row.spec.sha256 == *digest);
+                row.ok_or_else(|| changed(name))?
+            }
+            None => self
+                .named(digest)
+                .await?
+                .ok_or_else(|| objects::missing(Kind::Image))?,
+        };
+        let content = self.content(digest).await?;
+        let content = content.ok_or_else(|| objects::missing(Kind::Image))?;
+        let path = PoolId(content.pool.clone());
+        let path = self.deps.host.paths().image(&path, digest);
+        let file = tokio::fs::File::open(path).await;
+        let file = file.map_err(|error| internal(format!("opening an image: {error}")))?;
+        Ok(ImageContent {
+            facts: content.facts(row.spec.arch),
+            bytes: Box::pin(file),
+        })
+    }
+}

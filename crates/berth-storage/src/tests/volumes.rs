@@ -37,7 +37,11 @@ impl Fixture {
         permit(0, op, &Target::storage(name(pool), ME, &nodes()))
     }
 
-    async fn put_pool(&self, pool: &str, path: Option<&str>) -> Result<StoragePool, Problem> {
+    pub(super) async fn put_pool(
+        &self,
+        pool: &str,
+        path: Option<&str>,
+    ) -> Result<StoragePool, Problem> {
         self.put_pool_with(pool, path, Labels::default(), WriteOptions::default())
             .await
     }
@@ -59,7 +63,7 @@ impl Fixture {
         Ok(self.service.put_pool(&permit, put, options).await?.object)
     }
 
-    async fn delete_pool(&self, pool: &str) -> Result<(), Problem> {
+    pub(super) async fn delete_pool(&self, pool: &str) -> Result<(), Problem> {
         let permit = self.pool_permit("storage.delete", pool);
         let options = WriteOptions::default();
         self.service.delete_pool(&permit, options).await

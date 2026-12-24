@@ -1,5 +1,6 @@
 //! Images are verified before anything parses them, and parsed only by a separate process.
 
+mod images;
 pub mod inspect;
 mod iso;
 mod objects;
