@@ -3,6 +3,7 @@
 mod lenient;
 mod manifest;
 mod op;
+mod openapi;
 pub mod ops;
 mod params;
 mod payload;
@@ -17,6 +18,7 @@ pub use manifest::{
     ProjectEntry, RestartPolicy, VmEntry,
 };
 pub use op::{AuthKind, Method, Op, OpScope, OpSpec, find};
+pub use openapi::openapi;
 pub use ops::OPS;
 pub use params::*;
 pub use payload::{Bytes, MAX_JSON_BODY, NoBody, Payload, PayloadKind, Upgrade};

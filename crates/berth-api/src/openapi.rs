@@ -1,0 +1,184 @@
+use berth_auth::GuestExposure;
+use schemars::{Schema, SchemaGenerator, generate::SchemaSettings};
+use serde_json::{Map, Value, json};
+
+use crate::{
+    AuthKind, MANAGER_HEADER, OPS, OpScope, OpSpec, PROOF_HEADER, PayloadKind, Problem,
+    payload::json_schema,
+};
+
+/// The OpenAPI 3.1 document, assembled from [`OPS`]. What an operation requires is in extensions
+/// that start with `x-berth-`.
+pub fn openapi() -> Value {
+    let mut settings = SchemaSettings::draft2020_12();
+    settings.definitions_path = "/components/schemas".into();
+    let mut generator = settings.into_generator();
+
+    let problem = json_schema::<Problem>(&mut generator);
+    let mut paths = Map::new();
+    for op in OPS {
+        let item = paths
+            .entry(op.path.to_owned())
+            .or_insert_with(|| Value::Object(Map::new()));
+        item[op.method.key().to_ascii_lowercase()] = operation(op, &mut generator);
+    }
+    json!({
+        "openapi": "3.1.0",
+        "info": {
+            "title": "berth",
+            "version": env!("CARGO_PKG_VERSION"),
+            "description": "Names are unique within a project; `{vm}` also accepts an id. \
+                Requests to a node are signed by a device, a token or another node, or come over \
+                the node's own socket.",
+        },
+        "paths": paths,
+        "components": {
+            "schemas": generator.take_definitions(true),
+            "responses": {
+                "Problem": {
+                    "description": "The request failed. `code` says why.",
+                    "content": { "application/problem+json": { "schema": problem } },
+                },
+            },
+            "securitySchemes": {
+                "proof": {
+                    "type": "apiKey",
+                    "in": "header",
+                    "name": PROOF_HEADER,
+                    "description": "A signed request proof. Not needed on the local socket.",
+                },
+            },
+        },
+        "security": [{ "proof": [] }, {}],
+    })
+}
+
+fn operation(op: &OpSpec, generator: &mut SchemaGenerator) -> Value {
+    let (group, _) = op.id.split_once('.').unwrap_or((op.id, ""));
+    let mut operation = json!({
+        "operationId": op.id,
+        "summary": op.summary,
+        "tags": [group],
+        "parameters": parameters(op, generator),
+        "responses": {
+            op.success.to_string(): response(op, generator),
+            "default": { "$ref": "#/components/responses/Problem" },
+        },
+        "x-berth-auth": auth(op),
+        "x-berth-privilege": op.privilege,
+        "x-berth-target": op.target,
+        "x-berth-guest": match op.guest {
+            GuestExposure::Never => "never",
+            GuestExposure::SelfOnly => "self",
+            GuestExposure::Granted => "granted",
+        },
+        "x-berth-runs-on": match op.scope {
+            OpScope::Local => "any",
+            OpScope::Home => "home",
+            OpScope::Host => "host",
+            OpScope::Place => "chosen",
+            OpScope::Fanout => "all",
+        },
+    });
+    if !op.uses.is_empty() {
+        operation["x-berth-uses"] = json!(op.uses);
+    }
+    if let Some((target, privilege)) = op.alternate {
+        operation["x-berth-alternate"] = json!({ "target": target, "privilege": privilege });
+    }
+    if op.auth == AuthKind::Public {
+        operation["security"] = json!([]);
+    }
+    if let Some(content) = content(op.body, (op.request_schema)(generator)) {
+        operation["requestBody"] = json!({ "required": true, "content": content });
+    }
+    operation
+}
+
+fn auth(op: &OpSpec) -> &'static str {
+    match op.auth {
+        AuthKind::Public => "public",
+        AuthKind::Invite => "invite",
+        AuthKind::Authority => "authority",
+        AuthKind::LocalAdmin => "localAdmin",
+        AuthKind::Principal if op.node_only => "node",
+        AuthKind::Principal => "principal",
+    }
+}
+
+fn response(op: &OpSpec, generator: &mut SchemaGenerator) -> Value {
+    let description = match op.reply {
+        PayloadKind::Empty => "Done",
+        PayloadKind::Upgrade => "The connection becomes a WebSocket",
+        PayloadKind::Ndjson => "One JSON document per line",
+        PayloadKind::Json | PayloadKind::Bytes => "The result",
+    };
+    let mut response = json!({ "description": description });
+    if let Some(content) = content(op.reply, (op.response_schema)(generator)) {
+        response["content"] = content;
+    }
+    response
+}
+
+fn content(kind: PayloadKind, schema: Option<Schema>) -> Option<Value> {
+    let media = match kind {
+        PayloadKind::Empty | PayloadKind::Upgrade => return None,
+        PayloadKind::Json => "application/json",
+        PayloadKind::Ndjson => "application/x-ndjson",
+        PayloadKind::Bytes => "application/octet-stream",
+    };
+    let schema = schema.map_or_else(|| json!({}), |schema| json!({ "schema": schema }));
+    Some(json!({ media: schema }))
+}
+
+fn parameters(op: &OpSpec, generator: &mut SchemaGenerator) -> Vec<Value> {
+    let mut parameters: Vec<_> = (op.path_schemas)(generator)
+        .into_iter()
+        .map(|(name, schema)| {
+            json!({ "name": name, "in": "path", "required": true, "schema": schema })
+        })
+        .collect();
+
+    parameters.extend(query(op));
+
+    let mut header = |name: &str, description: &str| {
+        parameters.push(json!({
+            "name": name,
+            "in": "header",
+            "description": description,
+            "schema": { "type": "string" },
+        }));
+    };
+    if op.guards_manager() {
+        header(MANAGER_HEADER, "Whoever manages the object, such as `nix`");
+        header("if-match", "Refuse if the object has another version");
+    } else if op.scope == OpScope::Place {
+        header(MANAGER_HEADER, "Whoever will manage the VM, such as `nix`");
+    }
+    parameters
+}
+
+/// The query is one struct in Rust and one parameter per field in OpenAPI.
+fn query(op: &OpSpec) -> Vec<Value> {
+    let mut settings = SchemaSettings::draft2020_12();
+    settings.inline_subschemas = true;
+    let schema = (op.query_schema)(&mut settings.into_generator());
+    let fields = schema
+        .as_ref()
+        .and_then(|schema| schema.get("properties")?.as_object());
+    fields
+        .into_iter()
+        .flatten()
+        .map(|(name, field)| {
+            let mut field = field.clone();
+            let description = field
+                .as_object_mut()
+                .and_then(|field| field.remove("description"));
+            let mut parameter = json!({ "name": name, "in": "query", "schema": field });
+            if let Some(description) = description {
+                parameter["description"] = description;
+            }
+            parameter
+        })
+        .collect()
+}

@@ -16,6 +16,7 @@ use serde::Serialize;
 
 /// Holds nothing but generated files, so others in it are deleted.
 const SCHEMA_DIR: &str = "crates/berth-api/schema";
+const OPENAPI: &str = "crates/berth-api/openapi.json";
 
 /// Contents by path, relative to the repository.
 pub type Files = BTreeMap<PathBuf, String>;
@@ -58,6 +59,7 @@ pub fn generated() -> anyhow::Result<Files> {
         }
     }
     files.insert(schema("manifest"), json(&schema_for!(Manifest))?);
+    files.insert(OPENAPI.into(), json(&berth_api::openapi())?);
     Ok(files)
 }
 
@@ -117,6 +119,7 @@ mod tests {
             let path = Path::new(SCHEMA_DIR).join(format!("{name}.json"));
             assert!(files.contains_key(&path), "{name}");
         }
+        assert!(files.contains_key(Path::new(OPENAPI)));
         assert!(!files.keys().any(|path| path.ends_with("unknown.json")));
     }
 
