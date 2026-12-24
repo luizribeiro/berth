@@ -1,12 +1,14 @@
 //! A transport says which endpoint is at the other end and nothing more. Every request still
 //! carries its own proof, so a transport can be replaced without touching authorization.
 
+mod http;
 mod memory;
 #[cfg(test)]
 mod testing;
 mod traits;
 mod unix;
 
+pub use http::{DigestBody, DigestMismatch, MAX_HEAD, ServerLimits, send, serve, serve_stream};
 pub use memory::MemoryTransport;
 pub use traits::{
     BoxIo, Connection, DialError, Dialer, HelloSource, Incoming, Io, Listener, PathInfo,
