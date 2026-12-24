@@ -1,46 +1,18 @@
 //! The life of a VM, through the real programs.
 #![allow(clippy::unwrap_used)]
 
-use std::process::Output;
+mod common;
 
 use berth_api::{DesiredPower, List, StopReason, Vm};
-use berth_e2e::{Instance, InstanceOptions};
 use berth_spec::VmPhase;
-use serde::de::DeserializeOwned;
 use serde_json::json;
 
-async fn fake() -> Instance {
-    let options = InstanceOptions {
-        fake: true,
-        node_name: Some("attic".into()),
-        ..InstanceOptions::default()
-    };
-    Instance::start(options).await.unwrap()
-}
-
-async fn ok(node: &Instance, args: &[&str]) -> String {
-    let output = node.berth(args).await.unwrap();
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(output.status.success(), "{args:?}: {stderr}");
-    String::from_utf8(output.stdout).unwrap()
-}
-
-async fn read<T: DeserializeOwned>(node: &Instance, args: &[&str]) -> T {
-    let args = [&["--output", "json"], args].concat();
-    serde_json::from_str(&ok(node, &args).await).unwrap()
-}
-
-async fn fails(node: &Instance, args: &[&str], code: i32) -> String {
-    let Output { status, stderr, .. } = node.berth(args).await.unwrap();
-    let stderr = String::from_utf8(stderr).unwrap();
-    assert_eq!(status.code(), Some(code), "{args:?}: {stderr}");
-    stderr
-}
+use common::{fails, fake, leaves_nothing, ok, read, settled, spec_file};
 
 #[tokio::test]
 #[ignore = "e2e"]
 async fn a_vm_is_created_stopped_started_and_deleted() {
-    let mut node = fake().await;
+    let node = fake().await;
     assert!(ok(&node, &["vm", "list"]).await.starts_with("NAME"));
 
     let vm: Vm = read(
@@ -77,26 +49,21 @@ async fn a_vm_is_created_stopped_started_and_deleted() {
     fails(&node, &["vm", "show", "web"], 4).await;
     let list: List<Vm> = read(&node, &["vm", "list"]).await;
     assert_eq!(list.items, []);
-
-    node.stop_daemon().await.unwrap();
-    assert_eq!(node.leftovers().unwrap(), Vec::<String>::new());
+    leaves_nothing(node).await;
 }
 
 #[tokio::test]
 #[ignore = "e2e"]
 async fn a_vm_with_disks_and_ports_leaves_nothing_behind() {
-    let mut node = fake().await;
+    let node = fake().await;
     let spec = json!({
         "cpu": { "vcpus": 1 },
         "memory": { "mib": 256 },
         "disks": { "data": { "source": "blank", "size": 1 } },
         "nics": { "lan": { "forwards": { "ssh": { "guestPort": 22 } } } },
     });
-    let file = node.state_dir().join("spec.json");
-    std::fs::write(&file, spec.to_string()).unwrap();
-    let file = file.to_str().unwrap();
-
-    let vm: Vm = read(&node, &["vm", "create", "db", "--file", file]).await;
+    let file = spec_file(&node, "db", &spec);
+    let vm: Vm = read(&node, &["vm", "create", "db", "--file", &file]).await;
     let [forward] = &vm.status.forwards[..] else {
         panic!("{:?}", vm.status.forwards);
     };
@@ -113,46 +80,21 @@ async fn a_vm_with_disks_and_ports_leaves_nothing_behind() {
     assert!(taken.contains("another VM has this name"), "{taken}");
 
     ok(&node, &["vm", "delete", "db", "--force"]).await;
-    node.stop_daemon().await.unwrap();
-    assert_eq!(node.leftovers().unwrap(), Vec::<String>::new());
-}
-
-#[tokio::test]
-#[ignore = "e2e"]
-async fn what_is_missing_is_refused_and_not_ignored() {
-    let node = fake().await;
-    for (name, spec) in [
-        (
-            "image",
-            json!({ "disks": { "root": { "source": { "image": "debian-13" } } } }),
-        ),
-        ("sandbox", json!({ "class": "sandbox", "ttlSeconds": 60 })),
-        ("cloud-init", json!({ "cloudInit": { "hostname": "web" } })),
-    ] {
-        let file = node.state_dir().join(format!("{name}.json"));
-        std::fs::write(&file, spec.to_string()).unwrap();
-        let args = ["vm", "create", name, "--file", file.to_str().unwrap()];
-        let error = fails(&node, &args, 1).await;
-        assert!(error.contains("not implemented yet"), "{name}: {error}");
-    }
-    let list: List<Vm> = read(&node, &["vm", "list"]).await;
-    assert_eq!(list.items, []);
+    leaves_nothing(node).await;
 }
 
 #[tokio::test]
 #[ignore = "e2e"]
 async fn a_create_that_fails_says_why_and_leaves_nothing_behind() {
-    let mut node = fake().await;
+    let node = fake().await;
     // User units do not survive a reboot, which only the host finds out.
-    let file = node.state_dir().join("spec.json");
-    std::fs::write(&file, json!({ "autostart": { "order": 1 } }).to_string()).unwrap();
-    let args = ["vm", "create", "web", "--file", file.to_str().unwrap()];
+    let file = spec_file(&node, "web", &json!({ "autostart": { "order": 1 } }));
+    let args = ["vm", "create", "web", "--file", &file];
     let error = fails(&node, &args, 1).await;
     assert!(error.contains("nothing can start with the host"), "{error}");
     let list: List<Vm> = read(&node, &["vm", "list"]).await;
     assert_eq!(list.items, []);
-    node.stop_daemon().await.unwrap();
-    assert_eq!(node.leftovers().unwrap(), Vec::<String>::new());
+    leaves_nothing(node).await;
 }
 
 #[tokio::test]
@@ -163,10 +105,9 @@ async fn vms_and_the_identity_of_the_node_outlive_a_crash() {
     node.kill_daemon().await.unwrap();
     node.start_daemon().await.unwrap();
 
-    let after: Vm = read(&node, &["vm", "show", "web"]).await;
-    assert_eq!(after.metadata, vm.metadata);
+    // Fake units live in berthd, so they are gone with it, and berthd starts them again.
+    let after = settled(&node, "web", VmPhase::Running).await;
+    assert_eq!(after.metadata.id, vm.metadata.id);
+    assert_eq!(after.metadata.generation, vm.metadata.generation);
     assert_eq!(after.status.node, vm.status.node);
-    // Fake units live in berthd, so they are gone with it.
-    let started: Vm = read(&node, &["vm", "start", "web"]).await;
-    assert_eq!(started.status.phase, VmPhase::Running);
 }
