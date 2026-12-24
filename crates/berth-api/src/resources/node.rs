@@ -104,7 +104,6 @@ pub struct NodeSettings {
     pub relay: Option<RelayServerSpec>,
     /// Whether guests may talk to the API at all.
     pub guest_api: bool,
-    pub quote_timeout_ms: u32,
 }
 
 impl Default for NodeSettings {
@@ -113,7 +112,6 @@ impl Default for NodeSettings {
             capacity: CapacityOverride::default(),
             relay: None,
             guest_api: true,
-            quote_timeout_ms: 800,
         }
     }
 }

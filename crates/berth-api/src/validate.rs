@@ -147,9 +147,6 @@ validate! {
     NodeSpec: |_node, _issues| {}
 
     NodeSettings: |settings, issues| {
-        if !(100..=10_000).contains(&settings.quote_timeout_ms) {
-            issues.add("quoteTimeoutMs", code::OUT_OF_RANGE, "must be 100 to 10000");
-        }
         if let Some(relay) = &settings.relay {
             url(issues, "relay.url", &relay.url);
             if let RelayTls::Files { cert, key } = &relay.tls {
@@ -391,7 +388,7 @@ mod tests {
                 "a": { "source": { "url": "https://example.net/a" }, "format": "raw" },
                 "b": { "source": { "file": "b.img" }, "format": "raw" },
             },
-            "nodeSettings": { "quoteTimeoutMs": 0 },
+            "nodeSettings": { "relay": { "bind": "127.0.0.1:0", "url": "relay" } },
         });
         assert_eq!(
             problems::<Manifest>(manifest),
@@ -399,7 +396,7 @@ mod tests {
                 "version unsupported",
                 "storagePools.fast.spec.path invalid",
                 "vms.web.spec.memory.mib out_of_range",
-                "nodeSettings.quoteTimeoutMs out_of_range",
+                "nodeSettings.relay.url invalid",
                 "images.a.sha256 required",
                 "images.b.source.file invalid",
             ]
