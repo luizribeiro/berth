@@ -489,6 +489,15 @@ impl Policy {
         if !self.contains(kind, name) {
             return Err(PolicyError::unknown(kind.key(), name));
         }
+        // A ceiling cannot be dropped with its role, because the key could do more without it.
+        let limits_a_key = (self.devices.values())
+            .any(|device| !device.spec.revoked && device.spec.roles_ceiling.as_ref() == Some(name));
+        if kind == PolicyKind::Role && limits_a_key {
+            return Err(PolicyError::Invalid {
+                field: "rolesCeiling",
+                reason: "the role limits a device that is not revoked",
+            });
+        }
         Ok(())
     }
 
@@ -565,8 +574,7 @@ impl Policy {
         match kind {
             PolicyKind::Project => {
                 self.projects.remove(name);
-                self.acl
-                    .retain(|_, acl| acl.spec.path != ScopePath::Project(name.clone()));
+                self.drop_path(&ScopePath::Project(name.clone()));
                 self.grants
                     .retain(|_, grant| grant.entry.spec.project != *name);
             }
@@ -589,6 +597,10 @@ impl Policy {
             }
             PolicyKind::Role => {
                 self.roles.remove(name);
+                self.acl.retain(|_, acl| acl.spec.role != *name);
+                for token in self.tokens.values_mut() {
+                    token.spec.roles.retain(|entry| entry.role != *name);
+                }
             }
             PolicyKind::Acl => {
                 self.acl.remove(name);
@@ -610,8 +622,19 @@ impl Policy {
         }
     }
 
+    /// Drops what was given to a subject, and the grants whose author it is.
     fn drop_subject(&mut self, subject: &Subject) {
         self.acl.retain(|_, acl| acl.spec.subject != *subject);
+        (self.grants).retain(|_, grant| {
+            !matches!(&grant.resolved.creator, Creator::Subject(author) if author == subject)
+        });
+    }
+
+    fn drop_path(&mut self, path: &ScopePath) {
+        self.acl.retain(|_, acl| acl.spec.path != *path);
+        for token in self.tokens.values_mut() {
+            token.spec.roles.retain(|entry| entry.path != *path);
+        }
     }
 
     /// Drops everything that is said about a removed node. Its name may be given to another
@@ -620,14 +643,13 @@ impl Policy {
         for user in self.users.values_mut() {
             user.spec.local_uids.remove(name);
         }
-        let path = ScopePath::Node(NodeRef::Name(name.clone()));
-        self.acl.retain(|_, acl| {
-            acl.spec.path != path
-                && !matches!(&acl.spec.subject, Subject::Service { node, .. } if node == name)
+        self.drop_path(&ScopePath::Node(NodeRef::Name(name.clone())));
+        let is_its_service =
+            |subject: &Subject| matches!(subject, Subject::Service { node, .. } if node == name);
+        (self.acl).retain(|_, acl| !is_its_service(&acl.spec.subject));
+        (self.grants).retain(|_, grant| {
+            !matches!(&grant.resolved.creator, Creator::Subject(author) if is_its_service(author))
         });
-        for token in self.tokens.values_mut() {
-            token.spec.roles.retain(|role| role.path != path);
-        }
         for grant in self.grants.values_mut() {
             if let NodeCeiling::Named(names) = &mut grant.entry.spec.ceilings.nodes {
                 names.remove(name);
@@ -830,19 +852,129 @@ mod tests {
         assert!(invalid("revoked")(&error));
     }
 
+    /// Everything that refers to an object named `x`, and what is left of it without the object.
     #[test]
     fn an_object_with_a_reused_name_starts_with_nothing() {
+        let service = Subject::Service {
+            name: name("nix"),
+            node: name("home"),
+        };
+        for kind in PolicyKind::ALL {
+            let mut world = World::new();
+            world.role("x", &[Privilege::VmRead]);
+            world.put("x", PolicySpec::Project(ProjectSpec::default()));
+            world.put("x", PolicySpec::User(UserSpec::default()));
+            world.put("x", PolicySpec::Group(GroupSpec::default()));
+            let members = [name("x")].into();
+            world.put("crew", PolicySpec::Group(GroupSpec { members }));
+            let device = DeviceSpec {
+                user: name("bob"),
+                public_key: public(9),
+                roles_ceiling: None,
+                not_after: None,
+                revoked: false,
+            };
+            world.put("x", PolicySpec::Device(device));
+            let token_role = |path: &str, role: &str| TokenRole {
+                path: path.parse().unwrap(),
+                role: name(role),
+                propagate: true,
+            };
+            let token = |public_key, roles| {
+                PolicySpec::Token(TokenSpec {
+                    owner: name("bob"),
+                    public_key,
+                    roles,
+                    expires_at: None,
+                    revoked: false,
+                })
+            };
+            world.put("x", token(public(10), Vec::new()));
+            let roles = vec![
+                token_role("/projects/x", "viewer"),
+                token_role("/projects/lab", "x"),
+            ];
+            world.put("other", token(public(11), roles));
+            for (called, subject) in [
+                ("user", user("x")),
+                ("group", Subject::Group(name("x"))),
+                ("token", Subject::Token(name("x"))),
+                ("service", service.clone()),
+            ] {
+                world.allow(
+                    &format!("to-{called}"),
+                    "/projects/lab",
+                    subject.clone(),
+                    "viewer",
+                );
+                world.put(&format!("by-{called}"), grant(Creator::Subject(subject)));
+            }
+            world.allow("role", "/projects/lab", user("eve"), "x");
+            world.allow("project", "/projects/x", user("eve"), "viewer");
+            world.allow("x", "/projects/lab", user("eve"), "viewer");
+            let in_project = grant_with(|spec, _| spec.project = name("x"));
+            world.put("project", in_project);
+            world.put("x", grant(Creator::Subject(user("alice"))));
+
+            let entries = |world: &World| {
+                let mut left: Vec<_> = (world.policy.acl.keys())
+                    .map(|entry| format!("acl {entry}"))
+                    .chain((world.policy.grants.keys()).map(|entry| format!("grant {entry}")))
+                    .collect();
+                let roles = world.policy.tokens[&name("other")].spec.roles.iter();
+                left.extend(roles.map(|entry| format!("token {} {}", entry.path, entry.role)));
+                left
+            };
+            let before = entries(&world);
+            world.policy.delete(*kind, &name("x"));
+            let after = entries(&world);
+            let gone: Vec<_> = (before.iter())
+                .filter(|entry| !after.contains(entry))
+                .map(String::as_str)
+                .collect();
+            let expected: &[&str] = match kind {
+                PolicyKind::Project => {
+                    &["acl project", "grant project", "token /projects/x viewer"]
+                }
+                PolicyKind::User => &["acl to-user", "grant by-user"],
+                PolicyKind::Group => &["acl to-group", "grant by-group"],
+                PolicyKind::Role => &["acl role", "token /projects/lab x"],
+                PolicyKind::Token => &["acl to-token", "grant by-token"],
+                PolicyKind::Acl => &["acl x"],
+                PolicyKind::Grant => &["grant x"],
+                PolicyKind::Device => &[],
+            };
+            assert_eq!(gone, expected, "{kind}");
+            let still_member = world.policy.groups[&name("crew")]
+                .spec
+                .members
+                .contains(&name("x"));
+            assert_eq!(still_member, *kind != PolicyKind::User);
+        }
+    }
+
+    #[test]
+    fn a_deleted_user_loses_its_keys() {
         let mut world = World::new();
-        let members = [name("bob")].into();
-        world.put("crew", PolicySpec::Group(GroupSpec { members }));
         world.policy.delete(PolicyKind::User, &name("bob"));
-        assert!(!world.policy.acl.contains_key(&name("lab-bob")));
-        assert!(world.policy.groups[&name("crew")].spec.members.is_empty());
         assert!(world.policy.devices[&name("bob")].spec.revoked);
         assert!(world.policy.tokens[&name("ci")].spec.revoked);
+    }
 
-        world.policy.delete(PolicyKind::Project, &name("lab"));
-        assert!(world.policy.grants.is_empty());
+    #[test]
+    fn a_role_that_limits_a_device_stays() {
+        let mut world = World::new();
+        world.role("x", &[Privilege::VmRead]);
+        let mut device = world.policy.devices[&name("bob")].spec.clone();
+        device.roles_ceiling = Some(name("x"));
+        world.put("bob", PolicySpec::Device(device));
+        let error = world.policy.check_delete(PolicyKind::Role, &name("x"));
+        assert!(invalid("rolesCeiling")(&error.unwrap_err()));
+        world.policy.delete(PolicyKind::Device, &name("bob"));
+        assert_eq!(
+            world.policy.check_delete(PolicyKind::Role, &name("x")),
+            Ok(())
+        );
     }
 
     #[test]
@@ -853,11 +985,13 @@ mod tests {
             node: name("home"),
         };
         world.allow("on-home", "/nodes/home", user("eve"), "operator");
-        world.allow("service", "/", service, "viewer");
+        world.allow("service", "/", service.clone(), "viewer");
+        world.put("by-service", grant(Creator::Subject(service)));
         world.policy.forget_node(&name("home"));
         assert_eq!(world.policy.local_user(&name("home"), 1000), None);
         assert!(!world.policy.acl.contains_key(&name("on-home")));
         assert!(!world.policy.acl.contains_key(&name("service")));
+        assert!(!world.policy.grants.contains_key(&name("by-service")));
         let ceilings = &world.policy.grants[&name("agents")].entry.spec.ceilings;
         assert_eq!(ceilings.nodes, NodeCeiling::Named([name("attic")].into()));
     }
