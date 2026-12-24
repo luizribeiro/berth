@@ -88,9 +88,6 @@ impl Node {
         if write.dry_run {
             return Err(Problem::not_implemented("a dry run of a deletion"));
         }
-        if keep_volumes {
-            return Err(Problem::not_implemented("a deletion that keeps volumes"));
-        }
         let vm = permit.vm_id()?;
         let expected = write.if_match.as_deref().map(version).transpose()?;
         let begun: Begun = self
@@ -101,10 +98,15 @@ impl Node {
                 } else {
                     graceful(row.spec())
                 };
+                let mut volumes = row.volumes();
+                for volume in &mut volumes {
+                    let mut disks = row.definition.disks.values();
+                    volume.keep |= keep_volumes && disks.any(|disk| disk.volume == volume.id);
+                }
                 Ok(Change::from(VmOp::Delete {
                     vm,
                     graceful,
-                    volumes: row.volumes(),
+                    volumes,
                 }))
             })
             .await?;

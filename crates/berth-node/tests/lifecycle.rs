@@ -570,6 +570,79 @@ async fn a_permit_reaches_only_its_own_vm_and_operation() {
 }
 
 #[tokio::test]
+async fn disks_can_outlive_their_vm() {
+    let world = World::new();
+    let node = world.boot().await;
+    let image = world.storage.add_image("debian", 3);
+    let mut body = create(
+        "web",
+        json!({ "disks": {
+            "root": { "source": { "image": "debian" }, "size": 5 },
+            "data": { "source": "blank", "size": 1 },
+        } }),
+    );
+    body["pins"] = json!({ "debian": image });
+    let created = node.begin(node.new_id(), body).await;
+    node.finished(&created.operation).await;
+    let vm = id(&created.vm);
+    let permit = node.on("vm.delete", vm).await;
+    let options = DeleteOptions {
+        keep_volumes: true,
+        ..DeleteOptions::default()
+    };
+    let operation = node.vms.delete(&permit, options).await.unwrap();
+    assert_eq!(node.finished(&operation).await.error, None);
+    // Each volume is a file and a record. The firmware's variables went with the VM.
+    assert_eq!(world.leftovers().len(), 4, "{:?}", world.leftovers());
+
+    let old = json!({ "disks": { "old": { "source": { "volume": "web-root" } } } });
+    let rescue = id(&node.create("rescue", old).await);
+    let resources = format!("{:?}", launches(&world).pop().unwrap().resources);
+    assert!(resources.contains(&image.to_string()), "{resources}");
+    node.delete(rescue).await;
+    assert_eq!(world.leftovers().len(), 4, "{:?}", world.leftovers());
+}
+
+#[tokio::test]
+async fn a_deletion_that_cannot_keep_a_disk_leaves_the_vm_alone() {
+    let world = World::new();
+    let node = world.boot().await;
+    let image = world.storage.add_image("debian", 3);
+    let mut body = create(
+        "web",
+        json!({ "disks": {
+            "data": { "source": "blank", "size": 1 },
+            "root": { "source": { "image": "debian" }, "size": 5 },
+        } }),
+    );
+    body["pins"] = json!({ "debian": image });
+    let created = node.begin(node.new_id(), body).await;
+    node.finished(&created.operation).await;
+    let before = node.vm(id(&created.vm)).await;
+    let vm = id(&before);
+
+    *world.storage.unkeepable.lock().unwrap() = Some(name("web-root"));
+    let permit = node.on("vm.delete", vm).await;
+    let options = DeleteOptions {
+        keep_volumes: true,
+        ..DeleteOptions::default()
+    };
+    let operation = node.vms.delete(&permit, options).await.unwrap();
+    let error = node.finished(&operation).await.error.unwrap();
+    assert!(error.detail.contains("web-root"), "{error:?}");
+    let after = node.vm(vm).await.status;
+    assert_eq!(after.incarnation, before.status.incarnation);
+    assert_eq!(after.desired_power, DesiredPower::Running);
+
+    // The first disk is a volume now, and no longer the VM's to delete.
+    node.delete(vm).await;
+    let left = world.leftovers();
+    assert_eq!(left.len(), 2, "a file and its record: {left:?}");
+    let old = json!({ "disks": { "old": { "source": { "volume": "web-data" } } } });
+    node.create("rescue", old).await;
+}
+
+#[tokio::test]
 async fn starting_a_vm_that_runs_changes_nothing() {
     let world = World::new();
     let node = world.boot().await;

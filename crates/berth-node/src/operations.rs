@@ -4,18 +4,18 @@ use berth_api::{
     Condition, EventAction, Kind, LockInfo, OpKind, OpState, Operation, Problem, ProblemCode, Step,
 };
 use berth_fleet_core::ImageFacts;
-use berth_ops::{Effect, Saga, SagaIn, StepRecord, StepState, VmOp, VmSaga};
+use berth_ops::{Effect, OwnVolume, Saga, SagaIn, StepRecord, StepState, VmOp, VmSaga};
 use berth_privd_proto::UnitState;
-use berth_service::{ImageSource, failpoint};
+use berth_service::{ImageSource, KeptVolume, VolumeBase, failpoint};
 use berth_spec::{DiskSource, ImageRef};
 use berth_store::{Expect, NewEvent, StoreError, Tx, Version, Versioned};
-use berth_types::{Millis, OperationId, UnixMillis, VmId};
+use berth_types::{Millis, Name, OperationId, UnixMillis, VmId};
 use tokio::task::JoinHandle;
 
 use crate::{
     Node, internal,
     platform::is_up,
-    records::{Before, OperationRow, Tombstone, VmRow},
+    records::{Before, DiskRow, Made, OperationRow, Tombstone, VmRow},
 };
 
 /// Finished operations are for people who ask how something went, not a history.
@@ -188,6 +188,11 @@ impl Node {
 
     async fn drive(self: &Arc<Self>, row: OperationRow) -> Result<(), Problem> {
         let (id, vm, kind) = (row.operation.id, row.op.vm(), row.op.kind());
+        if let VmOp::Delete { volumes, .. } = &row.op
+            && let Err(problem) = self.keep_disks(vm, volumes).await
+        {
+            return self.finish(id, Err(problem)).await;
+        }
         let mut saga = VmSaga::resume(&row.op, &row.journal);
         let mut input = SagaIn::Begin;
         loop {
@@ -218,6 +223,61 @@ impl Node {
                 Effect::Finish(result) => return self.finish(id, result).await,
             };
         }
+    }
+
+    /// Makes volumes out of the disks that a deletion keeps, before it stops the VM.
+    async fn keep_disks(&self, vm: VmId, volumes: &[OwnVolume]) -> Result<(), Problem> {
+        let row = match self.row(vm).await {
+            Ok(stored) => stored.record,
+            // The deletion got that far before a crash.
+            Err(problem) if problem.code == ProblemCode::NotFound => return Ok(()),
+            Err(problem) => return Err(problem),
+        };
+        let kept: BTreeSet<_> = (volumes.iter())
+            .filter(|volume| volume.keep)
+            .map(|volume| volume.id)
+            .collect();
+        let disks = row.definition.disks.iter().zip(row.spec().disks.values());
+        let becomes_volume =
+            |disk: &DiskRow| disk.made != Made::Attached && kept.contains(&disk.volume);
+        for ((name, disk), spec) in disks.filter(|((_, disk), _)| becomes_volume(disk)) {
+            let unmade = || {
+                let detail = format!("the disk {name} was never made, so it cannot be kept");
+                Problem::new(ProblemCode::Conflict, detail)
+            };
+            let base = disk.base.map(|base| {
+                let (digest, format) = (base.digest, base.format.ok_or_else(unmade)?);
+                Ok::<_, Problem>(VolumeBase { digest, format })
+            });
+            let own_name = format!("{}-{name}", row.name).parse();
+            let volume = KeptVolume {
+                id: disk.volume,
+                vm,
+                project: row.project.clone(),
+                name: own_name.unwrap_or_else(|_| name.clone()),
+                storage: spec.storage.clone(),
+                size: disk.size.ok_or_else(unmade)?,
+                base: base.transpose()?,
+                chain: row.chain.clone(),
+            };
+            self.deps.late.storage()?.keep_volume(volume).await?;
+            self.hand_over(vm, name.clone()).await?;
+        }
+        Ok(())
+    }
+
+    /// From now on no deletion may remove the disk, however this one ends.
+    async fn hand_over(&self, vm: VmId, disk: Name) -> Result<(), Problem> {
+        let write = self.deps.store.write(move |tx| {
+            let stored = tx.get::<VmRow>(&vm.to_string())?.ok_or(StoreError::Stale)?;
+            let mut row = stored.record;
+            if let Some(disk) = row.definition.disks.get_mut(&disk) {
+                disk.made = Made::Attached;
+            }
+            tx.put(&row, Expect::Version(stored.version))
+        });
+        write.await?;
+        Ok(())
     }
 
     /// Gets an image, if necessary from the node that asked for the VM.
