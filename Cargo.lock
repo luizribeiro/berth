@@ -885,6 +885,7 @@ dependencies = [
  "bytes",
  "clap",
  "futures-util",
+ "insta",
  "proptest",
  "reqwest",
  "rustix",

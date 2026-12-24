@@ -16,6 +16,8 @@ use berth_service::{
 use berth_spec::{CloudInitSpec, ImageRef};
 use berth_types::{GuestMetadata, Name, Sha256, VolumeRef};
 
+use crate::seed;
+
 struct Storage {
     _deps: Deps,
 }
@@ -147,9 +149,9 @@ impl StorageService for Storage {
 
     async fn build_seed(
         &self,
-        _metadata: &GuestMetadata,
-        _cloud_init: &CloudInitSpec,
+        metadata: &GuestMetadata,
+        cloud_init: &CloudInitSpec,
     ) -> Result<Vec<u8>, Problem> {
-        Err(Problem::not_implemented("storage.build_seed"))
+        seed::build(metadata, cloud_init)
     }
 }
