@@ -1,14 +1,17 @@
+use std::sync::Arc;
+
 use berth_api::{
-    AgentStatus, DesiredPower, ForwardStatus, Kind, Metadata, NodeSummary, OpKind, OwnerInfo,
-    Problem, StopReason, StopRecord, Vm, VmStatus,
+    AgentStatus, Condition, DesiredPower, EventAction, ForwardStatus, Kind, Metadata, NodeSummary,
+    OpKind, OwnerInfo, Problem, ProblemCode, StopReason, StopRecord, Vm, VmStatus,
 };
-use berth_privd_proto::{ActiveState, CoreRequest, ExitRecord, HostReply, UnitState};
+use berth_ops::host_problem;
+use berth_privd_proto::{ActiveState, CoreRequest, ExitRecord, HostReply, RefusalKind, UnitState};
 use berth_spec::VmPhase;
-use berth_store::Versioned;
+use berth_store::{Expect, Versioned};
+use berth_types::{Blake3, Incarnation, VmId};
 
 use crate::{
-    Node,
-    platform::{ask, unexpected},
+    Node, link::cause, operations::event, platform::unexpected, reconfigure::hardware_changes,
     records::VmRow,
 };
 
@@ -16,19 +19,36 @@ impl Node {
     pub async fn view(&self, stored: Versioned<VmRow>, units: &[UnitState]) -> Result<Vm, Problem> {
         let row = stored.record;
         let unit = units.iter().find(|unit| unit.vm == row.id);
-        let is_up = unit.is_some_and(|unit| !unit.vmm.is_down());
-        let last_stop = if is_up {
-            None
+        let running = unit.filter(|unit| !unit.vmm.is_down());
+        let stop = if running.is_some() {
+            Ok(row.last_stop.clone())
         } else {
-            let exit = ask(&self.deps, CoreRequest::ExitRecord { vm: row.id }).await?;
-            let HostReply::Exit(exit) = exit else {
-                return Err(unexpected());
-            };
-            exit.map(|exit| stop_record(&exit, row.desired_power))
+            self.stop_of(&row, false).await
         };
         let nodes = self.deps.late.fleet()?.node_facts();
         let node = nodes.get(&self.deps.node.id);
-        let forwards = row.spec.forwards().zip(&row.forwards);
+        let definition = &row.definition;
+        let earlier = row.running.as_ref().filter(|earlier| {
+            running.is_some_and(|unit| unit.generation == earlier.launch)
+                && earlier.launch != definition.launch
+        });
+        let pending_restart = earlier.map_or_else(Vec::new, |earlier| {
+            hardware_changes(&earlier.spec, &definition.spec)
+        });
+        let observed_generation = (earlier.filter(|_| !pending_restart.is_empty()))
+            .map_or(definition.generation, |earlier| earlier.generation);
+        let forwards = row.spec().forwards().zip(&definition.forwards);
+        let mut conditions: Vec<Condition> = row.failure.iter().cloned().collect();
+        let expires_at = row.expires_at();
+        let last_stop = stop.unwrap_or_else(|problem| {
+            conditions.push(Condition {
+                kind: "lastStop".into(),
+                ok: false,
+                message: problem.detail,
+                since: self.deps.clock.now(),
+            });
+            row.last_stop.clone()
+        });
         let status = VmStatus {
             phase: phase(&row, unit),
             desired_power: row.desired_power,
@@ -36,8 +56,8 @@ impl Node {
                 id: self.deps.node.id,
                 name: node.map_or_else(|| self.deps.node.name.clone(), |node| node.name.clone()),
             },
-            observed_generation: unit.map_or(row.generation, |unit| unit.generation),
-            incarnation: unit.filter(|_| is_up).and_then(|unit| unit.incarnation),
+            observed_generation,
+            incarnation: running.and_then(|unit| unit.incarnation),
             last_stop,
             agent: AgentStatus::default(),
             forwards: forwards
@@ -49,12 +69,14 @@ impl Node {
                     guest_port: forward.guest_port,
                 })
                 .collect(),
-            pending_restart: Vec::new(),
-            expires_at: None,
+            pending_restart,
+            expires_at,
             lock: row.lock,
-            conditions: Vec::new(),
-            user_data_digest: None,
-            abi: row.abi,
+            conditions,
+            user_data_digest: (definition.spec.cloud_init.as_ref())
+                .and_then(|cloud_init| cloud_init.user_data.as_ref())
+                .map(|data| Blake3::of(data.as_bytes())),
+            abi: definition.abi.clone(),
         };
         Ok(Vm {
             kind: Kind::Vm,
@@ -63,15 +85,105 @@ impl Node {
                 name: row.name,
                 project: Some(row.project),
                 labels: row.labels,
-                generation: row.generation,
+                generation: definition.generation,
                 resource_version: stored.version.0.to_string(),
-                managed_by: None,
+                managed_by: row.manager,
                 created_at: row.created_at,
                 owner: OwnerInfo::of(&row.chain),
             },
-            spec: row.spec,
+            spec: row.definition.spec,
             status,
         })
+    }
+
+    /// How the last run of a VM that is down ended.
+    pub async fn stop_of(
+        &self,
+        row: &VmRow,
+        requested: bool,
+    ) -> Result<Option<StopRecord>, Problem> {
+        let known = row.last_stop.as_ref();
+        let not_told = |reason, detail: String| {
+            let unseen = |run: &Incarnation| known.is_none_or(|known| known.incarnation != *run);
+            row.last_run.filter(unseen).map(|incarnation| StopRecord {
+                reason,
+                detail,
+                incarnation,
+                at: self.deps.clock.now(),
+            })
+        };
+        let request = CoreRequest::ExitRecord { vm: row.id };
+        let exit = match self.deps.host.call(request.into()).await {
+            Ok(HostReply::Exit(Some(exit))) => Ok(exit),
+            // The host forgets how its VMs ended when it boots.
+            Ok(HostReply::Exit(None)) => Err(not_told(
+                StopReason::HostShutdown,
+                "the host went down".into(),
+            )),
+            Ok(_) => return Err(unexpected()),
+            // It stays damaged, and the VM must not stay down for that.
+            Err(refusal) if refusal.kind == RefusalKind::Invalid => {
+                Err(not_told(StopReason::Unknown, refusal.message))
+            }
+            Err(refusal) => return Err(host_problem(refusal)),
+        };
+        let exit = match exit {
+            Ok(exit) => exit,
+            Err(stop) => return Ok(stop.or_else(|| row.last_stop.clone())),
+        };
+        if let Some(known) = known.filter(|known| known.incarnation == exit.incarnation) {
+            return Ok(Some(known.clone()));
+        }
+        let requested = requested || row.desired_power == DesiredPower::Stopped;
+        Ok(Some(Self::stop_record(&exit, requested)))
+    }
+
+    /// Writes down why a VM is down, because the host forgets it at the next start.
+    pub async fn note_stop(
+        self: &Arc<Self>,
+        vm: VmId,
+        requested: bool,
+    ) -> Result<Option<StopRecord>, Problem> {
+        let stored = match self.row(vm).await {
+            Ok(stored) => stored,
+            Err(problem) if problem.code == ProblemCode::NotFound => return Ok(None),
+            Err(problem) => return Err(problem),
+        };
+        let (version, row) = (stored.version, stored.record);
+        let stop = self.stop_of(&row, requested).await?;
+        if stop == row.last_stop && row.running.is_none() {
+            return Ok(stop);
+        }
+        let (now, last_stop, node) = (self.deps.clock.now(), stop.clone(), self.clone());
+        let write = self.deps.store.write(move |tx| {
+            let stored = tx.get::<VmRow>(&vm.to_string())?;
+            let Some(stored) = stored.filter(|stored| stored.version == version) else {
+                // The next look at the VM finds the same.
+                return Ok(());
+            };
+            let mut row = stored.record;
+            row.running = None;
+            row.last_stop = last_stop;
+            tx.put(&row, Expect::Version(version))?;
+            if let Some(stop) = &row.last_stop {
+                let message = format!("stopped ({}): {}", stop.reason, stop.detail);
+                tx.append_event(event(&row, now, EventAction::Status, &message))?;
+            }
+            node.state().ledger.adopt(vm, row.holding());
+            Ok(())
+        });
+        write.await?;
+        Ok(stop)
+    }
+
+    fn stop_record(exit: &ExitRecord, requested: bool) -> StopRecord {
+        let (reason, detail) = cause(exit, requested);
+        StopRecord {
+            reason,
+            detail,
+            incarnation: exit.incarnation,
+            at: exit.at,
+        }
     }
 }
 
@@ -82,34 +194,17 @@ fn phase(row: &VmRow, unit: Option<&UnitState>) -> VmPhase {
         ActiveState::Deactivating => VmPhase::Stopping,
         ActiveState::Failed => VmPhase::Failed,
         ActiveState::Inactive => {
-            let creates = |reason: &str| reason == OpKind::Create.key();
-            if row.lock.as_ref().is_some_and(|lock| creates(&lock.reason)) {
+            let makes = |reason: &str| {
+                [OpKind::Create, OpKind::Clone]
+                    .map(OpKind::key)
+                    .contains(&reason)
+            };
+            let is_new = row.definition.launch.0 == 1 && row.last_stop.is_none();
+            if is_new && row.lock.as_ref().is_some_and(|lock| makes(&lock.reason)) {
                 VmPhase::Pending
             } else {
                 VmPhase::Stopped
             }
         }
-    }
-}
-
-fn stop_record(exit: &ExitRecord, desired: DesiredPower) -> StopRecord {
-    let requested = desired == DesiredPower::Stopped;
-    let reason = match (exit.oom, exit.code) {
-        (true, _) => StopReason::OutOfMemory,
-        (_, Some(0)) if requested => StopReason::Requested,
-        (_, Some(0)) => StopReason::Guest,
-        (_, None) if requested => StopReason::Forced,
-        _ => StopReason::Crashed,
-    };
-    let detail = match (exit.code, exit.signal) {
-        (Some(code), _) => format!("the VMM exited with status {code}"),
-        (_, Some(signal)) => format!("signal {signal} ended the VMM"),
-        _ => String::new(),
-    };
-    StopRecord {
-        reason,
-        detail,
-        incarnation: exit.incarnation,
-        at: exit.at,
     }
 }

@@ -1,21 +1,22 @@
-use std::{
-    collections::BTreeMap,
-    net::{Ipv4Addr, SocketAddrV4},
-};
+use std::{collections::BTreeMap, net::SocketAddrV4};
 
-use berth_api::{DesiredPower, LockInfo, Operation};
-use berth_auth::{OwnerChain, Signed, Target, VmClassTag};
-use berth_fleet_core::{Capacity, VmRecord, requirements};
+use berth_api::{
+    Condition, DesiredPower, LockInfo, OpKind, OpState, Operation, Problem, StopRecord,
+};
+use berth_auth::{OwnerChain, RequestTarget, Signed, Target, VmClassTag};
+use berth_fleet_core::{CallerEvidence, Capacity, VmRecord, requirements};
 use berth_node_core::{Demand, Holding, HostPort, PortDemand};
-use berth_ops::{StepRecord, VmOp};
-use berth_spec::{AbiPin, GuestIdentity, VmSpec};
+use berth_ops::{OwnVolume, StepRecord, StepState, VmOp, may_have_worked};
+use berth_privd_proto::UnitState;
+use berth_spec::{AbiPin, GuestIdentity, ImageRef, VmClass, VmSpec};
 use berth_store::Record;
 use berth_types::{
-    Blake3, Generation, Incarnation, Labels, Name, NodeId, UnixMillis, VmId, VolumeId,
+    Blake3, Generation, GiB, ImageFormat, Incarnation, Labels, Millis, Name, NodeId, OperationId,
+    RuntimeId, Sha256, UnixMillis, VmId, VolumeId,
 };
 use serde::{Deserialize, Serialize};
 
-use crate::origin;
+use crate::{operations::Change, origin};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -24,8 +25,11 @@ pub struct VmRow {
     pub name: Name,
     pub project: Name,
     pub labels: Labels,
-    pub spec: VmSpec,
-    pub generation: Generation,
+    /// Who may change the VM without being asked twice, such as `nix`.
+    pub manager: Option<Name>,
+    pub definition: Definition,
+    /// What the VM runs with, while that is not its definition.
+    pub running: Option<RunningAs>,
     pub desired_power: DesiredPower,
     pub created_at: UnixMillis,
     pub chain: OwnerChain,
@@ -34,14 +38,118 @@ pub struct VmRow {
     /// Who asked for the VM, and the digest of the request.
     pub asked_by: String,
     pub body: Blake3,
+    /// Absent for a clone, which only its own node decides about.
+    pub evidence: Option<CallerEvidence>,
+    /// Volumes with data of the guest that no disk uses any more. They go with the VM.
+    pub unused: Vec<OwnVolume>,
+    /// Volumes to give up as soon as the VM is down: of others, or never used.
+    pub drop: Vec<OwnVolume>,
+    /// The latest start that this node saw.
+    pub last_run: Option<Incarnation>,
+    pub last_stop: Option<StopRecord>,
+    /// Why the last operation failed.
+    pub failure: Option<Condition>,
+    pub lock: Option<LockInfo>,
+}
+
+/// What a VM is from its next start on. A change that fails puts the earlier one back.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Definition {
+    /// Rises with every change of the spec.
+    pub generation: Generation,
+    /// Which launch file of the host this is. It also rises when only the runtime or a port changes.
+    pub launch: Generation,
+    pub spec: VmSpec,
     pub identity: GuestIdentity,
     pub nvram: VolumeId,
-    pub disks: BTreeMap<Name, VolumeId>,
+    /// The volume that the NVRAM of a clone was copied from.
+    pub nvram_from: Option<VolumeId>,
+    pub seed: Option<VolumeId>,
+    pub disks: BTreeMap<Name, DiskRow>,
     /// Where the forwards of the spec listen, in its order.
     pub forwards: Vec<SocketAddrV4>,
-    /// Absent until the first launch file is made.
+    /// The content of every image that the spec names.
+    pub pins: BTreeMap<Name, Sha256>,
+    /// The virtual hardware that the guest sees.
     pub abi: Option<AbiPin>,
-    pub lock: Option<LockInfo>,
+    pub runtime: RuntimeId,
+    /// Whether the host has it for sure.
+    pub applied: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DiskRow {
+    pub volume: VolumeId,
+    pub made: Made,
+    /// Not known until the image is here, if the spec does not say it.
+    pub size: Option<GiB>,
+    pub base: Option<Base>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Made {
+    ForTheVm,
+    /// It existed before, and outlives the VM.
+    Attached,
+    CopiedFrom(VolumeId),
+}
+
+/// The image under a disk.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Base {
+    pub digest: Sha256,
+    /// Not known until the image is here.
+    pub format: Option<ImageFormat>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RunningAs {
+    pub generation: Generation,
+    pub launch: Generation,
+    pub spec: VmSpec,
+    pub disks: BTreeMap<Name, DiskRow>,
+}
+
+impl DiskRow {
+    pub fn own(&self) -> OwnVolume {
+        OwnVolume {
+            id: self.volume,
+            keep: self.made == Made::Attached,
+        }
+    }
+}
+
+impl Definition {
+    pub fn pin(&self, image: &ImageRef) -> Option<Sha256> {
+        match image {
+            ImageRef::Name(name) => self.pins.get(name).copied(),
+            ImageRef::Digest(digest) => Some(*digest),
+        }
+    }
+
+    /// Every volume that it uses.
+    pub fn volumes(&self) -> Vec<OwnVolume> {
+        let made = [Some(self.nvram), self.seed].into_iter().flatten();
+        made.map(|id| OwnVolume { id, keep: false })
+            .chain(self.disks.values().map(DiskRow::own))
+            .collect()
+    }
+
+    fn ports(&self) -> Vec<HostPort> {
+        let ports = self.spec.forwards().zip(&self.forwards);
+        ports
+            .map(|((_, _, forward), host)| HostPort {
+                protocol: forward.protocol,
+                address: *host.ip(),
+                port: host.port(),
+            })
+            .collect()
+    }
 }
 
 impl Record for VmRow {
@@ -54,52 +162,156 @@ impl Record for VmRow {
 }
 
 impl VmRow {
+    pub fn spec(&self) -> &VmSpec {
+        &self.definition.spec
+    }
+
+    /// Everything on this node that belongs to the VM.
+    pub fn volumes(&self) -> Vec<OwnVolume> {
+        let mut volumes = self.definition.volumes();
+        let known: Vec<_> = volumes.iter().map(|own| own.id).collect();
+        let unused = self.unused.iter().chain(&self.drop);
+        volumes.extend(unused.filter(|own| !known.contains(&own.id)));
+        volumes
+    }
+
+    pub fn is_named(&self, project: &Name, name: &Name) -> bool {
+        (&self.project, &self.name) == (project, name)
+    }
+
+    /// Notes which run of the VM is up. What an earlier definition needed is over with its run.
+    pub fn follow(&mut self, up: Option<&UnitState>) {
+        let earlier = self.running.take();
+        self.running =
+            earlier.filter(|earlier| up.is_some_and(|unit| unit.generation == earlier.launch));
+        self.last_run = up.and_then(|unit| unit.incarnation).or(self.last_run);
+    }
+
+    /// Makes the record agree with what an operation left on the host.
+    pub fn settle(&mut self, done: &OperationRow) {
+        // A deletion that got no further than the volumes did nothing to the VM.
+        if done.op.kind() == OpKind::Delete && done.reached("stop", &StepState::Intent) {
+            self.desired_power = DesiredPower::Stopped;
+        }
+        let Some(define) = done.op.define() else {
+            return;
+        };
+        let before = done.before.as_ref();
+        match before.filter(|_| !may_have_worked("apply", &done.journal)) {
+            Some(before) => {
+                self.definition = before.definition.clone();
+                self.signed = before.signed.clone();
+                if !done.volumes_are_undone() {
+                    self.drop.extend(&define.volumes);
+                }
+            }
+            None => self.definition.applied = done.reached("apply", &StepState::Done),
+        }
+        if done.reached("drop", &StepState::Done) {
+            self.drop.retain(|own| !define.drop.contains(own));
+        }
+    }
+
     pub fn holding(&self) -> Holding {
-        let ports = self.spec.forwards().zip(&self.forwards);
         Holding {
             origin: origin(&self.asked_by, &self.body),
-            capacity: capacity(&self.spec),
-            ports: ports
-                .map(|((_, _, forward), host)| HostPort {
-                    protocol: forward.protocol,
-                    address: *host.ip(),
-                    port: host.port(),
-                })
-                .collect(),
+            capacity: self.capacity(),
+            ports: self.definition.ports(),
+        }
+    }
+
+    /// A running VM has what it was started with until it stops.
+    pub fn capacity(&self) -> Capacity {
+        let next = capacity(&self.definition.spec, &self.definition.disks);
+        self.running.as_ref().map_or(next, |running| {
+            let now = capacity(&running.spec, &running.disks);
+            Capacity {
+                vcpus: next.vcpus.max(now.vcpus),
+                memory: next.memory.max(now.memory),
+                disk: next.disk.max(now.disk),
+            }
+        })
+    }
+
+    pub fn demand(&self) -> Demand {
+        Demand {
+            capacity: self.capacity(),
+            ports: wanted_ports(self.spec()),
         }
     }
 
     pub fn target(&self, node: NodeId, incarnation: Option<Incarnation>) -> Target {
         let mut target = Target::vm(self.id, node, self.project.clone(), self.chain.clone());
-        target.class = Some(self.spec.class.into());
+        target.class = Some(self.spec().class.into());
         target.incarnation = incarnation;
+        target.managed_by = self.manager.clone();
         target
+    }
+
+    pub fn ttl(&self) -> Option<Millis> {
+        let seconds = self.spec().ttl_seconds?;
+        Some(Millis(seconds.saturating_mul(1_000)))
+    }
+
+    pub fn expires_at(&self) -> Option<UnixMillis> {
+        self.ttl().map(|ttl| self.created_at.after(ttl))
+    }
+
+    /// The node that the request for the VM came in at.
+    pub fn entry_node(&self) -> Option<NodeId> {
+        let proof = self.evidence.as_ref()?.proof.peek_unverified().ok()?;
+        match proof.target {
+            RequestTarget::Place { via, .. } => Some(via),
+            _ => None,
+        }
     }
 }
 
-fn capacity(spec: &VmSpec) -> Capacity {
-    requirements(spec, &BTreeMap::new()).capacity
+/// The disks count with their full size, although the files grow only as the guest writes. Only
+/// the default pool is counted: the ledger knows the size of no other.
+pub fn capacity(spec: &VmSpec, disks: &BTreeMap<Name, DiskRow>) -> Capacity {
+    let default = Name::default_storage();
+    let made = (spec.disks.iter())
+        .filter(|(_, disk)| disk.storage == default)
+        .filter_map(|(name, disk)| match disks.get(name) {
+            Some(row) if row.made == Made::Attached => None,
+            Some(row) => row.size.or(disk.size),
+            None => disk.size,
+        });
+    Capacity {
+        disk: made.fold(GiB(0), GiB::saturating_add),
+        ..requirements(spec, &BTreeMap::new()).capacity
+    }
 }
 
-pub fn demand(spec: &VmSpec) -> Demand {
+pub fn wanted_ports(spec: &VmSpec) -> Vec<PortDemand> {
     let ports = spec.forwards().map(|(_, _, forward)| PortDemand {
         protocol: forward.protocol,
         address: forward.host_address,
         port: forward.host_port,
     });
-    Demand {
-        capacity: capacity(spec),
-        ports: ports.collect(),
-    }
+    ports.collect()
 }
 
 pub fn addresses(ports: &[HostPort]) -> Vec<SocketAddrV4> {
-    let address = |port: &HostPort| -> (Ipv4Addr, u16) { (port.address, port.port) };
-    ports
-        .iter()
-        .map(address)
-        .map(|(ip, port)| SocketAddrV4::new(ip, port))
-        .collect()
+    let address = |port: &HostPort| SocketAddrV4::new(port.address, port.port);
+    ports.iter().map(address).collect()
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Before {
+    pub definition: Definition,
+    pub signed: Signed<VmRecord>,
+}
+
+impl Before {
+    pub fn of(row: &VmRow) -> Self {
+        Self {
+            definition: row.definition.clone(),
+            signed: row.signed.clone(),
+        }
+    }
 }
 
 /// An operation with everything that is needed to continue it after a crash.
@@ -109,6 +321,8 @@ pub struct OperationRow {
     pub operation: Operation,
     pub op: VmOp,
     pub journal: Vec<StepRecord>,
+    /// What comes back if the new definition does not reach the host.
+    pub before: Option<Box<Before>>,
     /// The VM may be gone before anybody asks how its deletion went.
     pub project: Name,
     pub chain: OwnerChain,
@@ -125,6 +339,66 @@ impl Record for OperationRow {
 }
 
 impl OperationRow {
+    /// The operation holds the lock of the VM until it ends.
+    pub fn new(id: OperationId, node: NodeId, row: &mut VmRow, change: Change) -> Self {
+        let Change { op, before } = change;
+        let now = id.time();
+        row.lock = Some(LockInfo {
+            operation: id,
+            since: now,
+            reason: op.kind().to_string(),
+        });
+        Self {
+            operation: Operation {
+                id,
+                node,
+                vm: Some(row.id),
+                kind: op.kind(),
+                state: OpState::Running,
+                error: None,
+                steps: Vec::new(),
+                created_at: now,
+                finished_at: None,
+            },
+            op,
+            journal: Vec::new(),
+            before: before.map(Box::new),
+            project: row.project.clone(),
+            chain: row.chain.clone(),
+            sandbox: row.spec().class == VmClass::Sandbox,
+        }
+    }
+
+    pub fn end(&mut self, now: UnixMillis, error: Option<Problem>) {
+        self.operation.finished_at = Some(now);
+        self.operation.state = match error {
+            None => OpState::Succeeded,
+            Some(_) => OpState::Failed,
+        };
+        self.operation.error = error;
+    }
+
+    pub const fn makes_vm(&self) -> bool {
+        matches!(self.op, VmOp::Create { .. } | VmOp::Clone { .. })
+    }
+
+    /// Whether the VM is gone now that the operation ended. A failed create that could not be
+    /// undone completely leaves the VM, so that deleting it can try again.
+    pub fn leaves_no_vm(&self) -> bool {
+        match (self.op.kind(), self.operation.state) {
+            (OpKind::Delete, state) => state == OpState::Succeeded,
+            (OpKind::Create | OpKind::Clone, OpState::Failed) => {
+                !self.reached("apply", &StepState::Done) && self.volumes_are_undone()
+            }
+            _ => false,
+        }
+    }
+
+    fn volumes_are_undone(&self) -> bool {
+        !self.reached("volumes", &StepState::Intent)
+            || self.reached("volumes", &StepState::RolledBack)
+    }
+
     pub fn target(&self) -> Target {
         let (project, chain) = (self.project.clone(), self.chain.clone());
         let mut vm = Target::vm(self.op.vm(), self.operation.node, project, chain);
@@ -134,5 +408,35 @@ impl OperationRow {
             VmClassTag::Pet
         });
         Target::operation(self.operation.id, vm)
+    }
+
+    pub fn reached(&self, step: &str, wanted: &StepState) -> bool {
+        self.journal
+            .iter()
+            .any(|record| record.step == step && record.state == *wanted)
+    }
+}
+
+/// Keeps the id of a VM that is gone from being used again: grants and owner chains may still name
+/// it.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Tombstone {
+    pub vm: VmId,
+    pub at: UnixMillis,
+    /// Whether the grants that the VM counted against know that it is gone.
+    pub released: bool,
+}
+
+impl Tombstone {
+    pub const KEPT: Millis = Millis(30 * 24 * 60 * 60 * 1_000);
+}
+
+impl Record for Tombstone {
+    const KIND: &'static str = "vm_tombstone";
+    const SCHEMA: u16 = 1;
+
+    fn key(&self) -> String {
+        self.vm.to_string()
     }
 }

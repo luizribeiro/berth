@@ -1,17 +1,24 @@
-use std::{sync::Arc, time::Duration};
+use std::{collections::BTreeSet, sync::Arc, time::Duration};
 
 use berth_api::{
-    EventAction, Kind, LockInfo, OpKind, OpState, Operation, Problem, ProblemCode, Step,
+    Condition, EventAction, Kind, LockInfo, OpKind, OpState, Operation, Problem, ProblemCode, Step,
 };
+use berth_fleet_core::ImageFacts;
 use berth_ops::{Effect, Saga, SagaIn, StepRecord, StepState, VmOp, VmSaga};
-use berth_service::failpoint;
+use berth_privd_proto::UnitState;
+use berth_service::{ImageSource, failpoint};
+use berth_spec::{DiskSource, ImageRef};
 use berth_store::{Expect, NewEvent, StoreError, Tx, Version, Versioned};
 use berth_types::{OperationId, UnixMillis, VmId};
 
 use crate::{
     Node, internal,
-    records::{OperationRow, VmRow},
+    platform::is_up,
+    records::{Before, OperationRow, Tombstone, VmRow},
 };
+
+/// Finished operations are for people who ask how something went, not a history.
+const KEPT_OPERATIONS: usize = 500;
 
 pub fn no_vm() -> Problem {
     Problem::new(ProblemCode::NotFound, "there is no such VM")
@@ -29,90 +36,151 @@ pub fn event(row: &VmRow, at: UnixMillis, action: EventAction, message: &str) ->
     }
 }
 
+pub fn locked(lock: &LockInfo) -> Problem {
+    let detail = format!("the operation {} is running", lock.operation);
+    Problem::new(ProblemCode::Locked, detail)
+}
+
+/// An operation, and what it replaces.
+pub struct Change {
+    pub op: VmOp,
+    pub before: Option<Before>,
+}
+
+impl From<VmOp> for Change {
+    fn from(op: VmOp) -> Self {
+        Self { op, before: None }
+    }
+}
+
+/// The sole right to drive an operation. Whoever drops it before the end leaves the operation to the
+/// next look at the VMs.
+pub struct Claim {
+    node: Arc<Node>,
+    operation: OperationId,
+}
+
+impl Drop for Claim {
+    fn drop(&mut self) {
+        self.node.state().running.remove(&self.operation);
+    }
+}
+
 impl Node {
     pub async fn row(&self, vm: VmId) -> Result<Versioned<VmRow>, Problem> {
         let key = vm.to_string();
-        let row = self
-            .deps
-            .store
-            .read(move |tx| tx.get::<VmRow>(&key))
-            .await?;
-        row.ok_or_else(no_vm)
+        let row = self.deps.store.read(move |tx| tx.get::<VmRow>(&key));
+        row.await?.ok_or_else(no_vm)
+    }
+
+    pub async fn rows(&self) -> Result<Vec<Versioned<VmRow>>, Problem> {
+        Ok(self.deps.store.read(|tx| tx.list::<VmRow>()).await?)
+    }
+
+    /// `None` if somebody drives the operation already.
+    pub fn claim(self: &Arc<Self>, operation: OperationId) -> Option<Claim> {
+        let is_new = self.state().running.insert(operation);
+        is_new.then(|| Claim {
+            node: self.clone(),
+            operation,
+        })
     }
 
     /// An operation that has not begun, and the lock that keeps others away from the VM until it
     /// ends.
-    pub fn operation(&self, row: &mut VmRow, op: VmOp) -> OperationRow {
-        let now = self.deps.clock.now();
-        let id = OperationId::new(now, rand::random());
-        row.lock = Some(LockInfo {
-            operation: id,
-            since: now,
-            reason: op.kind().to_string(),
-        });
-        OperationRow {
-            operation: Operation {
-                id,
-                node: self.deps.node.id,
-                vm: Some(row.id),
-                kind: op.kind(),
-                state: OpState::Running,
-                error: None,
-                steps: Vec::new(),
-                created_at: now,
-                finished_at: None,
-            },
-            op,
-            journal: Vec::new(),
-            project: row.project.clone(),
-            chain: row.chain.clone(),
-            sandbox: row.spec.class == berth_spec::VmClass::Sandbox,
-        }
+    pub fn operation(
+        self: &Arc<Self>,
+        row: &mut VmRow,
+        change: Change,
+    ) -> Result<(OperationRow, Claim), Problem> {
+        let id = OperationId::new(self.deps.clock.now(), rand::random());
+        let claim = self.claim(id);
+        let claim = claim.ok_or_else(|| internal("the id of an operation is taken"))?;
+        Ok((OperationRow::new(id, self.deps.node.id, row, change), claim))
     }
 
     /// Changes the record of a VM and starts an operation on it, unless another one is running.
+    /// `change` may take from the ledger: if nothing comes of it, the VM holds what it held before.
     pub async fn begin(
         self: &Arc<Self>,
         vm: VmId,
         if_match: Option<Version>,
-        change: impl FnOnce(&mut VmRow) -> Result<VmOp, Problem> + Send + 'static,
+        change: impl FnOnce(&mut VmRow) -> Result<Change, Problem> + Send + 'static,
     ) -> Result<Operation, Problem> {
         let node = self.clone();
-        let row = self
-            .deps
-            .store
-            .write(move |tx| {
-                let stored = tx.get::<VmRow>(&vm.to_string())?.ok_or_else(no_vm)?;
-                let mut row = stored.record;
-                if let Some(lock) = &row.lock {
-                    let detail = format!("the operation {} is running", lock.operation);
-                    return Err(Problem::new(ProblemCode::Locked, detail).into());
-                }
-                let op = change(&mut row)?;
-                let operation = node.operation(&mut row, op);
-                let expected = if_match.unwrap_or(stored.version);
-                tx.put(&row, Expect::Version(expected))?;
-                tx.put(&operation, Expect::Absent)?;
+        let begun = self.deps.store.write(move |tx| {
+            let stored = tx.get::<VmRow>(&vm.to_string())?.ok_or_else(no_vm)?;
+            if if_match.is_some_and(|expected| expected != stored.version) {
+                return Err(StoreError::Stale);
+            }
+            let mut row = stored.record;
+            if let Some(lock) = &row.lock {
+                return Err(locked(lock).into());
+            }
+            let change = change(&mut row)?;
+            let (operation, claim) = node.operation(&mut row, change)?;
+            tx.put(&row, Expect::Version(stored.version))?;
+            tx.put(&operation, Expect::Absent)?;
+            Ok((operation, claim))
+        });
+        match begun.await {
+            Ok((row, claim)) => {
+                let operation = row.operation.clone();
+                self.clone().run(row, claim);
                 Ok(operation)
-            })
-            .await?;
-        let operation = row.operation.clone();
-        self.clone().run(row);
-        Ok(operation)
+            }
+            Err(error) => {
+                self.hold_as_recorded(vm).await;
+                Err(error.into())
+            }
+        }
+    }
+
+    /// Whoever writes a record tells the ledger before anybody can read the record. Otherwise a
+    /// later change of the VM could be undone there.
+    async fn hold_as_recorded(self: &Arc<Self>, vm: VmId) {
+        let node = self.clone();
+        let held = self.deps.store.write(move |tx| {
+            if let Some(stored) = tx.get::<VmRow>(&vm.to_string())? {
+                node.state().ledger.adopt(vm, stored.record.holding());
+            }
+            Ok(())
+        });
+        if let Err(error) = held.await {
+            tracing::warn!(%vm, %error, "cannot give back what a VM did not get");
+        }
     }
 
     /// Goes on without the caller. After a crash, the next berthd continues from the journal.
-    pub fn run(self: Arc<Self>, row: OperationRow) {
+    pub fn run(self: Arc<Self>, row: OperationRow, claim: Claim) {
+        let id = row.operation.id;
         tokio::spawn(async move {
-            let id = row.operation.id;
-            if let Err(problem) = self.drive(row).await {
-                // The operation stays open, so a restart tries again.
-                tracing::error!(operation = %id, %problem, "cannot continue an operation");
+            let driven = self.drive(row).await;
+            drop(claim);
+            match driven {
+                Ok(()) => self.changed.notify_one(),
+                // The next look at the VM tries again, and an unlock gives it up.
+                Err(problem) => {
+                    tracing::error!(operation = %id, %problem, "cannot continue an operation");
+                }
             }
         });
     }
 
-    async fn drive(&self, row: OperationRow) -> Result<(), Problem> {
+    /// Continues an operation that nobody drives: berthd ended in the middle of it, or could not
+    /// write down how it went.
+    pub async fn pick_up(self: &Arc<Self>, id: OperationId) -> Result<(), Problem> {
+        let Some(claim) = self.claim(id) else {
+            return Ok(());
+        };
+        let row = self.operation_row(id).await?;
+        if row.operation.state == OpState::Running {
+            self.clone().run(row, claim);
+        }
+        Ok(())
+    }
+
+    async fn drive(self: &Arc<Self>, row: OperationRow) -> Result<(), Problem> {
         let (id, vm, kind) = (row.operation.id, row.op.vm(), row.op.kind());
         let mut saga = VmSaga::resume(&row.op, &row.journal);
         let mut input = SagaIn::Begin;
@@ -125,21 +193,55 @@ impl Node {
                 Effect::Host(request) => SagaIn::Host(self.deps.host.call(request).await),
                 Effect::Journal(record) => {
                     self.journal(id, &record).await?;
+                    if (record.step.as_str(), &record.state) == ("stop", &StepState::Done) {
+                        // The next look at the VM tries again, and the operation cannot wait.
+                        if let Err(problem) = self.note_stop(vm, true).await {
+                            tracing::warn!(%vm, %problem, "cannot tell why a VM ended");
+                        }
+                    }
                     reached(kind, &record).await;
                     SagaIn::Journaled
                 }
-                Effect::Render(_) => SagaIn::Rendered(self.render(vm).await),
-                Effect::EnsureImage(_) => {
-                    SagaIn::Image(Err(Problem::not_implemented("disks from images")))
-                }
+                Effect::Render(facts) => SagaIn::Rendered(self.render(&row.op, facts).await),
+                Effect::EnsureImage(image) => SagaIn::Image(self.ensure_image(vm, &image).await),
                 Effect::Wait(time) => {
                     tokio::time::sleep(Duration::from_millis(time.0)).await;
                     SagaIn::Tick
                 }
-                Effect::Vmm(_) => return Err(internal("no VMM is connected")),
+                Effect::Vmm(command) => SagaIn::VmmReply(self.command(vm, command).await),
                 Effect::Finish(result) => return self.finish(id, result).await,
             };
         }
+    }
+
+    /// Gets an image, if necessary from the node that asked for the VM.
+    async fn ensure_image(&self, vm: VmId, image: &ImageRef) -> Result<ImageFacts, Problem> {
+        let row = self.row(vm).await?.record;
+        let pin = row.definition.pin(image).ok_or_else(|| {
+            let detail = format!("the request does not say which content {image} stands for");
+            Problem::new(ProblemCode::PinMismatch, detail)
+        })?;
+        let source = row
+            .entry_node()
+            .filter(|node| *node != self.deps.node.id)
+            .map(ImageSource::Node);
+        // Each pool has images of its own.
+        let pools: BTreeSet<_> = (row.spec().disks.values())
+            .filter(|disk| disk.source == DiskSource::Image(image.clone()))
+            .map(|disk| &disk.storage)
+            .collect();
+        let storage = self.deps.late.storage()?;
+        let mut found = None;
+        for pool in pools {
+            let facts = storage.ensure_image(image, pin, pool, source.as_slice());
+            found = Some(facts.await?);
+        }
+        let facts = found.ok_or_else(|| internal("no disk needs the image"))?;
+        if facts.digest != pin {
+            let detail = format!("{image} is not the image that the request was made for");
+            return Err(Problem::new(ProblemCode::PinMismatch, detail));
+        }
+        Ok(facts)
     }
 
     async fn journal(&self, id: OperationId, record: &StepRecord) -> Result<(), Problem> {
@@ -176,53 +278,110 @@ impl Node {
         Ok(self.deps.store.write(write).await.map(|_| ())?)
     }
 
-    async fn finish(&self, id: OperationId, result: Result<(), Problem>) -> Result<(), Problem> {
+    async fn finish(
+        self: &Arc<Self>,
+        id: OperationId,
+        result: Result<(), Problem>,
+    ) -> Result<(), Problem> {
+        // Written together with the end, so that the version of the VM then stays what it is.
+        let units = self.units().await.ok();
+        let node = self.clone();
+        let written = self.deps.store.write(move |tx| {
+            let units = units.as_deref();
+            node.write_end(tx, id, result, units)
+        });
+        Ok(written.await?)
+    }
+
+    fn write_end(
+        &self,
+        tx: &mut Tx<'_>,
+        id: OperationId,
+        result: Result<(), Problem>,
+        units: Option<&[UnitState]>,
+    ) -> Result<(), StoreError> {
         let now = self.deps.clock.now();
-        let gone = self
-            .deps
-            .store
-            .write(move |tx| {
-                let failed = result.is_err();
-                let message = match &result {
-                    Ok(()) => "succeeded".to_owned(),
-                    Err(problem) => format!("failed: {}", problem.detail),
-                };
-                let done = change(tx, id, |row| {
-                    row.operation.finished_at = Some(now);
-                    row.operation.error = result.err();
-                    row.operation.state = if failed {
-                        OpState::Failed
-                    } else {
-                        OpState::Succeeded
-                    };
-                })?;
-                let vm = done.op.vm();
-                let Some(stored) = tx.get::<VmRow>(&vm.to_string())? else {
-                    return Ok(None);
-                };
-                let mut row = stored.record;
-                let kind = done.op.kind();
-                let message = format!("{kind} {message}");
-                let gone = match kind {
-                    OpKind::Delete => !failed,
-                    OpKind::Create => failed && left_nothing(&done.journal),
-                    _ => false,
-                };
-                if gone {
-                    tx.delete::<VmRow>(&vm.to_string(), Expect::Version(stored.version))?;
-                    tx.append_event(event(&row, now, EventAction::Deleted, &message))?;
-                    return Ok(Some(vm));
-                }
-                row.lock = None;
-                tx.put(&row, Expect::Version(stored.version))?;
-                tx.append_event(event(&row, now, EventAction::Status, &message))?;
-                Ok(None)
-            })
-            .await?;
-        if let Some(vm) = gone {
+        let problem = result.err();
+        let done = change(tx, id, |row| row.end(now, problem.clone()))?;
+        forget_old_operations(tx)?;
+        if let Some(source) = done.op.source() {
+            unlock(tx, source, id)?;
+        }
+        let (vm, kind) = (done.op.vm(), done.op.kind());
+        let Some(stored) = tx.get::<VmRow>(&vm.to_string())? else {
+            return Ok(());
+        };
+        let mut row = stored.record;
+        let message = match &problem {
+            None => format!("{kind} succeeded"),
+            Some(problem) => format!("{kind} failed: {}", problem.detail),
+        };
+        if done.leaves_no_vm() {
+            bury(tx, &row, stored.version, now)?;
+            tx.append_event(event(&row, now, EventAction::Deleted, &message))?;
             self.state().ledger.release(&vm);
+        } else {
+            row.settle(&done);
+            if let Some(units) = units {
+                row.follow(units.iter().find(|unit| unit.vm == vm && is_up(unit)));
+            }
+            row.lock = None;
+            row.failure = problem.map(|problem| failure(kind, &problem, now));
+            tx.put(&row, Expect::Version(stored.version))?;
+            tx.append_event(event(&row, now, EventAction::Status, &message))?;
+            self.state().ledger.adopt(vm, row.holding());
         }
         Ok(())
+    }
+
+    /// Gives up an operation that nothing drives any more.
+    pub async fn unlock(self: &Arc<Self>, vm: VmId) -> Result<Versioned<VmRow>, Problem> {
+        let stored = self.row(vm).await?;
+        let Some(lock) = &stored.record.lock else {
+            return Ok(stored);
+        };
+        let _claim = self.claim(lock.operation).ok_or_else(|| locked(lock))?;
+        // It may have ended just now.
+        if self.operation_row(lock.operation).await?.operation.state == OpState::Running {
+            let given_up = Problem::new(ProblemCode::Conflict, "somebody released the lock");
+            self.finish(lock.operation, Err(given_up)).await?;
+        }
+        self.row(vm).await
+    }
+
+    /// Tells the grants that the VMs counted against that these are gone. Repeated until it works,
+    /// because a grant would lose capacity for good.
+    pub async fn release_grants(&self) -> Result<(), Problem> {
+        let buried = self.deps.store.read(|tx| tx.list::<Tombstone>()).await?;
+        let buried = buried.into_iter().map(|stored| stored.record);
+        let mut result = Ok(());
+        for tombstone in buried.filter(|tombstone| !tombstone.released) {
+            // The home of another grant may answer.
+            let released = self.release_grant(tombstone).await;
+            result = result.and(released);
+        }
+        result
+    }
+
+    async fn release_grant(&self, tombstone: Tombstone) -> Result<(), Problem> {
+        self.deps.late.workload()?.release(tombstone.vm).await?;
+        let released = Tombstone {
+            released: true,
+            ..tombstone
+        };
+        let write = move |tx: &mut Tx<'_>| tx.put(&released, Expect::Any);
+        self.deps.store.write(write).await?;
+        Ok(())
+    }
+}
+
+/// What a VM shows for as long as nothing worked since.
+pub fn failure(kind: OpKind, problem: &Problem, now: UnixMillis) -> Condition {
+    Condition {
+        kind: kind.to_string(),
+        ok: false,
+        message: problem.detail.clone(),
+        since: now,
     }
 }
 
@@ -240,16 +399,48 @@ fn change(
     Ok(row)
 }
 
-/// Whether a failed create was undone completely. Otherwise the VM stays, so that deleting it can
-/// try again.
-fn left_nothing(journal: &[StepRecord]) -> bool {
-    let has = |step: &str, state: &StepState| {
-        journal
-            .iter()
-            .any(|record| record.step == step && record.state == *state)
+fn unlock(tx: &mut Tx<'_>, vm: VmId, id: OperationId) -> Result<(), StoreError> {
+    let Some(stored) = tx.get::<VmRow>(&vm.to_string())? else {
+        return Ok(());
     };
-    !has("apply", &StepState::Done)
-        && (!has("volumes", &StepState::Intent) || has("volumes", &StepState::RolledBack))
+    let mut row = stored.record;
+    if row.lock.as_ref().is_some_and(|lock| lock.operation == id) {
+        row.lock = None;
+        tx.put(&row, Expect::Version(stored.version))?;
+    }
+    Ok(())
+}
+
+fn forget_old_operations(tx: &mut Tx<'_>) -> Result<(), StoreError> {
+    let operations = tx.list::<OperationRow>()?;
+    let finished: Vec<_> = (operations.iter())
+        .filter(|stored| stored.record.operation.state != OpState::Running)
+        .collect();
+    // The ids sort by time.
+    for old in finished.iter().rev().skip(KEPT_OPERATIONS) {
+        // A repeated create is answered with it.
+        if old.record.makes_vm() && tx.get::<VmRow>(&old.record.op.vm().to_string())?.is_some() {
+            continue;
+        }
+        let id = old.record.operation.id.to_string();
+        tx.delete::<OperationRow>(&id, Expect::Version(old.version))?;
+    }
+    Ok(())
+}
+
+fn bury(tx: &mut Tx<'_>, row: &VmRow, version: Version, now: UnixMillis) -> Result<(), StoreError> {
+    tx.delete::<VmRow>(&row.id.to_string(), Expect::Version(version))?;
+    for old in tx.list::<Tombstone>()? {
+        if old.record.released && old.record.at.after(Tombstone::KEPT) <= now {
+            tx.delete::<Tombstone>(&old.record.vm.to_string(), Expect::Any)?;
+        }
+    }
+    let tombstone = Tombstone {
+        vm: row.id,
+        at: now,
+        released: false,
+    };
+    tx.put(&tombstone, Expect::Any).map(|_| ())
 }
 
 async fn reached(kind: OpKind, record: &StepRecord) {

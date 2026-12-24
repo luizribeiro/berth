@@ -1,41 +1,41 @@
 //! Owns the records of the VMs that run here. VMMs are systemd units, so they outlive this process.
 
 mod admission;
+mod definition;
+mod link;
 mod operations;
 mod platform;
+mod reconcile;
+mod reconfigure;
 mod records;
-mod render;
 mod view;
 mod vms;
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 
-use berth_api::{OpState, Problem, ProblemCode};
+use berth_api::{Problem, ProblemCode};
 use berth_auth::{Principal, SystemAuthority};
 use berth_node_core::{Ledger, Origin};
 use berth_service::{Admission, Deps, VmService};
-use berth_types::{Blake3, VmId};
+use berth_types::{Blake3, OperationId, VmId};
+use tokio::sync::Notify;
 
 use admission::Pending;
 use platform::Platform;
-use records::{OperationRow, VmRow};
+use records::VmRow;
 
 pub struct NodeServices {
     pub vms: Arc<dyn VmService>,
     pub admission: Arc<dyn Admission>,
 }
 
-/// Counts what the VMs of this node hold, and continues the operations that were cut short.
-/// `authority` lets the node act on its own: it ends VMs whose time is up, and restarts others.
-pub async fn new(deps: Deps, authority: SystemAuthority) -> Result<NodeServices, Problem> {
+/// Counts what the VMs of this node hold, and looks after them from then on.
+pub async fn new(deps: Deps, _authority: SystemAuthority) -> Result<NodeServices, Problem> {
     let platform = Platform::detect(&deps).await?;
-    let (vms, operations) = deps
-        .store
-        .read(|tx| Ok((tx.list::<VmRow>()?, tx.list::<OperationRow>()?)))
-        .await?;
+    let vms = deps.store.read(|tx| tx.list::<VmRow>()).await?;
     let mut ledger = Ledger::new(platform.capacity, DYNAMIC_PORTS);
     for vm in vms {
         ledger.adopt(vm.record.id, vm.record.holding());
@@ -43,18 +43,15 @@ pub async fn new(deps: Deps, authority: SystemAuthority) -> Result<NodeServices,
     let node = Arc::new(Node {
         state: Mutex::new(State {
             ledger,
+            running: BTreeSet::new(),
             pending: BTreeMap::new(),
             last_advert: 0,
         }),
+        changed: Arc::default(),
         platform,
         deps,
-        _authority: authority,
     });
-    for row in operations {
-        if row.record.operation.state == OpState::Running {
-            node.clone().run(row.record);
-        }
-    }
+    node.look_after();
     let node = Arc::new(Handle(node));
     Ok(NodeServices {
         vms: node.clone(),
@@ -80,18 +77,22 @@ struct Node {
     deps: Deps,
     platform: Platform,
     state: Mutex<State>,
-    _authority: SystemAuthority,
+    /// Something ended or changed that the node may have to act on.
+    changed: Arc<Notify>,
 }
 
 struct State {
     ledger: Ledger,
+    /// The operations that this process drives.
+    running: BTreeSet<OperationId>,
     /// Creates that this node promised to accept.
     pending: BTreeMap<VmId, Pending>,
     last_advert: u64,
 }
 
 impl Node {
-    /// Never held across an await.
+    /// Never held across an await. The thread of the store takes it too, so nobody may wait for the
+    /// store with it.
     fn state(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }

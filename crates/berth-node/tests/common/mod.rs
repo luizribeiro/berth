@@ -1,0 +1,999 @@
+//! A node with a pretended host, and stand-ins for the services that other crates have.
+// Every test file uses a part of this.
+#![allow(dead_code)]
+
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    io,
+    net::{SocketAddr, TcpListener},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::{Duration, Instant},
+};
+
+use async_trait::async_trait;
+use berth_api::{
+    Applied, AuditRecord, CloneVm, CreateVm, Image, ImageSpec, ImageState, ImageStatus, Kind,
+    LeaseReply, LeaseRequest, Metadata, OpState, Operation, PatchVm, Problem, ProblemCode,
+    PutRequest, Quota, SelfInfo, SelfMetadata, SettleRequest, StoragePool, StoragePoolSpec,
+    UnleaseRequest, Vm, VmCreated, Volume, VolumeSpec, VolumeStatus, find,
+};
+use berth_auth::{
+    AccessRequest, AuthContext, BodyDigest, ChannelPrincipal, Demand, Lease, MAX_PROOF_LIFETIME,
+    Permit, Principal, RequestProof, RequestTarget, Signed, Signer, SignerId, SoftwareKey,
+    SystemAuthority, Target, Use, WorkloadId, authorize, headers_digest,
+};
+use berth_fleet_core::{
+    CallerEvidence, CommitReply, ImageFacts, ReserveReply, ReserveRequest, VmRecord,
+};
+use berth_host::{FakeEffects, HostEffects};
+use berth_hostfx::{Bundle, Paths, UnitKind, prepare_user};
+use berth_privd_proto::{
+    ActiveState, AdmitImage, CoreRequest, HostMode, HostReply, HostRequest, HostResult, PoolId,
+    StorageRequest, UnitVerb, VolumeOp,
+};
+use berth_service::{
+    Admission, Backend, BoxRead, Clock, Deps, GuestRefusals, ImageContent, ImageSource,
+    ImportImage, KeptVolume, Late, Needs, NodeConfig, NodeIdentity, PowerOptions, PowerVerb,
+    Services, StorageService, SystemClock, VmService, VolumeBase, WorkloadService, WriteOptions,
+};
+use berth_spec::{CloudInitSpec, ImageRef, VmPhase};
+use berth_store::{Expect, Record, Store};
+use berth_transport::{BoxIo, MemoryTransport};
+use berth_types::{
+    Blake3, Bytes64, Generation, GiB, GuestMetadata, ImageFormat, Incarnation, Labels, Millis,
+    Name, NodeId, OperationId, RuntimeId, Sha256, UnixMillis, VmId, VmRef, VolumeId, VolumeRef,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use tempfile::TempDir;
+use tokio::{net::UnixStream, sync::Notify};
+
+/// A time that a test can move on.
+#[derive(Default)]
+pub struct TestClock {
+    real: SystemClock,
+    ahead: AtomicU64,
+}
+
+impl TestClock {
+    pub fn pass(&self, time: Millis) {
+        self.ahead.fetch_add(time.0, Ordering::SeqCst);
+    }
+
+    fn ahead(&self) -> Millis {
+        Millis(self.ahead.load(Ordering::SeqCst))
+    }
+}
+
+impl Clock for TestClock {
+    fn now(&self) -> UnixMillis {
+        self.real.now().after(self.ahead())
+    }
+
+    fn monotonic(&self) -> Millis {
+        self.real.monotonic().saturating_add(self.ahead())
+    }
+}
+
+/// A host on which berthd can be cut off in the middle of a call.
+pub struct TestHost {
+    pub fake: FakeEffects,
+    cut: Mutex<Option<Cut>>,
+    /// Woken when a call hangs.
+    pub hangs: Notify,
+    holds: Mutex<Vec<(Matcher, Arc<Gate>)>>,
+    /// How often somebody asked which units run.
+    looks: AtomicU64,
+    /// The runtime of another version of berth.
+    update: Mutex<Option<RuntimeId>>,
+}
+
+type Matcher = Box<dyn Fn(&HostRequest) -> bool + Send>;
+
+/// A call that waits until the test lets it go on.
+#[derive(Default)]
+pub struct Gate {
+    pub reached: Notify,
+    pub open: Notify,
+}
+
+#[derive(Clone, Copy)]
+pub struct Cut {
+    pub calls_before: usize,
+    /// Whether the call still has its effect.
+    pub works: bool,
+}
+
+impl TestHost {
+    /// Holds the next call that matches, before it has an effect.
+    pub fn hold_next(&self, matches: impl Fn(&HostRequest) -> bool + Send + 'static) -> Arc<Gate> {
+        let gate = Arc::new(Gate::default());
+        let hold = (Box::new(matches) as _, gate.clone());
+        self.holds.lock().unwrap().push(hold);
+        gate
+    }
+
+    /// Holds the node while it looks at its VMs: it has read their records and not yet acted on
+    /// them. The test must not ask the node anything until the gate is reached.
+    pub async fn hold_a_look(&self) -> Arc<Gate> {
+        let gate = self.hold_next(is_look);
+        gate.reached.notified().await;
+        gate
+    }
+
+    /// Waits until the node looked at all VMs again. The test must not ask it anything meanwhile.
+    pub async fn looked(&self) {
+        // The first look may have begun earlier, and the third says that the second is over.
+        let enough = self.looks.load(Ordering::SeqCst) + 3;
+        let since = Instant::now();
+        while self.looks.load(Ordering::SeqCst) < enough {
+            assert!(since.elapsed() < Duration::from_secs(30), "no look");
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
+
+    /// The next berthd belongs to another version of berth.
+    pub fn update(&self) {
+        let paths = self.fake.paths();
+        let current = Bundle::load(&paths.daemon().join("bundle.toml")).unwrap();
+        let text = format!("{}\n# another version\n", current.text());
+        let id = RuntimeId(Blake3::of(text.as_bytes()));
+        let file = paths.runtime_file(&id);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, text).unwrap();
+        *self.update.lock().unwrap() = Some(id);
+    }
+
+    pub fn starts(&self) -> usize {
+        let requests = self.fake.requests();
+        let starts = requests.iter().filter(|request| {
+            matches!(
+                request,
+                HostRequest::Core(CoreRequest::Unit {
+                    verb: UnitVerb::Start,
+                    ..
+                })
+            )
+        });
+        starts.count()
+    }
+
+    pub fn cut(&self, cut: Option<Cut>) {
+        *self.cut.lock().unwrap() = cut;
+    }
+
+    /// Everything that was running is gone, and so is what was only in memory.
+    pub fn reboot(&self, vms: &[VmId]) {
+        let paths = self.fake.paths();
+        for vm in vms {
+            let unit = UnitKind::Vmm.name(paths, vm);
+            let units = self.fake.executor().units();
+            units.set(&unit, ActiveState::Inactive);
+        }
+        std::fs::remove_dir_all(paths.runtime()).unwrap();
+        prepare_user(paths).unwrap();
+    }
+
+    fn is_cut(&self) -> Option<Cut> {
+        let mut cut = self.cut.lock().unwrap();
+        let next = cut.as_mut()?;
+        if next.calls_before == 0 {
+            return Some(*next);
+        }
+        next.calls_before -= 1;
+        None
+    }
+}
+
+fn is_look(request: &HostRequest) -> bool {
+    matches!(request, HostRequest::Core(CoreRequest::UnitStates))
+}
+
+#[async_trait]
+impl HostEffects for TestHost {
+    async fn call(&self, request: HostRequest) -> HostResult {
+        if is_look(&request) {
+            self.looks.fetch_add(1, Ordering::SeqCst);
+        }
+        let gate = {
+            let mut holds = self.holds.lock().unwrap();
+            let next = holds.iter().position(|(matches, _)| matches(&request));
+            next.map(|next| holds.remove(next).1)
+        };
+        if let Some(gate) = gate {
+            gate.reached.notify_one();
+            gate.open.notified().await;
+        }
+        let changes = !matches!(
+            request,
+            HostRequest::Core(
+                CoreRequest::UnitStates | CoreRequest::Facts | CoreRequest::ExitRecord { .. }
+            ) | HostRequest::Storage(StorageRequest::Volume(VolumeOp::Usage { .. }))
+        );
+        if let Some(cut) = changes.then(|| self.is_cut()).flatten() {
+            if cut.works {
+                self.fake.call(request).await?;
+            }
+            self.hangs.notify_one();
+            std::future::pending::<()>().await;
+            unreachable!();
+        }
+        let mut reply = self.fake.call(request).await?;
+        if let HostReply::Facts(facts) = &mut reply {
+            facts.runtime = self.update.lock().unwrap().unwrap_or(facts.runtime);
+        }
+        Ok(reply)
+    }
+
+    async fn connect_ctl(&self, vm: VmId) -> io::Result<UnixStream> {
+        self.fake.connect_ctl(vm).await
+    }
+
+    fn paths(&self) -> &Paths {
+        self.fake.paths()
+    }
+}
+
+/// What outlives berthd.
+pub struct World {
+    _root: TempDir,
+    pub host: Arc<TestHost>,
+    pub store: Store,
+    pub clock: Arc<TestClock>,
+    pub storage: Arc<Storage>,
+    pub workload: Arc<Workload>,
+    key: Arc<SoftwareKey>,
+}
+
+pub struct Node {
+    pub deps: Deps,
+    pub vms: Arc<dyn VmService>,
+    pub admission: Arc<dyn Admission>,
+}
+
+pub fn name(text: &str) -> Name {
+    text.parse().unwrap()
+}
+
+impl World {
+    pub fn new() -> Self {
+        let root = tempfile::Builder::new()
+            .prefix("berth-test-")
+            .tempdir_in("/tmp")
+            .unwrap();
+        let home = root.path().to_str().unwrap().to_owned();
+        let env = ["HOME", "XDG_RUNTIME_DIR"].map(|name| (name.to_owned(), home.clone()));
+        let paths = Paths::new(HostMode::User, None, &BTreeMap::from(env)).unwrap();
+        let host = Arc::new(TestHost {
+            fake: FakeEffects::new(paths).unwrap(),
+            cut: Mutex::default(),
+            hangs: Notify::new(),
+            holds: Mutex::default(),
+            looks: AtomicU64::new(0),
+            update: Mutex::default(),
+        });
+        let key = Arc::new(SoftwareKey::generate(&mut rand::rng()));
+        Self {
+            _root: root,
+            storage: Arc::new(Storage {
+                host: host.clone(),
+                node: NodeId::from_digest(&key.public().digest()),
+                images: Mutex::default(),
+                volumes: Mutex::default(),
+                bases: Mutex::default(),
+                unkeepable: Mutex::default(),
+            }),
+            host,
+            store: Store::in_memory().unwrap(),
+            clock: Arc::default(),
+            workload: Arc::default(),
+            key,
+        }
+    }
+
+    /// Starts berthd. The one before ends with the runtime that it ran in.
+    pub async fn boot(&self) -> Node {
+        let deps = Deps {
+            store: self.store.clone(),
+            host: self.host.clone(),
+            clock: self.clock.clone(),
+            node: NodeIdentity {
+                id: self.storage.node,
+                name: name("attic"),
+                signer: self.key.clone(),
+                transport_key: berth_transport_iroh::endpoint_key(&[7; 32]),
+            },
+            config: Arc::new(NodeConfig::default()),
+            backend: Backend::Fake,
+            late: Late::default(),
+        };
+        let fleet = berth_fleet::new(deps.clone()).await.unwrap();
+        let authority = SystemAuthority::for_wiring();
+        let node = berth_node::new(deps.clone(), authority).await.unwrap();
+        deps.late.fill(Services {
+            vms: node.vms.clone(),
+            admission: node.admission.clone(),
+            placement: fleet.placement,
+            storage: self.storage.clone(),
+            access: berth_access::new(deps.clone()),
+            fleet: fleet.fleet,
+            workload: self.workload.clone(),
+            dialer: Arc::new(MemoryTransport::default()),
+        });
+        Node {
+            deps,
+            vms: node.vms,
+            admission: node.admission,
+        }
+    }
+
+    /// Berthd lost its database.
+    pub fn forget_records(&mut self) {
+        self.store = Store::in_memory().unwrap();
+    }
+
+    /// The files and units of VMs that are still there.
+    pub fn leftovers(&self) -> Vec<String> {
+        let paths = self.host.paths();
+        let default = PoolId(Name::default_storage());
+        [
+            paths.volumes(&default),
+            paths.units().to_owned(),
+            paths.daemon().join("../vm"),
+        ]
+        .into_iter()
+        .filter_map(|directory| directory.read_dir().ok())
+        .flatten()
+        .map(|entry| entry.unwrap().path().display().to_string())
+        .filter(|path| !path.ends_with(".slice") && !path.ends_with(".target"))
+        .collect()
+    }
+}
+
+/// One life of berthd. Everything that it does ends with it.
+pub fn berthd<T>(life: impl Future<Output = T>) -> T {
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(life)
+}
+
+/// The body of a create, as a client would write it.
+pub fn create(called: &str, spec: Value) -> Value {
+    json!({ "name": called, "spec": spec })
+}
+
+impl Node {
+    pub fn me(&self) -> NodeId {
+        self.deps.node.id
+    }
+
+    pub fn admin(&self) -> Principal {
+        Principal::LocalAdmin {
+            node: self.me(),
+            uid: 0,
+            manifest: None,
+        }
+    }
+
+    pub fn new_id(&self) -> VmId {
+        VmId::new(self.deps.clock.now(), rand::random())
+    }
+
+    pub fn permit(&self, op: &str, target: &Target) -> Permit {
+        let roster = self.deps.late.fleet().unwrap().roster();
+        let context = roster.auth(self.me(), self.deps.clock.now());
+        self.permit_for(&context, &self.admin(), op, target, None)
+    }
+
+    pub fn permit_for(
+        &self,
+        context: &AuthContext<'_>,
+        principal: &Principal,
+        op: &str,
+        target: &Target,
+        needs: Option<&Needs>,
+    ) -> Permit {
+        let spec = find(op).unwrap();
+        let uses = needs.map_or(&[][..], |needs| &needs.uses);
+        let uses: Vec<_> = (uses.iter())
+            .map(|(privilege, target)| Use {
+                privilege: *privilege,
+                target,
+            })
+            .collect();
+        let request = AccessRequest {
+            op: spec.id,
+            privilege: spec.privilege_for(target.kind).unwrap(),
+            guest: spec.guest,
+            principal,
+            target,
+            uses: &uses,
+            demand: needs.map(|needs| &needs.demand),
+            grant: None,
+            manager: target.managed_by.as_ref(),
+        };
+        authorize(context, &request).unwrap()
+    }
+
+    pub async fn on(&self, op: &str, vm: VmId) -> Permit {
+        let target = self.vms.target(&VmRef::Id(vm), &name("default")).await;
+        self.permit(op, &target.unwrap())
+    }
+
+    pub fn evidence(&self, who: ChannelPrincipal, body: &[u8], path: &str) -> CallerEvidence {
+        let now = self.deps.clock.now();
+        let proof = RequestProof {
+            fleet: self.deps.late.fleet().unwrap().roster().fleet_id(),
+            signer: SignerId::Node(self.me()),
+            on_behalf: Some(who),
+            target: RequestTarget::Place {
+                via: self.me(),
+                nodes: vec![self.me()],
+            },
+            method: "POST".into(),
+            path_and_query: path.into(),
+            headers: headers_digest(&[]),
+            body: BodyDigest::Blake3(Blake3::of(body)),
+            nonce: rand::random(),
+            iat: now,
+            exp: now.after(MAX_PROOF_LIFETIME),
+            roster_head: None,
+        };
+        CallerEvidence {
+            proof: Signed::sign(&proof, &*self.deps.node.signer).unwrap(),
+            headers: Vec::new(),
+            lease: None,
+        }
+    }
+
+    pub async fn reserve_as(
+        &self,
+        uid: u32,
+        vm: VmId,
+        body: &Value,
+    ) -> Result<ReserveReply, Problem> {
+        let body = body.to_string().into_bytes();
+        let create: CreateVm = serde_json::from_slice(&body).unwrap();
+        let target = Target::new_vm(create.project, self.me());
+        let roster = self.deps.late.fleet().unwrap().roster();
+        let context = roster.auth(self.me(), self.deps.clock.now());
+        let admin = Principal::LocalAdmin {
+            node: self.me(),
+            uid,
+            manifest: None,
+        };
+        let permit = self.permit_for(&context, &admin, "vm.create", &target, None);
+        let who = ChannelPrincipal::LocalAdmin {
+            uid,
+            manifest: None,
+        };
+        let request = ReserveRequest {
+            vm,
+            evidence: self.evidence(who, &body, "/v1/vms"),
+            create: Bytes64(body),
+            manager: None,
+        };
+        self.admission.reserve(&permit, request).await
+    }
+
+    pub async fn reserve(&self, vm: VmId, body: &Value) -> Result<ReserveReply, Problem> {
+        self.reserve_as(0, vm, body).await
+    }
+
+    /// Creates a VM and waits for the operation.
+    pub async fn create(&self, called: &str, spec: Value) -> Vm {
+        let created = self.begin(self.new_id(), create(called, spec)).await;
+        let operation = self.finished(&created.operation).await;
+        assert_eq!(operation.error, None);
+        self.vm(created.vm.metadata.id.parse().unwrap()).await
+    }
+
+    pub async fn begin(&self, vm: VmId, body: Value) -> VmCreated {
+        match self.reserve(vm, &body).await.unwrap() {
+            ReserveReply::Reserved(reservation) => {
+                let reply = self.admission.commit(reservation).await.unwrap();
+                assert!(matches!(reply, CommitReply::Committed(_)), "{reply:?}");
+            }
+            reply => panic!("{reply:?}"),
+        }
+        self.admission.created(vm).await.unwrap()
+    }
+
+    pub async fn vm(&self, vm: VmId) -> Vm {
+        let permit = self.on("vm.get", vm).await;
+        self.vms.get(&permit).await.unwrap()
+    }
+
+    pub async fn finished(&self, operation: &Operation) -> Operation {
+        self.eventually("the operation ends", async || {
+            let all = self.vms.operations(&self.admin()).await.unwrap();
+            let now = all.into_iter().find(|now| now.id == operation.id).unwrap();
+            (now.state != OpState::Running).then_some(now)
+        })
+        .await
+    }
+
+    pub async fn eventually<T>(&self, what: &str, look: impl AsyncFn() -> Option<T>) -> T {
+        let since = Instant::now();
+        loop {
+            if let Some(found) = look().await {
+                return found;
+            }
+            assert!(since.elapsed() < Duration::from_secs(30), "never: {what}");
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
+
+    /// Plays another program that uses a port. The nodes of tests that run at the same time give out
+    /// the same ports, and bind them for a moment to see whether they are free.
+    pub async fn occupy(&self, address: impl Into<SocketAddr>) -> TcpListener {
+        let address = address.into();
+        self.eventually("the port is free", async || TcpListener::bind(address).ok())
+            .await
+    }
+
+    pub async fn power(&self, vm: VmId, verb: PowerVerb) -> Vm {
+        let permit = self.on(verb.op(), vm).await;
+        let options = PowerOptions::default();
+        let operation = self.vms.power(&permit, verb, options).await.unwrap();
+        let operation = self.finished(&operation).await;
+        assert_eq!(operation.error, None);
+        self.vm(vm).await
+    }
+
+    pub async fn patch(
+        &self,
+        vm: VmId,
+        spec: Value,
+        options: WriteOptions,
+    ) -> Result<Applied<Vm>, Problem> {
+        let patch = PatchVm {
+            labels: None,
+            spec: Some(spec),
+        };
+        let permit = self.on("vm.patch", vm).await;
+        self.vms.patch(&permit, patch, options).await
+    }
+
+    pub fn a_clone(&self, called: &str) -> CloneVm {
+        CloneVm {
+            id: Some(self.new_id()),
+            name: name(called),
+            project: None,
+            labels: Labels::default(),
+        }
+    }
+
+    /// Waits until the VM is in the phase, and nothing works on it.
+    pub async fn settled(&self, vm: VmId, phase: VmPhase) -> Vm {
+        self.eventually(&format!("the VM is {phase}"), async || {
+            let now = self.vm(vm).await;
+            (now.status.phase == phase && now.status.lock.is_none()).then_some(now)
+        })
+        .await
+    }
+
+    /// Changes what the node wrote down about a VM.
+    pub async fn rewrite(&self, vm: VmId, change: impl FnOnce(&mut Value) + Send + 'static) {
+        let write = self.deps.store.write(move |tx| {
+            let mut row = tx.get::<RawVm>(&vm.to_string())?.unwrap().record;
+            change(&mut row.0);
+            tx.put(&row, Expect::Any)
+        });
+        write.await.unwrap();
+    }
+
+    /// Writes the record of `operation` down as that of `count` others.
+    pub async fn repeat(
+        &self,
+        operation: OperationId,
+        count: usize,
+        change: impl Fn(&mut Value) + Send + 'static,
+    ) -> Vec<OperationId> {
+        let now = self.deps.clock.now();
+        let write = self.deps.store.write(move |tx| {
+            let row = tx.get::<RawOperation>(&operation.to_string())?.unwrap();
+            let mut ids = Vec::new();
+            for _ in 0..count {
+                let id = OperationId::new(now, rand::random());
+                let mut row = row.record.0.clone();
+                row["operation"]["id"] = json!(id);
+                change(&mut row);
+                tx.put(&RawOperation(row), Expect::Absent)?;
+                ids.push(id);
+            }
+            Ok(ids)
+        });
+        write.await.unwrap()
+    }
+
+    pub async fn audit(&self) -> Vec<AuditRecord> {
+        let audit = (self.deps.store).read(|tx| tx.audit_since(UnixMillis(0), 1_000));
+        audit.await.unwrap()
+    }
+}
+
+pub fn id(vm: &Vm) -> VmId {
+    vm.metadata.id.parse().unwrap()
+}
+
+/// The record of a VM as it is stored.
+#[derive(Serialize, Deserialize)]
+#[serde(transparent)]
+struct RawVm(Value);
+
+impl Record for RawVm {
+    const KIND: &'static str = "vm";
+    const SCHEMA: u16 = 1;
+
+    fn key(&self) -> String {
+        self.0["id"].as_str().unwrap().to_owned()
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(transparent)]
+struct RawOperation(Value);
+
+impl Record for RawOperation {
+    const KIND: &'static str = "operation";
+    const SCHEMA: u16 = 1;
+
+    fn key(&self) -> String {
+        self.0["operation"]["id"].as_str().unwrap().to_owned()
+    }
+}
+
+/// Images and volumes that a test puts there.
+pub struct Storage {
+    host: Arc<TestHost>,
+    node: NodeId,
+    images: Mutex<BTreeMap<Name, ImageFacts>>,
+    volumes: Mutex<Vec<Volume>>,
+    bases: Mutex<BTreeMap<VolumeId, VolumeBase>>,
+    /// A volume that cannot be recorded.
+    pub unkeepable: Mutex<Option<Name>>,
+}
+
+impl Storage {
+    /// An image that this node can get, with a size in GiB.
+    pub fn add_image(&self, called: &str, size: u64) -> Sha256 {
+        let digest = Sha256::of(called.as_bytes());
+        let facts = ImageFacts {
+            digest,
+            format: ImageFormat::Raw,
+            arch: None,
+            size: called.len() as u64,
+            virtual_size: size << 30,
+        };
+        self.images.lock().unwrap().insert(name(called), facts);
+        digest
+    }
+
+    pub async fn add_volume(&self, called: &str, size: u64) -> VolumeId {
+        let id = VolumeId::new(UnixMillis(1), rand::random());
+        let (storage, size) = (Name::default_storage(), GiB(size));
+        let make = VolumeOp::CreateBlank {
+            id,
+            vm: None,
+            pool: PoolId(storage.clone()),
+            size,
+        };
+        self.host.call(make.into()).await.unwrap();
+        self.record_volume(id, name(called), VolumeSpec { size, storage });
+        id
+    }
+
+    fn record_volume(&self, id: VolumeId, called: Name, spec: VolumeSpec) {
+        self.volumes.lock().unwrap().push(Volume {
+            kind: Kind::Volume,
+            metadata: metadata(id.to_string(), called, Some(name("default"))),
+            spec,
+            status: VolumeStatus {
+                id,
+                node: self.node,
+                attached_to: None,
+                allocated: 0,
+            },
+        });
+    }
+}
+
+fn metadata(id: String, name: Name, project: Option<Name>) -> Metadata {
+    Metadata {
+        id,
+        name,
+        project,
+        labels: Labels::default(),
+        generation: Generation(1),
+        resource_version: "1".into(),
+        managed_by: None,
+        created_at: UnixMillis(1),
+        owner: None,
+    }
+}
+
+fn unused<T>() -> Result<T, Problem> {
+    Err(Problem::not_implemented("a service that the test needs"))
+}
+
+#[async_trait]
+impl StorageService for Storage {
+    async fn image_target(&self, _image: &ImageRef) -> Result<Target, Problem> {
+        unused()
+    }
+
+    async fn images(&self, _principal: &Principal) -> Result<Vec<Image>, Problem> {
+        let images = self.images.lock().unwrap();
+        let images = images.iter().map(|(name, facts)| Image {
+            kind: Kind::Image,
+            metadata: metadata(facts.digest.to_string(), name.clone(), None),
+            spec: ImageSpec {
+                url: None,
+                sha256: facts.digest,
+                format: facts.format,
+                arch: facts.arch,
+                storage: Name::default_storage(),
+            },
+            status: ImageStatus {
+                state: ImageState::Ready,
+                node: self.node,
+                size: facts.size,
+                virtual_size: facts.virtual_size,
+                imported_at: None,
+                used_by: Vec::new(),
+            },
+        });
+        Ok(images.collect())
+    }
+
+    async fn image(&self, _permit: &Permit) -> Result<Image, Problem> {
+        unused()
+    }
+
+    async fn put_image(
+        &self,
+        _permit: &Permit,
+        _image: PutRequest<ImageSpec>,
+        _options: WriteOptions,
+    ) -> Result<Applied<Image>, Problem> {
+        unused()
+    }
+
+    async fn import_image(
+        &self,
+        _permit: &Permit,
+        _import: ImportImage,
+        _bytes: BoxRead,
+        _options: WriteOptions,
+    ) -> Result<Image, Problem> {
+        unused()
+    }
+
+    async fn delete_image(&self, _permit: &Permit, _options: WriteOptions) -> Result<(), Problem> {
+        unused()
+    }
+
+    async fn pin_images(&self, names: &BTreeSet<Name>) -> Result<BTreeMap<Name, Sha256>, Problem> {
+        let images = self.images.lock().unwrap();
+        let pins = names.iter().map(|name| (name.clone(), images[name].digest));
+        Ok(pins.collect())
+    }
+
+    async fn ensure_image(
+        &self,
+        image: &ImageRef,
+        pin: Sha256,
+        storage: &Name,
+        _sources: &[ImageSource],
+    ) -> Result<ImageFacts, Problem> {
+        let found = {
+            let images = self.images.lock().unwrap();
+            let mut images = images.iter();
+            images
+                .find(|(_, facts)| facts.digest == pin)
+                .map(|(name, facts)| (name.clone(), facts.clone()))
+        };
+        let Some((called, facts)) = found else {
+            let detail = format!("nobody has {image}");
+            return Err(Problem::new(ProblemCode::NotFound, detail));
+        };
+        let pool = PoolId(storage.clone());
+        let staged = self.host.paths().staging(&pool).join(called.as_str());
+        std::fs::write(staged, called.as_str()).unwrap();
+        let admit = StorageRequest::AdmitImage(AdmitImage {
+            pool,
+            staged: called,
+            sha256: facts.digest,
+            format: facts.format,
+            virtual_size: facts.virtual_size,
+        });
+        self.host.fake.call(admit.into()).await.unwrap();
+        Ok(facts)
+    }
+
+    async fn open_content(
+        &self,
+        _permit: &Permit,
+        _digest: &Sha256,
+        _name: Option<&Name>,
+    ) -> Result<ImageContent, Problem> {
+        unused()
+    }
+
+    async fn volume_target(&self, _volume: &VolumeRef, _project: &Name) -> Result<Target, Problem> {
+        unused()
+    }
+
+    async fn keep_volume(&self, volume: KeptVolume) -> Result<(), Problem> {
+        let KeptVolume {
+            id,
+            name,
+            storage,
+            size,
+            base,
+            ..
+        } = volume;
+        if self.unkeepable.lock().unwrap().as_ref() == Some(&name) {
+            let detail = format!("no record for {name}");
+            return Err(Problem::new(ProblemCode::Unavailable, detail));
+        }
+        let mut volumes = self.volumes.lock().unwrap().clone().into_iter();
+        if volumes.all(|volume| volume.status.id != id) {
+            self.record_volume(id, name, VolumeSpec { size, storage });
+            self.bases
+                .lock()
+                .unwrap()
+                .extend(base.map(|base| (id, base)));
+        }
+        Ok(())
+    }
+
+    async fn volume_base(&self, volume: VolumeId) -> Result<Option<VolumeBase>, Problem> {
+        Ok(self.bases.lock().unwrap().get(&volume).copied())
+    }
+
+    async fn volumes(&self, _principal: &Principal) -> Result<Vec<Volume>, Problem> {
+        Ok(self.volumes.lock().unwrap().clone())
+    }
+
+    async fn volume(&self, _permit: &Permit) -> Result<Volume, Problem> {
+        unused()
+    }
+
+    async fn put_volume(
+        &self,
+        _permit: &Permit,
+        _volume: PutRequest<VolumeSpec>,
+        _options: WriteOptions,
+    ) -> Result<Applied<Volume>, Problem> {
+        unused()
+    }
+
+    async fn delete_volume(&self, _permit: &Permit, _options: WriteOptions) -> Result<(), Problem> {
+        unused()
+    }
+
+    async fn pool_target(&self, _pool: &Name) -> Result<Target, Problem> {
+        unused()
+    }
+
+    async fn pools(&self, _principal: &Principal) -> Result<Vec<StoragePool>, Problem> {
+        Ok(Vec::new())
+    }
+
+    async fn pool(&self, _permit: &Permit) -> Result<StoragePool, Problem> {
+        unused()
+    }
+
+    async fn put_pool(
+        &self,
+        _permit: &Permit,
+        _pool: PutRequest<StoragePoolSpec>,
+        _options: WriteOptions,
+    ) -> Result<Applied<StoragePool>, Problem> {
+        unused()
+    }
+
+    async fn delete_pool(&self, _permit: &Permit, _options: WriteOptions) -> Result<(), Problem> {
+        unused()
+    }
+
+    async fn build_seed(
+        &self,
+        metadata: &GuestMetadata,
+        _cloud_init: &CloudInitSpec,
+    ) -> Result<Vec<u8>, Problem> {
+        Ok(serde_json::to_vec(metadata).unwrap())
+    }
+}
+
+/// Remembers what it was told.
+#[derive(Default)]
+pub struct Workload {
+    /// The VMs whose grants cannot be told anything.
+    pub unreachable: Mutex<BTreeSet<VmId>>,
+    pub released: Mutex<Vec<VmId>>,
+    pub refused: Mutex<Vec<GuestRefusals>>,
+    pub attached: Mutex<Vec<(VmId, Incarnation, BoxIo)>>,
+}
+
+#[async_trait]
+impl WorkloadService for Workload {
+    async fn attach(&self, vm: VmId, incarnation: Incarnation, conn: BoxIo) {
+        self.attached.lock().unwrap().push((vm, incarnation, conn));
+    }
+
+    async fn identity(&self, _vm: VmId, _incarnation: Incarnation) -> Result<WorkloadId, Problem> {
+        unused()
+    }
+
+    async fn refused(&self, refusals: GuestRefusals) -> Result<(), Problem> {
+        self.refused.lock().unwrap().push(refusals);
+        Ok(())
+    }
+
+    async fn self_info(&self, _permit: &Permit) -> Result<SelfInfo, Problem> {
+        unused()
+    }
+
+    async fn metadata(&self, _permit: &Permit) -> Result<SelfMetadata, Problem> {
+        unused()
+    }
+
+    async fn quota(&self, _permit: &Permit) -> Result<Quota, Problem> {
+        unused()
+    }
+
+    async fn ready(&self, _permit: &Permit) -> Result<(), Problem> {
+        unused()
+    }
+
+    async fn delete_self(&self, _permit: &Permit) -> Result<Operation, Problem> {
+        unused()
+    }
+
+    async fn lease(
+        &self,
+        _who: &WorkloadId,
+        _grant: Option<&Name>,
+        _demand: &Demand,
+    ) -> Result<Signed<Lease>, Problem> {
+        unused()
+    }
+
+    async fn settle(&self, _record: Signed<VmRecord>) -> Result<(), Problem> {
+        unused()
+    }
+
+    async fn release(&self, vm: VmId) -> Result<(), Problem> {
+        if self.unreachable.lock().unwrap().contains(&vm) {
+            let detail = "the home node does not answer";
+            return Err(Problem::new(ProblemCode::Unavailable, detail));
+        }
+        self.released.lock().unwrap().push(vm);
+        Ok(())
+    }
+
+    async fn grant_lease(
+        &self,
+        _permit: &Permit,
+        _request: LeaseRequest,
+    ) -> Result<LeaseReply, Problem> {
+        unused()
+    }
+
+    async fn settle_lease(&self, _permit: &Permit, _request: SettleRequest) -> Result<(), Problem> {
+        unused()
+    }
+
+    async fn end_lease(&self, _permit: &Permit, _request: UnleaseRequest) -> Result<(), Problem> {
+        unused()
+    }
+}

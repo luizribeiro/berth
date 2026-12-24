@@ -1,56 +1,363 @@
+use std::collections::BTreeMap;
+
 use async_trait::async_trait;
-use berth_api::{CreateVm, DesiredPower, EventAction, Problem, ProblemCode, Validate, VmCreated};
-use berth_auth::{BodyDigest, OwnerChain, Permit, Principal, Signed, VerifyError};
+use berth_api::{
+    CreateVm, DesiredPower, EventAction, ImageState, Problem, ProblemCode, RunSandbox, Validate,
+    VmCreated, ops, sandbox_to_create,
+};
+use berth_auth::{
+    BodyDigest, KeyDirectory, Lease, OwnerChain, Permit, Principal, Signed, SignerId, VerifyError,
+};
 use berth_fleet_core::{
     CommitReply, NodeAdvert, OutcomeReply, QuoteReply, QuoteRequest, RESERVATION_TTL, Refusal,
-    Reservation, ReserveReply, ReserveRequest, VmRecord,
+    RefusalClass, Reservation, ReserveReply, ReserveRequest, VmRecord, requirements,
 };
-use berth_node_core::{HostPort, LedgerError, LedgerState};
-use berth_ops::{Define, VmOp};
-use berth_service::{Admission, failpoint};
-use berth_spec::{RunStrategy, mint, spec_hash};
-use berth_store::{Expect, StoreError, Tx, Versioned};
-use berth_types::{Blake3, Epoch, FleetId, Generation, Name, ReservationId, VmId, VolumeId};
+use berth_node_core::{Demand, Held, LedgerError, LedgerState};
+use berth_ops::VmOp;
+use berth_service::{Admission, Ask, Needs, failpoint};
+use berth_spec::{DiskSource, ImageRef, RunStrategy, VmSpec, spec_hash};
+use berth_store::{Expect, StoreError, Tx};
+use berth_types::{
+    Blake3, Epoch, FleetId, GiB, Labels, Millis, Name, ReservationId, VmId, VolumeRef,
+};
 
 use crate::{
-    Handle, Node, asked_by, internal,
-    operations::event,
+    Handle, Node, asked_by,
+    definition::Existing,
+    internal,
+    operations::{Change, event},
     origin,
-    platform::free_disk,
-    records::{OperationRow, VmRow, addresses, demand},
-    render::check_supported,
+    records::{
+        Base, Definition, OperationRow, Tombstone, VmRow, addresses, capacity, wanted_ports,
+    },
 };
+
+/// How far the time in the id of a new VM may be from this node's clock.
+const FRESH: Millis = Millis(10 * 60 * 1_000);
 
 /// A create that has its capacity and waits for the commit.
 pub struct Pending {
-    create: CreateVm,
-    body: Blake3,
-    asked_by: String,
-    chain: OwnerChain,
-    ports: Vec<HostPort>,
+    row: Box<VmRow>,
 }
 
-fn sign<T: berth_auth::SignedPayload>(node: &Node, payload: &T) -> Result<Signed<T>, Problem> {
+/// Who answers for a new VM, and where it belongs.
+struct Ownership {
+    chain: OwnerChain,
+    project: Name,
+}
+
+/// Without a row if the same request is being stored already.
+type NewHold = (ReservationId, Option<Box<VmRow>>);
+
+/// What a new VM is to be, apart from what the ledger decides.
+pub struct NewVm {
+    pub id: VmId,
+    pub name: Name,
+    pub project: Name,
+    pub definition: Definition,
+    pub asked_by: String,
+    pub body: Blake3,
+}
+
+pub const STALE_ID: &str = "the id of a new VM has to be made at the time of the request";
+
+pub fn sign<T: berth_auth::SignedPayload>(node: &Node, payload: &T) -> Result<Signed<T>, Problem> {
     Signed::sign(payload, &*node.deps.node.signer).map_err(|error| internal(error.to_string()))
 }
 
-fn named<'a>(rows: &'a [Versioned<VmRow>], create: &CreateVm) -> Option<&'a VmRow> {
-    let same = |row: &&VmRow| (&row.project, &row.name) == (&create.project, &create.name);
-    rows.iter().map(|row| &row.record).find(same)
+fn refuse(class: RefusalClass, reason: impl Into<String>, field: Option<&str>) -> Refusal {
+    Refusal {
+        class,
+        reason: reason.into(),
+        field: field.map(str::to_owned),
+    }
+}
+
+/// What the caller signed. The path of the request says which of the two it is.
+fn asked_for(request: &ReserveRequest) -> Result<CreateVm, Problem> {
+    let body = &request.create.0;
+    let proof = request.evidence.proof.peek_unverified()?;
+    if proof.body != BodyDigest::Blake3(Blake3::of(body)) {
+        return Err(VerifyError::Mismatch("body").into());
+    }
+    let invalid = |error: serde_json::Error| Problem::new(ProblemCode::Invalid, error.to_string());
+    let create = if proof.path_and_query == ops::SANDBOX_RUN.spec.path {
+        let sandbox: RunSandbox = serde_json::from_slice(body).map_err(invalid)?;
+        sandbox_to_create(&sandbox)
+    } else {
+        serde_json::from_slice(body).map_err(invalid)?
+    };
+    create.validate().map_err(Problem::unprocessable)?;
+    Ok(create)
 }
 
 impl Node {
-    fn fleet(&self) -> Result<FleetId, Problem> {
+    /// The record of a VM for the fleet that the node is in now. It may have moved since.
+    pub fn signed(&self, row: &VmRow) -> Result<Signed<VmRecord>, Problem> {
+        let fleet = self.fleet()?;
+        let record = row.signed.peek_unverified()?;
+        if record.fleet == fleet {
+            return Ok(row.signed.clone());
+        }
+        sign(self, &VmRecord { fleet, ..record })
+    }
+}
+
+/// Whether an id is new here.
+pub enum IdState {
+    Known(Box<VmRow>),
+    /// Of a VM that is gone.
+    Buried,
+    New,
+}
+
+impl Node {
+    /// The node itself, for questions that no user asks.
+    pub fn itself(&self) -> Principal {
+        let node = self.deps.node.id;
+        Principal::Node { node }
+    }
+
+    pub fn fleet(&self) -> Result<FleetId, Problem> {
         Ok(self.deps.late.fleet()?.roster().fleet_id())
     }
 
-    fn reservation(
+    pub async fn id_state(&self, vm: VmId) -> Result<IdState, Problem> {
+        let key = vm.to_string();
+        let state = self.deps.store.read(move |tx| {
+            Ok(match tx.get::<VmRow>(&key)? {
+                Some(stored) => IdState::Known(Box::new(stored.record)),
+                None if tx.get::<Tombstone>(&key)?.is_some() => IdState::Buried,
+                None => IdState::New,
+            })
+        });
+        Ok(state.await?)
+    }
+
+    pub fn is_fresh(&self, vm: VmId) -> bool {
+        vm.is_fresh(self.deps.clock.now(), FRESH)
+    }
+
+    /// A guest's VM belongs below the guest, in the project of the grant, and may be no more than
+    /// the home node set aside. Everybody else answers for it themselves.
+    async fn ownership(
         &self,
-        id: ReservationId,
+        permit: &Permit,
+        request: &ReserveRequest,
+        create: &CreateVm,
+    ) -> Result<Ownership, Problem> {
+        let me = self.deps.node.id;
+        let fleet = self.deps.late.fleet()?;
+        let principal = permit
+            .principal()
+            .ok_or_else(|| internal("nobody asks for this VM"))?;
+        let Principal::Workload(who) = principal else {
+            if create.id.is_some_and(|id| id != request.vm) {
+                return Err(internal("the request is for another VM"));
+            }
+            if create.spec.delegate.is_some() {
+                return Err(Problem::not_implemented(
+                    "giving rights to a VM with its spec",
+                ));
+            }
+            let creator = principal.creator(&fleet.node_facts());
+            let creator = creator.ok_or_else(|| internal("a node cannot own a VM"))?;
+            return Ok(Ownership {
+                chain: OwnerChain::new(creator, request.vm, me),
+                project: create.project.clone(),
+            });
+        };
+        if create.id.is_some() {
+            let detail = "a guest cannot choose the id of a VM";
+            return Err(Problem::new(ProblemCode::Forbidden, detail));
+        }
+        let lease = self.check_lease(request)?;
+        if (&lease.chain, lease.child) != (&who.chain, request.vm) {
+            return Err(VerifyError::Mismatch("lease").into());
+        }
+        let nodes = fleet.node_facts();
+        let needs = Needs::of(&Ask {
+            create,
+            me,
+            nodes: &nodes,
+            candidates: &[me],
+            image_sizes: &self.image_sizes(create).await?,
+            volumes: &BTreeMap::new(),
+        })?;
+        lease.admits(&needs.demand, &me, self.deps.clock.now())?;
+        let chain = lease.child_chain(me);
+        Ok(Ownership {
+            chain: chain
+                .map_err(|error| Problem::new(ProblemCode::Forbidden, error.to_string()))?,
+            project: lease.project,
+        })
+    }
+
+    fn check_lease(&self, request: &ReserveRequest) -> Result<Lease, Problem> {
+        let roster = self.deps.late.fleet()?.roster();
+        let lease = request.evidence.lease.as_ref();
+        let lease = lease.ok_or(VerifyError::Mismatch("lease"))?;
+        let home = roster.key(&SignerId::Node(roster.home()));
+        let home = home.ok_or(VerifyError::UnknownSigner)?;
+        let lease = lease.verify(&home.key)?.into_inner();
+        if lease.fleet != roster.fleet_id() {
+            return Err(VerifyError::WrongFleet.into());
+        }
+        Ok(lease)
+    }
+
+    /// How large the images are that this node has.
+    async fn image_sizes(&self, create: &CreateVm) -> Result<BTreeMap<ImageRef, GiB>, Problem> {
+        if create.spec.image_names().next().is_none() {
+            return Ok(BTreeMap::new());
+        }
+        let images = self.deps.late.storage()?.images(&self.itself()).await?;
+        let size = |digest| {
+            let mut images = images.iter();
+            let image = images.find(|image| image.spec.sha256 == digest)?;
+            Some(GiB(image.status.virtual_size.div_ceil(1 << 30)))
+        };
+        let names = create.spec.image_names();
+        Ok(names
+            .filter_map(|name| {
+                let size = size(*create.pins.get(name)?)?;
+                Some((ImageRef::Name(name.clone()), size))
+            })
+            .collect())
+    }
+
+    /// The volumes that a spec names, which nobody else may be using.
+    pub async fn existing_volumes(
+        &self,
+        spec: &VmSpec,
+        project: &Name,
+        user: Option<VmId>,
+    ) -> Result<BTreeMap<Name, Existing>, Problem> {
+        let named: Vec<_> = (spec.disks.iter())
+            .filter_map(|(disk, spec)| match &spec.source {
+                DiskSource::Volume(volume) => Some((disk, volume.clone())),
+                _ => None,
+            })
+            .collect();
+        if named.is_empty() {
+            return Ok(BTreeMap::new());
+        }
+        let storage = self.deps.late.storage()?;
+        let volumes = storage.volumes(&self.itself()).await?;
+        let mut found = BTreeMap::new();
+        for (disk, name) in named {
+            let mut volumes = volumes.iter();
+            let volume = volumes.find(|volume| {
+                volume.metadata.project.as_ref() == Some(project) && volume.metadata.name == name
+            });
+            let volume = volume.ok_or_else(|| {
+                let detail = format!("the disk {disk} needs the volume {name}, which is not here");
+                Problem::new(ProblemCode::NotFound, detail)
+            })?;
+            if volume.status.attached_to.is_some() && volume.status.attached_to != user {
+                let volume = VolumeRef::Name(name);
+                let detail = format!("the volume {volume} belongs to another VM");
+                return Err(Problem::new(ProblemCode::Conflict, detail));
+            }
+            let base = storage.volume_base(volume.status.id).await?;
+            let existing = Existing {
+                id: volume.status.id,
+                size: volume.spec.size,
+                base: base.map(|base| Base {
+                    digest: base.digest,
+                    format: Some(base.format),
+                }),
+            };
+            found.insert(name, existing);
+        }
+        Ok(found)
+    }
+
+    /// Whether the pools really have the space, whatever the ledger thinks: other files use it too.
+    pub async fn check_storage(&self, spec: &VmSpec) -> Result<Result<(), Refusal>, Problem> {
+        let wanted = requirements(spec, &BTreeMap::new()).storage;
+        if wanted.is_empty() {
+            return Ok(Ok(()));
+        }
+        let pools = self.storage().await?;
+        for (pool, size) in wanted {
+            let reason = match pools.get(&pool) {
+                Some(free) if *free >= size => continue,
+                Some(free) => {
+                    format!("{free} GiB are free in the storage pool {pool}, and {size} are needed")
+                }
+                None => format!("there is no storage pool {pool}"),
+            };
+            return Ok(Err(refuse(RefusalClass::Capacity, reason, None)));
+        }
+        Ok(Ok(()))
+    }
+
+    /// The answer to a request whose id was used before. It says nothing about the VM of somebody else.
+    async fn used(
+        &self,
         vm: VmId,
+        asked_by: &str,
         body: Blake3,
-    ) -> Result<Reservation, Problem> {
-        Ok(Reservation {
+    ) -> Result<Option<ReserveReply>, Problem> {
+        Ok(match self.id_state(vm).await? {
+            IdState::Known(row) if (row.asked_by.as_str(), row.body) == (asked_by, body) => {
+                Some(ReserveReply::Existing(self.signed(&row)?))
+            }
+            IdState::Known(_) | IdState::Buried => Some(ReserveReply::Conflict),
+            IdState::New => None,
+        })
+    }
+
+    async fn hold_new(
+        &self,
+        request: ReserveRequest,
+        create: CreateVm,
+        chain: OwnerChain,
+        project: Name,
+        asked_by: String,
+    ) -> Result<ReserveReply, Problem> {
+        let vm = request.vm;
+        let body = Blake3::of(&request.create.0);
+        if !self.is_fresh(vm) {
+            let refusal = refuse(RefusalClass::Invalid, STALE_ID, Some("id"));
+            return Ok(ReserveReply::Refuse(refusal));
+        }
+        let is_named = |other: &VmRow| other.is_named(&project, &create.name);
+        if self.rows().await?.iter().any(|row| is_named(&row.record)) {
+            return Ok(ReserveReply::Conflict);
+        }
+        if let Err(refusal) = self.check_storage(&create.spec).await? {
+            return Ok(ReserveReply::Refuse(refusal));
+        }
+        let volumes = self.existing_volumes(&create.spec, &project, None).await?;
+        let new = NewVm {
+            id: vm,
+            name: create.name.clone(),
+            project: project.clone(),
+            definition: self.define(create.spec, None, create.pins, &volumes)?,
+            asked_by,
+            body,
+        };
+
+        self.forget_lapsed();
+        let named = |(other, pending): (&VmId, &Pending)| *other != vm && is_named(&pending.row);
+        if self.state().pending.iter().any(named) {
+            return Ok(ReserveReply::Conflict);
+        }
+        let (id, row) = match self.hold(new, chain)? {
+            Ok(held) => held,
+            Err(LedgerError::Taken) => return Ok(ReserveReply::Conflict),
+            Err(error) => return Ok(ReserveReply::Refuse(Refusal::from(error))),
+        };
+        if let Some(mut row) = row {
+            row.labels = create.labels;
+            row.manager = request.manager;
+            row.evidence = Some(request.evidence);
+            self.state().pending.insert(vm, Pending { row });
+        }
+        failpoint!("create.after_reserve");
+        let reservation = Reservation {
             fleet: self.fleet()?,
             id,
             vm,
@@ -58,64 +365,130 @@ impl Node {
             epoch: Epoch(1),
             body,
             ttl: RESERVATION_TTL,
-        })
+        };
+        Ok(ReserveReply::Reserved(sign(self, &reservation)?))
     }
 
-    /// The records of a VM that nobody can take back any more.
-    fn admit(&self, reservation: ReservationId, pending: Pending) -> Result<VmRow, Problem> {
-        let Pending { create, body, .. } = pending;
-        let vm = create
-            .id
-            .ok_or_else(|| internal("a create without an id"))?;
-        let now = self.deps.clock.now();
-        let volume = || VolumeId::new(now, rand::random());
-        let identity = mint(None, &create.spec, &mut rand::rng());
+    /// Holds capacity and ports, and makes the record. Whoever stores it has to commit in the
+    /// ledger as well.
+    pub fn hold(
+        &self,
+        mut new: NewVm,
+        chain: OwnerChain,
+    ) -> Result<Result<NewHold, LedgerError>, Problem> {
+        let (vm, definition) = (new.id, &new.definition);
+        let abi = self.check_hardware(vm, &new.name, definition, None)?;
+        let demand = Demand {
+            capacity: capacity(&definition.spec, &definition.disks),
+            ports: wanted_ports(&definition.spec),
+        };
+        new.definition.abi = Some(abi);
+        let held = self.state().ledger.reserve(
+            vm,
+            origin(&new.asked_by, &new.body),
+            ReservationId::new(self.deps.clock.now(), rand::random()),
+            &demand,
+            self.deps.clock.monotonic(),
+            RESERVATION_TTL,
+        );
+        let Held { state, ports } = match held {
+            Ok(held) => held,
+            Err(error) => return Ok(Err(error)),
+        };
+        let id = match state {
+            // Not the new id if the first answer to the same request got lost.
+            LedgerState::Reserved { id, .. } => id,
+            LedgerState::Committed => {
+                // A commit is being stored. The caller finds out about it when it commits again.
+                let id = self.state().ledger.reservation(&vm);
+                return Ok(id.map(|id| (id, None)).ok_or(LedgerError::Taken));
+            }
+        };
+        let ports = self.settle_ports(vm, &new.definition.spec, ports);
+        let row = ports.and_then(|ports| {
+            new.definition.forwards = addresses(&ports);
+            self.new_row(new, chain, id)
+        });
+        match row {
+            Ok(row) => Ok(Ok((id, Some(Box::new(row))))),
+            Err(problem) => {
+                self.state().ledger.release(&vm);
+                Err(problem)
+            }
+        }
+    }
+
+    fn new_row(
+        &self,
+        new: NewVm,
+        chain: OwnerChain,
+        reservation: ReservationId,
+    ) -> Result<VmRow, Problem> {
+        let NewVm {
+            id,
+            name,
+            project,
+            definition,
+            asked_by,
+            body,
+        } = new;
+        let created_at = self.deps.clock.now();
         let record = VmRecord {
             fleet: self.fleet()?,
-            vm,
+            vm: id,
             node: self.deps.node.id,
             epoch: Epoch(1),
-            name: create.name.clone(),
-            project: create.project.clone(),
-            spec_hash: spec_hash(&create.spec),
-            chain: pending.chain.clone(),
+            name: name.clone(),
+            project: project.clone(),
+            spec_hash: spec_hash(&definition.spec),
+            chain: chain.clone(),
             reservation,
-            at: now,
+            at: created_at,
         };
         Ok(VmRow {
-            id: vm,
-            name: create.name,
-            project: create.project,
-            labels: create.labels,
-            generation: Generation(1),
-            desired_power: match create.spec.run_strategy {
+            id,
+            name,
+            project,
+            labels: Labels::default(),
+            manager: None,
+            running: None,
+            desired_power: match definition.spec.run_strategy {
                 RunStrategy::Always | RunStrategy::RerunOnFailure => DesiredPower::Running,
                 RunStrategy::Manual | RunStrategy::Halted => DesiredPower::Stopped,
             },
-            created_at: now,
-            chain: pending.chain,
+            created_at,
             signed: sign(self, &record)?,
-            asked_by: pending.asked_by,
+            chain,
+            asked_by,
             body,
-            identity,
-            nvram: volume(),
-            disks: (create.spec.disks.keys())
-                .map(|name| (name.clone(), volume()))
-                .collect(),
-            forwards: addresses(&pending.ports),
-            abi: None,
+            evidence: None,
+            unused: Vec::new(),
+            drop: Vec::new(),
+            last_run: None,
+            last_stop: None,
+            failure: None,
             lock: None,
-            spec: create.spec,
+            definition,
         })
+    }
+
+    /// What this node knows about its images, for others that look for one.
+    async fn local_images(&self) -> Vec<berth_types::Sha256> {
+        let images = match self.deps.late.storage() {
+            Ok(storage) => storage.images(&self.itself()).await.unwrap_or_default(),
+            Err(_) => Vec::new(),
+        };
+        let ready = images
+            .into_iter()
+            .filter(|image| image.status.state == ImageState::Ready);
+        ready.map(|image| image.spec.sha256).collect()
     }
 }
 
-fn store_new(tx: &mut Tx<'_>, row: &VmRow, operation: &OperationRow) -> Result<(), StoreError> {
-    let taken = tx
-        .list::<VmRow>()?
-        .into_iter()
-        .any(|other| (&other.record.project, &other.record.name) == (&row.project, &row.name));
-    if taken {
+/// Fails if another VM of the project has the name.
+pub fn store_new(tx: &mut Tx<'_>, row: &VmRow, operation: &OperationRow) -> Result<(), StoreError> {
+    let others = tx.list::<VmRow>()?;
+    if (others.iter()).any(|other| other.record.is_named(&row.project, &row.name)) {
         return Err(StoreError::Exists);
     }
     tx.put(row, Expect::Absent)?;
@@ -127,15 +500,19 @@ fn store_new(tx: &mut Tx<'_>, row: &VmRow, operation: &OperationRow) -> Result<(
 #[async_trait]
 impl Admission for Handle {
     async fn advert(&self) -> Result<Signed<NodeAdvert>, Problem> {
-        let storage = Name::default_storage();
-        let on_disk = free_disk(&self.deps, &storage).await?;
+        let mut storage = self.storage().await?;
+        let images = self.local_images().await;
         let fleet = self.fleet()?;
         let now = self.deps.clock.now();
         let advert = {
             let mut state = self.state();
             state.last_advert = now.0.max(state.last_advert + 1);
             let mut free = state.ledger.free(self.deps.clock.monotonic());
-            free.disk = free.disk.min(on_disk);
+            if let Some(default) = storage.get_mut(&Name::default_storage()) {
+                *default = (*default).min(free.disk);
+            }
+            // The largest pool, because each disk is compared with its own pool as well.
+            free.disk = storage.values().max().copied().unwrap_or_default();
             NodeAdvert {
                 fleet,
                 seq: state.last_advert,
@@ -145,8 +522,8 @@ impl Admission for Handle {
                 capacity: state.ledger.capacity(),
                 free,
                 caps: self.platform.caps.clone(),
-                images: [].into(),
-                storage: [(storage, free.disk)].into(),
+                images: images.into_iter().collect(),
+                storage,
                 version: env!("CARGO_PKG_VERSION").into(),
             }
         };
@@ -159,12 +536,10 @@ impl Admission for Handle {
         request: QuoteRequest,
     ) -> Result<QuoteReply, Problem> {
         let caller = asked_by(caller)?;
-        let key = request.vm.to_string();
-        let known = self.deps.store.read(move |tx| tx.get::<VmRow>(&key));
-        if let Some(row) = known.await?.map(|stored| stored.record)
-            && (row.asked_by, row.body) == (caller, request.create)
+        if let IdState::Known(row) = self.id_state(request.vm).await?
+            && (&row.asked_by, row.body) == (&caller, request.create)
         {
-            return Ok(QuoteReply::Existing(row.signed));
+            return Ok(QuoteReply::Existing(self.signed(&row)?));
         }
         let advert = self.advert().await?;
         Ok(QuoteReply::Offer { advert })
@@ -175,87 +550,32 @@ impl Admission for Handle {
         permit: &Permit,
         request: ReserveRequest,
     ) -> Result<ReserveReply, Problem> {
-        permit.require("vm.create")?;
+        permit
+            .require("vm.create")
+            .or_else(|_| permit.require("sandbox.run"))?;
         let vm = request.vm;
         let body = Blake3::of(&request.create.0);
-        if request.evidence.proof.peek_unverified()?.body != BodyDigest::Blake3(body) {
-            return Err(VerifyError::Mismatch("body").into());
+        let create = asked_for(&request)?;
+        let Ownership { chain, project } = self.ownership(permit, &request, &create).await?;
+        if permit.target().project.as_ref() != Some(&project) {
+            return Err(internal("the permit is for another project"));
         }
-        let create: CreateVm = serde_json::from_slice(&request.create.0)
-            .map_err(|error| Problem::new(ProblemCode::Invalid, error.to_string()))?;
-        create.validate().map_err(Problem::unprocessable)?;
-        if create.id != Some(vm) || permit.target().project.as_ref() != Some(&create.project) {
-            return Err(internal("the permit is for another VM"));
-        }
-        check_supported(&create.spec)?;
-        let principal = permit
-            .principal()
-            .ok_or_else(|| internal("nobody asks for this VM"))?;
-        let nodes = self.deps.late.fleet()?.node_facts();
-        let creator = principal
-            .creator(&nodes)
-            .ok_or_else(|| Problem::not_implemented("VMs that a guest creates"))?;
-        let asked_by = asked_by(principal)?;
+        let principal = permit.principal();
+        let asked_by = asked_by(principal.ok_or_else(|| internal("nobody asks for this VM"))?)?;
 
-        let rows = self.deps.store.read(|tx| tx.list::<VmRow>()).await?;
-        if let Some(row) = rows.iter().map(|row| &row.record).find(|row| row.id == vm) {
-            let same = (&row.asked_by, row.body) == (&asked_by, body);
-            return Ok(if same {
-                ReserveReply::Existing(row.signed.clone())
-            } else {
-                ReserveReply::Conflict
-            });
+        if let Some(reply) = self.used(vm, &asked_by, body).await? {
+            return Ok(reply);
         }
-        if named(&rows, &create).is_some() {
-            return Ok(ReserveReply::Conflict);
+        let reply = self.hold_new(request, create, chain, project, asked_by.clone());
+        let reply = reply.await;
+        if matches!(reply, Ok(ReserveReply::Reserved(_))) {
+            return reply;
         }
-
-        let now = self.deps.clock.monotonic();
-        let id = ReservationId::new(self.deps.clock.now(), rand::random());
-        let held = {
-            let mut state = self.state();
-            let lapsed = state.ledger.expire(now);
-            for vm in lapsed {
-                state.pending.remove(&vm);
-            }
-            let rival = state.pending.iter().any(|(other, pending)| {
-                let other_create = &pending.create;
-                *other != vm
-                    && (&other_create.project, &other_create.name)
-                        == (&create.project, &create.name)
-            });
-            if rival {
-                return Ok(ReserveReply::Conflict);
-            }
-            let wanted = demand(&create.spec);
-            let origin = origin(&asked_by, &body);
-            let held = state
-                .ledger
-                .reserve(vm, origin, id, &wanted, now, RESERVATION_TTL);
-            let held = match held {
-                Ok(held) => held,
-                Err(LedgerError::Taken) => return Ok(ReserveReply::Conflict),
-                Err(error) => return Ok(ReserveReply::Refuse(Refusal::from(error))),
-            };
-            let chain = OwnerChain::new(creator, vm, self.deps.node.id);
-            state.pending.insert(
-                vm,
-                Pending {
-                    create,
-                    body,
-                    asked_by,
-                    chain,
-                    ports: held.ports.clone(),
-                },
-            );
-            held
-        };
-        let LedgerState::Reserved { id, .. } = held.state else {
-            return Err(internal("a VM holds capacity without a record"));
-        };
-        failpoint!("create.after_reserve");
-        let reservation = sign(self, &self.reservation(id, vm, body)?)?;
-        Ok(ReserveReply::Reserved(reservation))
+        // A commit of the same request that was stored in between is in its own way.
+        match self.used(vm, &asked_by, body).await? {
+            Some(used) => Ok(used),
+            None => reply,
+        }
     }
 
     async fn commit(&self, reservation: Signed<Reservation>) -> Result<CommitReply, Problem> {
@@ -265,52 +585,48 @@ impl Admission for Handle {
             return Err(VerifyError::WrongFleet.into());
         }
         let vm = reservation.vm;
-        if let Ok(stored) = self.row(vm).await {
-            return Ok(CommitReply::Committed(stored.record.signed));
+        if let IdState::Known(row) = self.id_state(vm).await? {
+            return Ok(CommitReply::Committed(self.signed(&row)?));
         }
         let pending = {
             let mut state = self.state();
             let now = self.deps.clock.monotonic();
-            let committed = state.ledger.commit(&vm, &reservation.id, now);
-            let pending = state.pending.remove(&vm);
-            match (committed, pending) {
-                (Ok(()), Some(pending)) => pending,
-                (Ok(()), None) => return Ok(CommitReply::Pending),
-                _ => return Ok(CommitReply::Expired),
+            if state.ledger.commit(&vm, &reservation.id, now).is_err() {
+                // What waits here may be for a later reservation of the same VM.
+                return Ok(CommitReply::Expired);
+            }
+            match state.pending.remove(&vm) {
+                Some(pending) => pending,
+                None => return Ok(CommitReply::Pending),
             }
         };
-        let stored = async {
-            let mut row = self.admit(reservation.id, pending)?;
-            let op = VmOp::Create {
-                vm,
-                define: Define {
-                    volumes: row.own_volumes(),
-                    autostart: row.spec.autostart,
-                    ..Define::default()
-                },
-                start: row.desired_power == DesiredPower::Running,
+        let mut row = *pending.row;
+        let op = VmOp::Create {
+            vm,
+            define: row.definition.since(None),
+            start: row.desired_power == DesiredPower::Running,
+        };
+        let (operation, claim) = self.0.operation(&mut row, Change::from(op))?;
+        let signed = row.signed.clone();
+        let for_store = operation.clone();
+        let stored = self
+            .deps
+            .store
+            .write(move |tx| store_new(tx, &row, &for_store));
+        if let Err(error) = stored.await {
+            self.state().ledger.release(&vm);
+            return match error {
+                StoreError::Exists => {
+                    let reason = "another VM has this name";
+                    let refusal = refuse(RefusalClass::Invalid, reason, Some("name"));
+                    Ok(CommitReply::Refuse(refusal))
+                }
+                error => Err(error.into()),
             };
-            let operation = self.operation(&mut row, op);
-            let signed = row.signed.clone();
-            let for_store = operation.clone();
-            self.deps
-                .store
-                .write(move |tx| store_new(tx, &row, &for_store))
-                .await?;
-            Ok::<_, Problem>((signed, operation))
         }
-        .await;
-        match stored {
-            Ok((signed, operation)) => {
-                failpoint!("create.after_commit");
-                self.0.clone().run(operation);
-                Ok(CommitReply::Committed(signed))
-            }
-            Err(problem) => {
-                self.state().ledger.release(&vm);
-                Err(problem)
-            }
-        }
+        failpoint!("create.after_commit");
+        self.0.clone().run(operation, claim);
+        Ok(CommitReply::Committed(signed))
     }
 
     async fn release(&self, reservation: ReservationId, vm: VmId) -> Result<(), Problem> {
@@ -324,10 +640,8 @@ impl Admission for Handle {
     }
 
     async fn outcome(&self, vm: VmId) -> Result<OutcomeReply, Problem> {
-        match self.row(vm).await {
-            Ok(stored) => return Ok(OutcomeReply::Committed(stored.record.signed)),
-            Err(problem) if problem.code == ProblemCode::NotFound => {}
-            Err(problem) => return Err(problem),
+        if let IdState::Known(row) = self.id_state(vm).await? {
+            return Ok(OutcomeReply::Committed(self.signed(&row)?));
         }
         let state = self.state();
         Ok(match state.ledger.state(&vm) {
@@ -338,11 +652,17 @@ impl Admission for Handle {
     }
 
     async fn created(&self, vm: VmId) -> Result<VmCreated, Problem> {
+        self.0.created(vm).await
+    }
+}
+
+impl Node {
+    pub async fn created(&self, vm: VmId) -> Result<VmCreated, Problem> {
         let operations = self.deps.store.read(|tx| tx.list::<OperationRow>());
         let create = operations
             .await?
             .into_iter()
-            .find(|row| row.record.op.vm() == vm && matches!(row.record.op, VmOp::Create { .. }));
+            .find(|row| row.record.op.vm() == vm && row.record.makes_vm());
         let operation = create.ok_or_else(|| internal("the VM has no create operation"))?;
         let operation = operation.record.operation;
         let stored = match self.row(vm).await {

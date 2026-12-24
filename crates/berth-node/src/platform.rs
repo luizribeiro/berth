@@ -1,5 +1,8 @@
+use std::collections::{BTreeMap, BTreeSet};
+
 use berth_api::Problem;
 use berth_backend_fake::FakeLower;
+use berth_backend_qemu::QemuLower;
 use berth_caps::{CapSet, CpuFacts, HostFacts, PlatformFacts};
 use berth_fleet_core::Capacity;
 use berth_lower::{LaunchContext, Lower, LowerInput};
@@ -9,8 +12,8 @@ use berth_privd_proto::{
     VolumeOp, VolumeReply,
 };
 use berth_service::{Backend, Deps};
-use berth_spec::{AbiPin, ResolvedVmSpec};
-use berth_types::{Arch, GiB, Millis, Name, RuntimeId};
+use berth_spec::{AbiPin, FieldError, ResolvedVmSpec, code};
+use berth_types::{Arch, GiB, MiB, Millis, Name, RuntimeId};
 
 use crate::{Node, internal};
 
@@ -19,15 +22,72 @@ pub struct Platform {
     pub arch: Arch,
     pub capacity: Capacity,
     pub caps: CapSet,
-    runtime: RuntimeId,
-    facts: PlatformFacts,
+    pub runtime: RuntimeId,
+    backend: Box<dyn Launches>,
+}
+
+/// A backend together with what it found out about this host.
+trait Launches: Send + Sync {
+    fn launch(
+        &self,
+        spec: &ResolvedVmSpec,
+        runtime: RuntimeId,
+        graceful: Millis,
+    ) -> Result<(RenderedLaunch, AbiPin), Problem>;
+}
+
+struct On<L: Lower>(PlatformFacts<L::Facts>);
+
+impl<L: Lower> Launches for On<L>
+where
+    L::Facts: Send + Sync,
+{
+    fn launch(
+        &self,
+        spec: &ResolvedVmSpec,
+        runtime: RuntimeId,
+        graceful: Millis,
+    ) -> Result<(RenderedLaunch, AbiPin), Problem> {
+        let facts = &self.0;
+        let plan = L::lower(&LowerInput { spec, facts }).map_err(|rejections| {
+            let fields = rejections.0.iter().map(|rejection| FieldError {
+                path: rejection.path.clone(),
+                code: code::UNSUPPORTED.to_owned(),
+                message: rejection.hint.clone(),
+            });
+            Problem::unprocessable(fields.collect())
+        })?;
+        let context = LaunchContext {
+            vm: spec.vm,
+            generation: spec.generation,
+            runtime,
+            graceful,
+        };
+        let launch = plan
+            .render(&context)
+            .map_err(|error| internal(error.to_string()))?;
+        Ok((launch, plan.pin()))
+    }
+}
+
+fn on<L: Lower>(host: &HostFacts) -> Result<(CapSet, Box<dyn Launches>), Problem>
+where
+    L::Facts: Send + Sync,
+{
+    let facts = L::interpret(host, &[]).map_err(|error| internal(error.to_string()))?;
+    Ok((
+        L::declared(&facts).effective(),
+        Box::new(On::<L>(facts)) as _,
+    ))
+}
+
+/// Memory that VMs never get, so the host itself and its page cache keep working.
+fn host_reserve(memory: MiB) -> MiB {
+    MiB((memory.0 / 16).clamp(256, 4096))
 }
 
 impl Platform {
     pub async fn detect(deps: &Deps) -> Result<Self, Problem> {
-        if deps.backend != Backend::Fake {
-            return Err(Problem::not_implemented("every backend but the fake one"));
-        }
         // Every node has this pool. Nothing changes when it is there already.
         let pool = PoolId(Name::default_storage());
         ask(deps, StorageRequest::PutPool { pool, path: None }).await?;
@@ -46,18 +106,24 @@ impl Platform {
             },
             memory: raw.memory,
         };
-        let facts =
-            FakeLower::interpret(&host, &[]).map_err(|error| internal(error.to_string()))?;
+        let (caps, backend) = match deps.backend {
+            Backend::Fake => on::<FakeLower>(&host)?,
+            Backend::Qemu => on::<QemuLower>(&host)?,
+            Backend::CloudHypervisor => {
+                return Err(Problem::not_implemented("the Cloud Hypervisor backend"));
+            }
+        };
+        let (total, _) = usage(deps, &Name::default_storage()).await?;
         Ok(Self {
             arch: raw.arch,
             capacity: Capacity {
                 vcpus: raw.cpu_threads.into(),
-                memory: raw.memory,
-                disk: free_disk(deps, &Name::default_storage()).await?,
+                memory: raw.memory.saturating_sub(host_reserve(raw.memory)),
+                disk: total,
             },
-            caps: FakeLower::declared(&facts).effective(),
+            caps,
             runtime: raw.runtime,
-            facts,
+            backend,
         })
     }
 
@@ -66,32 +132,17 @@ impl Platform {
         spec: &ResolvedVmSpec,
         graceful: Millis,
     ) -> Result<(RenderedLaunch, AbiPin), Problem> {
-        let facts = &self.facts;
-        let plan = FakeLower::lower(&LowerInput { spec, facts }).map_err(|rejections| {
-            let fields = rejections.0.iter().map(|rejection| berth_spec::FieldError {
-                path: rejection.path.clone(),
-                code: berth_spec::code::UNSUPPORTED.to_owned(),
-                message: rejection.hint.clone(),
-            });
-            Problem::unprocessable(fields.collect())
-        })?;
-        let context = LaunchContext {
-            vm: spec.vm,
-            generation: spec.generation,
-            runtime: self.runtime,
-            graceful,
-        };
-        let launch = plan
-            .render(&context)
-            .map_err(|error| internal(error.to_string()))?;
-        Ok((launch, plan.pin()))
+        self.backend.launch(spec, self.runtime, graceful)
     }
 }
 
-pub async fn free_disk(deps: &Deps, storage: &Name) -> Result<GiB, Problem> {
+/// How large a pool is, and how much of it is free.
+async fn usage(deps: &Deps, storage: &Name) -> Result<(GiB, GiB), Problem> {
     let pool = PoolId(storage.clone());
     match ask(deps, VolumeOp::Usage { pool }).await? {
-        HostReply::Volume(VolumeReply::Usage { free, .. }) => Ok(GiB(free >> 30)),
+        HostReply::Volume(VolumeReply::Usage { total, free, .. }) => {
+            Ok((GiB(total >> 30), GiB(free >> 30)))
+        }
         _ => Err(unexpected()),
     }
 }
@@ -112,4 +163,33 @@ impl Node {
             _ => Err(unexpected()),
         }
     }
+
+    /// Whether the VMM of a VM runs, starts or stops.
+    pub async fn unit(&self, vm: berth_types::VmId) -> Result<Option<UnitState>, Problem> {
+        let units = self.units().await?.into_iter();
+        Ok(units.filter(|unit| unit.vm == vm).find(is_up))
+    }
+
+    /// The pools with what is really free in them, whatever the VMs were promised.
+    pub async fn storage(&self) -> Result<BTreeMap<Name, GiB>, Problem> {
+        let pools = match self.deps.late.storage() {
+            Ok(storage) => storage.pools(&self.itself()).await,
+            Err(problem) => Err(problem),
+        };
+        let names = pools
+            .unwrap_or_default()
+            .into_iter()
+            .map(|pool| pool.metadata.name);
+        let names: BTreeSet<_> = names.chain([Name::default_storage()]).collect();
+        let mut storage = BTreeMap::new();
+        for name in names {
+            let (_, free) = usage(&self.deps, &name).await?;
+            storage.insert(name, free);
+        }
+        Ok(storage)
+    }
+}
+
+pub fn is_up(unit: &UnitState) -> bool {
+    !unit.vmm.is_down()
 }

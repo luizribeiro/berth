@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use async_trait::async_trait;
 use berth_api::{
     Applied, CloneVm, DesiredPower, Event, EventQuery, LocateReply, LocateRequest, Operation,
@@ -5,27 +7,22 @@ use berth_api::{
 };
 use berth_auth::{Permit, Principal, Signed, Target};
 use berth_fleet_core::VmRecord;
-use berth_ops::VmOp;
+use berth_ops::{Define, VmOp};
 use berth_service::{
     About, DeleteOptions, PowerOptions, PowerVerb, StreamRequest, VmService, VmStream, WriteOptions,
 };
 use berth_spec::RunStrategy;
-use berth_store::{StoreError, Version};
-use berth_types::{Millis, Name, OperationId, VmRef};
+use berth_types::{Generation, Millis, Name, OperationId, VmRef};
 use tokio::sync::mpsc;
 
 use crate::{
     Handle, Node,
-    operations::no_vm,
-    records::{OperationRow, VmRow},
-    render::graceful,
+    definition::graceful,
+    operations::{Change, no_vm},
+    platform::is_up,
+    reconfigure::{check_manager, version},
+    records::{Before, Definition, OperationRow, VmRow},
 };
-
-/// A version that was never given out cannot be the current one.
-fn version(resource_version: &str) -> Result<Version, Problem> {
-    let version = resource_version.parse().map(Version);
-    version.map_err(|_| Problem::from(StoreError::Stale))
-}
 
 impl Node {
     /// Why an operation failed, if it did.
@@ -33,7 +30,7 @@ impl Node {
         Ok(self.operation_row(id).await?.operation.error)
     }
 
-    async fn operation_row(&self, id: OperationId) -> Result<OperationRow, Problem> {
+    pub async fn operation_row(&self, id: OperationId) -> Result<OperationRow, Problem> {
         let key = id.to_string();
         let row = self.deps.store.read(move |tx| tx.get::<OperationRow>(&key));
         let row = row
@@ -41,12 +38,152 @@ impl Node {
             .ok_or_else(|| Problem::new(ProblemCode::NotFound, "there is no such operation"))?;
         Ok(row.record)
     }
+
+    pub async fn power(
+        self: &Arc<Self>,
+        permit: &Permit,
+        verb: PowerVerb,
+        options: PowerOptions,
+    ) -> Result<Operation, Problem> {
+        permit.require(verb.op())?;
+        let vm = permit.vm_id()?;
+        let stored = self.row(vm).await?;
+        let row = &stored.record;
+        if let (PowerVerb::Start, Some(lock)) = (verb, &row.lock) {
+            let running = self.operation_row(lock.operation).await?;
+            if matches!(running.op, VmOp::Start { .. }) {
+                return Ok(running.operation);
+            }
+        }
+        let is_up = self.unit(vm).await?.is_some();
+        let node = self.clone();
+        let begun = self.begin(vm, None, move |row| {
+            check_power(row.spec().run_strategy, verb, is_up)?;
+            let next = match verb {
+                PowerVerb::Start if !is_up => node.refreshed(row, true)?,
+                PowerVerb::Restart => node.refreshed(row, false)?,
+                _ => None,
+            };
+            Ok(plan_power(row, verb, options, next, is_up))
+        });
+        begun.await
+    }
+
+    pub async fn delete(
+        self: &Arc<Self>,
+        permit: &Permit,
+        options: DeleteOptions,
+    ) -> Result<Operation, Problem> {
+        // The permit names the VM, so a guest that may delete itself reaches no other one.
+        permit
+            .require("vm.delete")
+            .or_else(|_| permit.require("self.delete"))?;
+        let DeleteOptions {
+            power_off,
+            keep_volumes,
+            write,
+        } = options;
+        if write.dry_run {
+            return Err(Problem::not_implemented("a dry run of a deletion"));
+        }
+        if keep_volumes {
+            return Err(Problem::not_implemented("a deletion that keeps volumes"));
+        }
+        let vm = permit.vm_id()?;
+        let expected = write.if_match.as_deref().map(version).transpose()?;
+        self.begin(vm, expected, move |row| {
+            check_manager(row, &write)?;
+            let graceful = if power_off {
+                Millis(0)
+            } else {
+                graceful(row.spec())
+            };
+            Ok(Change::from(VmOp::Delete {
+                vm,
+                graceful,
+                volumes: row.volumes(),
+            }))
+        })
+        .await
+    }
+}
+
+fn check_power(strategy: RunStrategy, verb: PowerVerb, is_up: bool) -> Result<(), Problem> {
+    let detail = match verb {
+        PowerVerb::Reset if !is_up => "the VM does not run",
+        PowerVerb::Start | PowerVerb::Restart if strategy == RunStrategy::Halted => {
+            "the run strategy of the VM is halted"
+        }
+        _ => return Ok(()),
+    };
+    Err(Problem::new(ProblemCode::Conflict, detail))
+}
+
+/// Changes the record to what the verb wants. `next` is the definition to start with, if that is
+/// another one.
+fn plan_power(
+    row: &mut VmRow,
+    verb: PowerVerb,
+    options: PowerOptions,
+    next: Option<Definition>,
+    is_up: bool,
+) -> Change {
+    let vm = row.id;
+    let is_down_for_it = match verb {
+        PowerVerb::Start => !is_up,
+        PowerVerb::Restart => true,
+        PowerVerb::Stop | PowerVerb::Reset => false,
+    };
+    let drop = if is_down_for_it {
+        row.drop.clone()
+    } else {
+        Vec::new()
+    };
+    let before = Before::of(row);
+    let define = if let Some(next) = next {
+        row.definition = next;
+        true
+    } else if !drop.is_empty() {
+        // The launch file in use may name them, so the host needs another one first.
+        row.definition.launch = Generation(row.definition.launch.0 + 1);
+        row.definition.applied = false;
+        true
+    } else {
+        false
+    };
+    let define = define.then(|| Define {
+        undo: before.definition.applied,
+        drop,
+        ..row.definition.since(Some(&before.definition))
+    });
+    let before = define.is_some().then_some(before);
+    let graceful = if options.force {
+        Millis(0)
+    } else {
+        options.graceful.unwrap_or_else(|| graceful(row.spec()))
+    };
+    let op = match verb {
+        PowerVerb::Start => VmOp::Start { vm, define },
+        PowerVerb::Stop => VmOp::Stop { vm, graceful },
+        PowerVerb::Restart => VmOp::Restart {
+            vm,
+            graceful,
+            define,
+        },
+        PowerVerb::Reset => VmOp::Reset { vm },
+    };
+    row.desired_power = match verb {
+        PowerVerb::Start | PowerVerb::Restart => DesiredPower::Running,
+        PowerVerb::Stop => DesiredPower::Stopped,
+        PowerVerb::Reset => row.desired_power,
+    };
+    Change { op, before }
 }
 
 #[async_trait]
 impl VmService for Handle {
     async fn list(&self, _principal: &Principal) -> Result<Vec<Vm>, Problem> {
-        let rows = self.deps.store.read(|tx| tx.list::<VmRow>()).await?;
+        let rows = self.rows().await?;
         let units = self.units().await?;
         let mut vms = Vec::with_capacity(rows.len());
         for row in rows {
@@ -56,21 +193,11 @@ impl VmService for Handle {
     }
 
     async fn target(&self, vm: &VmRef, project: &Name) -> Result<Target, Problem> {
-        let row = match vm {
-            VmRef::Id(id) => self.row(*id).await?.record,
-            VmRef::Name(name) => {
-                let rows = self.deps.store.read(|tx| tx.list::<VmRow>()).await?;
-                let mut rows = rows.into_iter().map(|row| row.record);
-                rows.find(|row| (&row.project, &row.name) == (project, name))
-                    .ok_or_else(no_vm)?
-            }
-        };
+        let row = self.find(vm, project).await?.ok_or_else(no_vm)?;
         let units = self.units().await?;
-        let unit = units.iter().find(|unit| unit.vm == row.id);
-        let incarnation = unit
-            .filter(|unit| !unit.vmm.is_down())
-            .and_then(|unit| unit.incarnation);
-        Ok(row.target(self.deps.node.id, incarnation))
+        let mut units = units.iter().filter(|unit| is_up(unit));
+        let unit = units.find(|unit| unit.vm == row.id);
+        Ok(row.target(self.deps.node.id, unit.and_then(|unit| unit.incarnation)))
     }
 
     async fn get(&self, permit: &Permit) -> Result<Vm, Problem> {
@@ -86,7 +213,7 @@ impl VmService for Handle {
         _options: WriteOptions,
     ) -> Result<Applied<Vm>, Problem> {
         permit.require("vm.put")?;
-        Err(Problem::not_implemented("vm.put"))
+        Err(Problem::not_implemented("changing a VM"))
     }
 
     async fn patch(
@@ -96,37 +223,11 @@ impl VmService for Handle {
         _options: WriteOptions,
     ) -> Result<Applied<Vm>, Problem> {
         permit.require("vm.patch")?;
-        Err(Problem::not_implemented("vm.patch"))
+        Err(Problem::not_implemented("changing a VM"))
     }
 
     async fn delete(&self, permit: &Permit, options: DeleteOptions) -> Result<Operation, Problem> {
-        permit.require("vm.delete")?;
-        let DeleteOptions {
-            power_off,
-            keep_volumes,
-            write,
-        } = options;
-        if keep_volumes {
-            return Err(Problem::not_implemented("keeping the volumes of a VM"));
-        }
-        if write.dry_run {
-            return Err(Problem::not_implemented("a dry run of a deletion"));
-        }
-        let vm = permit.vm_id()?;
-        let expected = write.if_match.as_deref().map(version).transpose()?;
-        self.begin(vm, expected, move |row| {
-            row.desired_power = DesiredPower::Stopped;
-            Ok(VmOp::Delete {
-                vm,
-                graceful: if power_off {
-                    Millis(0)
-                } else {
-                    graceful(&row.spec)
-                },
-                volumes: row.own_volumes(),
-            })
-        })
-        .await
+        self.0.delete(permit, options).await
     }
 
     async fn power(
@@ -135,51 +236,23 @@ impl VmService for Handle {
         verb: PowerVerb,
         options: PowerOptions,
     ) -> Result<Operation, Problem> {
-        permit.require(verb.op())?;
-        let vm = permit.vm_id()?;
-        self.begin(vm, None, move |row| {
-            let graceful = if options.force {
-                Millis(0)
-            } else {
-                options.graceful.unwrap_or_else(|| graceful(&row.spec))
-            };
-            let (op, desired) = match verb {
-                PowerVerb::Start => (VmOp::Start { vm, define: None }, DesiredPower::Running),
-                PowerVerb::Stop => (VmOp::Stop { vm, graceful }, DesiredPower::Stopped),
-                PowerVerb::Restart => {
-                    let define = None;
-                    let op = VmOp::Restart {
-                        vm,
-                        graceful,
-                        define,
-                    };
-                    (op, DesiredPower::Running)
-                }
-                PowerVerb::Reset => return Err(Problem::not_implemented("vm.reset")),
-            };
-            if desired == DesiredPower::Running && row.spec.run_strategy == RunStrategy::Halted {
-                let detail = "the run strategy of the VM is halted";
-                return Err(Problem::new(ProblemCode::Conflict, detail));
-            }
-            row.desired_power = desired;
-            Ok(op)
-        })
-        .await
+        self.0.power(permit, verb, options).await
     }
 
     async fn unlock(&self, permit: &Permit) -> Result<Vm, Problem> {
         permit.require("vm.unlock")?;
-        Err(Problem::not_implemented("vm.unlock"))
+        let row = self.0.unlock(permit.vm_id()?).await?;
+        self.view(row, &self.units().await?).await
     }
 
     async fn clone_vm(&self, permit: &Permit, _clone: CloneVm) -> Result<VmCreated, Problem> {
         permit.require("vm.clone")?;
-        Err(Problem::not_implemented("vm.clone_vm"))
+        Err(Problem::not_implemented("copying a VM"))
     }
 
     async fn stream(&self, permit: &Permit, request: StreamRequest) -> Result<VmStream, Problem> {
         permit.require(request.op())?;
-        Err(Problem::not_implemented("vm.stream"))
+        Err(Problem::not_implemented("streams into a guest"))
     }
 
     async fn operations(&self, _principal: &Principal) -> Result<Vec<Operation>, Problem> {
@@ -203,15 +276,30 @@ impl VmService for Handle {
         _principal: &Principal,
         _query: EventQuery,
     ) -> Result<mpsc::Receiver<Event>, Problem> {
-        Err(Problem::not_implemented("vm.events"))
+        Err(Problem::not_implemented("the events of VMs"))
     }
 
     async fn records(&self) -> Result<Vec<Signed<VmRecord>>, Problem> {
-        Err(Problem::not_implemented("vm.records"))
+        let rows = self.rows().await?;
+        rows.iter().map(|row| self.signed(&row.record)).collect()
     }
 
-    async fn held(&self, permit: &Permit, _request: LocateRequest) -> Result<LocateReply, Problem> {
+    async fn held(&self, permit: &Permit, request: LocateRequest) -> Result<LocateReply, Problem> {
         permit.require("noderpc.locate")?;
-        Err(Problem::not_implemented("vm.held"))
+        let row = self.find(&request.vm, &request.project).await?;
+        let record = row.map(|row| self.signed(&row)).transpose()?;
+        Ok(LocateReply {
+            records: record.into_iter().collect(),
+        })
+    }
+}
+
+impl Node {
+    async fn find(&self, vm: &VmRef, project: &Name) -> Result<Option<VmRow>, Problem> {
+        let mut rows = self.rows().await?.into_iter().map(|row| row.record);
+        Ok(rows.find(|row| match vm {
+            VmRef::Id(id) => row.id == *id,
+            VmRef::Name(name) => row.is_named(project, name),
+        }))
     }
 }
