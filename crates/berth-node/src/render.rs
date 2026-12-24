@@ -3,7 +3,7 @@ use berth_ops::{OwnVolume, Rendered};
 use berth_privd_proto::{PoolId, VolumeOp};
 use berth_spec::{DiskSource, ResolvedDisk, ResolvedForward, ResolvedNic, ResolvedVmSpec, VmSpec};
 use berth_store::Expect;
-use berth_types::{DeviceSlot, ImageFormat, Incarnation, Millis, Name, VmId};
+use berth_types::{DeviceSlot, ImageFormat, Millis, Name, VmId};
 
 use crate::{Node, internal, records::VmRow};
 
@@ -74,7 +74,6 @@ impl VmRow {
             vm: self.id,
             name: self.name.clone(),
             generation: self.generation,
-            incarnation: Incarnation::new(node.deps.clock.now(), rand::random()),
             class: spec.class,
             arch: spec.arch.unwrap_or(node.platform.arch),
             vcpus: spec.cpu.vcpus,

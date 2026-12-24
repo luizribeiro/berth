@@ -11,8 +11,8 @@ use berth_spec::{
     CpuModel, GuestIdentity, ResolvedDisk, ResolvedForward, ResolvedNic, ResolvedVmSpec, VmClass,
 };
 use berth_types::{
-    Arch, DeviceSlot, Generation, GiB, ImageFormat, Incarnation, Mac, MiB, Millis, Name, Protocol,
-    RuntimeId, SemVer, Sha256, UnixMillis, VmId, VolumeId,
+    Arch, DeviceSlot, Generation, GiB, ImageFormat, Mac, MiB, Millis, Name, Protocol, RuntimeId,
+    SemVer, Sha256, UnixMillis, VmId, VolumeId,
 };
 use proptest::{
     array::uniform10,
@@ -116,7 +116,6 @@ pub fn spec(arch: Arch) -> impl Strategy<Value = ResolvedVmSpec> {
             vm: VmId::new(UnixMillis(1), [1; 10]),
             name: Name::default_project(),
             generation: Generation(generation),
-            incarnation: Incarnation::new(UnixMillis(1), [2; 10]),
             class: if sandbox {
                 VmClass::Sandbox
             } else {

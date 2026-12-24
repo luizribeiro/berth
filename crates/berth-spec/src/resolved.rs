@@ -4,8 +4,8 @@ use std::{
 };
 
 use berth_types::{
-    Arch, DeviceSlot, Generation, GiB, ImageFormat, Incarnation, Mac, MiB, Name, Protocol, Sha256,
-    VmId, VolumeId,
+    Arch, DeviceSlot, Generation, GiB, ImageFormat, Mac, MiB, Name, Protocol, Sha256, VmId,
+    VolumeId,
 };
 use data_encoding::BASE32_NOPAD;
 use rand_core::CryptoRng;
@@ -21,7 +21,6 @@ pub struct ResolvedVmSpec {
     pub vm: VmId,
     pub name: Name,
     pub generation: Generation,
-    pub incarnation: Incarnation,
     pub class: VmClass,
     pub arch: Arch,
     pub vcpus: u16,
