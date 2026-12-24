@@ -1,0 +1,25 @@
+use std::{io, path::Path};
+
+use berth_hostfx::{Paths, vm_uid};
+use berth_types::VmId;
+use tokio::net::UnixStream;
+
+/// Another account may be able to bind a socket where the expected one is missing.
+pub async fn connect(path: &Path, uid: u32) -> io::Result<UnixStream> {
+    let stream = UnixStream::connect(path).await?;
+    let actual = stream.peer_cred()?.uid();
+    if actual == uid {
+        return Ok(stream);
+    }
+    Err(io::Error::new(
+        io::ErrorKind::PermissionDenied,
+        format!("{} is served by uid {actual}, not {uid}", path.display()),
+    ))
+}
+
+pub async fn connect_ctl(paths: &Paths, vm: &VmId) -> io::Result<UnixStream> {
+    let uid = vm_uid(paths, vm)
+        .map_err(io::Error::other)?
+        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, format!("no VM {vm}")))?;
+    connect(&paths.control_socket(vm), uid).await
+}

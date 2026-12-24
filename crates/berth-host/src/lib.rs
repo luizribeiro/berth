@@ -2,6 +2,8 @@
 #![allow(clippy::todo)]
 
 mod fake;
+mod local;
+mod peer;
 mod privd_client;
 mod user;
 pub mod user_session;
@@ -24,5 +26,8 @@ pub trait HostEffects: Send + Sync {
     /// Connects to the VM's proxy and checks that it runs as the VM's account.
     async fn connect_ctl(&self, vm: VmId) -> io::Result<UnixStream>;
     fn paths(&self) -> &Paths;
-    fn mode(&self) -> HostMode;
+
+    fn mode(&self) -> HostMode {
+        self.paths().mode()
+    }
 }

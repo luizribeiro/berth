@@ -13,7 +13,6 @@ berth-hostfx.workspace = true
 berth-privd-proto.workspace = true
 berth-types.workspace = true
 clap.workspace = true
-rustix = { workspace = true, features = ["net", "process"] }
 tokio = { workspace = true, features = [
   "io-util",
   "net",
@@ -21,9 +20,9 @@ tokio = { workspace = true, features = [
   "sync",
   "time",
 ] }
-tracing.workspace = true
 
 [dev-dependencies]
+rustix = { workspace = true, features = ["process"] }
 tempfile.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 

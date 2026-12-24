@@ -1,41 +1,38 @@
-use std::{io, sync::Arc};
+use std::io;
 
 use async_trait::async_trait;
-use berth_hostfx::{Executor, Paths, Systemctl};
-use berth_privd_proto::{HostMode, HostRequest, HostResult};
+use berth_hostfx::{Executor, HostError, Paths, Systemctl, prepare_user};
+use berth_privd_proto::{HostRequest, HostResult};
 use berth_types::VmId;
 use tokio::net::UnixStream;
 
-use crate::HostEffects;
+use crate::{HostEffects, local::Local, peer};
 
 /// User mode: runs the executor in this process, as the user.
 pub struct UserEffects {
-    executor: Arc<Executor<Systemctl>>,
+    local: Local<Systemctl>,
 }
 
 impl UserEffects {
-    pub fn new(executor: Executor<Systemctl>) -> Self {
-        Self {
-            executor: Arc::new(executor),
-        }
+    pub fn new(executor: Executor<Systemctl>) -> Result<Self, HostError> {
+        prepare_user(executor.paths())?;
+        Ok(Self {
+            local: Local::new(executor),
+        })
     }
 }
 
 #[async_trait]
 impl HostEffects for UserEffects {
-    async fn call(&self, _request: HostRequest) -> HostResult {
-        todo!()
+    async fn call(&self, request: HostRequest) -> HostResult {
+        self.local.call(request).await
     }
 
-    async fn connect_ctl(&self, _vm: VmId) -> io::Result<UnixStream> {
-        todo!()
+    async fn connect_ctl(&self, vm: VmId) -> io::Result<UnixStream> {
+        peer::connect_ctl(self.paths(), &vm).await
     }
 
     fn paths(&self) -> &Paths {
-        self.executor.paths()
-    }
-
-    fn mode(&self) -> HostMode {
-        HostMode::User
+        self.local.executor().paths()
     }
 }
