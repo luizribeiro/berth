@@ -3,12 +3,35 @@
   "title": "DeviceSpec",
   "type": "object",
   "properties": {
+    "notAfter": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/UnixMillis"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
     "publicKey": {
       "$ref": "#/$defs/PublicKey"
     },
     "revoked": {
       "type": "boolean",
       "default": false
+    },
+    "rolesCeiling": {
+      "description": "The role that bounds what the user can do from this device.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Name"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
     },
     "user": {
       "$ref": "#/$defs/Name"
@@ -27,6 +50,12 @@
     "PublicKey": {
       "type": "string",
       "pattern": "^[A-Za-z0-9_-]{44}$"
+    },
+    "UnixMillis": {
+      "description": "Wall-clock milliseconds since the Unix epoch.",
+      "type": "integer",
+      "format": "uint64",
+      "minimum": 0
     }
   }
 }

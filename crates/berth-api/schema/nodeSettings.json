@@ -12,10 +12,6 @@
         "vcpus": null
       }
     },
-    "explicitOnly": {
-      "type": "boolean",
-      "default": false
-    },
     "guestApi": {
       "description": "Whether guests may talk to the API at all.",
       "type": "boolean",
@@ -81,12 +77,15 @@
       "properties": {
         "bytesPerSecond": {
           "description": "Per endpoint.",
-          "type": [
-            "integer",
-            "null"
-          ],
+          "type": "integer",
           "format": "uint32",
-          "default": null,
+          "default": 33554432,
+          "minimum": 0
+        },
+        "connectionsPerEndpoint": {
+          "type": "integer",
+          "format": "uint32",
+          "default": 64,
           "minimum": 0
         },
         "maxConnections": {
@@ -107,7 +106,8 @@
         "limits": {
           "$ref": "#/$defs/RelayLimits",
           "default": {
-            "bytesPerSecond": null,
+            "bytesPerSecond": 33554432,
+            "connectionsPerEndpoint": 64,
             "maxConnections": 1024
           }
         },

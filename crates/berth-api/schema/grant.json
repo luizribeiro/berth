@@ -15,12 +15,15 @@
     "ceilings": {
       "$ref": "#/$defs/Ceilings",
       "default": {
+        "hostForwards": 0,
         "images": [],
         "maxDepth": 0,
         "maxTtlSeconds": 0,
         "maxVms": 0,
         "networks": [],
         "nodes": "host",
+        "persistent": false,
+        "storage": [],
         "totalDisk": 0,
         "totalMemory": 0,
         "totalVcpus": 0,
@@ -40,6 +43,15 @@
       ],
       "default": null
     },
+    "privileges": {
+      "description": "What the bound VMs may do with the VMs they create.",
+      "type": "array",
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/Privilege"
+      },
+      "uniqueItems": true
+    },
     "project": {
       "$ref": "#/$defs/Name"
     }
@@ -53,6 +65,14 @@
       "description": "The most a grant allows. A sub-grant can only shrink it.",
       "type": "object",
       "properties": {
+        "hostForwards": {
+          "description": "How many ports of the host's loopback address each VM may use.",
+          "type": "integer",
+          "format": "uint16",
+          "default": 0,
+          "maximum": 65535,
+          "minimum": 0
+        },
         "images": {
           "type": "array",
           "default": [],
@@ -92,6 +112,19 @@
         "nodes": {
           "$ref": "#/$defs/NodeCeiling",
           "default": "host"
+        },
+        "persistent": {
+          "description": "Whether VMs without a time to live may be created.",
+          "type": "boolean",
+          "default": false
+        },
+        "storage": {
+          "type": "array",
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/Name"
+          },
+          "uniqueItems": true
         },
         "totalDisk": {
           "type": "integer",
@@ -170,6 +203,56 @@
             "named"
           ]
         }
+      ]
+    },
+    "Privilege": {
+      "type": "string",
+      "enum": [
+        "vm.read",
+        "vm.create",
+        "vm.configure",
+        "vm.power",
+        "vm.console",
+        "vm.exec",
+        "vm.connect",
+        "vm.delete",
+        "vm.unlock",
+        "volume.read",
+        "volume.create",
+        "volume.use",
+        "volume.delete",
+        "image.read",
+        "image.import",
+        "image.use",
+        "image.delete",
+        "storage.read",
+        "storage.use",
+        "storage.modify",
+        "network.use",
+        "network.expose",
+        "node.read",
+        "node.modify",
+        "node.target",
+        "project.read",
+        "project.modify",
+        "fleet.read",
+        "fleet.modify",
+        "access.read",
+        "access.modify",
+        "grant.read",
+        "grant.modify",
+        "grant.bind",
+        "key.read",
+        "key.manage",
+        "relay.read",
+        "relay.modify",
+        "audit.read",
+        "operation.read",
+        "managed.override",
+        "self.read",
+        "self.write",
+        "self.delete",
+        "node.rpc"
       ]
     },
     "UnixMillis": {

@@ -403,6 +403,7 @@ dependencies = [
  "berth-spec",
  "berth-types",
  "jsonschema",
+ "proptest",
  "schemars",
  "serde",
  "serde_json",
@@ -696,7 +697,6 @@ name = "berth-node"
 version = "0.1.0"
 dependencies = [
  "async-trait",
- "berth-agent-proto",
  "berth-api",
  "berth-auth",
  "berth-backend-fake",
@@ -740,7 +740,6 @@ dependencies = [
 name = "berth-ops"
 version = "0.1.0"
 dependencies = [
- "berth-agent-proto",
  "berth-api",
  "berth-fleet-core",
  "berth-privd-proto",
@@ -801,7 +800,6 @@ name = "berth-service"
 version = "0.1.0"
 dependencies = [
  "async-trait",
- "berth-agent-proto",
  "berth-api",
  "berth-auth",
  "berth-fleet-core",
@@ -810,9 +808,15 @@ dependencies = [
  "berth-store",
  "berth-transport",
  "berth-types",
+ "berth-vmm-proto",
  "bytes",
+ "proptest",
+ "serde",
  "serde_json",
+ "tempfile",
+ "thiserror 2.0.24",
  "tokio",
+ "toml",
 ]
 
 [[package]]
@@ -821,6 +825,7 @@ version = "0.1.0"
 dependencies = [
  "berth-auth",
  "berth-types",
+ "data-encoding",
  "proptest",
  "rand 0.10.5",
  "rand_core 0.10.1",
@@ -836,7 +841,6 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "async-trait",
- "berth-agent-proto",
  "berth-api",
  "berth-auth",
  "berth-fleet-core",
@@ -953,7 +957,6 @@ name = "berth-vmctl"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "berth-agent-proto",
  "berth-hostfx",
  "berth-ops",
  "berth-privd-proto",
@@ -1011,7 +1014,6 @@ name = "berth-workload"
 version = "0.1.0"
 dependencies = [
  "async-trait",
- "berth-agent-proto",
  "berth-api",
  "berth-auth",
  "berth-fleet-core",
@@ -1039,7 +1041,6 @@ dependencies = [
  "async-trait",
  "axum",
  "berth-access",
- "berth-agent-proto",
  "berth-api",
  "berth-auth",
  "berth-client",
@@ -1049,7 +1050,6 @@ dependencies = [
  "berth-hostfx",
  "berth-node",
  "berth-privd-proto",
- "berth-relay",
  "berth-service",
  "berth-spec",
  "berth-storage",

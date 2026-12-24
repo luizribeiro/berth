@@ -1,0 +1,2165 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Manifest",
+  "description": "A complete set of declared objects: what `berth apply` reads and the Nix module writes.",
+  "type": "object",
+  "properties": {
+    "acl": {
+      "type": "object",
+      "additionalProperties": false,
+      "default": {},
+      "patternProperties": {
+        "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$": {
+          "$ref": "#/$defs/DeclaredAclSpec"
+        }
+      }
+    },
+    "devices": {
+      "type": "object",
+      "additionalProperties": false,
+      "default": {},
+      "patternProperties": {
+        "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$": {
+          "$ref": "#/$defs/DeclaredKeyDeviceSpec"
+        }
+      }
+    },
+    "grants": {
+      "type": "object",
+      "additionalProperties": false,
+      "default": {},
+      "patternProperties": {
+        "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$": {
+          "$ref": "#/$defs/DeclaredGrantSpec"
+        }
+      }
+    },
+    "groups": {
+      "type": "object",
+      "additionalProperties": false,
+      "default": {},
+      "patternProperties": {
+        "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$": {
+          "$ref": "#/$defs/DeclaredGroupSpec"
+        }
+      }
+    },
+    "images": {
+      "type": "object",
+      "additionalProperties": false,
+      "default": {},
+      "patternProperties": {
+        "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$": {
+          "$ref": "#/$defs/ManifestImage"
+        }
+      }
+    },
+    "nodeSettings": {
+      "description": "For the node that applies the manifest.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/NodeSettings"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "nodes": {
+      "description": "Nodes join with an invite. This only sets what the fleet says about them.",
+      "type": "object",
+      "additionalProperties": false,
+      "default": {},
+      "patternProperties": {
+        "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$": {
+          "$ref": "#/$defs/DeclaredNodeSpec"
+        }
+      }
+    },
+    "projects": {
+      "type": "object",
+      "additionalProperties": false,
+      "default": {},
+      "patternProperties": {
+        "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$": {
+          "$ref": "#/$defs/DeclaredProjectSpec"
+        }
+      }
+    },
+    "relays": {
+      "type": "object",
+      "additionalProperties": false,
+      "default": {},
+      "patternProperties": {
+        "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$": {
+          "$ref": "#/$defs/DeclaredRelaySpec"
+        }
+      }
+    },
+    "revokedKeys": {
+      "description": "Keys that must not work. Taking a key off the list does not bring it back.",
+      "type": "array",
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/SignerId"
+      },
+      "uniqueItems": true
+    },
+    "roles": {
+      "type": "object",
+      "additionalProperties": false,
+      "default": {},
+      "patternProperties": {
+        "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$": {
+          "$ref": "#/$defs/DeclaredRoleSpec"
+        }
+      }
+    },
+    "signedChanges": {
+      "description": "Changes and removals that an authority signed. Each has an effect once.",
+      "type": "array",
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/AppendChange"
+      }
+    },
+    "storagePools": {
+      "type": "object",
+      "additionalProperties": false,
+      "default": {},
+      "patternProperties": {
+        "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$": {
+          "$ref": "#/$defs/DeclaredStoragePoolSpec"
+        }
+      }
+    },
+    "tokens": {
+      "type": "object",
+      "additionalProperties": false,
+      "default": {},
+      "patternProperties": {
+        "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$": {
+          "$ref": "#/$defs/DeclaredKeyTokenSpec"
+        }
+      }
+    },
+    "users": {
+      "type": "object",
+      "additionalProperties": false,
+      "default": {},
+      "patternProperties": {
+        "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$": {
+          "$ref": "#/$defs/DeclaredUserSpec"
+        }
+      }
+    },
+    "version": {
+      "type": "integer",
+      "format": "uint32",
+      "default": 1,
+      "minimum": 0
+    },
+    "vms": {
+      "type": "object",
+      "additionalProperties": false,
+      "default": {},
+      "patternProperties": {
+        "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$": {
+          "$ref": "#/$defs/VmEntry"
+        }
+      }
+    },
+    "volumes": {
+      "type": "object",
+      "additionalProperties": false,
+      "default": {},
+      "patternProperties": {
+        "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$": {
+          "$ref": "#/$defs/DeclaredInProjectVolumeSpec"
+        }
+      }
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "AclSpec": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "$ref": "#/$defs/ScopePath"
+        },
+        "propagate": {
+          "description": "Whether the entry also covers everything below `path`.",
+          "type": "boolean",
+          "default": true
+        },
+        "role": {
+          "$ref": "#/$defs/Name"
+        },
+        "subject": {
+          "$ref": "#/$defs/Subject"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "subject",
+        "role"
+      ]
+    },
+    "AppendChange": {
+      "description": "Something an authority signed, for the fleet to take in.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "change": {
+              "$ref": "#/$defs/SignedToken"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "change"
+          ]
+        },
+        {
+          "description": "Takes effect at any node, without the home node.",
+          "type": "object",
+          "properties": {
+            "tombstone": {
+              "$ref": "#/$defs/SignedToken"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "tombstone"
+          ]
+        }
+      ]
+    },
+    "Arch": {
+      "type": "string",
+      "enum": [
+        "x86_64",
+        "aarch64"
+      ]
+    },
+    "Autostart": {
+      "description": "Start a VM when its host boots.",
+      "type": "object",
+      "properties": {
+        "delaySeconds": {
+          "description": "How long to wait after the previous VM.",
+          "type": "integer",
+          "format": "uint32",
+          "default": 0,
+          "minimum": 0
+        },
+        "order": {
+          "description": "Lower numbers start first.",
+          "type": "integer",
+          "format": "uint16",
+          "default": 0,
+          "maximum": 65535,
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    },
+    "CapacityOverride": {
+      "description": "Offers less than the machine has. Absent fields are detected.",
+      "type": "object",
+      "properties": {
+        "disk": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "default": null,
+          "minimum": 0
+        },
+        "memory": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "default": null,
+          "minimum": 0
+        },
+        "vcpus": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "default": null,
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    },
+    "Ceilings": {
+      "description": "The most a grant allows. A sub-grant can only shrink it.",
+      "type": "object",
+      "properties": {
+        "hostForwards": {
+          "description": "How many ports of the host's loopback address each VM may use.",
+          "type": "integer",
+          "format": "uint16",
+          "default": 0,
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "images": {
+          "type": "array",
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/Name"
+          },
+          "uniqueItems": true
+        },
+        "maxDepth": {
+          "description": "How many more generations of VMs may be created below the holder.",
+          "type": "integer",
+          "format": "uint8",
+          "default": 0,
+          "maximum": 255,
+          "minimum": 0
+        },
+        "maxTtlSeconds": {
+          "type": "integer",
+          "format": "uint64",
+          "default": 0,
+          "minimum": 0
+        },
+        "maxVms": {
+          "type": "integer",
+          "format": "uint32",
+          "default": 0,
+          "minimum": 0
+        },
+        "networks": {
+          "type": "array",
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/NetworkName"
+          },
+          "uniqueItems": true
+        },
+        "nodes": {
+          "$ref": "#/$defs/NodeCeiling",
+          "default": "host"
+        },
+        "persistent": {
+          "description": "Whether VMs without a time to live may be created.",
+          "type": "boolean",
+          "default": false
+        },
+        "storage": {
+          "type": "array",
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/Name"
+          },
+          "uniqueItems": true
+        },
+        "totalDisk": {
+          "type": "integer",
+          "format": "uint64",
+          "default": 0,
+          "minimum": 0
+        },
+        "totalMemory": {
+          "type": "integer",
+          "format": "uint64",
+          "default": 0,
+          "minimum": 0
+        },
+        "totalVcpus": {
+          "type": "integer",
+          "format": "uint32",
+          "default": 0,
+          "minimum": 0
+        },
+        "vmDisk": {
+          "type": "integer",
+          "format": "uint64",
+          "default": 0,
+          "minimum": 0
+        },
+        "vmMemory": {
+          "type": "integer",
+          "format": "uint64",
+          "default": 0,
+          "minimum": 0
+        },
+        "vmVcpus": {
+          "type": "integer",
+          "format": "uint16",
+          "default": 0,
+          "maximum": 65535,
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    },
+    "CloudInitSpec": {
+      "type": "object",
+      "properties": {
+        "hostname": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "sshAuthorizedKeys": {
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "string"
+          }
+        },
+        "user": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Name"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "userData": {
+          "description": "Passed through as is. Cannot be combined with `user` or `sshAuthorizedKeys`.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        }
+      },
+      "additionalProperties": false
+    },
+    "CpuModel": {
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "host"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "named": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "named"
+          ]
+        }
+      ]
+    },
+    "CpuSpec": {
+      "type": "object",
+      "properties": {
+        "model": {
+          "$ref": "#/$defs/CpuModel",
+          "default": "host"
+        },
+        "vcpus": {
+          "type": "integer",
+          "format": "uint16",
+          "default": 2,
+          "maximum": 65535,
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    },
+    "DeclaredAclSpec": {
+      "type": "object",
+      "properties": {
+        "adopt": {
+          "description": "Take over an object that exists already and has no manager.",
+          "type": "boolean",
+          "default": false
+        },
+        "labels": {
+          "type": "object",
+          "additionalProperties": false,
+          "default": {},
+          "patternProperties": {
+            "^[A-Za-z0-9]([A-Za-z0-9._/-]{0,61}[A-Za-z0-9])?$": {
+              "$ref": "#/$defs/LabelValue"
+            }
+          }
+        },
+        "spec": {
+          "$ref": "#/$defs/AclSpec"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "spec"
+      ]
+    },
+    "DeclaredGrantSpec": {
+      "type": "object",
+      "properties": {
+        "adopt": {
+          "description": "Take over an object that exists already and has no manager.",
+          "type": "boolean",
+          "default": false
+        },
+        "labels": {
+          "type": "object",
+          "additionalProperties": false,
+          "default": {},
+          "patternProperties": {
+            "^[A-Za-z0-9]([A-Za-z0-9._/-]{0,61}[A-Za-z0-9])?$": {
+              "$ref": "#/$defs/LabelValue"
+            }
+          }
+        },
+        "spec": {
+          "$ref": "#/$defs/GrantSpec"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "spec"
+      ]
+    },
+    "DeclaredGroupSpec": {
+      "type": "object",
+      "properties": {
+        "adopt": {
+          "description": "Take over an object that exists already and has no manager.",
+          "type": "boolean",
+          "default": false
+        },
+        "labels": {
+          "type": "object",
+          "additionalProperties": false,
+          "default": {},
+          "patternProperties": {
+            "^[A-Za-z0-9]([A-Za-z0-9._/-]{0,61}[A-Za-z0-9])?$": {
+              "$ref": "#/$defs/LabelValue"
+            }
+          }
+        },
+        "spec": {
+          "$ref": "#/$defs/GroupSpec"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "spec"
+      ]
+    },
+    "DeclaredInProjectVolumeSpec": {
+      "type": "object",
+      "properties": {
+        "adopt": {
+          "type": "boolean",
+          "default": false
+        },
+        "labels": {
+          "type": "object",
+          "additionalProperties": false,
+          "default": {},
+          "patternProperties": {
+            "^[A-Za-z0-9]([A-Za-z0-9._/-]{0,61}[A-Za-z0-9])?$": {
+              "$ref": "#/$defs/LabelValue"
+            }
+          }
+        },
+        "project": {
+          "$ref": "#/$defs/Name",
+          "default": "default"
+        },
+        "spec": {
+          "$ref": "#/$defs/VolumeSpec"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "spec"
+      ]
+    },
+    "DeclaredKeyDeviceSpec": {
+      "description": "A token or a device. The home node may add its key only with somebody's approval.",
+      "type": "object",
+      "properties": {
+        "adopt": {
+          "type": "boolean",
+          "default": false
+        },
+        "binding": {
+          "description": "Signed by an authority. Not needed while the home node's own key is one.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SignedToken"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "labels": {
+          "type": "object",
+          "additionalProperties": false,
+          "default": {},
+          "patternProperties": {
+            "^[A-Za-z0-9]([A-Za-z0-9._/-]{0,61}[A-Za-z0-9])?$": {
+              "$ref": "#/$defs/LabelValue"
+            }
+          }
+        },
+        "spec": {
+          "$ref": "#/$defs/DeviceSpec"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "spec"
+      ]
+    },
+    "DeclaredKeyTokenSpec": {
+      "description": "A token or a device. The home node may add its key only with somebody's approval.",
+      "type": "object",
+      "properties": {
+        "adopt": {
+          "type": "boolean",
+          "default": false
+        },
+        "binding": {
+          "description": "Signed by an authority. Not needed while the home node's own key is one.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SignedToken"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "labels": {
+          "type": "object",
+          "additionalProperties": false,
+          "default": {},
+          "patternProperties": {
+            "^[A-Za-z0-9]([A-Za-z0-9._/-]{0,61}[A-Za-z0-9])?$": {
+              "$ref": "#/$defs/LabelValue"
+            }
+          }
+        },
+        "spec": {
+          "$ref": "#/$defs/TokenSpec"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "spec"
+      ]
+    },
+    "DeclaredNodeSpec": {
+      "type": "object",
+      "properties": {
+        "adopt": {
+          "description": "Take over an object that exists already and has no manager.",
+          "type": "boolean",
+          "default": false
+        },
+        "labels": {
+          "type": "object",
+          "additionalProperties": false,
+          "default": {},
+          "patternProperties": {
+            "^[A-Za-z0-9]([A-Za-z0-9._/-]{0,61}[A-Za-z0-9])?$": {
+              "$ref": "#/$defs/LabelValue"
+            }
+          }
+        },
+        "spec": {
+          "$ref": "#/$defs/NodeSpec"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "spec"
+      ]
+    },
+    "DeclaredProjectSpec": {
+      "type": "object",
+      "properties": {
+        "adopt": {
+          "description": "Take over an object that exists already and has no manager.",
+          "type": "boolean",
+          "default": false
+        },
+        "labels": {
+          "type": "object",
+          "additionalProperties": false,
+          "default": {},
+          "patternProperties": {
+            "^[A-Za-z0-9]([A-Za-z0-9._/-]{0,61}[A-Za-z0-9])?$": {
+              "$ref": "#/$defs/LabelValue"
+            }
+          }
+        },
+        "spec": {
+          "$ref": "#/$defs/ProjectSpec"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "spec"
+      ]
+    },
+    "DeclaredRelaySpec": {
+      "type": "object",
+      "properties": {
+        "adopt": {
+          "description": "Take over an object that exists already and has no manager.",
+          "type": "boolean",
+          "default": false
+        },
+        "labels": {
+          "type": "object",
+          "additionalProperties": false,
+          "default": {},
+          "patternProperties": {
+            "^[A-Za-z0-9]([A-Za-z0-9._/-]{0,61}[A-Za-z0-9])?$": {
+              "$ref": "#/$defs/LabelValue"
+            }
+          }
+        },
+        "spec": {
+          "$ref": "#/$defs/RelaySpec"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "spec"
+      ]
+    },
+    "DeclaredRoleSpec": {
+      "type": "object",
+      "properties": {
+        "adopt": {
+          "description": "Take over an object that exists already and has no manager.",
+          "type": "boolean",
+          "default": false
+        },
+        "labels": {
+          "type": "object",
+          "additionalProperties": false,
+          "default": {},
+          "patternProperties": {
+            "^[A-Za-z0-9]([A-Za-z0-9._/-]{0,61}[A-Za-z0-9])?$": {
+              "$ref": "#/$defs/LabelValue"
+            }
+          }
+        },
+        "spec": {
+          "$ref": "#/$defs/RoleSpec"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "spec"
+      ]
+    },
+    "DeclaredStoragePoolSpec": {
+      "type": "object",
+      "properties": {
+        "adopt": {
+          "description": "Take over an object that exists already and has no manager.",
+          "type": "boolean",
+          "default": false
+        },
+        "labels": {
+          "type": "object",
+          "additionalProperties": false,
+          "default": {},
+          "patternProperties": {
+            "^[A-Za-z0-9]([A-Za-z0-9._/-]{0,61}[A-Za-z0-9])?$": {
+              "$ref": "#/$defs/LabelValue"
+            }
+          }
+        },
+        "spec": {
+          "$ref": "#/$defs/StoragePoolSpec"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "spec"
+      ]
+    },
+    "DeclaredUserSpec": {
+      "type": "object",
+      "properties": {
+        "adopt": {
+          "description": "Take over an object that exists already and has no manager.",
+          "type": "boolean",
+          "default": false
+        },
+        "labels": {
+          "type": "object",
+          "additionalProperties": false,
+          "default": {},
+          "patternProperties": {
+            "^[A-Za-z0-9]([A-Za-z0-9._/-]{0,61}[A-Za-z0-9])?$": {
+              "$ref": "#/$defs/LabelValue"
+            }
+          }
+        },
+        "spec": {
+          "$ref": "#/$defs/UserSpec"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "spec"
+      ]
+    },
+    "DelegateSpec": {
+      "description": "What a new VM may do itself. Only a creator that holds as much may give it.",
+      "type": "object",
+      "properties": {
+        "ceilings": {
+          "$ref": "#/$defs/Ceilings",
+          "default": {
+            "hostForwards": 0,
+            "images": [],
+            "maxDepth": 0,
+            "maxTtlSeconds": 0,
+            "maxVms": 0,
+            "networks": [],
+            "nodes": "host",
+            "persistent": false,
+            "storage": [],
+            "totalDisk": 0,
+            "totalMemory": 0,
+            "totalVcpus": 0,
+            "vmDisk": 0,
+            "vmMemory": 0,
+            "vmVcpus": 0
+          }
+        },
+        "privileges": {
+          "type": "array",
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/Privilege"
+          },
+          "uniqueItems": true
+        }
+      },
+      "additionalProperties": false
+    },
+    "DeviceSpec": {
+      "type": "object",
+      "properties": {
+        "notAfter": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UnixMillis"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "publicKey": {
+          "$ref": "#/$defs/PublicKey"
+        },
+        "revoked": {
+          "type": "boolean",
+          "default": false
+        },
+        "rolesCeiling": {
+          "description": "The role that bounds what the user can do from this device.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Name"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "user": {
+          "$ref": "#/$defs/Name"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "user",
+        "publicKey"
+      ]
+    },
+    "DiskSource": {
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "blank"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "image": {
+              "$ref": "#/$defs/ImageRef"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "image"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "volume": {
+              "$ref": "#/$defs/Name"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "volume"
+          ]
+        }
+      ]
+    },
+    "DiskSpec": {
+      "type": "object",
+      "properties": {
+        "bootOrder": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint8",
+          "default": null,
+          "maximum": 255,
+          "minimum": 0
+        },
+        "readOnly": {
+          "type": "boolean",
+          "default": false
+        },
+        "size": {
+          "description": "Grows the image to this size, or sets the size of a blank disk.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "default": null,
+          "minimum": 0
+        },
+        "source": {
+          "$ref": "#/$defs/DiskSource"
+        },
+        "storage": {
+          "description": "The storage pool that holds the disk.",
+          "$ref": "#/$defs/Name",
+          "default": "default"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "source"
+      ]
+    },
+    "FirmwareKind": {
+      "type": "string",
+      "enum": [
+        "uefi"
+      ]
+    },
+    "FirmwareSpec": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/FirmwareKind",
+          "default": "uefi"
+        },
+        "secureBoot": {
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "GrantSpec": {
+      "description": "Lets the VMs it is bound to create VMs of their own.",
+      "type": "object",
+      "properties": {
+        "bind": {
+          "type": "array",
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/VmRef"
+          },
+          "uniqueItems": true
+        },
+        "ceilings": {
+          "$ref": "#/$defs/Ceilings",
+          "default": {
+            "hostForwards": 0,
+            "images": [],
+            "maxDepth": 0,
+            "maxTtlSeconds": 0,
+            "maxVms": 0,
+            "networks": [],
+            "nodes": "host",
+            "persistent": false,
+            "storage": [],
+            "totalDisk": 0,
+            "totalMemory": 0,
+            "totalVcpus": 0,
+            "vmDisk": 0,
+            "vmMemory": 0,
+            "vmVcpus": 0
+          }
+        },
+        "expiresAt": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UnixMillis"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "privileges": {
+          "description": "What the bound VMs may do with the VMs they create.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/Privilege"
+          },
+          "uniqueItems": true
+        },
+        "project": {
+          "$ref": "#/$defs/Name"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "project"
+      ]
+    },
+    "GroupSpec": {
+      "type": "object",
+      "properties": {
+        "members": {
+          "type": "array",
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/Name"
+          },
+          "uniqueItems": true
+        }
+      },
+      "additionalProperties": false
+    },
+    "ImageFormat": {
+      "type": "string",
+      "enum": [
+        "qcow2",
+        "raw"
+      ]
+    },
+    "ImageRef": {
+      "type": "string",
+      "pattern": "^(sha256:[0-9a-f]{64}|[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)$"
+    },
+    "LabelValue": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9._-]{0,63}$"
+    },
+    "Mac": {
+      "type": "string",
+      "pattern": "^([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$"
+    },
+    "ManifestImage": {
+      "type": "object",
+      "properties": {
+        "adopt": {
+          "type": "boolean",
+          "default": false
+        },
+        "arch": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Arch"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "format": {
+          "description": "Never guessed from the content.",
+          "$ref": "#/$defs/ImageFormat"
+        },
+        "labels": {
+          "type": "object",
+          "additionalProperties": false,
+          "default": {},
+          "patternProperties": {
+            "^[A-Za-z0-9]([A-Za-z0-9._/-]{0,61}[A-Za-z0-9])?$": {
+              "$ref": "#/$defs/LabelValue"
+            }
+          }
+        },
+        "sha256": {
+          "description": "Required for a URL.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Sha256"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "source": {
+          "$ref": "#/$defs/ManifestImageSource"
+        },
+        "storage": {
+          "$ref": "#/$defs/Name",
+          "default": "default"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "source",
+        "format"
+      ]
+    },
+    "ManifestImageSource": {
+      "oneOf": [
+        {
+          "description": "Downloaded by the node.",
+          "type": "object",
+          "properties": {
+            "url": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "url"
+          ]
+        },
+        {
+          "description": "Uploaded by whoever applies the manifest, from its own file system.",
+          "type": "object",
+          "properties": {
+            "file": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "file"
+          ]
+        }
+      ]
+    },
+    "MemorySpec": {
+      "type": "object",
+      "properties": {
+        "mib": {
+          "type": "integer",
+          "format": "uint64",
+          "default": 2048,
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    },
+    "Name": {
+      "type": "string",
+      "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"
+    },
+    "NetworkName": {
+      "type": "string",
+      "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"
+    },
+    "NicSpec": {
+      "type": "object",
+      "properties": {
+        "forwards": {
+          "type": "object",
+          "additionalProperties": false,
+          "default": {},
+          "patternProperties": {
+            "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$": {
+              "$ref": "#/$defs/PortForward"
+            }
+          }
+        },
+        "mac": {
+          "description": "Generated once and then kept when absent.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Mac"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "network": {
+          "$ref": "#/$defs/NetworkName",
+          "default": "user"
+        }
+      },
+      "additionalProperties": false
+    },
+    "NodeCeiling": {
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "any"
+          ]
+        },
+        {
+          "description": "Only the node that runs the holder.",
+          "type": "string",
+          "const": "host"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "named": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Name"
+              },
+              "uniqueItems": true
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "named"
+          ]
+        }
+      ]
+    },
+    "NodeSettings": {
+      "description": "What a node decides about itself.",
+      "type": "object",
+      "properties": {
+        "capacity": {
+          "$ref": "#/$defs/CapacityOverride",
+          "default": {
+            "disk": null,
+            "memory": null,
+            "vcpus": null
+          }
+        },
+        "guestApi": {
+          "description": "Whether guests may talk to the API at all.",
+          "type": "boolean",
+          "default": true
+        },
+        "quoteTimeoutMs": {
+          "type": "integer",
+          "format": "uint32",
+          "default": 800,
+          "minimum": 0
+        },
+        "relay": {
+          "description": "Runs a relay on this node when set.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RelayServerSpec"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "additionalProperties": false
+    },
+    "NodeSpec": {
+      "description": "What the fleet says about a node. Labels are in the metadata.",
+      "type": "object",
+      "properties": {
+        "explicitOnly": {
+          "description": "Never chosen unless a spec names the node.",
+          "type": "boolean",
+          "default": false
+        },
+        "pools": {
+          "type": "array",
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/Name"
+          },
+          "uniqueItems": true
+        }
+      },
+      "additionalProperties": false
+    },
+    "OnRemove": {
+      "description": "What happens to a VM when its entry disappears.",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "deleteData"
+          ]
+        },
+        {
+          "description": "Delete the VM and keep its disks as volumes.",
+          "type": "string",
+          "const": "keepData"
+        },
+        {
+          "description": "Leave the VM as it is, without a manager.",
+          "type": "string",
+          "const": "release"
+        }
+      ]
+    },
+    "PlacementPrefer": {
+      "description": "Only changes the order of the nodes that qualify.",
+      "type": "object",
+      "properties": {
+        "near": {
+          "description": "Prefer the node that runs this VM.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Name"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "strategy": {
+          "$ref": "#/$defs/Strategy",
+          "default": "balanced"
+        }
+      },
+      "additionalProperties": false
+    },
+    "PlacementRequire": {
+      "description": "A node that misses any of these is never chosen.",
+      "type": "object",
+      "properties": {
+        "arch": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Arch"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "nodeLabels": {
+          "type": "object",
+          "additionalProperties": false,
+          "default": {},
+          "patternProperties": {
+            "^[A-Za-z0-9]([A-Za-z0-9._/-]{0,61}[A-Za-z0-9])?$": {
+              "$ref": "#/$defs/LabelValue"
+            }
+          }
+        },
+        "notOn": {
+          "type": "array",
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/Name"
+          },
+          "uniqueItems": true
+        }
+      },
+      "additionalProperties": false
+    },
+    "PlacementSpec": {
+      "type": "object",
+      "properties": {
+        "prefer": {
+          "$ref": "#/$defs/PlacementPrefer",
+          "default": {
+            "near": null,
+            "strategy": "balanced"
+          }
+        },
+        "require": {
+          "$ref": "#/$defs/PlacementRequire",
+          "default": {
+            "arch": null,
+            "nodeLabels": {},
+            "notOn": []
+          }
+        },
+        "target": {
+          "$ref": "#/$defs/PlacementTarget",
+          "default": "auto"
+        }
+      },
+      "additionalProperties": false
+    },
+    "PlacementTarget": {
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "auto"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "node": {
+              "$ref": "#/$defs/Name"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "node"
+          ]
+        },
+        {
+          "description": "Any node of this node pool.",
+          "type": "object",
+          "properties": {
+            "pool": {
+              "$ref": "#/$defs/Name"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "pool"
+          ]
+        }
+      ]
+    },
+    "PortForward": {
+      "type": "object",
+      "properties": {
+        "guestPort": {
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "hostAddress": {
+          "type": "string",
+          "default": "127.0.0.1"
+        },
+        "hostPort": {
+          "description": "A free port is chosen when absent.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint16",
+          "default": null,
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "protocol": {
+          "$ref": "#/$defs/Protocol",
+          "default": "tcp"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "guestPort"
+      ]
+    },
+    "Privilege": {
+      "type": "string",
+      "enum": [
+        "vm.read",
+        "vm.create",
+        "vm.configure",
+        "vm.power",
+        "vm.console",
+        "vm.exec",
+        "vm.connect",
+        "vm.delete",
+        "vm.unlock",
+        "volume.read",
+        "volume.create",
+        "volume.use",
+        "volume.delete",
+        "image.read",
+        "image.import",
+        "image.use",
+        "image.delete",
+        "storage.read",
+        "storage.use",
+        "storage.modify",
+        "network.use",
+        "network.expose",
+        "node.read",
+        "node.modify",
+        "node.target",
+        "project.read",
+        "project.modify",
+        "fleet.read",
+        "fleet.modify",
+        "access.read",
+        "access.modify",
+        "grant.read",
+        "grant.modify",
+        "grant.bind",
+        "key.read",
+        "key.manage",
+        "relay.read",
+        "relay.modify",
+        "audit.read",
+        "operation.read",
+        "managed.override",
+        "self.read",
+        "self.write",
+        "self.delete",
+        "node.rpc"
+      ]
+    },
+    "ProjectSpec": {
+      "type": "object",
+      "properties": {
+        "description": {
+          "type": "string",
+          "default": ""
+        }
+      },
+      "additionalProperties": false
+    },
+    "Protocol": {
+      "type": "string",
+      "enum": [
+        "tcp",
+        "udp"
+      ]
+    },
+    "PublicKey": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{44}$"
+    },
+    "RelayLimits": {
+      "type": "object",
+      "properties": {
+        "bytesPerSecond": {
+          "description": "Per endpoint.",
+          "type": "integer",
+          "format": "uint32",
+          "default": 33554432,
+          "minimum": 0
+        },
+        "connectionsPerEndpoint": {
+          "type": "integer",
+          "format": "uint32",
+          "default": 64,
+          "minimum": 0
+        },
+        "maxConnections": {
+          "type": "integer",
+          "format": "uint32",
+          "default": 1024,
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    },
+    "RelayServerSpec": {
+      "type": "object",
+      "properties": {
+        "bind": {
+          "type": "string"
+        },
+        "limits": {
+          "$ref": "#/$defs/RelayLimits",
+          "default": {
+            "bytesPerSecond": 33554432,
+            "connectionsPerEndpoint": 64,
+            "maxConnections": 1024
+          }
+        },
+        "tls": {
+          "$ref": "#/$defs/RelayTls",
+          "default": "none"
+        },
+        "url": {
+          "description": "The URL clients use; a hello must be signed for exactly this one.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "bind",
+        "url"
+      ]
+    },
+    "RelaySpec": {
+      "type": "object",
+      "properties": {
+        "disabled": {
+          "type": "boolean",
+          "default": false
+        },
+        "hostHints": {
+          "description": "Addresses for the URL's host, for clients that cannot or should not resolve it.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "string"
+          }
+        },
+        "node": {
+          "description": "The node that runs the relay, if it is one of the fleet's.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Name"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "url"
+      ]
+    },
+    "RelayTls": {
+      "oneOf": [
+        {
+          "description": "Plain HTTP, for a reverse proxy or a test network.",
+          "type": "string",
+          "const": "none"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "files": {
+              "type": "object",
+              "properties": {
+                "cert": {
+                  "type": "string"
+                },
+                "key": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "cert",
+                "key"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "files"
+          ]
+        }
+      ]
+    },
+    "RestartPolicy": {
+      "description": "What happens when a change needs a restart of the VM.",
+      "type": "string",
+      "enum": [
+        "report",
+        "apply"
+      ]
+    },
+    "RoleSpec": {
+      "type": "object",
+      "properties": {
+        "description": {
+          "type": "string",
+          "default": ""
+        },
+        "privileges": {
+          "type": "array",
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/Privilege"
+          },
+          "uniqueItems": true
+        }
+      },
+      "additionalProperties": false
+    },
+    "RunStrategy": {
+      "oneOf": [
+        {
+          "description": "Started again whenever it stops.",
+          "type": "string",
+          "const": "always"
+        },
+        {
+          "description": "Started again only when it fails.",
+          "type": "string",
+          "const": "rerunOnFailure"
+        },
+        {
+          "description": "Started and stopped only on request.",
+          "type": "string",
+          "const": "manual"
+        },
+        {
+          "description": "Kept stopped.",
+          "type": "string",
+          "const": "halted"
+        }
+      ]
+    },
+    "ScopePath": {
+      "type": "string",
+      "pattern": "^/(|images|access|fleet|(projects|pools|storage|nodes|vms|images|volumes)/[a-z0-9_-]+)$"
+    },
+    "Sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "SignedToken": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]+$"
+    },
+    "SignerId": {
+      "type": "string",
+      "pattern": "^[dtn]_[a-z2-7]{26}$"
+    },
+    "StopPolicy": {
+      "type": "object",
+      "properties": {
+        "gracefulTimeoutSeconds": {
+          "description": "How long the guest may take to shut down before it is powered off.",
+          "type": "integer",
+          "format": "uint32",
+          "default": 90,
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    },
+    "StoragePoolSpec": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "description": "A directory under one of the node's storage roots. Absent for the node's own state directory.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        }
+      },
+      "additionalProperties": false
+    },
+    "Strategy": {
+      "type": "string",
+      "enum": [
+        "balanced",
+        "pack"
+      ]
+    },
+    "Subject": {
+      "description": "Guests never appear here: they only get grants.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "user": {
+              "$ref": "#/$defs/Name"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "user"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "group": {
+              "$ref": "#/$defs/Name"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "group"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "token": {
+              "$ref": "#/$defs/Name"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "token"
+          ]
+        },
+        {
+          "description": "A program on one node, which it is known by.",
+          "type": "object",
+          "properties": {
+            "service": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "$ref": "#/$defs/Name"
+                },
+                "node": {
+                  "$ref": "#/$defs/Name"
+                }
+              },
+              "required": [
+                "name",
+                "node"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "service"
+          ]
+        }
+      ]
+    },
+    "TokenRole": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "$ref": "#/$defs/ScopePath"
+        },
+        "propagate": {
+          "type": "boolean",
+          "default": true
+        },
+        "role": {
+          "$ref": "#/$defs/Name"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "role"
+      ]
+    },
+    "TokenSpec": {
+      "description": "A key for automation. It can do at most what its owner can do.",
+      "type": "object",
+      "properties": {
+        "expiresAt": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UnixMillis"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "owner": {
+          "$ref": "#/$defs/Name"
+        },
+        "publicKey": {
+          "$ref": "#/$defs/PublicKey"
+        },
+        "revoked": {
+          "type": "boolean",
+          "default": false
+        },
+        "roles": {
+          "type": "array",
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/TokenRole"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "owner",
+        "publicKey"
+      ]
+    },
+    "UnixMillis": {
+      "description": "Wall-clock milliseconds since the Unix epoch.",
+      "type": "integer",
+      "format": "uint64",
+      "minimum": 0
+    },
+    "UserSpec": {
+      "type": "object",
+      "properties": {
+        "disabled": {
+          "type": "boolean",
+          "default": false
+        },
+        "displayName": {
+          "type": "string",
+          "default": ""
+        },
+        "localUids": {
+          "description": "The Unix user that is this user on each node, by node name.",
+          "type": "object",
+          "additionalProperties": false,
+          "default": {},
+          "patternProperties": {
+            "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            }
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "VmClass": {
+      "oneOf": [
+        {
+          "description": "A long-lived VM that is never created twice.",
+          "type": "string",
+          "const": "pet"
+        },
+        {
+          "description": "Disposable, and always with a time to live.",
+          "type": "string",
+          "const": "sandbox"
+        }
+      ]
+    },
+    "VmEntry": {
+      "type": "object",
+      "properties": {
+        "labels": {
+          "type": "object",
+          "additionalProperties": false,
+          "default": {},
+          "patternProperties": {
+            "^[A-Za-z0-9]([A-Za-z0-9._/-]{0,61}[A-Za-z0-9])?$": {
+              "$ref": "#/$defs/LabelValue"
+            }
+          }
+        },
+        "onRemove": {
+          "$ref": "#/$defs/OnRemove",
+          "default": "keepData"
+        },
+        "project": {
+          "$ref": "#/$defs/Name",
+          "default": "default"
+        },
+        "restart": {
+          "$ref": "#/$defs/RestartPolicy",
+          "default": "report"
+        },
+        "spec": {
+          "$ref": "#/$defs/VmSpec"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "spec"
+      ]
+    },
+    "VmRef": {
+      "type": "string",
+      "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"
+    },
+    "VmSpec": {
+      "description": "The desired state of a VM. Every field has a default, so `{}` is valid JSON for it.",
+      "type": "object",
+      "properties": {
+        "arch": {
+          "description": "Taken from the root image, or else from the node, when absent.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Arch"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "autostart": {
+          "description": "Start the VM when its host boots.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Autostart"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "class": {
+          "$ref": "#/$defs/VmClass",
+          "default": "pet"
+        },
+        "cloudInit": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CloudInitSpec"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "cpu": {
+          "$ref": "#/$defs/CpuSpec",
+          "default": {
+            "model": "host",
+            "vcpus": 2
+          }
+        },
+        "delegate": {
+          "description": "What the new VM may create itself. Only a creator that holds as much may give it.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DelegateSpec"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "disks": {
+          "type": "object",
+          "additionalProperties": false,
+          "default": {},
+          "patternProperties": {
+            "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$": {
+              "$ref": "#/$defs/DiskSpec"
+            }
+          }
+        },
+        "firmware": {
+          "$ref": "#/$defs/FirmwareSpec",
+          "default": {
+            "kind": "uefi",
+            "secureBoot": false
+          }
+        },
+        "memory": {
+          "$ref": "#/$defs/MemorySpec",
+          "default": {
+            "mib": 2048
+          }
+        },
+        "nics": {
+          "description": "No entry means no network.",
+          "type": "object",
+          "additionalProperties": false,
+          "default": {},
+          "patternProperties": {
+            "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$": {
+              "$ref": "#/$defs/NicSpec"
+            }
+          }
+        },
+        "placement": {
+          "$ref": "#/$defs/PlacementSpec",
+          "default": {
+            "prefer": {
+              "near": null,
+              "strategy": "balanced"
+            },
+            "require": {
+              "arch": null,
+              "nodeLabels": {},
+              "notOn": []
+            },
+            "target": "auto"
+          }
+        },
+        "runStrategy": {
+          "$ref": "#/$defs/RunStrategy",
+          "default": "always"
+        },
+        "stop": {
+          "$ref": "#/$defs/StopPolicy",
+          "default": {
+            "gracefulTimeoutSeconds": 90
+          }
+        },
+        "ttlSeconds": {
+          "description": "Delete the VM this long after its creation.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "default": null,
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    },
+    "VolumeSpec": {
+      "type": "object",
+      "properties": {
+        "size": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "storage": {
+          "$ref": "#/$defs/Name",
+          "default": "default"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "size"
+      ]
+    }
+  }
+}

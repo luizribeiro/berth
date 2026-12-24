@@ -73,10 +73,23 @@
           ]
         },
         {
+          "description": "A program on one node, which it is known by.",
           "type": "object",
           "properties": {
             "service": {
-              "$ref": "#/$defs/Name"
+              "type": "object",
+              "properties": {
+                "name": {
+                  "$ref": "#/$defs/Name"
+                },
+                "node": {
+                  "$ref": "#/$defs/Name"
+                }
+              },
+              "required": [
+                "name",
+                "node"
+              ]
             }
           },
           "additionalProperties": false,

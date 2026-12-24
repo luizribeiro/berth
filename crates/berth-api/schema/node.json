@@ -9,16 +9,13 @@
       "type": "boolean",
       "default": false
     },
-    "pool": {
-      "anyOf": [
-        {
-          "$ref": "#/$defs/Name"
-        },
-        {
-          "type": "null"
-        }
-      ],
-      "default": null
+    "pools": {
+      "type": "array",
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/Name"
+      },
+      "uniqueItems": true
     }
   },
   "additionalProperties": false,

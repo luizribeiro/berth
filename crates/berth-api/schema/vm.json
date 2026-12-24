@@ -18,8 +18,15 @@
     },
     "autostart": {
       "description": "Start the VM when its host boots.",
-      "type": "boolean",
-      "default": false
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Autostart"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
     },
     "class": {
       "$ref": "#/$defs/VmClass",
@@ -134,10 +141,40 @@
         "aarch64"
       ]
     },
+    "Autostart": {
+      "description": "Start a VM when its host boots.",
+      "type": "object",
+      "properties": {
+        "delaySeconds": {
+          "description": "How long to wait after the previous VM.",
+          "type": "integer",
+          "format": "uint32",
+          "default": 0,
+          "minimum": 0
+        },
+        "order": {
+          "description": "Lower numbers start first.",
+          "type": "integer",
+          "format": "uint16",
+          "default": 0,
+          "maximum": 65535,
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    },
     "Ceilings": {
       "description": "The most a grant allows. A sub-grant can only shrink it.",
       "type": "object",
       "properties": {
+        "hostForwards": {
+          "description": "How many ports of the host's loopback address each VM may use.",
+          "type": "integer",
+          "format": "uint16",
+          "default": 0,
+          "maximum": 65535,
+          "minimum": 0
+        },
         "images": {
           "type": "array",
           "default": [],
@@ -177,6 +214,19 @@
         "nodes": {
           "$ref": "#/$defs/NodeCeiling",
           "default": "host"
+        },
+        "persistent": {
+          "description": "Whether VMs without a time to live may be created.",
+          "type": "boolean",
+          "default": false
+        },
+        "storage": {
+          "type": "array",
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/Name"
+          },
+          "uniqueItems": true
         },
         "totalDisk": {
           "type": "integer",
@@ -297,17 +347,21 @@
       "additionalProperties": false
     },
     "DelegateSpec": {
+      "description": "What a new VM may do itself. Only a creator that holds as much may give it.",
       "type": "object",
       "properties": {
         "ceilings": {
           "$ref": "#/$defs/Ceilings",
           "default": {
+            "hostForwards": 0,
             "images": [],
             "maxDepth": 0,
             "maxTtlSeconds": 0,
             "maxVms": 0,
             "networks": [],
             "nodes": "host",
+            "persistent": false,
+            "storage": [],
             "totalDisk": 0,
             "totalMemory": 0,
             "totalVcpus": 0,
@@ -315,6 +369,14 @@
             "vmMemory": 0,
             "vmVcpus": 0
           }
+        },
+        "privileges": {
+          "type": "array",
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/Privilege"
+          },
+          "uniqueItems": true
         }
       },
       "additionalProperties": false
@@ -660,6 +722,56 @@
       "additionalProperties": false,
       "required": [
         "guestPort"
+      ]
+    },
+    "Privilege": {
+      "type": "string",
+      "enum": [
+        "vm.read",
+        "vm.create",
+        "vm.configure",
+        "vm.power",
+        "vm.console",
+        "vm.exec",
+        "vm.connect",
+        "vm.delete",
+        "vm.unlock",
+        "volume.read",
+        "volume.create",
+        "volume.use",
+        "volume.delete",
+        "image.read",
+        "image.import",
+        "image.use",
+        "image.delete",
+        "storage.read",
+        "storage.use",
+        "storage.modify",
+        "network.use",
+        "network.expose",
+        "node.read",
+        "node.modify",
+        "node.target",
+        "project.read",
+        "project.modify",
+        "fleet.read",
+        "fleet.modify",
+        "access.read",
+        "access.modify",
+        "grant.read",
+        "grant.modify",
+        "grant.bind",
+        "key.read",
+        "key.manage",
+        "relay.read",
+        "relay.modify",
+        "audit.read",
+        "operation.read",
+        "managed.override",
+        "self.read",
+        "self.write",
+        "self.delete",
+        "node.rpc"
       ]
     },
     "Protocol": {
