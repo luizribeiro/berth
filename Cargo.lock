@@ -397,6 +397,38 @@ dependencies = [
 ]
 
 [[package]]
+name = "berth-node"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "berth-agent-proto",
+ "berth-api",
+ "berth-auth",
+ "berth-backend-fake",
+ "berth-backend-qemu",
+ "berth-caps",
+ "berth-fleet-core",
+ "berth-host",
+ "berth-lower",
+ "berth-node-core",
+ "berth-ops",
+ "berth-privd-proto",
+ "berth-service",
+ "berth-spec",
+ "berth-store",
+ "berth-types",
+ "berth-vmm-proto",
+ "bytes",
+ "rand",
+ "rustix",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "berth-node-core"
 version = "0.1.0"
 dependencies = [
