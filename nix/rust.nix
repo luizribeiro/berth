@@ -49,6 +49,7 @@
           src = sourceWith [ ../clippy.toml ];
           cargoClippyExtraArgs = "--all-targets -- --deny warnings";
         });
+        nextest = craneLib.cargoNextest (withArtifacts { });
       };
     };
 }
