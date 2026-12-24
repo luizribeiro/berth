@@ -2,14 +2,18 @@
 #![allow(clippy::todo)]
 
 mod lower;
+#[cfg(feature = "endpoint")]
 mod qmp;
+#[cfg(feature = "endpoint")]
 mod rpc;
 
-use berth_translate::{Endpoint, RpcTranslator};
-
 pub use lower::{QemuArgv, QemuFacts, QemuLower, QemuMachine};
+#[cfg(feature = "endpoint")]
 pub use qmp::{QmpCodec, QmpIn, QmpOut};
+#[cfg(feature = "endpoint")]
 pub use rpc::QemuRpc;
 
-pub type QemuTranslate = RpcTranslator<QemuRpc>;
-pub type QemuEndpoint = Endpoint<QemuTranslate>;
+#[cfg(feature = "endpoint")]
+pub type QemuTranslate = berth_translate::RpcTranslator<QemuRpc>;
+#[cfg(feature = "endpoint")]
+pub type QemuEndpoint = berth_translate::Endpoint<QemuTranslate>;

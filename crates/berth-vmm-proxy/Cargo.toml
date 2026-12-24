@@ -10,7 +10,7 @@ description = "Speaks to one VMM as its VM's account and hands berthd typed fram
 anyhow.workspace = true
 berth-agent-proto.workspace = true
 berth-api.workspace = true
-berth-backend-qemu.workspace = true
+berth-backend-qemu = { workspace = true, features = ["endpoint"] }
 berth-hostfx.workspace = true
 berth-lower.workspace = true
 berth-privd-proto.workspace = true
