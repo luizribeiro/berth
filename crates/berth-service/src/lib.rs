@@ -4,6 +4,7 @@
 mod access;
 pub mod config;
 mod deps;
+pub mod failpoint;
 mod fleet;
 mod placement;
 mod storage;

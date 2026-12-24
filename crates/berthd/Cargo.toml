@@ -57,6 +57,9 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 zeroize.workspace = true
 
+[features]
+failpoints = ["berth-service/failpoints"]
+
 [dev-dependencies]
 berth-client.workspace = true
 tempfile.workspace = true
