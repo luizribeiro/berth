@@ -1,0 +1,38 @@
+[package]
+name = "berth-fleet"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "Roster replication, invites, placement and requests between nodes"
+
+[dependencies]
+async-trait.workspace = true
+berth-api.workspace = true
+berth-auth.workspace = true
+berth-fleet-core.workspace = true
+berth-service.workspace = true
+berth-store.workspace = true
+berth-types.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio = { workspace = true, features = ["io-util", "rt", "sync", "time"] }
+tracing.workspace = true
+berth-spec.workspace = true
+berth-transport.workspace = true
+bytes.workspace = true
+futures-util.workspace = true
+http.workspace = true
+http-body-util.workspace = true
+hyper.workspace = true
+hyper-util.workspace = true
+postcard.workspace = true
+rand.workspace = true
+
+[dev-dependencies]
+berth-host.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+
+[lints]
+workspace = true
