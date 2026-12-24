@@ -1,8 +1,11 @@
 use std::collections::BTreeMap;
 
-use berth_translate::{ChannelId, Happening, Vmm};
+use berth_translate::{ChannelId, Happening, Vmm, campaign::Simulation};
 use berth_types::Millis;
-use berth_vmm_proto::{CloseReason, ExitInfo, VmStats};
+use berth_vmm_proto::{
+    CloseReason, ExitInfo, VmStats,
+    model::{FaultClass, GuestAction},
+};
 
 use crate::{
     FakeEvent, FakeIn, FakeOut, FakePlan, FakeReply, FakeRequest, FakeRun, FakeTranslate, Mood,
@@ -183,6 +186,36 @@ const SUCCESS: ExitInfo = ExitInfo {
     signal: None,
     oom: false,
 };
+
+impl Simulation<FakeTranslate> for FakeVmm {
+    fn guest(&mut self, now: Millis, action: GuestAction) {
+        match action {
+            GuestAction::Poweroff => self.shutdown_at = Some(now),
+            GuestAction::Hang => self.responsive = false,
+            GuestAction::Reboot if self.run == Some(FakeRun::Running) => {
+                self.responsive = true;
+                self.emit(now, FakeEvent::Reset);
+            }
+            GuestAction::Reboot => {}
+            GuestAction::Panic => self.panics = true,
+        }
+        self.live(now);
+    }
+
+    fn fault(&mut self, now: Millis, fault: FaultClass) {
+        match fault {
+            FaultClass::KillVmm => {
+                let killed = ExitInfo {
+                    signal: Some(9),
+                    ..ExitInfo::default()
+                };
+                self.end(now, killed);
+            }
+            FaultClass::ControlDrop => self.cut(now, ChannelId::Control),
+            FaultClass::KillController => {}
+        }
+    }
+}
 
 impl Vmm<FakeTranslate> for FakeVmm {
     fn dial(&mut self, now: Millis, channel: ChannelId) {

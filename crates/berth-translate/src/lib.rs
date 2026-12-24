@@ -1,5 +1,6 @@
 //! Protocol rules written once. Nothing here does I/O or reads a clock.
 
+pub mod campaign;
 mod endpoint;
 mod in_process;
 mod rpc;
