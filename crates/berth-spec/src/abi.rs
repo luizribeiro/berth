@@ -1,8 +1,11 @@
 use std::collections::BTreeMap;
 
 use berth_types::{Blake3, DeviceSlot, Mac, MachineType, MiB, PciAddr};
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
+
+use crate::canonical_json;
 
 /// Everything about the virtual hardware that the guest can see and that must survive a restart.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -39,6 +42,17 @@ pub struct PciDevice {
 
 impl GuestAbi {
     pub fn digest(&self) -> Blake3 {
-        todo!()
+        Blake3::of(&canonical_json(self))
     }
+}
+
+/// The virtual hardware that a VM was created with. It does not start on any other.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct AbiPin {
+    pub backend: String,
+    pub machine: MachineType,
+    /// Rises when the backend lays out the same machine in another way.
+    pub platform_rev: u16,
+    pub digest: Blake3,
 }

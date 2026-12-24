@@ -1,7 +1,9 @@
 use std::{collections::BTreeMap, fmt, net::Ipv4Addr, str::FromStr};
 
-use berth_auth::DelegateSpec;
-use berth_types::{Arch, GiB, Mac, MiB, Name, NetworkName, ParseError, Protocol, Sha256};
+use berth_auth::{DelegateSpec, VmClassTag};
+use berth_types::{
+    Arch, Autostart, GiB, Mac, MiB, Name, NetworkName, ParseError, Protocol, Sha256,
+};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -24,12 +26,45 @@ pub struct VmSpec {
     pub run_strategy: RunStrategy,
     pub stop: StopPolicy,
     /// Start the VM when its host boots.
-    pub autostart: bool,
+    pub autostart: Option<Autostart>,
     /// Delete the VM this long after its creation.
     pub ttl_seconds: Option<u64>,
     pub placement: PlacementSpec,
     /// What the new VM may create itself. Only a creator that holds as much may give it.
     pub delegate: Option<DelegateSpec>,
+}
+
+impl VmSpec {
+    /// The spec for a copy of the VM, without what only one VM can have.
+    #[must_use]
+    pub fn for_clone(&self) -> Self {
+        let mut spec = self.clone();
+        spec.delegate = None;
+        for nic in spec.nics.values_mut() {
+            nic.mac = None;
+            for forward in nic.forwards.values_mut() {
+                forward.host_port = None;
+            }
+        }
+        spec
+    }
+
+    /// The names of the images that the disks start from. Images given by digest have none.
+    pub fn image_names(&self) -> impl Iterator<Item = &Name> {
+        self.disks.values().filter_map(|disk| match &disk.source {
+            DiskSource::Image(ImageRef::Name(name)) => Some(name),
+            _ => None,
+        })
+    }
+
+    /// Every port forward of every network interface.
+    pub fn forwards(&self) -> impl Iterator<Item = (&Name, &Name, &PortForward)> {
+        self.nics.iter().flat_map(|(nic, spec)| {
+            spec.forwards
+                .iter()
+                .map(move |(name, forward)| (nic, name, forward))
+        })
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
@@ -40,6 +75,15 @@ pub enum VmClass {
     Pet,
     /// Disposable, and always with a time to live.
     Sandbox,
+}
+
+impl From<VmClass> for VmClassTag {
+    fn from(class: VmClass) -> Self {
+        match class {
+            VmClass::Pet => Self::Pet,
+            VmClass::Sandbox => Self::Sandbox,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -92,10 +136,6 @@ pub enum FirmwareKind {
     Uefi,
 }
 
-fn default_storage() -> Name {
-    Name::default_storage()
-}
-
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DiskSpec {
@@ -108,8 +148,21 @@ pub struct DiskSpec {
     #[serde(default)]
     pub boot_order: Option<u8>,
     /// The storage pool that holds the disk.
-    #[serde(default = "default_storage")]
+    #[serde(default = "Name::default_storage")]
     pub storage: Name,
+}
+
+impl DiskSpec {
+    /// A disk with the defaults for everything but its source.
+    pub fn new(source: DiskSource) -> Self {
+        Self {
+            source,
+            size: None,
+            read_only: false,
+            boot_order: None,
+            storage: Name::default_storage(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -229,7 +282,8 @@ impl Default for StopPolicy {
     }
 }
 
-berth_types::keyed_enum!(VmPhase {
+berth_types::keyed_enum!(
+    VmPhase {
     Pending => "pending",
     Starting => "starting",
     Running => "running",
@@ -238,7 +292,7 @@ berth_types::keyed_enum!(VmPhase {
     Stopped => "stopped",
     Failed => "failed",
     Unknown => "unknown",
-});
+} else Unknown);
 
 #[cfg(test)]
 mod tests {
@@ -282,6 +336,24 @@ mod tests {
         assert_eq!(ssh.protocol, Protocol::Tcp);
         let again = serde_json::from_str(&serde_json::to_string(&spec).unwrap()).unwrap();
         assert_eq!(spec, again);
+    }
+
+    #[test]
+    fn a_clone_shares_no_address_and_gets_no_rights() {
+        let spec: VmSpec = serde_json::from_value(json!({
+            "nics": { "lan": {
+                "mac": "52:54:00:12:34:56",
+                "forwards": { "ssh": { "hostPort": 2222, "guestPort": 22 } },
+            } },
+            "delegate": { "privileges": ["vm.create"] },
+        }))
+        .unwrap();
+        let clone = spec.for_clone();
+        let (_, _, ssh) = clone.forwards().next().unwrap();
+        assert_eq!((ssh.host_port, ssh.guest_port), (None, 22));
+        assert_eq!(clone.nics[&"lan".parse().unwrap()].mac, None);
+        assert_eq!(clone.delegate, None);
+        assert_eq!(clone.cpu, spec.cpu);
     }
 
     #[test]
