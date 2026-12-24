@@ -888,6 +888,7 @@ dependencies = [
  "insta",
  "proptest",
  "rand 0.10.5",
+ "rcgen",
  "reqwest",
  "rustix",
  "rustls",
@@ -896,6 +897,7 @@ dependencies = [
  "sha2",
  "tempfile",
  "tokio",
+ "tokio-rustls",
  "tracing",
 ]
 

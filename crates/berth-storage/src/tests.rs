@@ -1,4 +1,4 @@
-//! The service on real files, with pretended VMs.
+//! The service on real files, with pretended VMs and a web server of its own.
 
 use std::{
     collections::BTreeSet,
@@ -6,6 +6,7 @@ use std::{
         Arc, Mutex,
         atomic::{AtomicU64, Ordering},
     },
+    time::Duration,
 };
 
 use async_trait::async_trait;
@@ -31,7 +32,10 @@ use crate::{
 };
 
 mod images;
+mod server;
 mod volumes;
+
+use server::Server;
 
 const NOW: u64 = 1_700_000_000_000;
 const ME: NodeId = NodeId::new([1; 16]);
@@ -128,12 +132,25 @@ fn permit(uid: u32, op: &'static str, target: &Target) -> Permit {
     with_policy(|context| authorize(context, &request)).unwrap()
 }
 
+/// Waits for something that has to happen soon.
+async fn until(what: &str, mut happened: impl AsyncFnMut() -> bool) {
+    for _ in 0..1000 {
+        if happened().await {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("{what}: this never happens");
+}
+
 struct Fixture {
     directory: tempfile::TempDir,
     service: Handle,
     host: Arc<FakeEffects>,
     clock: Arc<TestClock>,
     world: TestWorld,
+    server: Server,
+    store: Store,
 }
 
 struct TestEnv(std::path::PathBuf);
@@ -159,7 +176,8 @@ impl Fixture {
         let clock = Arc::new(TestClock(AtomicU64::new(NOW)));
         let world = TestWorld::default();
         let store = Store::in_memory().unwrap();
-        let service = service(&host, &clock, &world, &store);
+        let server = Server::start().await;
+        let service = service(&host, &clock, &world, &store, &server);
         let pool = PoolId(Name::default_storage());
         let make = StorageRequest::PutPool { pool, path: None };
         service.0.ask(make).await.unwrap();
@@ -169,6 +187,8 @@ impl Fixture {
             host,
             clock,
             world,
+            server,
+            store,
         }
     }
 
@@ -211,6 +231,7 @@ fn service(
     clock: &Arc<TestClock>,
     world: &TestWorld,
     store: &Store,
+    server: &Server,
 ) -> Handle {
     let deps = Deps {
         store: store.clone(),
@@ -227,5 +248,10 @@ fn service(
         late: Late::default(),
     };
     let world = Box::new(world.clone());
-    Handle(Storage::new(deps, world, Box::new(InProcess)))
+    Handle(Storage::new(
+        deps,
+        world,
+        Box::new(InProcess),
+        &server.roots,
+    ))
 }

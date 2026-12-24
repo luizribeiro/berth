@@ -1,6 +1,6 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
-    sync::{Arc, Mutex, PoisonError, Weak},
+    sync::{Arc, Mutex, OnceLock, PoisonError, Weak},
     time::Duration,
 };
 
@@ -18,15 +18,20 @@ use berth_service::{
 };
 use berth_spec::{CloudInitSpec, ImageRef};
 use berth_types::{GuestMetadata, Name, Sha256, UnixMillis, VolumeRef};
+use reqwest::Certificate;
 use tokio::sync::Semaphore;
 
 use crate::{
+    fetch::Fetcher,
     inspect::{ChildInspector, Inspector},
-    internal, seed, staging,
+    internal,
+    pull::Pulls,
+    seed, staging,
     turns::Turns,
     world::{Services, World},
 };
 
+const DOWNLOADS: usize = 4;
 const UPLOADS: usize = 8;
 const SWEEP_EVERY: Duration = Duration::from_secs(3600);
 
@@ -34,15 +39,20 @@ pub struct Storage {
     pub deps: Deps,
     pub world: Box<dyn World>,
     pub inspector: Box<dyn Inspector>,
+    /// Made by the first download that finds root certificates. Uploads work without any.
+    fetcher: OnceLock<Fetcher>,
+    roots: Vec<Certificate>,
     /// For whoever adds or removes content, or a name that means it. Nobody has one while bytes
     /// arrive, because others who use the same content would wait for them.
     pub contents: Turns<Sha256>,
     /// By the project and the name of the volume.
     pub volumes: Turns<String>,
+    pub pulls: Pulls,
+    pub downloading: Semaphore,
     pub uploading: Semaphore,
 }
 
-/// Lets work outlive the request that began it.
+/// Lets a download outlive the request that began it.
 pub struct Handle(pub Arc<Storage>);
 
 pub fn new(deps: Deps) -> Arc<dyn StorageService> {
@@ -52,7 +62,7 @@ pub fn new(deps: Deps) -> Arc<dyn StorageService> {
         Err(error) => Box::new(NoInspector(error.to_string())),
     };
     let world = Box::new(Services(deps.clone()));
-    let storage = Storage::new(deps, world, inspector);
+    let storage = Storage::new(deps, world, inspector, &[]);
     storage.clean();
     tokio::spawn(run(Arc::downgrade(&storage)));
     Arc::new(Handle(storage))
@@ -84,7 +94,7 @@ async fn run(storage: Weak<Storage>) {
         if !resumed {
             resumed = true;
             if let Err(problem) = storage.resume().await {
-                tracing::error!(%problem, "cannot go on with volumes");
+                tracing::error!(%problem, "cannot go on with images and volumes");
             }
         }
         if let Err(problem) = storage.sweep().await {
@@ -94,15 +104,32 @@ async fn run(storage: Weak<Storage>) {
 }
 
 impl Storage {
-    pub fn new(deps: Deps, world: Box<dyn World>, inspector: Box<dyn Inspector>) -> Arc<Self> {
+    pub fn new(
+        deps: Deps,
+        world: Box<dyn World>,
+        inspector: Box<dyn Inspector>,
+        roots: &[Certificate],
+    ) -> Arc<Self> {
         Arc::new(Self {
             deps,
             world,
             inspector,
+            fetcher: OnceLock::new(),
+            roots: roots.to_vec(),
             contents: Turns::default(),
             volumes: Turns::default(),
+            pulls: Pulls::default(),
+            downloading: Semaphore::new(DOWNLOADS),
             uploading: Semaphore::new(UPLOADS),
         })
+    }
+
+    pub fn fetcher(&self) -> Result<&Fetcher, Problem> {
+        if let Some(fetcher) = self.fetcher.get() {
+            return Ok(fetcher);
+        }
+        let fetcher = Fetcher::new(&self.roots)?;
+        Ok(self.fetcher.get_or_init(|| fetcher))
     }
 
     pub fn now(&self) -> UnixMillis {
@@ -139,8 +166,9 @@ impl Storage {
         }
     }
 
-    pub async fn resume(&self) -> Result<(), Problem> {
-        self.resume_volumes().await
+    pub async fn resume(self: &Arc<Self>) -> Result<(), Problem> {
+        self.resume_volumes().await?;
+        self.resume_images().await
     }
 
     pub async fn vms(&self) -> Result<Vec<Vm>, Problem> {

@@ -20,6 +20,7 @@ serde_json.workspace = true
 tokio = { workspace = true, features = [
   "fs",
   "io-util",
+  "macros",
   "net",
   "process",
   "rt",
@@ -42,8 +43,13 @@ berth-host.workspace = true
 berth-hostfx.workspace = true
 insta.workspace = true
 proptest.workspace = true
+rcgen = { version = "0.14.12", default-features = false, features = [
+  "pem",
+  "ring",
+] }
 tempfile.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "test-util"] }
+tokio-rustls = { version = "0.26.6", default-features = false }
 
 [lints]
 workspace = true

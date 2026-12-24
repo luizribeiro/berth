@@ -1,17 +1,16 @@
 //! Images are verified before anything parses them, and parsed only by a separate process.
 
 mod addresses;
-#[allow(dead_code)]
 mod fetch;
 mod images;
 pub mod inspect;
 mod iso;
 mod objects;
 mod pools;
+mod pull;
 mod qcow2;
 mod seed;
 mod service;
-#[allow(dead_code)]
 mod staging;
 #[cfg(test)]
 mod tests;

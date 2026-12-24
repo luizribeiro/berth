@@ -22,7 +22,7 @@ use serde::{Deserialize, Serialize};
 use tokio::{io::AsyncReadExt, time::timeout};
 
 use crate::{
-    conflict,
+    conflict, fetch,
     inspect::format_key,
     internal, invalid,
     objects::{self, Meta, Object, WithMeta},
@@ -45,9 +45,12 @@ pub struct ImageRow {
     pub meta: Meta,
     pub spec: ImageSpec,
     /// Whether this name may be used for the content, if the content is here.
-    proven: bool,
+    pub proven: bool,
     /// Since when the name has this digest. VMs that are older use what it meant before.
     since: UnixMillis,
+    /// Whether the download may go to private addresses, decided when the URL was set.
+    pub anywhere: bool,
+    pub failure: Option<String>,
 }
 
 impl Record for ImageRow {
@@ -100,6 +103,7 @@ struct Change {
     labels: Option<Labels>,
     spec: ImageSpec,
     proven: bool,
+    anywhere: bool,
 }
 
 impl Change {
@@ -113,6 +117,7 @@ impl Change {
         let same_content = current.filter(|current| current.spec.sha256 == self.spec.sha256);
         let meta = current.map(|current| &current.meta);
         let labels = self.labels.or_else(|| Some(meta?.labels.clone()));
+        let failure = same.and_then(|same| same.failure.clone());
         ImageRow {
             meta: Meta::next(
                 meta,
@@ -124,9 +129,21 @@ impl Change {
             name: self.name,
             proven: self.proven,
             since: same_content.map_or(now, |current| current.since),
+            anywhere: self.anywhere || same.is_some_and(|same| same.anywhere),
+            failure: failure.filter(|_| !self.proven),
             spec: self.spec,
         }
     }
+}
+
+/// What the caller of a write may do with the image that it describes.
+#[derive(Default)]
+struct Claim {
+    /// The caller may use the content, if it is here.
+    proven: bool,
+    is_here: bool,
+    /// Downloads for the caller may go to private addresses.
+    anywhere: bool,
 }
 
 /// A verified image on this node.
@@ -166,11 +183,11 @@ impl ContentRow {
 }
 
 /// How verified content is described when it is added.
-struct Declared {
-    digest: Sha256,
-    format: ImageFormat,
-    arch: Option<Arch>,
-    pool: PoolId,
+pub struct Declared {
+    pub digest: Sha256,
+    pub format: ImageFormat,
+    pub arch: Option<Arch>,
+    pub pool: PoolId,
 }
 
 fn changed(name: &Name) -> Problem {
@@ -181,6 +198,10 @@ fn changed(name: &Name) -> Problem {
 fn other_format(format: ImageFormat) -> Problem {
     let message = format!("this content is {}", format_key(format));
     invalid("format", code::INVALID, message)
+}
+
+pub fn not_uploaded(name: &Name) -> Problem {
+    conflict(format!("the image {name} was not uploaded yet"))
 }
 
 async fn receive(mut bytes: BoxRead, staged: &mut Staged) -> Result<(), Problem> {
@@ -198,15 +219,15 @@ async fn receive(mut bytes: BoxRead, staged: &mut Staged) -> Result<(), Problem>
 }
 
 impl Storage {
-    async fn image_rows(&self) -> Result<Vec<Versioned<ImageRow>>, Problem> {
+    pub async fn image_rows(&self) -> Result<Vec<Versioned<ImageRow>>, Problem> {
         Ok(self.deps.store.read(|tx| tx.list::<ImageRow>()).await?)
     }
 
-    async fn image_row(&self, name: &Name) -> Result<Option<Versioned<ImageRow>>, Problem> {
+    pub async fn image_row(&self, name: &Name) -> Result<Option<Versioned<ImageRow>>, Problem> {
         objects::find(&self.deps.store, name.to_string()).await
     }
 
-    async fn content(&self, digest: &Sha256) -> Result<Option<ContentRow>, Problem> {
+    pub async fn content(&self, digest: &Sha256) -> Result<Option<ContentRow>, Problem> {
         let key = digest.to_string();
         let row = self.deps.store.read(move |tx| tx.get(&key)).await?;
         Ok(row.map(|row| row.record))
@@ -220,9 +241,13 @@ impl Storage {
     ) -> Image {
         let row = &stored.record;
         let content = content.filter(|_| row.proven);
-        let state = match content {
-            Some(_) => ImageState::Ready,
-            None => ImageState::Pending,
+        let state = match (content, self.pulls.state(&row.name), &row.failure) {
+            (Some(_), _, _) => ImageState::Ready,
+            (None, Some(state), _) => state,
+            (None, None, Some(reason)) => ImageState::Failed {
+                reason: reason.clone(),
+            },
+            (None, None, None) => ImageState::Pending,
         };
         let status = ImageStatus {
             state,
@@ -303,32 +328,39 @@ impl Storage {
         Ok(false)
     }
 
-    /// Whether the caller may use the content that the image is declared to be, and it is here. The
-    /// caller has the turn for its digest.
-    async fn is_usable(
+    /// Checks what an image is declared to be. The caller has the turn for its digest.
+    async fn claim(
         &self,
         who: Option<&Principal>,
         spec: &ImageSpec,
         current: Option<&ImageRow>,
-    ) -> Result<bool, Problem> {
-        if spec.url.is_some() {
-            return Err(Problem::not_implemented("downloading images"));
+    ) -> Result<Claim, Problem> {
+        if let Some(url) = &spec.url {
+            fetch::check(url)
+                .map_err(|problem| invalid("url", code::UNSUPPORTED, problem.detail))?;
         }
         self.known_pool(&spec.storage).await?;
-        let Some(content) = self.content(&spec.sha256).await? else {
-            return Ok(false);
-        };
-        let keeps =
+        let content = self.content(&spec.sha256).await?;
+        let mut proven =
             current.is_some_and(|current| current.proven && current.spec.sha256 == spec.sha256);
-        let usable = keeps || self.may_use(who, &spec.sha256).await?;
-        if usable && content.format != spec.format {
-            return Err(other_format(content.format));
+        if let Some(content) = &content {
+            proven = proven || self.may_use(who, &spec.sha256).await?;
+            if proven && content.format != spec.format {
+                return Err(other_format(content.format));
+            }
         }
-        Ok(usable)
+        let pool = self.world.pool_target(spec.storage.clone())?;
+        let anywhere =
+            spec.url.is_some() && holds(&*self.world, who, Privilege::StorageModify, &pool)?;
+        Ok(Claim {
+            proven,
+            is_here: content.is_some(),
+            anywhere,
+        })
     }
 
     pub async fn put_image(
-        &self,
+        self: &Arc<Self>,
         permit: &Permit,
         put: PutRequest<ImageSpec>,
         options: WriteOptions,
@@ -338,24 +370,30 @@ impl Storage {
         let _turn = self.contents.take(put.spec.sha256).await;
         let current = self.image_row(&name).await?;
         objects::check(current.as_ref(), &options)?;
-        let mut proven = false;
-        if !options.release {
-            let current = current.as_ref().map(|current| &current.record);
-            proven = self
-                .is_usable(permit.principal(), &put.spec, current)
-                .await?;
-            if !proven && !options.dry_run {
-                let problem = conflict("the content of the image is not here");
-                return Err(problem.with_hint("upload it"));
-            }
+        let current = current.as_ref().map(|current| &current.record);
+        let (dry_run, release) = (options.dry_run, options.release);
+        let claim = match release {
+            true => Claim::default(),
+            false => self.claim(permit.principal(), &put.spec, current).await?,
+        };
+        let ready = claim.proven && claim.is_here;
+        let downloads = put.spec.url.is_some() && !ready;
+        if !release && !dry_run && !ready && !downloads {
+            let problem = conflict("the content of the image is not here");
+            return Err(problem.with_hint("upload it, or give a URL"));
         }
+
         let change = Change {
-            name,
+            name: name.clone(),
             labels: Some(put.labels),
             spec: put.spec,
-            proven,
+            proven: claim.proven,
+            anywhere: claim.anywhere,
         };
         let applied = self.write_image(change, options).await?;
+        if !release && !dry_run && downloads {
+            self.pull(&name);
+        }
         Ok(Applied {
             changed: applied.changed,
             object: self.show(&applied.object).await?,
@@ -367,19 +405,26 @@ impl Storage {
         change: Change,
         options: WriteOptions,
     ) -> Result<Applied<Versioned<ImageRow>>, Problem> {
-        let (key, now, write) = (change.name.to_string(), self.now(), options.clone());
+        let (name, now, write) = (change.name.clone(), self.now(), options.clone());
         let next =
             move |_: &Tx<'_>, current: Option<&ImageRow>| Ok(change.apply(current, &write, now));
-        objects::put(&self.deps.store, key, options, now, next).await
+        let key = name.to_string();
+        let applied = objects::put(&self.deps.store, key, options, now, next).await?;
+        self.pulls.look_again(&name);
+        Ok(applied)
     }
 
-    async fn stage(&self, pool: &PoolId, transfer: Arc<Transfer>) -> Result<Staged, Problem> {
+    pub async fn stage(&self, pool: &PoolId, transfer: Arc<Transfer>) -> Result<Staged, Problem> {
         Staged::create(self.deps.host.paths().staging(pool), transfer).await
     }
 
     /// Verifies staged content and adds it, unless it is here already. The caller has the turn for
     /// its digest.
-    async fn admit(&self, mut staged: Staged, declared: Declared) -> Result<ContentRow, Problem> {
+    pub async fn admit(
+        &self,
+        mut staged: Staged,
+        declared: Declared,
+    ) -> Result<ContentRow, Problem> {
         let Declared {
             digest,
             format,
@@ -457,6 +502,7 @@ impl Storage {
                 storage: import.storage,
             },
             proven: true,
+            anywhere: false,
         };
         self.show(&self.write_image(change, options).await?.object)
             .await
@@ -488,7 +534,9 @@ impl Storage {
         if self.names_of(&digest).await? == [name.clone()].into() {
             self.remove_content(&digest).await?;
         }
-        objects::delete(&self.deps.store, row, self.now()).await
+        objects::delete(&self.deps.store, row, self.now()).await?;
+        self.pulls.look_again(name);
+        Ok(())
     }
 
     /// The names that need the content to stay.
@@ -574,7 +622,7 @@ impl Storage {
     }
 
     pub async fn ensure_image(
-        &self,
+        self: &Arc<Self>,
         image: &ImageRef,
         pin: Sha256,
         _storage: &Name,
@@ -584,11 +632,7 @@ impl Storage {
             ImageRef::Name(name) => {
                 let row = self.image_row(name).await?;
                 if row.is_some_and(|row| row.record.spec.sha256 == pin) {
-                    let (row, content) = self.meaning(name, pin).await?;
-                    let content = content.ok_or_else(|| {
-                        conflict(format!("the image {name} was not uploaded yet"))
-                    })?;
-                    return Ok(content.facts(row.spec.arch));
+                    return self.ensure_named(name, pin).await;
                 }
                 Some(name)
             }
@@ -622,7 +666,7 @@ impl Storage {
     }
 
     /// What a name means, if that still is this content, and the content if the name can be used.
-    async fn meaning(
+    pub async fn meaning(
         &self,
         name: &Name,
         digest: Sha256,

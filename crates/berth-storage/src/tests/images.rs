@@ -17,6 +17,19 @@ use crate::qcow2::tests as qcow2;
 const DAY: u64 = 24 * 3_600_000;
 
 impl Fixture {
+    /// What is left of berthd after a crash.
+    fn restart(&mut self) {
+        let Self {
+            host,
+            clock,
+            world,
+            store,
+            server,
+            ..
+        } = self;
+        self.service = service(host, clock, world, store, server);
+    }
+
     async fn image_permit(&self, uid: u32, op: &'static str, image: &str) -> Permit {
         let target = self.service.image_target(&image.parse().unwrap()).await;
         permit(uid, op, &target.unwrap())
@@ -81,6 +94,37 @@ impl Fixture {
         Ok(ensured.await?.virtual_size)
     }
 
+    /// The state of an image once nothing happens to it any more.
+    async fn settled(&self, image: &str) -> ImageState {
+        let state = async || self.image(image).await.unwrap().status.state;
+        until(image, async || {
+            matches!(state().await, ImageState::Ready | ImageState::Failed { .. })
+        })
+        .await;
+        state().await
+    }
+
+    /// Begins to download an image that never arrives as a whole.
+    async fn begin(&self, uid: u32, image: &str, content: &[u8]) {
+        let url = self.server.serve_half(image, content);
+        let put = self.put(uid, image, spec(Some(url), content)).await;
+        put.unwrap();
+        let received = content.len() as u64 / 2;
+        let half = ImageState::Downloading { received };
+        until(image, async || {
+            self.image(image).await.unwrap().status.state == half
+        })
+        .await;
+    }
+
+    async fn no_downloads_are_left(&self) {
+        until("free places", async || {
+            self.service.0.downloading.available_permits() == 4
+        })
+        .await;
+        assert_eq!(self.files("staging"), 0);
+    }
+
     /// The disk of a VM that was deleted and left it behind.
     async fn add_overlay(&self, content: &[u8]) -> VolumeId {
         let vm = VmId::new(UnixMillis(NOW), rand::random());
@@ -116,9 +160,9 @@ fn upload(content: &[u8]) -> ImportImage {
     }
 }
 
-fn spec(content: &[u8]) -> ImageSpec {
+fn spec(url: Option<String>, content: &[u8]) -> ImageSpec {
     ImageSpec {
-        url: None,
+        url,
         sha256: Sha256::of(content),
         format: ImageFormat::Qcow2,
         arch: None,
@@ -229,14 +273,25 @@ async fn a_digest_alone_gives_nobody_an_image() {
     let content = qcow2(1);
     node.import("secret", &content).await.unwrap();
 
-    let refused = node.put(1, "mine", spec(&content)).await;
+    let refused = node.put(1, "mine", spec(None, &content)).await;
     assert_eq!(refused.unwrap_err().code, ProblemCode::Conflict);
+    // Neither does a URL that leads nowhere, whatever others upload later.
+    let nowhere = Some(node.server.url("nothing"));
+    node.put(1, "mine", spec(nowhere, &content)).await.unwrap();
+    assert!(matches!(
+        node.settled("mine").await,
+        ImageState::Failed { .. }
+    ));
+    node.ensure("mine", &content).await.unwrap_err();
+    let permit = permit(0, "image.get", &Target::image(name("mine"), ME));
+    let image = node.service.image(&permit).await.unwrap();
+    assert_eq!(image.status.virtual_size, 0);
 
     // But whoever has the content may name it, and so may who can use it already.
     let own = node.import_as(1, "mine", &content, upload(&content)).await;
     assert_eq!(own.unwrap().status.state, ImageState::Ready);
     lock(&node.world.rights).push((Privilege::ImageUse, ScopePath::Image(name("mine"))));
-    let other = node.put(1, "other", spec(&content)).await.unwrap();
+    let other = node.put(1, "other", spec(None, &content)).await.unwrap();
     assert_eq!(other.status.state, ImageState::Ready);
     assert_eq!(node.files("images"), 2);
 }
@@ -316,7 +371,7 @@ async fn an_image_goes_with_its_last_name_unless_it_is_used() {
     let node = Fixture::new().await;
     let content = qcow2(1);
     node.import("debian", &content).await.unwrap();
-    node.put(0, "alias", spec(&content)).await.unwrap();
+    node.put(0, "alias", spec(None, &content)).await.unwrap();
 
     node.add_vm(NOW, json!({ "root": { "source": { "image": "alias" } } }));
     let used = node.delete("alias").await.unwrap_err();
@@ -354,7 +409,7 @@ async fn a_pool_stays_while_it_has_the_content_of_an_image() {
     };
     node.import_as(0, "debian", &content, import).await.unwrap();
     // This name says another pool, but the content does not move.
-    node.put(0, "alias", spec(&content)).await.unwrap();
+    node.put(0, "alias", spec(None, &content)).await.unwrap();
     node.delete("debian").await.unwrap();
     let used = node.delete_pool("fast").await.unwrap_err();
     assert!(used.detail.ends_with("used by image alias"), "{used}");
@@ -421,8 +476,10 @@ async fn a_name_is_never_given_to_content_that_goes_away() {
     let content = qcow2(1);
     for _ in 0..50 {
         node.import("debian", &content).await.unwrap();
-        let (put, deleted) =
-            tokio::join!(node.put(0, "alias", spec(&content)), node.delete("debian"),);
+        let (put, deleted) = tokio::join!(
+            node.put(0, "alias", spec(None, &content)),
+            node.delete("debian"),
+        );
         deleted.unwrap();
         match put {
             Ok(_) => {
@@ -444,6 +501,209 @@ async fn a_name_is_never_given_to_content_that_goes_away() {
 }
 
 #[tokio::test]
+async fn an_image_is_downloaded_once_for_everybody() {
+    let node = Fixture::new().await;
+    let content = qcow2(1);
+    let url = node.server.serve("debian", &content);
+    let image = node.put(0, "debian", spec(Some(url), &content)).await;
+    assert_ne!(image.unwrap().status.state, ImageState::Ready);
+
+    let ensure = || node.ensure("debian", &content);
+    let ensured = tokio::join!(ensure(), ensure(), ensure());
+    assert_eq!(ensured, (Ok(DISK), Ok(DISK), Ok(DISK)));
+    assert_eq!(node.server.requests(), 1);
+    assert_eq!(node.settled("debian").await, ImageState::Ready);
+    assert_eq!((node.files("staging"), node.files("images")), (0, 2));
+}
+
+#[tokio::test]
+async fn a_download_ends_when_nobody_wants_it() {
+    let node = Fixture::new().await;
+    let (content, other) = (qcow2(1), qcow2(2));
+    // As many as there are places.
+    for image in ["deleted", "changed", "uploaded"] {
+        node.begin(0, image, &content).await;
+    }
+    node.begin(0, "moved", &other).await;
+    let url = node.server.serve("next", &content);
+    let next = node.put(0, "next", spec(Some(url), &content)).await;
+    let waiting = ImageState::Downloading { received: 0 };
+    assert_eq!(next.unwrap().status.state, waiting);
+
+    let (gone, moved, ()) = tokio::join!(
+        node.ensure("deleted", &content),
+        node.ensure("moved", &other),
+        async {
+            node.delete("deleted").await.unwrap();
+            assert_eq!(node.settled("next").await, ImageState::Ready);
+            // Whoever waits gets the image from where it is now.
+            let url = node.server.serve("elsewhere", &other);
+            let image = spec(Some(url), &other);
+            node.put(0, "moved", image).await.unwrap();
+        }
+    );
+    assert_eq!(gone.unwrap_err().code, ProblemCode::PinMismatch);
+    assert_eq!(moved, Ok(DISK));
+    let last = qcow2(3);
+    let url = Some(node.server.serve("last", &last));
+    node.put(0, "changed", spec(url, &last)).await.unwrap();
+    assert_eq!(node.settled("changed").await, ImageState::Ready);
+    node.import("uploaded", &content).await.unwrap();
+    node.no_downloads_are_left().await;
+}
+
+#[tokio::test]
+async fn a_slow_download_holds_up_nobody_else() {
+    let node = Fixture::new().await;
+    let content = qcow2(1);
+    node.import("debian", &content).await.unwrap();
+    lock(&node.world.rights).push((
+        Privilege::StorageModify,
+        ScopePath::Storage(Name::default_storage()),
+    ));
+    node.begin(1, "mine", &content).await;
+
+    let others = async {
+        node.ensure("debian", &content).await.unwrap();
+        node.put(0, "alias", spec(None, &content)).await.unwrap();
+        node.service.0.sweep().await.unwrap();
+        for image in ["alias", "debian"] {
+            node.delete(image).await.unwrap();
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(30), others)
+        .await
+        .unwrap();
+    // A name that is not proven does not keep the content of others.
+    assert_eq!(node.files("images"), 0);
+    node.delete("mine").await.unwrap();
+    node.no_downloads_are_left().await;
+}
+
+#[tokio::test]
+async fn a_failed_download_says_why_and_can_be_repeated() {
+    let node = Fixture::new().await;
+    let content = qcow2(1);
+    let failed = async |url: String, reason: &str| {
+        let image = spec(Some(url), &content);
+        node.put(0, "debian", image).await.unwrap();
+        match node.settled("debian").await {
+            ImageState::Failed { reason: found } => assert!(found.contains(reason), "{found}"),
+            state => panic!("{state:?}"),
+        }
+    };
+    failed(node.server.url("nothing"), "404").await;
+    failed(node.server.serve("other", b"other"), "has the digest").await;
+    let plain = node.server.redirect("plain", "http://127.0.0.1/x");
+    failed(plain, "https only").await;
+    let endless = node.server.redirect("endless", "endless");
+    failed(endless, "too often").await;
+    failed(node.server.announce("huge", 1 << 40), "64 GiB").await;
+    assert_eq!((node.files("staging"), node.files("images")), (0, 0));
+
+    let unreachable = "https://127.0.0.1:1/debian?token=secret".to_owned();
+    let image = spec(Some(unreachable), &content);
+    node.put(0, "debian", image).await.unwrap();
+    let ImageState::Failed { reason } = node.settled("debian").await else {
+        panic!("nobody listens there");
+    };
+    assert!(!reason.contains("secret"), "{reason}");
+
+    let late = node.server.url("late");
+    failed(late.clone(), "404").await;
+    let url = node.server.serve("late", &content);
+    assert_eq!(late, url);
+    let moved = node.server.redirect("moved", "late");
+    let image = spec(Some(moved), &content);
+    node.put(0, "debian", image).await.unwrap();
+    assert_eq!(node.settled("debian").await, ImageState::Ready);
+}
+
+#[tokio::test]
+async fn new_root_certificates_count_without_a_restart() {
+    // The environment of a test cannot change while others run, so it is that of a child.
+    const VARIABLE: &str = "SSL_CERT_FILE";
+    const FILE: &str = "installed-later.pem";
+    let file = std::env::var_os(VARIABLE).map(std::path::PathBuf::from);
+    let Some(file) = file.filter(|file| file.ends_with(FILE)) else {
+        let directory = tempfile::tempdir().unwrap();
+        let name = "tests::images::new_root_certificates_count_without_a_restart";
+        let child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", name])
+            .env(VARIABLE, directory.path().join(FILE))
+            .env_remove("SSL_CERT_DIR")
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&child.stdout);
+        assert!(
+            child.status.success() && said.contains("1 passed"),
+            "{said}"
+        );
+        return;
+    };
+
+    let mut node = Fixture::new().await;
+    node.server.roots.clear();
+    node.restart();
+    let content = qcow2(1);
+    let url = node.server.serve("debian", &content);
+    let image = spec(Some(url), &content);
+    node.put(0, "debian", image.clone()).await.unwrap();
+    let ImageState::Failed { reason } = node.settled("debian").await else {
+        panic!("nobody vouches for the server");
+    };
+    assert!(reason.contains("ca-certificates"), "{reason}");
+
+    std::fs::write(file, &node.server.pem).unwrap();
+    node.put(0, "debian", image).await.unwrap();
+    assert_eq!(node.settled("debian").await, ImageState::Ready);
+}
+
+#[tokio::test]
+async fn private_addresses_are_for_who_configures_storage() {
+    let node = Fixture::new().await;
+    let content = qcow2(1);
+    let url = node.server.serve("debian", &content);
+    let by_name = url.replace("127.0.0.1", "localhost");
+    for (image, url) in [("by-address", &url), ("by-name", &by_name)] {
+        let image_spec = spec(Some(url.clone()), &content);
+        node.put(1, image, image_spec.clone()).await.unwrap();
+        let ImageState::Failed { reason } = node.settled(image).await else {
+            panic!("{image} was downloaded");
+        };
+        assert!(reason.contains("not at a public address"), "{reason}");
+        node.ensure(image, &content).await.unwrap_err();
+        assert_eq!(node.server.requests(), 0);
+    }
+
+    lock(&node.world.rights).push((
+        Privilege::StorageModify,
+        ScopePath::Storage(Name::default_storage()),
+    ));
+    for (image, url) in [("by-address", url), ("by-name", by_name)] {
+        node.delete(image).await.unwrap();
+        node.put(1, image, spec(Some(url), &content)).await.unwrap();
+        assert_eq!(node.settled(image).await, ImageState::Ready, "{image}");
+    }
+}
+
+#[tokio::test]
+async fn a_download_goes_on_after_a_restart() {
+    let mut node = Fixture::new().await;
+    let content = qcow2(1);
+    let url = node.server.serve("debian", &content);
+    let half = node.server.serve_half("debian", &content);
+    assert_eq!(url, half);
+    node.put(0, "debian", spec(Some(url), &content))
+        .await
+        .unwrap();
+    node.server.serve("debian", &content);
+    node.restart();
+    node.service.0.resume().await.unwrap();
+    assert_eq!(node.settled("debian").await, ImageState::Ready);
+}
+
+#[tokio::test]
 async fn writes_keep_to_their_conditions() {
     let node = Fixture::new().await;
     let content = qcow2(1);
@@ -456,7 +716,7 @@ async fn writes_keep_to_their_conditions() {
         ..WriteOptions::default()
     };
     let put = async |options: &WriteOptions| {
-        let put = node.put_with(0, "debian", spec(&content), options.clone());
+        let put = node.put_with(0, "debian", spec(None, &content), options.clone());
         put.await.map_err(|problem| problem.code)
     };
 
