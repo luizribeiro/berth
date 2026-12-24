@@ -1,6 +1,7 @@
 {
   perSystem =
     {
+      config,
       lib,
       pkgs,
       rustToolchain,
@@ -17,6 +18,10 @@
       devShells.default = pkgs.mkShell {
         packages = [
           rustToolchain
+          config.treefmt.build.wrapper
+          # Editors run these formatters directly rather than through treefmt.
+          config.treefmt.build.programs.nixfmt
+          config.treefmt.build.programs.taplo
         ]
         ++ (with pkgs; [
           cargo-nextest
