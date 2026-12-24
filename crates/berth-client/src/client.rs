@@ -23,7 +23,7 @@ use serde::{Serialize, de::DeserializeOwned};
 use tokio::time::{sleep, timeout};
 
 use crate::{
-    ClientError, Context, ContextStore, GUEST_SOCKET, RequestSigner, Selection,
+    ClientError, Context, ContextStore, GUEST_SOCKET, RequestSigner, Selection, Upload,
     draft::{Content, Draft, Extras},
     place::{Placed, candidates, learn},
     route::{Destination, Learned, Route, address, verify_roster},
@@ -44,7 +44,7 @@ pub struct ConnectOptions {
     pub node: Option<NodeId>,
     /// Tags what this client creates, and lets it change what has that tag.
     pub manager: Option<Name>,
-    /// For a whole call.
+    /// For a whole call. Uploads have no limit.
     pub timeout: Option<Duration>,
 }
 
@@ -246,6 +246,23 @@ impl Client {
             Err(_) => return Err(draft.unanswered(ClientError::Timeout)),
         };
         decode(&bytes)
+    }
+
+    pub async fn upload<P, Q, R>(
+        &self,
+        op: &Op<P, Q, berth_api::Bytes, R>,
+        path: P,
+        query: Q,
+        body: Upload,
+    ) -> Result<R, ClientError>
+    where
+        P: PathParams,
+        Q: Serialize,
+        R: Payload + DeserializeOwned,
+    {
+        let mut draft = Draft::new(op, &path, &query, Content::Upload(body))?;
+        let (node, reply) = self.execute(&mut draft).await?;
+        decode(&self.collect(&mut draft, node, reply).await?)
     }
 
     /// Fetches the roster and checks every signature in it.
@@ -489,7 +506,8 @@ impl Client {
             scope.roster_head = roster.map(|roster| roster.head().2);
             signer.sign(&mut head, scope)?;
         }
-        let request = head.map(|()| draft.body());
+        let (body, returned) = draft.body().await?;
+        let request = head.map(|()| body);
         draft.sent = true;
         let reply = send(io, request)
             .await
@@ -499,7 +517,11 @@ impl Client {
         }
         // A refusal is an answer: nothing was changed.
         draft.sent = false;
-        Err(refusal(reply).await)
+        let error = refusal(reply).await;
+        if let Some(returned) = returned {
+            draft.restore(returned).await;
+        }
+        Err(error)
     }
 
     async fn open_stream(&self, to: &NodeAddr) -> Result<BoxIo, ClientError> {

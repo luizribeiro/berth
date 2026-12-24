@@ -5,3 +5,4 @@
 mod fleet;
 mod objects;
 mod routing;
+mod uploads;

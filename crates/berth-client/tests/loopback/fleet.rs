@@ -8,12 +8,13 @@ use std::{
 
 use berth_api::{PROOF_HEADER, Problem, ProblemCode};
 use berth_auth::{
-    KeyDirectory, KeyRecord, ObservedBody, Principal, ReplayCache, RequestProof, RequestTarget,
-    RequestView, Signed, Signer, SignerId, SoftwareKey, VerifyContext, verify_request,
+    BodyDigest, KeyDirectory, KeyRecord, ObservedBody, Principal, ReplayCache, RequestProof,
+    RequestTarget, RequestView, Signed, Signer, SignerId, SoftwareKey, VerifyContext, VerifyError,
+    verify_request,
 };
 use berth_client::{Client, ConnectOptions, Context, KeyKind, KeyRef, RequestSigner};
 use berth_fleet_core::NodeAddr;
-use berth_transport::{MemoryTransport, PeerIdentity, ServerLimits, serve};
+use berth_transport::{DigestBody, MemoryTransport, PeerIdentity, ServerLimits, serve};
 use berth_types::{DeviceId, FleetId, Name, NodeId, UnixMillis};
 use bytes::Bytes;
 use http::{HeaderMap, Request, Response, StatusCode};
@@ -247,6 +248,9 @@ async fn handle(
     let token = head.headers.get(PROOF_HEADER);
     let token = token.map(|token| token.to_str().unwrap().to_owned());
     let signed: Option<Signed<RequestProof>> = token.as_ref().map(|token| token.parse().unwrap());
+    let digest = signed
+        .as_ref()
+        .map(|proof| proof.peek_unverified().unwrap().body);
 
     let view = |body| {
         let headers: Vec<_> = head
@@ -275,9 +279,21 @@ async fn handle(
         verify_request(signed, &request, &context, &mut replay)
             .map(|verified| Some(verified.into_principal()))
     };
-    let body = body.collect().await.map_err(std::io::Error::other)?;
-    let body = body.to_bytes();
-    let verified = view(ObservedBody::Complete(&body));
+    let (verified, body) = match digest {
+        // As a real node: the proof is checked first, and the digest while the body is read.
+        Some(BodyDigest::Streamed(sha256)) => match view(ObservedBody::Streaming) {
+            Ok(principal) => match DigestBody::new(body, sha256).collect().await {
+                Ok(body) => (Ok(principal), body.to_bytes()),
+                Err(_) => (Err(VerifyError::Mismatch("body")), Bytes::new()),
+            },
+            Err(error) => (Err(error), Bytes::new()),
+        },
+        _ => {
+            let body = body.collect().await.map_err(std::io::Error::other)?;
+            let body = body.to_bytes();
+            (view(ObservedBody::Complete(&body)), body)
+        }
+    };
     let answer = match verified {
         Err(error) => refuse(error.into()),
         Ok(principal) => {

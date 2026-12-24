@@ -8,12 +8,12 @@ use http::{
     HeaderName, HeaderValue, Request,
     header::{CONTENT_TYPE, HOST, IF_MATCH},
 };
-use http_body_util::Full;
+use http_body_util::{BodyExt, Empty, Full, combinators::UnsyncBoxBody};
 use serde::Serialize;
 
-use crate::ClientError;
+use crate::{ClientError, Upload, upload::Returned};
 
-pub(crate) type RequestBody = Full<Bytes>;
+pub(crate) type RequestBody = UnsyncBoxBody<Bytes, io::Error>;
 
 /// Something whose node is found out once and then remembered.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -48,6 +48,9 @@ pub(crate) struct Draft {
 pub(crate) enum Content {
     Empty,
     Json(Bytes),
+    Upload(Upload),
+    /// Lost with a connection that never gave it back.
+    Gone,
 }
 
 impl Content {
@@ -60,7 +63,8 @@ impl Content {
     fn digest(&self) -> BodyDigest {
         match self {
             Self::Json(json) => BodyDigest::Blake3(Blake3::of(json)),
-            Self::Empty => BodyDigest::Empty,
+            Self::Upload(upload) => BodyDigest::Streamed(upload.sha256()),
+            Self::Empty | Self::Gone => BodyDigest::Empty,
         }
     }
 }
@@ -153,11 +157,31 @@ impl Draft {
         Ok((request, self.content.digest()))
     }
 
-    /// The body for one attempt.
-    pub(crate) fn body(&self) -> RequestBody {
-        match &self.content {
-            Content::Empty => Full::default(),
-            Content::Json(json) => Full::new(json.clone()),
+    /// The body for one attempt. An upload must be returned with [`Self::restore`] to be repeated.
+    pub(crate) async fn body(&mut self) -> Result<(RequestBody, Option<Returned>), ClientError> {
+        let never = |error| match error {};
+        Ok(match std::mem::replace(&mut self.content, Content::Gone) {
+            Content::Empty => {
+                self.content = Content::Empty;
+                (Empty::new().map_err(never).boxed_unsync(), None)
+            }
+            Content::Json(json) => {
+                self.content = Content::Json(json.clone());
+                (Full::new(json).map_err(never).boxed_unsync(), None)
+            }
+            Content::Upload(upload) => {
+                let (body, returned) = upload.start().await?;
+                (body.boxed_unsync(), Some(returned))
+            }
+            Content::Gone => {
+                return Err(ClientError::Lost("the upload cannot be repeated".into()));
+            }
+        })
+    }
+
+    pub(crate) async fn restore(&mut self, returned: Returned) {
+        if let Some(upload) = returned.upload().await {
+            self.content = Content::Upload(upload);
         }
     }
 }
