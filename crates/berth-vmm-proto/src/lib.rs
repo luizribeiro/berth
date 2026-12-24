@@ -1,6 +1,5 @@
 //! Commands, events and run states of one VMM process, independent of the backend, and the frames
 //! that carry them over a VM's control socket.
-#![allow(clippy::todo)]
 
 mod budget;
 mod command;
