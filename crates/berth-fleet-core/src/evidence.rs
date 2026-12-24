@@ -1,8 +1,8 @@
 use berth_auth::{
     BodyDigest, Lease, NonceUse, Principal, ReplayCache, RequestProof, RequestTarget, Signed,
-    SignerId, VerifyContext, VerifyError, is_placed, principal_of, verify_proof,
+    SignerId, VerifyContext, VerifyError, headers_digest, is_placed, principal_of, verify_proof,
 };
-use berth_types::{Blake3, NodeId, VmId};
+use berth_types::{Blake3, Name, NodeId, VmId};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -13,6 +13,9 @@ pub struct CallerEvidence {
     /// The caller's own proof, or that of the node on whose channel the caller spoke. It was made
     /// for the entry node, so it also names every node that may run the VM.
     pub proof: Signed<RequestProof>,
+    /// The headers of the request that the proof covers, from [`berth_auth::covered_headers`].
+    #[serde(default)]
+    pub headers: Vec<(String, String)>,
     /// Capacity that the home node set aside. Always for a guest and never for anybody else.
     #[serde(default)]
     pub lease: Option<Signed<Lease>>,
@@ -34,12 +37,18 @@ pub enum EvidenceUse<'a> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct VerifiedCaller {
     principal: Principal,
+    manager: Option<Name>,
     lease: Option<Lease>,
 }
 
 impl VerifiedCaller {
     pub fn principal(&self) -> &Principal {
         &self.principal
+    }
+
+    /// Who the caller says will manage the VM.
+    pub fn manager(&self) -> Option<&Name> {
+        self.manager.as_ref()
     }
 
     /// Present for every guest. The node still compares it with what the VM needs, with
@@ -72,6 +81,13 @@ pub fn verify_evidence(
     if proof.body != BodyDigest::Blake3(create) {
         return Err(VerifyError::Mismatch("body"));
     }
+    let headers: Vec<_> = (evidence.headers.iter())
+        .map(|(name, value)| (name.as_str(), value.as_bytes()))
+        .collect();
+    if proof.headers != headers_digest(&headers) {
+        return Err(VerifyError::Mismatch("headers"));
+    }
+    let manager = manager(&evidence.headers)?;
     // A node may vouch for a caller on its own channels, and only at its own door.
     if let SignerId::Node(node) = proof.signer
         && (node != *via || proof.on_behalf.is_none())
@@ -107,14 +123,29 @@ pub fn verify_evidence(
         let once = NonceUse::Create { vm, body: create };
         replay.consume(&proof.signer, &proof.nonce, proof.exp, once, cx.now)?;
     }
-    Ok(VerifiedCaller { principal, lease })
+    Ok(VerifiedCaller {
+        principal,
+        manager,
+        lease,
+    })
+}
+
+fn manager(headers: &[(String, String)]) -> Result<Option<Name>, VerifyError> {
+    let mut managers = headers
+        .iter()
+        .filter(|(name, _)| name.eq_ignore_ascii_case("berth-manager"));
+    let manager = managers.next().map(|(_, value)| value.parse());
+    match (manager.transpose(), managers.next()) {
+        (Ok(manager), None) => Ok(manager),
+        _ => Err(VerifyError::Mismatch("headers")),
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use berth_auth::{
         ChannelPrincipal, Creator, Demand, GUEST_GRANTABLE, OwnerChain, Subject, UserVia,
-        WorkloadId, headers_digest,
+        WorkloadId,
     };
     use berth_types::{DeviceId, FleetId, GiB, Incarnation, LeaseId, MiB, Millis, UnixMillis};
 
@@ -201,6 +232,14 @@ mod tests {
         }
     }
 
+    fn evidence(proof: Signed<RequestProof>, lease: Option<Signed<Lease>>) -> CallerEvidence {
+        CallerEvidence {
+            proof,
+            headers: Vec::new(),
+            lease,
+        }
+    }
+
     fn verify_on(
         me: u8,
         lab: &Lab,
@@ -223,12 +262,7 @@ mod tests {
         lease: Option<Signed<Lease>>,
     ) -> Result<VerifiedCaller, VerifyError> {
         let proof = sign(by, proof);
-        verify_on(
-            ATTIC,
-            lab,
-            &CallerEvidence { proof, lease },
-            EvidenceUse::Quote,
-        )
+        verify_on(ATTIC, lab, &evidence(proof, lease), EvidenceUse::Quote)
     }
 
     #[test]
@@ -443,6 +477,39 @@ mod tests {
     }
 
     #[test]
+    fn the_headers_are_those_that_the_caller_signed() {
+        let lab = Lab::new();
+        let sent = [
+            ("Berth-Manager", &b"nix"[..]),
+            ("content-type", b"application/json"),
+            ("user-agent", b"berth"),
+        ];
+        let ask = |signed: &[(&str, &[u8])], passed_on: Vec<(String, String)>| {
+            let mut proof = by_alice(&lab);
+            proof.headers = headers_digest(signed);
+            let evidence = CallerEvidence {
+                headers: passed_on,
+                ..evidence(sign(ALICE, &proof), None)
+            };
+            let caller = verify_on(ATTIC, &lab, &evidence, EvidenceUse::Quote)?;
+            Ok(caller.manager().cloned())
+        };
+        let mismatch = Err(VerifyError::Mismatch("headers"));
+        let covered = berth_auth::covered_headers(&sent);
+        assert_eq!(covered.len(), 2);
+        assert_eq!(ask(&sent, covered.clone()), Ok(Some(name("nix"))));
+        assert_eq!(ask(&[], Vec::new()), Ok(None));
+        assert_eq!(ask(&sent, Vec::new()), mismatch);
+        assert_eq!(ask(&[], covered), mismatch);
+        for managers in [&[&b"Not a name"[..]][..], &[b"nix", b"nix"]] {
+            let sent: Vec<_> = (managers.iter())
+                .map(|value| ("berth-manager", *value))
+                .collect();
+            assert_eq!(ask(&sent, berth_auth::covered_headers(&sent)), mismatch);
+        }
+    }
+
+    #[test]
     fn a_reserve_counts_once_for_one_vm() {
         let lab = Lab::new();
         let mut replay = ReplayCache::default();
@@ -451,19 +518,13 @@ mod tests {
             let used_for = EvidenceUse::Reserve { vm: vm(n), replay };
             verify_on(ATTIC, &lab, evidence, used_for).map(|_| ())
         };
-        let by_user = CallerEvidence {
-            proof: sign(ALICE, &by_alice(&lab)),
-            lease: None,
-        };
+        let by_user = evidence(sign(ALICE, &by_alice(&lab)), None);
         verify_on(ATTIC, &lab, &by_user, EvidenceUse::Quote).unwrap();
         assert_eq!(reserve(&by_user, 5), Ok(()));
         assert_eq!(reserve(&by_user, 5), Ok(()));
         assert_eq!(reserve(&by_user, 6), Err(VerifyError::Replayed));
 
-        let by_guest = CallerEvidence {
-            proof: sign(CELLAR, &by_guest(&lab)),
-            lease: Some(sign(HOME, &lease())),
-        };
+        let by_guest = evidence(sign(CELLAR, &by_guest(&lab)), Some(sign(HOME, &lease())));
         // The home node chose the id of the child.
         assert_eq!(reserve(&by_guest, 5), Err(VerifyError::Mismatch("lease")));
         assert_eq!(reserve(&by_guest, 2), Ok(()));
@@ -472,10 +533,7 @@ mod tests {
     #[test]
     fn evidence_is_strict_about_its_fields() {
         let lab = Lab::new();
-        let evidence = CallerEvidence {
-            proof: sign(ALICE, &by_alice(&lab)),
-            lease: None,
-        };
+        let evidence = evidence(sign(ALICE, &by_alice(&lab)), None);
         let mut json = serde_json::to_value(&evidence).unwrap();
         assert_eq!(
             serde_json::from_value::<CallerEvidence>(json.clone()).unwrap(),

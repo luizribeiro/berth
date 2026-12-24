@@ -162,6 +162,22 @@ pub fn headers_digest(headers: &[(&str, &[u8])]) -> Blake3 {
     Blake3::of(&covered)
 }
 
+/// Those of `headers` that a proof covers, to pass on with it. One that is not text is left out, so
+/// the digest no longer matches.
+pub fn covered_headers(headers: &[(&str, &[u8])]) -> Vec<(String, String)> {
+    headers
+        .iter()
+        .filter(|(name, _)| {
+            let covered = |other: &&str| other.eq_ignore_ascii_case(name);
+            COVERED_HEADERS.iter().any(covered)
+        })
+        .filter_map(|(name, value)| {
+            let value = std::str::from_utf8(value).ok()?;
+            Some((name.to_ascii_lowercase(), value.to_owned()))
+        })
+        .collect()
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct KeyRecord {
     pub key: PublicKey,

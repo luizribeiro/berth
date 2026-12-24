@@ -8,7 +8,7 @@ use berth_auth::{
     AccessRequest, AllowReason, AuthContext, BodyDigest, ChannelPrincipal, Denied, DenyCode,
     MAX_PROOF_LIFETIME, Permit, PolicyKind, Principal, PrivilegeSet, RequestProof, RequestTarget,
     ScopePath, Signed, SignerId, Target, TargetKind, Use, UserVia, authorize, authorize_open,
-    effective, effective_on, headers_digest,
+    covered_headers, effective, effective_on, headers_digest,
 };
 use berth_fleet_core::{CallerEvidence, Roster};
 use berth_service::{Deps, Needs};
@@ -348,8 +348,16 @@ impl Call {
     /// the node which runs the VM will read.
     pub fn evidence(&self, body: &[u8], nodes: Vec<NodeId>) -> Result<CallerEvidence, Problem> {
         let caller = self.caller()?;
+        let headers: Vec<_> = (self.parts.headers.iter())
+            .map(|(name, value)| (name.as_str(), value.as_bytes()))
+            .collect();
+        let evidence = |proof| CallerEvidence {
+            proof,
+            headers: covered_headers(&headers),
+            lease: None,
+        };
         if let Some(proof) = caller.proof.clone() {
-            return Ok(CallerEvidence { proof, lease: None });
+            return Ok(evidence(proof));
         }
         let on_behalf = match &caller.principal {
             Principal::LocalAdmin { uid, manifest, .. } => ChannelPrincipal::LocalAdmin {
@@ -376,7 +384,7 @@ impl Call {
             },
             method: self.parts.method.to_string(),
             path_and_query: self.spec.path.to_owned(),
-            headers: headers_digest(&[]),
+            headers: headers_digest(&headers),
             body: BodyDigest::Blake3(Blake3::of(body)),
             nonce: rand::random(),
             iat: now,
@@ -385,7 +393,7 @@ impl Call {
         };
         let proof = Signed::sign(&proof, &*self.deps().node.signer)
             .map_err(|error| Problem::new(ProblemCode::Internal, error.to_string()))?;
-        Ok(CallerEvidence { proof, lease: None })
+        Ok(evidence(proof))
     }
 
     /// The nodes that the caller's own proof allows, or else this one.

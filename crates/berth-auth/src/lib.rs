@@ -42,8 +42,8 @@ pub use replay::{NonceUse, ReplayCache, ReplayFloor};
 pub use request::{
     BodyDigest, CLOCK_SKEW, COVERED_HEADERS, ChannelPrincipal, KeyDirectory, KeyRecord,
     MAX_PROOF_LIFETIME, ObservedBody, RequestProof, RequestTarget, RequestView, SignerId,
-    VerifiedRequest, VerifyContext, headers_digest, is_placed, principal_of, verify_proof,
-    verify_request,
+    VerifiedRequest, VerifyContext, covered_headers, headers_digest, is_placed, principal_of,
+    verify_proof, verify_request,
 };
 pub use scope::{NodeRef, ScopePath};
 pub use signed::{Signed, SignedPayload, Verified, VerifyError};
