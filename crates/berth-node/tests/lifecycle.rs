@@ -6,7 +6,8 @@ mod common;
 use std::net::{Ipv4Addr, TcpListener};
 
 use berth_api::{
-    Applied, LocateRequest, OpState, PatchVm, Problem, ProblemCode, PutVm, StopReason, Vm,
+    Applied, CloneVm, DesiredPower, LocateRequest, OpState, PatchVm, Problem, ProblemCode, PutVm,
+    StopReason, Vm,
 };
 use berth_auth::{Principal, Target, VmClassTag, WorkloadId};
 use berth_fleet_core::ReserveReply;
@@ -26,6 +27,14 @@ impl Node {
         let operation = self.vms.delete(&permit, DeleteOptions::default()).await;
         let operation = self.finished(&operation.unwrap()).await;
         assert_eq!(operation.error, None);
+    }
+
+    async fn try_clone(&self, vm: VmId, clone: CloneVm) -> Result<Vm, Problem> {
+        let permit = self.on("vm.clone", vm).await;
+        let created = self.vms.clone_vm(&permit, clone).await?;
+        let operation = self.finished(&created.operation).await;
+        assert_eq!(operation.error, None);
+        Ok(self.vm(id(&created.vm)).await)
     }
 
     /// Whether nobody holds the host port, going by what the node promises.
@@ -268,6 +277,57 @@ async fn a_write_respects_versions_managers_and_dry_runs() {
         released.spec.ttl_seconds,
         Some(90),
         "only the manager changed"
+    );
+}
+
+#[tokio::test]
+async fn a_clone_has_the_disks_and_nothing_that_identifies_the_guest() {
+    let world = World::new();
+    let node = world.boot().await;
+    world.storage.add_volume("photos", 1).await;
+    let spec = json!({
+        "disks": {
+            "data": { "source": "blank", "size": 1 },
+            "photos": { "source": { "volume": "photos" } },
+        },
+        "nics": { "lan": {} },
+    });
+    let source = node.create("web", spec).await;
+    let vm = id(&source);
+    let running = node.try_clone(vm, node.a_clone("copy")).await.unwrap_err();
+    assert_eq!(running.code, ProblemCode::Conflict);
+
+    node.power(vm, PowerVerb::Stop).await;
+    let ask = node.a_clone("copy");
+    let copy = node.try_clone(vm, ask.clone()).await.unwrap();
+    assert_eq!(copy.status.phase, VmPhase::Stopped);
+    assert_eq!(copy.status.desired_power, DesiredPower::Stopped);
+    assert_eq!(
+        node.try_clone(vm, ask.clone()).await.unwrap(),
+        copy,
+        "the same request"
+    );
+    let other = CloneVm {
+        name: name("other"),
+        ..ask
+    };
+    let reused = node.try_clone(vm, other).await.unwrap_err();
+    assert_eq!(reused.code, ProblemCode::AlreadyExists);
+
+    let source = node.power(vm, PowerVerb::Start).await;
+    let copy = node.power(id(&copy), PowerVerb::Start).await;
+    assert_ne!(copy.status.abi, None);
+    assert_eq!(source.status.lock, None);
+    // The arguments of the VMM hold the identity of the guest.
+    let launches = launches(&world);
+    assert!(launches.windows(2).all(|pair| pair[0].vmm != pair[1].vmm));
+
+    node.delete(vm).await;
+    let copy = node.power(id(&copy), PowerVerb::Restart).await;
+    assert_eq!(
+        copy.status.phase,
+        VmPhase::Running,
+        "it needs nothing of the source"
     );
 }
 

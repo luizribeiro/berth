@@ -193,6 +193,34 @@ fn a_change_survives_a_crash_at_any_point() {
 }
 
 #[test]
+fn a_clone_survives_a_crash_at_any_point() {
+    let kills = killed_everywhere(
+        async |_, node| {
+            let vm = id(&node.create("web", spec()).await);
+            node.power(vm, PowerVerb::Stop).await;
+            vm
+        },
+        async |node, vm| {
+            let permit = node.on("vm.clone", vm).await;
+            let clone = node.vms.clone_vm(&permit, node.a_clone("copy"));
+            clone.await.unwrap().operation
+        },
+        async |world, node, vm| {
+            let all = node.vms.list(&node.admin()).await.unwrap();
+            let copy = all.iter().map(id).find(|copy| *copy != vm).unwrap();
+            for vm in [vm, copy] {
+                node.settled(vm, VmPhase::Stopped).await;
+                node.power(vm, PowerVerb::Start).await;
+            }
+            let operation = delete(node, copy).await;
+            assert_eq!(node.finished(&operation).await.error, None);
+            all_is_well(world, node, vm).await;
+        },
+    );
+    assert!(kills > 3, "{kills}");
+}
+
+#[test]
 fn a_delete_survives_a_crash_at_any_point() {
     let kills = killed_everywhere(
         async |_, node| id(&node.create("web", spec()).await),

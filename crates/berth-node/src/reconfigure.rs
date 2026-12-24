@@ -1,25 +1,27 @@
-//! Changes of a VM that exists.
+//! Changes of a VM that exists, and copies of it.
 
 use std::{sync::Arc, time::Duration};
 
-use berth_api::{Applied, EventAction, Problem, ProblemCode, Vm};
-use berth_auth::Permit;
+use berth_api::{Applied, CloneVm, DesiredPower, EventAction, Problem, ProblemCode, Vm, VmCreated};
+use berth_auth::{OwnerChain, Permit};
 use berth_fleet_core::VmRecord;
-use berth_node_core::Ledger;
+use berth_node_core::{Ledger, LedgerState};
 use berth_ops::{Define, OwnVolume, VmOp};
 use berth_privd_proto::UnitState;
 use berth_service::{About, WriteOptions};
-use berth_spec::{DiskSource, FieldError, ImageRef, VmSpec, code, spec_hash, validate};
+use berth_spec::{DiskSource, FieldError, ImageRef, VmSpec, code, mint, spec_hash, validate};
 use berth_store::{Expect, StoreError, Version, Versioned};
-use berth_types::{Generation, Labels};
+use berth_types::{Blake3, Generation, Labels};
 use serde_json::Value;
 
 use crate::{
     Node,
-    admission::sign,
+    admission::{IdState, NewVm, STALE_ID, sign, store_new},
+    asked_by,
     definition::{no_capacity, unprocessable},
+    internal,
     operations::{Change, PATIENCE, event, locked},
-    records::{Before, Definition, RunningAs, VmRow, addresses},
+    records::{Before, Definition, Made, RunningAs, VmRow, addresses},
 };
 
 /// A version that was never given out cannot be the current one.
@@ -325,5 +327,129 @@ impl Node {
             },
         )?;
         Ok(())
+    }
+
+    /// Copies a VM that is stopped. The copy has an identity of its own and none of the grants, and
+    /// waits for somebody to start it.
+    pub async fn copy(
+        self: &Arc<Self>,
+        permit: &Permit,
+        clone: CloneVm,
+    ) -> Result<VmCreated, Problem> {
+        let source = permit.vm_id()?;
+        let vm = clone
+            .id
+            .ok_or_else(|| internal("a clone reached the node without an id"))?;
+        let principal = permit
+            .principal()
+            .ok_or_else(|| internal("nobody asks for this VM"))?;
+        let nodes = self.deps.late.fleet()?.node_facts();
+        let creator = principal
+            .creator(&nodes)
+            .ok_or_else(|| Problem::new(ProblemCode::Forbidden, "a guest cannot copy a VM"))?;
+        let asked_by = asked_by(principal)?;
+        let body = serde_json::to_vec(&(source, &clone));
+        let body = Blake3::of(&body.map_err(|error| internal(error.to_string()))?);
+        match self.id_state(vm).await? {
+            IdState::Known(row) if (&row.asked_by, row.body) == (&asked_by, body) => {
+                return self.created(vm).await;
+            }
+            IdState::New if !self.is_fresh(vm) => {
+                return Err(Problem::new(ProblemCode::Invalid, STALE_ID));
+            }
+            IdState::New => {}
+            IdState::Known(_) | IdState::Buried => return Err(StoreError::Exists.into()),
+        }
+        let stored = self.row(source).await?;
+        if let Some(lock) = &stored.record.lock {
+            return Err(locked(lock));
+        }
+        if self.unit(source).await?.is_some() {
+            let detail = "only a stopped VM can be copied";
+            return Err(Problem::new(ProblemCode::Conflict, detail));
+        }
+        let original = stored.record;
+        let project = clone.project.unwrap_or_else(|| original.project.clone());
+        let definition = self.duplicate(&original.definition);
+        if let Err(refusal) = self.check_storage(&definition.spec).await? {
+            return Err(Problem::new(ProblemCode::NoCapacity, refusal.reason));
+        }
+        let new = NewVm {
+            id: vm,
+            name: clone.name,
+            project,
+            definition,
+            asked_by,
+            body,
+        };
+        let chain = OwnerChain::new(creator, vm, self.deps.node.id);
+        let begun = || Problem::new(ProblemCode::Conflict, "the same copy has just begun");
+        let (reservation, row) = self.hold(new, chain)?.map_err(no_capacity)?;
+        let mut row = row.ok_or_else(begun)?;
+        row.labels = clone.labels;
+        row.desired_power = DesiredPower::Stopped;
+        let op = VmOp::Clone {
+            vm,
+            source,
+            define: row.definition.since(None),
+            start: false,
+        };
+        let (operation, claim) = self.operation(&mut row, Change::from(op))?;
+        let (for_store, lock) = (operation.clone(), row.lock.clone());
+        let now = self.deps.clock.monotonic();
+        {
+            let ledger = &mut self.state().ledger;
+            if ledger.state(&vm) == Some(LedgerState::Committed) {
+                return Err(begun());
+            }
+            ledger.commit(&vm, &reservation, now).map_err(no_capacity)?;
+        }
+        let stored = self.deps.store.write(move |tx| {
+            // The source must stay as it is until the copy is complete.
+            let current = tx.get::<VmRow>(&source.to_string())?;
+            let current = current.filter(|current| current.version == stored.version);
+            let mut original = current.ok_or(StoreError::Stale)?.record;
+            original.lock = lock;
+            tx.put(&original, Expect::Version(stored.version))?;
+            store_new(tx, &row, &for_store)
+        });
+        if let Err(error) = stored.await {
+            self.state().ledger.release(&vm);
+            return Err(error.into());
+        }
+        self.clone().run(operation, claim);
+        self.created(vm).await
+    }
+
+    /// The same disks with the same content, and nothing that tells one guest from another.
+    fn duplicate(&self, original: &Definition) -> Definition {
+        let mut spec = original.spec.for_clone();
+        let mut disks = original.disks.clone();
+        for (name, row) in &mut disks {
+            let from = std::mem::replace(&mut row.volume, self.new_volume());
+            if row.made == Made::Attached
+                && let Some(disk) = spec.disks.get_mut(name)
+            {
+                // The copy belongs to the new VM, which must not claim the volume by name.
+                disk.source = DiskSource::Blank;
+                disk.size = row.size;
+            }
+            row.made = Made::CopiedFrom(from);
+        }
+        Definition {
+            generation: Generation(1),
+            launch: Generation(1),
+            identity: mint(None, &spec, &mut rand::rng()),
+            nvram: self.new_volume(),
+            nvram_from: Some(original.nvram),
+            seed: original.seed.map(|_| self.new_volume()),
+            disks,
+            forwards: Vec::new(),
+            pins: original.pins.clone(),
+            abi: None,
+            runtime: self.platform.runtime,
+            applied: false,
+            spec,
+        }
     }
 }

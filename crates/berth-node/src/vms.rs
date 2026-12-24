@@ -262,9 +262,9 @@ impl VmService for Handle {
         self.view(row, &self.units().await?).await
     }
 
-    async fn clone_vm(&self, permit: &Permit, _clone: CloneVm) -> Result<VmCreated, Problem> {
+    async fn clone_vm(&self, permit: &Permit, clone: CloneVm) -> Result<VmCreated, Problem> {
         permit.require("vm.clone")?;
-        Err(Problem::not_implemented("copying a VM"))
+        self.copy(permit, clone).await
     }
 
     async fn stream(&self, permit: &Permit, request: StreamRequest) -> Result<VmStream, Problem> {
