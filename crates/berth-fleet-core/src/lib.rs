@@ -31,7 +31,7 @@ pub use hello::{HelloAudience, HelloSigner, MAX_HELLO_LIFETIME, PeerHello};
 pub use invite::{InviteAccept, InviteGrant, InviteKind, InviteToken, SecretBytes};
 pub use placement::{
     Candidate, Capacity, Decision, ImageFacts, NodeAdvert, RejectedNode, Requirements, ScoredNode,
-    StorageAdvert, decide, requirements,
+    decide, requirements,
 };
 pub use record::{NodeAddr, NodeRecord, RelayRecord, VmRecord, claimed_twice};
 pub use roster::{Admitted, Roster, RosterError};

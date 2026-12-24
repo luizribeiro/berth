@@ -3,7 +3,7 @@ use berth_api::{CreateVm, DesiredPower, EventAction, Problem, ProblemCode, Valid
 use berth_auth::{BodyDigest, OwnerChain, Permit, Principal, Signed, VerifyContext, VerifyError};
 use berth_fleet_core::{
     CommitReply, EvidenceUse, NodeAdvert, OutcomeReply, QuoteReply, QuoteRequest, RESERVATION_TTL,
-    Refusal, Reservation, ReserveReply, ReserveRequest, StorageAdvert, VmRecord, verify_evidence,
+    Refusal, Reservation, ReserveReply, ReserveRequest, VmRecord, verify_evidence,
 };
 use berth_node_core::{HostPort, LedgerError, LedgerState};
 use berth_ops::VmOp;
@@ -145,7 +145,6 @@ impl Admission for Handle {
             let mut free = state.ledger.free(self.deps.clock.monotonic());
             free.disk = free.disk.min(on_disk);
             NodeAdvert {
-                schema: 1,
                 seq: state.last_advert,
                 node: self.deps.node.id,
                 at: now,
@@ -153,12 +152,8 @@ impl Admission for Handle {
                 capacity: state.ledger.capacity(),
                 free,
                 caps: self.platform.caps.clone(),
-                evidence: "none".into(),
                 images: [].into(),
-                storage: vec![StorageAdvert {
-                    name: storage,
-                    free: free.disk,
-                }],
+                storage: [(storage, free.disk)].into(),
                 version: env!("CARGO_PKG_VERSION").into(),
             }
         };

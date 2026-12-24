@@ -25,7 +25,6 @@ pub struct Capacity {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct NodeAdvert {
-    pub schema: u16,
     /// Rises with every advert of the node, so an old one cannot replace a newer one.
     pub seq: u64,
     pub node: NodeId,
@@ -34,23 +33,15 @@ pub struct NodeAdvert {
     pub capacity: Capacity,
     pub free: Capacity,
     pub caps: CapSet,
-    /// Always `none` until capabilities are proven by tests on the node.
-    pub evidence: String,
     pub images: BTreeSet<Sha256>,
-    pub storage: Vec<StorageAdvert>,
+    /// Free space in each storage pool.
+    pub storage: BTreeMap<Name, GiB>,
     pub version: String,
 }
 
 impl SignedPayload for NodeAdvert {
     const DOMAIN: &'static str = "berth/advert/v1";
     const MAX_LEN: usize = 256 << 10;
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct StorageAdvert {
-    pub name: Name,
-    pub free: GiB,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -81,7 +72,7 @@ pub struct Requirements {
     pub caps: CapSet,
     pub images: BTreeSet<ImageRef>,
     /// Disk needed in each storage pool.
-    pub storage: Vec<StorageAdvert>,
+    pub storage: BTreeMap<Name, GiB>,
 }
 
 /// `images` has the facts of every image that the spec names. The size of a disk on an image that
@@ -129,9 +120,7 @@ pub fn requirements(spec: &VmSpec, images: &BTreeMap<ImageRef, ImageFacts>) -> R
         },
         caps,
         images: wanted,
-        storage: (storage.into_iter())
-            .map(|(name, free)| StorageAdvert { name, free })
-            .collect(),
+        storage,
     }
 }
 
@@ -264,16 +253,15 @@ fn shortages(requirements: &Requirements, offer: &NodeAdvert) -> Vec<String> {
         short("MiB of memory", needed.memory.0, free.memory.0),
         short("GiB of disk", needed.disk.0, free.disk.0),
     ];
-    reasons.extend(requirements.storage.iter().map(|needed| {
-        let name = &needed.name;
-        match offer.storage.iter().find(|pool| pool.name == *name) {
-            Some(pool) => {
-                let what = format!("GiB in the storage pool {name}");
-                short(&what, needed.free.0, pool.free.0)
+    reasons.extend(requirements.storage.iter().map(
+        |(pool, needed)| match offer.storage.get(pool) {
+            Some(free) => {
+                let what = format!("GiB in the storage pool {pool}");
+                short(&what, needed.0, free.0)
             }
-            None => Some(format!("has no storage pool {name}")),
-        }
-    }));
+            None => Some(format!("has no storage pool {pool}")),
+        },
+    ));
     let mut reasons: Vec<_> = reasons.into_iter().flatten().collect();
     let missing = requirements.caps.difference(&offer.caps);
     reasons.extend(missing.map(|cap| format!("lacks {cap}")));
@@ -356,7 +344,6 @@ mod tests {
 
     fn advert(n: u8) -> NodeAdvert {
         NodeAdvert {
-            schema: 1,
             seq: 1,
             node: node(n),
             at: NOW,
@@ -364,12 +351,8 @@ mod tests {
             capacity: capacity(8, 8192, 100),
             free: capacity(8, 8192, 100),
             caps: Cap::ALL.iter().copied().collect(),
-            evidence: "none".into(),
             images: BTreeSet::new(),
-            storage: vec![StorageAdvert {
-                name: name("default"),
-                free: GiB(100),
-            }],
+            storage: [(name("default"), GiB(100))].into(),
             version: "0.1.0".into(),
         }
     }
@@ -471,7 +454,7 @@ mod tests {
         assert_eq!(needs.arch, Some(Arch::Aarch64));
         assert_eq!(needs.capacity, capacity(4, 1024, 15));
         let storage: Vec<_> = (needs.storage.iter())
-            .map(|pool| (pool.name.as_str(), pool.free.0))
+            .map(|(pool, needed)| (pool.as_str(), needed.0))
             .collect();
         assert_eq!(storage, [("default", 10), ("fast", 5)]);
         let known = |text: &str| ImageRef::Digest(Sha256::of(text.as_bytes()));
@@ -541,7 +524,7 @@ mod tests {
                 "needs 10 GiB of disk and has 9 free",
             ),
             (
-                |a| a.storage[0].free = GiB(9),
+                |a| a.storage = [(name("default"), GiB(9))].into(),
                 "needs 10 GiB in the storage pool default and has 9 free",
             ),
             (|a| a.storage.clear(), "has no storage pool default"),
@@ -575,7 +558,7 @@ mod tests {
 
         let mut exact = advert(ATTIC);
         exact.free = needs().capacity;
-        exact.storage[0].free = GiB(10);
+        exact.storage = [(name("default"), GiB(10))].into();
         let exact = decide(Candidate {
             offer: Ok(exact),
             ..candidate(ATTIC)

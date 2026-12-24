@@ -14,7 +14,7 @@ use data_encoding::HEXLOWER;
 use crate::{
     Assurance, Capacity, Change, Genesis, HelloAudience, HelloSigner, InviteAccept, InviteGrant,
     InviteKind, KeyBinding, KeyEvidence, KeyGrant, NodeAdvert, NodeRecord, Origin, PeerHello,
-    RelayRecord, Removed, Reservation, RosterOp, StorageAdvert, Tombstone, VmRecord,
+    RelayRecord, Removed, Reservation, RosterOp, Tombstone, VmRecord,
     testing::{
         ALICE, ATTIC, CI, HOME, LATER, NOW, ROOT, accept_node, add_key, device, invite, name, node,
         node_invite, public, put_user, record, sign, token, vm, vm_record,
@@ -291,7 +291,6 @@ fn placement() {
         disk: GiB(u64::from(n) * 10),
     };
     let advert = NodeAdvert {
-        schema: 1,
         seq: 77,
         node: node(ATTIC),
         at: NOW,
@@ -299,18 +298,14 @@ fn placement() {
         capacity: size(16),
         free: size(4),
         caps: [Cap::BootUefi, Cap::StableMac].into(),
-        evidence: "none".into(),
         images: [Sha256::of(b"debian")].into(),
-        storage: vec![StorageAdvert {
-            name: name("default"),
-            free: GiB(40),
-        }],
+        storage: [(name("default"), GiB(40))].into(),
         version: "0.1.0".into(),
     };
     let empty = NodeAdvert {
         caps: [].into(),
         images: [].into(),
-        storage: Vec::new(),
+        storage: [].into(),
         ..advert.clone()
     };
     let placed: VmRecord = vm_record(1, ATTIC, "web");

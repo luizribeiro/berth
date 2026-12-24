@@ -536,7 +536,7 @@ mod tests {
                 capacity: vcpus(1),
                 caps: [].into(),
                 images: [].into(),
-                storage: Vec::new(),
+                storage: [].into(),
             },
             placement: PlacementSpec::default(),
             near: None,
@@ -550,7 +550,6 @@ mod tests {
 
     fn advert(on: u8, free: u32) -> NodeAdvert {
         NodeAdvert {
-            schema: 1,
             seq: 1,
             node: node(on),
             at: NOW,
@@ -558,9 +557,8 @@ mod tests {
             capacity: vcpus(4),
             free: vcpus(free),
             caps: [].into(),
-            evidence: "none".into(),
             images: [].into(),
-            storage: Vec::new(),
+            storage: [].into(),
             version: "0.1.0".into(),
         }
     }
