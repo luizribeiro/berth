@@ -1,5 +1,7 @@
 use std::collections::BTreeSet;
 
+use berth_types::Name;
+
 pub type PrivilegeSet = BTreeSet<Privilege>;
 
 berth_types::keyed_enum!(Privilege {
@@ -24,7 +26,7 @@ berth_types::keyed_enum!(Privilege {
     StorageUse => "storage.use",
     StorageModify => "storage.modify",
     NetworkUse => "network.use",
-    /// Forward ports of the host that are not on its loopback address.
+    /// Forwards that listen on more than the host's loopback address.
     NetworkExpose => "network.expose",
     NodeRead => "node.read",
     NodeModify => "node.modify",
@@ -51,18 +53,6 @@ berth_types::keyed_enum!(Privilege {
     NodeRpc => "node.rpc",
 });
 
-/// All that a grant may give to a guest.
-pub const GUEST_GRANTABLE: &[Privilege] = &[
-    Privilege::VmRead,
-    Privilege::VmCreate,
-    Privilege::VmPower,
-    Privilege::VmConsole,
-    Privilege::VmExec,
-    Privilege::VmConnect,
-    Privilege::VmDelete,
-    Privilege::OperationRead,
-];
-
 berth_types::keyed_enum!(
     /// Roles that exist in every fleet and cannot be edited, deleted or shadowed.
     BuiltinRole {
@@ -74,8 +64,141 @@ berth_types::keyed_enum!(
     }
 );
 
+/// All that a grant can give to a guest.
+pub const GUEST_GRANTABLE: &[Privilege] = &[
+    Privilege::VmRead,
+    Privilege::VmCreate,
+    Privilege::VmPower,
+    Privilege::VmConsole,
+    Privilege::VmExec,
+    Privilege::VmConnect,
+    Privilege::VmDelete,
+    Privilege::OperationRead,
+];
+
+/// What only a guest may do to itself, or only a node to another node. No role contains these.
+const NEVER_IN_A_ROLE: [Privilege; 4] = [
+    Privilege::SelfRead,
+    Privilege::SelfWrite,
+    Privilege::SelfDelete,
+    Privilege::NodeRpc,
+];
+
+impl Privilege {
+    pub fn fits_a_role(self) -> bool {
+        !NEVER_IN_A_ROLE.contains(&self)
+    }
+}
+
 impl BuiltinRole {
+    pub fn named(name: &Name) -> Option<Self> {
+        name.as_str().parse().ok()
+    }
+
     pub fn privileges(self) -> PrivilegeSet {
-        todo!()
+        Privilege::ALL
+            .iter()
+            .copied()
+            .filter(|&privilege| privilege.fits_a_role() && self.includes(privilege))
+            .collect()
+    }
+
+    fn includes(self, privilege: Privilege) -> bool {
+        use Privilege as P;
+        match self {
+            Self::Admin => true,
+            Self::Viewer | Self::Converger => matches!(
+                privilege,
+                P::VmRead
+                    | P::VolumeRead
+                    | P::ImageRead
+                    | P::StorageRead
+                    | P::NodeRead
+                    | P::ProjectRead
+                    | P::FleetRead
+                    | P::AccessRead
+                    | P::GrantRead
+                    | P::KeyRead
+                    | P::RelayRead
+                    | P::OperationRead
+            ),
+            Self::Operator => {
+                Self::Viewer.includes(privilege)
+                    || matches!(
+                        privilege,
+                        P::VmCreate
+                            | P::VmConfigure
+                            | P::VmPower
+                            | P::VmConsole
+                            | P::VmExec
+                            | P::VmConnect
+                            | P::VmDelete
+                            | P::VolumeCreate
+                            | P::VolumeUse
+                            | P::VolumeDelete
+                            | P::ImageImport
+                            | P::ImageUse
+                            | P::ImageDelete
+                            | P::StorageUse
+                            | P::NetworkUse
+                            | P::NodeTarget
+                    )
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A new privilege must be put into the right roles on purpose.
+    #[test]
+    fn builtin_roles_hold_exactly_what_the_design_says() {
+        let missing_from = |role: BuiltinRole| {
+            let held = role.privileges();
+            Privilege::ALL
+                .iter()
+                .filter(|privilege| !held.contains(privilege))
+                .map(|privilege| privilege.key())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            missing_from(BuiltinRole::Admin),
+            ["self.read", "self.write", "self.delete", "node.rpc"]
+        );
+        assert_eq!(
+            missing_from(BuiltinRole::Operator),
+            [
+                "vm.unlock",
+                "storage.modify",
+                "network.expose",
+                "node.modify",
+                "project.modify",
+                "fleet.modify",
+                "access.modify",
+                "grant.modify",
+                "grant.bind",
+                "key.manage",
+                "relay.modify",
+                "audit.read",
+                "managed.override",
+                "self.read",
+                "self.write",
+                "self.delete",
+                "node.rpc",
+            ]
+        );
+        for role in [BuiltinRole::Viewer, BuiltinRole::Converger] {
+            assert!(role.privileges().iter().all(|p| p.key().ends_with(".read")));
+            assert!(!role.privileges().contains(&Privilege::AuditRead));
+            assert_eq!(role.privileges().len(), 12);
+        }
+    }
+
+    #[test]
+    fn grants_give_nothing_that_operators_lack() {
+        let operator = BuiltinRole::Operator.privileges();
+        assert!(GUEST_GRANTABLE.iter().all(|p| operator.contains(p)));
     }
 }
