@@ -2,6 +2,9 @@
 
 Status: accepted, 2026-12-24. Supersedes ADR-0018 (userspace WireGuard mesh) for v1. ADR-0019 (signed requests) stays.
 
+Not implemented yet: berthd listens only on a local Unix socket, there is no relay, and nothing checks the release binaries for
+public infrastructure.
+
 ## Context
 
 Nodes, laptops and guests must reach each other from any network, including networks that block UDP, without a third-party
