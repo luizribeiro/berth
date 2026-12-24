@@ -1,5 +1,4 @@
 //! Everything received through these types comes from a guest and is untrusted.
-#![allow(clippy::todo)]
 
 mod filter;
 mod frame;
@@ -9,9 +8,11 @@ pub use berth_types::{
     AgentHello, ExecRequest, GuestMetadata, GuestReport, NicReport, PtySize, StreamControl,
 };
 
-pub use filter::{GUEST_HTTP_LIMITS, GuestHttpLimits, GuestRoute, REFUSED_HEADERS};
-pub use frame::{Frame, FrameDecoder, FrameError, FrameKind, MAX_FRAME, encode};
-pub use message::{FromAgent, StreamOpen, ToAgent};
+pub use filter::{
+    GUEST_HTTP_LIMITS, GuestHttpLimits, GuestRoute, REFUSED_HEADERS, is_refused_header,
+};
+pub use frame::{Frame, FrameDecoder, FrameError, FrameKind, MAX_FRAME, encode, encode_message};
+pub use message::{AgentError, AgentErrorCode, FromAgent, StreamAnswer, StreamOpen, ToAgent};
 
 pub const PROTO: u16 = 1;
 
