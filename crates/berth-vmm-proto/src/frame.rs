@@ -125,6 +125,11 @@ impl FrameDecoder {
         self.pending.extend_from_slice(bytes);
     }
 
+    /// Whether no part of a frame is waiting for the rest of it.
+    pub fn is_empty(&self) -> bool {
+        self.pending.is_empty()
+    }
+
     /// `None` when more bytes are needed. After an error the connection must be closed.
     pub fn take(&mut self) -> Result<Option<Decoded>, FrameError> {
         let Some((header, rest)) = self.pending.split_first_chunk() else {

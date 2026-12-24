@@ -14,15 +14,21 @@ berth-privd-proto.workspace = true
 berth-types.workspace = true
 berth-vmm-proto.workspace = true
 clap.workspace = true
+rustix = { workspace = true, features = ["net", "rand"] }
+thiserror.workspace = true
 tokio = { workspace = true, features = [
   "io-util",
+  "macros",
   "net",
   "rt",
   "sync",
   "time",
 ] }
+tracing.workspace = true
 
 [dev-dependencies]
+berth-caps.workspace = true
+proptest.workspace = true
 rustix = { workspace = true, features = ["process"] }
 tempfile.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

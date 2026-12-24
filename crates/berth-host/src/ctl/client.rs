@@ -1,0 +1,648 @@
+use std::{
+    collections::BTreeMap,
+    io,
+    os::fd::OwnedFd,
+    pin::{Pin, pin},
+    sync::{Arc, Mutex, PoisonError},
+    time::Duration,
+};
+
+use berth_hostfx::{HostError, Paths, StartRecord, read_start};
+use berth_types::{Epoch, Millis, VmId};
+use berth_vmm_proto::{
+    Ack, AgentCommand, BackendError, BudgetMeter, ClientRole, CloseReason, CmdId, CmdIds, Decoded,
+    EndpointHello, FromBackend, GuestBudget, GuestPolicy, GuestRefused, MAX_PENDING, PROTO,
+    StreamId, StreamKind, ToBackend, VmmCommand, VmmEvent, encode,
+};
+use tokio::{
+    net::UnixStream,
+    sync::{Semaphore, mpsc, oneshot},
+    time::{Instant, sleep, sleep_until, timeout},
+};
+
+use super::{
+    CtlStream, FrameReader, FrameWriter, LinkError, link,
+    queue::{CtlEvents, EventQueue, Overflow, queue},
+};
+use crate::{HostEffects, peer};
+
+/// For the whole handshake, and for the proxy to take one frame.
+const PATIENCE: Duration = Duration::from_secs(5);
+/// How long after its own deadline an endpoint may still answer.
+const GRACE: Duration = Duration::from_secs(1);
+const FIRST_BACKOFF: Duration = Duration::from_millis(100);
+const MAX_BACKOFF: Duration = Duration::from_secs(5);
+/// A connection that held this long was a good one.
+const STABLE: Duration = Duration::from_secs(10);
+/// More than any proxy sends for a guest that misbehaves.
+const MESSAGES: GuestBudget = GuestBudget {
+    requests_per_second: 500,
+    burst: 2000,
+    concurrent: 1,
+};
+/// Connections of one guest that are open at the same time.
+const MAX_GUESTS: usize = 32;
+
+#[derive(Debug, thiserror::Error)]
+pub enum CtlError {
+    #[error("the VM has not been started")]
+    NotStarted,
+    #[error("the proxy does not serve the current run of the VM")]
+    Stale,
+    #[error("the proxy hung up: {0:?}")]
+    Refused(CloseReason),
+    #[error("the proxy speaks another version of the protocol")]
+    Version,
+    #[error("the proxy broke the protocol: {0}")]
+    Protocol(&'static str),
+    #[error("the proxy does not answer")]
+    Timeout,
+    #[error(transparent)]
+    Host(#[from] HostError),
+    #[error(transparent)]
+    Link(#[from] LinkError),
+}
+
+impl From<io::Error> for CtlError {
+    fn from(error: io::Error) -> Self {
+        Self::Link(error.into())
+    }
+}
+
+#[derive(Debug)]
+pub enum CtlEvent {
+    Event(VmmEvent),
+    /// A connection from the guest that carries one HTTP request.
+    Guest(CtlStream),
+    Refused(GuestRefused),
+    /// The connection to the proxy is gone, and a new one is being made. Says nothing about the VM.
+    Lost,
+    /// Always followed by an `Observed` event, once the proxy knows the state of the VMM.
+    Back(EndpointHello),
+}
+
+type Dial = Pin<Box<dyn Future<Output = io::Result<UnixStream>> + Send>>;
+
+/// Where a VM's proxy is found, again after every loss.
+pub(super) struct Target {
+    pub paths: Paths,
+    pub vm: VmId,
+    pub role: ClientRole,
+    pub dial: Box<dyn Fn() -> Dial + Send + Sync>,
+}
+
+impl Target {
+    pub fn at(paths: Paths, vm: VmId, role: ClientRole) -> Self {
+        let own = paths.clone();
+        Self {
+            paths,
+            vm,
+            role,
+            dial: Box::new(move || {
+                let paths = own.clone();
+                Box::pin(async move { peer::connect_ctl(&paths, &vm).await })
+            }),
+        }
+    }
+}
+
+/// One client of a VM's control socket. Reconnects by itself, and trusts nothing that comes from
+/// there, because the proxy runs as the VM's account. Clones share the connection.
+#[derive(Clone)]
+pub struct CtlClient {
+    requests: mpsc::Sender<Request>,
+    hello: Arc<Mutex<EndpointHello>>,
+}
+
+impl CtlClient {
+    /// Returns once the proxy has said hello.
+    pub async fn connect(
+        host: Arc<dyn HostEffects>,
+        vm: VmId,
+        role: ClientRole,
+    ) -> Result<(Self, CtlEvents), CtlError> {
+        Self::open(Target {
+            paths: host.paths().clone(),
+            vm,
+            role,
+            dial: Box::new(move || {
+                let host = Arc::clone(&host);
+                Box::pin(async move { host.connect_ctl(vm).await })
+            }),
+        })
+        .await
+    }
+
+    pub(super) async fn open(target: Target) -> Result<(Self, CtlEvents), CtlError> {
+        let deadline = Instant::now() + PATIENCE;
+        let mut backoff = FIRST_BACKOFF;
+        let connection = loop {
+            match greet(&target).await {
+                Ok(connection) => break connection,
+                Err(error) if Instant::now() + backoff > deadline => return Err(error),
+                Err(_) => sleep(backoff).await,
+            }
+            backoff = (backoff * 2).min(MAX_BACKOFF);
+        };
+        let (requests, receiver) = mpsc::channel(MAX_PENDING);
+        let (events, listener) = queue();
+        let hello = Arc::new(Mutex::new(connection.hello.clone()));
+        let driver = Driver {
+            target: Arc::new(target),
+            requests: receiver,
+            events,
+            hello: Arc::clone(&hello),
+            ids: CmdIds::starting_at(random()?),
+            streams: 0,
+            pending: BTreeMap::new(),
+            policy: None,
+            guests: Arc::new(Semaphore::new(MAX_GUESTS)),
+        };
+        tokio::spawn(driver.run(connection));
+        Ok((Self { requests, hello }, listener))
+    }
+
+    /// Who answered last.
+    pub fn hello(&self) -> EndpointHello {
+        self.hello
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Waits for a proxy that is away for as long as `timeout` allows.
+    pub async fn command(&self, command: VmmCommand, timeout: Millis) -> Result<Ack, BackendError> {
+        if matches!(command, VmmCommand::OpenStream { .. }) {
+            return Err(BackendError::bug("use open_stream"));
+        }
+        match self.request(command, timeout).await? {
+            Reply::Ack(ack) => Ok(ack),
+            Reply::Stream(_) => Err(BackendError::protocol("a stream for another command")),
+        }
+    }
+
+    pub async fn open_stream(&self, kind: StreamKind) -> Result<CtlStream, BackendError> {
+        // The driver numbers streams, so that no two clones choose the same one.
+        let stream = StreamId(0);
+        let command = VmmCommand::OpenStream { stream, kind };
+        match self.request(command, Millis(10_000)).await? {
+            Reply::Stream(stream) => Ok(stream),
+            Reply::Ack(_) => Err(BackendError::protocol("no stream came")),
+        }
+    }
+
+    /// What the guest may ask of the API. Repeated after every reconnect to the same run of the VM.
+    pub async fn set_guest_policy(&self, policy: GuestPolicy) {
+        // Without a driver there is no guest either.
+        let _ = self.requests.send(Request::Policy(policy)).await;
+    }
+
+    async fn request(&self, command: VmmCommand, limit: Millis) -> Result<Reply, BackendError> {
+        let phase = command.phase();
+        let limit = Duration::from_millis(limit.0);
+        let (reply, answer) = oneshot::channel();
+        let request = Request::Command {
+            command,
+            deadline: Instant::now().checked_add(limit),
+            reply,
+        };
+        let answered = async {
+            self.requests.send(request).await.ok()?;
+            answer.await.ok()
+        };
+        match timeout(limit.saturating_add(GRACE), answered).await {
+            Ok(Some(result)) => result,
+            Ok(None) => Err(BackendError::control_lost()),
+            Err(_) => Err(BackendError::timeout(phase)),
+        }
+    }
+}
+
+fn random() -> io::Result<u64> {
+    let mut bytes = [0; 8];
+    rustix::rand::getrandom(&mut bytes, rustix::rand::GetRandomFlags::empty())?;
+    Ok(u64::from_ne_bytes(bytes))
+}
+
+enum Request {
+    Command {
+        command: VmmCommand,
+        /// `None`: too far away to matter.
+        deadline: Option<Instant>,
+        reply: Answer,
+    },
+    Policy(GuestPolicy),
+}
+
+enum Reply {
+    Ack(Ack),
+    Stream(CtlStream),
+}
+
+type Answer = oneshot::Sender<Result<Reply, BackendError>>;
+
+struct Connection {
+    reader: FrameReader,
+    writer: FrameWriter,
+    hello: EndpointHello,
+    /// Of the last event.
+    last: Option<(Epoch, u64)>,
+    meter: BudgetMeter,
+    since: Instant,
+}
+
+impl Connection {
+    async fn write(&mut self, message: &ToBackend) -> Result<(), CtlError> {
+        self.write_frame(&encode(message).map_err(LinkError::from)?)
+            .await
+    }
+
+    async fn write_frame(&mut self, frame: &[u8]) -> Result<(), CtlError> {
+        match timeout(PATIENCE, self.writer.write_frame(frame, &[])).await {
+            Ok(result) => Ok(result?),
+            Err(_) => Err(CtlError::Timeout),
+        }
+    }
+}
+
+/// Connects and checks that this is the proxy of the run that the launcher recorded.
+async fn greet(target: &Target) -> Result<Connection, CtlError> {
+    let Some(record) = read_start(&target.paths, &target.vm)? else {
+        return Err(CtlError::NotStarted);
+    };
+    let handshake = async {
+        let (mut reader, mut writer) = link::split((target.dial)().await?);
+        let hello = ToBackend::Hello {
+            proto: PROTO,
+            client: target.role,
+        };
+        writer.write(&hello, &[]).await?;
+        let (frame, _) = reader.read().await?;
+        match frame.message().map_err(LinkError::from)? {
+            Some(FromBackend::Hello(hello)) => Ok((reader, writer, hello)),
+            Some(FromBackend::Closing { reason }) => Err(CtlError::Refused(reason)),
+            _ => Err(CtlError::Protocol("the first message must be a hello")),
+        }
+    };
+    let handshake = timeout(PATIENCE, handshake).await;
+    let (reader, writer, hello) = handshake.map_err(|_| CtlError::Timeout)??;
+    if !PROTO.understands(hello.proto) {
+        return Err(CtlError::Version);
+    }
+    let said = StartRecord {
+        incarnation: hello.incarnation,
+        generation: hello.generation,
+    };
+    if hello.vm != target.vm || said != record {
+        return Err(CtlError::Stale);
+    }
+    Ok(Connection {
+        reader,
+        writer,
+        hello,
+        last: None,
+        meter: BudgetMeter::new(MESSAGES, Millis(0)),
+        since: Instant::now(),
+    })
+}
+
+struct Driver {
+    target: Arc<Target>,
+    requests: mpsc::Receiver<Request>,
+    events: EventQueue,
+    hello: Arc<Mutex<EndpointHello>>,
+    ids: CmdIds,
+    streams: u32,
+    pending: BTreeMap<CmdId, Pending>,
+    policy: Option<GuestPolicy>,
+    guests: Arc<Semaphore>,
+}
+
+struct Pending {
+    command: VmmCommand,
+    deadline: Option<Instant>,
+    reply: Answer,
+    sent: bool,
+}
+
+impl Pending {
+    fn fail(self, error: BackendError) {
+        let _ = self.reply.send(Err(error));
+    }
+
+    /// Whether the endpoint could do it twice without harm, if it restarted and forgot the first time.
+    const fn may_repeat(&self) -> bool {
+        !matches!(
+            self.command,
+            VmmCommand::Reset
+                | VmmCommand::OpenStream { .. }
+                | VmmCommand::Agent(AgentCommand::Shutdown { .. })
+        )
+    }
+}
+
+/// Every client is dropped.
+struct Done;
+
+impl Driver {
+    async fn run(mut self, mut connection: Connection) {
+        let mut backoff = FIRST_BACKOFF;
+        loop {
+            match self.serve(&mut connection).await {
+                Ok(Done) => return,
+                Err(error) => {
+                    tracing::debug!(vm = %self.target.vm, %error, "lost the proxy");
+                    backoff = match error {
+                        _ if connection.since.elapsed() > STABLE => FIRST_BACKOFF,
+                        CtlError::Protocol(_) => MAX_BACKOFF,
+                        _ => (backoff * 2).min(MAX_BACKOFF),
+                    };
+                }
+            }
+            let run = connection.hello.incarnation;
+            drop(connection);
+            self.events.lost();
+            self.interrupt();
+            let target = Arc::clone(&self.target);
+            connection = loop {
+                let attempt = async {
+                    sleep(backoff).await;
+                    greet(&target).await
+                };
+                match self.idle(attempt).await {
+                    Err(Done) => return,
+                    Ok(Ok(connection)) => break connection,
+                    Ok(Err(error)) => {
+                        tracing::debug!(vm = %target.vm, %error, "cannot reach the proxy");
+                    }
+                }
+                backoff = (backoff * 2).min(MAX_BACKOFF);
+            };
+            if connection.hello.incarnation != run {
+                // They were meant for a VMM that is gone.
+                self.policy = None;
+                for (_, command) in std::mem::take(&mut self.pending) {
+                    command.fail(BackendError::control_lost());
+                }
+            }
+            let hello = connection.hello.clone();
+            self.hello
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone_from(&hello);
+            // It fits: the queue was emptied by `lost`, or ends with it.
+            let _ = self.events.push(CtlEvent::Back(hello), 0);
+        }
+    }
+
+    async fn serve(&mut self, connection: &mut Connection) -> Result<Done, CtlError> {
+        if let Some(policy) = self.policy {
+            connection.write(&ToBackend::GuestPolicy(policy)).await?;
+        }
+        let waiting: Vec<_> = self.pending.keys().copied().collect();
+        for id in waiting {
+            self.send(connection, id).await?;
+        }
+        loop {
+            let expiry = self.expiry();
+            tokio::select! {
+                request = self.requests.recv() => match request {
+                    None => return Ok(Done),
+                    Some(Request::Policy(policy)) => {
+                        self.policy = Some(policy);
+                        connection.write(&ToBackend::GuestPolicy(policy)).await?;
+                    }
+                    Some(Request::Command { command, deadline, reply }) => {
+                        if let Some(id) = self.admit(command, deadline, reply) {
+                            self.send(connection, id).await?;
+                        }
+                    }
+                },
+                frame = connection.reader.read() => {
+                    let (frame, fds) = frame?;
+                    self.receive(connection, &frame, fds)?;
+                }
+                () = until(expiry) => self.expire(),
+            }
+        }
+    }
+
+    /// Takes requests while there is no connection, until there may be one.
+    async fn idle<T>(&mut self, attempt: impl Future<Output = T>) -> Result<T, Done> {
+        let mut attempt = pin!(attempt);
+        loop {
+            let expiry = self.expiry();
+            tokio::select! {
+                result = &mut attempt => return Ok(result),
+                request = self.requests.recv() => match request {
+                    None => return Err(Done),
+                    Some(Request::Policy(policy)) => self.policy = Some(policy),
+                    Some(Request::Command { command, deadline, reply }) => {
+                        self.admit(command, deadline, reply);
+                    }
+                },
+                () = until(expiry) => self.expire(),
+            }
+        }
+    }
+
+    fn admit(
+        &mut self,
+        mut command: VmmCommand,
+        deadline: Option<Instant>,
+        reply: Answer,
+    ) -> Option<CmdId> {
+        if self.pending.len() >= MAX_PENDING {
+            self.pending.retain(|_, command| !command.reply.is_closed());
+        }
+        if let VmmCommand::OpenStream { stream, .. } = &mut command {
+            self.streams = self.streams.wrapping_add(1);
+            *stream = StreamId(self.streams);
+        }
+        let pending = Pending {
+            command,
+            deadline,
+            reply,
+            sent: false,
+        };
+        if self.pending.len() >= MAX_PENDING {
+            pending.fail(BackendError::exhausted("commands"));
+            return None;
+        }
+        let id = self.ids.allocate();
+        self.pending.insert(id, pending);
+        Some(id)
+    }
+
+    async fn send(&mut self, connection: &mut Connection, id: CmdId) -> Result<(), CtlError> {
+        let Some(pending) = self.pending.get_mut(&id) else {
+            return Ok(());
+        };
+        let now = Instant::now();
+        if pending.reply.is_closed() || pending.deadline.is_some_and(|deadline| deadline <= now) {
+            // Whoever asked stops waiting by themselves.
+            return Ok(());
+        }
+        let message = ToBackend::Cmd {
+            id,
+            vm: self.target.vm,
+            timeout: pending.deadline.map(|deadline| millis(deadline - now)),
+            cmd: pending.command.clone(),
+        };
+        let frame = match encode(&message) {
+            Ok(frame) => frame,
+            Err(error) => {
+                if let Some(pending) = self.pending.remove(&id) {
+                    pending.fail(BackendError::refused(error.to_string()));
+                }
+                return Ok(());
+            }
+        };
+        pending.sent = true;
+        connection.write_frame(&frame).await
+    }
+
+    fn receive(
+        &mut self,
+        connection: &mut Connection,
+        frame: &Decoded,
+        fds: Vec<OwnedFd>,
+    ) -> Result<(), CtlError> {
+        if !connection.meter.start(millis(connection.since.elapsed())) {
+            return Err(CtlError::Protocol("too many messages"));
+        }
+        connection.meter.finish();
+        let event = match frame.message().map_err(LinkError::from)? {
+            None | Some(FromBackend::Unknown) => return Ok(()),
+            Some(FromBackend::Ack { id, result }) => return self.answer(id, result, fds),
+            Some(FromBackend::Closing { reason }) => return Err(CtlError::Refused(reason)),
+            Some(FromBackend::Event {
+                vm,
+                epoch,
+                seq,
+                event,
+            }) => {
+                let expected = connection
+                    .last
+                    .map_or((epoch, 1), |(epoch, seq)| (epoch, seq + 1));
+                if vm != self.target.vm || (epoch, seq) != expected {
+                    return Err(CtlError::Protocol("an event out of order"));
+                }
+                connection.last = Some(expected);
+                if event == VmmEvent::Unknown {
+                    return Ok(());
+                }
+                CtlEvent::Event(event)
+            }
+            Some(FromBackend::GuestRequest { .. }) => match self.guest(connection, fds)? {
+                Some(stream) => CtlEvent::Guest(stream),
+                None => return Ok(()),
+            },
+            Some(FromBackend::GuestRefused(refused)) if self.is_controller() => {
+                CtlEvent::Refused(refused)
+            }
+            Some(_) => return Err(CtlError::Protocol("a message out of place")),
+        };
+        self.events
+            .push(event, frame.body.len())
+            .map_err(|Overflow| CtlError::Protocol("events came faster than they were read"))
+    }
+
+    fn is_controller(&self) -> bool {
+        self.target.role == ClientRole::Controller
+    }
+
+    /// `None` for a connection that nobody may serve now.
+    fn guest(
+        &self,
+        connection: &Connection,
+        fds: Vec<OwnedFd>,
+    ) -> Result<Option<CtlStream>, CtlError> {
+        let run = connection.hello.incarnation;
+        let allowed = self
+            .policy
+            .is_some_and(|policy| policy.self_enabled && policy.incarnation == run);
+        let slot = Arc::clone(&self.guests).try_acquire_owned();
+        let (true, Ok(slot), Some(fd)) = (allowed, slot, fds.into_iter().next()) else {
+            return Ok(None);
+        };
+        CtlStream::new(fd, Some(slot))
+            .map(Some)
+            .map_err(|_| CtlError::Protocol("a descriptor that is not a stream"))
+    }
+
+    fn answer(
+        &mut self,
+        id: CmdId,
+        result: Result<Ack, BackendError>,
+        fds: Vec<OwnedFd>,
+    ) -> Result<(), CtlError> {
+        // Its caller may have given up. The descriptor closes, which tells the proxy.
+        let Some(pending) = self.pending.remove(&id) else {
+            return Ok(());
+        };
+        let opens = matches!(pending.command, VmmCommand::OpenStream { .. });
+        let reply = match (result, fds.into_iter().next()) {
+            (Ok(Ack::Stream(_)), Some(fd)) if opens => {
+                let Ok(stream) = CtlStream::new(fd, None) else {
+                    let what = "a descriptor that is not a stream";
+                    pending.fail(BackendError::protocol(what));
+                    return Err(CtlError::Protocol(what));
+                };
+                Ok(Reply::Stream(stream))
+            }
+            (Ok(Ack::Stream(_)), _) => {
+                pending.fail(BackendError::protocol("a stream for another command"));
+                return Ok(());
+            }
+            (Ok(ack), _) => Ok(Reply::Ack(ack)),
+            (Err(error), _) => Err(error),
+        };
+        let _ = pending.reply.send(reply);
+        Ok(())
+    }
+
+    /// The connection is gone. What may have happened already is not sent again.
+    fn interrupt(&mut self) {
+        let doubtful = self
+            .pending
+            .extract_if(.., |_, command| command.sent && !command.may_repeat());
+        for (_, command) in doubtful {
+            // The endpoint closes the streams of a client that left.
+            let error = if matches!(command.command, VmmCommand::OpenStream { .. }) {
+                BackendError::control_lost()
+            } else {
+                BackendError::indeterminate("the proxy went away while it ran the command")
+            };
+            command.fail(error);
+        }
+    }
+
+    fn expiry(&self) -> Option<Instant> {
+        let deadlines = self.pending.values().filter_map(|command| command.deadline);
+        deadlines.min().map(|deadline| deadline + GRACE)
+    }
+
+    fn expire(&mut self) {
+        let now = Instant::now();
+        let late = self.pending.extract_if(.., |_, command| {
+            let deadline = command.deadline.map(|deadline| deadline + GRACE);
+            deadline.is_some_and(|deadline| deadline <= now)
+        });
+        for (_, command) in late {
+            let phase = command.command.phase();
+            command.fail(BackendError::timeout(phase));
+        }
+    }
+}
+
+async fn until(deadline: Option<Instant>) {
+    match deadline {
+        Some(deadline) => sleep_until(deadline).await,
+        None => std::future::pending().await,
+    }
+}
+
+fn millis(duration: Duration) -> Millis {
+    Millis(u64::try_from(duration.as_millis()).unwrap_or(u64::MAX))
+}

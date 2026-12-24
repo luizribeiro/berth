@@ -1,5 +1,6 @@
 //! The only two ways to change the host. Nothing above this crate knows which one is in use.
 
+pub mod ctl;
 mod fake;
 mod local;
 mod peer;
