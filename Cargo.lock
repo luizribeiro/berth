@@ -351,6 +351,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "berth-agent"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "berth-agent-proto",
+ "berth-types",
+ "libc",
+ "proptest",
+ "rustix",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "berth-agent-proto"
 version = "0.1.0"
 dependencies = [
