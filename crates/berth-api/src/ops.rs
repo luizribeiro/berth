@@ -2,11 +2,10 @@
 
 use berth_auth::{
     AclSpec, DeviceSpec, GrantSpec, GroupSpec, GuestExposure, Privilege, ProjectSpec, RoleSpec,
-    TargetKind, TokenSpec, UserSpec,
+    Signed, TargetKind, TokenSpec, UserSpec,
 };
 use berth_fleet_core::{
-    CommitReply, Decision, NodeAdvert, OutcomeReply, QuoteReply, QuoteRequest, ReserveReply,
-    ReserveRequest,
+    CommitReply, OutcomeReply, QuoteReply, QuoteRequest, ReserveReply, ReserveRequest, VmRecord,
 };
 use serde_json::Value;
 
@@ -35,6 +34,7 @@ macro_rules! ops {
                 method: Method::$method,
                 path: $path,
                 path_params: <$params as PathParams>::NAMES,
+                path_schemas: <$params as PathParams>::schemas,
                 privilege: ops!(@privilege $privilege),
                 target: TargetKind::$target,
                 guest: GuestExposure::$guest,
@@ -59,9 +59,11 @@ const COMMON: OpSpec = OpSpec {
     method: Method::Get,
     path: "",
     path_params: &[],
+    path_schemas: <NoPath as PathParams>::schemas,
     auth: AuthKind::Principal,
     privilege: None,
-    create_privilege: None,
+    uses: &[],
+    alternate: None,
     target: TargetKind::System,
     guest: GuestExposure::Never,
     node_only: false,
@@ -74,6 +76,20 @@ const COMMON: OpSpec = OpSpec {
     request_schema: <NoBody as Payload>::schema,
     response_schema: <NoBody as Payload>::schema,
 };
+
+/// What a spec can name: images, volumes, storage pools, networks and nodes.
+const SPEC_USES: &[Privilege] = &[
+    Privilege::ImageUse,
+    Privilege::VolumeUse,
+    Privilege::StorageUse,
+    Privilege::NetworkUse,
+    Privilege::NetworkExpose,
+    Privilege::NodeTarget,
+];
+
+/// Whoever may manage a user's keys may also invite a device of that user.
+const DEVICE_INVITE: Option<(TargetKind, Privilege)> =
+    Some((TargetKind::Key, Privilege::KeyManage));
 
 ops! {
     VERSION_GET: "version.get" Get "/v1/version"
@@ -98,22 +114,27 @@ ops! {
 
     VM_CREATE: "vm.create" Post "/v1/vms"
         (NoPath, NoQuery, CreateVm) -> VmCreated
-        [VmCreate, Vm, Granted, Place] { success: 202 }
+        [VmCreate, Vm, Granted, Place] { success: 202, uses: SPEC_USES }
         "Create a VM on the node that placement chooses";
 
     VM_PUT: "vm.put" Put "/v1/vms/{vm}"
         (VmPath, PutQuery, PutVm) -> Applied<Vm>
-        [VmConfigure, Vm, Never, Host] { create_privilege: Some(Privilege::VmCreate) }
-        "Create or replace a VM";
+        [VmConfigure, Vm, Never, Host] { uses: SPEC_USES }
+        "Replace the spec of a VM that exists";
 
     VM_GET: "vm.get" Get "/v1/vms/{vm}"
         (VmPath, ProjectQuery, NoBody) -> Vm
         [VmRead, Vm, Granted, Host]
         "Show a VM";
 
+    VM_LOCATE: "vm.locate" Get "/v1/vms/{vm}/record"
+        (VmPath, ProjectQuery, NoBody) -> Signed<VmRecord>
+        [VmRead, Vm, Granted, Local]
+        "Show which node holds a VM, in a record signed by that node";
+
     VM_PATCH: "vm.patch" Patch "/v1/vms/{vm}"
         (VmPath, PutQuery, PatchVm) -> Applied<Vm>
-        [VmConfigure, Vm, Never, Host]
+        [VmConfigure, Vm, Never, Host] { uses: SPEC_USES }
         "Change part of a VM";
 
     VM_DELETE: "vm.delete" Delete "/v1/vms/{vm}"
@@ -148,7 +169,10 @@ ops! {
 
     VM_CLONE: "vm.clone" Post "/v1/vms/{vm}/clone"
         (VmPath, ProjectQuery, CloneVm) -> VmCreated
-        [VmRead, Vm, Never, Host] { success: 202, create_privilege: Some(Privilege::VmCreate) }
+        [VmRead, Vm, Never, Host] {
+            success: 202,
+            uses: &[Privilege::VmCreate, Privilege::StorageUse]
+        }
         "Copy a stopped VM under a new identity";
 
     VM_CONSOLE: "vm.console" Get "/v1/vms/{vm}/console"
@@ -168,12 +192,12 @@ ops! {
 
     SANDBOX_RUN: "sandbox.run" Post "/v1/sandboxes"
         (NoPath, NoQuery, RunSandbox) -> VmCreated
-        [VmCreate, Vm, Granted, Place] { success: 202 }
+        [VmCreate, Vm, Granted, Place] { success: 202, uses: SPEC_USES }
         "Create a disposable VM from an image";
 
     PLACEMENT_PLAN: "placement.plan" Post "/v1/placement/plan"
-        (NoPath, NoQuery, PlanRequest) -> Decision
-        [VmCreate, Vm, Granted, Local]
+        (NoPath, NoQuery, PlanRequest) -> PlanReply
+        [VmCreate, Vm, Granted, Local] { uses: SPEC_USES }
         "Show where a VM would run, and why";
 
     IMAGE_LIST: "image.list" Get "/v1/images"
@@ -188,7 +212,7 @@ ops! {
 
     IMAGE_PUT: "image.put" Put "/v1/images/{image}"
         (ImagePath, PutQuery, PutRequest<ImageSpec>) -> Applied<Image>
-        [ImageImport, Image, Never, Local]
+        [ImageImport, Image, Never, Local] { uses: &[Privilege::StorageUse] }
         "Create or replace an image";
 
     IMAGE_DELETE: "image.delete" Delete "/v1/images/{image}"
@@ -198,12 +222,12 @@ ops! {
 
     IMAGE_IMPORT: "image.import" Post "/v1/images/{image}/content"
         (ImagePath, ImportQuery, Bytes) -> Image
-        [ImageImport, Image, Never, Local] { success: 201 }
+        [ImageImport, Image, Never, Local] { success: 201, uses: &[Privilege::StorageUse] }
         "Upload an image";
 
     IMAGE_CONTENT: "image.content" Get "/v1/images/by-digest/{sha256}/content"
-        (DigestPath, NoQuery, NoBody) -> Bytes
-        [ImageUse, Image, Never, Local] { node_only: true }
+        (DigestPath, ContentQuery, NoBody) -> Bytes
+        [NodeRpc, Image, Never, Local] { node_only: true }
         "Download an image to another node";
 
     VOLUME_LIST: "volume.list" Get "/v1/volumes"
@@ -218,7 +242,7 @@ ops! {
 
     VOLUME_PUT: "volume.put" Put "/v1/volumes/{volume}"
         (VolumePath, PutQuery, PutRequest<VolumeSpec>) -> Applied<Volume>
-        [VolumeCreate, Volume, Never, Local]
+        [VolumeCreate, Volume, Never, Local] { uses: &[Privilege::StorageUse] }
         "Create or replace a volume";
 
     VOLUME_DELETE: "volume.delete" Delete "/v1/volumes/{volume}"
@@ -258,13 +282,13 @@ ops! {
 
     NODE_PUT: "node.put" Put "/v1/nodes/{node}"
         (NodePath, PutQuery, PutRequest<NodeSpec>) -> Applied<Node>
-        [NodeModify, Node, Never, Home]
-        "Create or replace a node";
+        [FleetModify, Node, Never, Home]
+        "Change what the fleet says about a node";
 
     NODE_DELETE: "node.delete" Delete "/v1/nodes/{node}"
         (NodePath, DeleteQuery, NoBody) -> NoBody
         [FleetModify, Node, Never, Home] { success: 204 }
-        "Delete a node";
+        "Remove a node from the fleet";
 
     NODE_SETTINGS_GET: "node.settings.get" Get "/v1/nodes/{node}/settings"
         (NodePath, NoQuery, NoBody) -> NodeSettingsObject
@@ -388,7 +412,7 @@ ops! {
 
     GRANT_PUT: "grant.put" Put "/v1/access/grants/{name}"
         (NamePath, PutQuery, PutRequest<GrantSpec>) -> Applied<Grant>
-        [GrantModify, Grant, Never, Home]
+        [GrantModify, Grant, Never, Home] { uses: &[Privilege::GrantBind] }
         "Create or replace a grant";
 
     GRANT_DELETE: "grant.delete" Delete "/v1/access/grants/{name}"
@@ -407,7 +431,7 @@ ops! {
         "Show an API token";
 
     TOKEN_PUT: "token.put" Put "/v1/access/tokens/{name}"
-        (NamePath, PutQuery, PutRequest<TokenSpec>) -> Applied<Token>
+        (NamePath, PutQuery, PutKey<TokenSpec>) -> Applied<Token>
         [KeyManage, Key, Never, Home]
         "Create or replace an API token";
 
@@ -427,7 +451,7 @@ ops! {
         "Show a device";
 
     DEVICE_PUT: "device.put" Put "/v1/access/devices/{name}"
-        (NamePath, PutQuery, PutRequest<DeviceSpec>) -> Applied<Device>
+        (NamePath, PutQuery, PutKey<DeviceSpec>) -> Applied<Device>
         [KeyManage, Key, Never, Home]
         "Create or replace a device";
 
@@ -435,6 +459,11 @@ ops! {
         (NamePath, DeleteQuery, NoBody) -> NoBody
         [KeyManage, Key, Never, Home] { success: 204 }
         "Delete a device";
+
+    KEY_REVOKE: "key.revoke" Post "/v1/access/keys/{key}/revoke"
+        (KeyPath, RevokeQuery, NoBody) -> Applied<RevokedKey>
+        [KeyManage, Key, Never, Home]
+        "Revoke the key of a device or a token for good";
 
     ACCESS_EFFECTIVE: "access.effective" Get "/v1/access/effective"
         (NoPath, EffectiveQuery, NoBody) -> EffectiveAccess
@@ -473,13 +502,13 @@ ops! {
 
     ROSTER_APPEND: "roster.append" Post "/v1/fleet/roster"
         (NoPath, NoQuery, AppendChange) -> RosterHead
-        [Any, Fleet, Never, Home] { auth: AuthKind::Authority }
-        "Append a change signed by an authority";
+        [Any, Fleet, Never, Local] { auth: AuthKind::Authority }
+        "Take in a change or a removal that an authority signed";
 
     FLEET_CLAIM: "fleet.claim" Post "/v1/fleet/claim"
         (NoPath, NoQuery, ClaimFleet) -> Fleet
         [FleetModify, Fleet, Never, Local] { auth: AuthKind::LocalAdmin }
-        "Make a device key the authority of this node's new fleet";
+        "Give this node's new fleet its first administrator";
 
     FLEET_JOIN: "fleet.join" Post "/v1/fleet/join"
         (NoPath, NoQuery, JoinFleet) -> Fleet
@@ -488,17 +517,17 @@ ops! {
 
     INVITE_LIST: "invite.list" Get "/v1/fleet/invites"
         (NoPath, NoQuery, NoBody) -> List<Invite>
-        [FleetModify, Fleet, Never, Home]
+        [FleetModify, Fleet, Never, Home] { alternate: DEVICE_INVITE }
         "List invites";
 
     INVITE_CREATE: "invite.create" Post "/v1/fleet/invites"
         (NoPath, NoQuery, CreateInvite) -> Invite
-        [FleetModify, Fleet, Never, Home] { success: 201 }
+        [FleetModify, Fleet, Never, Home] { success: 201, alternate: DEVICE_INVITE }
         "Announce an invite signed by an authority";
 
     INVITE_DELETE: "invite.delete" Delete "/v1/fleet/invites/{invite}"
         (InvitePath, NoQuery, NoBody) -> NoBody
-        [FleetModify, Fleet, Never, Home] { success: 204 }
+        [FleetModify, Fleet, Never, Home] { success: 204, alternate: DEVICE_INVITE }
         "Revoke an invite";
 
     INVITE_ACCEPT: "invite.accept" Post "/v1/fleet/accept"
@@ -508,11 +537,11 @@ ops! {
 
     OPERATION_LIST: "operation.list" Get "/v1/operations"
         (NoPath, ListQuery, NoBody) -> List<Operation>
-        [OperationRead, Operation, Granted, Host]
+        [OperationRead, Operation, Granted, Fanout]
         "List recent operations";
 
     OPERATION_GET: "operation.get" Get "/v1/operations/{operation}"
-        (OperationPath, NoQuery, NoBody) -> Operation
+        (OperationPath, OperationQuery, NoBody) -> Operation
         [OperationRead, Operation, Granted, Host]
         "Show an operation";
 
@@ -577,14 +606,24 @@ ops! {
         "Ask what became of a commit";
 
     NODERPC_ADVERT: "noderpc.advert" Post "/v1/node/advert"
-        (NoPath, NoQuery, AdvertRequest) -> NodeAdvert
+        (NoPath, NoQuery, NoBody) -> AdvertReply
         [NodeRpc, Node, Never, Local] { node_only: true }
         "Ask a node what it offers";
+
+    NODERPC_LOCATE: "noderpc.locate" Post "/v1/node/locate"
+        (NoPath, NoQuery, LocateRequest) -> LocateReply
+        [NodeRpc, Node, Never, Local] { node_only: true }
+        "Ask a node which VMs it holds under an id or a name";
 
     NODERPC_LEASE: "noderpc.lease" Post "/v1/node/lease"
         (NoPath, NoQuery, LeaseRequest) -> LeaseReply
         [NodeRpc, Grant, Never, Home] { node_only: true }
         "Take capacity out of a guest's grant";
+
+    NODERPC_SETTLE: "noderpc.settle" Post "/v1/node/settle"
+        (NoPath, NoQuery, SettleRequest) -> NoBody
+        [NodeRpc, Grant, Never, Home] { node_only: true, success: 204 }
+        "Report where a leased VM was created";
 
     NODERPC_UNLEASE: "noderpc.unlease" Post "/v1/node/unlease"
         (NoPath, NoQuery, UnleaseRequest) -> NoBody

@@ -1,12 +1,12 @@
-use std::net::IpAddr;
+use std::{collections::BTreeSet, net::IpAddr};
 
 use berth_auth::{PublicKey, Signed};
-use berth_fleet_core::{Change, Genesis, InviteAccept, InviteGrant};
-use berth_types::{Blake3, FleetId, InviteId, Labels, Name, NodeId, UnixMillis};
+use berth_fleet_core::{Assurance, Change, Genesis, InviteAccept, InviteGrant, Tombstone};
+use berth_types::{Blake3, Epoch, FleetId, InviteId, Labels, Name, NodeId, UnixMillis};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::{NoStatus, Resource, payload::json_payload};
+use crate::{NoStatus, Resource, lenient::open_enum, payload::json_payload};
 
 pub type Relay = Resource<RelaySpec, NoStatus>;
 
@@ -26,7 +26,7 @@ pub struct RelaySpec {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct Fleet {
     pub id: FleetId,
     pub node: NodeId,
@@ -34,47 +34,67 @@ pub struct Fleet {
     /// False while the only authority is the node itself.
     pub claimed: bool,
     pub authorities: Vec<AuthorityInfo>,
+    /// Rises when an authority moves the home.
+    pub epoch: Epoch,
     pub seq: u64,
     pub head: Blake3,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct AuthorityInfo {
     pub name: Name,
     pub key: PublicKey,
+    pub assurance: Assurance,
 }
 
 /// Every change after the requested one, in order. The receiver verifies them all.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct RosterPage {
     pub genesis: Signed<Genesis>,
     pub changes: Vec<Signed<Change>>,
+    /// All of them, because they have no place in the order.
+    pub tombstones: Vec<Signed<Tombstone>>,
+    pub epoch: Epoch,
     pub seq: u64,
     pub head: Blake3,
 }
 
+/// Something an authority signed, for the fleet to take in.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct AppendChange {
-    pub change: Signed<Change>,
+#[serde(rename_all = "camelCase")]
+pub enum AppendChange {
+    Change(Signed<Change>),
+    /// Takes effect at any node, without the home node.
+    Tombstone(Signed<Tombstone>),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct RosterHead {
+    pub epoch: Epoch,
     pub seq: u64,
     pub head: Blake3,
 }
 
-/// Makes a device key the fleet's authority in place of the node's own key.
+/// Makes a user the first administrator, with an authority in place of the node's own key.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ClaimFleet {
     pub user: Name,
-    pub device: Name,
+    /// Signs changes of the roster. Rarely used, so it can live in hardware.
+    pub authority: NewKey,
+    /// Signs the user's everyday requests.
+    pub device: NewKey,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NewKey {
+    pub name: Name,
     pub public_key: PublicKey,
+    pub assurance: Assurance,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -94,7 +114,7 @@ pub struct CreateInvite {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct Invite {
     pub id: InviteId,
     pub kind: InviteSummary,
@@ -103,26 +123,33 @@ pub struct Invite {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[serde(
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    remote = "Self"
+)]
 pub enum InviteSummary {
     Node {
         labels: Labels,
-        pool: Option<Name>,
+        pools: BTreeSet<Name>,
         explicit_only: bool,
     },
     Device {
         user: Name,
+        roles_ceiling: Option<Name>,
     },
+    Unknown,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub enum InviteState {
-    Open,
-    Used,
-    Revoked,
-    Expired,
-}
+open_enum!(InviteSummary);
+
+berth_types::keyed_enum!(InviteState {
+    Open => "open",
+    Used => "used",
+    Revoked => "revoked",
+    Expired => "expired",
+    Unknown => "unknown",
+} else Unknown);
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]

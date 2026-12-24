@@ -1,7 +1,6 @@
-use berth_auth::ScopePath;
-use berth_auth::Subject;
-use berth_types::{InviteId, Name, OperationId, Sha256, UnixMillis, VmRef, VolumeRef};
-use schemars::JsonSchema;
+use berth_auth::{ScopePath, SignerId, Subject};
+use berth_types::{Epoch, InviteId, Name, OperationId, Sha256, UnixMillis, VmRef, VolumeRef};
+use schemars::{JsonSchema, Schema, SchemaGenerator};
 use serde::{Deserialize, Serialize};
 
 pub use berth_auth::NodeRef;
@@ -10,6 +9,7 @@ pub trait PathParams {
     const NAMES: &'static [&'static str];
 
     fn values(&self) -> Vec<(&'static str, String)>;
+    fn schemas(generator: &mut SchemaGenerator) -> Vec<(&'static str, Schema)>;
 }
 
 macro_rules! path_params {
@@ -23,6 +23,10 @@ macro_rules! path_params {
 
                 fn values(&self) -> Vec<(&'static str, String)> {
                     vec![$((stringify!($field), self.$field.to_string())),*]
+                }
+
+                fn schemas(_generator: &mut SchemaGenerator) -> Vec<(&'static str, Schema)> {
+                    vec![$((stringify!($field), _generator.subschema_for::<$field_type>())),*]
                 }
             }
         )*
@@ -39,6 +43,7 @@ path_params! {
     NodePath { node: NodeRef }
     DigestPath { sha256: Sha256 }
     InvitePath { invite: InviteId }
+    KeyPath { key: SignerId }
     OperationPath { operation: OperationId }
 }
 
@@ -70,11 +75,20 @@ query! {
         dry_run: bool,
         /// Take over an object of another manager.
         force: bool,
+        /// Take over an object that has no manager.
+        adopt: bool,
+        /// Give the object up: only its manager is removed.
+        release: bool,
     }
     DeleteQuery {
         project: Option<Name>,
         dry_run: bool,
+        /// Delete an object of another manager.
         force: bool,
+    }
+    RevokeQuery {
+        /// Tell whether the key is still valid without revoking it.
+        dry_run: bool,
     }
     DeleteVmQuery {
         project: Option<Name>,
@@ -82,6 +96,8 @@ query! {
         force: bool,
         /// Keep the disks that were created with the VM.
         keep_volumes: bool,
+        /// Delete a VM of another manager.
+        override_manager: bool,
     }
     PowerQuery {
         project: Option<Name>,
@@ -110,6 +126,18 @@ query! {
         format: Option<berth_types::ImageFormat>,
         arch: Option<berth_types::Arch>,
         storage: Option<Name>,
+        /// Take over an image that has no manager.
+        adopt: bool,
+        /// Take over an image of another manager.
+        force: bool,
+    }
+    ContentQuery {
+        /// Only if this node also knows the content by this name.
+        image: Option<Name>,
+    }
+    OperationQuery {
+        /// The node that runs the operation. The answering node when absent.
+        node: Option<NodeRef>,
     }
     EffectiveQuery {
         path: Option<ScopePath>,
@@ -119,6 +147,8 @@ query! {
     RosterQuery {
         /// Return the changes that follow this sequence number.
         after: u64,
+        /// The epoch in which `after` counts. The first one when absent.
+        epoch: Option<Epoch>,
     }
     EventQuery {
         project: Option<Name>,

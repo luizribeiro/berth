@@ -43,6 +43,7 @@ pub enum OpScope {
 }
 
 type SchemaFn = fn(&mut SchemaGenerator) -> Option<Schema>;
+type PathSchemaFn = fn(&mut SchemaGenerator) -> Vec<(&'static str, Schema)>;
 
 #[derive(Clone, Copy)]
 pub struct OpSpec {
@@ -53,9 +54,12 @@ pub struct OpSpec {
     pub auth: AuthKind,
     /// `None` when any principal may call it, or when the service checks more than the table says.
     pub privilege: Option<Privilege>,
-    /// Checked instead of `privilege` when the target does not exist yet.
-    pub create_privilege: Option<Privilege>,
+    /// Checked in addition, on the objects that the request names. Which of them apply depends on
+    /// the request.
+    pub uses: &'static [Privilege],
     pub target: TargetKind,
+    /// What to check instead when the request is about another kind of target.
+    pub alternate: Option<(TargetKind, Privilege)>,
     pub guest: GuestExposure,
     /// Only other nodes of the fleet may call it.
     pub node_only: bool,
@@ -64,9 +68,29 @@ pub struct OpSpec {
     pub reply: PayloadKind,
     pub success: u16,
     pub summary: &'static str,
+    pub path_schemas: PathSchemaFn,
     pub query_schema: SchemaFn,
     pub request_schema: SchemaFn,
     pub response_schema: SchemaFn,
+}
+
+impl OpSpec {
+    /// Whether another manager than the object's own needs `managed.override`. Verbs are free, so a
+    /// VM that is declared in a file can still be stopped by hand, and a guest may always end itself.
+    pub fn guards_manager(&self) -> bool {
+        let writes = matches!(self.method, Method::Put | Method::Patch | Method::Delete);
+        let uploads = self.body == PayloadKind::Bytes;
+        (writes || uploads) && self.guest != GuestExposure::SelfOnly
+    }
+
+    /// `None` when the operation is never about that kind.
+    pub fn privilege_for(&self, target: TargetKind) -> Option<Privilege> {
+        if target == self.target {
+            return self.privilege;
+        }
+        self.alternate
+            .and_then(|(kind, privilege)| (kind == target).then_some(privilege))
+    }
 }
 
 impl fmt::Debug for OpSpec {

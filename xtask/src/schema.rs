@@ -37,7 +37,7 @@ fn spec_schema(kind: Kind) -> Option<Schema> {
         Kind::Relay => of::<RelaySpec>(),
         Kind::Node => of::<NodeSpec>(),
         Kind::NodeSettings => of::<NodeSettings>(),
-        Kind::Invite => None,
+        Kind::Invite | Kind::Unknown => None,
     }
 }
 

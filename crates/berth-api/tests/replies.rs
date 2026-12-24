@@ -1,0 +1,193 @@
+//! A client must be able to read what a server of the next release answers.
+
+use berth_api::{
+    AgentState, Applied, AuditRecord, EffectiveAccess, Image, ImageState, Kind, List, Manifest,
+    OpKind, Operation, OwnerInfo, PeerKind, Quota, StopReason, Verdict, Vm, VmCreated,
+};
+use berth_auth::{Creator, OwnerChain, OwnerLink, Privilege, PrivilegeSet};
+use berth_spec::VmPhase;
+use berth_types::{NodeId, UnixMillis, VmId};
+use proptest::prelude::*;
+use serde::{Serialize, de::DeserializeOwned};
+use serde_json::{Value, json};
+
+const VM: &str = "01a2a5a0-7c3c-7160-a2fd-63b0e8c2264b";
+
+fn vm() -> Value {
+    json!({
+        "kind": "vm",
+        "metadata": {
+            "id": VM, "name": "web", "project": "default", "labels": {}, "generation": 1,
+            "resourceVersion": "7", "managedBy": "nix", "createdAt": 0, "owner": null,
+        },
+        "spec": { "cpu": { "vcpus": 4 }, "cloudInit": { "userData": "#cloud-config\n" } },
+        "status": {
+            "phase": "running", "desiredPower": "running",
+            "node": { "id": NodeId::new([1; 16]), "name": "attic" },
+            "observedGeneration": 1, "incarnation": null,
+            "lastStop": { "reason": "guest", "detail": "", "incarnation": VM, "at": 0 },
+            "agent": { "state": "ready", "version": "1", "addresses": [] },
+            "forwards": [], "pendingRestart": [], "expiresAt": null, "lock": null,
+            "conditions": [], "userDataDigest": null, "abi": null,
+        },
+    })
+}
+
+fn operation() -> Value {
+    json!({
+        "id": VM, "node": NodeId::new([1; 16]), "vm": VM, "kind": "create", "state": "running",
+        "error": null, "steps": [], "createdAt": 0, "finishedAt": null,
+    })
+}
+
+fn read<T: DeserializeOwned>(json: &Value) -> T {
+    serde_json::from_value(json.clone()).expect("readable")
+}
+
+/// Adds a field that this release does not know to every object, except where the keys are names
+/// that somebody chose.
+fn from_the_future(value: &mut Value) {
+    const MAPS: &[&str] = &["labels", "disks", "nics", "forwards"];
+    match value {
+        Value::Object(fields) => {
+            for (name, field) in fields.iter_mut() {
+                if !MAPS.contains(&name.as_str()) {
+                    from_the_future(field);
+                }
+            }
+            fields.insert("addedLater".into(), json!({ "deep": [1] }));
+        }
+        Value::Array(items) => items.iter_mut().for_each(from_the_future),
+        _ => {}
+    }
+}
+
+fn survives<T: Serialize + DeserializeOwned + PartialEq + std::fmt::Debug>(reply: &Value) {
+    let today: T = read(reply);
+    assert_eq!(
+        read::<T>(&serde_json::to_value(&today).expect("JSON")),
+        today
+    );
+    let mut tomorrow = reply.clone();
+    from_the_future(&mut tomorrow);
+    assert_eq!(read::<T>(&tomorrow), today);
+}
+
+#[test]
+fn unknown_fields_in_replies_are_ignored() {
+    survives::<Vm>(&vm());
+    survives::<List<Vm>>(&json!({ "items": [vm()], "unreachable": [] }));
+    survives::<Applied<Vm>>(&json!({ "changed": true, "object": vm() }));
+    survives::<VmCreated>(&json!({ "vm": vm(), "operation": operation() }));
+    survives::<Operation>(&operation());
+}
+
+#[test]
+fn unknown_values_in_replies_read_as_unknown() {
+    let mut json = vm();
+    json["status"]["phase"] = "migrating".into();
+    json["status"]["agent"]["state"] = "napping".into();
+    json["status"]["lastStop"]["reason"] = "solarFlare".into();
+    json["kind"] = "microvm".into();
+    let vm: Vm = read(&json);
+    assert_eq!(vm.kind, Kind::Unknown);
+    assert_eq!(vm.status.phase, VmPhase::Unknown);
+    assert_eq!(vm.status.agent.state, AgentState::Unknown);
+    assert_eq!(vm.status.last_stop.unwrap().reason, StopReason::Unknown);
+
+    let ceilings = json!({ "maxVms": 3, "gpus": 1 });
+    let quota = json!({ "grants": [{
+        "grant": "agents", "ceilings": ceilings, "usage": { "vms": 0, "vcpus": 0, "memory": 0, "disk": 0 },
+        "expiresAt": null,
+    }] });
+    assert_eq!(read::<Quota>(&quota).grants[0].ceilings.max_vms, 3);
+
+    let mut json = operation();
+    json["kind"] = "snapshot".into();
+    assert_eq!(read::<Operation>(&json).kind, OpKind::Unknown);
+
+    let access: EffectiveAccess =
+        read(&json!({ "path": "/", "privileges": ["vm.read", "vm.migrate"] }));
+    assert_eq!(access.privileges, PrivilegeSet::from([Privilege::VmRead]));
+}
+
+#[test]
+fn an_audit_record_with_a_new_verdict_is_still_a_record() {
+    let record: AuditRecord = read(&json!({
+        "at": 0, "node": NodeId::new([1; 16]), "requestId": "", "principal": null,
+        "op": "vm.get", "target": "", "verdict": { "quarantined": { "until": 5 } },
+        "peer": "carrierPigeon", "proof": null,
+    }));
+    assert_eq!(record.verdict, Verdict::Unknown);
+    assert_eq!(record.peer, PeerKind::Unknown);
+    assert_eq!(record.count, 1);
+}
+
+#[test]
+fn an_image_can_be_in_a_state_with_data() {
+    let mut image = json!({
+        "kind": "image",
+        "metadata": vm()["metadata"],
+        "spec": { "sha256": "0".repeat(64), "format": "qcow2" },
+        "status": {
+            "state": "ready", "node": NodeId::new([1; 16]),
+            "size": 0, "virtualSize": 0, "importedAt": null, "usedBy": [],
+        },
+    });
+    survives::<Image>(&image);
+    let state = |image: &Value| read::<Image>(image).status.state;
+    image["status"]["state"] = json!({ "downloading": { "received": 5, "total": 9 } });
+    assert_eq!(state(&image), ImageState::Downloading { received: 5 });
+    image["status"]["state"] = json!({ "converting": { "percent": 5 } });
+    assert_eq!(state(&image), ImageState::Unknown);
+}
+
+#[test]
+fn user_data_can_be_left_out_of_a_reply() {
+    let vm: Vm = read(&vm());
+    let user_data = |vm: &Vm| vm.spec.cloud_init.as_ref()?.user_data.clone();
+    assert!(user_data(&vm).is_some());
+    assert_eq!(user_data(&vm.without_user_data()), None);
+}
+
+#[test]
+fn an_owner_is_the_chain_above_the_vm() {
+    let node = NodeId::new([1; 16]);
+    let id = |n: u8| VmId::new(UnixMillis(0), [n; 10]);
+    let root = OwnerChain::new(Creator::LocalAdmin { node, uid: 0 }, id(0), node);
+    assert_eq!(OwnerInfo::of(&root), None);
+    let child = root
+        .child(OwnerLink {
+            vm: id(1),
+            node,
+            grant: Some("agents".parse().unwrap()),
+            privileges: PrivilegeSet::new(),
+        })
+        .unwrap();
+    let owner = OwnerInfo::of(&child).unwrap();
+    assert_eq!(owner.grant.as_str(), "agents");
+    assert_eq!(owner.chain, [id(0)]);
+}
+
+proptest! {
+    #[test]
+    fn broken_replies_and_manifests_never_panic(
+        path in prop::sample::select(vec![
+            "/spec", "/spec/cpu", "/status", "/status/agent", "/status/phase", "/metadata",
+            "/status/lastStop", "/spec/cloudInit",
+        ]),
+        junk in prop_oneof![
+            Just(Value::Null),
+            any::<i64>().prop_map(Value::from),
+            "\\PC{0,12}".prop_map(Value::from),
+            Just(json!([])),
+            Just(json!({ "": {} })),
+        ],
+        text in "\\PC{0,64}",
+    ) {
+        let mut json = vm();
+        *json.pointer_mut(path).unwrap() = junk;
+        let _ = serde_json::from_value::<Vm>(json);
+        let _ = serde_json::from_str::<Manifest>(&text);
+    }
+}

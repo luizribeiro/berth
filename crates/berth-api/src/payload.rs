@@ -13,6 +13,9 @@ pub enum PayloadKind {
     Upgrade,
 }
 
+/// The server refuses a longer JSON body before it parses it.
+pub const MAX_JSON_BODY: usize = 1 << 20;
+
 /// The body of a request or a reply.
 pub trait Payload {
     const KIND: PayloadKind = PayloadKind::Json;
@@ -61,20 +64,19 @@ macro_rules! json_payload {
 pub(crate) use json_payload;
 
 mod fleet_core {
+    use berth_auth::Signed;
     use berth_fleet_core::{
-        CommitReply, Decision, NodeAdvert, OutcomeReply, QuoteReply, QuoteRequest, ReserveReply,
-        ReserveRequest,
+        CommitReply, OutcomeReply, QuoteReply, QuoteRequest, ReserveReply, ReserveRequest, VmRecord,
     };
 
     json_payload!(
         CommitReply,
-        Decision,
-        NodeAdvert,
         OutcomeReply,
         QuoteReply,
         QuoteRequest,
         ReserveReply,
         ReserveRequest,
+        Signed<VmRecord>,
     );
 }
 

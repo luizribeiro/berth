@@ -2,7 +2,7 @@ use berth_types::{Arch, GiB, ImageFormat, Name, NodeId, Sha256, UnixMillis, VmId
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::Resource;
+use crate::{Resource, lenient::open_enum};
 
 pub type Image = Resource<ImageSpec, ImageStatus>;
 pub type Volume = Resource<VolumeSpec, VolumeStatus>;
@@ -24,7 +24,7 @@ pub struct ImageSpec {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct ImageStatus {
     pub state: ImageState,
     pub node: NodeId,
@@ -37,14 +37,21 @@ pub struct ImageStatus {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[serde(
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    remote = "Self"
+)]
 pub enum ImageState {
     Pending,
     Downloading { received: u64 },
     Verifying,
     Ready,
     Failed { reason: String },
+    Unknown,
 }
+
+open_enum!(ImageState);
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -55,7 +62,7 @@ pub struct VolumeSpec {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct VolumeStatus {
     pub id: VolumeId,
     pub node: NodeId,
@@ -72,7 +79,7 @@ pub struct StoragePoolSpec {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct StoragePoolStatus {
     pub node: NodeId,
     /// In bytes.

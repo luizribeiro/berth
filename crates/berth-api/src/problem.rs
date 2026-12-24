@@ -9,7 +9,7 @@ use crate::payload::json_payload;
 
 macro_rules! problem_codes {
     ($($(#[$doc:meta])* $variant:ident => $key:literal, $status:literal, $title:literal;)*) => {
-        berth_types::keyed_enum!(ProblemCode { $($(#[$doc])* $variant => $key,)* });
+        berth_types::keyed_enum!(ProblemCode { $($(#[$doc])* $variant => $key,)* } else Unknown);
 
         impl ProblemCode {
             pub const fn status(self) -> u16 {
@@ -26,12 +26,22 @@ macro_rules! problem_codes {
 problem_codes! {
     Invalid => "invalid", 400, "The request is not valid";
     Unauthenticated => "unauthenticated", 401, "The request is not authenticated";
+    /// The request must be signed again.
+    ProofStale => "proof_stale", 401, "The request was signed before this node started";
     /// Also for objects that do not exist, when the caller may not know that.
     Forbidden => "forbidden", 403, "Not allowed";
     NotFound => "not_found", 404, "Not found";
     MethodNotAllowed => "method_not_allowed", 405, "Method not allowed";
     AlreadyExists => "already_exists", 409, "Already exists";
     Conflict => "conflict", 409, "Conflicts with the current state";
+    /// Two nodes hold a VM with this id or name.
+    ClaimedTwice => "claimed_twice", 409, "Two nodes claim the same VM";
+    /// The object is not the manager's. It can be adopted.
+    ExistsUnmanaged => "exists_unmanaged", 409, "Exists, and was not made by this manager";
+    /// A named image is not the content that the request was signed for.
+    PinMismatch => "pin_mismatch", 409, "The image changed";
+    /// The VM would get other virtual hardware than it was created with.
+    AbiChanged => "abi_changed", 409, "The virtual hardware would change";
     ManagedByOther => "managed_by_other", 409, "Managed by something else";
     Locked => "locked", 409, "The object is locked by an operation";
     PreconditionFailed => "precondition_failed", 412, "The object changed in the meantime";
@@ -43,10 +53,15 @@ problem_codes! {
     Internal => "internal", 500, "Internal error";
     NotImplemented => "not_implemented", 501, "Not implemented";
     OutcomeUnknown => "outcome_unknown", 502, "The outcome is unknown";
-    Unreachable => "unreachable", 502, "A node could not be reached";
+    /// Somebody who could know did not answer, so this is not a `not_found`.
+    Unreachable => "unreachable", 503, "A node could not be reached";
+    HostUnreachable => "host_unreachable", 503, "The node that runs the VM could not be reached";
+    HomeUnreachable => "home_unreachable", 503, "The home node could not be reached";
     NoCapacity => "no_capacity", 503, "No node can take this VM";
     Unavailable => "unavailable", 503, "Temporarily unavailable";
     Timeout => "timeout", 504, "Timed out";
+    /// A code from a newer release.
+    Unknown => "unknown", 500, "Unknown error";
 }
 
 /// The body of every error reply (RFC 9457).
@@ -129,7 +144,11 @@ impl From<Denied> for Problem {
 
 impl From<VerifyError> for Problem {
     fn from(error: VerifyError) -> Self {
-        Self::new(ProblemCode::Unauthenticated, error.to_string())
+        let code = match error {
+            VerifyError::ProofStale => ProblemCode::ProofStale,
+            _ => ProblemCode::Unauthenticated,
+        };
+        Self::new(code, error.to_string())
     }
 }
 
@@ -163,6 +182,21 @@ mod tests {
     }
 
     #[test]
+    fn a_problem_from_a_newer_release_keeps_its_status_and_text() {
+        let problem: Problem = serde_json::from_value(serde_json::json!({
+            "type": "urn:berth:problem:out_of_ink",
+            "title": "Out of ink",
+            "status": 507,
+            "code": "out_of_ink",
+            "detail": "refill it",
+            "cartridge": "cyan",
+        }))
+        .unwrap();
+        assert_eq!((problem.code, problem.status), (ProblemCode::Unknown, 507));
+        assert_eq!(problem.to_string(), "Out of ink: refill it");
+    }
+
+    #[test]
     fn denials_are_403_except_for_foreign_managers() {
         let denied = |code| Denied {
             code,
@@ -172,5 +206,7 @@ mod tests {
         assert_eq!(Problem::from(denied(DenyCode::GuestNever)).status, 403);
         assert_eq!(Problem::from(denied(DenyCode::ManagedByOther)).status, 409);
         assert_eq!(Problem::from(VerifyError::Replayed).status, 401);
+        let stale = Problem::from(VerifyError::ProofStale);
+        assert_eq!((stale.status, stale.code), (401, ProblemCode::ProofStale));
     }
 }

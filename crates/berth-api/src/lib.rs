@@ -1,6 +1,6 @@
 //! One table of operations drives the router, the client, the OpenAPI document and the Nix options.
-#![allow(clippy::todo)]
 
+mod lenient;
 mod manifest;
 mod op;
 pub mod ops;
@@ -15,7 +15,7 @@ pub use manifest::{Manifest, ManifestEntry, ProjectEntry};
 pub use op::{AuthKind, Method, Op, OpScope, OpSpec, find};
 pub use ops::OPS;
 pub use params::*;
-pub use payload::{Bytes, NoBody, Payload, PayloadKind, Upgrade};
+pub use payload::{Bytes, MAX_JSON_BODY, NoBody, Payload, PayloadKind, Upgrade};
 pub use problem::{Problem, ProblemCode};
 pub use resources::*;
 pub use stream::{MAX_MESSAGE, StreamChannel};
@@ -24,11 +24,3 @@ pub use stream::{MAX_MESSAGE, StreamChannel};
 pub const MANAGER_HEADER: &str = "berth-manager";
 /// Carries the [`berth_auth::RequestProof`] as a signed token.
 pub const PROOF_HEADER: &str = "berth-proof";
-/// Carries a [`berth_fleet_core::CallerEvidence`] when a node forwards a request for a caller that
-/// has no key of its own.
-pub const ON_BEHALF_HEADER: &str = "berth-on-behalf";
-
-/// The OpenAPI 3.1 document, assembled from [`OPS`].
-pub fn openapi() -> serde_json::Value {
-    todo!()
-}

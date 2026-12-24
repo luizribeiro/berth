@@ -6,10 +6,12 @@ mod storage;
 mod vm;
 mod workload;
 
+use berth_auth::{OwnerChain, Signed};
+use berth_fleet_core::KeyBinding;
 use berth_spec::VmSpec;
 use berth_types::{Generation, Labels, Name, NodeId, UnixMillis, VmId};
 use schemars::JsonSchema;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 pub use access::*;
 pub use fleet::*;
@@ -19,7 +21,7 @@ pub use storage::*;
 pub use vm::*;
 pub use workload::*;
 
-use crate::{Payload, payload};
+use crate::{Payload, lenient, payload};
 
 berth_types::keyed_enum!(Kind {
     Vm => "vm",
@@ -38,20 +40,27 @@ berth_types::keyed_enum!(Kind {
     Node => "node",
     NodeSettings => "nodeSettings",
     Invite => "invite",
-});
+    /// A kind from a newer release.
+    Unknown => "unknown",
+} else Unknown);
 
 /// The shape of everything the API stores: what was asked for, and what is.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(
+    rename_all = "camelCase",
+    bound(deserialize = "S: DeserializeOwned + JsonSchema, T: Deserialize<'de>")
+)]
+#[schemars(rename = "{S}Resource")]
 pub struct Resource<S, T> {
     pub kind: Kind,
     pub metadata: Metadata,
+    #[serde(deserialize_with = "lenient::spec")]
     pub spec: S,
     pub status: T,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct Metadata {
     pub id: String,
     pub name: Name,
@@ -66,29 +75,56 @@ pub struct Metadata {
     pub owner: Option<OwnerInfo>,
 }
 
-/// The VM whose guest created this object.
+/// The VM whose guest created this object, and the VMs above it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct OwnerInfo {
     pub grant: Name,
     /// Root ancestor first, direct parent last.
     pub chain: Vec<VmId>,
 }
 
+impl OwnerInfo {
+    /// `None` for a VM that no guest created.
+    pub fn of(chain: &OwnerChain) -> Option<Self> {
+        let (own, ancestors) = chain.links().split_last()?;
+        Some(Self {
+            grant: own.grant.clone()?,
+            chain: ancestors.iter().map(|link| link.vm).collect(),
+        })
+    }
+}
+
 /// Creates or replaces an object. Its name and project come from the URL.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[schemars(rename = "Put{S}")]
 pub struct PutRequest<S> {
     #[serde(default)]
     pub labels: Labels,
     pub spec: S,
 }
 
+/// Replaces a VM. It never creates one, because that needs a choice of node.
 pub type PutVm = PutRequest<VmSpec>;
+
+/// Creates or replaces a key. The home node may add a key only with somebody's approval.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[schemars(rename = "PutKey{S}")]
+pub struct PutKey<S> {
+    #[serde(default)]
+    pub labels: Labels,
+    pub spec: S,
+    /// Signed by an authority. Not needed while the home node's own key is one.
+    #[serde(default)]
+    pub binding: Option<Signed<KeyBinding>>,
+}
 
 /// The result of a write, or of a dry run.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
+#[schemars(rename = "Applied{T}")]
 pub struct Applied<T> {
     pub changed: bool,
     pub object: T,
@@ -96,7 +132,8 @@ pub struct Applied<T> {
 
 /// Always says which nodes did not answer, so a short list is never mistaken for a full one.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
+#[schemars(rename = "{T}List")]
 pub struct List<T> {
     pub items: Vec<T>,
     #[serde(default)]
@@ -104,7 +141,7 @@ pub struct List<T> {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct UnreachableNode {
     pub id: NodeId,
     pub name: Name,
@@ -113,7 +150,6 @@ pub struct UnreachableNode {
 
 /// For kinds that have no state beyond their spec.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
 pub struct NoStatus {}
 
 macro_rules! generic_payload {
@@ -126,7 +162,7 @@ macro_rules! generic_payload {
     };
 }
 
-generic_payload!(Applied, List, PutRequest);
+generic_payload!(Applied, List, PutKey, PutRequest);
 
 impl<S: JsonSchema, T: JsonSchema> Payload for Resource<S, T> {
     fn schema(generator: &mut schemars::SchemaGenerator) -> Option<schemars::Schema> {

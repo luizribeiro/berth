@@ -1,4 +1,7 @@
-use std::net::SocketAddr;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    net::{IpAddr, SocketAddr},
+};
 
 use berth_caps::CapSet;
 use berth_fleet_core::Capacity;
@@ -6,7 +9,7 @@ use berth_types::{Arch, GiB, MiB, Name, NodeId, UnixMillis};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::{NoStatus, Resource, payload::json_payload};
+use crate::{NoStatus, Resource, lenient, payload::json_payload};
 
 pub type Node = Resource<NodeSpec, NodeStatus>;
 pub type NodeSettingsObject = Resource<NodeSettings, NoStatus>;
@@ -15,13 +18,13 @@ pub type NodeSettingsObject = Resource<NodeSettings, NoStatus>;
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields, default)]
 pub struct NodeSpec {
-    pub pool: Option<Name>,
+    pub pools: BTreeSet<Name>,
     /// Never chosen unless a spec names the node.
     pub explicit_only: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct NodeStatus {
     pub id: NodeId,
     pub home: bool,
@@ -31,28 +34,72 @@ pub struct NodeStatus {
     pub version: String,
     pub capacity: Capacity,
     pub free: Capacity,
+    #[serde(deserialize_with = "lenient::set")]
     pub caps: CapSet,
     pub isolation: Isolation,
+    /// What a guest on the `user` network can reach.
+    pub guest_reach: String,
+    /// The node follows an older policy, because it cannot read the newest change.
+    pub outdated: bool,
+    /// Only from the node itself.
+    pub host_config: Option<HostConfigView>,
+    /// Only on nodes that run berth's own system image.
+    pub os: Option<OsStatus>,
     /// How the answering node reaches this one, such as `direct` or `relay`.
     pub path: Option<String>,
     pub last_seen: Option<UnixMillis>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub enum Isolation {
+berth_types::keyed_enum!(Isolation {
     /// Every VM runs as the user that runs berth.
-    User,
+    User => "user",
     /// Every VM has an account of its own.
-    PerVmUid,
+    PerVmUid => "perVmUid",
+    Unknown => "unknown",
+} else Unknown);
+
+/// What the node's own configuration file says. It bounds what the API can do, so the API can only
+/// show it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct HostConfigView {
+    pub name: Option<Name>,
+    #[schemars(with = "Option<String>")]
+    pub listen: Option<SocketAddr>,
+    pub storage_roots: Vec<String>,
+    /// Unix user ids.
+    pub local_admins: BTreeSet<u32>,
+    pub manifest: Option<String>,
+    pub fleet_admins: BTreeSet<Name>,
+    pub join_token_file: Option<String>,
+    #[schemars(with = "BTreeMap<String, Vec<String>>")]
+    pub host_hints: BTreeMap<String, Vec<IpAddr>>,
 }
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct OsStatus {
+    pub image_version: String,
+    pub boot_id: String,
+    pub verity: Verity,
+    pub root_read_only: bool,
+}
+
+berth_types::keyed_enum!(
+    /// What the kernel says about the signature over the system partition.
+    Verity {
+        Ok => "ok",
+        Corrupt => "corrupt",
+        Absent => "absent",
+        Unknown => "unknown",
+    } else Unknown
+);
 
 /// What a node decides about itself.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields, default)]
 pub struct NodeSettings {
     pub capacity: CapacityOverride,
-    pub explicit_only: bool,
     /// Runs a relay on this node when set.
     pub relay: Option<RelayServerSpec>,
     /// Whether guests may talk to the API at all.
@@ -64,7 +111,6 @@ impl Default for NodeSettings {
     fn default() -> Self {
         Self {
             capacity: CapacityOverride::default(),
-            explicit_only: false,
             relay: None,
             guest_api: true,
             quote_timeout_ms: 800,
@@ -110,21 +156,23 @@ pub enum RelayTls {
 #[serde(rename_all = "camelCase", deny_unknown_fields, default)]
 pub struct RelayLimits {
     pub max_connections: u32,
+    pub connections_per_endpoint: u32,
     /// Per endpoint.
-    pub bytes_per_second: Option<u32>,
+    pub bytes_per_second: u32,
 }
 
 impl Default for RelayLimits {
     fn default() -> Self {
         Self {
             max_connections: 1024,
-            bytes_per_second: None,
+            connections_per_endpoint: 64,
+            bytes_per_second: 32 << 20,
         }
     }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct Version {
     pub version: String,
     pub api: String,

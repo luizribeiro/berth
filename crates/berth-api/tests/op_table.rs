@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use berth_api::{
     AuthKind, ImagePath, Method, OPS, OpScope, OpSpec, PayloadKind, VmPath, find, ops,
 };
-use berth_auth::GuestExposure;
+use berth_auth::{GuestExposure, Privilege, TargetKind};
 
 fn placeholders(path: &str) -> Vec<&str> {
     path.split('/')
@@ -105,6 +105,7 @@ fn guests_reach_exactly_these_operations() {
             "vm.exec",
             "vm.get",
             "vm.list",
+            "vm.locate",
             "vm.reset",
             "vm.restart",
             "vm.start",
@@ -114,11 +115,115 @@ fn guests_reach_exactly_these_operations() {
     );
 }
 
+/// `authorize` gives a node nothing but `node.rpc`, and nobody else has it.
 #[test]
-fn node_rpc_is_closed_to_everyone_else() {
-    for op in OPS.iter().filter(|op| op.path.starts_with("/v1/node/")) {
-        assert!(op.node_only, "{op:?}");
-        assert_eq!(op.guest, GuestExposure::Never, "{op:?}");
+fn node_rpc_is_for_nodes_and_nodes_have_nothing_else() {
+    for op in OPS {
+        let internal = op.path.starts_with("/v1/node/") || op.id == "image.content";
+        assert_eq!(op.node_only, internal, "{op:?}");
+        assert_eq!(op.privilege == Some(Privilege::NodeRpc), internal, "{op:?}");
+        if internal {
+            assert_eq!(op.guest, GuestExposure::Never, "{op:?}");
+            assert_eq!(op.auth, AuthKind::Principal, "{op:?}");
+        }
+    }
+}
+
+/// Labels, pools and explicit-only decide who controls a node, so whoever may tune one node must
+/// not be able to set them.
+#[test]
+fn changing_the_fleets_view_of_a_node_takes_a_fleet_administrator() {
+    for id in ["node.put", "node.delete"] {
+        let op = find(id).unwrap();
+        assert_eq!(op.privilege, Some(Privilege::FleetModify), "{op:?}");
+        assert_eq!(op.scope, OpScope::Home, "{op:?}");
+    }
+    let settings = find("node.settings.put").unwrap();
+    assert_eq!(settings.privilege, Some(Privilege::NodeModify));
+}
+
+#[test]
+fn removals_signed_by_an_authority_are_taken_by_any_node() {
+    let append = find("roster.append").unwrap();
+    assert_eq!(append.auth, AuthKind::Authority);
+    assert_eq!(append.scope, OpScope::Local);
+}
+
+/// Policy, membership and grants have one writer. Everything else of theirs is read anywhere.
+#[test]
+fn only_the_home_node_writes_what_the_fleet_shares() {
+    let shared = [
+        TargetKind::Project,
+        TargetKind::Access,
+        TargetKind::Grant,
+        TargetKind::Key,
+        TargetKind::Relay,
+    ];
+    for op in OPS.iter().filter(|op| shared.contains(&op.target)) {
+        let expected = if op.method == Method::Get {
+            OpScope::Local
+        } else {
+            OpScope::Home
+        };
+        assert_eq!(op.scope, expected, "{op:?}");
+    }
+}
+
+#[test]
+fn a_spec_is_checked_for_everything_it_names() {
+    for id in [
+        "vm.create",
+        "vm.put",
+        "vm.patch",
+        "sandbox.run",
+        "placement.plan",
+    ] {
+        let op = find(id).unwrap();
+        for privilege in [
+            Privilege::ImageUse,
+            Privilege::VolumeUse,
+            Privilege::StorageUse,
+            Privilege::NetworkUse,
+            Privilege::NetworkExpose,
+            Privilege::NodeTarget,
+        ] {
+            assert!(op.uses.contains(&privilege), "{op:?} {privilege}");
+        }
+    }
+}
+
+#[test]
+fn a_users_own_devices_can_be_invited_without_running_the_fleet() {
+    for id in ["invite.list", "invite.create", "invite.delete"] {
+        let op = find(id).unwrap();
+        let privilege = |target| op.privilege_for(target);
+        assert_eq!(privilege(TargetKind::Fleet), Some(Privilege::FleetModify));
+        assert_eq!(privilege(TargetKind::Key), Some(Privilege::KeyManage));
+        assert_eq!(privilege(TargetKind::Vm), None);
+    }
+}
+
+#[test]
+fn managed_objects_are_guarded_against_writes_but_not_against_verbs() {
+    let guards = |id: &str| find(id).unwrap().guards_manager();
+    for id in [
+        "vm.put",
+        "vm.patch",
+        "vm.delete",
+        "role.put",
+        "image.import",
+    ] {
+        assert!(guards(id), "{id}");
+    }
+    for id in [
+        "vm.stop",
+        "vm.start",
+        "vm.get",
+        "vm.create",
+        "self.delete",
+        "vm.console",
+    ] {
+        assert!(!guards(id), "{id}");
     }
 }
 
