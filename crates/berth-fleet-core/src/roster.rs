@@ -266,6 +266,20 @@ impl Roster {
         Ok(admitted)
     }
 
+    /// Whether a peer that was admitted with this endpoint key would still be. Its hello may have
+    /// expired since, because that only bounds how long a copy of it works.
+    pub fn still_admits(&self, admitted: &Admitted, endpoint: &[u8; 32], now: UnixMillis) -> bool {
+        match admitted {
+            Admitted::Node(id) => self.peer(endpoint).is_some_and(|node| node.id == *id),
+            Admitted::Signer(id) => self.live_key(id, now).is_ok(),
+            // Whoever used the invite may still need the connection on which it did.
+            Admitted::Invite(id) => match self.joined_with(id) {
+                Some(joined) => self.key(&joined).is_some_and(|key| !key.revoked),
+                None => !self.invite_is_spent(id),
+            },
+        }
+    }
+
     fn live_key(&self, id: &SignerId, now: UnixMillis) -> Result<PublicKey, RosterError> {
         let record = self.key(id).ok_or(VerifyError::UnknownSigner)?;
         let owner = (record.owner.as_ref()).and_then(|owner| self.view.policy.users.get(owner));
@@ -590,6 +604,35 @@ mod tests {
             admit(&ended, ALICE, &good),
             Err(VerifyError::Expired.into())
         );
+    }
+
+    #[test]
+    fn whoever_was_admitted_stays_so_until_the_fleet_says_otherwise() {
+        let mut lab = Lab::new();
+        let attic = Admitted::Node(node(ATTIC));
+        let alice = Admitted::Signer(device_id(ALICE));
+        let unused = Admitted::Invite(invite_id(42));
+        let used = Admitted::Invite(invite_id(41));
+        let still = |lab: &Lab, admitted: &Admitted, endpoint: u8| {
+            lab.roster().still_admits(admitted, &[endpoint; 32], NOW)
+        };
+        for admitted in [&alice, &unused, &used] {
+            assert!(still(&lab, admitted, 8), "{admitted:?}");
+        }
+        assert!(still(&lab, &attic, ATTIC));
+        assert!(!still(&lab, &attic, CELLAR));
+        assert!(!still(&lab, &Admitted::Signer(device_id(NOBODY)), 8));
+
+        for (admitted, endpoint, removed) in [
+            (attic, ATTIC, Removed::Node(node(ATTIC))),
+            (alice, 8, Removed::Key(device_id(ALICE))),
+            (unused, 8, Removed::Invite(invite_id(42))),
+            (used, 8, Removed::Invite(invite_id(41))),
+        ] {
+            assert!(still(&lab, &admitted, endpoint), "{admitted:?}");
+            lab.bury(removed);
+            assert!(!still(&lab, &admitted, endpoint), "{admitted:?}");
+        }
     }
 
     #[test]
