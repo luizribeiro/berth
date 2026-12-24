@@ -1,0 +1,331 @@
+//! What is signed must never change, or fleets with different versions of berth stop trusting each
+//! other. Every payload is here twice: with everything in it, and with as little as possible.
+
+use std::fmt::{Debug, Write as _};
+
+use berth_auth::{Creator, OwnerChain, PolicyKind, Principal, Signed, SignedPayload, SignerId};
+use berth_caps::Cap;
+use berth_types::{
+    Arch, Blake3, DeviceId, Epoch, FleetId, GiB, InviteId, Labels, MiB, Millis, ReservationId,
+    Sha256, TokenId, UnixMillis,
+};
+use data_encoding::HEXLOWER;
+
+use crate::{
+    Assurance, Capacity, Change, Genesis, HelloAudience, HelloSigner, InviteAccept, InviteGrant,
+    InviteKind, KeyBinding, KeyEvidence, KeyGrant, NodeAdvert, NodeRecord, Origin, PeerHello,
+    RelayRecord, Removed, Reservation, RosterOp, StorageAdvert, Tombstone, VmRecord,
+    testing::{
+        ALICE, ATTIC, CI, HOME, LATER, NOW, ROOT, accept_node, add_key, device, invite, name, node,
+        node_invite, public, put_user, record, sign, token, vm, vm_record,
+    },
+};
+
+const FLEET: FleetId = FleetId::new([7; 16]);
+
+/// Fails unless the payload survives the way through bytes and text.
+fn vector<T: SignedPayload + Debug + PartialEq>(out: &mut String, title: &str, payload: &T) {
+    let signed = sign(ROOT, payload);
+    let back: Signed<T> = signed.to_token().parse().unwrap();
+    assert_eq!(*back.verify(&public(ROOT)).unwrap(), *payload, "{title}");
+    writeln!(out, "{}", format!("{} {title}", T::DOMAIN).trim_end()).unwrap();
+    writeln!(out, "  {}", HEXLOWER.encode(signed.payload_bytes())).unwrap();
+    writeln!(out, "  {}", signed.digest()).unwrap();
+    writeln!(out, "  {signed}").unwrap();
+}
+
+fn full_record() -> NodeRecord {
+    NodeRecord {
+        arch: Arch::Aarch64,
+        labels: labels(),
+        explicit_only: true,
+        addrs: vec![
+            "192.0.2.7:4433".parse().unwrap(),
+            "[2001:db8::7]:4433".parse().unwrap(),
+        ],
+        ..record(ATTIC, "attic")
+    }
+}
+
+fn empty_record() -> NodeRecord {
+    NodeRecord {
+        pools: [].into(),
+        ..record(HOME, "home")
+    }
+}
+
+fn labels() -> Labels {
+    Labels([("site".parse().unwrap(), "attic".parse().unwrap())].into())
+}
+
+fn full_grant() -> KeyGrant {
+    KeyGrant {
+        roles_ceiling: Some(name("viewer")),
+        not_after: Some(LATER),
+        ..device("alice", "alice-laptop", ALICE)
+    }
+}
+
+fn change(op: RosterOp, origin: Origin) -> Change {
+    Change {
+        fleet: FLEET,
+        epoch: Epoch(1),
+        seq: 300,
+        prev: Blake3::of(b"prev"),
+        at: NOW,
+        op,
+        origin,
+    }
+}
+
+fn relay(host_hints: &[&str], on: Option<u8>) -> RelayRecord {
+    RelayRecord {
+        name: name("relay"),
+        url: "https://relay.example".into(),
+        host_hints: host_hints.iter().map(|ip| ip.parse().unwrap()).collect(),
+        node: on.map(node),
+        disabled: false,
+    }
+}
+
+fn node_evidence() -> KeyEvidence {
+    let record = full_record();
+    KeyEvidence::Invite {
+        invite: sign(ROOT, &node_invite(FLEET, 40, &record)),
+        accept: sign(40, &accept_node(40, &record)),
+    }
+}
+
+fn binding(grant: KeyGrant, not_after: Option<UnixMillis>) -> KeyBinding {
+    KeyBinding {
+        fleet: FLEET,
+        grant,
+        not_after,
+    }
+}
+
+#[test]
+fn genesis() {
+    let genesis = |home| Genesis {
+        salt: [5; 16],
+        created: NOW,
+        authority: public(ROOT),
+        assurance: Assurance::Software,
+        home,
+    };
+    let mut out = String::new();
+    vector(&mut out, "full", &genesis(full_record()));
+    vector(&mut out, "empty", &genesis(empty_record()));
+    insta::assert_snapshot!(out);
+}
+
+#[test]
+fn changes() {
+    let key = public(ALICE);
+    let device_id = SignerId::Device(DeviceId::from_digest(&key.digest()));
+    let bound = |grant: &KeyGrant| KeyEvidence::Binding(sign(ROOT, &binding(grant.clone(), None)));
+    let plain_token = token("alice", "ci", CI);
+    let ops = [
+        RosterOp::AddAuthority {
+            key,
+            name: name("spare"),
+            assurance: Assurance::Hardware,
+        },
+        RosterOp::RemoveAuthority { key },
+        RosterOp::TransferHome { node: node(ATTIC) },
+        RosterOp::AddNode {
+            record: full_record(),
+            evidence: node_evidence(),
+        },
+        RosterOp::AddNode {
+            record: empty_record(),
+            evidence: KeyEvidence::HomeAuthority,
+        },
+        add_key(&full_grant(), bound(&full_grant())),
+        add_key(&plain_token, bound(&plain_token)),
+        RosterOp::RemoveNode { node: node(ATTIC) },
+        RosterOp::RevokeKey { id: device_id },
+        RosterOp::RevokeInvite {
+            id: InviteId::new([4; 16]),
+        },
+        RosterOp::SetNode {
+            node: node(ATTIC),
+            name: name("loft"),
+            labels: labels(),
+            pools: [name("rack")].into(),
+            explicit_only: true,
+        },
+        RosterOp::SetRelay(relay(&["192.0.2.1", "2001:db8::1"], Some(ATTIC))),
+        RosterOp::SetRelay(relay(&[], None)),
+        RosterOp::DropRelay {
+            name: name("relay"),
+        },
+        put_user("alice"),
+        RosterOp::DeletePolicy {
+            kind: PolicyKind::User,
+            name: name("alice"),
+        },
+    ];
+    let mut out = String::new();
+    for op in ops {
+        let title = format!("{op:?}");
+        let title: String = title.chars().take_while(|c| c.is_alphanumeric()).collect();
+        vector(&mut out, &title, &change(op, Origin::Authority));
+    }
+    let drop_relay = || RosterOp::DropRelay {
+        name: name("relay"),
+    };
+    let origins = [
+        ("from a request", Origin::Request(b"proof".to_vec())),
+        (
+            "from a node",
+            Origin::Local {
+                node: node(HOME),
+                principal: Principal::LocalAdmin {
+                    node: node(HOME),
+                    uid: 0,
+                    manifest: None,
+                },
+            },
+        ),
+    ];
+    for (title, origin) in origins {
+        vector(&mut out, title, &change(drop_relay(), origin));
+    }
+    insta::assert_snapshot!(out);
+}
+
+#[test]
+fn tombstones() {
+    let mut out = String::new();
+    let removed = [
+        Removed::Node(node(ATTIC)),
+        Removed::Key(SignerId::Token(TokenId::from_digest(&public(CI).digest()))),
+        Removed::Invite(InviteId::new([4; 16])),
+    ];
+    for what in removed {
+        let tombstone = Tombstone {
+            fleet: FLEET,
+            what,
+            at: NOW,
+        };
+        vector(&mut out, "", &tombstone);
+    }
+    insta::assert_snapshot!(out);
+}
+
+#[test]
+fn invites() {
+    let device_kind = |roles_ceiling| InviteKind::Device {
+        user: name("alice"),
+        roles_ceiling,
+    };
+    let mut out = String::new();
+    vector(&mut out, "node", &node_invite(FLEET, 40, &full_record()));
+    vector(
+        &mut out,
+        "plain node",
+        &node_invite(FLEET, 40, &empty_record()),
+    );
+    let limited: InviteGrant = invite(FLEET, 41, device_kind(Some(name("viewer"))));
+    vector(&mut out, "device", &limited);
+    vector(
+        &mut out,
+        "plain device",
+        &invite(FLEET, 41, device_kind(None)),
+    );
+
+    let accept = accept_node(40, &full_record());
+    vector(&mut out, "node", &accept);
+    let accept = InviteAccept {
+        transport_key: None,
+        arch: None,
+        ..accept
+    };
+    vector(&mut out, "device", &accept);
+    insta::assert_snapshot!(out);
+}
+
+#[test]
+fn key_bindings() {
+    let mut out = String::new();
+    vector(&mut out, "full", &binding(full_grant(), Some(LATER)));
+    vector(&mut out, "empty", &binding(token("alice", "ci", CI), None));
+    insta::assert_snapshot!(out);
+}
+
+#[test]
+fn hellos() {
+    let hello = |audience, signer| PeerHello {
+        fleet: FLEET,
+        endpoint: [8; 32],
+        audience,
+        signer,
+        exp: LATER,
+    };
+    let device = SignerId::Device(DeviceId::from_digest(&public(ALICE).digest()));
+    let invited = sign(ROOT, &node_invite(FLEET, 40, &full_record()));
+    let mut out = String::new();
+    let to_node = hello(HelloAudience::Node(node(HOME)), HelloSigner::Key(device));
+    vector(&mut out, "device to a node", &to_node);
+    let audience = HelloAudience::Relay("https://relay.example".into());
+    let to_relay = hello(audience, HelloSigner::Invite(invited));
+    vector(&mut out, "invite to a relay", &to_relay);
+    insta::assert_snapshot!(out);
+}
+
+#[test]
+fn placement() {
+    let reservation = Reservation {
+        id: ReservationId::new(NOW, [3; 10]),
+        vm: vm(1),
+        node: node(ATTIC),
+        epoch: Epoch(1),
+        body: Blake3::of(b"body"),
+        ttl: Millis(15_000),
+    };
+    let size = |n: u32| Capacity {
+        vcpus: n,
+        memory: MiB(u64::from(n) * 1024),
+        disk: GiB(u64::from(n) * 10),
+    };
+    let advert = NodeAdvert {
+        schema: 1,
+        seq: 77,
+        node: node(ATTIC),
+        at: NOW,
+        arch: Arch::X86_64,
+        capacity: size(16),
+        free: size(4),
+        caps: [Cap::BootUefi, Cap::StableMac].into(),
+        evidence: "none".into(),
+        images: [Sha256::of(b"debian")].into(),
+        storage: vec![StorageAdvert {
+            name: name("default"),
+            free: GiB(40),
+        }],
+        version: "0.1.0".into(),
+    };
+    let empty = NodeAdvert {
+        caps: [].into(),
+        images: [].into(),
+        storage: Vec::new(),
+        ..advert.clone()
+    };
+    let placed: VmRecord = vm_record(1, ATTIC, "web");
+    let root = Creator::LocalAdmin {
+        node: node(ATTIC),
+        uid: 0,
+    };
+    let by_root = VmRecord {
+        chain: OwnerChain::new(root, vm(1), node(ATTIC)),
+        ..placed.clone()
+    };
+    let mut out = String::new();
+    vector(&mut out, "", &reservation);
+    vector(&mut out, "full", &advert);
+    vector(&mut out, "empty", &empty);
+    vector(&mut out, "", &placed);
+    vector(&mut out, "by root", &by_root);
+    insta::assert_snapshot!(out);
+}

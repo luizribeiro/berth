@@ -1,33 +1,13 @@
-use berth_auth::{OwnerChain, Signed, SignedPayload};
-use berth_types::{Blake3, Epoch, Millis, Name, NodeId, ReservationId, UnixMillis, VmId};
+use berth_auth::{Signed, SignedPayload};
+use berth_types::{Blake3, Epoch, Millis, NodeId, ReservationId, VmId};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::{CallerEvidence, Decision, NodeAdvert, Requirements};
+use crate::{CallerEvidence, Decision, NodeAdvert, Requirements, VmRecord};
 
 pub const QUOTE_DEADLINE: Millis = Millis(800);
 pub const RESERVATION_TTL: Millis = Millis(15_000);
 pub const MAX_ALTERNATES: usize = 3;
-
-/// Where a VM lives, signed by the node that runs it.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct VmRecord {
-    pub vm: VmId,
-    pub node: NodeId,
-    /// Rises when the VM moves to another node.
-    pub epoch: Epoch,
-    pub name: Name,
-    pub project: Name,
-    pub spec_hash: Blake3,
-    pub chain: OwnerChain,
-    pub reservation: ReservationId,
-    pub at: UnixMillis,
-}
-
-impl SignedPayload for VmRecord {
-    const DOMAIN: &'static str = "berth/vm/v1";
-    const MAX_LEN: usize = 16 << 10;
-}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]

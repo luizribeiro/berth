@@ -1,7 +1,9 @@
 use std::collections::BTreeSet;
 
 use berth_auth::{PolicyKind, PolicyObject, Principal, PublicKey, Signed, SignedPayload, SignerId};
-use berth_types::{Blake3, Epoch, FleetId, InviteId, Labels, Name, NodeId, UnixMillis};
+use berth_types::{
+    Blake3, DeviceId, Epoch, FleetId, InviteId, Labels, Name, NodeId, TokenId, UnixMillis,
+};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -11,7 +13,9 @@ use crate::{InviteAccept, InviteGrant, NodeRecord, RelayRecord};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum Assurance {
+    /// A file that whoever reads the disk can copy.
     Software,
+    /// The key cannot leave a chip.
     Hardware,
 }
 
@@ -33,7 +37,7 @@ impl SignedPayload for Genesis {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Change {
     pub fleet: FleetId,
-    /// Rises when an authority moves the home.
+    /// Rises when an authority moves the home, so what an evicted home signs later is behind.
     pub epoch: Epoch,
     pub seq: u64,
     pub prev: Blake3,
@@ -47,34 +51,19 @@ impl SignedPayload for Change {
     const MAX_LEN: usize = 256 << 10;
 }
 
-/// A removal that needs no home node and no place in the chain. Signed by an authority.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Tombstone {
-    pub fleet: FleetId,
-    pub what: Removed,
-    pub at: UnixMillis,
-}
-
-impl SignedPayload for Tombstone {
-    const DOMAIN: &'static str = "berth/tombstone/v1";
-    const MAX_LEN: usize = 1 << 10;
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-pub enum Removed {
-    Node(NodeId),
-    Key(SignerId),
-    Invite(InviteId),
-}
-
 /// Who asked for the change. Recorded for the audit; only the signature decides.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Origin {
+    /// The signed proof of the request, as its token.
     Request(Vec<u8>),
-    Local { node: NodeId, principal: Principal },
+    Local {
+        node: NodeId,
+        principal: Principal,
+    },
     Authority,
 }
 
+/// New variants go at the end, because the position of a variant is what is signed.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum RosterOp {
     // Signed by an authority.
@@ -83,9 +72,12 @@ pub enum RosterOp {
         name: Name,
         assurance: Assurance,
     },
+    /// Take what the authority buried into the chain first: nodes that have not heard of it will
+    /// not believe the authority afterwards.
     RemoveAuthority {
         key: PublicKey,
     },
+    /// Opens a new epoch. It may follow any earlier change; everything after that one is dropped.
     TransferHome {
         node: NodeId,
     },
@@ -130,6 +122,51 @@ pub enum RosterOp {
     },
 }
 
+impl RosterOp {
+    /// What the change removes for good. Whoever drops the change should bury this, or the key that
+    /// it removed works again.
+    pub fn removal(&self) -> Option<Removed> {
+        match self {
+            Self::RemoveNode { node } => Some(Removed::Node(*node)),
+            Self::RevokeKey { id } => Some(Removed::Key(*id)),
+            Self::RevokeInvite { id } => Some(Removed::Invite(*id)),
+            _ => None,
+        }
+    }
+}
+
+/// A removal that needs no home node and has no place in the chain. Signed by an authority.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Tombstone {
+    pub fleet: FleetId,
+    pub what: Removed,
+    pub at: UnixMillis,
+}
+
+impl SignedPayload for Tombstone {
+    const DOMAIN: &'static str = "berth/tombstone/v1";
+    const MAX_LEN: usize = 1 << 10;
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum Removed {
+    Node(NodeId),
+    Key(SignerId),
+    /// Also removes whatever joined with the invite.
+    Invite(InviteId),
+}
+
+impl Removed {
+    /// The change with which the home node takes the removal into the chain.
+    pub fn op(self) -> RosterOp {
+        match self {
+            Self::Node(node) | Self::Key(SignerId::Node(node)) => RosterOp::RemoveNode { node },
+            Self::Key(id) => RosterOp::RevokeKey { id },
+            Self::Invite(id) => RosterOp::RevokeInvite { id },
+        }
+    }
+}
+
 /// Why the home node may add a key. Without it a compromised home node could invent members.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum KeyEvidence {
@@ -148,6 +185,7 @@ pub struct KeyGrant {
     pub key: PublicKey,
     pub owner: KeyOwner,
     pub assurance: Assurance,
+    /// Only for a device. What a token may do is in its own roles.
     pub roles_ceiling: Option<Name>,
     pub not_after: Option<UnixMillis>,
 }
@@ -158,11 +196,31 @@ pub enum KeyOwner {
     Token { user: Name },
 }
 
-/// An authority's approval of one key, for keys that are declared instead of invited.
+impl KeyOwner {
+    pub fn user(&self) -> &Name {
+        match self {
+            Self::Device { user } | Self::Token { user } => user,
+        }
+    }
+}
+
+impl KeyGrant {
+    pub fn id(&self) -> SignerId {
+        let digest = self.key.digest();
+        match self.owner {
+            KeyOwner::Device { .. } => SignerId::Device(DeviceId::from_digest(&digest)),
+            KeyOwner::Token { .. } => SignerId::Token(TokenId::from_digest(&digest)),
+        }
+    }
+}
+
+/// An approval of one key, for keys that are declared instead of invited. Signed by an authority, or
+/// by a device of the same user.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct KeyBinding {
     pub fleet: FleetId,
     pub grant: KeyGrant,
+    /// Until when the key may be added. The key itself ends with [`KeyGrant::not_after`].
     pub not_after: Option<UnixMillis>,
 }
 

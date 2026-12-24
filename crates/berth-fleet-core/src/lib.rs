@@ -10,6 +10,10 @@ mod invite;
 mod placement;
 mod record;
 mod roster;
+#[cfg(test)]
+mod testing;
+#[cfg(test)]
+mod vectors;
 
 pub use change::{
     Assurance, Change, Genesis, KeyBinding, KeyEvidence, KeyGrant, KeyOwner, Origin, Removed,
@@ -18,14 +22,14 @@ pub use change::{
 pub use coordinator::{
     CommitReply, Coordinator, CoordinatorIn, CoordinatorOut, Lost, MAX_ALTERNATES, OutcomeReply,
     PlacementOutcome, QUOTE_DEADLINE, QuoteReply, QuoteRequest, RESERVATION_TTL, Refusal,
-    RefusalClass, Reservation, ReserveReply, ReserveRequest, VmRecord,
+    RefusalClass, Reservation, ReserveReply, ReserveRequest,
 };
 pub use evidence::{CallerEvidence, EvidenceUse, verify_evidence};
-pub use hello::{HelloAudience, HelloSigner, PeerHello};
+pub use hello::{HelloAudience, HelloSigner, MAX_HELLO_LIFETIME, PeerHello};
 pub use invite::{InviteAccept, InviteGrant, InviteKind, InviteToken, SecretBytes};
 pub use placement::{
     Candidate, Capacity, Decision, ImageFacts, NodeAdvert, RejectedNode, Requirements, ScoredNode,
     StorageAdvert, decide, requirements,
 };
-pub use record::{NodeAddr, NodeRecord, RelayRecord};
+pub use record::{NodeAddr, NodeRecord, RelayRecord, VmRecord, claimed_twice};
 pub use roster::{Admitted, Roster, RosterError};
