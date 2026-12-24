@@ -5,13 +5,13 @@ mod filter;
 mod frame;
 mod message;
 
-pub use berth_types::{ExecRequest, PtySize, StreamControl};
+pub use berth_types::{
+    AgentHello, ExecRequest, GuestMetadata, GuestReport, NicReport, PtySize, StreamControl,
+};
 
 pub use filter::{GUEST_HTTP_LIMITS, GuestHttpLimits, GuestRoute, REFUSED_HEADERS};
 pub use frame::{Frame, FrameDecoder, FrameError, FrameKind, MAX_FRAME, encode};
-pub use message::{
-    AgentHello, FromAgent, GuestMetadata, GuestReport, NicReport, StreamOpen, ToAgent,
-};
+pub use message::{FromAgent, StreamOpen, ToAgent};
 
 pub const PROTO: u16 = 1;
 

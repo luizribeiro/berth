@@ -3,6 +3,7 @@
 mod digest;
 mod error;
 mod exec;
+mod guest;
 mod ids;
 mod keyed;
 mod names;
@@ -14,6 +15,7 @@ mod units;
 pub use digest::{Blake3, Bytes64, RuntimeId, Sha256};
 pub use error::ParseError;
 pub use exec::{ExecRequest, PtySize, StreamControl};
+pub use guest::{AgentHello, GuestMetadata, GuestReport, NicReport};
 pub use ids::{
     DeviceId, FleetId, Incarnation, InviteId, LeaseId, NodeId, OperationId, ReservationId, TokenId,
     VmId, VmRef, VolumeId, VolumeRef,

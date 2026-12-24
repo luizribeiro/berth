@@ -1,7 +1,7 @@
 use berth_types::{
-    Arch, Autostart, Blake3, Bytes64, DeviceSlot, FleetId, GiB, InstanceName, LabelKey, LabelValue,
-    Labels, Mac, MiB, Millis, Name, NodeId, ParseError, RuntimeId, SemVer, Sha256, UnixMillis,
-    VmId, VmRef,
+    Arch, Autostart, Blake3, Bytes64, DeviceSlot, FleetId, GiB, GuestMetadata, InstanceName,
+    LabelKey, LabelValue, Labels, Mac, MiB, Millis, Name, NodeId, ParseError, RuntimeId, SemVer,
+    Sha256, UnixMillis, VmId, VmRef,
 };
 use proptest::prelude::*;
 use serde::{Serialize, de::DeserializeOwned};
@@ -195,4 +195,21 @@ fn enums_in_replies_accept_keys_from_a_newer_release() {
     assert_eq!(read("\"running\""), Phase::Running);
     assert_eq!(read("\"hibernating\""), Phase::Unknown);
     assert!("hibernating".parse::<Phase>().is_err());
+}
+
+#[test]
+fn guest_metadata_from_a_newer_host_still_parses() {
+    let metadata = GuestMetadata {
+        vm: vm_id(),
+        name: "web-1".parse().unwrap(),
+        hostname: None,
+        ssh_authorized_keys: vec![],
+        user: None,
+    };
+    let mut json = serde_json::to_value(&metadata).unwrap();
+    json["timezone"] = "UTC".into();
+    assert_eq!(
+        serde_json::from_value::<GuestMetadata>(json).unwrap(),
+        metadata
+    );
 }

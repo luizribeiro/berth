@@ -1,7 +1,6 @@
 use std::pin::Pin;
 
 use async_trait::async_trait;
-use berth_agent_proto::GuestMetadata;
 use berth_api::{
     Applied, Image, ImageSpec, Problem, PutRequest, StoragePool, StoragePoolSpec, Volume,
     VolumeSpec,
@@ -9,7 +8,7 @@ use berth_api::{
 use berth_auth::{Permit, Principal, Target};
 use berth_fleet_core::ImageFacts;
 use berth_spec::{CloudInitSpec, ImageRef};
-use berth_types::{Arch, ImageFormat, Name, NodeId, Sha256, VolumeRef};
+use berth_types::{Arch, GuestMetadata, ImageFormat, Name, NodeId, Sha256, VolumeRef};
 use tokio::io::AsyncRead;
 
 use crate::WriteOptions;

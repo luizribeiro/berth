@@ -8,7 +8,6 @@ description = "The traits berthd's services implement, and what they are built f
 
 [dependencies]
 async-trait.workspace = true
-berth-agent-proto.workspace = true
 berth-api.workspace = true
 berth-auth.workspace = true
 berth-fleet-core.workspace = true

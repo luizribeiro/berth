@@ -1,7 +1,6 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use berth_agent_proto::GuestMetadata;
 use berth_api::{
     Applied, Image, ImageSpec, Problem, PutRequest, StoragePool, StoragePoolSpec, Volume,
     VolumeSpec,
@@ -12,7 +11,7 @@ use berth_service::{
     BoxRead, Deps, ImageContent, ImageSource, ImportImage, StorageService, WriteOptions,
 };
 use berth_spec::{CloudInitSpec, ImageRef};
-use berth_types::{Name, Sha256, VolumeRef};
+use berth_types::{GuestMetadata, Name, Sha256, VolumeRef};
 
 struct Storage {
     _deps: Deps,
