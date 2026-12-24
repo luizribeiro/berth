@@ -382,6 +382,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "berth-service"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "berth-agent-proto",
+ "berth-api",
+ "berth-auth",
+ "berth-fleet-core",
+ "berth-host",
+ "berth-spec",
+ "berth-store",
+ "berth-transport",
+ "berth-types",
+ "bytes",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "berth-spec"
 version = "0.1.0"
 dependencies = [
