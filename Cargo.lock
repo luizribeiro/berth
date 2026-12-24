@@ -220,6 +220,26 @@ name = "berth"
 version = "0.1.0"
 
 [[package]]
+name = "berth-access"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "berth-api",
+ "berth-auth",
+ "berth-fleet-core",
+ "berth-host",
+ "berth-service",
+ "berth-store",
+ "berth-types",
+ "rand",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "berth-agent-proto"
 version = "0.1.0"
 dependencies = [
