@@ -186,7 +186,8 @@ impl Platform {
             arch: raw.arch,
             kernel: raw.kernel,
             kvm: raw.kvm,
-            nested: raw.nested,
+            virtual_machine: raw.virtual_machine,
+            nesting: raw.nesting,
             cpu: CpuFacts {
                 vendor: raw.cpu_vendor,
                 model: raw.cpu_model,

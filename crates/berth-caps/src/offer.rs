@@ -199,7 +199,8 @@ mod tests {
                 arch: Arch::X86_64,
                 kernel: "6.18.0".into(),
                 kvm: true,
-                nested: false,
+                virtual_machine: false,
+                nesting: true,
                 cpu: CpuFacts {
                     vendor: "AuthenticAMD".into(),
                     model: "Test".into(),

@@ -27,7 +27,10 @@ pub(crate) fn gather(bundle: &Bundle) -> Result<HostFactsRaw, HostError> {
         arch,
         kernel: uname.release().to_string_lossy().into_owned(),
         kvm: rustix::fs::access("/dev/kvm", Access::READ_OK | Access::WRITE_OK).is_ok(),
-        nested: cpu.virtual_machine,
+        virtual_machine: cpu.virtual_machine,
+        nesting: NESTED
+            .iter()
+            .any(|path| read(path).is_ok_and(|value| is_on(&value))),
         cpu_vendor: cpu.vendor,
         cpu_model: cpu.model,
         cpu_threads: std::thread::available_parallelism()
@@ -41,6 +44,18 @@ pub(crate) fn gather(bundle: &Bundle) -> Result<HostFactsRaw, HostError> {
             .filter_map(|program| Some((program, bundle.program(program)?.display().to_string())))
             .collect::<BTreeMap<_, _>>(),
     })
+}
+
+/// A host has one of these modules, and it shows guests the virtualization of the CPU only if this
+/// parameter is on. On ARM there is neither, and guests see nothing of it unless the VMM asks.
+const NESTED: [&str; 2] = [
+    "/sys/module/kvm_amd/parameters/nested",
+    "/sys/module/kvm_intel/parameters/nested",
+];
+
+/// One module says it as a number and the other as a letter.
+fn is_on(parameter: &str) -> bool {
+    matches!(parameter.trim_end(), "1" | "Y")
 }
 
 struct Cpu {
@@ -96,6 +111,14 @@ mod tests {
         assert!(!cpu.virtual_machine);
         assert!(Cpu::parse(&host.replace("svm", "hypervisor svm")).virtual_machine);
         assert_eq!(Cpu::parse("CPU implementer\t: 0x41\n").vendor, "0x41");
+    }
+
+    #[test]
+    fn both_modules_say_whether_guests_may_run_vms() {
+        for (parameter, on) in [("1\n", true), ("Y\n", true), ("0\n", false), ("N\n", false)] {
+            assert_eq!(is_on(parameter), on, "{parameter:?}");
+        }
+        assert!(!is_on(""));
     }
 
     #[test]

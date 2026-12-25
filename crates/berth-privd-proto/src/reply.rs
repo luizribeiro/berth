@@ -39,7 +39,9 @@ pub struct HostFactsRaw {
     pub kernel: String,
     pub kvm: bool,
     /// The host is itself a virtual machine.
-    pub nested: bool,
+    pub virtual_machine: bool,
+    /// KVM lets a guest run VMs of its own.
+    pub nesting: bool,
     pub cpu_vendor: String,
     pub cpu_model: String,
     pub cpu_threads: u16,

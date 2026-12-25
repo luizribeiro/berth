@@ -40,7 +40,8 @@ pub fn host(arch: Arch) -> HostFacts {
         arch,
         kernel: "6.18.0".into(),
         kvm: true,
-        nested: false,
+        virtual_machine: false,
+        nesting: true,
         cpu: CpuFacts {
             vendor: "GenuineIntel".into(),
             model: "Test".into(),
