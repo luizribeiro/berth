@@ -1,6 +1,7 @@
 //! What a VM should be: the user's spec, its resolved form, and the identity the guest sees.
 
 mod abi;
+mod merge;
 mod needs;
 mod placement;
 mod resolved;
@@ -9,6 +10,7 @@ mod vm;
 
 pub use abi::{AbiPin, FirmwareAbi, GuestAbi, PciDevice};
 pub use berth_auth::DelegateSpec;
+pub use merge::merge;
 pub use placement::{PlacementPrefer, PlacementRequire, PlacementSpec, PlacementTarget, Strategy};
 pub use resolved::{
     GuestIdentity, ResolvedDisk, ResolvedForward, ResolvedNic, ResolvedVmSpec, mint,
