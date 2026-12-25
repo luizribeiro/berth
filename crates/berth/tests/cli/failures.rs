@@ -1,9 +1,9 @@
 //! Exit codes, which scripts rely on.
 
-use std::process::Stdio;
+use std::{process::Stdio, time::Duration};
 
 use berth_api::{Problem, ProblemCode};
-
+use rustix::process::{Pid, Signal, kill_process};
 use serde_json::json;
 
 use crate::{
@@ -53,6 +53,34 @@ async fn waiting_ends_in_time() {
     assert!(error.contains(&how), "{error}");
     let left = node.json(&["vm", "start", "web", "--no-wait"]).await;
     assert_eq!(left["state"], "running");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ctrl_c_ends_the_waiting_and_says_that_the_operation_goes_on() {
+    let node = Node::start(|_| status(202, &operation("running")));
+    let child = (node.command(&["vm", "start", "web"]))
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    // The first question after the start is the one of somebody who waits.
+    let waits = async {
+        while !node.seen().iter().any(|seen| seen.op.id == "operation.get") {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(10), waits)
+        .await
+        .unwrap();
+    let pid = child.id().and_then(|id| Pid::from_raw(id.cast_signed()));
+    kill_process(pid.unwrap(), Signal::INT).unwrap();
+    let output = tokio::time::timeout(Duration::from_secs(10), child.wait_with_output());
+    let output = output.await.unwrap().unwrap();
+    assert_eq!(output.status.code(), Some(130));
+    let error = String::from_utf8(output.stderr).unwrap();
+    assert!(
+        error.contains(&format!("berth op wait {OPERATION}")),
+        "{error}"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

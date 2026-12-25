@@ -18,6 +18,7 @@ use serde::Serialize;
 
 use crate::{
     Global,
+    exit::Exit,
     output::{self, Format, Progress},
 };
 
@@ -27,6 +28,8 @@ const CONTEXT_AGE: Duration = Duration::from_secs(60 * 60);
 const REFRESH_LIMIT: Duration = Duration::from_secs(5);
 /// How long one node may delay it. Nodes are asked in two rounds, and both have to fit.
 const NODE_LIMIT: Duration = Duration::from_secs(2);
+/// What a shell says about a program that Ctrl-C ended.
+const INTERRUPTED: u8 = 130;
 /// Most guests are down by then. After that, whoever waits wants to know for how long.
 const USUAL_SHUTDOWN: Millis = Millis(10_000);
 
@@ -117,12 +120,21 @@ impl App {
                 }
             }
         });
-        let done = done.await;
-        drop(progress);
-        let done = done.with_context(|| {
+        // The node does not hear that nobody waits here.
+        let goes_on = || {
             let (id, node) = (&operation.id, &operation.node);
             format!("the operation goes on; follow it with `berth op wait {id} --node {node}`")
-        })?;
+        };
+        let done = tokio::select! {
+            done = done => Some(done),
+            _ = tokio::signal::ctrl_c() => None,
+        };
+        drop(progress);
+        let Some(done) = done else {
+            output::note(format!("berth: {}", goes_on()));
+            return Err(Exit(INTERRUPTED).into());
+        };
+        let done = done.with_context(goes_on)?;
         if done.state == OpState::Succeeded {
             return Ok(done);
         }
