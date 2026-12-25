@@ -25,7 +25,8 @@ pub enum Outcome {
     Deleted,
     /// No longer managed, and otherwise as it was.
     Released,
-    /// No longer declared, but something still uses it. The next run tries again.
+    /// No longer declared, but something still uses it, or it has data and its entry did not say
+    /// that it may go. The next run looks again.
     Kept(Problem),
     Failed(Problem),
 }

@@ -245,7 +245,9 @@ async fn the_converger_alone_changes_nothing() {
 #[tokio::test(flavor = "multi_thread")]
 async fn data_goes_only_with_an_entry_that_said_so() {
     let spec = json!({ "memory": { "mib": 128 } });
+    let size = json!({ "size": 1 });
     let vm = |on_remove: &str| json!({ "project": "lab", "spec": spec, "onRemove": on_remove });
+    let volume = |on_remove: &str| json!({ "project": "lab", "spec": size, "onRemove": on_remove });
     let nix = Converger::new(&json!({
         "version": 1,
         "vms": {
@@ -253,9 +255,17 @@ async fn data_goes_only_with_an_entry_that_said_so() {
             "dear": vm("keepData"),
             "changed": vm("deleteData"),
         },
+        "volumes": {
+            "spare": volume("deleteData"),
+            "dear": volume("keepData"),
+            "changed": volume("deleteData"),
+        },
     }))
     .await;
     for name in ["spare", "dear", "changed"] {
+        let path = format!("/v1/volumes/{name}?project=lab");
+        let made = nix.ask("PUT", &path, &json!({ "spec": size })).await;
+        assert_eq!(made.status, StatusCode::OK, "{}", made.body);
         let body = json!({ "name": name, "project": "lab", "spec": spec });
         let made = nix.ask("POST", "/v1/vms", &body).await;
         assert_eq!(made.status, StatusCode::ACCEPTED, "{}", made.body);
@@ -272,10 +282,19 @@ async fn data_goes_only_with_an_entry_that_said_so() {
         assert!(is_allowed || answer.status == StatusCode::FORBIDDEN);
         is_allowed
     };
+    let delete_volume = async |name: &str| {
+        let path = format!("/v1/volumes/{name}?project=lab");
+        nix.ask("DELETE", &path, &Value::Null).await.status
+    };
     assert!(!delete("spare", false).await);
+    assert_eq!(delete_volume("spare").await, StatusCode::FORBIDDEN);
     declare(
         &nix.file,
-        &json!({ "version": 1, "vms": { "changed": vm("keepData") } }),
+        &json!({
+            "version": 1,
+            "vms": { "changed": vm("keepData") },
+            "volumes": { "changed": volume("keepData") },
+        }),
     );
     // Nothing follows from the change, so the service only looks.
     let read = nix.ask("GET", "/v1/vms", &Value::Null).await;
@@ -290,6 +309,13 @@ async fn data_goes_only_with_an_entry_that_said_so() {
         ("changed", true, true),
     ] {
         assert_eq!(delete(name, keeps).await, expected, "{name} {keeps}");
+    }
+    for (name, expected) in [
+        ("dear", StatusCode::FORBIDDEN),
+        ("changed", StatusCode::FORBIDDEN),
+        ("spare", StatusCode::NO_CONTENT),
+    ] {
+        assert_eq!(delete_volume(name).await, expected, "{name}");
     }
 }
 

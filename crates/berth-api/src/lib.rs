@@ -16,7 +16,7 @@ pub use berth_spec::FieldError;
 pub use berth_types::StreamChannel;
 pub use manifest::{
     Declaration, KeyEntry, Manifest, ManifestEntry, ManifestImage, ManifestImageSource, OnRemove,
-    ProjectEntry, RestartPolicy, VmEntry,
+    RestartPolicy, VmEntry, VolumeEntry,
 };
 pub use op::{AuthKind, Method, Op, OpScope, OpSpec, find};
 pub use openapi::openapi;

@@ -171,7 +171,7 @@ impl Run<'_> {
         known: Option<&Existing<ImageSpec>>,
     ) -> Result<Outcome, ClientError> {
         let outcome = self.apply_one::<Images>(image.wanted(name), known);
-        let outcome = outcome.await?;
+        let (outcome, _) = outcome.await?;
         if self.options.dry_run {
             return Ok(outcome);
         }

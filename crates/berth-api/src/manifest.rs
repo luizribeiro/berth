@@ -36,7 +36,7 @@ pub struct Manifest {
     pub node_settings: Option<NodeSettings>,
     pub storage_pools: BTreeMap<Name, ManifestEntry<StoragePoolSpec>>,
     pub images: BTreeMap<Name, ManifestImage>,
-    pub volumes: BTreeMap<Name, ProjectEntry<VolumeSpec>>,
+    pub volumes: BTreeMap<Name, VolumeEntry>,
     pub vms: BTreeMap<Name, VmEntry>,
     /// Keys that must not work. Taking a key off the list does not bring it back.
     pub revoked_keys: BTreeSet<SignerId>,
@@ -99,15 +99,16 @@ pub struct KeyEntry<S> {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-#[schemars(rename = "DeclaredInProject{S}")]
-pub struct ProjectEntry<S> {
+pub struct VolumeEntry {
     #[serde(default = "Name::default_project")]
     pub project: Name,
     #[serde(default)]
     pub labels: Labels,
-    pub spec: S,
+    pub spec: VolumeSpec,
     #[serde(default)]
     pub adopt: bool,
+    #[serde(default)]
+    pub on_remove: OnRemove,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -152,15 +153,18 @@ pub struct VmEntry {
     pub restart: RestartPolicy,
 }
 
-/// What happens to a VM when its entry disappears.
+/// What happens to a VM or a volume when its entry disappears. That can be an accident, such as the
+/// start of an older generation of the host, so data goes only with an entry that said so.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum OnRemove {
-    /// Delete the VM and keep its disks as volumes.
+    /// Delete the VM and keep its disks as volumes. Keep a volume, and say so whenever the manifest
+    /// is applied.
     #[default]
     KeepData,
+    /// Delete the VM with its disks, or the volume.
     DeleteData,
-    /// Leave the VM as it is, without a manager.
+    /// Leave the VM or the volume as it is, without a manager.
     Release,
 }
 
@@ -192,8 +196,8 @@ impl<S: Clone> KeyEntry<S> {
     }
 }
 
-impl<S: Clone> ProjectEntry<S> {
-    pub fn put(&self) -> PutRequest<S> {
+impl VolumeEntry {
+    pub fn put(&self) -> PutRequest<VolumeSpec> {
         PutRequest {
             labels: self.labels.clone(),
             spec: self.spec.clone(),

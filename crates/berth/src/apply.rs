@@ -38,10 +38,11 @@ struct Source {
     /// Whose objects these are. Objects of another manager are left alone.
     #[arg(long, default_value = "cli")]
     manager: Name,
-    /// Delete objects of this manager that the file does not name.
+    /// Delete objects of this manager that the file does not name, but no volume unless its last
+    /// entry said `"onRemove": "deleteData"`.
     #[arg(long)]
     prune: bool,
-    /// Where to remember what happens to a VM once the file no longer names it.
+    /// Where to remember what happens to a VM or a volume once the file no longer names it.
     #[arg(long, env = "STATE_DIRECTORY", value_name = "DIRECTORY")]
     state_dir: Option<PathBuf>,
 }

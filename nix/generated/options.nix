@@ -304,28 +304,6 @@ let
         };
       };
     };
-    DeclaredInProjectVolumeSpec = submodule {
-      options = {
-        adopt = mkOption {
-          type = bool;
-          default = false;
-        };
-        labels = mkOption {
-          type = mapOf {
-            names = "^[A-Za-z0-9]([A-Za-z0-9._/-]{0,61}[A-Za-z0-9])?$";
-            values = types.LabelValue;
-          };
-          default = { };
-        };
-        project = mkOption {
-          type = types.Name;
-          default = "default";
-        };
-        spec = mkOption {
-          type = types.VolumeSpec;
-        };
-      };
-    };
     DeclaredKeyDeviceSpec = submodule {
       options = {
         adopt = mkOption {
@@ -746,8 +724,8 @@ let
       "delete"
     ];
     OnRemove = enum [
-      "deleteData"
       "keepData"
+      "deleteData"
       "release"
     ];
     PlacementPrefer = submodule {
@@ -1138,7 +1116,7 @@ let
         onRemove = mkOption {
           type = types.OnRemove;
           default = "keepData";
-          description = "What happens to a VM when its entry disappears.\n- `keepData`: Delete the VM and keep its disks as volumes.\n- `release`: Leave the VM as it is, without a manager.";
+          description = "What happens to a VM or a volume when its entry disappears. That can be an accident, such as the\nstart of an older generation of the host, so data goes only with an entry that said so.\n- `keepData`: Delete the VM and keep its disks as volumes. Keep a volume, and say so whenever the manifest\nis applied.\n- `deleteData`: Delete the VM with its disks, or the volume.\n- `release`: Leave the VM or the volume as it is, without a manager.";
         };
         project = mkOption {
           type = types.Name;
@@ -1230,6 +1208,33 @@ let
           type = nullOr ints.unsigned;
           default = null;
           description = "How long the VM may exist, counted from its creation. Forever when absent, or an hour if\n`onExpire` is `delete`.";
+        };
+      };
+    };
+    VolumeEntry = submodule {
+      options = {
+        adopt = mkOption {
+          type = bool;
+          default = false;
+        };
+        labels = mkOption {
+          type = mapOf {
+            names = "^[A-Za-z0-9]([A-Za-z0-9._/-]{0,61}[A-Za-z0-9])?$";
+            values = types.LabelValue;
+          };
+          default = { };
+        };
+        onRemove = mkOption {
+          type = types.OnRemove;
+          default = "keepData";
+          description = "What happens to a VM or a volume when its entry disappears. That can be an accident, such as the\nstart of an older generation of the host, so data goes only with an entry that said so.\n- `keepData`: Delete the VM and keep its disks as volumes. Keep a volume, and say so whenever the manifest\nis applied.\n- `deleteData`: Delete the VM with its disks, or the volume.\n- `release`: Leave the VM or the volume as it is, without a manager.";
+        };
+        project = mkOption {
+          type = types.Name;
+          default = "default";
+        };
+        spec = mkOption {
+          type = types.VolumeSpec;
         };
       };
     };
@@ -1377,7 +1382,7 @@ in
     volumes = mkOption {
       type = mapOf {
         names = "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$";
-        values = types.DeclaredInProjectVolumeSpec;
+        values = types.VolumeEntry;
       };
       default = { };
     };

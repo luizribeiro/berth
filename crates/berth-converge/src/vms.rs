@@ -13,7 +13,7 @@ use berth_types::{Name, VmRef};
 
 use crate::{
     Outcome, failpoint,
-    ledger::{Declared, Ledger},
+    ledger::Declared,
     report::{differences, document, problem},
     run::{Run, is_code, left_behind, patiently},
 };
@@ -227,11 +227,11 @@ impl Run<'_> {
         Ok((Outcome::Created, Some(created.operation)))
     }
 
-    pub(crate) async fn prune_vms(&mut self, manifest: &Manifest, ledger: &mut Ledger) {
-        if !self.options.prune {
+    pub(crate) async fn prune_vms(&mut self, manifest: &Manifest) {
+        let Some(ledger) = self.ledger.as_ref().filter(|_| self.options.prune) else {
             return;
-        }
-        for vm in ledger.removed(manifest) {
+        };
+        for vm in ledger.removed_vms(manifest) {
             let outcome = match self.show(&vm.name, &vm.project).await {
                 Err(error) if is_code(&error, ProblemCode::NotFound) => None,
                 // Somebody took it over, so it is no longer ours to remove.
@@ -250,20 +250,17 @@ impl Run<'_> {
             if let Some(outcome) = outcome {
                 self.record(entry, Some(vm.project.clone()), outcome);
             }
-            if done
-                && !self.options.dry_run
-                && let Err(error) = ledger.forget(&vm)
-            {
-                self.record_ledger(&error);
+            if done {
+                self.note(|ledger| ledger.forget_vm(&vm));
             }
         }
-        self.unknown_vms(manifest, ledger).await;
+        self.unknown_vms(manifest).await;
     }
 
     /// Names the VMs that have the tag of this manager, but were not declared here as far as the
     /// ledger knows. Whether another node declares them or the ledger was lost cannot be told, so
     /// a person has to decide.
-    async fn unknown_vms(&mut self, manifest: &Manifest, ledger: &Ledger) {
+    async fn unknown_vms(&mut self, manifest: &Manifest) {
         let list = async || {
             let query = ListQuery::default();
             self.client.call(&VM_LIST, NoPath {}, query, NoBody).await
@@ -286,7 +283,8 @@ impl Run<'_> {
                 Ok(false) => {
                     let entry = manifest.vms.get(name);
                     let declared = entry.is_some_and(|entry| entry.project == *project);
-                    if declared || ledger.knows(project, name) {
+                    let is_known = |ledger: &crate::ledger::Ledger| ledger.has_vm(project, name);
+                    if declared || self.ledger.as_ref().is_some_and(is_known) {
                         continue;
                     }
                     let detail = "it was not declared here, as far as this machine remembers";

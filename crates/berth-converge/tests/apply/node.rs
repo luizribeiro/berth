@@ -3,7 +3,10 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet},
-    sync::{Arc, Mutex, MutexGuard},
+    sync::{
+        Arc, Mutex, MutexGuard,
+        atomic::{AtomicU8, Ordering},
+    },
 };
 
 use berth_api::{
@@ -19,7 +22,7 @@ use berth_client::{Client, ConnectOptions, Context, KeyKind, KeyRef, RequestSign
 use berth_fleet_core::NodeAddr;
 use berth_spec::VmSpec;
 use berth_transport::{MemoryTransport, ServerLimits, serve};
-use berth_types::{FleetId, Labels, Name, NodeId, ObjectId, Sha256, UnixMillis, VmId};
+use berth_types::{FleetId, Labels, Name, NodeId, ObjectId, Sha256, UnixMillis, VmId, VolumeId};
 use bytes::Bytes;
 use http::{Method, Request, Response, StatusCode};
 use http_body_util::{BodyExt, Full};
@@ -427,6 +430,7 @@ impl State {
         let changed = old.as_ref().is_none_or(|old| part(old) != part(&object));
         if let Some(old) = old {
             object["status"] = old["status"].clone();
+            object["metadata"]["id"] = old["metadata"]["id"].clone();
             if !changed {
                 object = old;
             } else if collection == "/v1/vms" && old["spec"]["cpu"] != object["spec"]["cpu"] {
@@ -558,6 +562,11 @@ impl State {
         if kind == "vm" {
             self.vms += 1;
             metadata["id"] = json!(VmId::new(UnixMillis(0), [self.vms; 10]));
+        }
+        if kind == "volume" {
+            static VOLUMES: AtomicU8 = AtomicU8::new(0);
+            let number = VOLUMES.fetch_add(1, Ordering::Relaxed);
+            metadata["id"] = json!(VolumeId::new(UnixMillis(0), [number; 10]));
         }
         let spec = normal(kind, &body["spec"]);
         let status = status(kind, &spec);

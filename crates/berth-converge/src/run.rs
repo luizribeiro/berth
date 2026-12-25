@@ -1,8 +1,8 @@
 use std::{path::PathBuf, time::Duration};
 
 use berth_api::{
-    DeleteQuery, Fleet, Manifest, Metadata, NoBody, NoPath, NoQuery, Problem, ProblemCode,
-    PutQuery, Validate, ops::FLEET_GET,
+    DeleteQuery, Fleet, Manifest, Metadata, NoBody, NoPath, NoQuery, OnRemove, Problem,
+    ProblemCode, PutQuery, Validate, ops::FLEET_GET,
 };
 use berth_client::{Client, ClientError};
 use berth_types::{Name, NodeId};
@@ -23,7 +23,7 @@ pub struct ApplyOptions {
     /// Delete objects of the client's manager that the manifest does not name.
     pub prune: bool,
     pub dry_run: bool,
-    /// Without it, a VM that leaves the manifest stays as it is.
+    /// Without it, a VM or a volume that leaves the manifest stays as it is.
     pub state_dir: Option<PathBuf>,
     /// For one download, or for one operation of a VM.
     pub timeout: Duration,
@@ -37,6 +37,8 @@ pub(crate) struct Run<'a> {
     pub node: Option<NodeId>,
     /// Whether what this manager tagged in the fleet's policy came from this manifest.
     owns_policy: bool,
+    /// `None` if it cannot be read or written.
+    pub ledger: Option<Ledger>,
     /// Whether a real run would have made something by now that this dry run cannot refer to.
     pub lacks: bool,
     pub report: Report,
@@ -55,6 +57,10 @@ pub async fn run(
     let manager = client.options().manager.clone();
     let manager = manager.ok_or(ApplyError::Manager)?;
     let ledger = Ledger::open(options.state_dir.as_deref(), &manager);
+    let ledger = ledger.and_then(|ledger| match options.dry_run {
+        true => Ok(ledger),
+        false => ledger.declare(manifest),
+    });
 
     let fleet: Fleet =
         patiently(async || client.call(&FLEET_GET, NoPath {}, NoQuery {}, NoBody).await).await?;
@@ -65,12 +71,18 @@ pub async fn run(
         manager,
         node: (on_one_node || client.options().node.is_some()).then_some(fleet.node),
         owns_policy: !on_one_node || fleet.node == fleet.home,
+        ledger: None,
         lacks: false,
         report: Report {
             dry_run: options.dry_run,
             objects: Vec::new(),
         },
     };
+
+    match ledger {
+        Ok(ledger) => run.ledger = Some(ledger),
+        Err(error) => run.record_ledger(&error),
+    }
 
     // Without `..`, so that a field nobody applies does not compile.
     let Manifest {
@@ -119,20 +131,13 @@ pub async fn run(
     run.apply::<StoragePools>(manifest).await;
     run.images(images).await;
     run.apply::<Volumes>(manifest).await;
-    let ledger = ledger.and_then(|ledger| match options.dry_run {
-        true => Ok(ledger),
-        false => ledger.declare(manifest),
-    });
     // A VM that cannot be remembered would stay forever once its entry is gone.
-    let mut ledger = ledger.map_err(|error| run.record_ledger(&error)).ok();
-    if ledger.is_some() {
+    if run.ledger.is_some() {
         run.vms(&manifest.vms).await;
     }
     run.apply::<Grants>(manifest).await;
 
-    if let Some(ledger) = &mut ledger {
-        run.prune_vms(manifest, ledger).await;
-    }
+    run.prune_vms(manifest).await;
     run.prune::<Volumes>(manifest).await;
     run.prune::<Images>(manifest).await;
     run.prune::<StoragePools>(manifest).await;
@@ -209,6 +214,25 @@ impl Run<'_> {
         self.record("vms".into(), None, Ok(Outcome::Failed(problem)));
     }
 
+    pub(crate) fn note(&mut self, change: impl FnOnce(&mut Ledger) -> Result<(), LedgerError>) {
+        if self.options.dry_run {
+            return;
+        }
+        if let Some(Err(error)) = self.ledger.as_mut().map(change) {
+            self.record_ledger(&error);
+        }
+    }
+
+    /// What should happen to an object whose entry is gone.
+    fn last_wish<K: Declarable>(&self, object: &Metadata) -> OnRemove {
+        match &self.ledger {
+            _ if K::ENROLLED => OnRemove::Release,
+            _ if !K::HAS_DATA => OnRemove::DeleteData,
+            Some(ledger) => ledger.volume(&object.id),
+            None => OnRemove::KeepData,
+        }
+    }
+
     /// The objects of a kind, or what to say about every entry if nobody can tell.
     pub(crate) async fn existing<K: Declarable>(&self) -> Result<Vec<Existing<K::Spec>>, Outcome> {
         if K::REACH == Reach::Node && self.node.is_none() {
@@ -226,15 +250,18 @@ impl Run<'_> {
         let existing = self.existing::<K>().await;
         for wanted in wanted {
             let entry = format!("{}.{}", K::FIELD, wanted.name);
-            let project = wanted.project.clone();
-            let outcome = match &existing {
+            let (project, on_remove) = (wanted.project.clone(), wanted.on_remove);
+            let applied = match &existing {
                 Ok(existing) => match self.current::<K>(&wanted, existing).await {
                     Ok(current) => self.apply_one::<K>(wanted, current).await,
                     Err(error) => Err(error),
                 },
-                Err(outcome) => Ok(outcome.clone()),
+                Err(outcome) => Ok((outcome.clone(), None)),
             };
-            self.record_object(entry, project, outcome);
+            if let (Ok((_, Some(volume))), Some(on_remove)) = (&applied, on_remove) {
+                self.note(|ledger| ledger.declare_volume(volume, on_remove));
+            }
+            self.record_object(entry, project, applied.map(|(outcome, _)| outcome));
         }
     }
 
@@ -256,11 +283,12 @@ impl Run<'_> {
         Ok(None)
     }
 
+    /// Also gives the object, unless a dry run would only have made it.
     pub(crate) async fn apply_one<K: Declarable>(
         &self,
         wanted: Wanted<K::Body>,
         current: Option<&Existing<K::Spec>>,
-    ) -> Result<Outcome, ClientError> {
+    ) -> Result<(Outcome, Option<Metadata>), ClientError> {
         let query = |dry_run| PutQuery {
             project: wanted.project.clone(),
             dry_run,
@@ -278,9 +306,15 @@ impl Run<'_> {
             |error: &ClientError| self.lacks && is_code(error, ProblemCode::Unprocessable);
         let Some(current) = current else {
             return match put(self.client, self.options.dry_run).await {
-                Ok(applied) if !applied.changed => Ok(Outcome::Unchanged),
-                Err(error) if !too_early(&error) => Err(error),
-                _ => Ok(Outcome::Created),
+                Ok(applied) => {
+                    let outcome = match applied.changed {
+                        true => Outcome::Created,
+                        false => Outcome::Unchanged,
+                    };
+                    Ok((outcome, Some(applied.object.metadata)))
+                }
+                Err(error) if too_early(&error) => Ok((Outcome::Created, None)),
+                Err(error) => Err(error),
             };
         };
         // Nobody may change it between the comparison and the write.
@@ -288,7 +322,9 @@ impl Run<'_> {
         let before = document(&current.metadata.labels, &current.spec);
         let mine = current.metadata.managed_by.as_ref() == Some(&self.manager);
         let after = match put(&client, true).await {
-            Ok(dry) if !dry.changed && mine => return Ok(Outcome::Unchanged),
+            Ok(dry) if !dry.changed && mine => {
+                return Ok((Outcome::Unchanged, Some(current.metadata.clone())));
+            }
             Ok(dry) => document(&dry.object.metadata.labels, &dry.object.spec),
             Err(error) if too_early(&error) => wanted.body.document(),
             Err(error) => return Err(error),
@@ -300,7 +336,7 @@ impl Run<'_> {
         if !mine {
             fields.insert(0, "managedBy".into());
         }
-        Ok(Outcome::Updated { fields })
+        Ok((Outcome::Updated { fields }, Some(current.metadata.clone())))
     }
 
     async fn prune<K: Declarable>(&mut self, manifest: &Manifest) {
@@ -326,6 +362,7 @@ impl Run<'_> {
             }
             let entry = format!("{}.{}", K::FIELD, metadata.name);
             let project = metadata.project.clone();
+            let (wish, id) = (self.last_wish::<K>(metadata), metadata.id.clone());
             let outcome = match self.is_left_behind::<K>(metadata).await {
                 Ok(true) => {
                     // Only volumes are in a project.
@@ -333,7 +370,13 @@ impl Run<'_> {
                     Ok(left_behind(&command))
                 }
                 Ok(false) if wanted.iter().any(|wanted| wanted.is(metadata)) => continue,
-                Ok(false) => self.remove::<K>(object).await,
+                Ok(false) => {
+                    let removed = self.remove::<K>(object, wish).await;
+                    if K::HAS_DATA && matches!(removed, Ok(Outcome::Deleted | Outcome::Released)) {
+                        self.note(|ledger| ledger.forget_volume(&id));
+                    }
+                    removed
+                }
                 Err(error) => Err(error),
             };
             self.record(entry, project, outcome);
@@ -343,9 +386,19 @@ impl Run<'_> {
     async fn remove<K: Declarable>(
         &self,
         object: Existing<K::Spec>,
+        wish: OnRemove,
     ) -> Result<Outcome, ClientError> {
         let Existing { metadata, spec, .. } = object;
-        if K::ENROLLED {
+        if wish == OnRemove::KeepData {
+            // Only volumes have data.
+            let command = format!("berth volume delete {} --force", metadata.id);
+            let detail =
+                "no entry declares it any more, and none is known here that let its data go";
+            let hint = format!("remove it with `{command}` if nobody needs it");
+            let problem = Problem::new(ProblemCode::Conflict, detail).with_hint(hint);
+            return Ok(Outcome::Kept(problem));
+        }
+        if wish == OnRemove::Release {
             let client = self.client.replacing(&metadata)?;
             let query = PutQuery {
                 project: metadata.project,

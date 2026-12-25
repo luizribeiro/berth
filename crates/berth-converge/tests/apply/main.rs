@@ -44,7 +44,9 @@ fn everything() -> Value {
                 "source": { "url": URL }, "sha256": Sha256::of(b"debian"), "format": "qcow2",
             },
         },
-        "volumes": { "data": { "spec": { "size": 8, "storage": "fast" } } },
+        "volumes": {
+            "data": { "spec": { "size": 8, "storage": "fast" }, "onRemove": "deleteData" },
+        },
         "vms": {
             "web": { "spec": { "disks": { "root": { "source": { "image": "debian" } } } } },
         },
@@ -779,6 +781,99 @@ async fn a_vm_leaves_as_its_last_entry_said() {
         }
         assert!(!bench.apply(&manifest).await.changed(), "{on_remove}");
     }
+}
+
+/// A manifest without the entry may be that of an older generation of the host, which was started by
+/// accident.
+#[tokio::test]
+async fn a_volume_goes_only_if_its_last_entry_said_so() {
+    let path = "/v1/volumes/data";
+    let mut manifest = json!({ "volumes": { "data": { "spec": { "size": 8 } } } });
+    let entry = |report: &Report| {
+        let [object] = &report.objects[..] else {
+            panic!("{report}");
+        };
+        assert_eq!(object.entry, "volumes.data");
+        object.outcome.clone()
+    };
+
+    let bench = Bench::new();
+    bench.apply(&manifest).await;
+    bench.node.writes();
+    let dry = bench.dry_run(&json!({})).await;
+    let report = bench.apply(&json!({})).await;
+    assert_eq!(dry.objects, report.objects);
+    assert!(!report.failed() && !report.changed(), "{report}");
+    let Outcome::Kept(problem) = entry(&report) else {
+        panic!("{report}");
+    };
+    let hint = problem.hint.unwrap();
+    let command = format!("berth volume delete {} --force", bench.node.id(path));
+    assert!(hint.contains(&command), "{hint}");
+    // It is as if nothing had happened, once the entry is back.
+    assert_eq!(entry(&bench.apply(&manifest).await), Outcome::Unchanged);
+    assert_eq!(bench.node.writes(), [""; 0]);
+
+    for (on_remove, outcome) in [
+        ("deleteData", Outcome::Deleted),
+        ("release", Outcome::Released),
+    ] {
+        let bench = Bench::new();
+        manifest["volumes"]["data"]["onRemove"] = json!(on_remove);
+        bench.apply(&manifest).await;
+        // Who does not remember what the entry said cannot delete it.
+        let lost = ApplyOptions {
+            state_dir: None,
+            ..bench.options()
+        };
+        let report = bench.try_apply(&json!({}), &lost).await.unwrap();
+        assert!(matches!(entry(&report), Outcome::Kept(_)), "{report}");
+
+        let report = bench.apply(&json!({})).await;
+        assert_eq!(entry(&report), outcome);
+        assert_eq!(bench.node.has(path), on_remove == "release");
+        assert!(bench.apply(&json!({})).await.objects.is_empty());
+    }
+}
+
+/// What an entry said counts for the volume that it was about, and for no other one of that name.
+#[tokio::test]
+async fn the_last_wish_of_a_volume_is_not_that_of_another_one() {
+    let path = "/v1/volumes/data";
+    let volume = |on_remove: &str| json!({ "volumes": { "data": { "spec": { "size": 8 }, "onRemove": on_remove } } });
+    let (keep, delete) = (volume("keepData"), volume("deleteData"));
+    let (attic, cellar) = (Bench::new(), Bench::new());
+
+    // One machine takes care of two nodes.
+    attic.apply(&keep).await;
+    let same_machine = attic.options();
+    let report = cellar.try_apply(&delete, &same_machine).await.unwrap();
+    assert!(report.changed(), "{report}");
+    let report = attic.apply(&json!({})).await;
+    assert!(!report.changed(), "{report}");
+    assert!(attic.node.has(path));
+
+    // Somebody deleted the volume, and another machine declared a new one of that name.
+    cellar.node.state().objects.remove(path);
+    cellar.apply(&keep).await;
+    let report = cellar.try_apply(&json!({}), &same_machine).await.unwrap();
+    assert!(!report.changed(), "{report}");
+    assert!(cellar.node.has(path));
+}
+
+/// A run can end anywhere, for example because the disk is full or the power fails.
+#[tokio::test]
+async fn a_volume_that_should_stay_is_safe_before_anything_else_is_done() {
+    let bench = Bench::new();
+    let volume = |on_remove: &str| json!({ "volumes": { "data": { "spec": { "size": 8 }, "onRemove": on_remove } } });
+    bench.apply(&volume("deleteData")).await;
+    let refusal = Problem::new(ProblemCode::Internal, "later");
+    (bench.node.state().refuse).insert("GET /v1/fleet".to_owned(), refusal);
+    let failed = bench.try_apply(&volume("keepData"), &bench.options()).await;
+    assert!(matches!(failed, Err(ApplyError::Client(_))));
+    bench.node.state().refuse.clear();
+    assert!(!bench.apply(&json!({})).await.changed());
+    assert!(bench.node.has("/v1/volumes/data"));
 }
 
 #[tokio::test]

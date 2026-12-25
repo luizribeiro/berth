@@ -188,8 +188,11 @@ impl ManifestFile {
             let new = manifest.clone();
             match store.write(move |tx| remember(tx, &new)).await {
                 Ok(()) => self.with_known(|known| known.remembered = Some(stamp)),
-                // It is tried again, and until then no data can be deleted.
-                Err(error) => tracing::warn!(%error, "cannot remember which data may go"),
+                // The entries before may have let data go that these ones keep.
+                Err(error) => {
+                    tracing::warn!(%error, "cannot remember which data may go, so its service can only read");
+                    return None;
+                }
             }
         }
         Some(manifest)
@@ -274,37 +277,45 @@ fn declares_create(manifest: &Manifest, create: &CreateVm) -> bool {
     })
 }
 
-/// A VM whose data goes with its entry. Once the entry is gone, the manifest cannot say it any more.
+/// A VM or a volume whose data goes with its entry. Once the entry is gone, the manifest cannot say
+/// it any more.
 #[derive(Serialize, Deserialize)]
 struct Disposable {
+    kind: Kind,
     project: Name,
     name: Name,
 }
 
-fn disposable(project: &Name, name: &Name) -> Disposable {
+fn disposable(kind: Kind, project: &Name, name: &Name) -> Disposable {
     Disposable {
+        kind,
         project: project.clone(),
         name: name.clone(),
     }
 }
 
 impl Record for Disposable {
-    const KIND: &'static str = "disposableVm";
+    const KIND: &'static str = "disposable";
     const SCHEMA: u16 = 1;
 
     fn key(&self) -> String {
-        format!("{}/{}", self.project, self.name)
+        format!("{}/{}/{}", self.kind, self.project, self.name)
     }
 }
 
-/// Remembers which of the VMs have data that may be deleted.
+/// Remembers which data may be deleted.
 fn remember(tx: &mut Tx<'_>, manifest: &Manifest) -> Result<(), StoreError> {
-    for (name, vm) in &manifest.vms {
-        let vm_data = disposable(&vm.project, name);
-        let key = vm_data.key();
+    let vms = (manifest.vms.iter())
+        .map(|(name, vm)| (disposable(Kind::Vm, &vm.project, name), vm.on_remove));
+    let volumes = manifest.volumes.iter().map(|(name, volume)| {
+        let data = disposable(Kind::Volume, &volume.project, name);
+        (data, volume.on_remove)
+    });
+    for (data, on_remove) in vms.chain(volumes) {
+        let key = data.key();
         let known = tx.get::<Disposable>(&key)?.is_some();
-        match (vm.on_remove == OnRemove::DeleteData, known) {
-            (true, false) => drop(tx.put(&vm_data, Expect::Any)?),
+        match (on_remove == OnRemove::DeleteData, known) {
+            (true, false) => drop(tx.put(&data, Expect::Any)?),
             (false, true) => tx.delete::<Disposable>(&key, Expect::Any)?,
             _ => {}
         }
@@ -424,27 +435,31 @@ impl Call {
         service: &Name,
     ) -> Result<bool, Problem> {
         let object = self.object(kind)?;
-        let is_allowed = if kind == Kind::Vm {
-            let query: DeleteVmQuery = self.query()?;
-            let keeps = query.keep_volumes || self.may_lose_data(&object).await?;
-            keeps && !query.force && !query.override_manager
-        } else {
-            !self.query::<DeleteQuery>()?.force
+        let is_allowed = match kind {
+            Kind::Vm => {
+                let query: DeleteVmQuery = self.query()?;
+                let keeps = query.keep_volumes || self.may_lose_data(&object).await?;
+                keeps && !query.force && !query.override_manager
+            }
+            Kind::Volume => {
+                !self.query::<DeleteQuery>()?.force && self.may_lose_data(&object).await?
+            }
+            _ => !self.query::<DeleteQuery>()?.force,
         };
         Ok(is_allowed && self.is_leftover(manifest, &object, service).await?)
     }
 
-    /// Whether the last entry of a VM said that its disks go with it.
-    async fn may_lose_data(&self, vm: &Option<Object>) -> Result<bool, Problem> {
+    /// Whether the last entry of a VM or a volume said that its data goes with it.
+    async fn may_lose_data(&self, object: &Option<Object>) -> Result<bool, Problem> {
         let Some(Object {
+            kind,
             name,
             project: Some(project),
-            ..
-        }) = vm
+        }) = object
         else {
             return Ok(false);
         };
-        let key = disposable(project, name).key();
+        let key = disposable(*kind, project, name).key();
         let store = &self.deps().store;
         let known = store.read(move |tx| tx.get::<Disposable>(&key)).await?;
         Ok(known.is_some())

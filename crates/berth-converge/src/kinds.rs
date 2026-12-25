@@ -2,9 +2,9 @@ use std::fmt::Debug;
 
 use berth_api::{
     Applied, DeleteQuery, DeviceStatus, ImagePath, ImageSpec, KeyEntry, ListQuery, Manifest,
-    ManifestEntry, ManifestImage, Metadata, NamePath, NoBody, NoPath, NodePath, NodeSpec, PoolPath,
-    ProblemCode, ProjectEntry, ProjectQuery, PutKey, PutQuery, PutRequest, RelaySpec, Resource,
-    StoragePoolSpec, TokenStatus, VolumePath, VolumeSpec, ops::*,
+    ManifestEntry, ManifestImage, Metadata, NamePath, NoBody, NoPath, NodePath, NodeSpec, OnRemove,
+    PoolPath, ProblemCode, ProjectQuery, PutKey, PutQuery, PutRequest, RelaySpec, Resource,
+    StoragePoolSpec, TokenStatus, VolumeEntry, VolumePath, VolumeSpec, ops::*,
 };
 use berth_auth::{
     AclSpec, DeviceSpec, GrantSpec, GroupSpec, NodeRef, ProjectSpec, RoleSpec, TokenSpec, UserSpec,
@@ -48,6 +48,8 @@ pub struct Wanted<B> {
     pub project: Option<Name>,
     pub name: Name,
     pub adopt: bool,
+    /// `None` for what has no data.
+    pub on_remove: Option<OnRemove>,
     pub body: B,
 }
 
@@ -57,6 +59,7 @@ impl<B> Wanted<B> {
             project: project.cloned(),
             name: name.clone(),
             adopt,
+            on_remove: None,
             body,
         }
     }
@@ -108,6 +111,8 @@ pub trait Declarable {
     /// Joined or logged in, rather than declared: such an object is always there already, and it
     /// outlives its entry.
     const ENROLLED: bool = false;
+    /// It holds data that nobody can make again, so it goes only if its last entry said so.
+    const HAS_DATA: bool = false;
 
     fn wanted(manifest: &Manifest) -> Vec<Wanted<Self::Body>>;
     async fn list(client: &Client) -> Result<Vec<Existing<Self::Spec>>, ClientError>;
@@ -137,9 +142,12 @@ impl<S: Clone> Entry<PutRequest<S>> for ManifestEntry<S> {
     }
 }
 
-impl<S: Clone> Entry<PutRequest<S>> for ProjectEntry<S> {
-    fn wanted(&self, name: &Name) -> Wanted<PutRequest<S>> {
-        Wanted::new(Some(&self.project), name, self.adopt, self.put())
+impl Entry<PutRequest<VolumeSpec>> for VolumeEntry {
+    fn wanted(&self, name: &Name) -> Wanted<PutRequest<VolumeSpec>> {
+        Wanted {
+            on_remove: Some(self.on_remove),
+            ..Wanted::new(Some(&self.project), name, self.adopt, self.put())
+        }
     }
 }
 
@@ -255,6 +263,8 @@ declarable! {
     IMAGE_LIST IMAGE_PUT IMAGE_DELETE, name => ImagePath { image: name.clone() }, |_| false;
 
     Volumes(VolumeSpec, PutRequest) = volumes "volumes", Node {
+        const HAS_DATA: bool = true;
+
         async fn is_left_behind(client: &Client, volume: &Metadata) -> Result<bool, ClientError> {
             let path = VolumePath { volume: VolumeRef::Name(volume.name.clone()) };
             let query = ProjectQuery { project: volume.project.clone() };

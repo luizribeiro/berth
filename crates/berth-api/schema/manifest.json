@@ -176,7 +176,7 @@
       "default": {},
       "patternProperties": {
         "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$": {
-          "$ref": "#/$defs/DeclaredInProjectVolumeSpec"
+          "$ref": "#/$defs/VolumeEntry"
         }
       }
     }
@@ -590,36 +590,6 @@
         },
         "spec": {
           "$ref": "#/$defs/GroupSpec"
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "spec"
-      ]
-    },
-    "DeclaredInProjectVolumeSpec": {
-      "type": "object",
-      "properties": {
-        "adopt": {
-          "type": "boolean",
-          "default": false
-        },
-        "labels": {
-          "type": "object",
-          "additionalProperties": false,
-          "default": {},
-          "patternProperties": {
-            "^[A-Za-z0-9]([A-Za-z0-9._/-]{0,61}[A-Za-z0-9])?$": {
-              "$ref": "#/$defs/LabelValue"
-            }
-          }
-        },
-        "project": {
-          "$ref": "#/$defs/Name",
-          "default": "default"
-        },
-        "spec": {
-          "$ref": "#/$defs/VolumeSpec"
         }
       },
       "additionalProperties": false,
@@ -1387,21 +1357,20 @@
       ]
     },
     "OnRemove": {
-      "description": "What happens to a VM when its entry disappears.",
+      "description": "What happens to a VM or a volume when its entry disappears. That can be an accident, such as the\nstart of an older generation of the host, so data goes only with an entry that said so.",
       "oneOf": [
         {
-          "type": "string",
-          "enum": [
-            "deleteData"
-          ]
-        },
-        {
-          "description": "Delete the VM and keep its disks as volumes.",
+          "description": "Delete the VM and keep its disks as volumes. Keep a volume, and say so whenever the manifest\nis applied.",
           "type": "string",
           "const": "keepData"
         },
         {
-          "description": "Leave the VM as it is, without a manager.",
+          "description": "Delete the VM with its disks, or the volume.",
+          "type": "string",
+          "const": "deleteData"
+        },
+        {
+          "description": "Leave the VM or the volume as it is, without a manager.",
           "type": "string",
           "const": "release"
         }
@@ -2230,6 +2199,40 @@
         }
       },
       "additionalProperties": false
+    },
+    "VolumeEntry": {
+      "type": "object",
+      "properties": {
+        "adopt": {
+          "type": "boolean",
+          "default": false
+        },
+        "labels": {
+          "type": "object",
+          "additionalProperties": false,
+          "default": {},
+          "patternProperties": {
+            "^[A-Za-z0-9]([A-Za-z0-9._/-]{0,61}[A-Za-z0-9])?$": {
+              "$ref": "#/$defs/LabelValue"
+            }
+          }
+        },
+        "onRemove": {
+          "$ref": "#/$defs/OnRemove",
+          "default": "keepData"
+        },
+        "project": {
+          "$ref": "#/$defs/Name",
+          "default": "default"
+        },
+        "spec": {
+          "$ref": "#/$defs/VolumeSpec"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "spec"
+      ]
     },
     "VolumeSpec": {
       "type": "object",
