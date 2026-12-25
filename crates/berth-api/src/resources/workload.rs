@@ -171,7 +171,9 @@ mod tests {
     use std::collections::{BTreeMap, BTreeSet};
 
     use berth_auth::{Creator, OwnerChain, Signer as _, SoftwareKey};
-    use berth_types::{Blake3, Epoch, FleetId, GiB, LeaseId, MiB, NodeId, Reach, UnixMillis};
+    use berth_types::{
+        Blake3, Epoch, FleetId, GiB, LeaseId, MiB, NodeId, ObjectId, Reach, UniqueName, UnixMillis,
+    };
 
     use super::*;
 
@@ -187,7 +189,10 @@ mod tests {
         let lease = Lease {
             fleet,
             id: LeaseId::new(NOW, [3; 10]),
-            grant: "agents".parse().unwrap(),
+            grant: UniqueName {
+                name: "agents".parse().unwrap(),
+                id: ObjectId::new([4; 16]),
+            },
             child,
             chain,
             project: project.clone(),

@@ -125,7 +125,7 @@ impl OwnerInfo {
     pub fn of(chain: &OwnerChain) -> Option<Self> {
         let (own, ancestors) = chain.links().split_last()?;
         Some(Self {
-            grant: own.grant.clone()?,
+            grant: own.grant.as_ref()?.name.clone(),
             chain: ancestors.iter().map(|link| link.vm).collect(),
         })
     }

@@ -21,7 +21,7 @@ use berth_host::HostEffects;
 use berth_privd_proto::{CoreRequest, HostRefusal, HostRequest, PoolId, RefusalKind, UnitVerb};
 use berth_service::{Clock as _, DeleteOptions, PowerOptions, PowerVerb, WriteOptions};
 use berth_spec::VmPhase;
-use berth_types::{Millis, OperationId, VmId, VmRef};
+use berth_types::{Millis, ObjectId, OperationId, UniqueName, VmId, VmRef};
 use serde_json::{Value, json};
 
 use common::{Cut, Node, World, berthd, create, id, name};
@@ -390,11 +390,15 @@ async fn slow_child(node: &Node, called: &str) -> VmId {
     let vm = id(&node.create(called, slow).await);
     node.settled(vm, VmPhase::Running).await;
     let parent = node.new_id();
+    let grant = UniqueName {
+        name: name("agents"),
+        id: ObjectId::DRAFT,
+    };
     node.rewrite(vm, move |row| {
         let links = row["chain"]["links"].as_array_mut().unwrap();
         let mut root = links[0].clone();
         root["vm"] = json!(parent);
-        links[0]["grant"] = json!("agents");
+        links[0]["grant"] = json!(grant);
         links.insert(0, root);
     })
     .await;

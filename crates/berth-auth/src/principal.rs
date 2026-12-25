@@ -112,7 +112,7 @@ pub struct OwnerLink {
     pub vm: VmId,
     pub node: NodeId,
     /// The policy grant that allowed the creation. None for the root VM.
-    pub grant: Option<Name>,
+    pub grant: Option<UniqueName>,
     /// What the parent may do with this VM while the grant lives. Empty for the root VM.
     pub privileges: PrivilegeSet,
 }
@@ -269,7 +269,7 @@ mod tests {
         assert!(serde_json::from_value::<OwnerChain>(empty).is_err());
 
         let mut root_with_grant = json.clone();
-        root_with_grant["links"][0]["grant"] = "agents".into();
+        root_with_grant["links"][0]["grant"] = json["links"][1]["grant"].clone();
         assert!(serde_json::from_value::<OwnerChain>(root_with_grant).is_err());
 
         let mut child_without_grant = json;

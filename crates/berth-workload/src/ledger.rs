@@ -7,7 +7,9 @@ use berth_auth::{
 };
 use berth_fleet_core::{Roster, VmRecord};
 use berth_store::{Expect, Record, Store, StoreError, Tx};
-use berth_types::{Epoch, FleetId, Generation, LeaseId, Millis, Name, NodeId, UnixMillis, VmId};
+use berth_types::{
+    Epoch, FleetId, Generation, LeaseId, Millis, Name, NodeId, UniqueName, UnixMillis, VmId,
+};
 use serde::{Deserialize, Serialize};
 use tokio::sync::{Mutex, MutexGuard};
 
@@ -430,7 +432,7 @@ impl Ledger {
         &self,
         roster: &Roster,
         now: UnixMillis,
-        grant: &Name,
+        grant: &UniqueName,
     ) -> Result<Usage, Problem> {
         Ok(self.open(roster, now).await?.book.usage(grant))
     }

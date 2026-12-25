@@ -8,8 +8,8 @@ use std::sync::atomic::Ordering;
 use berth_api::{AskProject, CloneVm, CreateVm, PatchVm, Problem, ProblemCode, ProjectStep, Vm};
 use berth_auth::{
     Ceilings, ChannelPrincipal, Creator, GrantResolved, GrantSpec, Lease, OwnerChain, Policy,
-    PolicyKind, PolicyObject, PolicySpec, Principal, Privilege, ProjectSpec, Signed, SoftwareKey,
-    Target, WorkloadId,
+    PolicyKind, PolicySpec, Principal, Privilege, ProjectSpec, Signed, SoftwareKey, Target,
+    WorkloadId,
 };
 use berth_fleet_core::{
     CommitReply, OutcomeReply, RESERVATION_TTL, Refusal, RefusalClass, Reservation, ReserveReply,
@@ -24,8 +24,8 @@ use berth_service::{
 use berth_spec::{CompleteSpec, VmPhase};
 use berth_store::Tx;
 use berth_types::{
-    Bytes64, GiB, Incarnation, Labels, LeaseId, MiB, Millis, Name, ObjectId, SettingOrigin,
-    UnixMillis, VmId, VmRef,
+    Bytes64, GiB, Incarnation, LeaseId, MiB, Millis, Name, NodeId, SettingOrigin, UnixMillis, VmId,
+    VmRef,
 };
 use serde_json::json;
 
@@ -295,7 +295,7 @@ fn lease(node: &Node, who: &WorkloadId, child: VmId, memory: u32) -> Signed<Leas
     let lease = Lease {
         fleet: node.deps.late.fleet().unwrap().roster().fleet_id(),
         id: LeaseId::new(node.deps.clock.now(), rand::random()),
-        grant: name("agents"),
+        grant: node.unique(PolicyKind::Grant, "agents"),
         child,
         chain: who.chain.clone(),
         project: name("lab"),
@@ -321,10 +321,9 @@ async fn a_guest_gets_what_was_set_aside_for_it_and_no_more() {
         project: name("default"),
         chain: OwnerChain::new(creator, parent, node.me()),
     };
+    fleet.put("agents", &agents(parent, node.me()));
     let roster = node.deps.late.fleet().unwrap().roster();
-    let mut context = roster.auth(node.me(), node.deps.clock.now());
-    let policy = with_grant(context.policy, parent, node.me());
-    context.policy = &policy;
+    let context = roster.auth(node.me(), node.deps.clock.now());
     let small = needs(&node, 256);
     let permit = node.permit_for(
         &context,
@@ -387,6 +386,16 @@ async fn a_guest_gets_what_was_set_aside_for_it_and_no_more() {
     ask(child, job(Some(child), 256), Some(forged))
         .await
         .unwrap_err();
+    let earlier = lease(&node, &who, child, 256);
+    fleet.apply(RosterOp::DeletePolicy {
+        kind: PolicyKind::Grant,
+        name: name("agents"),
+    });
+    fleet.put("agents", &agents(parent, node.me()));
+    let refused = ask(child, job(Some(child), 256), Some(earlier)).await;
+    let refused = refused.unwrap_err();
+    assert_eq!(refused.code, ProblemCode::Forbidden);
+    assert!(refused.detail.contains("was deleted"), "{refused:?}");
 
     let reply = ask(
         child,
@@ -731,8 +740,8 @@ async fn a_project_says_what_its_new_vms_get() {
     assert_eq!(stop(vm).await, from_project(300));
 }
 
-fn with_grant(policy: &Policy, holder: VmId, node: berth_types::NodeId) -> Policy {
-    let mut policy = policy.clone();
+/// Lets the VM make others in `lab`.
+fn agents(holder: VmId, node: NodeId) -> PolicySpec {
     let spec = GrantSpec {
         project: name("lab"),
         bind: [VmRef::Id(holder)].into(),
@@ -758,13 +767,10 @@ fn with_grant(policy: &Policy, holder: VmId, node: berth_types::NodeId) -> Polic
         bound: [(holder, node)].into(),
         images: [].into(),
     };
-    let grant = PolicySpec::Grant {
+    PolicySpec::Grant {
         spec: Box::new(spec),
         resolved,
-    };
-    let object = PolicyObject::new(name("agents"), Labels::default(), None, &grant).unwrap();
-    policy.put(&object, grant, ObjectId::DRAFT, UnixMillis(1));
-    policy
+    }
 }
 
 #[tokio::test]

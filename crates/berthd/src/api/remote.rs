@@ -377,7 +377,7 @@ async fn lease(
 fn grant_in(record: &Signed<VmRecord>) -> Option<Target> {
     let record = record.peek_unverified().ok()?;
     let grant = record.chain.links().last()?.grant.clone()?;
-    Some(Target::grant(grant, record.project))
+    Some(Target::grant(grant.name, record.project))
 }
 
 async fn settle(

@@ -14,7 +14,7 @@ use berth_auth::{
     Target, WorkloadId, authorize, grant_of,
 };
 use berth_transport::{BoxIo, Incoming, Listener};
-use berth_types::{Millis, Name, NodeId, VmId};
+use berth_types::{Millis, NodeId, UniqueName, VmId};
 use berth_vmm_proto::{BudgetMeter, GuestBudget, GuestRefusal};
 use tokio::{
     io::{AsyncRead, AsyncWrite, ReadBuf},
@@ -200,7 +200,7 @@ impl Guests {
 }
 
 /// What a guest may do with the VMs it creates, by grant and by the node they run on.
-pub type Reach = BTreeMap<(Name, NodeId), PrivilegeSet>;
+pub type Reach = BTreeMap<(UniqueName, NodeId), PrivilegeSet>;
 
 /// Asks [`authorize`] about children that do not exist, so that this can never say more than the
 /// decision about a real one.
@@ -208,13 +208,13 @@ pub fn reach(cx: &AuthContext<'_>, who: &WorkloadId) -> Reach {
     let principal = Principal::Workload(who.clone());
     let vm = VmId::new(cx.now, rand::random());
     let grants = (cx.policy.grants.keys()).filter_map(|name| grant_of(cx, who, Some(name)).ok());
-    let places = grants.flat_map(|grant| cx.nodes.keys().map(move |node| (grant, *node)));
-    let held = |((name, grant), node): ((&Name, &GrantEntry), NodeId)| {
+    let places = grants.flat_map(|grant| cx.nodes.keys().map(move |node| (grant.clone(), *node)));
+    let held = |((which, grant), node): ((UniqueName, &GrantEntry), NodeId)| {
         let spec = &grant.entry.spec;
         let link = OwnerLink {
             vm,
             node,
-            grant: Some(name.clone()),
+            grant: Some(which.clone()),
             privileges: spec.privileges.clone(),
         };
         let chain = who.chain.child(link).ok()?;
@@ -235,7 +235,7 @@ pub fn reach(cx: &AuthContext<'_>, who: &WorkloadId) -> Reach {
         };
         let privileges = spec.privileges.iter().copied();
         let held = privileges.filter(|held| allowed(*held)).collect();
-        Some(((name.clone(), node), held))
+        Some(((which, node), held))
     };
     places.filter_map(held).collect()
 }

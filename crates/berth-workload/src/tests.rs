@@ -393,6 +393,11 @@ mod leases {
         let unused = lab.home.workload.usage(&other).await.unwrap();
         assert_eq!(unused, Some(Usage::default()));
         assert_eq!(lab.attic.workload.usage(&agents).await.unwrap(), None);
+
+        lab.delete_grant();
+        lab.put("agents", &lab.grant(ceilings()));
+        let next = lab.home.workload.usage(&agents).await.unwrap();
+        assert_eq!(next, Some(Usage::default()));
     }
 
     #[tokio::test]

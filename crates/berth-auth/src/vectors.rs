@@ -4,7 +4,7 @@
 
 use std::fmt::{Debug, Write as _};
 
-use berth_types::{Blake3, LeaseId, Millis, Sha256};
+use berth_types::{Blake3, LeaseId, Millis, ObjectId, Sha256, UniqueName};
 use data_encoding::HEXLOWER;
 
 use crate::{
@@ -95,7 +95,10 @@ fn leases() {
     let lease = Lease {
         fleet: fleet(),
         id: LeaseId::new(NOW, [6; 10]),
-        grant: name("agents"),
+        grant: UniqueName {
+            name: name("agents"),
+            id: ObjectId::new([9; 16]),
+        },
         child: vm(2),
         chain: chain(&[(1, 1)]),
         project: name("lab"),

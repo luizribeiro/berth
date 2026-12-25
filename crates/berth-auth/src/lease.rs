@@ -1,7 +1,8 @@
 use std::collections::BTreeMap;
 
 use berth_types::{
-    FleetId, GiB, LeaseId, MiB, Millis, Name, NodeId, ParseError, Reach, UnixMillis, VmId,
+    FleetId, GiB, LeaseId, MiB, Millis, Name, NodeId, ParseError, Reach, UniqueName, UnixMillis,
+    VmId,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -20,7 +21,7 @@ pub struct Lease {
     /// Node keys outlive a move to another fleet, where this lease must be worth nothing.
     pub fleet: FleetId,
     pub id: LeaseId,
-    pub grant: Name,
+    pub grant: UniqueName,
     /// Chosen by the home node. A guest never picks an id.
     pub child: VmId,
     /// Up to and including the parent.
@@ -187,12 +188,12 @@ impl LeaseBook {
         child: VmId,
     ) -> Result<Lease, Denied> {
         let LeaseAsk { who, demand, .. } = ask;
-        let (name, grant) = self.holding(cx, who, ask.grant)?;
+        let (which, grant) = self.holding(cx, who, ask.grant)?;
         let repeated = self.leases.values().find(|entry| {
             entry.request == Some(ask.request) && entry.lease.chain.this().vm == who.vm
         });
         if let Some(entry) = repeated {
-            if entry.lease.demand == *demand && entry.lease.grant == *name {
+            if entry.lease.demand == *demand && entry.lease.grant == which {
                 return Ok(entry.lease.clone());
             }
             return Err(no_grant("this request id was used for another VM"));
@@ -201,7 +202,7 @@ impl LeaseBook {
             return Err(no_grant("the id is taken"));
         }
 
-        let layers = self.layers(who, name, grant)?;
+        let layers = self.layers(who, &which, grant)?;
         let deepest = layers.len() - 1;
         for (at, layer) in layers.iter().enumerate() {
             let generations_between = u8::try_from(deepest - at).unwrap_or(u8::MAX);
@@ -224,7 +225,7 @@ impl LeaseBook {
         let lease = Lease {
             fleet: cx.fleet,
             id,
-            grant: name.clone(),
+            grant: which,
             child,
             chain: who.chain.clone(),
             project: grant.entry.spec.project.clone(),
@@ -262,7 +263,7 @@ impl LeaseBook {
     }
 
     /// Everything that all holders of a grant have created.
-    pub fn usage(&self, grant: &Name) -> Usage {
+    pub fn usage(&self, grant: &UniqueName) -> Usage {
         self.used(|lease| lease.grant == *grant)
     }
 
@@ -274,10 +275,10 @@ impl LeaseBook {
         who: &WorkloadId,
         grant: &Name,
     ) -> Result<(&'a Ceilings, Usage), Denied> {
-        let (name, grant) = self.holding(cx, who, Some(grant))?;
+        let (which, grant) = self.holding(cx, who, Some(grant))?;
         let passed_on = self.leases.get(&who.vm).map(|entry| &entry.lease);
         match passed_on {
-            None => Ok((&grant.entry.spec.ceilings, self.usage(name))),
+            None => Ok((&grant.entry.spec.ceilings, self.usage(&which))),
             Some(lease) => Ok((&delegate(lease)?.ceilings, self.used_below(&who.vm))),
         }
     }
@@ -288,7 +289,7 @@ impl LeaseBook {
         cx: &AuthContext<'a>,
         who: &WorkloadId,
         grant: Option<&Name>,
-    ) -> Result<(&'a Name, &'a GrantEntry), Denied> {
+    ) -> Result<(UniqueName, &'a GrantEntry), Denied> {
         if cx.me != cx.home {
             return Err(no_grant("only the home node gives out leases"));
         }
@@ -312,7 +313,7 @@ impl LeaseBook {
     fn layers<'a>(
         &'a self,
         who: &'a WorkloadId,
-        name: &Name,
+        which: &UniqueName,
         grant: &'a GrantEntry,
     ) -> Result<Vec<Layer<'a>>, Denied> {
         (who.chain.links().iter().enumerate())
@@ -323,7 +324,7 @@ impl LeaseBook {
                         ceilings: &spec.ceilings,
                         privileges: &spec.privileges,
                         holder,
-                        used: self.usage(name),
+                        used: self.usage(which),
                     });
                 }
                 let lease = (self.leases.get(&holder.vm)).map(|entry| &entry.lease);
@@ -418,8 +419,8 @@ mod tests {
         DelegateSpec, GUEST_GRANTABLE, NodeCeiling, PolicySpec, Signed, UserSpec, Verified,
         VerifyError,
         testing::{
-            NOW, World, ceilings_of, creator, debian, demand, grant, guest, incarnation, key, name,
-            node, public, user, vm,
+            NOW, World, agents, ceilings_of, creator, debian, demand, grant, guest, incarnation,
+            key, name, node, public, user, vm,
         },
     };
 
@@ -484,10 +485,10 @@ mod tests {
         assert_eq!(lease.project, name("lab"));
         assert_eq!(lease.chain, parent.chain);
         assert_eq!(lease.privileges, GUEST_GRANTABLE.iter().copied().collect());
-        assert_eq!(book.usage(&name("agents")).vms, 1);
+        assert_eq!(book.usage(&agents()).vms, 1);
         let chain = lease.child_chain(node(1)).unwrap();
         assert!(chain.is_strict_ancestor(&vm(1), &node(1)));
-        assert_eq!(chain.this().grant, Some(name("agents")));
+        assert_eq!(chain.this().grant, Some(agents()));
     }
 
     #[test]
@@ -508,7 +509,7 @@ mod tests {
             .reserve(&world.cx(), ask(&needs), lease_id(3), vm(3))
             .unwrap();
         assert_eq!(first, again);
-        assert_eq!(book.usage(&name("agents")).vms, 1);
+        assert_eq!(book.usage(&agents()).vms, 1);
         let other = Demand {
             vcpus: 2,
             ..demand()
@@ -833,7 +834,7 @@ mod tests {
         let later = UnixMillis(NOW.0 + LEASE_LIFETIME.0);
         let overdue: Vec<_> = book.overdue(later).map(|lease| lease.child).collect();
         assert_eq!(overdue, [vm(3)]);
-        assert_eq!(book.usage(&name("agents")).vms, 2);
+        assert_eq!(book.usage(&agents()).vms, 2);
     }
 
     #[test]
@@ -843,7 +844,7 @@ mod tests {
         struct Newer {
             fleet: FleetId,
             id: LeaseId,
-            grant: Name,
+            grant: UniqueName,
             child: VmId,
             chain: OwnerChain,
             project: Name,
@@ -903,7 +904,7 @@ mod tests {
         assert_eq!(LeaseBook::restore(book.entries().cloned()), book);
 
         let mut rebuilt = LeaseBook::rebuild([(second, node(1)), (first.clone(), node(1))]);
-        assert_eq!(rebuilt.usage(&name("agents")), book.usage(&name("agents")));
+        assert_eq!(rebuilt.usage(&agents()), book.usage(&agents()));
         assert!(try_reserve(&mut rebuilt, &world, &grown(&first, node(1)), &demand(), 4).is_ok());
     }
 
@@ -966,7 +967,7 @@ mod tests {
                             ..demand()
                         };
                         if try_reserve(&mut book, &world, who, &needs, child).is_ok() {
-                            prop_assert!(book.usage(&name("agents")).fits(&all).is_ok());
+                            prop_assert!(book.usage(&agents()).fits(&all).is_ok());
                         }
                     }
                     Step::Settle { child, on } => {

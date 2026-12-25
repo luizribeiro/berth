@@ -4,7 +4,7 @@ use std::{collections::BTreeSet, sync::OnceLock};
 
 use berth_types::{
     Blake3, DeviceId, FleetId, GiB, Incarnation, Labels, MiB, Name, NodeId, ObjectId, Reach,
-    Sha256, TokenId, UnixMillis, VmId,
+    Sha256, TokenId, UniqueName, UnixMillis, VmId,
 };
 use proptest::prelude::*;
 
@@ -43,7 +43,7 @@ pub fn link(of: u8, on: u8) -> OwnerLink {
     OwnerLink {
         vm: vm(of),
         node: node(on),
-        grant: Some(name("agents")),
+        grant: Some(agents()),
         privileges: GUEST_GRANTABLE.iter().copied().collect(),
     }
 }
@@ -125,10 +125,20 @@ pub fn user(text: &str) -> Subject {
     Subject::User(name(text))
 }
 
+fn new_world() -> &'static World {
+    static KNOWN: OnceLock<World> = OnceLock::new();
+    KNOWN.get_or_init(World::new)
+}
+
 /// Somebody whom every new [`World`] has.
 pub fn creator(who: Subject) -> Creator {
-    static KNOWN: OnceLock<World> = OnceLock::new();
-    KNOWN.get_or_init(World::new).creator(&who).unwrap()
+    new_world().creator(&who).unwrap()
+}
+
+/// The grant that every new [`World`] has.
+pub fn agents() -> UniqueName {
+    let found = (new_world().policy).unique(PolicyKind::Grant, &name("agents"));
+    found.unwrap()
 }
 
 /// The number of the key of a user's only device.

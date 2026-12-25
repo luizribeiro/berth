@@ -6,7 +6,7 @@ use berth_api::{
 };
 use berth_auth::{Creator, OwnerChain, OwnerLink, Privilege, PrivilegeSet};
 use berth_spec::VmPhase;
-use berth_types::{Labels, NodeId, UnixMillis, VmId};
+use berth_types::{Labels, NodeId, ObjectId, UniqueName, UnixMillis, VmId};
 use proptest::prelude::*;
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
@@ -206,7 +206,10 @@ fn an_owner_is_the_chain_above_the_vm() {
         .child(OwnerLink {
             vm: id(1),
             node,
-            grant: Some("agents".parse().unwrap()),
+            grant: Some(UniqueName {
+                name: "agents".parse().unwrap(),
+                id: ObjectId::new([5; 16]),
+            }),
             privileges: PrivilegeSet::new(),
         })
         .unwrap();

@@ -121,7 +121,7 @@ impl Workload {
             && lease.chain == who.chain
             && lease.demand == *demand
             && lease.nodes == demand.nodes
-            && grant.is_none_or(|grant| *grant == lease.grant);
+            && grant.is_none_or(|grant| *grant == lease.grant.name);
         if !as_asked {
             return Err(internal("the home node leased something else"));
         }

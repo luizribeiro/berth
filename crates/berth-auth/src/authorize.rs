@@ -1,6 +1,6 @@
 use std::fmt;
 
-use berth_types::{FleetId, Name, NodeId, Reach, UnixMillis, VmId};
+use berth_types::{FleetId, Name, NodeId, Reach, UniqueName, UnixMillis, VmId};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -361,11 +361,9 @@ pub fn authorize_lease(
             "the node does not run the VM that it speaks for",
         ));
     }
-    let (name, grant) = grant_of(cx, who, grant)?;
+    let (UniqueName { name, .. }, grant) = grant_of(cx, who, grant)?;
     let target = Target::grant(name.clone(), grant.entry.spec.project.clone());
-    let reason = AllowReason::Grant {
-        grant: name.clone(),
-    };
+    let reason = AllowReason::Grant { grant: name };
     let principal = Principal::Workload(who.clone());
     Ok(permit("noderpc.lease", &principal, &target, reason))
 }
@@ -507,9 +505,7 @@ fn workload(
                 (None, Privilege::VmCreate) if req.target.vm.is_none() => new_child(cx, who, req)?,
                 (None, _) => return Err(not_owned()),
             };
-            Ok(AllowReason::Grant {
-                grant: grant.clone(),
-            })
+            Ok(AllowReason::Grant { grant })
         }
     }
 }
@@ -556,9 +552,12 @@ fn about_itself(
 /// A grant that exists, has not expired and is bound to one of the VMs.
 fn live_grant<'a>(
     cx: &AuthContext<'a>,
-    name: &Name,
+    grant: &UniqueName,
     holders: &[OwnerLink],
 ) -> Result<&'a GrantEntry, Denied> {
+    let same = cx.policy.find(PolicyKind::Grant, grant);
+    same.map_err(|error| no_grant(error.to_string()))?;
+    let name = &grant.name;
     let grant = (cx.policy.grants.get(name)).ok_or_else(|| no_grant("the grant is gone"))?;
     if cx.policy.gives_nothing(PolicyKind::Grant, name) {
         return Err(Denied::needs_update(format_args!("the grant {name}")));
@@ -579,13 +578,17 @@ pub fn grant_of<'a>(
     cx: &AuthContext<'a>,
     who: &WorkloadId,
     named: Option<&Name>,
-) -> Result<(&'a Name, &'a GrantEntry), Denied> {
-    let passed_on = |name: &Name| {
-        (who.chain.links().iter().skip(1)).all(|link| link.grant.as_ref() == Some(name))
+) -> Result<(UniqueName, &'a GrantEntry), Denied> {
+    let holders = who.chain.links();
+    let passed_on = |grant: &UniqueName| {
+        (holders.iter().skip(1)).all(|link| link.grant.as_ref() == Some(grant))
     };
-    let mut live = (cx.policy.grants.iter())
-        .filter(|(name, _)| named.is_none_or(|named| named == *name))
-        .filter(|(name, _)| passed_on(name) && live_grant(cx, name, who.chain.links()).is_ok());
+    let mut live = (cx.policy.grants.keys())
+        .filter(|name| named.is_none_or(|named| named == *name))
+        .filter_map(|name| cx.policy.unique(PolicyKind::Grant, name))
+        .filter(passed_on)
+        .filter_map(|grant| Some((live_grant(cx, &grant, holders).ok()?, grant)))
+        .map(|(entry, grant)| (grant, entry));
     match (live.next(), live.next()) {
         (Some(grant), None) => Ok(grant),
         (None, _) => Err(no_grant("no live grant is bound to the caller")),
@@ -600,7 +603,7 @@ fn over_descendant<'a>(
     cx: &AuthContext<'_>,
     who: &WorkloadId,
     target: &'a Target,
-) -> Result<(&'a Name, PrivilegeSet), Denied> {
+) -> Result<(&'a UniqueName, PrivilegeSet), Denied> {
     let chain = target.chain.as_ref().ok_or_else(not_owned)?;
     let this = chain.this();
     if !who.is_consistent() || target.vm != Some(this.vm) || target.node != Some(this.node) {
@@ -610,24 +613,24 @@ fn over_descendant<'a>(
         .split_below(&who.vm, &who.node)
         .ok_or_else(not_owned)?;
     let link = lower.first().ok_or_else(not_owned)?;
-    let name = link.grant.as_ref().ok_or_else(not_owned)?;
-    let grant = live_grant(cx, name, upper)?;
+    let which = link.grant.as_ref().ok_or_else(not_owned)?;
+    let grant = live_grant(cx, which, upper)?;
     if target.project.as_ref() != Some(&grant.entry.spec.project) {
         return Err(no_grant("the VM is not in the grant's project"));
     }
     let both = (grant.entry.spec.privileges.intersection(&link.privileges))
         .copied()
         .collect();
-    Ok((name, both))
+    Ok((which, both))
 }
 
 /// Step 2a: a VM that the caller created, or one further down.
-fn descendant<'a>(
+fn descendant(
     cx: &AuthContext<'_>,
     who: &WorkloadId,
-    req: &AccessRequest<'a>,
-) -> Result<&'a Name, Denied> {
-    let (name, privileges) = over_descendant(cx, who, req.target)?;
+    req: &AccessRequest<'_>,
+) -> Result<Name, Denied> {
+    let (UniqueName { name, .. }, privileges) = over_descendant(cx, who, req.target)?;
     if !privileges.contains(&req.privilege) {
         return Err(no_grant(format!(
             "the grant does not give {}",
@@ -638,16 +641,16 @@ fn descendant<'a>(
         return Err(use_denied(0, req.uses));
     }
     author_can(cx, &cx.policy.grants[name], req)?;
-    Ok(name)
+    Ok(name.clone())
 }
 
 /// Step 2b: a VM that does not exist yet. The home node decides again when it leases capacity.
-fn new_child<'a>(
-    cx: &AuthContext<'a>,
+fn new_child(
+    cx: &AuthContext<'_>,
     who: &WorkloadId,
     req: &AccessRequest<'_>,
-) -> Result<&'a Name, Denied> {
-    let (name, grant) = grant_of(cx, who, req.grant)?;
+) -> Result<Name, Denied> {
+    let (UniqueName { name, .. }, grant) = grant_of(cx, who, req.grant)?;
     let spec = &grant.entry.spec;
     if !spec.privileges.contains(&req.privilege) {
         return Err(no_grant(format!(
@@ -1281,6 +1284,24 @@ mod tests {
                     let chain = chain(&[(1, 1)]).child(link).unwrap();
                     Target::vm(vm(2), node(1), name("lab"), chain)
                 }),
+                DenyCode::NoGrant,
+            ),
+            (
+                "a child of the grant that had the name before",
+                changed(&|world| {
+                    world.policy.delete(PolicyKind::Grant, &name("agents"));
+                    world.put("agents", grant(creator(user("alice"))));
+                }),
+                read(parent(), mine()),
+                DenyCode::NoGrant,
+            ),
+            (
+                "creation with what the grant before passed on",
+                changed(&|world| {
+                    world.policy.delete(PolicyKind::Grant, &name("agents"));
+                    world.put("agents", grant(creator(user("alice"))));
+                }),
+                Ask::create(Principal::Workload(guest(&[(1, 1), (2, 1)])), demand()),
                 DenyCode::NoGrant,
             ),
             (

@@ -11,8 +11,8 @@ use berth_api::{
 };
 use berth_auth::{
     AccessRequest, AclSpec, Ceilings, ChannelPrincipal, GrantResolved, GrantSpec, GuestExposure,
-    Lease, NodeCeiling, NodeRef, OwnerChain, PolicyObject, PolicySpec, Principal, Privilege,
-    RequestTarget, RoleSpec, ScopePath, Signed, Subject, Target, Use, UserSpec, UserVia,
+    Lease, NodeCeiling, NodeRef, OwnerChain, PolicyKind, PolicyObject, PolicySpec, Principal,
+    Privilege, RequestTarget, RoleSpec, ScopePath, Signed, Subject, Target, Use, UserSpec, UserVia,
     WorkloadId, authorize,
 };
 use berth_fleet_core::{
@@ -662,10 +662,11 @@ async fn create_with(
         image_sizes: &BTreeMap::new(),
         volumes: &BTreeMap::new(),
     })?;
+    let grant = (roster.policy()).unique(PolicyKind::Grant, &name("ci"));
     let lease = Lease {
         fleet: roster.fleet_id(),
         id: LeaseId::new(now, rand::random()),
-        grant: name("ci"),
+        grant: grant.unwrap(),
         child: create.id.unwrap(),
         chain: who.chain.clone(),
         project: create.project.clone(),

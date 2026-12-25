@@ -254,7 +254,7 @@ impl FleetNode {
             target: &target,
             uses: &uses,
             demand: Some(&needs.demand),
-            grant: caller.lease().map(|lease| &lease.grant),
+            grant: caller.lease().map(|lease| &lease.grant.name),
             manager: request.manager.as_ref(),
         };
         Ok(authorize(&live.roster.auth(me, now), &access)?)

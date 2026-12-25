@@ -5,7 +5,8 @@ use berth_api::{
     CreateVm, DesiredPower, EventAction, ImageState, Problem, ProblemCode, Validate, VmCreated,
 };
 use berth_auth::{
-    BodyDigest, KeyDirectory, Lease, OwnerChain, Permit, Principal, Signed, SignerId, VerifyError,
+    BodyDigest, Denied, DenyCode, KeyDirectory, Lease, OwnerChain, Permit, PolicyKind, Principal,
+    Signed, SignerId, VerifyError,
 };
 use berth_fleet_core::{
     AdvertFacts, CommitReply, NodeAdvert, OutcomeReply, PoolFacts, QuoteReply, QuoteRequest,
@@ -237,6 +238,9 @@ impl Node {
         if lease.fleet != roster.fleet_id() {
             return Err(VerifyError::WrongFleet.into());
         }
+        // The grant may have been deleted since, and another one written under its name.
+        let grant = roster.policy().find(PolicyKind::Grant, &lease.grant);
+        grant.map_err(|error| Denied::new(DenyCode::NoGrant, error.to_string()))?;
         Ok(lease)
     }
 

@@ -147,7 +147,8 @@ mod tests {
         ChannelPrincipal, Creator, Demand, GUEST_GRANTABLE, OwnerChain, UserVia, WorkloadId,
     };
     use berth_types::{
-        DeviceId, FleetId, GiB, Incarnation, LeaseId, MiB, Millis, Reach, UnixMillis,
+        DeviceId, FleetId, GiB, Incarnation, LeaseId, MiB, Millis, ObjectId, Reach, UniqueName,
+        UnixMillis,
     };
 
     use super::*;
@@ -209,7 +210,10 @@ mod tests {
         Lease {
             fleet: Lab::new().fleet(),
             id: LeaseId::new(NOW, [2; 10]),
-            grant: name("agents"),
+            grant: UniqueName {
+                name: name("agents"),
+                id: ObjectId::new([5; 16]),
+            },
             child: vm(2),
             chain: guest().chain,
             project: name("default"),

@@ -23,8 +23,8 @@ use berth_api::{
 };
 use berth_auth::{
     AccessRequest, AuthContext, BodyDigest, ChannelPrincipal, Demand, Lease, MAX_PROOF_LIFETIME,
-    Permit, Principal, Privilege, RequestProof, RequestTarget, Signed, Signer, SignerId,
-    SoftwareKey, SystemAuthority, Target, Use, WorkloadId, authorize, headers_digest,
+    Permit, PolicyKind, Principal, Privilege, RequestProof, RequestTarget, Signed, Signer,
+    SignerId, SoftwareKey, SystemAuthority, Target, Use, WorkloadId, authorize, headers_digest,
 };
 use berth_caps::{Cap, CapSet};
 use berth_fleet_core::{
@@ -51,8 +51,8 @@ use berth_store::{Expect, Record, Store};
 use berth_transport::{BoxIo, MemoryTransport};
 use berth_types::{
     Autostart, Blake3, Bytes64, Epoch, Generation, GiB, GuestMetadata, ImageFormat, Incarnation,
-    Labels, Millis, Name, NodeId, OperationId, RuntimeId, Sha256, UnixMillis, VmId, VmRef,
-    VolumeId, VolumeRef,
+    Labels, Millis, Name, NodeId, OperationId, RuntimeId, Sha256, UniqueName, UnixMillis, VmId,
+    VmRef, VolumeId, VolumeRef,
 };
 use berth_vmm_proto::{
     ClientRole, EndpointHello, FromBackend, Hosting, PROTO, ToBackend, VmmEvent,
@@ -468,6 +468,12 @@ pub fn create(called: &str, mut spec: Value) -> Value {
 impl Node {
     pub fn me(&self) -> NodeId {
         self.deps.node.id
+    }
+
+    /// Whatever has the name now, as far as this node knows.
+    pub fn unique(&self, kind: PolicyKind, called: &str) -> UniqueName {
+        let roster = self.deps.late.fleet().unwrap().roster();
+        roster.policy().unique(kind, &name(called)).unwrap()
     }
 
     pub fn admin(&self) -> Principal {

@@ -166,10 +166,11 @@ impl Fake {
         let roster = self.deps.late.fleet().unwrap().roster();
         let chain = match by {
             Principal::Workload(who) => {
+                let grant = "ci".parse().unwrap();
                 let link = OwnerLink {
                     vm,
                     node: me,
-                    grant: Some(Name::default_project()),
+                    grant: roster.policy().unique(PolicyKind::Grant, &grant),
                     privileges: Default::default(),
                 };
                 who.chain.child(link).unwrap()

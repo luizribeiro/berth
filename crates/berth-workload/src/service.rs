@@ -9,7 +9,9 @@ use berth_api::{
     AuditRecord, Event, EventAction, Kind, LeaseReply, LeaseRequest, Operation, PeerKind, Problem,
     ProblemCode, Quota, SelfInfo, SelfMetadata, SettleRequest, UnleaseRequest, Verdict,
 };
-use berth_auth::{Demand, Lease, Permit, Principal, ScopePath, Signed, Usage, WorkloadId};
+use berth_auth::{
+    Demand, Lease, Permit, PolicyKind, Principal, ScopePath, Signed, Usage, WorkloadId,
+};
 use berth_fleet_core::VmRecord;
 use berth_service::{Clock, GuestRefusals, NodeIdentity, WorkloadService};
 use berth_store::{Expect, NewEvent, Record, Store, StoreError};
@@ -458,7 +460,10 @@ impl WorkloadService for Workload {
         if roster.home() != self.node.id {
             return Ok(None);
         }
-        let usage = self.ledger.usage(&roster, self.clock.now(), grant).await?;
+        let Some(grant) = roster.policy().unique(PolicyKind::Grant, grant) else {
+            return Ok(Some(Usage::default()));
+        };
+        let usage = self.ledger.usage(&roster, self.clock.now(), &grant).await?;
         Ok(Some(usage))
     }
 
