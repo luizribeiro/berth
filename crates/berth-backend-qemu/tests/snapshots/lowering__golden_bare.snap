@@ -20,6 +20,7 @@ expression: render(& lower(& bare()))
 -action reboot=reset,shutdown=poweroff,panic=shutdown,watchdog=reset
 -global ICH9-LPC.disable_s3=1
 -global ICH9-LPC.disable_s4=1
+-global apic-common.vapic=off
 -device {"driver":"vmgenid","guid":"22222222-2222-2222-2222-222222222222","id":"vmgenid"}
 -chardev socket,id=qmp,server=on,wait=off,fd=<qmp>
 -object {"chardev":"qmp","id":"monitor-qmp","qom-type":"monitor-qmp"}

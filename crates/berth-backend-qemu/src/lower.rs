@@ -33,7 +33,7 @@ pub(crate) const MACHINE_OPTIONS: [&str; 4] =
 /// Of a named CPU model. Otherwise the guest silently gets fewer features on a host that lacks some.
 pub(crate) const ENFORCE: &str = "enforce=on";
 /// Arguments that are the same for every VM.
-pub(crate) const FIXED: [(&str, &str); 4] = [
+pub(crate) const FIXED: [(&str, &str); 5] = [
     ("-rtc", "base=utc,driftfix=slew"),
     (
         "-action",
@@ -42,6 +42,9 @@ pub(crate) const FIXED: [(&str, &str); 4] = [
     // Nothing here could wake a sleeping guest up.
     ("-global", "ICH9-LPC.disable_s3=1"),
     ("-global", "ICH9-LPC.disable_s4=1"),
+    // A device that patches the guest's own code when asked to. Only 32-bit Windows gains from it,
+    // which does not start from this firmware.
+    ("-global", "apic-common.vapic=off"),
 ];
 /// The layout of the OVMF builds with 4 MiB of flash.
 const FIRMWARE: FirmwareAbi = FirmwareAbi {
