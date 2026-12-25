@@ -7,8 +7,9 @@ use berth_auth::{
 use berth_types::{Blake3, Epoch, FleetId, InviteId, Name, NodeId, UnixMillis};
 
 use crate::{
-    Assurance, Authority, Change, Genesis, HelloAudience, HelloSigner, MAX_HELLO_LIFETIME,
-    NodeRecord, Origin, PassiveObject, PeerHello, RelayRecord, Removed, RosterOp, Tombstone,
+    Assurance, Authority, Change, Genesis, HelloAudience, HelloSigner, InviteGrant,
+    MAX_HELLO_LIFETIME, NodeRecord, Origin, PassiveObject, PeerHello, RelayRecord, Removed,
+    RosterOp, Tombstone,
     state::{Spent, State, outdated},
 };
 
@@ -242,6 +243,15 @@ impl Roster {
         (self.buried.iter())
             .filter_map(|removed| self.chain.burial(removed))
             .collect()
+    }
+
+    /// Checks an invite before anybody uses it.
+    pub fn open_invite(
+        &self,
+        invite: &Signed<InviteGrant>,
+        now: UnixMillis,
+    ) -> Result<InviteGrant, RosterError> {
+        self.view.open_invite(invite, now)
     }
 
     pub fn invite_is_spent(&self, id: &InviteId) -> bool {
