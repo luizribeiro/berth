@@ -173,6 +173,26 @@
             },
             "type": "array"
           },
+          "reason": {
+            "default": null,
+            "description": "Why it is lost.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "since": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UnixMillis"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Since when it is in this state, as far as the node that runs the VM saw it."
+          },
           "state": {
             "$ref": "#/components/schemas/AgentState"
           },
@@ -1753,6 +1773,22 @@
         },
         "required": [
           "source"
+        ],
+        "type": "object"
+      },
+      "DiskStatus": {
+        "properties": {
+          "name": {
+            "$ref": "#/components/schemas/Name"
+          },
+          "serial": {
+            "description": "The guest sees it too, and it never changes. The names of the disks in a guest may.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "serial"
         ],
         "type": "object"
       },
@@ -4055,6 +4091,7 @@
               "home_unreachable",
               "no_capacity",
               "unavailable",
+              "agent_unavailable",
               "timeout",
               "unknown"
             ],
@@ -5381,6 +5418,17 @@
               }
             ]
           },
+          "givesUpAt": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UnixMillis"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When berth stops waiting for the guest, and cuts its power. Only for steps that wait for one."
+          },
           "name": {
             "type": "string"
           },
@@ -6354,6 +6402,13 @@
           "desiredPower": {
             "$ref": "#/components/schemas/DesiredPower"
           },
+          "disks": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/DiskStatus"
+            },
+            "type": "array"
+          },
           "expiresAt": {
             "anyOf": [
               {
@@ -6431,6 +6486,18 @@
           },
           "phase": {
             "$ref": "#/components/schemas/VmPhase"
+          },
+          "restartAt": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UnixMillis"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "When the node starts the VM again. The wait gets longer each time that the VM ends by itself."
           },
           "userDataDigest": {
             "anyOf": [
