@@ -10,7 +10,7 @@ use std::{
     path::{Path, PathBuf},
     process::{Command, Output, Stdio},
     sync::LazyLock,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use berth_hostfx::{
@@ -368,7 +368,10 @@ fn a_disk_that_changes_hands_during_the_start_is_not_opened() {
             .into_iter()
             .any(|file| fs::read_link(file.path()).is_ok_and(|to| to == held))
     };
+    let start = Instant::now();
     while !waits() {
+        let limit = Duration::from_secs(60);
+        assert!(start.elapsed() < limit, "it does not wait for the lock");
         std::thread::sleep(Duration::from_millis(5));
     }
     assert_eq!(read_start(host.paths(), &VM).unwrap(), None);
