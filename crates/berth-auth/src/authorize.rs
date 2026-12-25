@@ -1,3 +1,5 @@
+use std::fmt;
+
 use berth_types::{FleetId, Name, NodeId, UnixMillis, VmId};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -77,6 +79,8 @@ pub enum DenyCode {
     Expired,
     /// The permit was issued for another operation.
     WrongOp,
+    /// The policy has something that only a newer version of berth can enforce.
+    NeedsUpdate,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -100,6 +104,13 @@ impl Denied {
                 field: field.to_owned(),
             },
             format!("{field} is more than the grant allows"),
+        )
+    }
+
+    pub(crate) fn needs_update(what: impl fmt::Display) -> Self {
+        Self::new(
+            DenyCode::NeedsUpdate,
+            format!("this node cannot enforce {what}; update berth on it"),
         )
     }
 }
@@ -252,6 +263,7 @@ pub fn authorize(cx: &AuthContext<'_>, req: &AccessRequest<'_>) -> Result<Permit
         caller(cx, req)?
     };
     check_manager(cx, req, &reason)?;
+    limits_are_known(cx, req)?;
     let on_target = req.uses.iter().filter(|used| used.target == req.target);
     Ok(Permit {
         also: on_target.map(|used| used.privilege).collect(),
@@ -290,6 +302,19 @@ fn check_manager(
         return Ok(());
     }
     Err(denied)
+}
+
+/// A limit that is ignored is worse than an error. It binds everybody, so this comes after the
+/// question who may. What is there can still be seen, started, stopped and deleted.
+fn limits_are_known(cx: &AuthContext<'_>, req: &AccessRequest<'_>) -> Result<(), Denied> {
+    let uses = req.uses.iter().map(|used| (used.privilege, used.target));
+    let unknown = [(req.privilege, req.target)]
+        .into_iter()
+        .chain(uses)
+        .filter(|(privilege, _)| privilege.has_limits())
+        .filter_map(|(_, target)| target.project.as_ref())
+        .find_map(|project| cx.policy.unknown_limit(project));
+    unknown.map_or(Ok(()), |limit| Err(Denied::needs_update(limit)))
 }
 
 /// Decides about the few operations that need no privilege.
@@ -532,6 +557,9 @@ fn live_grant<'a>(
     holders: &[OwnerLink],
 ) -> Result<&'a GrantEntry, Denied> {
     let grant = (cx.policy.grants.get(name)).ok_or_else(|| no_grant("the grant is gone"))?;
+    if cx.policy.gives_nothing(PolicyKind::Grant, name) {
+        return Err(Denied::needs_update(format_args!("the grant {name}")));
+    }
     if grant.entry.spec.expires_at.is_some_and(|end| end <= cx.now) {
         return Err(no_grant("the grant has expired"));
     }

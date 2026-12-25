@@ -1,8 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use berth_auth::{
-    CLOCK_SKEW, DeviceSpec, Nodes, Policy, PolicyError, PolicyKind, PolicyObject, PolicySpec,
-    ProjectSpec, PublicKey, Signed, SignerId, TokenSpec, VerifyError,
+    CLOCK_SKEW, DeviceSpec, EVERYTHING, Nodes, Policy, PolicyError, PolicyKind, PolicyObject,
+    PolicySpec, ProjectSpec, PublicKey, Signed, SignerId, TokenSpec, VerifyError, lenient::Read,
 };
 use berth_types::{Blake3, Epoch, FleetId, InviteId, Labels, Name, NodeId, UnixMillis};
 
@@ -27,7 +27,8 @@ pub(crate) enum Spent {
 }
 
 /// What a chain of changes adds up to. It depends on the chain alone, so nodes that have the same
-/// chain agree on it, whatever else they have heard.
+/// chain agree on it, whatever else they have heard. One that runs an older version may know less
+/// of it, and then allows less.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct State {
     pub fleet: FleetId,
@@ -314,10 +315,30 @@ impl State {
     }
 
     fn put_policy(&mut self, object: &PolicyObject, at: UnixMillis) -> Result<(), RosterError> {
-        let spec = object.spec()?;
-        self.policy.check(&object.name, &spec, &self.facts)?;
+        let mut read = object.read();
+        if let Some(spec) = &read.value
+            && let Err(error) = self.policy.check(&object.name, spec, &self.facts)
+        {
+            if read.unknown.is_empty() {
+                if matches!(object.kind, PolicyKind::Device | PolicyKind::Token) {
+                    return Err(error.into());
+                }
+                // The home node refuses what breaks a rule. One that signs it has a newer version,
+                // with another rule, and whatever takes rights away may come after this.
+                read.unknown.insert(EVERYTHING.to_owned());
+            }
+            read.value = None;
+        }
+        let Some(spec) = &read.value else {
+            // A key that is not on record could not be revoked either.
+            if matches!(object.kind, PolicyKind::Device | PolicyKind::Token) {
+                return Err(RosterError::Outdated);
+            }
+            self.policy.put_read(object, read, at);
+            return Ok(());
+        };
         // The approval of a key was about one user.
-        let same_key = match &spec {
+        let same_key = match spec {
             PolicySpec::Device(new) => (self.policy.devices.get(&object.name)).is_some_and(|old| {
                 (old.spec.public_key, &old.spec.user) == (new.public_key, &new.user)
             }),
@@ -331,7 +352,7 @@ impl State {
                 "a key needs an approval of its own",
             ));
         }
-        self.policy.put(object, spec, at);
+        self.policy.put_read(object, read, at);
         Ok(())
     }
 
@@ -398,7 +419,12 @@ impl State {
     ) -> Result<(), RosterError> {
         let user = key.owner.user();
         if !self.policy.users.contains_key(user) {
-            return Err(unknown(user));
+            let unread = self.policy.contains(PolicyKind::User, user);
+            return Err(if unread {
+                RosterError::Outdated
+            } else {
+                unknown(user)
+            });
         }
         let is_token = matches!(key.owner, KeyOwner::Token { .. });
         if is_token && key.roles_ceiling.is_some() {
@@ -455,13 +481,15 @@ impl State {
         at: UnixMillis,
     ) -> Result<(), RosterError> {
         let id = key.id();
-        let (holder, known) = match &id {
+        let (kind, holder, known) = match &id {
             SignerId::Token(id) => (
+                PolicyKind::Token,
                 (self.policy.tokens.get(&key.name))
                     .map(|token| (SignerId::Token(token.spec.id()), token.revoked)),
                 self.policy.token(id).is_some(),
             ),
             SignerId::Device(id) => (
+                PolicyKind::Device,
                 (self.policy.devices.get(&key.name))
                     .map(|device| (SignerId::Device(device.spec.id()), device.revoked)),
                 self.policy.device(id).is_some(),
@@ -469,11 +497,14 @@ impl State {
             SignerId::Node(_) => return Err(RosterError::BadEvidence("a node is not a key")),
         };
         let mut roles = Vec::new();
+        let mut unread = BTreeSet::new();
         match holder {
             Some((holder, revoked)) if holder == id => {
                 if revoked || !by_authority {
                     return Err(exists(&key.name));
                 }
+                // The approval may not have been about that part, as it is not about the roles.
+                unread = self.policy.unknown_in(kind, &key.name).cloned().collect();
                 if let Some(token) = self.policy.tokens.get(&key.name) {
                     roles.clone_from(&token.spec.roles);
                 }
@@ -503,7 +534,11 @@ impl State {
         };
         self.policy.check(&key.name, &spec, &self.facts)?;
         let object = PolicyObject::new(key.name.clone(), Labels::default(), None, &spec)?;
-        self.policy.put(&object, spec, at);
+        let read = Read {
+            value: Some(spec),
+            unknown: unread,
+        };
+        self.policy.put_read(&object, read, at);
         self.assurance.insert(id, key.assurance);
         Ok(())
     }
@@ -545,17 +580,20 @@ impl State {
         at: UnixMillis,
     ) -> Result<&DeviceSpec, RosterError> {
         let user_is_active = (self.policy.users.get(user)).is_some_and(|user| !user.spec.disabled);
-        (self.policy.devices.values())
-            .filter(|device| user_is_active && !device.revoked)
-            .map(|device| &device.spec)
-            .find(|device| {
-                device.public_key == *key
-                    && device.user == *user
-                    && device.expires_at.is_none_or(|end| end > at)
+        let (name, device) = (self.policy.devices.iter())
+            .filter(|(_, device)| user_is_active && !device.revoked)
+            .find(|(_, device)| {
+                device.spec.public_key == *key
+                    && device.spec.user == *user
+                    && device.spec.expires_at.is_none_or(|end| end > at)
             })
             .ok_or(RosterError::BadEvidence(
                 "signed by neither an authority nor a device of the user",
-            ))
+            ))?;
+        if self.policy.gives_nothing(PolicyKind::Device, name) {
+            return Err(RosterError::Outdated);
+        }
+        Ok(&device.spec)
     }
 
     /// An invite that somebody could still use.
@@ -1427,8 +1465,8 @@ mod tests {
             );
         }
         let result = lab
-            .clone()
-            .try_push(HOME, put("x", &PolicySpec::Acl(stranger)));
+            .roster()
+            .check(&put("x", &PolicySpec::Acl(stranger)), NOW);
         assert!(matches!(result, Err(RosterError::Policy(_))), "{result:?}");
     }
 
@@ -1518,6 +1556,131 @@ mod tests {
         assert_eq!(roster.apply(&from(HOME)), Err(RosterError::Outdated));
         assert_eq!(roster.apply(&from(NOBODY)), Err(RosterError::NotAllowed));
         assert_eq!(roster, *lab.roster());
+    }
+
+    fn raw(kind: PolicyKind, called: &str, spec_json: &str) -> RosterOp {
+        RosterOp::PutPolicy(Box::new(PolicyObject {
+            kind,
+            name: name(called),
+            labels: Labels::default(),
+            managed_by: None,
+            spec_json: spec_json.into(),
+            resolved_json: Vec::new(),
+        }))
+    }
+
+    #[test]
+    fn an_object_from_a_newer_version_does_not_stop_the_chain() {
+        let mut lab = Lab::new();
+        let device = device("alice", "alice-phone", 30);
+        for by_a_caller in [
+            raw(PolicyKind::Project, "lab", r#"{"quota":{"vms":3}}"#),
+            raw(PolicyKind::User, "bob", "[]"),
+        ] {
+            let checked = lab.roster().check(&by_a_caller, NOW);
+            assert_eq!(checked, Err(RosterError::Outdated));
+            lab.push(HOME, by_a_caller);
+        }
+        lab.push(
+            HOME,
+            raw(
+                PolicyKind::Group,
+                "crew",
+                r#"{"members":["bob"],"until":9}"#,
+            ),
+        );
+        // Whatever refers to it is stored as well.
+        lab.push(
+            HOME,
+            raw(
+                PolicyKind::Acl,
+                "crew",
+                r#"{"path":"/","role":"admin","subject":{"group":"crew"}}"#,
+            ),
+        );
+
+        let set_node = RosterOp::SetNode {
+            node: node(ATTIC),
+            name: name("attic"),
+            labels: Labels::default(),
+            pools: BTreeSet::new(),
+            explicit_only: false,
+        };
+        let binding = lab.binding(ROOT, &device);
+        for gives in [a_role(), set_node, add_key(&device, binding)] {
+            let checked = lab.roster().check(&gives, NOW);
+            assert_eq!(checked, Err(RosterError::Outdated), "{gives:?}");
+        }
+        let takes = [
+            RosterOp::RevokeKey { id: device_id(BOB) },
+            RosterOp::DeletePolicy {
+                kind: PolicyKind::User,
+                name: name("bob"),
+            },
+            RosterOp::DeletePolicy {
+                kind: PolicyKind::Group,
+                name: name("crew"),
+            },
+            RosterOp::DeletePolicy {
+                kind: PolicyKind::Project,
+                name: name("lab"),
+            },
+        ];
+        for takes in takes {
+            lab.roster().check(&takes, NOW).unwrap();
+            lab.push(HOME, takes);
+        }
+        lab.roster().check(&a_role(), NOW).unwrap();
+    }
+
+    #[test]
+    fn a_rule_that_a_newer_version_loosened_does_not_stop_the_chain() {
+        let role = |spec| raw(PolicyKind::Role, "own", spec);
+        let entry = |spec| raw(PolicyKind::Acl, "own", spec);
+        for op in [
+            role(r#"{"privileges":["self.read"]}"#),
+            entry(r#"{"path":"/","role":"auditor","subject":{"user":"bob"}}"#),
+        ] {
+            let mut lab = Lab::new();
+            let checked = lab.roster().check(&op, NOW);
+            assert!(matches!(checked, Err(RosterError::Policy(_))), "{op:?}");
+            let RosterOp::PutPolicy(object) = &op else {
+                unreachable!()
+            };
+            let kind = object.kind;
+            lab.push(HOME, op);
+            assert!(lab.roster().policy().gives_nothing(kind, &name("own")));
+            let SignerId::Device(id) = device_id(BOB) else {
+                unreachable!()
+            };
+            let revoke = SignerId::Device(id);
+            lab.push(HOME, RosterOp::RevokeKey { id: revoke });
+            let roster = lab.roster();
+            assert!(roster.policy().device(&id).unwrap().1.revoked);
+        }
+    }
+
+    #[test]
+    fn a_device_with_an_unknown_limit_approves_nothing_and_keeps_the_limit() {
+        let mut lab = Lab::new();
+        let laptop = device("bob", "bob-laptop", BOB);
+        let mut spec = serde_json::to_value(device_spec(&laptop)).unwrap();
+        spec["hours"] = serde_json::json!([9, 17]);
+        lab.push(
+            HOME,
+            raw(PolicyKind::Device, "bob-laptop", &spec.to_string()),
+        );
+
+        let phone = device("bob", "bob-phone", 30);
+        let op = add_key(&phone, lab.binding(BOB, &phone));
+        let change = sign(HOME, &lab.change(op));
+        let mut roster = lab.roster().clone();
+        assert_eq!(roster.apply(&change), Err(RosterError::Outdated));
+
+        // Nobody said anything about the limit when they approved the key again.
+        lab.push(HOME, add_key(&laptop, lab.binding(ROOT, &laptop)));
+        let policy = lab.roster().policy();
+        assert!(policy.gives_nothing(PolicyKind::Device, &name("bob-laptop")));
     }
 
     #[test]

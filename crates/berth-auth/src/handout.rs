@@ -152,6 +152,7 @@ pub fn check_policy_change(
             projects,
             approval,
         } => {
+            everything_is_known(cx.policy)?;
             let spec = object.spec().map_err(|error| refused(&error))?;
             (policy.check(&object.name, &spec, cx.nodes)).map_err(|error| refused(&error))?;
             if let PolicySpec::Grant { spec, resolved } = &spec {
@@ -214,6 +215,18 @@ pub fn check_policy_change(
     Ok(())
 }
 
+/// Whether a change gives away too much cannot be judged by somebody who does not know everything
+/// that is there.
+fn everything_is_known(policy: &Policy) -> Result<(), Denied> {
+    policy
+        .unknown()
+        .next()
+        .map_or(Ok(()), |(kind, name, path)| {
+            let what = format_args!("{path} of the {kind} {name}");
+            Err(Denied::needs_update(what))
+        })
+}
+
 /// Pools and names decide who controls a node, so changing them hands out rights as well.
 pub fn check_node_change(
     cx: &AuthContext<'_>,
@@ -221,6 +234,7 @@ pub fn check_node_change(
     before: &NodeFacts,
     after: &NodeFacts,
 ) -> Result<(), Denied> {
+    everything_is_known(cx.policy)?;
     let at = UnixMillis(0);
     let writer = Writer::new(cx, by, Rights::of(cx, by)?, at);
     let taken = node_named(cx.nodes, &after.name).is_some_and(|other| other.id != before.id);

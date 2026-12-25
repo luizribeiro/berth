@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use crate::{
     BuiltinRole, Ceilings, Creator, GUEST_GRANTABLE, NodeCeiling, NodeRef, Nodes, PrivilegeSet,
     PublicKey, ScopePath,
+    lenient::{self, Read, prune},
 };
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -41,7 +42,11 @@ pub struct RoleSpec {
 
 /// Guests never appear here: they only get grants.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[serde(
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
 pub enum Subject {
     User(Name),
     Group(Name),
@@ -178,6 +183,9 @@ pub struct Policy {
     pub tokens: BTreeMap<Name, PolicyEntry<TokenSpec>>,
     pub devices: BTreeMap<Name, PolicyEntry<DeviceSpec>>,
     pub grants: BTreeMap<Name, GrantEntry>,
+    /// Paths that this version does not know, of the objects that have any. An object that only
+    /// has a name here could not be read at all.
+    pub unknown: BTreeMap<PolicyKind, BTreeMap<Name, BTreeSet<String>>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -338,7 +346,57 @@ impl PolicyObject {
             },
         })
     }
+
+    /// Reads an object that the home node signed. Only a newer version signs what this one cannot
+    /// read, so that is left out and named. The value is `None` if too little remains.
+    pub fn read(&self) -> Read<Option<PolicySpec>> {
+        if let Ok(spec) = self.spec() {
+            return Read {
+                value: Some(spec),
+                unknown: BTreeSet::new(),
+            };
+        }
+        let mut unknown = BTreeSet::new();
+        let value = self.pruned(&mut unknown).and_then(|known| known.spec());
+        if value.is_err() && unknown.is_empty() {
+            unknown.insert(EVERYTHING.to_owned());
+        }
+        Read {
+            value: value.ok(),
+            unknown,
+        }
+    }
+
+    fn pruned(&self, unknown: &mut BTreeSet<String>) -> Result<Self, PolicyError> {
+        let prune = match self.kind {
+            PolicyKind::Project => prune::<ProjectSpec>,
+            PolicyKind::User => prune::<UserSpec>,
+            PolicyKind::Group => prune::<GroupSpec>,
+            PolicyKind::Role => prune::<RoleSpec>,
+            PolicyKind::Acl => prune::<AclSpec>,
+            PolicyKind::Token => prune::<TokenSpec>,
+            PolicyKind::Device => prune::<DeviceSpec>,
+            PolicyKind::Grant => prune::<GrantSpec>,
+        };
+        let (spec, paths) = prune(read(self.kind, &self.spec_json)?);
+        unknown.extend(paths);
+        let mut resolved_json = self.resolved_json.clone();
+        if self.kind == PolicyKind::Grant {
+            let (resolved, paths) =
+                lenient::prune::<GrantResolved>(read(self.kind, &self.resolved_json)?);
+            unknown.extend(paths.into_iter().map(|path| format!("resolved.{path}")));
+            resolved_json = resolved.to_string().into_bytes();
+        }
+        Ok(Self {
+            spec_json: spec.to_string().into_bytes(),
+            resolved_json,
+            ..self.clone()
+        })
+    }
 }
+
+/// Stands for an object that nothing could be made of, in the place of a path.
+pub const EVERYTHING: &str = "*";
 
 /// Replaces the spec of an entry, or adds the entry.
 fn put<S>(
@@ -365,13 +423,61 @@ impl<S> PolicyEntry<S> {
     }
 }
 
+/// The part of a path before the first field or member below it.
+fn section(path: &str) -> &str {
+    path.split(['.', '[']).next().unwrap_or(path)
+}
+
+/// Whether something unknown in a project can be a limit. Defaults only fill in what nobody said.
+fn may_limit(path: &str) -> bool {
+    section(path) != "defaults"
+}
+
 impl Policy {
+    /// Everything that a newer version wrote and this one does not know.
+    pub fn unknown(&self) -> impl Iterator<Item = (PolicyKind, &Name, &str)> {
+        self.unknown.iter().flat_map(|(kind, objects)| {
+            objects.iter().flat_map(move |(name, paths)| {
+                let paths = paths.iter().map(String::as_str);
+                paths.map(move |path| (*kind, name, path))
+            })
+        })
+    }
+
+    /// The paths of one object that this version does not know.
+    pub fn unknown_in(&self, kind: PolicyKind, name: &Name) -> impl Iterator<Item = &String> {
+        let paths = self.unknown.get(&kind).and_then(|names| names.get(name));
+        paths.into_iter().flatten()
+    }
+
+    /// Something in the policy that may be a limit on the project, and that only a newer version can
+    /// enforce.
+    pub fn unknown_limit(&self, project: &Name) -> Option<String> {
+        (self.unknown_in(PolicyKind::Project, project))
+            .find(|path| may_limit(path))
+            .map(|path| format!("{path} of the project {project}"))
+    }
+
+    /// Whether an object holds something unknown that may be a condition of what it gives. A
+    /// privilege in a role is none: the role gives the others all the same.
+    pub fn gives_nothing(&self, kind: PolicyKind, name: &Name) -> bool {
+        (self.unknown_in(kind, name))
+            .any(|path| kind != PolicyKind::Role || !path.starts_with("privileges["))
+    }
+
+    /// Whether somebody may act as the user.
+    pub fn has_live_user(&self, name: &Name) -> bool {
+        let user = self.users.get(name);
+        user.is_some_and(|user| !user.spec.disabled) && !self.gives_nothing(PolicyKind::User, name)
+    }
+
     /// The privileges of a role. A role that does not exist has none.
     pub fn role(&self, name: &Name) -> PrivilegeSet {
         BuiltinRole::named(name).map_or_else(
             || {
                 self.roles
                     .get(name)
+                    .filter(|_| !self.gives_nothing(PolicyKind::Role, name))
                     .map(|role| role.spec.privileges.clone())
                     .unwrap_or_default()
             },
@@ -413,12 +519,12 @@ impl Policy {
     /// Checks an object on its own and against the objects it refers to.
     pub fn check(&self, name: &Name, spec: &PolicySpec, nodes: &Nodes) -> Result<(), PolicyError> {
         let user = |name: &Name| {
-            (self.users.contains_key(name))
+            (self.contains(PolicyKind::User, name))
                 .then_some(())
                 .ok_or_else(|| PolicyError::unknown("user", name))
         };
         let role = |name: &Name| {
-            (self.roles.contains_key(name) || BuiltinRole::named(name).is_some())
+            (self.contains(PolicyKind::Role, name) || BuiltinRole::named(name).is_some())
                 .then_some(())
                 .ok_or_else(|| PolicyError::unknown("role", name))
         };
@@ -476,7 +582,7 @@ impl Policy {
                 place(&spec.path)?;
                 match &spec.subject {
                     Subject::User(name) => user(name),
-                    Subject::Group(name) => (self.groups.contains_key(name))
+                    Subject::Group(name) => (self.contains(PolicyKind::Group, name))
                         .then_some(())
                         .ok_or_else(|| PolicyError::unknown("group", name)),
                     Subject::Token(name) => (self.tokens.contains_key(name))
@@ -525,7 +631,7 @@ impl Policy {
     }
 
     fn check_grant(&self, spec: &GrantSpec, resolved: &GrantResolved) -> Result<(), PolicyError> {
-        if !self.projects.contains_key(&spec.project) {
+        if !self.contains(PolicyKind::Project, &spec.project) {
             return Err(PolicyError::unknown("project", &spec.project));
         }
         if spec.privileges.iter().any(|p| !GUEST_GRANTABLE.contains(p)) {
@@ -549,6 +655,46 @@ impl Policy {
         Ok(())
     }
 
+    /// Stores what could be read of an object that a newer version wrote. An entry that it would
+    /// replace stays when nothing could be read, and gives nothing from then on.
+    pub fn put_read(
+        &mut self,
+        object: &PolicyObject,
+        read: Read<Option<PolicySpec>>,
+        at: UnixMillis,
+    ) {
+        if let Some(spec) = read.value {
+            self.put(object, spec, at);
+        }
+        if !read.unknown.is_empty() {
+            let names = self.unknown.entry(object.kind).or_default();
+            names.insert(object.name.clone(), read.unknown);
+        }
+    }
+
+    fn forget_unknown(&mut self, kind: PolicyKind, name: &Name) {
+        if let Some(names) = self.unknown.get_mut(&kind) {
+            names.remove(name);
+            if names.is_empty() {
+                self.unknown.remove(&kind);
+            }
+        }
+    }
+
+    /// Runs a change that drops entries, and forgets what was unknown in those.
+    fn dropping(&mut self, change: impl FnOnce(&mut Self)) {
+        let mut watched: Vec<_> = (self.unknown())
+            .map(|(kind, name, _)| (kind, name.clone()))
+            .collect();
+        watched.retain(|(kind, name)| self.has_entry(*kind, name));
+        change(self);
+        for (kind, name) in watched {
+            if !self.has_entry(kind, &name) {
+                self.forget_unknown(kind, &name);
+            }
+        }
+    }
+
     /// Stores an object that [`Policy::check`] accepts.
     pub fn put(&mut self, object: &PolicyObject, spec: PolicySpec, at: UnixMillis) {
         if self.contains(object.kind, &object.name) && self.introduces_key(&object.name, &spec) {
@@ -560,6 +706,7 @@ impl Policy {
                 _ => {}
             }
         }
+        self.forget_unknown(object.kind, &object.name);
         match spec {
             PolicySpec::Project(spec) => put(&mut self.projects, object, spec, at),
             PolicySpec::User(spec) => put(&mut self.users, object, spec, at),
@@ -578,6 +725,10 @@ impl Policy {
     }
 
     pub fn contains(&self, kind: PolicyKind, name: &Name) -> bool {
+        self.has_entry(kind, name) || self.unknown_in(kind, name).next().is_some()
+    }
+
+    fn has_entry(&self, kind: PolicyKind, name: &Name) -> bool {
         match kind {
             PolicyKind::Project => self.projects.contains_key(name),
             PolicyKind::User => self.users.contains_key(name),
@@ -593,6 +744,14 @@ impl Policy {
     /// Removes an object and every right that was given to it or on it, so that a later object of
     /// the same name starts with nothing. Keys are revoked and stay on record.
     pub fn delete(&mut self, kind: PolicyKind, name: &Name) {
+        self.dropping(|policy| policy.delete_entries(kind, name));
+        // A key stays on record, with what is unknown about it.
+        if !matches!(kind, PolicyKind::Token | PolicyKind::Device) {
+            self.forget_unknown(kind, name);
+        }
+    }
+
+    fn delete_entries(&mut self, kind: PolicyKind, name: &Name) {
         match kind {
             PolicyKind::Project => {
                 self.projects.remove(name);
@@ -662,6 +821,10 @@ impl Policy {
     /// Drops everything that is said about a removed node. Its name may be given to another
     /// machine, and the machine itself may join again. Neither must inherit any of it.
     pub fn forget_node(&mut self, id: NodeId, name: &Name) {
+        self.dropping(|policy| policy.forget_node_in_entries(id, name));
+    }
+
+    fn forget_node_in_entries(&mut self, id: NodeId, name: &Name) {
         for user in self.users.values_mut() {
             user.spec.local_uids.remove(name);
         }

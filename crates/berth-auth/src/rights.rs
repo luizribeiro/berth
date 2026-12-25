@@ -4,7 +4,8 @@ use berth_types::{Name, NodeId, TokenId, UnixMillis};
 
 use crate::{
     AllowReason, AuthContext, BuiltinRole, Creator, Denied, DenyCode, Policy, PolicyEntry,
-    Principal, Privilege, PrivilegeSet, ScopePath, Subject, Target, TargetKind, TokenSpec, UserVia,
+    PolicyKind, Principal, Privilege, PrivilegeSet, ScopePath, Subject, Target, TargetKind,
+    TokenSpec, UserVia,
 };
 
 /// The one service that has a role without an ACL entry, on the node it runs on.
@@ -58,6 +59,14 @@ pub(crate) fn live(
     Ok(())
 }
 
+/// A key that a newer version of berth knows a condition of is good for nothing here.
+fn readable(policy: &Policy, kind: PolicyKind, name: &Name) -> Result<(), Denied> {
+    if policy.gives_nothing(kind, name) {
+        return Err(Denied::needs_update(format_args!("the {kind} {name}")));
+    }
+    Ok(())
+}
+
 impl Rights {
     /// Step 1 of [`crate::authorize`] and what the principal holds. Fails when it is not live.
     pub fn of(cx: &AuthContext<'_>, who: &Principal) -> Result<Self, Denied> {
@@ -65,13 +74,13 @@ impl Rights {
             Principal::User { user, via } => {
                 let ceiling = match via {
                     UserVia::Device(id) => {
-                        let device = cx.policy.device(id).map(|(_, device)| device);
-                        let device = device
-                            .filter(|device| device.spec.user == *user)
+                        let (name, device) = (cx.policy.device(id))
+                            .filter(|(_, device)| device.spec.user == *user)
                             .ok_or_else(|| {
                                 Denied::new(DenyCode::Revoked, "the device is not the user's")
                             })?;
                         live(device.revoked, device.spec.expires_at, cx.now)?;
+                        readable(cx.policy, PolicyKind::Device, name)?;
                         (device.spec)
                             .roles_ceiling
                             .as_ref()
@@ -218,7 +227,9 @@ pub(crate) fn own_role(role: &Name) -> Option<Name> {
 
 pub(crate) fn entries(policy: &Policy, matches: impl Fn(&Subject) -> bool) -> Vec<Holding> {
     (policy.acl.iter())
-        .filter(|(_, acl)| matches(&acl.spec.subject))
+        .filter(|(name, acl)| {
+            matches(&acl.spec.subject) && !policy.gives_nothing(PolicyKind::Acl, name)
+        })
         .map(|(name, acl)| Holding {
             source: name.clone(),
             to: Some(acl.spec.subject.clone()),
@@ -231,8 +242,7 @@ pub(crate) fn entries(policy: &Policy, matches: impl Fn(&Subject) -> bool) -> Ve
 }
 
 fn of_user(policy: &Policy, user: &Name) -> Result<Vec<Holding>, Denied> {
-    let known = policy.users.get(user);
-    if known.is_none_or(|entry| entry.spec.disabled) {
+    if !policy.has_live_user(user) {
         return Err(Denied::new(
             DenyCode::Disabled,
             format!("the user {user} is disabled or gone"),
@@ -247,6 +257,7 @@ pub(crate) fn entries_for_user(policy: &Policy, user: &Name) -> Vec<Holding> {
         Subject::User(name) => name == user,
         Subject::Group(name) => {
             (policy.groups.get(name)).is_some_and(|group| group.spec.members.contains(user))
+                && !policy.gives_nothing(PolicyKind::Group, name)
         }
         Subject::Token(_) | Subject::Service { .. } => false,
     })
@@ -278,6 +289,7 @@ fn of_token(cx: &AuthContext<'_>, id: &TokenId, owner: Option<&Name>) -> Result<
         .filter(|(_, token)| owner.is_none_or(|owner| *owner == token.spec.owner))
         .ok_or_else(|| Denied::new(DenyCode::Revoked, "the token is gone"))?;
     live(token.revoked, token.spec.expires_at, cx.now)?;
+    readable(cx.policy, PolicyKind::Token, name)?;
     let given = given_to_token(cx.policy, name, token);
     Ok(Rights::Held {
         layers: vec![of_user(cx.policy, &token.spec.owner)?, given],

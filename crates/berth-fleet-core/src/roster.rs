@@ -140,6 +140,20 @@ impl Roster {
     /// Whether the home node may sign this. It refuses what a buried key approved, which no other
     /// node can do once the change is in the chain, because a chain means the same to all.
     pub fn check(&self, op: &RosterOp, at: UnixMillis) -> Result<(), RosterError> {
+        // Whether a right may be given cannot be judged with half of the policy unread. Taking one
+        // away is always safe. The pools of a node decide who controls it.
+        let gives = matches!(
+            op,
+            RosterOp::PutPolicy(_) | RosterOp::AddKey { .. } | RosterOp::SetNode { .. }
+        );
+        if gives && self.view.policy.unknown().next().is_some() {
+            return Err(RosterError::Outdated);
+        }
+        if let RosterOp::PutPolicy(object) = op {
+            // What is unknown is only taken over from others.
+            let spec = object.spec()?;
+            (self.chain.policy).check(&object.name, &spec, &self.chain.facts)?;
+        }
         match op {
             RosterOp::AddNode { .. } | RosterOp::AddKey { .. } => {
                 self.view.clone().perform_as_home(op.clone(), at)
@@ -292,8 +306,9 @@ impl Roster {
 
     fn live_key(&self, id: &SignerId, now: UnixMillis) -> Result<PublicKey, RosterError> {
         let record = self.key(id).ok_or(VerifyError::UnknownSigner)?;
-        let owner = (record.owner.as_ref()).and_then(|owner| self.view.policy.users.get(owner));
-        if record.revoked || owner.is_none_or(|owner| owner.spec.disabled) {
+        let owner = record.owner.as_ref();
+        let lives = owner.is_some_and(|owner| self.view.policy.has_live_user(owner));
+        if record.revoked || !lives {
             return Err(VerifyError::Revoked.into());
         }
         if record.not_after.is_some_and(|end| end <= now) {

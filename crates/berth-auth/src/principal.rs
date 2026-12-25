@@ -95,7 +95,11 @@ impl WorkloadId {
 
 /// Whoever is answerable for a VM or a grant. Outlives the credential that was used.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[serde(
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
 pub enum Creator {
     Subject(Subject),
     LocalAdmin { node: NodeId, uid: u32 },

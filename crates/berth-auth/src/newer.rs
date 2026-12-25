@@ -1,0 +1,413 @@
+//! What this version makes of a policy that a newer one wrote.
+
+use berth_types::{Labels, Name};
+use serde_json::{Value, json};
+
+use crate::{
+    AccessRequest, DenyCode, GuestExposure, PolicyChange, PolicyError, PolicyKind, PolicyObject,
+    PolicySpec, Principal, Privilege, Subject, Target, authorize, check_policy_change,
+    effective_on,
+    testing::{
+        NOW, World, acl, chain, demand, grant, guest, name, node, on_device, root_on, token_id,
+        user, vm,
+    },
+};
+
+/// Every kind of object is in use: carol gets something through a group and through a role.
+fn world() -> World {
+    let mut world = World::new();
+    let carol = json!({ "displayName": "Carol", "localUids": { "home": 1003 } });
+    put(&mut world, PolicyKind::User, "carol", &carol);
+    let crew = json!({ "members": ["carol"] });
+    put(&mut world, PolicyKind::Group, "crew", &crew);
+    world.role("hands", &[Privilege::VmExec, Privilege::VmRead]);
+    world.put(
+        "crew",
+        acl("/projects/lab", Subject::Group(name("crew")), "hands", true),
+    );
+    world.put(
+        "ci",
+        acl("/projects/lab", Subject::Token(name("ci")), "hands", true),
+    );
+    world
+}
+
+fn object(kind: PolicyKind, called: &str, spec: &Value) -> PolicyObject {
+    PolicyObject {
+        kind,
+        name: name(called),
+        labels: Labels::default(),
+        managed_by: None,
+        spec_json: spec.to_string().into_bytes(),
+        resolved_json: Vec::new(),
+    }
+}
+
+fn put(world: &mut World, kind: PolicyKind, called: &str, spec: &Value) {
+    let object = object(kind, called, spec);
+    world.policy.put_read(&object, object.read(), NOW);
+}
+
+/// The object as the home node would sign it.
+fn signed(world: &World, kind: PolicyKind, called: &Name) -> PolicyObject {
+    let policy = &world.policy;
+    let spec = match kind {
+        PolicyKind::Project => PolicySpec::Project(policy.projects[called].spec.clone()),
+        PolicyKind::User => PolicySpec::User(policy.users[called].spec.clone()),
+        PolicyKind::Group => PolicySpec::Group(policy.groups[called].spec.clone()),
+        PolicyKind::Role => PolicySpec::Role(policy.roles[called].spec.clone()),
+        PolicyKind::Acl => PolicySpec::Acl(policy.acl[called].spec.clone()),
+        PolicyKind::Token => PolicySpec::Token(policy.tokens[called].spec.clone()),
+        PolicyKind::Device => PolicySpec::Device(policy.devices[called].spec.clone()),
+        PolicyKind::Grant => PolicySpec::Grant {
+            spec: Box::new(policy.grants[called].entry.spec.clone()),
+            resolved: policy.grants[called].resolved.clone(),
+        },
+    };
+    PolicyObject::new(called.clone(), Labels::default(), None, &spec).unwrap()
+}
+
+fn principals() -> Vec<Principal> {
+    let mut all: Vec<_> = ["alice", "bob", "eve"].map(on_device).into();
+    all.push(Principal::Token {
+        id: token_id("ci"),
+        name: name("ci"),
+        owner: name("bob"),
+    });
+    all.push(Principal::User {
+        user: name("carol"),
+        via: crate::UserVia::LocalSocket {
+            node: node(1),
+            uid: 1003,
+        },
+    });
+    all.push(Principal::Workload(guest(&[(1, 1)])));
+    all.push(root_on(1));
+    all
+}
+
+fn a_vm() -> Target {
+    let chain = chain(&[(1, 1), (2, 1)]);
+    Target::vm(vm(2), node(1), name("lab"), chain)
+}
+
+/// Who may do what to a VM of the project `lab`, a child of VM 1.
+fn allowed(world: &World) -> Vec<(usize, Privilege)> {
+    let target = a_vm();
+    let decide = |who: &Principal, privilege| {
+        let request = AccessRequest {
+            op: "test",
+            privilege,
+            guest: GuestExposure::Granted,
+            principal: who,
+            target: &target,
+            uses: &[],
+            demand: None,
+            grant: None,
+            manager: None,
+        };
+        authorize(&world.cx(), &request).is_ok()
+    };
+    let who = principals();
+    (who.iter().enumerate())
+        .flat_map(|(at, who)| {
+            Privilege::ALL
+                .iter()
+                .map(move |privilege| (at, who, *privilege))
+        })
+        .filter(|(_, who, privilege)| decide(who, *privilege))
+        .map(|(at, _, privilege)| (at, privilege))
+        .collect()
+}
+
+fn is_subset<T: PartialEq>(less: &[T], more: &[T]) -> bool {
+    less.iter().all(|one| more.contains(one))
+}
+
+/// Calls `with` for every place in the value where a newer version could have added a field.
+fn each_struct(value: &Value, with: &mut impl FnMut(Value)) {
+    fn walk(at: &mut Vec<String>, value: &Value, all: &Value, with: &mut impl FnMut(Value)) {
+        match value {
+            Value::Object(fields) => {
+                let mut changed = all.clone();
+                let here = format!("/{}", at.join("/"));
+                let here = if at.is_empty() { "" } else { &here };
+                changed.pointer_mut(here).unwrap()["later"] = json!({ "only": "sundays" });
+                with(changed);
+                for (name, field) in fields {
+                    at.push(name.clone());
+                    walk(at, field, all, with);
+                    at.pop();
+                }
+            }
+            Value::Array(items) => {
+                for (index, item) in items.iter().enumerate() {
+                    at.push(index.to_string());
+                    walk(at, item, all, with);
+                    at.pop();
+                }
+            }
+            _ => {}
+        }
+    }
+    walk(&mut Vec::new(), value, value, with);
+}
+
+const OBJECTS: [(PolicyKind, &str); 13] = [
+    (PolicyKind::Project, "lab"),
+    (PolicyKind::User, "alice"),
+    (PolicyKind::User, "bob"),
+    (PolicyKind::User, "carol"),
+    (PolicyKind::Group, "crew"),
+    (PolicyKind::Role, "hands"),
+    (PolicyKind::Acl, "admins"),
+    (PolicyKind::Acl, "crew"),
+    (PolicyKind::Acl, "ci"),
+    (PolicyKind::Token, "ci"),
+    (PolicyKind::Device, "bob"),
+    (PolicyKind::Device, "eve"),
+    (PolicyKind::Grant, "agents"),
+];
+
+#[test]
+fn something_unknown_never_gives_anybody_more() {
+    let before = world();
+    let could = allowed(&before);
+    let mut places = 0;
+    for (kind, called) in OBJECTS {
+        let whole = signed(&before, kind, &name(called));
+        let mut check = |object: PolicyObject| {
+            places += 1;
+            let mut world = before.clone();
+            assert!(object.spec().is_err(), "a caller must not send {object:?}");
+            world.policy.put_read(&object, object.read(), NOW);
+            let can = allowed(&world);
+            assert!(is_subset(&can, &could), "{kind} {called}");
+            if could.len() == can.len() {
+                // Eve has no rights that could go.
+                assert_eq!(called, "eve", "{kind} {called}: {object:?}");
+            }
+            assert!(
+                world
+                    .policy
+                    .unknown()
+                    .any(|(of, at, _)| (of, at.as_str()) == (kind, called))
+            );
+
+            // The next version of the object that is known in full brings everything back.
+            world.policy.put(&whole, whole.spec().unwrap(), NOW);
+            assert_eq!(allowed(&world), could, "{kind} {called}");
+            assert_eq!(world.policy.unknown().count(), 0);
+        };
+        each_struct(
+            &serde_json::from_slice(&whole.spec_json).unwrap(),
+            &mut |spec| {
+                check(PolicyObject {
+                    spec_json: spec.to_string().into_bytes(),
+                    ..whole.clone()
+                });
+            },
+        );
+        if kind == PolicyKind::Grant {
+            each_struct(
+                &serde_json::from_slice(&whole.resolved_json).unwrap(),
+                &mut |resolved| {
+                    check(PolicyObject {
+                        resolved_json: resolved.to_string().into_bytes(),
+                        ..whole.clone()
+                    });
+                },
+            );
+        }
+        // Not a single field of it makes sense here.
+        check(PolicyObject {
+            spec_json: b"7".to_vec(),
+            ..whole.clone()
+        });
+    }
+    assert!(places > 30, "{places}");
+}
+
+#[test]
+fn a_privilege_that_nobody_knows_leaves_the_others() {
+    let mut world = world();
+    let could = allowed(&world);
+    let hands = json!({ "privileges": ["vm.exec", "vm.migrate", "vm.read"] });
+    put(&mut world, PolicyKind::Role, "hands", &hands);
+    assert_eq!(allowed(&world), could);
+    let unknown: Vec<_> = world.policy.unknown().map(|(_, _, path)| path).collect();
+    assert_eq!(unknown, ["privileges[vm.migrate]"]);
+}
+
+#[test]
+fn a_default_that_nobody_knows_is_ignored_and_a_limit_is_not() {
+    let known = world();
+    let could = allowed(&known);
+    let mut world = known.clone();
+    put(
+        &mut world,
+        PolicyKind::Project,
+        "lab",
+        &json!({ "defaults": { "agent": "off" } }),
+    );
+    assert_eq!(allowed(&world), could);
+
+    put(
+        &mut world,
+        PolicyKind::Project,
+        "lab",
+        &json!({ "access": { "hours": [9, 17] } }),
+    );
+    assert_ne!(allowed(&world), could);
+
+    put(
+        &mut world,
+        PolicyKind::Project,
+        "lab",
+        &json!({ "quota": { "vms": 3 } }),
+    );
+    let lost: Vec<_> = (could.iter())
+        .filter(|one| !allowed(&world).contains(one))
+        .map(|(_, privilege)| *privilege)
+        .collect();
+    assert!(!lost.is_empty() && lost.iter().all(|privilege| privilege.has_limits()));
+    // Whatever runs can still be seen, stopped and removed, also by an administrator.
+    let admin = principals().len() - 1;
+    for privilege in [Privilege::VmRead, Privilege::VmPower, Privilege::VmDelete] {
+        assert!(allowed(&world).contains(&(admin, privilege)));
+    }
+    assert!(!allowed(&world).contains(&(admin, Privilege::VmExec)));
+
+    let (who, target) = (root_on(1), Target::new_vm(name("lab"), node(1)));
+    let create = |target: &Target, uses: &[crate::Use<'_>]| {
+        let request = AccessRequest {
+            op: "vm.create",
+            privilege: Privilege::VmCreate,
+            guest: GuestExposure::Granted,
+            principal: &who,
+            target,
+            uses,
+            demand: None,
+            grant: None,
+            manager: None,
+        };
+        authorize(&world.cx(), &request)
+    };
+    let refused = create(&target, &[]).unwrap_err();
+    assert_eq!(refused.code, DenyCode::NeedsUpdate);
+    assert_eq!(
+        refused.detail,
+        "this node cannot enforce quota of the project lab; update berth on it"
+    );
+    // Another project has nothing to do with it, unless something of this one is used.
+    let elsewhere = Target::new_vm(name("default"), node(1));
+    create(&elsewhere, &[]).unwrap();
+    let source = a_vm();
+    let clone = [crate::Use {
+        privilege: Privilege::VmConfigure,
+        target: &source,
+    }];
+    assert_eq!(
+        create(&elsewhere, &clone).unwrap_err().code,
+        DenyCode::NeedsUpdate
+    );
+}
+
+#[test]
+fn whoever_does_not_know_everything_gives_nothing_away() {
+    let mut world = world();
+    let role = json!({ "privileges": ["vm.migrate"] });
+    put(&mut world, PolicyKind::Role, "hands", &role);
+    let more = PolicySpec::Project(Default::default());
+    let change = PolicyChange::Put {
+        object: Box::new(PolicyObject::new(name("web"), Labels::default(), None, &more).unwrap()),
+        projects: [].into(),
+        approval: crate::Approval::NotNeeded,
+    };
+    let refused = check_policy_change(&world.cx(), &on_device("alice"), &change).unwrap_err();
+    assert_eq!(refused.code, DenyCode::NeedsUpdate);
+
+    let delete = PolicyChange::Delete {
+        kind: PolicyKind::Role,
+        name: name("hands"),
+    };
+    check_policy_change(&world.cx(), &on_device("alice"), &delete).unwrap();
+    world.policy.delete(PolicyKind::Role, &name("hands"));
+    check_policy_change(&world.cx(), &on_device("alice"), &change).unwrap();
+}
+
+#[test]
+fn what_was_unknown_goes_with_its_object() {
+    let mut world = world();
+    let entry = json!({ "path": "/projects/lab", "role": "viewer", "subject": { "robot": "r2" } });
+    put(&mut world, PolicyKind::Acl, "robots", &entry);
+    let known = json!({ "path": "/", "role": "viewer", "subject": { "user": "carol" }, "from": 9 });
+    put(&mut world, PolicyKind::Acl, "carol", &known);
+    assert!(world.policy.contains(PolicyKind::Acl, &name("robots")));
+    assert!(!world.policy.acl.contains_key(&name("robots")));
+
+    world.policy.delete(PolicyKind::User, &name("carol"));
+    let left: Vec<_> = world
+        .policy
+        .unknown()
+        .map(|(_, name, _)| name.as_str())
+        .collect();
+    assert_eq!(left, ["robots"]);
+    world
+        .policy
+        .check_delete(PolicyKind::Acl, &name("robots"))
+        .unwrap();
+    world.policy.delete(PolicyKind::Acl, &name("robots"));
+    assert_eq!(world.policy.unknown().count(), 0);
+    assert!(matches!(
+        world.policy.check_delete(PolicyKind::Acl, &name("robots")),
+        Err(PolicyError::Unknown { .. })
+    ));
+}
+
+#[test]
+fn a_key_is_still_revoked_when_something_about_it_is_unknown() {
+    let mut world = world();
+    let bob = world.policy.devices[&name("bob")].spec.clone();
+    let mut spec = serde_json::to_value(bob).unwrap();
+    spec["hours"] = json!([9, 17]);
+    put(&mut world, PolicyKind::Device, "bob", &spec);
+    assert!(effective_on(&world.cx(), &on_device("bob"), &a_vm()).is_empty());
+    world.policy.delete(PolicyKind::Device, &name("bob"));
+    assert!(world.policy.devices[&name("bob")].revoked);
+    assert!(world.policy.gives_nothing(PolicyKind::Device, &name("bob")));
+}
+
+/// `demand` and `grant` are what a guest would get, had its grant not changed.
+#[test]
+fn a_grant_with_an_unknown_ceiling_creates_nothing() {
+    let mut world = world();
+    let agents = grant(crate::Creator::Subject(user("alice")));
+    let whole = PolicyObject::new(name("agents"), Labels::default(), None, &agents).unwrap();
+    let who = Principal::Workload(guest(&[(1, 1)]));
+    let (target, demand) = (Target::new_vm(name("lab"), node(1)), demand());
+    let ask = |world: &World| {
+        let request = AccessRequest {
+            op: "vm.create",
+            privilege: Privilege::VmCreate,
+            guest: GuestExposure::Granted,
+            principal: &who,
+            target: &target,
+            uses: &[],
+            demand: Some(&demand),
+            grant: None,
+            manager: None,
+        };
+        authorize(&world.cx(), &request).unwrap_err().code
+    };
+    // Only the uses are missing.
+    assert!(matches!(ask(&world), DenyCode::UseDenied { .. }));
+    let mut spec: Value = serde_json::from_slice(&whole.spec_json).unwrap();
+    spec["ceilings"]["maxGpus"] = json!(0);
+    let newer = PolicyObject {
+        spec_json: spec.to_string().into_bytes(),
+        ..whole
+    };
+    world.policy.put_read(&newer, newer.read(), NOW);
+    assert_eq!(ask(&world), DenyCode::NoGrant);
+}

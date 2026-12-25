@@ -90,6 +90,14 @@ impl Privilege {
     pub fn fits_a_role(self) -> bool {
         !NEVER_IN_A_ROLE.contains(&self)
     }
+
+    /// Whether a limit of a project can be about it: what a VM is, and what goes on inside.
+    pub fn has_limits(self) -> bool {
+        matches!(
+            self,
+            Self::VmCreate | Self::VmConfigure | Self::VmExec | Self::VmConnect | Self::VmConsole
+        )
+    }
 }
 
 /// Whether another manager than the object's own needs `managed.override`. Power, consoles and
