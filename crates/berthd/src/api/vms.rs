@@ -19,6 +19,9 @@ use super::{
     routes::Routes,
 };
 
+/// How often to decide at most when a VM changes each time after the API looked at it.
+const ATTEMPTS: u32 = 5;
+
 pub fn add(routes: &mut Routes) {
     routes.add(&ops::VM_LIST, list);
     routes.add(&ops::VM_GET, get);
@@ -226,7 +229,6 @@ impl Call {
         F: Fn(Permit, WriteOptions) -> Fut,
         Fut: Future<Output = Result<Applied<Vm>, Problem>>,
     {
-        const ATTEMPTS: u32 = 5;
         for attempt in 1.. {
             let current = self.current().await?;
             let permit = if options.release {
@@ -317,6 +319,21 @@ async fn clone(
 ) -> Result<VmCreated, Problem> {
     validated(&clone)?;
     call.screen(call.found()?).await?;
+    let now = call.deps().clock.now();
+    clone
+        .id
+        .get_or_insert_with(|| VmId::new(now, rand::random()));
+    for _ in 1..ATTEMPTS {
+        match copy(&call, clone.clone()).await {
+            Err(problem) if problem.code == ProblemCode::PreconditionFailed => {}
+            result => return result,
+        }
+    }
+    copy(&call, clone).await
+}
+
+/// Fails if somebody changes the VM after it was decided whether the caller may have a copy.
+async fn copy(call: &Call, clone: CloneVm) -> Result<VmCreated, Problem> {
     let source = call.found()?;
     let current = call.current().await?;
     let project = (clone.project.clone()).or_else(|| source.project.clone());
@@ -347,10 +364,6 @@ async fn clone(
     let target = Target::new_vm(project, call.me());
     uses.push((Privilege::VmCreate, target.clone()));
     let permit = call.permit(source, Also::uses(&uses)).await?;
-    let now = call.deps().clock.now();
-    clone
-        .id
-        .get_or_insert_with(|| VmId::new(now, rand::random()));
     let labels = clone.labels.clone();
     let vms = call.deps().late.vms()?;
     let created = vms.clone_vm(&permit, clone, &current.metadata.resource_version);

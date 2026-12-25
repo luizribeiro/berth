@@ -1,7 +1,7 @@
 use std::time::{Duration, Instant};
 
 use berth_api::{AuthKind, List, Method, OPS, ProblemCode, Verdict, Vm, ops};
-use berth_auth::{PolicySpec, Privilege, RoleSpec};
+use berth_auth::{PolicySpec, Privilege, RoleSpec, Use};
 use berth_privd_proto::{CoreRequest, HostRefusal, HostRequest, RefusalKind};
 use berth_service::WriteOptions;
 use berth_transport::send;
@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use tokio::time::timeout;
 
 use crate::{
-    permits::permit,
+    permits::permit_also,
     world::{Caller, World, acl, code, is_unwritten, name, present, request, root, user},
 };
 
@@ -219,25 +219,38 @@ async fn a_right_is_not_saved_by_a_race() {
 async fn a_copy_is_of_the_vm_that_was_decided_about() {
     let world = World::new().await;
     let web = world.vm("web").await;
+    let entry = acl("/projects/lab", user("kay"), "operator");
+    world.fleet.put("kay-lab", &entry);
     let path = format!("/v1/vms/{}", web.metadata.id);
     let stop = request("POST", &format!("{path}/stop?force=true"), &Value::Null);
     assert!(world.send(root(), stop).await.status.is_success());
     world.idle(&web).await;
 
     let vms = world.deps.late.vms().unwrap();
-    let target = vms.target(&VmRef::Name(name("web")), &name("lab")).await;
-    let change = permit(&world, ops::VM_PATCH.spec, &target.unwrap());
-    let theirs = serde_json::from_value(json!({ "labels": { "is": "theirs" } })).unwrap();
-    *world.meanwhile.lock().unwrap() = Some(Box::pin(async move {
-        let changed = vms.patch(&change, theirs, WriteOptions::default()).await;
-        changed.unwrap();
-    }));
-    let copy = request("POST", &format!("{path}/clone"), &json!({ "name": "copy" }));
-    let raced = world.send(root(), copy.clone()).await;
-    let refused = StatusCode::PRECONDITION_FAILED;
-    assert_eq!(raced.status, refused, "{}", raced.body);
-    let again = world.send(root(), copy).await;
-    assert_eq!(again.status, StatusCode::ACCEPTED, "{}", again.body);
+    let copy = async |called: &str, theirs: Value| {
+        let target = vms.target(&VmRef::Name(name("web")), &name("lab")).await;
+        let target = target.unwrap();
+        let nest = Use {
+            privilege: Privilege::VmNest,
+            target: &target,
+        };
+        let change = permit_also(&world, ops::VM_PATCH.spec, &target, &[nest]);
+        let (vms, theirs) = (vms.clone(), serde_json::from_value(theirs).unwrap());
+        *world.meanwhile.lock().unwrap() = Some(Box::pin(async move {
+            let changed = vms.patch(&change, theirs, WriteOptions::default()).await;
+            changed.unwrap();
+        }));
+        let copy = request("POST", &format!("{path}/clone"), &json!({ "name": called }));
+        world.ask(Caller::Keyless, ops::VM_CLONE.spec, copy).await
+    };
+    let copied = copy("harmless", json!({ "labels": { "is": "theirs" } })).await;
+    assert_eq!(copied.status, StatusCode::ACCEPTED, "{}", copied.body);
+    world.idle(&web).await;
+    // An operator may not have a VM that runs others.
+    let nested = json!({ "spec": { "cpu": { "nested": true } } });
+    let refused = copy("nested", nested).await;
+    assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.body);
+    assert!(refused.body.to_string().contains("vm.nest"));
 }
 
 /// berth itself would stop or delete the VM at the end that somebody gives it.

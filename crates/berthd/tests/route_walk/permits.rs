@@ -1,7 +1,9 @@
 //! A service does only what its permit is for, whatever the pipeline hands it.
 
 use berth_api::{OpSpec, Vm, ops};
-use berth_auth::{AccessRequest, GuestExposure, Permit, PolicySpec, Principal, Target, authorize};
+use berth_auth::{
+    AccessRequest, GuestExposure, Permit, PolicySpec, Principal, Target, Use, authorize,
+};
 use berth_service::{FleetService as _, ImportImage, PowerVerb, StreamRequest, WriteOptions};
 use berth_types::{ImageFormat, Labels, Sha256, VmRef};
 use serde_json::json;
@@ -13,6 +15,15 @@ use crate::{
 
 /// As if root had asked for the operation, which root may do to everything.
 pub fn permit(world: &World, op: &'static OpSpec, target: &Target) -> Permit {
+    permit_also(world, op, target, &[])
+}
+
+pub fn permit_also(
+    world: &World,
+    op: &'static OpSpec,
+    target: &Target,
+    uses: &[Use<'_>],
+) -> Permit {
     let roster = world.fleet.roster();
     let context = roster.auth(world.me(), world.deps.clock.now());
     let request = AccessRequest {
@@ -25,7 +36,7 @@ pub fn permit(world: &World, op: &'static OpSpec, target: &Target) -> Permit {
         },
         target,
         guest: GuestExposure::Never,
-        uses: &[],
+        uses,
         demand: None,
         grant: None,
         manager: None,
