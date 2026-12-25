@@ -180,6 +180,7 @@ MemoryMax=512M
 TasksMax=16
 TemporaryFileSystem=/etc:ro
 BindReadOnlyPaths=-/etc/resolv.conf
+PrivateIPC=yes
 PrivateDevices=yes
 MemoryDenyWriteExecute=yes
 # passt locks itself into namespaces and an empty root directory.
@@ -225,7 +226,8 @@ RestrictNamespaces=yes
 RestrictSUIDSGID=yes
 MemoryDenyWriteExecute=yes
 SystemCallFilter=@system-service
-TemporaryFileSystem=/var/lib/berth:ro
+# PrivateDevices leaves the /dev/shm of the host in place, where files stay.
+TemporaryFileSystem=/var/lib/berth:ro /dev/shm:ro
 BindReadOnlyPaths=/var/lib/berth/relay
 InaccessiblePaths=-/nix/var
 

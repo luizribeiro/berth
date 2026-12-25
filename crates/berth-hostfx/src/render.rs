@@ -339,6 +339,7 @@ impl Render<'_> {
                 text,
                 "{HIDDEN_ETC}\
                  BindReadOnlyPaths=-/etc/resolv.conf\n\
+                 PrivateIPC=yes\n\
                  PrivateDevices=yes\n\
                  MemoryDenyWriteExecute=yes\n\
                  # passt locks itself into namespaces and an empty root directory.\n\
@@ -413,7 +414,8 @@ impl Render<'_> {
                 "User={RELAY}\n\
                  {SYSTEM_HARDENING}\
                  {UNPRIVILEGED}\
-                 TemporaryFileSystem={state}:ro\n\
+                 # PrivateDevices leaves the /dev/shm of the host in place, where files stay.\n\
+                 TemporaryFileSystem={state}:ro /dev/shm:ro\n\
                  BindReadOnlyPaths={relay}\n\
                  InaccessiblePaths=-/nix/var\n"
             );

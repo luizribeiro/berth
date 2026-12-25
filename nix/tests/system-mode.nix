@@ -441,6 +441,7 @@ in
         inside = f"nsenter --target {prop(one.unit, 'MainPID')} --mount ${pkgs.coreutils}/bin/"
         seen = host.succeed(f"{inside}ls /run/berth/vm /var/lib/berth/vm")
         assert one.id in seen and two.id not in seen, seen
+        host.fail(f"{inside}touch /dev/shm/seen")
         nix_daemon = "test -e /nix/var/nix/daemon-socket/socket"
         host.succeed(nix_daemon)
         host.fail(f"{inside}{nix_daemon}")
