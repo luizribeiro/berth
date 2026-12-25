@@ -268,6 +268,7 @@ impl Host {
             bringup_timeout: Millis(30_000),
             stop: LaunchStop {
                 acpi: true,
+                agent: true,
                 graceful: Millis(90_000),
                 quit_grace: Millis(5_000),
             },
@@ -456,6 +457,35 @@ fn a_vm_with_a_damaged_launch_file_can_be_stopped_and_gets_another_one() {
         Some(graceful)
     );
     host.ok(host.apply(host.launch(1, 5)));
+}
+
+#[test]
+fn a_changed_stop_time_counts_for_a_vmm_that_runs() {
+    let host = Host::new(HostMode::User);
+    host.define(1);
+    let mut started = host.launch(1, 1);
+    started.stop.graceful = Millis(45_000);
+    host.ok(host.apply(started.clone()));
+    host.mark_started(1, 1);
+    assert_eq!(stop_of_run(host.paths(), &vm(1)), started.stop);
+    let mut next = host.launch(1, 2);
+    next.stop = LaunchStop {
+        acpi: false,
+        agent: false,
+        graceful: Millis(600_000),
+        quit_grace: Millis(1_000),
+    };
+    host.ok(host.apply(next));
+    let mixed = LaunchStop {
+        agent: false,
+        graceful: Millis(600_000),
+        ..started.stop
+    };
+    assert_eq!(stop_of_run(host.paths(), &vm(1)), mixed);
+
+    let current = host.paths().launch_file(&vm(1), Generation(2));
+    std::fs::write(current, "?").unwrap();
+    assert_eq!(stop_of_run(host.paths(), &vm(1)), started.stop);
 }
 
 #[test]

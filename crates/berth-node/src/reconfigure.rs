@@ -53,7 +53,7 @@ pub fn check_manager(row: &VmRow, options: &WriteOptions) -> Result<(), Problem>
 
 /// The parts of a spec that a running VM was started with. The pattern names every field, so that a
 /// new one does not compile before somebody has decided whether it waits for a restart.
-fn hardware(spec: &VmSpec) -> [(&'static str, Value); 8] {
+fn hardware(spec: &VmSpec) -> [(&'static str, Value); 7] {
     let VmSpec {
         arch,
         cpu,
@@ -62,7 +62,8 @@ fn hardware(spec: &VmSpec) -> [(&'static str, Value); 8] {
         disks,
         nics,
         cloud_init,
-        stop,
+        // `berth-vmctl` reads it when the VM stops.
+        stop: _,
         // berthd acts on these by itself, whatever the VM was started with.
         run_strategy: _,
         autostart: _,
@@ -92,7 +93,6 @@ fn hardware(spec: &VmSpec) -> [(&'static str, Value); 8] {
         ("firmware", json!(firmware)),
         ("memory", json!(memory)),
         ("nics", json!(nics)),
-        ("stop", json!(stop)),
     ]
 }
 
@@ -279,7 +279,7 @@ impl Node {
         }
 
         // A definition that this host cannot run reaches it with the next start that works.
-        let runs_here = self.cannot_run(&row.definition).0.is_empty();
+        let runs_here = self.keeps_hardware(&row, &row.definition);
         let op = if redefined && !row.definition.applied && runs_here {
             let is_down = unit.is_none();
             let define = Define {
@@ -339,6 +339,13 @@ impl Node {
         self.changed.notify_one();
         let object = self.view(self.row(vm).await?, &self.units().await?).await?;
         Ok(Applied { changed, object })
+    }
+
+    /// Whether this host can run the VM with the hardware that its guest knows.
+    fn keeps_hardware(&self, row: &VmRow, definition: &Definition) -> bool {
+        let known = definition.abi.as_ref();
+        let pin = self.check_hardware(row.id, &row.name, definition, known);
+        pin.is_ok_and(|pin| known.is_none_or(|known| *known == pin))
     }
 
     /// Takes what the VM needs from the ledger, before a new definition counts on it.
@@ -425,12 +432,16 @@ impl Node {
         next.generation = Generation(old.generation.0 + 1);
         next.abi.clone_from(&old.abi);
         next.runtime = old.runtime;
-        next.applied = old.applied && !hardware;
+        // Where this berth cannot give the VM its hardware, the host can still start it from the file
+        // that it has, and berthd names the new time whenever it stops the VM.
+        let new_stop = old.spec.stop != next.spec.stop;
+        let needs_launch = hardware || (new_stop && self.keeps_hardware(row, &next));
+        next.applied = old.applied && !needs_launch;
         next.unchecked.clone_from(&old.unchecked);
         if hardware && next.unchecked.is_none() {
             next.unchecked = Some(Box::new(RunningAs::of(&old)));
         }
-        if hardware {
+        if needs_launch {
             next.launch = row.next_launch();
         }
         if !self.cannot_run(&next).0.is_empty() {

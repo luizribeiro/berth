@@ -390,6 +390,24 @@ async fn what_the_guest_cannot_see_changes_at_once() {
     assert_eq!(applies(&world), before);
 }
 
+/// The host must know it too, because it also stops VMs without berthd.
+#[tokio::test]
+async fn a_changed_stop_time_reaches_the_host_without_a_restart() {
+    let world = World::new();
+    let node = world.boot().await;
+    let vm = id(&node.create("web", json!({})).await);
+    let change = json!({ "stop": { "gracefulTimeoutSeconds": 600 } });
+    let changed = node.patch(vm, change, WriteOptions::default()).await;
+    let status = changed.unwrap().object.status;
+    assert_eq!(status.pending_restart, Vec::<String>::new());
+    let requests = world.host.fake.requests();
+    let last = requests.iter().rev().find_map(|request| match request {
+        HostRequest::Core(CoreRequest::Apply { launch, .. }) => Some(launch.stop.graceful),
+        _ => None,
+    });
+    assert_eq!(last, Some(Millis(600_000)));
+}
+
 #[tokio::test]
 async fn a_disk_keeps_its_data_and_a_vm_its_class() {
     let world = World::new();
@@ -1860,8 +1878,43 @@ async fn an_update_that_would_change_the_hardware_of_a_guest_is_refused() {
     let memory = json!({ "memory": { "mib": 512 } });
     let change = node.patch(vm, memory, WriteOptions::default()).await;
     assert_eq!(change.unwrap_err().code, ProblemCode::AbiChanged);
+    // The guest does not see this one, and the next stop can use it.
+    let stop = json!({ "stop": { "gracefulTimeoutSeconds": 600 } });
+    let change = node.patch(vm, stop, WriteOptions::default()).await;
+    assert!(change.unwrap().changed);
     let after = node.vm(vm).await.status;
     assert_eq!(after.incarnation, before.status.incarnation);
+}
+
+/// The launch file of before still starts it, and berthd cannot.
+#[tokio::test]
+async fn a_new_stop_time_leaves_a_vm_that_only_its_host_can_start_to_that() {
+    let world = World::new();
+    world.host.has_autostart();
+    let old = world.boot().await;
+    let spec = json!({ "autostart": { "enabled": true } });
+    let vm = id(&old.create("web", spec).await);
+    let another = |row: &mut Value| row["definition"]["abi"]["platformRev"] = json!(77);
+    old.rewrite(vm, another).await;
+    world.host.update();
+    let node = world.boot().await;
+    for seconds in [600, 700] {
+        let stop = json!({ "stop": { "gracefulTimeoutSeconds": seconds } });
+        let changed = node.patch(vm, stop, WriteOptions::default()).await;
+        assert!(changed.unwrap().changed);
+        assert!(world.host.starts_with_host(vm));
+    }
+    assert_eq!(launches(&world).len(), 1);
+    node.power(vm, PowerVerb::Stop).await;
+    let requests = world.host.fake.requests();
+    let last = requests.iter().rev().find_map(|request| match request {
+        HostRequest::Core(CoreRequest::Unit {
+            verb: UnitVerb::Stop { graceful },
+            ..
+        }) => Some(*graceful),
+        _ => None,
+    });
+    assert_eq!(last, Some(Millis(700_000)));
 }
 
 #[tokio::test]

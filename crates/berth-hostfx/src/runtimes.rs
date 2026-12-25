@@ -18,6 +18,7 @@ const STORE: &str = "/nix/store";
 /// For a run whose files are damaged.
 const USUAL_STOP: LaunchStop = LaunchStop {
     acpi: true,
+    agent: true,
     graceful: Millis(90_000),
     quit_grace: Millis(5_000),
 };
@@ -58,14 +59,23 @@ pub(crate) fn current_generation(paths: &Paths, vm: &VmId) -> Result<Generation,
         .ok_or_else(|| HostError::Invalid(format!("{} is damaged", link.display())))
 }
 
-/// How to stop the current run of a VM: the way it was started, whatever has been applied since. It
-/// has to be possible also if nobody can read that any more.
+/// How to stop the current run of a VM: the way it was started, and within the limits that its owner
+/// has set since. It has to be possible also if nobody can read either any more.
 pub fn stop_of_run(paths: &Paths, vm: &VmId) -> LaunchStop {
     let start = read_start(paths, vm).ok().flatten();
-    start
-        .and_then(|start| read_launch(paths, vm, start.generation).ok().flatten())
-        .or_else(|| current_launch(paths, vm).ok().flatten())
-        .map_or(USUAL_STOP, |launch| launch.stop)
+    let started = start.and_then(|start| read_launch(paths, vm, start.generation).ok().flatten());
+    let started = started.map(|launch| launch.stop);
+    let now = current_launch(paths, vm).ok().flatten();
+    let now = now.map(|launch| launch.stop).or(started);
+    let LaunchStop {
+        graceful, agent, ..
+    } = now.unwrap_or(USUAL_STOP);
+    LaunchStop {
+        graceful,
+        agent,
+        // What this VMM can do, whatever the next one will.
+        ..started.or(now).unwrap_or(USUAL_STOP)
+    }
 }
 
 fn read_launch_at(path: &Path) -> Result<Option<RenderedLaunch>, HostError> {

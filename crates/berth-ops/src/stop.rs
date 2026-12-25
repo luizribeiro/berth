@@ -100,10 +100,11 @@ impl StopLadder {
         Effect::Vmm(command)
     }
 
-    /// Asks the agent, unless it acts already or has not answered yet.
+    /// Asks the agent if it may be asked, unless it acts already or has not answered yet.
     fn ask_agent(&mut self) -> Option<Effect> {
         let shutdown = AgentCommand::Shutdown { reboot: false };
-        let is_new = !self.agent_acts && !self.unanswered.contains(&To::Agent);
+        let is_busy = self.agent_acts || self.unanswered.contains(&To::Agent);
+        let is_new = self.stop.agent && !is_busy;
         is_new.then(|| self.send(VmmCommand::Agent(shutdown)))
     }
 
@@ -130,6 +131,7 @@ impl StopLadder {
                 (vec![quit], self.stop.quit_grace)
             }
             _ if left == Millis(0) => return self.climb(now, StopRung::Quit),
+            StopRung::Agent if !self.stop.agent => return self.climb(now, StopRung::Acpi),
             StopRung::Agent => {
                 // Without a power button nobody else can ask, so a slow agent gets all the time.
                 let wait = if self.stop.acpi { ANSWER } else { left };
@@ -240,6 +242,7 @@ mod tests {
 
     const STOP: LaunchStop = LaunchStop {
         acpi: true,
+        agent: true,
         graceful: Millis(90_000),
         quit_grace: QUIT_GRACE,
     };
@@ -470,6 +473,31 @@ mod tests {
     }
 
     #[test]
+    fn an_agent_that_may_not_be_asked_hears_nothing() {
+        let stop = LaunchStop {
+            agent: false,
+            ..STOP
+        };
+        let begin = |stop| ladder(stop).step(Millis(0), SagaIn::Begin);
+        let press = Effect::Vmm(VmmCommand::Stop(StopMode::Acpi));
+        let mut again = ladder(stop);
+        let mut said = again.step(Millis(0), SagaIn::Begin);
+        for now in [500, 2_500, 7_500] {
+            said.extend(again.step(Millis(now), SagaIn::VmmReply(Ok(Ack::Done))));
+            said.extend(again.step(Millis(now), SagaIn::Tick));
+        }
+        said.retain(|effect| matches!(effect, Effect::Vmm(_)));
+        assert_eq!(again.rung(), StopRung::Waiting);
+        assert_eq!(said, vec![press; 4]);
+        let nobody = LaunchStop {
+            acpi: false,
+            ..stop
+        };
+        let quit = Effect::Vmm(VmmCommand::Stop(StopMode::Quit));
+        assert_eq!(begin(nobody)[0], quit, "nobody can ask");
+    }
+
+    #[test]
     fn without_a_grace_period_the_guest_is_not_asked() {
         let mut ladder = ladder(LaunchStop {
             graceful: Millis(0),
@@ -490,12 +518,14 @@ mod tests {
         #[test]
         fn the_ladder_keeps_its_time_and_order(
             acpi: bool,
+            agent: bool,
             graceful in 0..100_000u64,
             quit_grace in 0..10_000u64,
             guest in (answer(), answer(), answer(), prop::option::of(0..200_000u64)),
         ) {
             let stop = LaunchStop {
                 acpi,
+                agent,
                 graceful: Millis(graceful),
                 quit_grace: Millis(quit_grace),
             };
@@ -517,7 +547,8 @@ mod tests {
             let pause = |pair: &[&(Millis, &str)]| pair[1].0.saturating_sub(pair[0].0);
             let mut pauses = asked.windows(2).map(pause);
             prop_assert!(pauses.all(|pause| pause >= BETWEEN_PRESSES && pause <= PRESS_EVERY));
-            prop_assert_eq!(said.iter().any(|(_, name)| *name == "agent"), graceful > 0);
+            let hears = said.iter().any(|(_, name)| *name == "agent");
+            prop_assert_eq!(hears, agent && graceful > 0);
             if !acpi {
                 prop_assert!(said.iter().all(|(_, name)| *name != "acpi"));
             }

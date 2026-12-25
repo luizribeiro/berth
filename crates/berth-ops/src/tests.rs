@@ -59,6 +59,7 @@ fn launch(generation: u64) -> Box<RenderedLaunch> {
         bringup_timeout: Millis(1_000),
         stop: LaunchStop {
             acpi: true,
+            agent: true,
             graceful: Millis(1_000),
             quit_grace: Millis(1_000),
         },

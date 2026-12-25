@@ -254,7 +254,10 @@ pub struct LaunchLimits {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LaunchStop {
+    /// The VMM has a power button to press.
     pub acpi: bool,
+    /// The guest's agent may be asked, if there is one.
+    pub agent: bool,
     pub graceful: Millis,
     pub quit_grace: Millis,
 }

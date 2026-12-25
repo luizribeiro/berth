@@ -239,6 +239,7 @@ mod tests {
     ) -> (Guest, Duration) {
         let stop = LaunchStop {
             acpi: true,
+            agent: true,
             graceful: Millis(graceful),
             quit_grace: Millis(50),
         };

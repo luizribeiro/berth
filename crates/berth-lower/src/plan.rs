@@ -69,6 +69,8 @@ impl<N: NativePlan> LaunchPlan<N> {
             bringup_timeout: self.bringup_timeout,
             stop: LaunchStop {
                 acpi: self.native.caps().contains(&Cap::AcpiShutdown),
+                // No setting forbids it yet.
+                agent: true,
                 graceful: context.graceful,
                 quit_grace: self.stop.quit_grace,
             },

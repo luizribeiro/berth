@@ -125,6 +125,19 @@ in
         # Whatever the last stop took, systemd is as strict as before.
         assert prop(web.unit, "TimeoutStopUSec") == limit
 
+    with subtest("a changed time counts for the VM that runs, also without berthd"):
+        web.start(needs=60)
+        run = prop(web.unit, "InvocationID")
+        host.succeed(berth("vm", "set", "web", "--stop-timeout", "3m"), timeout=300)
+        assert web.show()["status"]["pendingRestart"] == []
+        assert prop(web.unit, "InvocationID") == run
+        host.succeed("systemctl stop berthd.service")
+        time_taken = took(lambda: host.succeed(f"systemctl stop {web.unit}", timeout=900))
+        host.succeed("systemctl start berthd.service")
+        host.wait_until_succeeds(berth("vm", "list"))
+        assert 55 < time_taken < 175, time_taken
+        assert web.shut_down_cleanly()
+
     with subtest("only whoever says so cuts off a guest that got an hour"):
         web.start(needs=NEVER)
         stop = berth("vm", "stop", "web", "--grace", "1h")

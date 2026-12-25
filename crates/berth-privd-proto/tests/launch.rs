@@ -103,6 +103,7 @@ fn launch() -> RenderedLaunch {
         bringup_timeout: Millis(30_000),
         stop: LaunchStop {
             acpi: true,
+            agent: true,
             graceful: Millis(90_000),
             quit_grace: Millis(5_000),
         },
@@ -133,11 +134,11 @@ fn a_launch_file_reads_back_unchanged() {
     }
 }
 
-/// VMs start from files that an earlier berthd wrote. A new shape needs a new version, and the reader
-/// for this one has to stay.
+/// VMs start from files that an earlier berthd wrote. A new shape needs a new version, and from the
+/// first release on the reader for the one before has to stay.
 #[test]
-fn version_1_stays_readable() {
-    let bytes = include_bytes!("launch-v1.bin");
+fn version_2_stays_readable() {
+    let bytes = include_bytes!("launch-v2.bin");
     assert_eq!(RenderedLaunch::from_bytes(bytes).unwrap(), launch());
 }
 
@@ -202,7 +203,7 @@ fn every_rule_refuses_its_violation() {
     };
     for (expected, message) in [
         ("generations", refusal(|l| l.generation = Generation(0))),
-        ("version", refusal(|l| l.v = 2)),
+        ("version", refusal(|l| l.v = 1)),
         ("backend", refusal(|l| l.backend = "../x".into())),
         ("day", refusal(|l| l.bringup_timeout = Millis(u64::MAX))),
         ("hour", refusal(|l| l.stop.graceful = Millis(3_600_001))),

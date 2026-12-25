@@ -18,9 +18,10 @@ use berth_hostfx::{
     read_start,
 };
 use berth_privd_proto::{
-    Arg, BundleProgram, CoreRequest, HostForward, HostMode, HostRequest, LaunchLimits,
-    LaunchProcess, LaunchResource, LaunchResourceKind, LaunchStop, NetProcess, PoolId, ProcessRole,
-    RenderedLaunch, SidecarRole, SlotName, SocketFile, StorageRequest, VolumeFormat, VolumeOp,
+    Arg, BundleProgram, CoreRequest, HostForward, HostMode, HostRequest, LAUNCH_VERSION,
+    LaunchLimits, LaunchProcess, LaunchResource, LaunchResourceKind, LaunchStop, NetProcess,
+    PoolId, ProcessRole, RenderedLaunch, SidecarRole, SlotName, SocketFile, StorageRequest,
+    VolumeFormat, VolumeOp,
 };
 use berth_types::{
     Blake3, Generation, GiB, Mac, MiB, Millis, Name, Protocol, UnixMillis, VmId, VolumeId,
@@ -121,7 +122,7 @@ impl Host {
             kind,
         };
         let launch = RenderedLaunch {
-            v: 1,
+            v: LAUNCH_VERSION,
             vm: *VM,
             generation: Generation(1),
             runtime: bundle.id(),
@@ -156,6 +157,7 @@ impl Host {
             bringup_timeout: Millis(1000),
             stop: LaunchStop {
                 acpi: true,
+                agent: true,
                 graceful: Millis(1000),
                 quit_grace: Millis(1000),
             },
@@ -406,7 +408,7 @@ fn a_volume_that_was_made_for_something_else_is_refused() {
 fn an_unknown_version_is_refused() {
     let mut host = Host::new();
     host.apply();
-    host.launch.v = 2;
+    host.launch.v = LAUNCH_VERSION + 1;
     host.overwrite();
     host.fails("vmm", REFUSED, "version");
 }
