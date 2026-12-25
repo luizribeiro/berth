@@ -141,6 +141,12 @@ pub struct AgentStatus {
     pub version: Option<String>,
     /// What the guest says its addresses are.
     pub addresses: Vec<String>,
+    /// Why it is lost.
+    #[serde(default)]
+    pub reason: Option<String>,
+    /// Since when it is in this state, as far as the node that runs the VM saw it.
+    #[serde(default)]
+    pub since: Option<UnixMillis>,
 }
 
 berth_types::keyed_enum!(
@@ -149,10 +155,11 @@ berth_types::keyed_enum!(
         /// Never seen since the VM started. Most images have no agent.
         #[default]
         Absent => "absent",
+        /// It answers, and the guest is still starting.
         Connected => "connected",
         /// Connected, and the guest reported that it is ready.
         Ready => "ready",
-        /// Was connected and stopped answering.
+        /// It answered once and does not any more, or not in a way that berth understands.
         Lost => "lost",
         Unknown => "unknown",
     } else Unknown

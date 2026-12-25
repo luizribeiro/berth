@@ -443,6 +443,36 @@ async fn what_a_vm_does_without_is_shown() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_vm_says_how_its_agent_is() {
+    let shows = async |agent: Value| {
+        let node = Node::start(move |_| {
+            let mut vm = vm();
+            vm["status"]["agent"] = agent.clone();
+            ok(&vm)
+        });
+        node.ok(&["vm", "show", "web"]).await
+    };
+    let none: [&str; 0] = [];
+    let agent = |state| json!({ "state": state, "version": null, "addresses": none });
+    assert!(shows(agent("absent")).await.contains("none has answered"));
+    let mut ready = agent("ready");
+    ready["version"] = "0.1.0".into();
+    ready["addresses"] = json!(["10.0.2.15"]);
+    let ready = shows(ready).await;
+    assert!(ready.contains("ready (0.1.0)"), "{ready}");
+    assert!(
+        ready.contains("10.0.2.15 (only inside the guest)"),
+        "{ready}"
+    );
+    let mut lost = agent("lost");
+    lost["reason"] = "the agent hung up".into();
+    lost["since"] = 1_700_000_000_000_u64.into();
+    let lost = shows(lost).await;
+    let expected = "lost since 2023-11-14T22:13:20Z: the agent hung up";
+    assert!(lost.contains(expected), "{lost}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_newer_server_is_understood() {
     let node = Node::start(|_| {
         let mut vm = vm();

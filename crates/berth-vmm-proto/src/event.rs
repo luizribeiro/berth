@@ -36,6 +36,11 @@ pub enum VmmEvent {
 #[serde(tag = "t", content = "c", rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum AgentEvent {
+    /// It answers, and the guest may still be starting.
+    Connected {
+        #[serde(deserialize_with = "wire::agent_text")]
+        version: String,
+    },
     Ready {
         #[serde(deserialize_with = "wire::agent_text")]
         version: String,
@@ -53,6 +58,12 @@ pub enum AgentEvent {
 }
 
 impl AgentEvent {
+    pub fn connected(version: &str) -> Self {
+        Self::Connected {
+            version: clean(version, MAX_AGENT_TEXT),
+        }
+    }
+
     pub fn ready(version: &str, boot_id: &str) -> Self {
         Self::Ready {
             version: clean(version, MAX_AGENT_TEXT),

@@ -419,7 +419,10 @@ impl<T: Translate> Endpoint<T> {
         if self.exit.is_some() || !self.caps.contains(&Cap::VsockChannel) {
             return;
         }
-        if matches!(event, AgentEvent::Ready { .. } | AgentEvent::Lost { .. }) {
+        if matches!(
+            event,
+            AgentEvent::Connected { .. } | AgentEvent::Ready { .. } | AgentEvent::Lost { .. }
+        ) {
             self.agent = Some(event.clone());
         }
         self.broadcast(&VmmEvent::Agent(event), out);

@@ -125,6 +125,25 @@ impl Scene {
         guest
     }
 
+    /// The agent of a guest that is up, which has told what it is asked first.
+    async fn ready_agent(&mut self) -> Guest {
+        let mut guest = self.agent().await;
+        guest.say(&FromAgent::Ready).await;
+        let ready = loop {
+            match self.agent_event().await {
+                AgentEvent::Connected { .. } | AgentEvent::Lost { .. } => {}
+                event => break event,
+            }
+        };
+        assert_eq!(ready, AgentEvent::ready("1.2.3", "boot"));
+        assert_eq!(guest.hear::<ToAgent>().await, ToAgent::Report);
+        guest.say(&FromAgent::Report(Box::new(report()))).await;
+        let AgentEvent::Report(_) = self.agent_event().await else {
+            panic!("no report");
+        };
+        guest
+    }
+
     async fn agent_event(&mut self) -> AgentEvent {
         event(&mut self.events, |event| match event {
             CtlEvent::Event(VmmEvent::Agent(event)) => Some(event),
@@ -142,10 +161,7 @@ fn agent(command: AgentCommand) -> VmmCommand {
 async fn the_agent_is_asked_and_its_answers_are_cleaned() {
     local(async {
         let mut scene = Scene::new().await;
-        let mut guest = scene.agent().await;
-        guest.say(&FromAgent::Ready).await;
-        let ready = AgentEvent::ready("1.2.3", "boot");
-        assert_eq!(scene.agent_event().await, ready);
+        let mut guest = scene.ready_agent().await;
 
         let client = scene.client.clone();
         let asked = client.command(agent(AgentCommand::Report), COMMAND);
@@ -219,20 +235,9 @@ async fn a_guest_without_an_agent_is_no_reason_to_wait() {
 async fn an_agent_that_restarts_is_lost_and_found() {
     local(async {
         let mut scene = Scene::new().await;
-        let mut guest = scene.agent().await;
-        guest.say(&FromAgent::Ready).await;
-        assert!(matches!(
-            scene.agent_event().await,
-            AgentEvent::Ready { .. }
-        ));
-        drop(guest);
+        drop(scene.ready_agent().await);
         assert!(matches!(scene.agent_event().await, AgentEvent::Lost { .. }));
-        let mut guest = scene.agent().await;
-        guest.say(&FromAgent::Ready).await;
-        assert!(matches!(
-            scene.agent_event().await,
-            AgentEvent::Ready { .. }
-        ));
+        scene.ready_agent().await;
     })
     .await;
 }
@@ -241,10 +246,7 @@ async fn an_agent_that_restarts_is_lost_and_found() {
 async fn a_dead_sidecar_is_reported_and_the_vm_runs_on() {
     local(async {
         let mut scene = Scene::new().await;
-        let mut guest = scene.agent().await;
-        guest.say(&FromAgent::Ready).await;
-        assert!(matches!(scene.agent_event().await, AgentEvent::Ready { .. }));
-        drop(guest);
+        drop(scene.ready_agent().await);
         scene.rig.vmm().sidecar = None;
         let hint = event(&mut scene.events, |event| match event {
             CtlEvent::Event(VmmEvent::Hint(hint)) => Some(hint),
@@ -253,7 +255,7 @@ async fn a_dead_sidecar_is_reported_and_the_vm_runs_on() {
         .await;
         let role = "vsock".to_owned();
         assert_eq!(hint, Hint::SidecarExited { role, code: None });
-        assert!(matches!(scene.agent_event().await, AgentEvent::Lost { reason } if reason.contains("sidecar")));
+        while !matches!(scene.agent_event().await, AgentEvent::Lost { reason } if reason.contains("sidecar")) {}
 
         let client = &scene.client;
         let error = client.command(agent(AgentCommand::Report), COMMAND).await;
@@ -294,10 +296,7 @@ async fn hostile_agents_cost_only_their_connection() {
         for _ in 0..10 {
             guest.say(&FromAgent::Ready).await;
         }
-        assert!(matches!(
-            scene.agent_event().await,
-            AgentEvent::Ready { .. }
-        ));
+        while !matches!(scene.agent_event().await, AgentEvent::Ready { .. }) {}
         let paused = scene.client.command(VmmCommand::Pause, COMMAND).await;
         assert_eq!(paused, Ok(Ack::Done));
         let more = timeout(Duration::from_millis(200), scene.agent_event()).await;
@@ -570,11 +569,7 @@ async fn a_sidecar_without_room_is_not_a_dead_one() {
         {}
         rustix::net::listen(&sidecar.0, 128).unwrap();
         scene.rig.vmm().sidecar = Some(sidecar);
-        scene.agent().await.say(&FromAgent::Ready).await;
-        assert!(matches!(
-            scene.agent_event().await,
-            AgentEvent::Ready { .. }
-        ));
+        scene.ready_agent().await;
     })
     .await;
 }

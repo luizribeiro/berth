@@ -7,13 +7,15 @@ mod set;
 mod spec;
 mod ssh;
 
+use std::collections::BTreeMap;
+
 use berth_api::{
-    CloneVm, DeleteVmQuery, ListQuery, NoBody, NoPath, Op, Operation, PowerQuery, ProjectQuery, Vm,
-    VmPath, ops,
+    AgentState, AgentStatus, CloneVm, DeleteVmQuery, ListQuery, NoBody, NoPath, Op, Operation,
+    PowerQuery, ProjectQuery, Vm, VmPath, ops,
 };
 use berth_client::{Client, ClientError};
 use berth_spec::VmSpec;
-use berth_types::{Name, OnExpire, VmRef};
+use berth_types::{Name, NetworkName, OnExpire, VmRef};
 
 use crate::{
     app::App,
@@ -341,8 +343,13 @@ fn lines(vm: &Vm) -> Vec<(&'static str, String)> {
         );
         add("forward", Some(port));
     }
-    add("agent", Some(status.agent.state.to_string()));
-    let addresses = output::joined(&status.agent.addresses);
+    add("agent", Some(describe_agent(&status.agent)));
+    let mut addresses = output::joined(&status.agent.addresses);
+    let nics = spec.nics.iter().flat_map(BTreeMap::values);
+    let mut networks = nics.map(|nic| &nic.network);
+    if !addresses.is_empty() && networks.all(|network| *network == NetworkName::user()) {
+        addresses += " (only inside the guest)";
+    }
     add(
         "addresses",
         Some(addresses).filter(|addresses| !addresses.is_empty()),
@@ -374,6 +381,27 @@ fn lines(vm: &Vm) -> Vec<(&'static str, String)> {
         add("problem", Some(text));
     }
     lines
+}
+
+fn describe_agent(agent: &AgentStatus) -> String {
+    let version = agent.version.as_ref();
+    let version = version.map_or_else(String::new, |version| format!(" ({version})"));
+    match agent.state {
+        AgentState::Absent => "none has answered".to_owned(),
+        AgentState::Connected => format!("the guest is still starting{version}"),
+        AgentState::Lost => {
+            let since = agent
+                .since
+                .map(|since| format!(" since {}", output::time(since)));
+            let why = agent.reason.as_ref().map(|why| format!(": {why}"));
+            format!(
+                "lost{}{}",
+                since.unwrap_or_default(),
+                why.unwrap_or_default()
+            )
+        }
+        state => format!("{state}{version}"),
+    }
 }
 
 fn describe_disk(name: &Name, disk: &berth_spec::DiskSpec) -> String {

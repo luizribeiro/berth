@@ -50,6 +50,8 @@ pub struct Link {
     lost: bool,
     may_ask: bool,
     agent: AgentStatus,
+    /// Nothing can reach the agent any more, however well it is.
+    lost_vsock: bool,
     hints: Vec<Hint>,
     cause: Option<StopCause>,
     /// Ends the connection, and with it everything that the guest asked for through it.
@@ -65,12 +67,13 @@ impl Link {
     /// A proxy that comes back tells of the agent again if it knows one, and says nothing if not.
     fn lose(&mut self, now: UnixMillis) {
         (self.lost, self.since) = (true, now);
-        if self.agent.state != AgentState::Absent {
-            self.agent.state = AgentState::Lost;
+        if matches!(self.agent.state, AgentState::Connected | AgentState::Ready) {
+            let reason = "the proxy of the VM is gone".into();
+            self.hear(AgentEvent::Lost { reason }, now);
         }
     }
 
-    fn note(&mut self, event: VmmEvent) {
+    fn note(&mut self, event: VmmEvent, now: UnixMillis) {
         match event {
             VmmEvent::Observed(observed) => {
                 if let RunState::Exited { cause } = observed.run {
@@ -81,18 +84,25 @@ impl Link {
                 self.cause = Some(cause);
             }
             VmmEvent::Hint(hint) => {
+                self.lost_vsock |=
+                    matches!(&hint, Hint::SidecarExited { role, .. } if role == "vsock");
                 if self.hints.len() == MAX_HINTS {
                     self.hints.remove(0);
                 }
                 self.hints.push(hint);
             }
-            VmmEvent::Agent(event) => self.hear(event),
+            VmmEvent::Agent(event) => self.hear(event, now),
             _ => {}
         }
     }
 
-    fn hear(&mut self, event: AgentEvent) {
+    fn hear(&mut self, event: AgentEvent, now: UnixMillis) {
+        let before = self.agent.state;
         match event {
+            AgentEvent::Connected { version } => {
+                self.agent.state = AgentState::Connected;
+                self.agent.version = Some(version);
+            }
             AgentEvent::Ready { version, .. } => {
                 self.agent.state = AgentState::Ready;
                 self.agent.version = Some(version);
@@ -105,8 +115,19 @@ impl Link {
                 let nics = report.nics.into_iter();
                 self.agent.addresses = nics.flat_map(|nic| nic.addresses).collect();
             }
-            AgentEvent::Lost { .. } => self.agent.state = AgentState::Lost,
+            AgentEvent::Lost { reason } => {
+                self.agent.state = AgentState::Lost;
+                self.agent.reason = Some(reason);
+                // The guest may have others by the time it is back.
+                self.agent.addresses.clear();
+            }
             _ => {}
+        }
+        if self.agent.state != AgentState::Lost {
+            self.agent.reason = None;
+        }
+        if self.agent.state != before {
+            self.agent.since = Some(now);
         }
     }
 }
@@ -164,6 +185,7 @@ impl Node {
             lost: false,
             may_ask: self.guests_may_ask(),
             agent: AgentStatus::default(),
+            lost_vsock: false,
             hints: Vec::new(),
             cause: None,
             _task: task,
@@ -371,7 +393,8 @@ async fn follow(
                 if matches!(event, VmmEvent::Agent(AgentEvent::Ready { .. })) {
                     ready.notify_one();
                 }
-                node.note_link(vm, run, |link| link.note(event));
+                let now = node.deps.clock.now();
+                node.note_link(vm, run, |link| link.note(event, now));
             }
             CtlEvent::Guest(connection) => match node.deps.late.workload() {
                 Ok(workload) => {

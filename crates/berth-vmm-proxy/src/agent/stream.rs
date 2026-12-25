@@ -27,6 +27,8 @@ use super::wire::{Frames, WireError, send};
 use crate::sockets::{DialError, Offered, VsockPort, abandoned, drain};
 
 const PIECE: usize = 16 << 10;
+/// For the agent to say whether there will be a stream. Less than berthd waits for this process.
+const OPEN_TIME: Duration = Duration::from_secs(5);
 /// How long berthd may take to read the last output of a command.
 const LAST_READ: Duration = Duration::from_secs(30);
 
@@ -49,7 +51,12 @@ pub async fn open(
             DialError::NoGuest => "the guest's agent does not answer",
         })
     })?;
-    begin(guest, request, client).await
+    let answer = timeout(OPEN_TIME, begin(guest, request, client)).await;
+    answer.unwrap_or_else(|_| Err(unresponsive(&WireError::Silent)))
+}
+
+fn unresponsive(error: &WireError) -> BackendError {
+    BackendError::guest_unresponsive(error.to_string())
 }
 
 async fn begin(
@@ -59,9 +66,10 @@ async fn begin(
 ) -> Result<impl Future<Output = CloseReason> + Send + 'static, BackendError> {
     let (reader, mut writer) = guest.into_split();
     let mut frames = Frames::new(reader);
-    let unresponsive = |error: WireError| BackendError::guest_unresponsive(error.to_string());
-    send(&mut writer, &request).await.map_err(unresponsive)?;
-    let answer = frames.next().await.map_err(unresponsive)?;
+    let sent = send(&mut writer, &request).await;
+    sent.map_err(|error| unresponsive(&error))?;
+    let answer = frames.next().await;
+    let answer = answer.map_err(|error| unresponsive(&error))?;
     match answer.message() {
         Ok(StreamAnswer::Open) => {}
         Ok(StreamAnswer::Error(error)) => {
@@ -77,7 +85,7 @@ async fn begin(
             let message = "the guest's agent gave an answer that this proxy does not know";
             return Err(BackendError::refused(message));
         }
-        Err(error) => return Err(unresponsive(WireError::Broken(error.to_string()))),
+        Err(error) => return Err(unresponsive(&WireError::Broken(error.to_string()))),
     }
     let guest = Guest { frames, writer };
     Ok(async move {
@@ -105,6 +113,7 @@ fn guest_lost(error: WireError) -> CloseReason {
     match error {
         WireError::Closed => CloseReason::PeerClosed,
         WireError::Broken(what) => CloseReason::Protocol(what),
+        WireError::Silent => CloseReason::Protocol(error.to_string()),
     }
 }
 

@@ -10,6 +10,8 @@ const PIECE: usize = 64 << 10;
 pub enum WireError {
     #[error("the agent hung up")]
     Closed,
+    #[error("the agent does not answer")]
+    Silent,
     #[error("the agent broke the protocol: {0}")]
     Broken(String),
 }

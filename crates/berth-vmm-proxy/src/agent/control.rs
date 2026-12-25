@@ -10,7 +10,7 @@ use berth_vmm_proto::{
 use tokio::{
     io::{AsyncRead, AsyncWrite},
     sync::mpsc,
-    time::{sleep, timeout},
+    time::{Instant, sleep, sleep_until, timeout},
 };
 
 use super::wire::{Frames, WireError, send};
@@ -27,6 +27,8 @@ const FIRST_RETRY: Duration = Duration::from_millis(250);
 const MAX_RETRY: Duration = Duration::from_secs(5);
 /// After a connection that did not go well.
 const PENALTY: Duration = Duration::from_secs(1);
+/// How often an agent is asked for news of its guest, which also tells whether it still answers.
+const REPORT_EVERY: Duration = Duration::from_secs(30);
 /// It listens from before the VMM starts, so it is gone when it does not answer this often.
 const SIDECAR_TRIES: u32 = 4;
 /// For what the agent says without being asked.
@@ -65,6 +67,7 @@ pub async fn run(
 ) {
     let mut retry = FIRST_RETRY;
     let mut failures = 0;
+    let mut losses = Losses::default();
     loop {
         match port.dial().await {
             Ok(stream) => {
@@ -75,18 +78,23 @@ pub async fn run(
                     writer,
                     remarks: BudgetMeter::new(REMARKS, clock.now()),
                     clock,
-                    ready: false,
+                    phase: TalkPhase::New,
+                    answers: false,
                 };
                 let end = talk.run(incarnation, &mut requests, &notices).await;
                 tracing::debug!(error = %end, "lost the guest's agent");
-                if talk.ready {
+                if talk.phase == TalkPhase::Ready {
                     retry = FIRST_RETRY;
-                    let lost = AgentEvent::lost(&end.to_string());
-                    let _ = notices.send(Notice::Agent(lost)).await;
                 }
+                losses
+                    .ended(&talk.phase, talk.answers, &end, &notices)
+                    .await;
                 retry = retry.max(PENALTY);
             }
-            Err(DialError::NoGuest) => failures = 0,
+            Err(DialError::NoGuest) => {
+                failures = 0;
+                losses.nobody_listens(&notices).await;
+            }
             Err(DialError::Busy) => {}
             Err(DialError::NoSidecar) => {
                 failures += 1;
@@ -107,6 +115,52 @@ pub async fn run(
     let _ = notices.send(Notice::Hint(hint)).await;
     let _ = notices.send(Notice::Agent(AgentEvent::lost(reason))).await;
     refuse(&mut requests, &notices, reason, None).await;
+}
+
+/// Tells of an agent that is gone, once for each reason.
+#[derive(Default)]
+struct Losses {
+    /// It did not answer. It may only be slow, which the next connection tells.
+    doubt: Option<WireError>,
+    told: Option<String>,
+}
+
+impl Losses {
+    async fn ended(
+        &mut self,
+        phase: &TalkPhase,
+        answers: bool,
+        end: &WireError,
+        notices: &mpsc::Sender<Notice>,
+    ) {
+        if *phase != TalkPhase::New {
+            self.told = None;
+        }
+        if answers {
+            self.doubt = None;
+        }
+        if matches!(end, WireError::Silent) && self.doubt.is_none() {
+            self.doubt = Some(WireError::Silent);
+            return;
+        }
+        self.doubt = None;
+        self.tell(end, notices).await;
+    }
+
+    async fn nobody_listens(&mut self, notices: &mpsc::Sender<Notice>) {
+        if let Some(doubt) = self.doubt.take() {
+            self.tell(&doubt, notices).await;
+        }
+    }
+
+    async fn tell(&mut self, why: &WireError, notices: &mpsc::Sender<Notice>) {
+        let why = why.to_string();
+        if self.told.as_ref() != Some(&why) {
+            let lost = AgentEvent::lost(&why);
+            let _ = notices.send(Notice::Agent(lost)).await;
+            self.told = Some(why);
+        }
+    }
 }
 
 /// Answers for an agent that is not there, for a while or for good.
@@ -141,8 +195,17 @@ struct Talk<R, W> {
     writer: W,
     remarks: BudgetMeter,
     clock: Clock,
-    /// Whether the agent said that the guest is up.
-    ready: bool,
+    phase: TalkPhase,
+    /// Whether it ever answered a question.
+    answers: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TalkPhase {
+    New,
+    Greeted,
+    /// The agent said that the guest is up.
+    Ready,
 }
 
 impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Talk<R, W> {
@@ -155,10 +218,20 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Talk<R, W> {
         let hello = match timeout(ANSWER_TIME, self.greet(incarnation)).await {
             Ok(Ok(hello)) => hello,
             Ok(Err(error)) => return error,
-            Err(_) => return silent(),
+            Err(_) => return WireError::Silent,
         };
+        self.phase = TalkPhase::Greeted;
+        let connected = AgentEvent::connected(&hello.version);
+        let _ = notices.send(Notice::Agent(connected)).await;
+        let mut report_at = Instant::now();
         loop {
             let result = tokio::select! {
+                () = sleep_until(report_at), if self.phase == TalkPhase::Ready => {
+                    report_at = Instant::now() + REPORT_EVERY;
+                    // The report itself is a notice.
+                    let (_, result) = self.ask(&hello, AgentCommand::Report, notices).await;
+                    result
+                }
                 message = self.next() => match message {
                     Ok(FromAgent::Ready) => {
                         self.announce(&hello, notices).await;
@@ -198,7 +271,7 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Talk<R, W> {
     }
 
     async fn announce(&mut self, hello: &AgentHello, notices: &mpsc::Sender<Notice>) {
-        if !std::mem::replace(&mut self.ready, true) {
+        if std::mem::replace(&mut self.phase, TalkPhase::Ready) != TalkPhase::Ready {
             let ready = AgentEvent::ready(&hello.version, &hello.boot_id);
             let _ = notices.send(Notice::Agent(ready)).await;
         }
@@ -252,7 +325,9 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Talk<R, W> {
             }
         };
         let answer = timeout(ANSWER_TIME, asked).await;
-        let error = match answer.unwrap_or_else(|_| Err(silent())) {
+        let answer = answer.unwrap_or(Err(WireError::Silent));
+        self.answers |= answer.is_ok();
+        let error = match answer {
             Ok(FromAgent::Done) if question != ToAgent::Report => return (Ok(Ack::Done), Ok(())),
             Ok(FromAgent::Report(report)) if question == ToAgent::Report => {
                 let report = AgentEvent::report(*report);
@@ -271,36 +346,137 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Talk<R, W> {
     }
 }
 
-fn silent() -> WireError {
-    WireError::Broken("it does not answer".into())
-}
-
 #[cfg(test)]
 mod tests {
     use berth_agent_proto::{AgentError, AgentErrorCode, encode_message};
     use berth_types::{Arch, GuestReport, Mac, MiB, NicReport, UnixMillis};
     use berth_vmm_proto::MAX_AGENT_ITEMS;
     use proptest::{collection::vec, prelude::*, test_runner::TestRunner};
+    use tokio::{
+        io::{AsyncReadExt as _, AsyncWriteExt as _},
+        net::{
+            UnixListener,
+            unix::{OwnedReadHalf, OwnedWriteHalf},
+        },
+    };
 
     use super::*;
 
-    fn hostile_bytes() -> impl Strategy<Value = Vec<u8>> {
-        let hello = AgentHello {
+    /// The guest's end of a connection.
+    struct Guest {
+        frames: Frames<OwnedReadHalf>,
+        writer: OwnedWriteHalf,
+    }
+
+    impl Guest {
+        async fn dialled(sidecar: &UnixListener) -> Self {
+            let (stream, _) = sidecar.accept().await.unwrap();
+            let (mut reader, writer) = stream.into_split();
+            while reader.read_u8().await.unwrap() != b'\n' {}
+            let mut guest = Self {
+                frames: Frames::new(reader),
+                writer,
+            };
+            guest.writer.write_all(b"OK 1\n").await.unwrap();
+            guest
+        }
+
+        /// Of a guest that is up.
+        async fn greets(sidecar: &UnixListener) -> Self {
+            let mut guest = Self::dialled(sidecar).await;
+            guest.say(FromAgent::Hello(hello())).await;
+            assert!(matches!(guest.hears().await, ToAgent::Hello { .. }));
+            guest.say(FromAgent::Done).await;
+            guest.say(FromAgent::Ready).await;
+            guest
+        }
+
+        async fn say(&mut self, message: FromAgent) {
+            send(&mut self.writer, &message).await.unwrap();
+        }
+
+        async fn hears(&mut self) -> ToAgent {
+            self.frames.next().await.unwrap().message().unwrap()
+        }
+    }
+
+    fn hello() -> AgentHello {
+        AgentHello {
             proto: 1,
             version: "1".into(),
             boot_id: "b".into(),
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_agent_that_hangs_is_lost_when_it_misses_twice() {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("vsock");
+        let sidecar = UnixListener::bind(&socket).unwrap();
+        let port = VsockPort { socket, port: 1 };
+        let (notices, mut inbox) = mpsc::channel(32);
+        let (_agent, requests) = Agent::new();
+        let run_of_vm = Incarnation::new(UnixMillis(1), [1; 10]);
+        tokio::spawn(run(port, run_of_vm, Clock::start(), requests, notices));
+        let mut next = async || match inbox.recv().await {
+            Some(Notice::Agent(event)) => event,
+            _ => panic!("not about the agent"),
         };
-        let error = AgentError {
-            code: AgentErrorCode::Failed,
-            message: "x".repeat(5000),
-        };
+
+        let mut guest = Guest::greets(&sidecar).await;
+        let started = Instant::now();
+        let up = [AgentEvent::connected("1"), AgentEvent::ready("1", "b")];
+        assert_eq!([next().await, next().await], up);
+        assert_eq!(guest.hears().await, ToAgent::Report);
+        let mut news = report(hello());
+        news.hostname = "web".into();
+        guest.say(FromAgent::Report(Box::new(news.clone()))).await;
+        assert_eq!(next().await, AgentEvent::report(news));
+        assert_eq!(guest.hears().await, ToAgent::Report);
+        assert!(started.elapsed() >= REPORT_EVERY);
+
+        // It may have been busy, so it gets another chance.
+        let mut guest = Guest::greets(&sidecar).await;
+        assert_eq!([next().await, next().await], up);
+        assert_eq!(guest.hears().await, ToAgent::Report);
+        let lost = |why: WireError| AgentEvent::lost(&why.to_string());
+        assert_eq!(next().await, lost(WireError::Silent));
+
+        for _ in 0..3 {
+            drop(Guest::dialled(&sidecar).await);
+        }
+        assert_eq!(next().await, lost(WireError::Closed));
+        let _guest = Guest::greets(&sidecar).await;
+        assert_eq!([next().await, next().await], up);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_stream_that_the_agent_does_not_answer_is_given_up() {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("vsock");
+        let sidecar = UnixListener::bind(&socket).unwrap();
+        let port = VsockPort { socket, port: 1 };
+        let kind = berth_vmm_proto::StreamKind::Connect { port: 22 };
+        let started = Instant::now();
+        let (_offer, client) = crate::sockets::offer();
+        let (opened, _guest) = tokio::join!(
+            super::super::open(&port, kind, client),
+            Guest::dialled(&sidecar)
+        );
+        let error = opened.err().unwrap();
+        assert_eq!(error.kind, berth_vmm_proto::ErrorKind::GuestUnresponsive);
+        // berthd gives up after 10 s, and then it cannot tell why.
+        assert!(started.elapsed() < Duration::from_secs(7));
+    }
+
+    fn report(agent: AgentHello) -> GuestReport {
         let nic = NicReport {
             name: "eth\u{1b}0".repeat(100),
             mac: Mac::new([2; 6]),
             addresses: vec!["::1".into(); 100],
         };
-        let report = GuestReport {
-            agent: hello.clone(),
+        GuestReport {
+            agent,
             arch: Arch::X86_64,
             kernel: "k".repeat(5000),
             hostname: "web\n".into(),
@@ -311,12 +487,19 @@ mod tests {
             nics: vec![nic; 100],
             disk_serials: vec!["\0".into(); 100],
             smbios_uuid: Some("u".into()),
+        }
+    }
+
+    fn hostile_bytes() -> impl Strategy<Value = Vec<u8>> {
+        let error = AgentError {
+            code: AgentErrorCode::Failed,
+            message: "x".repeat(5000),
         };
         let messages = [
-            FromAgent::Hello(hello),
+            FromAgent::Hello(hello()),
             FromAgent::Ready,
             FromAgent::Done,
-            FromAgent::Report(Box::new(report)),
+            FromAgent::Report(Box::new(report(hello()))),
             FromAgent::Error(error),
         ];
         let valid = messages.map(|message| encode_message(&message).unwrap());
@@ -346,7 +529,8 @@ mod tests {
             writer: tokio::io::sink(),
             remarks: BudgetMeter::new(REMARKS, clock.now()),
             clock,
-            ready: false,
+            phase: TalkPhase::New,
+            answers: false,
         };
         let (notices, mut inbox) = mpsc::channel(32);
         let incarnation = Incarnation::new(UnixMillis(1), [1; 10]);

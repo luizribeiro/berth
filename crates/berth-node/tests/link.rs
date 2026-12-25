@@ -13,7 +13,7 @@ use berth_privd_proto::{
 };
 use berth_service::{PowerOptions, PowerVerb, StreamFrame, StreamRequest, WriteOptions};
 use berth_spec::VmPhase;
-use berth_types::{Millis, VmId};
+use berth_types::{AgentHello, Arch, GuestReport, Mac, MiB, Millis, NicReport, VmId};
 use berth_vmm_proto::{
     Ack, AgentCommand, AgentEvent, ExecDecoder, FromBackend, GuestRefusal, GuestRefused, StopCause,
     StopMode, StreamKind, ToBackend, VmmCommand, VmmEvent, encode_exec,
@@ -92,6 +92,58 @@ async fn a_guest_is_served_as_the_run_that_its_proxy_belongs_to() {
         (agent.state, agent.version.as_deref()),
         (AgentState::Ready, Some("1.0"))
     );
+}
+
+#[tokio::test]
+async fn an_agent_that_is_lost_leaves_the_reason_and_no_addresses() {
+    let world = World::new();
+    let node = world.boot().await;
+    let (vm, mut proxy) = linked(&world, &node).await;
+    let mut agent = async |event, state| {
+        proxy.tell(VmmEvent::Agent(event)).await;
+        node.eventually("the node heard it", async || {
+            let agent = node.vm(vm).await.status.agent;
+            (agent.state == state).then_some(agent)
+        })
+        .await
+    };
+    let starts = agent(AgentEvent::connected("1.0"), AgentState::Connected).await;
+    assert_eq!(starts.version.as_deref(), Some("1.0"));
+    let nic = NicReport {
+        name: "eth0".into(),
+        mac: Mac::new([2; 6]),
+        addresses: vec!["10.0.2.15".into()],
+    };
+    let hello = AgentHello {
+        proto: 1,
+        version: "1.0".into(),
+        boot_id: "boot".into(),
+    };
+    let report = GuestReport {
+        agent: hello,
+        arch: Arch::X86_64,
+        kernel: String::new(),
+        hostname: "web".into(),
+        machine_id: String::new(),
+        uptime_ms: 5,
+        cpus: 1,
+        memory: MiB(512),
+        nics: vec![nic],
+        disk_serials: Vec::new(),
+        smbios_uuid: None,
+    };
+    let report = agent(AgentEvent::report(report), AgentState::Connected).await;
+    assert_eq!((report.since, report.reason), (starts.since, None));
+    let ready = agent(AgentEvent::ready("1.0", "boot"), AgentState::Ready).await;
+    assert_eq!(ready.addresses, ["10.0.2.15"]);
+
+    world.clock.pass(Millis(1_000));
+    let lost = agent(AgentEvent::lost("it hung up"), AgentState::Lost).await;
+    assert_eq!(lost.reason.as_deref(), Some("it hung up"));
+    assert_eq!(lost.addresses, Vec::<String>::new());
+    assert!(lost.since > ready.since, "{lost:?}");
+    let back = agent(AgentEvent::connected("1.1"), AgentState::Connected).await;
+    assert_eq!((back.reason, back.version.as_deref()), (None, Some("1.1")));
 }
 
 #[tokio::test]
