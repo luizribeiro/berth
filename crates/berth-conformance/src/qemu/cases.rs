@@ -61,7 +61,7 @@ const REFUSED: Option<i32> = Some(78);
 fn launcher_refuses_a_crafted_overlay() -> anyhow::Result<()> {
     let bench = QemuBench::new(&Shape::small())?;
     let overlay = bench.overlay()?;
-    let status = Command::new(bench.host.bundle().qemu_img())
+    let status = Command::new("qemu-img")
         .args(["rebase", "-u", "-F", "raw", "-b", "/etc/hostname"])
         .arg(&overlay)
         .status()?;

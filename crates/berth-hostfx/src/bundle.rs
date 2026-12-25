@@ -18,7 +18,6 @@ pub struct Bundle {
 #[serde(rename_all = "kebab-case")]
 struct Programs {
     qemu: PathBuf,
-    qemu_img: PathBuf,
     cloud_hypervisor: Option<PathBuf>,
     vhost_device_vsock: PathBuf,
     passt: PathBuf,
@@ -59,7 +58,6 @@ impl Bundle {
         let programs = &self.programs;
         [
             &programs.qemu,
-            &programs.qemu_img,
             &programs.vhost_device_vsock,
             &programs.passt,
             &programs.vmm_proxy,
@@ -97,10 +95,6 @@ impl Bundle {
         }
     }
 
-    pub fn qemu_img(&self) -> &Path {
-        &self.programs.qemu_img
-    }
-
     pub fn ovmf_code(&self) -> &Path {
         &self.programs.ovmf_code
     }
@@ -117,7 +111,6 @@ impl Bundle {
     pub fn placeholder(directory: &Path) -> Result<Self, HostError> {
         let text: String = [
             "qemu",
-            "qemu-img",
             "vhost-device-vsock",
             "passt",
             "vmm-proxy",

@@ -43,6 +43,8 @@
         ++ lib.optionals isLinux [
           pkgs.clang
           pkgs.mold
+          # The conformance cases make images with qemu-img, which berth itself does not run.
+          pkgs.qemu-utils
         ];
         env = lib.optionalAttrs isLinux fastLinkEnv;
         shellHook = config.pre-commit.installationScript;

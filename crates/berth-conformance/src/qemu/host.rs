@@ -161,7 +161,7 @@ impl Host {
         match format {
             ImageFormat::Raw => fs::copy(&raw, &target).map(|_| ())?,
             ImageFormat::Qcow2 => {
-                let status = Command::new(self.bundle().qemu_img())
+                let status = Command::new("qemu-img")
                     .args(["convert", "-f", "raw", "-O", "qcow2"])
                     .args([&raw, &target])
                     .status()?;

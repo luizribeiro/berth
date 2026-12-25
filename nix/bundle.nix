@@ -23,7 +23,6 @@
       packages = lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
         berth-bundle = (pkgs.formats.toml { }).generate "bundle.toml" {
           qemu = lib.getExe' pkgs.qemu_kvm "qemu-system-${pkgs.stdenv.hostPlatform.qemuArch}";
-          qemu-img = lib.getExe' pkgs.qemu_kvm "qemu-img";
           vhost-device-vsock = lib.getExe' pkgs.vhost-device-vsock "vhost-device-vsock";
           passt = lib.getExe' passt "passt";
           # A running VM keeps the proxy it was started with. Not from berth-node, whose programs

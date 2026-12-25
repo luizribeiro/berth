@@ -98,7 +98,6 @@ impl Host {
         let mut manifest = String::new();
         for name in [
             "qemu",
-            "qemu-img",
             "passt",
             "systemctl",
             "vhost-device-vsock",
