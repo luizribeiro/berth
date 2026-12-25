@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, fmt};
 
 use berth_auth::{PolicyKind, PolicyObject, Principal, PublicKey, Signed, SignedPayload, SignerId};
 use berth_types::{
@@ -190,6 +190,16 @@ pub enum Removed {
     Key(SignerId),
     /// Also removes whatever joined with the invite.
     Invite(InviteId),
+}
+
+impl fmt::Display for Removed {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Node(id) => id.fmt(f),
+            Self::Key(id) => id.fmt(f),
+            Self::Invite(id) => id.fmt(f),
+        }
+    }
 }
 
 /// Why the home node may add a key. Without it a compromised home node could invent members.

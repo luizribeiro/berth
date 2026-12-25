@@ -19,7 +19,7 @@ use berth_auth::{
 };
 use berth_fleet_core::{
     Assurance, ChainStore, Genesis, InviteKind, InviteToken, KeyEvidence, KeyGrant, KeyOwner,
-    NodeRecord, Origin, Removed, RosterOp,
+    NodeRecord, Origin, Removed, RosterOp, follow,
 };
 use berth_transport_iroh::endpoint_key;
 use berth_types::{Arch, InviteId, Labels, Name, NodeId, UnixMillis};
@@ -179,12 +179,12 @@ impl Home {
             AppendChange::Change(change) => {
                 let next = change.peek_unverified().unwrap();
                 if matches!(next.op, RosterOp::TransferHome { .. }) {
-                    let kept = chain.changes()[..usize::try_from(next.seq - 1).unwrap()].to_vec();
-                    let genesis = chain.genesis().clone();
-                    let tombstones: Vec<_> = chain.tombstones().cloned().collect();
-                    *chain = ChainStore::load(genesis, kept, tombstones, None).unwrap();
+                    let followed = follow(&chain, &[change]).unwrap();
+                    *chain = followed.chain;
+                    followed.stopped.map_or(Ok(()), Err)
+                } else {
+                    chain.append(change)
                 }
-                chain.append(change)
             }
             AppendChange::Tombstone(tombstone) => chain.bury(tombstone).map(drop),
         };
@@ -501,6 +501,48 @@ async fn a_new_home_drops_what_the_thief_did_and_keeps_the_removals() {
     let page = home.page();
     let chain = ChainStore::load(page.genesis, page.changes, page.tombstones, None).unwrap();
     assert!(!chain.roster().policy().users.contains_key(&name("mallory")));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_home_keeps_the_removals_of_an_authority_that_it_drops() {
+    let home = Home::new(None);
+    let node = home.start();
+    node.ok(INIT).await;
+    let good = home.fleet().seq;
+    let spare = node.path("spare.pem");
+    let spare = spare.to_str().unwrap();
+    let add = ["fleet", "authority", "add", "spare", "--key-file", spare];
+    node.ok(&add).await;
+    let revoke = ["fleet", "revoke", "phone", "--authority-key", spare];
+    node.ok(&revoke).await;
+
+    let after = good.to_string();
+    let set = ["fleet", "home", "set", "cellar", "--after", &after, "--yes"];
+    // The removal is in no change, so nothing else would show that it is undone.
+    let forget = [&set[..], &["--forget-removals", "--dry-run"]].concat();
+    let forget = node.berth(&forget).await;
+    let stderr = String::from_utf8(forget.stderr).unwrap();
+    let phone = device_id(51).to_string();
+    assert!(
+        stderr.contains(&phone) && stderr.contains("(is undone)"),
+        "{stderr}"
+    );
+
+    let before = home.chain.lock().unwrap().clone();
+    let moved = node.json(&set).await;
+    assert_eq!(
+        moved["orphaned"],
+        json!([{ "removed": phone, "removalKept": true }])
+    );
+    assert_eq!(home.fleet().authorities.len(), 1);
+    assert!(home.is_buried(&Removed::Key(device_id(51))));
+
+    *home.chain.lock().unwrap() = before;
+    let moved = node
+        .json(&[&set[..], &["--forget-removals"]].concat())
+        .await;
+    assert_eq!(moved["orphaned"][0]["removalKept"], false);
+    assert!(!home.is_buried(&Removed::Key(device_id(51))));
 }
 
 #[tokio::test(flavor = "multi_thread")]

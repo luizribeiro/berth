@@ -115,7 +115,7 @@ impl Members {
         let followed = follow(&chain, new.changes())?.chain;
         anyhow::ensure!(
             followed.roster().head() == new.roster().head()
-                && roster.buried().is_subset(new.roster().buried()),
+                && (followed.roster().buried()).is_subset(new.roster().buried()),
             "it is older than the one in use"
         );
         if *new.roster() == *roster {

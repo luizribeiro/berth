@@ -239,6 +239,11 @@ impl Roster {
         &self.buried
     }
 
+    /// Whether the fleet still says that this is gone.
+    pub fn is_removed(&self, what: &Removed) -> bool {
+        self.buried.contains(what) || self.chain.burial(what).is_none()
+    }
+
     /// What the home node still has to sign so that every node learns of the burials from the chain.
     pub fn pending_burials(&self) -> Vec<RosterOp> {
         (self.buried.iter())

@@ -1,18 +1,25 @@
-use std::{cmp::Ordering, collections::BTreeMap};
+use std::{
+    cmp::Ordering,
+    collections::{BTreeMap, btree_map::Entry},
+};
 
-use berth_auth::Signed;
+use berth_auth::{PublicKey, Signed};
 use berth_types::{Blake3, Epoch, NodeId, UnixMillis};
 
 use crate::{
     Change, Genesis, Origin, Removed, Roster, RosterError, RosterOp, Tombstone, state::State,
 };
 
+/// Two authorities may sign the same removal. Each copy is kept, because a new epoch can leave one of
+/// the authorities behind.
+type Burials = BTreeMap<(Removed, PublicKey), Signed<Tombstone>>;
+
 /// The signed records behind a [`Roster`], in the form in which nodes store and exchange them.
 #[derive(Clone, Debug)]
 pub struct ChainStore {
     genesis: Signed<Genesis>,
     changes: Vec<Signed<Change>>,
-    tombstones: BTreeMap<Removed, Signed<Tombstone>>,
+    tombstones: Burials,
     roster: Roster,
 }
 
@@ -25,6 +32,9 @@ pub struct Followed {
     /// Changes that a new epoch left behind. [`RosterOp::removal`] says which keys come back with
     /// them, unless an authority buries those.
     pub dropped: Vec<Signed<Change>>,
+    /// Removals that nobody can check any more, because a new epoch left the change behind that
+    /// added their authority. What they removed is back.
+    pub forgotten: Vec<Removed>,
     /// Why the rest of the incoming changes was not taken.
     pub stopped: Option<RosterError>,
 }
@@ -51,11 +61,26 @@ impl ChainStore {
         if high.is_some_and(|high| (state.epoch, state.seq) < high) {
             return Err(RosterError::RolledBack);
         }
-        let tombstones = (tombstones.into_iter())
-            .map(|tombstone| Ok((state.removal(&tombstone, true)?, tombstone)))
-            .collect::<Result<BTreeMap<_, _>, RosterError>>()?;
+        Self::with(genesis, changes, tombstones, state)
+    }
+
+    /// Leaves out the removals of authorities that the chain does not know.
+    fn with(
+        genesis: Signed<Genesis>,
+        changes: Vec<Signed<Change>>,
+        signed: impl IntoIterator<Item = Signed<Tombstone>>,
+        state: State,
+    ) -> Result<Self, RosterError> {
+        let mut tombstones = Burials::new();
+        for tombstone in signed {
+            match state.removal(&tombstone, true) {
+                Ok(what) => drop(tombstones.insert((what, *tombstone.claimed_key()), tombstone)),
+                Err(RosterError::NotAllowed) => {}
+                Err(error) => return Err(error),
+            }
+        }
         Ok(Self {
-            roster: Roster::new(state, tombstones.keys().copied().collect()),
+            roster: Roster::new(state, tombstones.keys().map(|(what, _)| *what).collect()),
             genesis,
             changes,
             tombstones,
@@ -95,13 +120,14 @@ impl ChainStore {
         Ok(())
     }
 
-    /// Returns whether the removal is new, so that it is passed on only once.
+    /// Returns whether this authority's word for the removal is new, so that it is passed on only
+    /// once.
     pub fn bury(&mut self, tombstone: Signed<Tombstone>) -> Result<bool, RosterError> {
         let what = self.roster.state().removal(&tombstone, false)?;
-        let new = self.roster.bury(&tombstone)?;
-        if new {
-            self.tombstones.insert(what, tombstone);
-        }
+        self.roster.bury(&tombstone)?;
+        let signed = self.tombstones.entry((what, *tombstone.claimed_key()));
+        let new = matches!(signed, Entry::Vacant(_));
+        signed.or_insert(tombstone);
         Ok(new)
     }
 
@@ -139,6 +165,7 @@ pub fn follow(chain: &ChainStore, incoming: &[Signed<Change>]) -> Result<Followe
         chain: chain.clone(),
         added: 0,
         dropped: Vec::new(),
+        forgotten: Vec::new(),
         stopped,
     };
     let Some(first) = incoming.first() else {
@@ -231,16 +258,15 @@ pub fn follow(chain: &ChainStore, incoming: &[Signed<Change>]) -> Result<Followe
             return Ok(left_aside(stopped));
         }
     }
+    let tombstones = chain.tombstones().cloned();
+    let followed = ChainStore::with(chain.genesis.clone(), changes, tombstones, state)?;
+    let forgotten = (chain.roster.buried()).difference(followed.roster.buried());
     Ok(Followed {
         added: vouched,
         dropped: dropped.to_vec(),
+        forgotten: forgotten.copied().collect(),
         stopped,
-        chain: ChainStore {
-            genesis: chain.genesis.clone(),
-            changes,
-            tombstones: chain.tombstones.clone(),
-            roster: Roster::new(state, chain.roster.buried().clone()),
-        },
+        chain: followed,
     })
 }
 
@@ -269,6 +295,23 @@ mod tests {
 
     fn same(left: &ChainStore, right: &ChainStore) -> bool {
         left.changes == right.changes && left.roster == right.roster
+    }
+
+    /// As a node has it after a restart.
+    fn loaded(chain: &ChainStore) -> ChainStore {
+        let (epoch, seq, _) = chain.roster().head();
+        let stones = chain.tombstones().cloned();
+        let changes = chain.changes().to_vec();
+        ChainStore::load(chain.genesis().clone(), changes, stones, Some((epoch, seq))).unwrap()
+    }
+
+    /// Adds the authority with the key 11.
+    fn spare() -> RosterOp {
+        RosterOp::AddAuthority {
+            key: public(11),
+            name: name("spare"),
+            assurance: crate::Assurance::Hardware,
+        }
     }
 
     #[test]
@@ -312,24 +355,38 @@ mod tests {
     #[test]
     fn a_burial_outlives_the_authority_that_signed_it() {
         let mut lab = Lab::new();
-        let add = RosterOp::AddAuthority {
-            key: public(11),
-            name: name("spare"),
-            assurance: crate::Assurance::Hardware,
-        };
-        lab.push(ROOT, add);
+        lab.push(ROOT, spare());
         let stone = lab.tombstone(11, Removed::Key(ci()));
         lab.0.bury(stone.clone()).unwrap();
         lab.push(ROOT, RosterOp::RemoveAuthority { key: public(11) });
-        let store = &lab.0;
-        let stones = store.tombstones().cloned();
-        let changes = store.changes().to_vec();
-        let loaded = ChainStore::load(store.genesis().clone(), changes, stones, None).unwrap();
-        assert!(same(&loaded, store));
+        let loaded = loaded(&lab.0);
+        assert!(same(&loaded, &lab.0));
         assert!(loaded.roster().key(&ci()).unwrap().revoked);
 
         let late = lab.tombstone(11, Removed::Node(node(ATTIC)));
         assert_eq!(lab.0.bury(late), Err(RosterError::NotAllowed));
+    }
+
+    #[test]
+    fn a_burial_ends_with_an_authority_that_a_new_epoch_leaves_behind() {
+        let mut lab = Lab::new();
+        let seq = lab.roster().head().1;
+        lab.push(ROOT, spare());
+        let what = Removed::Key(ci());
+        assert!(lab.0.bury(lab.tombstone(11, what)).unwrap());
+        let transfer = sign(ROOT, &lab.0.transfer_home(node(ATTIC), seq, NOW));
+        let followed = follow(&lab.0, std::slice::from_ref(&transfer)).unwrap();
+        assert_eq!(followed.forgotten, [what]);
+        assert!(!followed.chain.roster().key(&ci()).unwrap().revoked);
+        assert!(same(&loaded(&followed.chain), &followed.chain));
+
+        // The word of an authority that stays keeps it.
+        assert!(lab.bury(what));
+        assert!(!lab.bury(what));
+        let followed = follow(&lab.0, &[transfer]).unwrap();
+        assert_eq!(followed.forgotten, []);
+        assert!(followed.chain.roster().key(&ci()).unwrap().revoked);
+        assert!(same(&loaded(&followed.chain), &followed.chain));
     }
 
     #[test]
@@ -466,12 +523,7 @@ mod tests {
     #[test]
     fn a_removed_authority_cannot_go_back_to_before_its_removal() {
         let mut lab = Lab::new();
-        let add = RosterOp::AddAuthority {
-            key: public(11),
-            name: name("spare"),
-            assurance: crate::Assurance::Hardware,
-        };
-        lab.push(ROOT, add);
+        lab.push(ROOT, spare());
         let before = lab.clone();
         let seq = before.roster().head().1;
         lab.push(ROOT, RosterOp::RemoveAuthority { key: public(11) });
@@ -516,13 +568,8 @@ mod tests {
         assert_eq!(followed.stopped, Some(RosterError::NotAllowed));
 
         // An authority's word covers what came before it and nothing after.
-        let spare = RosterOp::AddAuthority {
-            key: public(11),
-            name: name("spare"),
-            assurance: crate::Assurance::Hardware,
-        };
         let mut witnessed = stolen.clone();
-        witnessed.push(ROOT, spare);
+        witnessed.push(ROOT, spare());
         let mut more = witnessed.clone();
         more.push(HOME, put_user("trudy"));
         let followed = follow(&warned.0, more.0.after(seq)).unwrap();
@@ -590,17 +637,19 @@ mod tests {
     proptest! {
         #![proptest_config(ProptestConfig::with_cases(24))]
 
-        /// Nodes hear of the same branches in any order, and of burials at any time.
+        /// Nodes hear of the same branches in any order, and of burials at any time. An authority
+        /// that only a lost branch knows signs one of these, and each node can start again.
         #[test]
         fn every_order_of_news_ends_in_the_same_roster(
-            order in Just((0..5usize).collect::<Vec<_>>()).prop_shuffle(),
+            order in Just((0..6usize).collect::<Vec<_>>()).prop_shuffle(),
         ) {
             let base = Lab::new();
             let seq = base.roster().head().1;
             let mut stolen = base.clone();
             stolen.push(HOME, put_user("mallory"));
             let mut attic = moved(&stolen, ATTIC, seq);
-            attic.push(ATTIC, put_user("carol"));
+            attic.push(ROOT, spare());
+            let by_spare = attic.tombstone(11, Removed::Node(node(HOME)));
             let cellar = moved(&stolen, CELLAR, seq + 1);
             let mut last = moved(&attic, CELLAR, seq + 1);
             last.push(CELLAR, RosterOp::RemoveNode { node: node(HOME) });
@@ -615,8 +664,10 @@ mod tests {
                             node_state = Lab(followed.chain);
                         }
                     }
-                    None => drop(node_state.bury(Removed::Key(ci()))),
+                    None if event == 4 => drop(node_state.bury(Removed::Key(ci()))),
+                    None => drop(node_state.0.bury(by_spare.clone())),
                 }
+                prop_assert!(same(&loaded(&node_state.0), &node_state.0));
             }
             last.bury(Removed::Key(ci()));
             prop_assert!(same(&node_state.0, &last.0));

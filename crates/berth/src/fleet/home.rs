@@ -3,7 +3,9 @@ use std::{io::IsTerminal, time::Duration};
 use anyhow::{Context as _, bail};
 use berth_api::{AppendChange, RosterHead, UnreachableNode};
 use berth_auth::{NodeRef, Signed, SoftwareKey};
-use berth_fleet_core::{ChainStore, Change, Removed, Roster, RosterOp, Tombstone};
+use berth_fleet_core::{
+    ChainStore, Change, Followed, Removed, Roster, RosterOp, Tombstone, follow,
+};
 use berth_types::{Name, NodeId};
 use serde::Serialize;
 
@@ -32,7 +34,8 @@ pub struct Set {
     /// Drop the changes without asking.
     #[arg(long)]
     yes: bool,
-    /// Let devices, tokens and nodes back in whose removal is among the dropped changes.
+    /// Let devices, tokens and nodes back in whose removal is among the dropped changes, or was
+    /// signed by an authority that is. What a remaining authority has removed stays removed.
     #[arg(long, requires = "after")]
     forget_removals: bool,
     #[command(flatten)]
@@ -48,6 +51,8 @@ struct Moved {
     home: NodeId,
     name: Name,
     dropped: Vec<Dropped>,
+    /// Removals that are in no change. An authority signed them that is dropped too.
+    orphaned: Vec<Orphaned>,
     /// Absent in a dry run.
     head: Option<RosterHead>,
     /// The nodes that nobody could ask for changes.
@@ -65,13 +70,22 @@ struct Dropped {
     removal_kept: bool,
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Orphaned {
+    removed: String,
+    removal_kept: bool,
+}
+
 /// What an authority has to sign. The removals have to be known before the changes that they were
 /// in disappear, so they go first.
 struct Plan {
     dropped: Vec<Change>,
-    kept_removals: Vec<Removed>,
+    orphaned: Vec<Removed>,
     tombstones: Vec<AppendChange>,
     transfer: Signed<Change>,
+    /// The fleet once all of this has happened.
+    after: Roster,
 }
 
 pub async fn set(app: &App, options: Set) -> anyhow::Result<()> {
@@ -103,11 +117,17 @@ pub async fn set(app: &App, options: Set) -> anyhow::Result<()> {
             at: output::time(change.at),
             what: describe(&change.op),
             removal_kept: (change.op.removal())
-                .is_some_and(|removal| plan.kept_removals.contains(&removal)),
+                .is_some_and(|removal| plan.after.is_removed(&removal)),
+        })
+        .collect();
+    let orphaned: Vec<_> = (plan.orphaned.iter())
+        .map(|removed| Orphaned {
+            removed: removed.to_string(),
+            removal_kept: plan.after.is_removed(removed),
         })
         .collect();
     if !app.is_json() || !dropped.is_empty() {
-        announce(&name, &dropped);
+        announce(&name, &dropped, &orphaned);
     }
     for node in &unreachable {
         output::warn(format!(
@@ -146,6 +166,7 @@ pub async fn set(app: &App, options: Set) -> anyhow::Result<()> {
         home: node,
         name,
         dropped,
+        orphaned,
         head,
         unreachable,
         refused,
@@ -190,42 +211,56 @@ fn plan(
     let at = parse::now();
     let mut after_burial = chain.clone();
     let mut tombstones = Vec::new();
-    for what in &removals {
+    let mut bury = |chain: &mut ChainStore, what: Removed| -> anyhow::Result<()> {
         let tombstone = Tombstone {
             fleet: chain.roster().fleet_id(),
-            what: *what,
+            what,
             at,
         };
         let tombstone = Signed::sign(&tombstone, key)?;
         // Only new ones have to be told to anybody.
-        if after_burial.bury(tombstone.clone())? {
+        if chain.bury(tombstone.clone())? {
             tombstones.push(AppendChange::Tombstone(tombstone));
         }
+        Ok(())
+    };
+    for what in &removals {
+        bury(&mut after_burial, *what)?;
     }
     let transfer = Signed::sign(&chain.transfer_home(node, last_good, at), key)?;
-    check(chain, last_good, &transfer).context("the fleet would not accept this")?;
+    let mut followed = follow_as_a_node(&after_burial, &transfer)?;
+    let mut orphaned = followed.forgotten.clone();
+    if !forget_removals {
+        // Their authorities are gone with the dropped changes, so they need the word of this one.
+        for what in &orphaned {
+            bury(&mut after_burial, *what)?;
+        }
+        followed = follow_as_a_node(&after_burial, &transfer)?;
+        if let Some(what) = followed.forgotten.first() {
+            bail!("the fleet would forget that {what} was removed");
+        }
+    }
+    orphaned.retain(|what| !(dropped.iter()).any(|change| change.op.removal() == Some(*what)));
     Ok(Plan {
         dropped,
-        kept_removals: removals,
+        orphaned,
         tombstones,
         transfer,
+        after: followed.chain.roster().clone(),
     })
 }
 
-/// Follows the shortened chain as every node will, before anything irrevocable is sent.
-fn check(chain: &ChainStore, last_good: u64, transfer: &Signed<Change>) -> anyhow::Result<()> {
-    let kept = usize::try_from(last_good)?;
-    let mut shortened = ChainStore::load(
-        chain.genesis().clone(),
-        chain.changes()[..kept].to_vec(),
-        [],
-        None,
-    )?;
-    shortened.append(transfer.clone())?;
-    Ok(())
+/// Before anything irrevocable is sent.
+fn follow_as_a_node(chain: &ChainStore, transfer: &Signed<Change>) -> anyhow::Result<Followed> {
+    let refused = "the fleet would not accept this";
+    let followed = follow(chain, std::slice::from_ref(transfer)).context(refused)?;
+    match followed.stopped {
+        Some(error) => Err(error).context(refused),
+        None => Ok(followed),
+    }
 }
 
-fn announce(name: &Name, dropped: &[Dropped]) {
+fn announce(name: &Name, dropped: &[Dropped], orphaned: &[Orphaned]) {
     if dropped.is_empty() {
         output::note(format!(
             "{name} becomes the home node, and every known change is kept"
@@ -244,6 +279,17 @@ fn announce(name: &Name, dropped: &[Dropped]) {
         output::note(format!(
             "  {}  {}  {}{kept}",
             change.seq, change.at, change.what
+        ));
+    }
+    for removal in orphaned {
+        let fate = if removal.removal_kept {
+            "stays in force"
+        } else {
+            "is undone"
+        };
+        output::note(format!(
+            "  the removal of {} by an authority that these changes added ({fate})",
+            removal.removed
         ));
     }
 }
