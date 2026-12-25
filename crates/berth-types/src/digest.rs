@@ -63,6 +63,14 @@ macro_rules! digest {
 digest!(Sha256, "Sha256", |input| sha2::Sha256::digest(input).into());
 digest!(Blake3, "Blake3", |input| *blake3::hash(input).as_bytes());
 
+impl Blake3 {
+    /// For content that somebody who sees the digest could guess: without the key nobody can check
+    /// a guess.
+    pub fn keyed(key: &[u8; 32], input: &[u8]) -> Self {
+        Self(*blake3::keyed_hash(key, input).as_bytes())
+    }
+}
+
 /// A fixed set of programs, named by the digest of the `bundle.toml` that lists them. A VM keeps the
 /// runtime it was started with until its next generation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]

@@ -9,7 +9,7 @@ use berth_node_core::{Ledger, LedgerState};
 use berth_ops::{Define, OwnVolume, VmOp};
 use berth_privd_proto::UnitState;
 use berth_service::{About, WriteOptions};
-use berth_spec::{DiskSource, FieldError, ImageRef, VmSpec, code, mint, spec_hash, validate};
+use berth_spec::{DiskSource, FieldError, ImageRef, VmSpec, code, mint, validate};
 use berth_store::{Expect, StoreError, Version, Versioned};
 use berth_types::{Blake3, Generation, Labels};
 use serde_json::Value;
@@ -21,7 +21,7 @@ use crate::{
     definition::{no_capacity, unprocessable},
     internal,
     operations::{Change, PATIENCE, event, locked},
-    records::{Before, Definition, Made, RunningAs, VmRow, addresses},
+    records::{Before, Definition, Made, RunningAs, VmRow, addresses, recorded_hash},
 };
 
 /// A version that was never given out cannot be the current one.
@@ -325,7 +325,7 @@ impl Node {
         row.signed = sign(
             self,
             &VmRecord {
-                spec_hash: spec_hash(row.spec()),
+                spec_hash: recorded_hash(&row.digest_key, row.spec()),
                 ..record
             },
         )?;

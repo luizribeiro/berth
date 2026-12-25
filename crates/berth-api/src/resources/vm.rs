@@ -89,6 +89,8 @@ pub struct VmStatus {
     pub expires_at: Option<UnixMillis>,
     pub lock: Option<LockInfo>,
     pub conditions: Vec<Condition>,
+    /// Changes with the user data. Nobody can check a guess with it, or compare two VMs, because each
+    /// VM has a secret key for it.
     pub user_data_digest: Option<Blake3>,
     pub abi: Option<AbiPin>,
 }

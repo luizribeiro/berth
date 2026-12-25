@@ -15,8 +15,8 @@ use berth_privd_proto::{
     CoreRequest, HostRefusal, HostRequest, RefusalKind, RenderedLaunch, UnitVerb,
 };
 use berth_service::{DeleteOptions, PowerOptions, PowerVerb, StreamRequest, WriteOptions};
-use berth_spec::{VmPhase, VmSpec};
-use berth_types::{Labels, VmId, VmRef};
+use berth_spec::{VmPhase, VmSpec, spec_hash};
+use berth_types::{Blake3, Labels, VmId, VmRef};
 use serde_json::{Value, json};
 
 use common::{Node, World, create, id, name};
@@ -586,6 +586,52 @@ async fn events_say_what_happened_since() {
         assert_eq!(all.recv().await.unwrap().seq, seq);
     }
     assert!(elsewhere.try_recv().is_err());
+}
+
+/// Whoever may read a VM gets both digests, and could try every short password against them.
+#[tokio::test]
+async fn no_digest_confirms_a_guess_of_the_user_data() {
+    let world = World::new();
+    let node = world.boot().await;
+    let digests = async |vm: &Vm| {
+        let vm = node.vm(id(vm)).await;
+        let mut records = node.vms.records().await.unwrap().into_iter();
+        let record = records.find_map(|record| {
+            let record = record.peek_unverified().unwrap();
+            (record.vm == id(&vm)).then_some(record)
+        });
+        let digest = vm.status.user_data_digest;
+        (digest, record.unwrap().spec_hash, vm.spec)
+    };
+    let guess = "password: secret";
+    let spec = json!({ "cloudInit": { "userData": guess } });
+    let web = node.create("web", spec.clone()).await;
+    let (first, recorded, stored) = digests(&web).await;
+    assert_eq!(
+        stored.cloud_init.as_ref().unwrap().user_data.as_deref(),
+        Some(guess)
+    );
+    assert_ne!(first.unwrap(), Blake3::of(guess.as_bytes()));
+    assert_ne!(recorded, spec_hash(&stored));
+
+    // Somebody could also compare it with a VM of his own.
+    let mine = digests(&node.create("mine", spec).await).await;
+    assert_eq!(mine.2, stored);
+    assert_ne!((mine.0, mine.1), (first, recorded));
+    assert!(mine.0 != first && mine.1 != recorded);
+
+    // They still tell that something changed, and what it is after that.
+    let change = json!({ "cloudInit": { "userData": "password: other" } });
+    let options = WriteOptions::default();
+    node.patch(id(&web), change, options.clone()).await.unwrap();
+    let (second, after, _) = digests(&web).await;
+    assert!(second.is_some() && second != first && after != recorded);
+    let back = json!({ "cloudInit": { "userData": guess } });
+    node.patch(id(&web), back, options.clone()).await.unwrap();
+    assert_eq!(digests(&web).await, (first, recorded, stored));
+    let none = json!({ "cloudInit": { "userData": null } });
+    node.patch(id(&web), none, options).await.unwrap();
+    assert_eq!(digests(&web).await.0, None);
 }
 
 #[tokio::test]

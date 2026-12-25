@@ -8,7 +8,7 @@ use berth_fleet_core::{CallerEvidence, Capacity, VmRecord, requirements};
 use berth_node_core::{Demand, Holding, HostPort, PortDemand};
 use berth_ops::{OwnVolume, StepRecord, StepState, VmOp, may_have_worked};
 use berth_privd_proto::UnitState;
-use berth_spec::{AbiPin, GuestIdentity, ImageRef, VmClass, VmSpec};
+use berth_spec::{AbiPin, GuestIdentity, ImageRef, VmClass, VmSpec, spec_hash};
 use berth_store::Record;
 use berth_types::{
     Blake3, Generation, GiB, ImageFormat, Incarnation, Labels, Millis, Name, NodeId, OperationId,
@@ -38,6 +38,8 @@ pub struct VmRow {
     /// Who asked for the VM, and the digest of the request.
     pub asked_by: String,
     pub body: Blake3,
+    /// Of this VM alone, and never leaves the node.
+    pub digest_key: [u8; 32],
     /// Absent for a clone, which only its own node decides about.
     pub evidence: Option<CallerEvidence>,
     /// Volumes with data of the guest that no disk uses any more. They go with the VM.
@@ -50,6 +52,22 @@ pub struct VmRow {
     /// Why the last operation failed.
     pub failure: Option<Condition>,
     pub lock: Option<LockInfo>,
+}
+
+/// What everybody who may read a VM gets in place of its user data, which often is a short password.
+pub fn user_data_digest(key: &[u8; 32], spec: &VmSpec) -> Option<Blake3> {
+    let data = spec.cloud_init.as_ref()?.user_data.as_ref()?;
+    Some(Blake3::keyed(key, data.as_bytes()))
+}
+
+/// The digest of a spec for the record of its VM.
+pub fn recorded_hash(key: &[u8; 32], spec: &VmSpec) -> Blake3 {
+    let mut spec = spec.clone();
+    let digest = user_data_digest(key, &spec);
+    if let Some(cloud_init) = &mut spec.cloud_init {
+        cloud_init.user_data = digest.map(|digest| digest.to_string());
+    }
+    spec_hash(&spec)
 }
 
 /// What a VM is from its next start on. A change that fails puts the earlier one back.
@@ -154,7 +172,7 @@ impl Definition {
 
 impl Record for VmRow {
     const KIND: &'static str = "vm";
-    const SCHEMA: u16 = 1;
+    const SCHEMA: u16 = 2;
 
     fn key(&self) -> String {
         self.id.to_string()

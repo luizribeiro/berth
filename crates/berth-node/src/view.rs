@@ -8,10 +8,14 @@ use berth_ops::host_problem;
 use berth_privd_proto::{ActiveState, CoreRequest, ExitRecord, HostReply, RefusalKind, UnitState};
 use berth_spec::VmPhase;
 use berth_store::{Expect, Versioned};
-use berth_types::{Blake3, Incarnation, VmId};
+use berth_types::{Incarnation, VmId};
 
 use crate::{
-    Node, operations::event, platform::unexpected, reconfigure::hardware_changes, records::VmRow,
+    Node,
+    operations::event,
+    platform::unexpected,
+    reconfigure::hardware_changes,
+    records::{VmRow, user_data_digest},
 };
 
 impl Node {
@@ -74,9 +78,7 @@ impl Node {
             expires_at,
             lock: row.lock,
             conditions,
-            user_data_digest: (definition.spec.cloud_init.as_ref())
-                .and_then(|cloud_init| cloud_init.user_data.as_ref())
-                .map(|data| Blake3::of(data.as_bytes())),
+            user_data_digest: user_data_digest(&row.digest_key, &definition.spec),
             abi: definition.abi.clone(),
         };
         Ok(Vm {

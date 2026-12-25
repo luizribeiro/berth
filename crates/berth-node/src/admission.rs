@@ -15,7 +15,7 @@ use berth_fleet_core::{
 use berth_node_core::{Demand, Held, LedgerError, LedgerState};
 use berth_ops::VmOp;
 use berth_service::{Admission, Ask, Needs, failpoint, projects::check_project};
-use berth_spec::{DiskSource, ImageRef, RunStrategy, VmSpec, spec_hash};
+use berth_spec::{DiskSource, ImageRef, RunStrategy, VmSpec};
 use berth_store::{Expect, StoreError, Tx};
 use berth_types::{
     Blake3, Epoch, FleetId, GiB, Labels, Millis, Name, ReservationId, UnixMillis, VmId, VolumeRef,
@@ -28,7 +28,8 @@ use crate::{
     operations::{Change, event},
     origin,
     records::{
-        Base, Definition, OperationRow, Tombstone, VmRow, addresses, capacity, wanted_ports,
+        Base, Definition, OperationRow, Tombstone, VmRow, addresses, capacity, recorded_hash,
+        wanted_ports,
     },
 };
 
@@ -439,6 +440,7 @@ impl Node {
             body,
         } = new;
         let created_at = self.deps.clock.now();
+        let digest_key = rand::random();
         let record = VmRecord {
             fleet: self.fleet()?,
             vm: id,
@@ -446,7 +448,7 @@ impl Node {
             epoch: Epoch(1),
             name: name.clone(),
             project: project.clone(),
-            spec_hash: spec_hash(&definition.spec),
+            spec_hash: recorded_hash(&digest_key, &definition.spec),
             chain: chain.clone(),
             reservation,
             at: created_at,
@@ -467,6 +469,7 @@ impl Node {
             chain,
             asked_by,
             body,
+            digest_key,
             evidence: None,
             unused: Vec::new(),
             drop: Vec::new(),

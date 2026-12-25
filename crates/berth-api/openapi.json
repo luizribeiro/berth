@@ -6441,7 +6441,8 @@
               {
                 "type": "null"
               }
-            ]
+            ],
+            "description": "Changes with the user data. Nobody can check a guess with it, or compare two VMs, because each\nVM has a secret key for it."
           }
         },
         "required": [
