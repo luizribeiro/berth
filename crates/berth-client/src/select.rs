@@ -16,6 +16,9 @@ pub struct SelectionInput {
     pub context: Option<Name>,
     /// `--instance` or `BERTH_INSTANCE`.
     pub instance: Option<InstanceName>,
+    /// Whether the instance is from the command itself. A guest's variable must not lead away from the
+    /// host's API, but somebody who names an instance means it.
+    pub is_instance_typed: bool,
     pub current_context: Option<Name>,
     pub guest_socket_exists: bool,
     /// The user's runtime directory.
@@ -32,6 +35,7 @@ impl SelectionInput {
         Ok(Self {
             context,
             instance,
+            is_instance_typed: false,
             current_context: contexts.current()?,
             guest_socket_exists: Path::new(GUEST_SOCKET).exists(),
             runtime_dir: std::env::var_os("XDG_RUNTIME_DIR")
@@ -48,13 +52,13 @@ pub enum Selection {
     Socket(PathBuf),
 }
 
-/// The first that applies: a named context, the guest socket, a named instance, the current
-/// context, the system's socket.
+/// The first that applies: a named context, an instance named in the command, the guest socket, the
+/// instance of the variable, the current context, the system's socket.
 pub fn select(input: &SelectionInput) -> Result<Selection, ClientError> {
     if let Some(context) = &input.context {
         return Ok(Selection::Context(context.clone()));
     }
-    if input.guest_socket_exists {
+    if input.guest_socket_exists && !input.is_instance_typed {
         return Ok(Selection::Guest);
     }
     if let Some(instance) = &input.instance {
@@ -81,6 +85,7 @@ mod tests {
         let mut input = SelectionInput {
             context: Some("named".parse().unwrap()),
             instance: Some("dev".parse().unwrap()),
+            is_instance_typed: true,
             current_context: Some("current".parse().unwrap()),
             guest_socket_exists: true,
             runtime_dir: Some("/run/user/1000".into()),
@@ -88,12 +93,12 @@ mod tests {
         let context = |name: &str| Selection::Context(name.parse().unwrap());
         assert_eq!(select(&input).unwrap(), context("named"));
         input.context = None;
+        let dev = Selection::Socket("/run/user/1000/berth/dev/api.sock".into());
+        assert_eq!(select(&input).unwrap(), dev);
+        input.is_instance_typed = false;
         assert_eq!(select(&input).unwrap(), Selection::Guest);
         input.guest_socket_exists = false;
-        assert_eq!(
-            select(&input).unwrap(),
-            Selection::Socket("/run/user/1000/berth/dev/api.sock".into())
-        );
+        assert_eq!(select(&input).unwrap(), dev);
         input.instance = None;
         assert_eq!(select(&input).unwrap(), context("current"));
         input.current_context = None;

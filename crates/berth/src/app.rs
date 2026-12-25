@@ -45,11 +45,15 @@ impl App {
     }
 
     pub fn selection(&self) -> Result<Selection, ClientError> {
-        select(&SelectionInput::detect(
+        let input = SelectionInput::detect(
             self.global.context.clone(),
             self.global.instance.clone(),
             &self.contexts,
-        )?)
+        )?;
+        select(&SelectionInput {
+            is_instance_typed: self.global.is_instance_typed,
+            ..input
+        })
     }
 
     pub fn options(&self) -> ConnectOptions {

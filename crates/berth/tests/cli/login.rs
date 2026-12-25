@@ -16,6 +16,7 @@ use tokio::sync::watch;
 
 use crate::{
     fleet::{HOME, Home, INIT},
+    replies::everything,
     server::Node,
 };
 
@@ -114,4 +115,50 @@ async fn a_key_that_the_fleet_has_needs_no_invite() {
     laptop.ok(&["--context", "home", "whoami"]).await;
     assert!(fs::exists(key).unwrap());
     assert_eq!(fs::read_dir(&keys).unwrap().count(), 1);
+}
+
+/// A device with the context `home`, which also has a daemon of its own.
+async fn laptop(node: &Node) -> Node {
+    let invite = ["fleet", "invite", "device", "--user", "ana"];
+    let token = node.ok(&invite).await;
+    let laptop = Node::start(everything);
+    let login = ["login", "-", "--device", "tablet"];
+    let output = laptop.berth_with(&login, token.as_bytes()).await;
+    assert!(output.status.success());
+    laptop
+}
+
+/// Otherwise a command that deletes something does so in another place than the one that was typed.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_is_typed_goes_before_the_variables() {
+    let (_home, node, _) = listening().await;
+    node.ok(INIT).await;
+    let laptop = laptop(&node).await;
+    let asked = async |args: &[&str], context: Option<&str>| {
+        let mut command = laptop.command(args);
+        command.envs(context.map(|context| ("BERTH_CONTEXT", context)));
+        let count = |node: &Node| {
+            let seen = node.seen();
+            seen.iter()
+                .filter(|seen| seen.op.id == "whoami.get")
+                .count()
+        };
+        let before = (count(&node), count(&laptop));
+        let output = command.output().await.unwrap();
+        let after = (count(&node), count(&laptop));
+        (
+            output.status.code().unwrap(),
+            after.0 - before.0,
+            after.1 - before.1,
+        )
+    };
+    let both = ["--context", "home", "--instance", "berth-test", "whoami"];
+    let (context, instance) = ([both[0], both[1], both[4]], [both[2], both[3], both[4]]);
+    assert_eq!(asked(&instance, Some("home")).await, (0, 0, 1));
+    let after = [instance[2], instance[0], instance[1]];
+    assert_eq!(asked(&after, Some("home")).await, (0, 0, 1));
+    assert_eq!(asked(&context, None).await, (0, 1, 0));
+    assert_eq!(asked(&["whoami"], Some("home")).await, (0, 1, 0));
+    assert_eq!(asked(&["whoami"], None).await, (0, 0, 1));
+    assert_eq!(asked(&both, None).await, (2, 0, 0));
 }

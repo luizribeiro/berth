@@ -21,12 +21,14 @@ mod terminal;
 mod vm;
 mod volume;
 
-use std::{process::ExitCode, time::Duration};
+use std::{ffi::OsString, process::ExitCode, time::Duration};
 
 use anyhow::Context as _;
 use berth_auth::NodeRef;
 use berth_types::{InstanceName, Name};
-use clap::{CommandFactory, Parser, Subcommand};
+use clap::{
+    CommandFactory, FromArgMatches as _, Parser, Subcommand, error::ErrorKind, parser::ValueSource,
+};
 use clap_complete::Shell;
 
 use app::App;
@@ -56,6 +58,8 @@ pub struct Global {
     /// Use the daemon that you run yourself under this name.
     #[arg(long, global = true, env = "BERTH_INSTANCE", value_name = "NAME")]
     instance: Option<InstanceName>,
+    #[arg(skip)]
+    is_instance_typed: bool,
     /// Ask this node of the fleet, instead of the first one that answers.
     #[arg(long, global = true, value_name = "NODE")]
     via: Option<NodeRef>,
@@ -127,8 +131,33 @@ enum Command {
     Completions { shell: Shell },
 }
 
+impl Cli {
+    /// What the user types goes before any variable, so of a context and an instance only the one
+    /// that counts is left.
+    fn from_args(
+        args: impl IntoIterator<Item = impl Into<OsString> + Clone>,
+    ) -> Result<Self, clap::Error> {
+        let mut command = Self::command();
+        let matches = command.try_get_matches_from_mut(args)?;
+        let mut cli = Self::from_arg_matches(&matches)?;
+        let is_typed = |name| matches.value_source(name) == Some(ValueSource::CommandLine);
+        let global = &mut cli.global;
+        global.is_instance_typed = is_typed("instance");
+        match (is_typed("context"), global.is_instance_typed) {
+            (true, true) => {
+                let message = "--context and --instance name two places; give only one of them";
+                return Err(command.error(ErrorKind::ArgumentConflict, message));
+            }
+            (false, true) => global.context = None,
+            _ if global.context.is_some() => global.instance = None,
+            _ => {}
+        }
+        Ok(cli)
+    }
+}
+
 fn main() -> ExitCode {
-    let cli = Cli::parse();
+    let cli = Cli::from_args(std::env::args_os()).unwrap_or_else(|error| error.exit());
     let runtime = match tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()

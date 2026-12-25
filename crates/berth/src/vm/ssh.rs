@@ -1,6 +1,7 @@
 use std::{fs, os::unix::process::CommandExt as _, path::PathBuf, process::Command};
 
 use anyhow::Context as _;
+use berth_client::Selection;
 use berth_types::VmId;
 
 use super::Which;
@@ -47,7 +48,7 @@ pub async fn ssh(app: &App, options: Ssh) -> anyhow::Result<()> {
     let mut ssh = Command::new("ssh");
     ssh.args([
         "-o",
-        &proxy_command(berth, &app.global, &id, options.port),
+        &proxy_command(berth, &app.selection()?, &app.global, &id, options.port),
         "-o",
         &format!("UserKnownHostsFile=\"{}\"", known_hosts.replace('%', "%%")),
         "-o",
@@ -80,19 +81,28 @@ pub fn forget(vm: &VmId) {
 }
 
 /// How ssh starts this program again to reach the guest.
-fn proxy_command(berth: &str, global: &Global, vm: &VmId, port: u16) -> String {
+fn proxy_command(
+    berth: &str,
+    selection: &Selection,
+    global: &Global,
+    vm: &VmId,
+    port: u16,
+) -> String {
     let mut command = vec![berth.to_owned()];
     let mut option = |name: &str, value: Option<String>| {
         command.extend(value.into_iter().flat_map(|value| [name.to_owned(), value]));
     };
-    option(
-        "--context",
-        global.context.as_ref().map(ToString::to_string),
-    );
-    option(
-        "--instance",
-        global.instance.as_ref().map(ToString::to_string),
-    );
+    match selection {
+        Selection::Context(context) => option("--context", Some(context.to_string())),
+        Selection::Socket(_) => {
+            option(
+                "--instance",
+                global.instance.as_ref().map(ToString::to_string),
+            );
+        }
+        // It would go before this one as an option.
+        Selection::Guest => {}
+    }
     option("--via", global.via.as_ref().map(ToString::to_string));
     if global.relay_only {
         command.push("--relay-only".to_owned());
@@ -118,11 +128,9 @@ fn quote(word: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use berth_types::UnixMillis;
-    use clap::Parser as _;
-
     use super::*;
     use crate::Cli;
+    use berth_types::UnixMillis;
 
     #[test]
     fn ssh_reaches_the_vm_the_same_way_as_this_command() {
@@ -133,15 +141,29 @@ mod tests {
             "--via=attic",
             "version",
         ];
-        let global = Cli::try_parse_from(args).unwrap().global;
+        let global = Cli::from_args(args).unwrap().global;
         let vm = VmId::new(UnixMillis(0), [0; 10]);
-        let command = proxy_command("/opt/100% my/berth", &global, &vm, 22);
+        let berth = "/opt/100% my/berth";
+        let context = Selection::Context("home".parse().unwrap());
         assert_eq!(
-            command,
+            proxy_command(berth, &context, &global, &vm, 22),
             format!(
                 "ProxyCommand='/opt/100%% my/berth' --context home --via attic --relay-only \
                  vm connect --stdio {vm} 22"
             )
+        );
+
+        let args = ["berth", "--instance=dev", "version"];
+        let global = Cli::from_args(args).unwrap().global;
+        let command = |selection| proxy_command("berth", &selection, &global, &vm, 22);
+        let connect = format!("vm connect --stdio {vm} 22");
+        assert_eq!(
+            command(Selection::Socket("/run/api.sock".into())),
+            format!("ProxyCommand=berth --instance dev {connect}")
+        );
+        assert_eq!(
+            command(Selection::Guest),
+            format!("ProxyCommand=berth {connect}")
         );
     }
 
