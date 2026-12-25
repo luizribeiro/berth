@@ -144,7 +144,7 @@ impl Node {
 
     /// Whoever writes a record tells the ledger before anybody can read the record. Otherwise a
     /// later change of the VM could be undone there.
-    async fn hold_as_recorded(self: &Arc<Self>, vm: VmId) {
+    pub async fn hold_as_recorded(self: &Arc<Self>, vm: VmId) {
         let node = self.clone();
         let held = self.deps.store.write(move |tx| {
             if let Some(stored) = tx.get::<VmRow>(&vm.to_string())? {

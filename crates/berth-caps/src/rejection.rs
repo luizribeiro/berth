@@ -24,6 +24,7 @@ pub enum Need {
     Arch(Arch),
     Limit {
         name: String,
+        wanted: u64,
         max: u64,
     },
     /// The guest can have this CPU model on another host.
@@ -32,6 +33,23 @@ pub enum Need {
     HostConfig(String),
     /// The resolved spec contradicts itself, which is a mistake in berth.
     ConsistentSpec,
+}
+
+impl Need {
+    /// Whether something that lacks this lacks the other as well.
+    fn covers(&self, other: &Self) -> bool {
+        match (self, other) {
+            (
+                Self::Limit { name, wanted, .. },
+                Self::Limit {
+                    name: other,
+                    wanted: more,
+                    ..
+                },
+            ) => name == other && more <= wanted,
+            _ => self == other,
+        }
+    }
 }
 
 /// Always the full list, never only the first problem.
@@ -46,6 +64,13 @@ impl Rejections {
             needs,
             hint: hint.into(),
         });
+    }
+
+    /// Leaves only what `known` does not say already.
+    pub(crate) fn beyond(mut self, known: &Self) -> Self {
+        let is_known = |why: &Rejection| known.0.iter().any(|known| known.needs.covers(&why.needs));
+        self.0.retain(|why| !is_known(why));
+        self
     }
 
     pub fn into_result(self) -> Result<(), Self> {

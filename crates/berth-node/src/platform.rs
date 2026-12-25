@@ -17,7 +17,7 @@ use berth_privd_proto::{
 };
 use berth_service::{Backend, Deps};
 use berth_spec::{AbiPin, ResolvedVmSpec};
-use berth_types::{Arch, GiB, MiB, Millis, Name, RuntimeId};
+use berth_types::{Arch, GiB, MiB, Millis, Name, RuntimeId, UnixMillis};
 use tokio::{io::AsyncWriteExt, process::Command};
 
 use crate::{Node, internal};
@@ -29,6 +29,8 @@ pub struct Platform {
     /// What VMs can have here. [`Node::check_hardware`] and placement ask it.
     pub offer: Offer,
     pub runtime: RuntimeId,
+    /// When the host was asked for all this.
+    pub since: UnixMillis,
     backend: Box<dyn Launches>,
 }
 
@@ -205,6 +207,7 @@ impl Platform {
             },
             offer,
             runtime: raw.runtime,
+            since: deps.clock.now(),
             backend,
         })
     }

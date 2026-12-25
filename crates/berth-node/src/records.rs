@@ -91,6 +91,9 @@ pub struct Definition {
     pub pins: BTreeMap<Name, Sha256>,
     /// The virtual hardware that the guest sees.
     pub abi: Option<AbiPin>,
+    /// Whether [`Self::abi`] is still the one of an earlier definition, because this host cannot run
+    /// the VM.
+    pub unchecked: bool,
     pub runtime: RuntimeId,
     /// Whether the host has it for sure.
     pub applied: bool,

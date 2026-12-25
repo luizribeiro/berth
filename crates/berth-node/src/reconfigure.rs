@@ -228,7 +228,9 @@ impl Node {
         }
 
         let autostart = row.spec().autostart;
-        let op = if redefined && !row.definition.applied {
+        // A definition that this host cannot run reaches it with the next start that works.
+        let runs_here = self.cannot_run(row.spec()).0.is_empty();
+        let op = if redefined && !row.definition.applied && runs_here {
             let is_down = unit.is_none();
             let define = Define {
                 undo: is_down && old.definition.applied,
@@ -251,11 +253,18 @@ impl Node {
             });
             Some(begun.await?)
         } else {
+            let node = self.clone();
             let write = self.deps.store.write(move |tx| {
+                if redefined {
+                    node.hold_more(&mut node.state().ledger, &mut row)?;
+                }
                 tx.put(&row, Expect::Version(version))?;
                 tx.append_event(event(&row, now, EventAction::Updated, "updated"))
             });
-            write.await?;
+            if let Err(error) = write.await {
+                self.hold_as_recorded(vm).await;
+                return Err(error.into());
+            }
             None
         };
         if let Some(begun) = begun {
@@ -305,18 +314,22 @@ impl Node {
         next.abi.clone_from(&old.abi);
         next.runtime = old.runtime;
         next.applied = old.applied && !hardware;
+        next.unchecked = old.unchecked || hardware;
         if hardware {
             // One that never reached the host leaves its number free.
             next.launch = Generation(old.launch.0 + u64::from(old.applied));
+        }
+        if !self.cannot_run(&next.spec).0.is_empty() {
+            // The owner of a VM that this host cannot run any more may still change it. The next
+            // start asks again.
+            let offer = &self.platform.offer;
+            offer
+                .refuse_more(&old.spec.needs(), &next.spec.needs())
+                .into_result()?;
+        } else if next.unchecked {
             next.runtime = self.platform.runtime;
             next.abi = Some(self.check_hardware(row.id, &row.name, &next, old.abi.as_ref())?);
-        } else {
-            let offer = &self.platform.offer;
-            // The owner of a VM that this host cannot run any more may still change the rest of it.
-            let known = offer.refuse(&old.spec.needs());
-            let mut refused = offer.refuse(&next.spec.needs());
-            refused.0.retain(|reason| !known.0.contains(reason));
-            refused.into_result()?;
+            next.unchecked = false;
         }
 
         let known = next.volumes();
@@ -401,6 +414,11 @@ impl Node {
             return Err(Problem::new(ProblemCode::Conflict, detail));
         }
         let original = stored.record;
+        if !original.definition.applied {
+            // It may have disks that nobody has made yet.
+            let detail = "a change of the VM waits for its next start; start it once, then copy it";
+            return Err(Problem::new(ProblemCode::Conflict, detail));
+        }
         let project = clone.project.unwrap_or_else(|| original.project.clone());
         hear_of_project(&self.deps, &project).await?;
         let (roster, at) = (self.deps.late.fleet()?.roster(), self.deps.clock.now());
@@ -481,6 +499,7 @@ impl Node {
             forwards: Vec::new(),
             pins: original.pins.clone(),
             abi: None,
+            unchecked: false,
             runtime: self.platform.runtime,
             applied: false,
             spec,

@@ -42,6 +42,15 @@ impl Node {
             .map_or(definition.generation, |earlier| earlier.generation);
         let forwards = row.spec().forwards().zip(&definition.forwards);
         let mut conditions: Vec<Condition> = row.failure.iter().cloned().collect();
+        let lacking = self.cannot_run(row.spec());
+        if !lacking.0.is_empty() {
+            conditions.push(Condition {
+                kind: "unsupported".into(),
+                ok: false,
+                message: format!("this host cannot start the VM any more: {lacking}"),
+                since: self.platform.since,
+            });
+        }
         let expires_at = row.expires_at();
         let (agent, mut from_link) = self.link_status(row.id, running);
         conditions.append(&mut from_link);

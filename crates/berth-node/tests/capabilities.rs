@@ -3,7 +3,7 @@
 
 mod common;
 
-use berth_api::{AgentState, OpState, Problem, ProblemCode};
+use berth_api::{AgentState, Condition, OpState, Problem, ProblemCode};
 use berth_caps::{Cap, CapSet};
 use berth_fleet_core::{RefusalClass, ReserveReply};
 use berth_service::{DeleteOptions, PowerOptions, PowerVerb, StreamRequest, WriteOptions};
@@ -224,4 +224,53 @@ async fn a_host_that_lost_something_says_so_before_a_start() {
     node.patch(vm, fixed, options).await.unwrap();
     node.settled(vm, VmPhase::Stopped).await;
     node.try_power(vm, PowerVerb::Start, false).await.unwrap();
+}
+
+/// Otherwise its owner could neither keep it from starting with the host nor make it smaller.
+#[tokio::test]
+async fn a_vm_that_its_host_cannot_run_any_more_can_be_changed() {
+    let world = World::new();
+    world.host.has_autostart();
+    let node = world.boot().await;
+    let mut spec = a_named_cpu();
+    spec["autostart"] = json!({ "order": 1 });
+    let vm = id(&node.create("web", spec).await);
+    node.try_power(vm, PowerVerb::Stop, false).await.unwrap();
+    drop(node);
+
+    world.host.lack([Cap::CpuModels, Cap::BootOrder]);
+    let node = world.boot().await;
+    let options = WriteOptions::default;
+    assert!(world.host.starts_with_host(vm));
+    for change in [
+        json!({ "autostart": null }),
+        json!({ "stop": { "gracefulTimeoutSeconds": 7 } }),
+        json!({ "memory": { "mib": 512 } }),
+        json!({ "ttlSeconds": 90_000 }),
+        json!({ "disks": { "more": { "source": "blank", "size": 1 } } }),
+    ] {
+        node.patch(vm, change, options()).await.unwrap();
+    }
+    assert!(!world.host.starts_with_host(vm));
+    let ordered = json!({ "disks": { "more": { "bootOrder": 1 } } });
+    let refused = node.patch(vm, ordered, options()).await.unwrap_err();
+    assert_eq!(refused.fields[0].path, "disks.more.bootOrder");
+    let conditions = node.vm(vm).await.status.conditions;
+    let says_why = |condition: &Condition| condition.message.contains("leave out cpu.model");
+    assert!(conditions.iter().any(says_why), "{conditions:?}");
+    drop(node);
+
+    // What was stored meanwhile reaches the host with the first start that works.
+    world.host.lack([]);
+    world.host.update();
+    let node = world.boot().await;
+    assert_eq!(node.vm(vm).await.status.conditions, []);
+    let permit = node.on_credentials("vm.clone", vm).await;
+    let copy = node.vms.clone_vm(&permit, node.a_clone("copy")).await;
+    assert!(copy.unwrap_err().detail.contains("start it once"));
+    node.try_power(vm, PowerVerb::Start, false).await.unwrap();
+    let started = node.vm(vm).await;
+    assert_eq!(started.spec.memory.mib.0, 512);
+    assert_eq!(started.status.pending_restart, Vec::<String>::new());
+    node.try_power(vm, PowerVerb::Restart, false).await.unwrap();
 }

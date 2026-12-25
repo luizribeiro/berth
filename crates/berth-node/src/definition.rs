@@ -3,6 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use berth_api::{Problem, ProblemCode};
+use berth_caps::Rejections;
 use berth_fleet_core::ImageFacts;
 use berth_node_core::{HostPort, LedgerError};
 use berth_ops::{Define, OwnVolume, Rendered, VmOp};
@@ -323,10 +324,16 @@ impl Node {
             forwards: before.map_or_else(Vec::new, |before| before.forwards.clone()),
             pins,
             abi: None,
+            unchecked: false,
             runtime: self.platform.runtime,
             applied: false,
             spec,
         })
+    }
+
+    /// What such a VM needs and this host does not have.
+    pub fn cannot_run(&self, spec: &VmSpec) -> Rejections {
+        self.platform.offer.refuse(&spec.needs())
     }
 
     /// Whether the backend can run this on this host, and which virtual hardware the guest will see.
@@ -338,8 +345,7 @@ impl Node {
         definition: &Definition,
         before: Option<&AbiPin>,
     ) -> Result<AbiPin, Problem> {
-        let needs = definition.spec.needs();
-        self.platform.offer.refuse(&needs).into_result()?;
+        self.cannot_run(&definition.spec).into_result()?;
         let spec = definition.resolve(vm, name, self)?;
         let (_, pin) = self.platform.launch(&spec, graceful(&definition.spec))?;
         let platform = |pin: &AbiPin| (pin.backend.clone(), pin.machine.clone(), pin.platform_rev);
@@ -427,7 +433,11 @@ impl Node {
         let mut next = row.definition.clone();
         // Also with the same runtime: the host may have changed since the VM was made.
         let pin = self.check_hardware(row.id, &row.name, &next, next.abi.as_ref())?;
-        if next.runtime != self.platform.runtime {
+        if next.unchecked {
+            next.abi = Some(pin);
+            next.unchecked = false;
+            next.runtime = self.platform.runtime;
+        } else if next.runtime != self.platform.runtime {
             if let Some(before) = next.abi.as_ref().filter(|before| **before != pin) {
                 return Err(abi_changed(before, &pin));
             }

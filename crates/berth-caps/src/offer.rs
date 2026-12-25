@@ -4,7 +4,8 @@ use berth_types::Arch;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    BackendId, Cap, CapSet, Limits, Need, Needs, Rejections, catalogue::known_pairs, known_caps,
+    BackendId, Cap, CapSet, Limits, Need, Needs, Rejection, Rejections, catalogue::known_pairs,
+    known_caps,
 };
 
 /// What a backend can do on one host, as every node of the fleet may know it.
@@ -30,6 +31,23 @@ impl Offer {
     /// Everything that a VM needs and that is not there. Placement, the node and every backend ask
     /// this one question, so they cannot answer it differently.
     pub fn refuse(&self, needs: &Needs) -> Rejections {
+        let mut rejections = self.compare(needs);
+        // All the rest follows from these.
+        let is_of_the_host =
+            |why: &Rejection| matches!(why.needs, Need::HostConfig(_) | Need::Arch(_));
+        if rejections.0.iter().any(is_of_the_host) {
+            rejections.0.retain(is_of_the_host);
+        }
+        rejections
+    }
+
+    /// What a change of a VM asks for on top of what the VM needed before, and that is not there. So
+    /// the owner of a VM that this host cannot run any more can change everything else.
+    pub fn refuse_more(&self, before: &Needs, after: &Needs) -> Rejections {
+        self.compare(after).beyond(&self.compare(before))
+    }
+
+    fn compare(&self, needs: &Needs) -> Rejections {
         let Needs {
             arch,
             caps,
@@ -53,9 +71,6 @@ impl Offer {
             let hint = format!("this host runs {} guests and not {arch}", self.arch);
             rejections.push("arch", Need::Arch(arch), hint);
         }
-        if !rejections.0.is_empty() {
-            return rejections;
-        }
 
         let vcpus = (u64::from(*vcpus), max_vcpus.into());
         let disks = (u64::from(*disks), max_disks.into());
@@ -67,9 +82,9 @@ impl Offer {
             ("nics", nics, "network interfaces"),
         ] {
             if wanted > max {
-                let name = name.to_owned();
                 let hint = format!("a VM can have at most {max} {name} here");
-                rejections.push(path, Need::Limit { name, max }, hint);
+                let name = name.to_owned();
+                rejections.push(path, Need::Limit { name, wanted, max }, hint);
             }
         }
         for (&cap, path) in caps {
@@ -86,7 +101,7 @@ impl Offer {
             }
         }
         if let Some(model) = cpu_model
-            && self.caps.contains(&Cap::CpuModels)
+            && (self.caps.contains(&Cap::CpuModels) || !self.blocked.is_empty())
             && !self.cpu_models.contains(model)
         {
             let hint = format!(
@@ -222,6 +237,49 @@ mod tests {
             assert_eq!(refusals.len(), 1, "{refusals:?}");
             assert_eq!(refusals[0].0, path);
             assert!(refusals[0].1.contains(reason), "{refusals:?}");
+        }
+    }
+
+    #[test]
+    fn a_change_is_refused_only_for_what_it_adds() {
+        let mut too_large = needs();
+        too_large.vcpus = 10;
+        let changed = |report: &CapReport, change: fn(&mut Needs)| {
+            let mut after = too_large.clone();
+            change(&mut after);
+            let offer = report.offer(&facts());
+            let refused = offer.refuse_more(&too_large, &after).0.into_iter();
+            refused.map(|why| why.path).collect::<Vec<_>>()
+        };
+        let mut lacking = report();
+        lacking.caps.remove(&Cap::BootUefi);
+        let mut blocked = report();
+        let kvm = Unavailability::MissingDevice("/dev/kvm".into());
+        blocked.blocked.push(kvm);
+        for report in [lacking, blocked] {
+            for less in [
+                (|_| {}) as fn(&mut Needs),
+                |needs| needs.vcpus = 9,
+                |needs| needs.memory = MiB(1),
+                |needs| needs.cpu_model = None,
+            ] {
+                assert_eq!(changed(&report, less), [""; 0]);
+            }
+            for (more, path) in [
+                ((|needs| needs.vcpus = 11) as fn(&mut Needs), "cpu.vcpus"),
+                (|needs| needs.nics = 2, "nics"),
+                (|needs| needs.ask(Cap::DirectKernel, "a.field"), "a.field"),
+                (
+                    |needs| needs.cpu_model = Some("Nonsense-v9".into()),
+                    "cpu.model",
+                ),
+            ] {
+                let report = CapReport {
+                    caps: &report.caps - &[Cap::DirectKernel].into(),
+                    ..report.clone()
+                };
+                assert_eq!(changed(&report, more), [path]);
+            }
         }
     }
 
