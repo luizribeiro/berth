@@ -424,6 +424,7 @@ impl<U: UnitManager> Executor<U> {
             }
             VolumeOp::Copy { from, id, vm, pool } => self.copy(&from, &id, vm, &pool),
             VolumeOp::Attach { id, vm } => {
+                let _lock = accounts::lock_vm(self.paths(), &vm)?;
                 let owner = accounts::vm_owner(self.paths(), &vm)?;
                 self.hand_over(&id, Some(vm), owner)
             }
@@ -480,16 +481,39 @@ impl<U: UnitManager> Executor<U> {
         }
         let temporary = files::temporary(&path)?;
         let file = files::create_new(&temporary, 0o600)?;
-        let filled = fill(&file)
-            .and_then(|()| self.ownership.give(&file, owner, &temporary))
+        let finished = fill(&file)
             .and_then(|()| file.sync_all().context("syncing", temporary.display()))
-            .and_then(|()| std::fs::rename(&temporary, &path).context("creating", path.display()));
-        if let Err(error) = filled {
+            .and_then(|()| self.finish(&file, &temporary, &path, owner, &record));
+        if let Err(error) = finished {
             files::remove_file(&temporary)?;
             return Err(error.into());
         }
-        write_record(&path, &record)?;
         created(&path)
+    }
+
+    /// Filling a volume can take minutes, in which the VM may be gone and its account belong to
+    /// another one.
+    fn finish(
+        &self,
+        file: &File,
+        temporary: &Path,
+        path: &Path,
+        owner: Owner,
+        record: &VolumeRecord,
+    ) -> Result<(), HostError> {
+        let _lock = record
+            .vm
+            .map(|vm| {
+                let lock = accounts::lock_vm(self.paths(), &vm)?;
+                match accounts::vm_owner(self.paths(), &vm)? == owner {
+                    true => Ok(lock),
+                    false => Err(HostError::Missing(format!("VM {vm} has another account"))),
+                }
+            })
+            .transpose()?;
+        self.ownership.give(file, owner, temporary)?;
+        std::fs::rename(temporary, path).context("creating", path.display())?;
+        write_record(path, record)
     }
 
     fn copy(&self, from: &VolumeId, id: &VolumeId, vm: VmId, pool: &PoolId) -> HostResult {

@@ -3,6 +3,7 @@
 use std::{
     collections::BTreeSet,
     fs::File,
+    io::ErrorKind,
     os::{
         fd::AsFd,
         unix::fs::{MetadataExt, PermissionsExt},
@@ -74,11 +75,38 @@ impl Ownership {
         };
         files::make_dir(path, mode)?;
         let directory = File::from(files::open_dir(path)?);
-        self.give(&directory, owner, path)?;
-        // Changing the owner drops the setgid bit.
-        directory
-            .set_permissions(std::fs::Permissions::from_mode(mode))
-            .context("setting the permissions of", path.display())
+        let current = directory.metadata().context("reading", path.display())?;
+        // A change of owner drops the setgid bit for a moment, in which a file created by a process
+        // that is already running would get the wrong group. So nothing that is right is touched.
+        let to_give = self.mode == HostMode::System
+            && (current.uid(), current.gid()) != (owner.uid, owner.gid);
+        if to_give {
+            self.give(&directory, owner, path)?;
+        }
+        if to_give || current.mode() & 0o7777 != mode {
+            directory
+                .set_permissions(std::fs::Permissions::from_mode(mode))
+                .context("setting the permissions of", path.display())?;
+        }
+        Ok(())
+    }
+}
+
+/// Keeps a VM and the owner of its account as they are, also against the other half of berth-privd.
+/// What was read before may have changed.
+/// Only root may open the file: whoever holds this lock can keep that half waiting for ever.
+pub(crate) fn lock_vm(paths: &Paths, vm: &VmId) -> Result<File, HostError> {
+    let gone = || HostError::Missing(format!("VM {vm} has no account"));
+    let path = paths.vm_lock(vm);
+    let lock = match File::open(&path) {
+        Err(error) if error.kind() == ErrorKind::NotFound => return Err(gone()),
+        lock => lock.context("opening", path.display())?,
+    };
+    lock.lock().context("locking", path.display())?;
+    // The other half may have forgotten the VM while this waited.
+    match lock.metadata().context("reading", path.display())?.nlink() {
+        0 => Err(gone()),
+        _ => Ok(lock),
     }
 }
 
@@ -146,6 +174,7 @@ pub(crate) fn allocate(
     for directory in [paths.vms(), paths.vm_state(vm)] {
         ownership.make_dir(&directory, 0o755, me())?;
     }
+    files::write_atomic(&paths.vm_lock(vm), b"", 0o600)?;
     files::write_atomic(&paths.uid_file(vm), format!("{uid}\n").as_bytes(), 0o644)?;
     Ok(Some(uid))
 }

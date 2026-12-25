@@ -266,6 +266,10 @@ impl Paths {
         self.vm_state(vm).join("uid")
     }
 
+    pub(crate) fn vm_lock(&self, vm: &VmId) -> PathBuf {
+        self.vm_state(vm).join("lock")
+    }
+
     /// Exists while the user wants the VM stopped, also across a reboot of the host.
     pub fn stopped_file(&self, vm: &VmId) -> PathBuf {
         self.vm_state(vm).join("stopped")

@@ -132,6 +132,35 @@ impl Host {
         self.call(request).unwrap_err().kind
     }
 
+    /// Holds the lock of a VM like the other half of berth-privd, and does `meanwhile` once the
+    /// request waits for it.
+    fn call_while_locked(
+        &self,
+        n: u8,
+        request: impl Into<HostRequest>,
+        meanwhile: impl FnOnce(),
+    ) -> HostResult {
+        let request = request.into();
+        let path = self.paths().vm_lock(&vm(n)).canonicalize().unwrap();
+        let opened = || {
+            let files = std::fs::read_dir("/proc/self/fd").unwrap().flatten();
+            files
+                .filter(|file| file.path().read_link().is_ok_and(|to| to == path))
+                .count()
+        };
+        let lock = accounts::lock_vm(self.paths(), &vm(n)).unwrap();
+        std::thread::scope(|scope| {
+            let calling = scope.spawn(|| self.executor.handle(request));
+            while opened() < 2 {
+                assert!(!calling.is_finished(), "it did not wait");
+                std::thread::yield_now();
+            }
+            meanwhile();
+            drop(lock);
+            calling.join().unwrap()
+        })
+    }
+
     /// An account and the volumes that [`Host::launch`] refers to.
     fn define(&self, n: u8) {
         self.ok(CoreRequest::AllocateUid { vm: vm(n) });
@@ -780,6 +809,57 @@ fn a_running_vm_keeps_its_runtime_through_an_upgrade() {
     upgraded.ok(upgraded.apply(next));
     assert!(!pinned(&upgraded, &old));
     assert!(pinned(&upgraded, &new));
+}
+
+/// The account of a VM is free again once the VM is forgotten, so a copy that ends later must not
+/// be given to it.
+#[test]
+fn a_slow_copy_is_not_given_to_the_next_owner_of_an_account() {
+    let host = Host::new(HostMode::System);
+    host.define(1);
+    host.define(2);
+    let path = host.paths().volume(&pool(), &id(90));
+    let blank = |vm| VolumeOp::CreateBlank {
+        id: id(90),
+        vm: Some(vm),
+        pool: pool(),
+        size: GiB(1),
+    };
+    let lock = accounts::lock_vm(host.paths(), &vm(1)).unwrap();
+    std::thread::scope(|scope| {
+        let creating = scope.spawn(|| host.call(blank(vm(1))));
+        let hidden = path.with_file_name(format!(".{}.new", id(90)));
+        while !hidden.exists() {
+            std::thread::yield_now();
+        }
+        std::fs::write(host.paths().uid_file(&vm(1)), "900077\n").unwrap();
+        drop(lock);
+        let refusal = creating.join().unwrap().unwrap_err();
+        assert_eq!(refusal.kind, RefusalKind::Missing);
+        assert!(!hidden.exists() && !path.exists());
+    });
+}
+
+#[test]
+fn a_volume_is_not_given_to_a_vm_that_was_just_forgotten() {
+    let host = Host::new(HostMode::System);
+    host.define(1);
+    host.ok(VolumeOp::CreateBlank {
+        id: id(91),
+        vm: None,
+        pool: pool(),
+        size: GiB(1),
+    });
+    let attach = VolumeOp::Attach {
+        id: id(91),
+        vm: vm(1),
+    };
+    let result = host.call_while_locked(1, attach, || {
+        std::fs::remove_dir_all(host.paths().vm_state(&vm(1))).unwrap();
+    });
+    assert_eq!(result.unwrap_err().kind, RefusalKind::Missing);
+    let (_, record) = crate::find_volume(host.paths(), &id(91)).unwrap().unwrap();
+    assert_eq!(record.unwrap().vm, None);
 }
 
 #[test]

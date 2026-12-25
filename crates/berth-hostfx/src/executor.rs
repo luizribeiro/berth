@@ -354,6 +354,13 @@ impl<U: UnitManager> Executor<U> {
                 format!("units of VM {vm} are still running"),
             ));
         }
+        // From here until the account is free, nothing may be given to it.
+        let _lock = self
+            .paths
+            .vm_lock(vm)
+            .exists()
+            .then(|| accounts::lock_vm(&self.paths, vm))
+            .transpose()?;
         if let Some(volume) = storage::volumes_of(&self.paths, vm)?.first() {
             return Err(refuse(
                 RefusalKind::Busy,
