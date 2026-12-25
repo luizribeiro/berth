@@ -23,7 +23,7 @@ use berth_auth::{Principal, SystemAuthority};
 use berth_host::ctl::Closers;
 use berth_node_core::{Ledger, Origin};
 use berth_service::{Admission, Deps, VmService};
-use berth_types::{Blake3, OperationId, VmId};
+use berth_types::{Blake3, OperationId, UnixMillis, VmId};
 use tokio::sync::Notify;
 
 use admission::Pending;
@@ -62,6 +62,7 @@ pub async fn new(deps: Deps, authority: SystemAuthority) -> Result<NodeServices,
         }),
         changed: Arc::default(),
         closers: Closers::default(),
+        since: deps.clock.now(),
         platform,
         deps,
         authority,
@@ -95,6 +96,7 @@ struct Node {
     /// Something ended or changed that the node may have to act on.
     changed: Arc<Notify>,
     closers: Closers,
+    since: UnixMillis,
     authority: SystemAuthority,
 }
 

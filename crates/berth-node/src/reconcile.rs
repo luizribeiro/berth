@@ -13,7 +13,7 @@ use berth_privd_proto::{CoreRequest, HostReply, UnitState};
 use berth_service::{DeleteOptions, PowerOptions, PowerVerb, WriteOptions};
 use berth_spec::RunStrategy;
 use berth_store::{Expect, Tx, Version, Versioned};
-use berth_types::{Millis, OnExpire, UnixMillis, VmId};
+use berth_types::{Incarnation, Millis, OnExpire, UnixMillis, VmId};
 
 use crate::{
     Node, State,
@@ -31,6 +31,8 @@ pub struct Watch {
     backoff: Backoff,
     up_since: Option<Millis>,
     restart_at: Millis,
+    /// The last run that berthd told the host to stop. It may end after the operation that did so.
+    pub stopping: Option<Incarnation>,
     /// An end of life, and when that is on the monotonic clock. Worked out once, so that nobody
     /// moves it by setting the clock.
     reap: Option<(UnixMillis, Millis)>,

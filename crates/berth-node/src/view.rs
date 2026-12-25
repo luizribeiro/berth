@@ -11,7 +11,7 @@ use berth_ops::host_problem;
 use berth_privd_proto::{ActiveState, CoreRequest, ExitRecord, HostReply, RefusalKind, UnitState};
 use berth_spec::{RunStrategy, VmPhase};
 use berth_store::{Expect, Versioned};
-use berth_types::{DeviceSlot, Incarnation, VmId};
+use berth_types::{DeviceSlot, Incarnation, UnixMillis, VmId};
 
 use crate::{
     Node,
@@ -39,8 +39,9 @@ impl Node {
         let stop = if running.is_some() || is_known {
             Ok(row.last_stop.clone())
         } else {
-            self.stop_of(&row, row.desired_power == DesiredPower::Stopped)
-                .await
+            let requested = row.desired_power == DesiredPower::Stopped;
+            // An operation may have stopped the VM, and not have written that down yet.
+            self.stop_of(&row, requested, row.lock.is_none()).await
         };
         let nodes = self.deps.late.fleet()?.node_facts();
         let node = nodes.get(&self.deps.node.id);
@@ -262,13 +263,15 @@ impl Node {
         missing.collect()
     }
 
-    /// How the last run of a VM that is down ended.
+    /// How the last run of a VM that is down ended. `is_settled` says whether that will stay the
+    /// answer to whether somebody `requested` it.
     pub async fn stop_of(
         &self,
         row: &VmRow,
         requested: bool,
+        is_settled: bool,
     ) -> Result<Option<StopRecord>, Problem> {
-        let stop = self.work_out_stop(row, requested).await?;
+        let stop = self.work_out_stop(row, requested, is_settled).await?;
         if stop == row.last_stop {
             return Ok(stop);
         }
@@ -282,6 +285,7 @@ impl Node {
         &self,
         row: &VmRow,
         requested: bool,
+        is_settled: bool,
     ) -> Result<Option<StopRecord>, Problem> {
         let known = row.last_stop.as_ref();
         let not_told = |reason, detail: String| {
@@ -315,11 +319,14 @@ impl Node {
         if let Some(known) = known.filter(|known| known.incarnation == exit.incarnation) {
             return Ok(Some(known.clone()));
         }
+        let requested = requested || self.has_stopped(row.id, exit.incarnation);
         let mut stop = self.stop_record(row.id, &exit, requested);
         let was_asked = matches!(stop.reason, StopReason::Requested | StopReason::Forced);
         if was_asked && row.is_over(exit.at) {
             stop.reason = StopReason::Expired;
             stop.detail = "its time was up".into();
+        } else if exit.stop.is_some() && !requested && is_settled && self.was_there(exit.at) {
+            stop.detail += "; berthd did not ask for that, somebody else stopped its unit";
         }
         Ok(Some(stop))
     }
@@ -345,7 +352,7 @@ impl Node {
     ) -> Result<NotedStop, Problem> {
         let (vm, version, row) = (seen.record.id, seen.version, &seen.record);
         self.hear_out(vm).await;
-        let stop = self.stop_of(row, requested).await?;
+        let stop = self.stop_of(row, requested, true).await?;
         let last_run = row.last_run;
         if stop != row.last_stop || row.running.is_some() {
             let (now, last_stop, node) = (self.deps.clock.now(), stop.clone(), self.clone());
@@ -383,6 +390,18 @@ impl Node {
             stop,
             is_written: true,
         })
+    }
+
+    fn has_stopped(&self, vm: VmId, run: Incarnation) -> bool {
+        let state = self.state();
+        let watch = state.watches.get(&vm);
+        watch.is_some_and(|watch| watch.stopping == Some(run))
+    }
+
+    /// Whether berthd would know of a request to stop a VM at that time. If it was down, that can
+    /// have been `berthd user down --stop-vms`. If it is told to end, the host may be going down.
+    fn was_there(&self, at: UnixMillis) -> bool {
+        self.since <= at && !self.deps.late.is_leaving()
     }
 
     fn stop_record(&self, vm: VmId, exit: &ExitRecord, requested: bool) -> StopRecord {

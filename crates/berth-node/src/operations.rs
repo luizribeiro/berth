@@ -292,6 +292,9 @@ impl Node {
                         }
                         has_started = true;
                     }
+                    if is_stop(&request) {
+                        self.will_stop(vm).await;
+                    }
                     SagaIn::Host(self.deps.host.call(request).await)
                 }
                 Effect::Journal(record) => {
@@ -334,6 +337,14 @@ impl Node {
                 }
             };
             effect = saga.step(now(), input).into_iter().next();
+        }
+    }
+
+    /// Remembers which run is about to end because berthd wants it to.
+    async fn will_stop(&self, vm: VmId) {
+        let run = self.unit(vm).await.ok().flatten();
+        if let Some(run) = run.and_then(|unit| unit.incarnation) {
+            self.state().watches.entry(vm).or_default().stopping = Some(run);
         }
     }
 
@@ -740,6 +751,16 @@ fn is_start(request: &HostRequest) -> bool {
         request,
         HostRequest::Core(CoreRequest::Unit {
             verb: UnitVerb::Start,
+            ..
+        })
+    )
+}
+
+fn is_stop(request: &HostRequest) -> bool {
+    matches!(
+        request,
+        HostRequest::Core(CoreRequest::Unit {
+            verb: UnitVerb::Stop { .. } | UnitVerb::Kill,
             ..
         })
     )

@@ -6,6 +6,7 @@ mod common;
 use std::{
     net::{Ipv4Addr, TcpListener},
     sync::atomic::Ordering,
+    time::Duration,
 };
 
 use berth_api::{
@@ -26,7 +27,7 @@ use berth_spec::{CompleteSpec, VmPhase, VmSpec, merge, spec_hash};
 use berth_types::{Blake3, DeviceSlot, Labels, MiB, Millis, VmId, VmRef};
 use serde_json::{Value, json};
 
-use common::{Node, World, create, id, is_look, name};
+use common::{Node, World, berthd, create, id, is_look, name};
 
 impl Node {
     async fn delete(&self, vm: VmId) {
@@ -882,6 +883,88 @@ async fn a_vm_that_was_stopped_by_force_is_stopped_and_not_failed() {
     units.start(&vmm).unwrap();
     fails();
     assert_eq!(phase().await, VmPhase::Stopped);
+}
+
+#[tokio::test]
+async fn a_vm_that_somebody_stops_without_berth_says_so() {
+    let world = World::new();
+    let node = world.boot().await;
+    let vm = id(&node.create("web", json!({ "runStrategy": "manual" })).await);
+    let said = |vm: Vm| vm.status.last_stop.unwrap().detail;
+    let asked = "the VM was asked to stop, and did";
+
+    node.power(vm, PowerVerb::Start).await;
+    // As `systemctl stop` does.
+    let graceful = Millis(1_000);
+    let verb = UnitVerb::Stop { graceful };
+    let stop = CoreRequest::Unit { vm, verb };
+    world.host.fake.call(stop.into()).await.unwrap();
+    let outside = said(node.settled(vm, VmPhase::Stopped).await);
+    let blamed = format!("{asked}; berthd did not ask for that, somebody else stopped its unit");
+    assert_eq!(outside, blamed);
+
+    node.power(vm, PowerVerb::Start).await;
+    node.power(vm, PowerVerb::Restart).await;
+    assert_eq!(said(node.vm(vm).await), asked);
+    assert_eq!(said(node.power(vm, PowerVerb::Stop).await), asked);
+}
+
+#[tokio::test]
+async fn nobody_else_is_blamed_when_a_guest_stops_just_as_one_operation_overtakes_another() {
+    for (waits, forced) in [
+        (PowerVerb::Stop, PowerVerb::Restart),
+        (PowerVerb::Restart, PowerVerb::Stop),
+    ] {
+        let world = World::new();
+        let node = world.boot().await;
+        let (vm, _) = waiting(&world, &node, waits).await;
+        let ends = async {
+            // Long enough for the other one to ask it to give way, and less than it looks for that.
+            tokio::time::sleep(Duration::from_millis(60)).await;
+            world.host.deaf.store(false, Ordering::SeqCst);
+            let graceful = Millis(1_000);
+            let verb = UnitVerb::Stop { graceful };
+            let stop = CoreRequest::Unit { vm, verb };
+            world.host.fake.call(stop.into()).await.unwrap();
+        };
+        let (forced, ()) = tokio::join!(begin(&node, vm, forced, FORCED), ends);
+        assert_eq!(node.finished(&forced).await.error, None);
+        let stop = node.vm(vm).await.status.last_stop.unwrap();
+        assert_eq!(stop.reason, StopReason::Requested);
+        assert_eq!(stop.detail, "the VM was asked to stop, and did");
+    }
+}
+
+/// As `berthd user down --stop-vms` does, and a host that goes down.
+#[test]
+fn nobody_is_blamed_for_a_stop_that_berthd_could_not_know_of() {
+    let world = World::new();
+    let stop = async |vm| {
+        let graceful = Millis(1_000);
+        let verb = UnitVerb::Stop { graceful };
+        let stop = CoreRequest::Unit { vm, verb };
+        world.host.fake.call(stop.into()).await.unwrap();
+    };
+    let said = async |node: &Node, vm| {
+        let vm = node.settled(vm, VmPhase::Stopped).await;
+        vm.status.last_stop.unwrap().detail
+    };
+    let asked = "the VM was asked to stop, and did";
+    let vm = berthd(async {
+        let node = world.boot().await;
+        let spec = json!({ "runStrategy": "manual" });
+        let vm = id(&node.create("web", spec).await);
+        node.power(vm, PowerVerb::Start).await;
+        node.deps.late.leave();
+        stop(vm).await;
+        assert_eq!(said(&node, vm).await, asked);
+        vm
+    });
+    berthd(async {
+        world.boot().await.power(vm, PowerVerb::Start).await;
+    });
+    berthd(stop(vm));
+    berthd(async { assert_eq!(said(&world.boot().await, vm).await, asked) });
 }
 
 #[tokio::test]

@@ -1,5 +1,8 @@
 use std::{
-    sync::{Arc, OnceLock},
+    sync::{
+        Arc, OnceLock,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Instant, SystemTime, UNIX_EPOCH},
 };
 
@@ -83,6 +86,7 @@ macro_rules! late {
         #[derive(Default)]
         struct Slots {
             $($field: OnceLock<Arc<$service>>,)*
+            leaving: AtomicBool,
         }
 
         /// The other services. They refer to each other, so each is filled in once it exists.
@@ -111,6 +115,15 @@ macro_rules! late {
         }
 
         impl Late {
+            /// berthd was told to end, as it is when the host goes down.
+            pub fn leave(&self) {
+                self.0.leaving.store(true, Ordering::Relaxed);
+            }
+
+            pub fn is_leaving(&self) -> bool {
+                self.0.leaving.load(Ordering::Relaxed)
+            }
+
             /// Only the first call has an effect.
             pub fn fill(&self, services: Services) {
                 $(let _ = self.0.$field.set(services.$field);)*

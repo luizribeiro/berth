@@ -247,6 +247,7 @@ async fn run(
             _ = terminate.recv() => {}
             _ = interrupt.recv() => {}
         }
+        deps.late.leave();
         stop.cancel();
     };
     tokio::join!(doors, ended);
