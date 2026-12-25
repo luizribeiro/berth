@@ -15,7 +15,6 @@
             "berthd"
             "berth-vmctl"
             "berth-launch"
-            "berth-vmm-proxy"
             "berth-privd"
             "berth-relay"
           ];
