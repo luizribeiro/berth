@@ -1,22 +1,26 @@
-//! What berth reads of images, and what it writes for guests.
+//! Images from their upload to the disks of a VM, and what berth writes for guests.
 //! fixtures: xorriso
 #![allow(clippy::unwrap_used)]
 
 use std::{
     fs::File,
-    io::{Read, Write},
+    io::{Cursor, Read, Write},
+    os::unix::net::UnixStream,
+    path::Path,
     process::{Command, Output, Stdio},
     time::Duration,
 };
 
 use berth_api::{
-    CreateVm, DeleteVmQuery, NoBody, NoPath, NoQuery, OpState, Operation, PlanReply, PlanRequest,
-    Problem, ProjectQuery, Vm, VmPath, ops,
+    CreateVm, DeleteQuery, DeleteVmQuery, Image, ImagePath, ImageState, ImportQuery, List,
+    ListQuery, NoBody, NoPath, NoQuery, OpState, Operation, PlanReply, PlanRequest, Problem,
+    ProblemCode, ProjectQuery, Vm, VmPath, Volume, ops,
 };
-use berth_client::Client;
+use berth_client::{Client, ClientError, Upload};
 use berth_e2e::{Instance, InstanceOptions, bin, fixture};
-use berth_types::{Labels, Name, VmRef};
+use berth_types::{ImageFormat, Labels, Name, Sha256, VmId, VmRef};
 use serde_json::json;
+use tokio::time::sleep;
 
 const PATIENCE: Duration = Duration::from_secs(120);
 
@@ -115,6 +119,131 @@ async fn start(fake: bool) -> (Instance, Client) {
     (node, client)
 }
 
+fn image_path(image: &str) -> ImagePath {
+    ImagePath { image: name(image) }
+}
+
+fn query(sha256: Sha256) -> ImportQuery {
+    ImportQuery {
+        sha256: Some(sha256),
+        format: Some(ImageFormat::Qcow2),
+        ..ImportQuery::default()
+    }
+}
+
+async fn import(client: &Client, image: &str, content: &[u8]) -> Result<Image, ClientError> {
+    let upload = Upload::new(Cursor::new(content.to_vec())).await.unwrap();
+    let query = query(upload.sha256());
+    let path = image_path(image);
+    client.upload(&ops::IMAGE_IMPORT, path, query, upload).await
+}
+
+async fn delete(client: &Client, image: &str) -> Result<(), ClientError> {
+    let (path, query) = (image_path(image), DeleteQuery::default());
+    client.call(&ops::IMAGE_DELETE, path, query, NoBody).await?;
+    Ok(())
+}
+
+async fn images(client: &Client) -> Vec<Image> {
+    let query = ListQuery::default();
+    let list: List<Image> = client
+        .call(&ops::IMAGE_LIST, NoPath {}, query, NoBody)
+        .await
+        .unwrap();
+    list.items
+}
+
+#[track_caller]
+fn refused<T: std::fmt::Debug>(result: Result<T, ClientError>, code: ProblemCode) -> Problem {
+    let error = result.unwrap_err();
+    let problem = error.problem().unwrap_or_else(|| panic!("{error}"));
+    assert_eq!(problem.code, code, "{problem}");
+    problem.clone()
+}
+
+/// A failed import must not leave a name, nor bytes that count against the disk.
+async fn nothing_is_left(node: &Instance, client: &Client) {
+    assert_eq!(images(client).await, []);
+    let pool = node.state_dir().join("pools/default");
+    for part in ["staging", "images"] {
+        let mut entries = pool.join(part).read_dir().unwrap();
+        assert!(entries.next().is_none(), "{part} is not empty");
+    }
+}
+
+#[tokio::test]
+#[ignore = "e2e"]
+async fn an_image_with_the_wrong_digest_is_refused() {
+    let (node, client) = start(true).await;
+    let content = qcow2(0);
+    let upload = Upload::new(Cursor::new(content.clone())).await.unwrap();
+    let query = query(Sha256::of(b"something else"));
+    let path = image_path("debian");
+    let reply = client.upload(&ops::IMAGE_IMPORT, path, query, upload).await;
+    refused(reply, ProblemCode::Unprocessable);
+
+    let upload = Upload::new(Cursor::new(content)).await.unwrap();
+    let path = image_path("debian");
+    let query = ImportQuery {
+        format: Some(ImageFormat::Qcow2),
+        ..ImportQuery::default()
+    };
+    let reply = client.upload(&ops::IMAGE_IMPORT, path, query, upload).await;
+    let problem = refused(reply, ProblemCode::Unprocessable);
+    assert_eq!(problem.fields[0].path, "sha256");
+    nothing_is_left(&node, &client).await;
+}
+
+async fn until_staged(staging: &Path, wanted: bool) {
+    for _ in 0..2000 {
+        if staging.read_dir().unwrap().next().is_some() == wanted {
+            return;
+        }
+        sleep(Duration::from_millis(5)).await;
+    }
+    panic!("the upload is not where it should be");
+}
+
+#[tokio::test]
+#[ignore = "e2e"]
+async fn an_upload_that_breaks_off_leaves_nothing() {
+    let (node, client) = start(true).await;
+    let content = qcow2(0);
+    let head = format!(
+        "POST /v1/images/debian/content?sha256={}&format=qcow2 HTTP/1.1\r\n\
+         host: berth\r\ncontent-type: application/octet-stream\r\ncontent-length: {}\r\n\r\n",
+        Sha256::of(&content),
+        content.len(),
+    );
+    let mut stream = UnixStream::connect(node.api_socket()).unwrap();
+    stream.write_all(head.as_bytes()).unwrap();
+    stream.write_all(&content[..content.len() / 2]).unwrap();
+    let staging = node.state_dir().join("pools/default/staging");
+    // Otherwise the rest of this test would only show that nothing had begun.
+    until_staged(&staging, true).await;
+    drop(stream);
+    until_staged(&staging, false).await;
+    nothing_is_left(&node, &client).await;
+
+    // Nothing is locked either.
+    let image = import(&client, "debian", &content).await.unwrap();
+    assert_eq!(image.status.state, ImageState::Ready);
+}
+
+#[tokio::test]
+#[ignore = "e2e"]
+async fn hostile_images_are_refused() {
+    let (node, client) = start(true).await;
+    for (what, image) in hostile() {
+        let problem = refused(
+            import(&client, "hostile", &image).await,
+            ProblemCode::Unprocessable,
+        );
+        assert!(!problem.detail.is_empty(), "{what}");
+    }
+    nothing_is_left(&node, &client).await;
+}
+
 fn create(vm: &str, spec: serde_json::Value, plan: &PlanReply) -> CreateVm {
     CreateVm {
         id: None,
@@ -175,6 +304,98 @@ async fn delete_vm(client: &Client, vm: &Vm, keep_volumes: bool) {
     };
     let operation = client.call(&ops::VM_DELETE, path, query, NoBody).await;
     finish(client, &operation.unwrap()).await.unwrap();
+}
+
+fn disk() -> serde_json::Value {
+    json!({
+        "memory": { "mib": 512 },
+        "disks": { "root": { "source": { "image": "debian" }, "bootOrder": 1 } },
+    })
+}
+
+#[tokio::test]
+#[ignore = "e2e"]
+async fn a_name_that_moved_after_the_plan_is_not_used() {
+    let (_node, client) = start(true).await;
+    let (old, new) = (qcow2(1), qcow2(2));
+    import(&client, "debian", &old).await.unwrap();
+    let planned = plan(&client, &disk()).await;
+    assert_eq!(planned.pins[&name("debian")], Sha256::of(&old));
+    import(&client, "debian", &new).await.unwrap();
+
+    let refused = run(&client, create("web", disk(), &planned)).await;
+    assert_eq!(refused.unwrap_err().code, ProblemCode::PinMismatch);
+    let vms = client.call(&ops::VM_LIST, NoPath {}, ListQuery::default(), NoBody);
+    assert_eq!(vms.await.unwrap().items, []);
+
+    let planned = plan(&client, &disk()).await;
+    assert_eq!(planned.pins[&name("debian")], Sha256::of(&new));
+    run(&client, create("web", disk(), &planned)).await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "e2e"]
+async fn an_image_stays_while_a_vm_uses_it() {
+    let (node, client) = start(true).await;
+    import(&client, "debian", &qcow2(0)).await.unwrap();
+    let planned = plan(&client, &disk()).await;
+    let vm = run(&client, create("web", disk(), &planned)).await.unwrap();
+    let id: VmId = vm.metadata.id.parse().unwrap();
+    assert_eq!(images(&client).await[0].status.used_by, [id]);
+    refused(delete(&client, "debian").await, ProblemCode::Conflict);
+
+    delete_vm(&client, &vm, false).await;
+    delete(&client, "debian").await.unwrap();
+    nothing_is_left(&node, &client).await;
+}
+
+#[tokio::test]
+#[ignore = "e2e"]
+async fn disks_can_outlive_their_vm() {
+    let (_node, client) = start(true).await;
+    import(&client, "debian", &qcow2(0)).await.unwrap();
+    let mut spec = disk();
+    spec["disks"]["data"] = json!({ "source": "blank", "size": 1 });
+    let planned = plan(&client, &spec).await;
+    let vm = run(&client, create("web", spec, &planned)).await.unwrap();
+    delete_vm(&client, &vm, true).await;
+
+    let kept = volumes(&client).await;
+    let mut sizes: Vec<_> = kept.iter().map(|volume| volume.spec.size.0).collect();
+    sizes.sort_unstable();
+    assert_eq!(sizes, [1, 10]);
+    for volume in &kept {
+        assert_eq!(volume.status.attached_to, None);
+    }
+    // One of them is an overlay, so it needs the image although no VM does.
+    refused(delete(&client, "debian").await, ProblemCode::Conflict);
+
+    let disks: serde_json::Map<_, _> = kept
+        .iter()
+        .enumerate()
+        .map(|(n, volume)| {
+            let disk = json!({ "source": { "volume": volume.metadata.name } });
+            (format!("old{n}"), disk)
+        })
+        .collect();
+    let spec = json!({ "memory": { "mib": 512 }, "disks": disks });
+    let planned = plan(&client, &spec).await;
+    let vm = run(&client, create("rescue", spec, &planned))
+        .await
+        .unwrap();
+    let id = Some(vm.metadata.id.parse().unwrap());
+    for volume in volumes(&client).await {
+        assert_eq!(volume.status.attached_to, id);
+    }
+    delete_vm(&client, &vm, false).await;
+    // Volumes that existed before the VM are not the VM's to delete.
+    assert_eq!(volumes(&client).await.len(), 2);
+}
+
+async fn volumes(client: &Client) -> Vec<Volume> {
+    let query = ListQuery::default();
+    let volumes = client.call(&ops::VOLUME_LIST, NoPath {}, query, NoBody);
+    volumes.await.unwrap().items
 }
 
 /// Where the first volume descriptor of ISO 9660 has its name.
