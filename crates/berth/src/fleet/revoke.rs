@@ -1,8 +1,12 @@
+use std::fmt;
+
+use anyhow::Context as _;
 use berth_api::{AppendChange, KeyPath, NoBody, NoPath, NoQuery, RevokeQuery, ops};
 use berth_auth::{KeyDirectory as _, NodeRef, Signed, SignerId};
 use berth_client::Client;
 use berth_fleet_core::{Removed, Roster, Tombstone};
-use berth_types::{InviteId, NodeId};
+use berth_types::{InviteId, Name, NodeId};
+use serde::Serialize;
 use serde_json::json;
 
 use super::{refusals, silent, survey};
@@ -22,6 +26,26 @@ pub struct Revoke {
     /// Print the signed removal for a Nix configuration, and change nothing in the fleet.
     #[arg(long)]
     print: bool,
+    /// Remove the devices and tokens too that it approved, and those that these approved. Whoever
+    /// had a stolen device may have added some.
+    #[arg(long, conflicts_with = "print")]
+    with_approved: bool,
+}
+
+/// A key that the removed one let in.
+#[derive(Serialize)]
+struct Approved {
+    id: SignerId,
+    name: Option<Name>,
+}
+
+impl fmt::Display for Approved {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match &self.name {
+            Some(name) => write!(f, "{name} ({})", self.id),
+            None => self.id.fmt(f),
+        }
+    }
 }
 
 /// With the authority key any node takes the removal and passes it on, so every node but the
@@ -31,30 +55,51 @@ pub async fn revoke(app: &App, options: Revoke) -> anyhow::Result<()> {
     let survey = survey(&client).await?;
     let roster = survey.chain.roster();
     let what = resolve(roster, &options.target)?;
+    let approved: Vec<_> = (survey.chain.approved_by(&what).into_iter())
+        .map(|id| Approved {
+            id,
+            name: key_name(roster, &id),
+        })
+        .collect();
+    let is_me = |id: &SignerId| client.signer() == Some(*id);
+    let (also_revoked, still_work): (Vec<_>, Vec<_>) =
+        (approved.into_iter()).partition(|key| options.with_approved && !is_me(&key.id));
+    let mut removals = vec![what];
+    removals.extend(also_revoked.iter().map(|key| Removed::Key(key.id)));
+    // After its own removal this device can do nothing any more.
+    removals.sort_by_key(|removed| matches!(removed, Removed::Key(id) if is_me(id)));
     let mut unreachable = Vec::new();
     let mut accepted = Vec::new();
     let mut refused = Vec::new();
     if let Some(key) = options.authority.find(&app.contexts, roster)? {
-        let tombstone = Tombstone {
-            fleet: roster.fleet_id(),
-            what,
-            at: parse::now(),
+        let at = parse::now();
+        let sign = |what: &Removed| {
+            let tombstone = Tombstone {
+                fleet: roster.fleet_id(),
+                what: *what,
+                at,
+            };
+            Signed::sign(&tombstone, &key)
         };
-        let tombstone = Signed::sign(&tombstone, &key)?;
-        let change = AppendChange::Tombstone(tombstone.clone());
         if options.print {
-            return output::json(&change);
+            return output::json(&AppendChange::Tombstone(sign(&what)?));
         }
+        let tombstones: Vec<_> = removals.iter().map(sign).collect::<Result<_, _>>()?;
+        let records: Vec<_> = (tombstones.iter().cloned())
+            .map(AppendChange::Tombstone)
+            .collect();
         let itself = match what {
             Removed::Node(node) => Some(node),
             Removed::Key(_) | Removed::Invite(_) => None,
         };
-        let told = client.tell(&survey, itself, &[change]).await?;
+        let told = client.tell(&survey, itself, &records).await?;
         refused = refusals(&survey, &told);
         accepted = told.accepted;
         if let Some(context) = client.context() {
             let mut chain = survey.chain.clone();
-            chain.bury(tombstone)?;
+            for tombstone in tombstones {
+                chain.bury(tombstone)?;
+            }
             if let Err(error) = app.contexts.refresh(&context.name, chain.roster()) {
                 output::warn(format!(
                     "the context {} is unchanged: {error}",
@@ -73,7 +118,16 @@ pub async fn revoke(app: &App, options: Revoke) -> anyhow::Result<()> {
     } else if options.print {
         return Err(usage("--print needs the fleet's authority key"));
     } else {
-        ask_home(&client, roster.home(), what).await?;
+        for (done, what) in removals.iter().enumerate() {
+            let asked = ask_home(&client, roster.home(), *what).await;
+            asked.with_context(|| {
+                let left = output::joined(&removals[done..]);
+                match &removals[..done] {
+                    [] => format!("still to revoke: {left}"),
+                    done => format!("revoked {}; still to revoke: {left}", output::joined(done)),
+                }
+            })?;
+        }
     }
     if let Removed::Invite(invite) = what
         && !roster.invite_is_spent(&invite)
@@ -82,22 +136,41 @@ pub async fn revoke(app: &App, options: Revoke) -> anyhow::Result<()> {
             "nobody has used an invite with this id, and the fleet cannot tell whether there is one",
         );
     }
+    if options.with_approved && !still_work.is_empty() {
+        output::warn(format!(
+            "it let this device in too, which still works: {}",
+            output::joined(&still_work)
+        ));
+    } else if !still_work.is_empty() {
+        output::warn(format!(
+            "it let these in, and they still work: {}",
+            output::joined(&still_work)
+        ));
+        output::hint(format!(
+            "remove them too with `berth fleet revoke {what} --with-approved` if somebody else \
+             may have had it"
+        ));
+    }
     if app.is_json() {
         output::json(&json!({
-            "revoked": id(&what),
+            "revoked": what.to_string(),
+            "alsoRevoked": also_revoked,
+            "stillWork": still_work,
             "accepted": accepted,
             "unreachable": unreachable,
             "refused": refused,
         }))?;
     } else if refused.is_empty() {
-        output::line(format!("revoked {} ({})", options.target, id(&what)))?;
+        output::line(format!("revoked {} ({what})", options.target))?;
+        for key in &also_revoked {
+            output::line(format!("revoked {key}"))?;
+        }
     } else {
         output::line(format!(
-            "only {} of {} nodes that answer took the removal of {} ({})",
+            "only {} of {} nodes that answer took the removal of {} ({what})",
             accepted.len(),
             accepted.len() + refused.len(),
-            options.target,
-            id(&what)
+            options.target
         ))?;
     }
     if what == Removed::Node(roster.home()) {
@@ -137,12 +210,14 @@ async fn ask_home(client: &Client, home: NodeId, what: Removed) -> anyhow::Resul
     Ok(())
 }
 
-fn id(what: &Removed) -> String {
-    match what {
-        Removed::Node(id) => id.to_string(),
-        Removed::Key(id) => id.to_string(),
-        Removed::Invite(id) => id.to_string(),
-    }
+fn key_name(roster: &Roster, key: &SignerId) -> Option<Name> {
+    let policy = roster.policy();
+    let name = match key {
+        SignerId::Device(id) => policy.device(id).map(|(name, _)| name),
+        SignerId::Token(id) => policy.token(id).map(|(name, _)| name),
+        SignerId::Node(_) => None,
+    };
+    name.cloned()
 }
 
 /// Never guesses: a name that means two things is refused.
@@ -162,7 +237,7 @@ fn resolve(roster: &Roster, target: &str) -> anyhow::Result<Removed> {
         return Ok(Removed::Invite(invite));
     }
     let policy = roster.policy();
-    let named = |name: &berth_types::Name| name.as_str() == target;
+    let named = |name: &Name| name.as_str() == target;
     let devices = policy.devices.iter().filter(|(name, _)| named(name));
     let tokens = policy.tokens.iter().filter(|(name, _)| named(name));
     let nodes = roster.nodes().filter(|node| named(&node.name));
@@ -177,7 +252,7 @@ fn resolve(roster: &Roster, target: &str) -> anyhow::Result<Removed> {
         ))),
         [one] => Ok(one),
         _ => {
-            let ids = output::joined(found.iter().map(id));
+            let ids = output::joined(&found);
             Err(usage(format!(
                 "{target} is the name of several things; give one of {ids}"
             )))

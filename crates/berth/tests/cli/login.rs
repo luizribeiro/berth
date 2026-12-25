@@ -7,7 +7,10 @@ use std::{
 };
 
 use async_trait::async_trait;
-use berth_fleet_core::Roster;
+use berth_auth::{Signed, Signer as _};
+use berth_fleet_core::{
+    Assurance, InviteToken, KeyBinding, KeyEvidence, KeyGrant, KeyOwner, Roster, RosterOp,
+};
 use berth_transport::{Incoming, Listener, NoHello, RosterAdmission};
 use berth_transport_iroh::{IrohConfig, IrohTransport, PathPolicy};
 use berth_types::UnixMillis;
@@ -15,7 +18,7 @@ use iroh::SecretKey;
 use tokio::sync::watch;
 
 use crate::{
-    fleet::{HOME, Home, INIT},
+    fleet::{HOME, Home, INIT, device_id, key, name},
     replies::everything,
     server::Node,
 };
@@ -128,6 +131,59 @@ pub async fn laptop(node: &Node) -> Node {
     let note = String::from_utf8(output.stderr).unwrap();
     assert!(note.contains("BERTH_INSTANCE is set"), "{note}");
     laptop
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_device_does_not_remove_itself_with_the_one_that_let_it_in() {
+    let (home, node, _) = listening().await;
+    node.ok(INIT).await;
+    // The phone is stolen now. It has let in this tablet, and one of the thief since.
+    let token = node
+        .ok(&["fleet", "invite", "device", "--user", "ana"])
+        .await;
+    let mut token: InviteToken = token.trim().parse().unwrap();
+    let grant = token.grant.peek_unverified().unwrap();
+    token.grant = Signed::sign(&grant, &key(51)).unwrap();
+    let tablet = Node::start(everything);
+    let login = ["login", "-", "--device", "tablet"];
+    let output = tablet.berth_with(&login, token.to_text().as_bytes()).await;
+    assert!(output.status.success(), "{output:?}");
+    let grant = KeyGrant {
+        name: name("evil"),
+        key: key(60).public(),
+        owner: KeyOwner::Device { user: name("ana") },
+        assurance: Assurance::Software,
+        roles_ceiling: None,
+        not_after: None,
+    };
+    let binding = KeyBinding {
+        fleet: home.fleet().id,
+        grant: grant.clone(),
+        not_after: None,
+    };
+    let binding = Signed::sign(&binding, &key(51)).unwrap();
+    home.push(RosterOp::AddKey {
+        key: grant,
+        evidence: KeyEvidence::Binding(binding),
+    });
+
+    let revoke = [
+        "--context",
+        "home",
+        "fleet",
+        "revoke",
+        "phone",
+        "--with-approved",
+    ];
+    let done = tablet.json(&revoke).await;
+    assert_eq!(done["alsoRevoked"].as_array().unwrap().len(), 1);
+    assert_eq!(done["alsoRevoked"][0]["name"], "evil");
+    assert_eq!(done["stillWork"][0]["name"], "tablet");
+    let seen = node.seen();
+    let revoked: Vec<_> = (seen.iter().filter(|seen| seen.op.id == "key.revoke"))
+        .map(|seen| seen.path.split('/').nth_back(1).unwrap().to_owned())
+        .collect();
+    assert_eq!(revoked, [51, 60].map(|n| device_id(n).to_string()));
 }
 
 /// Otherwise a command that deletes something does so in another place than the one that was typed.

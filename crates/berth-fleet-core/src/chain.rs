@@ -1,13 +1,14 @@
 use std::{
     cmp::Ordering,
-    collections::{BTreeMap, btree_map::Entry},
+    collections::{BTreeMap, BTreeSet, btree_map::Entry},
 };
 
-use berth_auth::{PublicKey, Signed};
-use berth_types::{Blake3, Epoch, NodeId, UnixMillis};
+use berth_auth::{KeyDirectory as _, PublicKey, Signed, SignerId};
+use berth_types::{Blake3, DeviceId, Epoch, NodeId, UnixMillis};
 
 use crate::{
-    Change, Genesis, Origin, Removed, Roster, RosterError, RosterOp, Tombstone, state::State,
+    Change, Genesis, KeyEvidence, Origin, Removed, Roster, RosterError, RosterOp, Tombstone,
+    state::State,
 };
 
 /// Two authorities may sign the same removal. Each copy is kept, because a new epoch can leave one of
@@ -129,6 +130,38 @@ impl ChainStore {
         let new = matches!(signed, Entry::Vacant(_));
         signed.or_insert(tombstone);
         Ok(new)
+    }
+
+    /// The keys that are in the fleet only by the word of the device, or of others that it let in.
+    /// They outlive it: the device may have been lost long after its owner approved them.
+    pub fn approved_by(&self, removed: &Removed) -> BTreeSet<SignerId> {
+        let device = match removed {
+            Removed::Key(id) => Some(*id),
+            Removed::Invite(id) => self.roster.joined_with(id),
+            Removed::Node(_) => None,
+        };
+        let mut approved = BTreeSet::new();
+        let ops = (self.changes.iter()).filter_map(|change| change.peek_unverified().ok());
+        for op in ops.map(|change| change.op) {
+            let RosterOp::AddKey { key, evidence } = op else {
+                continue;
+            };
+            let by = match &evidence {
+                KeyEvidence::Invite { invite, .. } => Some(invite.claimed_key()),
+                KeyEvidence::Binding(binding) => Some(binding.claimed_key()),
+                KeyEvidence::HomeAuthority => None,
+            };
+            let by = by.map(|key| SignerId::Device(DeviceId::from_digest(&key.digest())));
+            // An authority may have approved the key again.
+            if by.is_some_and(|by| Some(by) == device || approved.contains(&by)) {
+                approved.insert(key.id());
+            } else {
+                approved.remove(&key.id());
+            }
+        }
+        let is_gone = |id: &SignerId| self.roster.key(id).is_none_or(|key| key.revoked);
+        approved.retain(|id| Some(*id) != device && !is_gone(id));
+        approved
     }
 
     /// The change with which an authority makes `node` the home and drops everything after the
@@ -272,13 +305,14 @@ pub fn follow(chain: &ChainStore, incoming: &[Signed<Change>]) -> Result<Followe
 
 #[cfg(test)]
 mod tests {
-    use berth_auth::{KeyDirectory as _, SignerId, VerifyError};
+    use berth_auth::VerifyError;
     use berth_types::TokenId;
     use proptest::prelude::*;
 
     use super::*;
     use crate::testing::{
-        ATTIC, CELLAR, CI, HOME, Lab, NOW, ROOT, name, newer, node, public, put_user, sign,
+        ALICE, ATTIC, CELLAR, CI, HOME, Lab, NOW, ROOT, add_key, device, name, newer, node, public,
+        put_user, sign,
     };
 
     fn ci() -> SignerId {
@@ -387,6 +421,29 @@ mod tests {
         assert_eq!(followed.forgotten, []);
         assert!(followed.chain.roster().key(&ci()).unwrap().revoked);
         assert!(same(&loaded(&followed.chain), &followed.chain));
+    }
+
+    #[test]
+    fn what_a_stolen_device_let_in_is_known() {
+        let mut lab = Lab::new();
+        let id = |n: u8| SignerId::Device(DeviceId::from_digest(&public(n).digest()));
+        let laptop = Removed::Key(id(ALICE));
+        assert_eq!(lab.0.approved_by(&laptop), [].into());
+        let approve = |lab: &mut Lab, by: u8, called: &str, n: u8| {
+            let grant = device("alice", called, n);
+            let binding = lab.binding(by, &grant);
+            lab.push(HOME, add_key(&grant, binding));
+        };
+        approve(&mut lab, ALICE, "phone", 30);
+        approve(&mut lab, 30, "tablet", 31);
+        approve(&mut lab, ROOT, "desk", 32);
+        approve(&mut lab, 32, "watch", 33);
+        assert_eq!(lab.0.approved_by(&laptop), [id(30), id(31)].into());
+        assert_eq!(lab.0.approved_by(&Removed::Node(node(ATTIC))), [].into());
+        lab.bury(laptop);
+        assert_eq!(lab.0.approved_by(&laptop), [id(30), id(31)].into());
+        lab.push(HOME, RosterOp::RevokeKey { id: id(30) });
+        assert_eq!(lab.0.approved_by(&laptop), [id(31)].into());
     }
 
     #[test]

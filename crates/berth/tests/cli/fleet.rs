@@ -33,11 +33,11 @@ use crate::{
 pub const HOME: u8 = 1;
 const CELLAR: u8 = 2;
 
-fn key(n: u8) -> SoftwareKey {
+pub fn key(n: u8) -> SoftwareKey {
     SoftwareKey::from_secret(&[n; 32]).unwrap()
 }
 
-fn name(text: &str) -> Name {
+pub fn name(text: &str) -> Name {
     text.parse().unwrap()
 }
 
@@ -265,7 +265,7 @@ impl Home {
     }
 }
 
-fn device_id(n: u8) -> SignerId {
+pub fn device_id(n: u8) -> SignerId {
     use berth_types::DeviceId;
     SignerId::Device(DeviceId::from_digest(&key(n).public().digest()))
 }
@@ -416,6 +416,48 @@ async fn a_lost_device_is_revoked_without_the_home_node() {
     assert!(output.status.success(), "{stderr}");
     assert!(stderr.contains("another node has heard of it"), "{stderr}");
     assert!(home.is_buried(&Removed::Node(node_id(HOME))));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn whoever_a_stolen_device_let_in_is_named() {
+    let home = Home::new(None);
+    let node = home.start();
+    node.ok(INIT).await;
+    let grant = KeyGrant {
+        name: name("tablet"),
+        key: key(60).public(),
+        owner: KeyOwner::Device { user: name("ana") },
+        assurance: Assurance::Software,
+        roles_ceiling: None,
+        not_after: None,
+    };
+    let binding = berth_fleet_core::KeyBinding {
+        fleet: home.fleet().id,
+        grant: grant.clone(),
+        not_after: None,
+    };
+    let binding = Signed::sign(&binding, &key(51)).unwrap();
+    home.push(RosterOp::AddKey {
+        key: grant,
+        evidence: KeyEvidence::Binding(binding),
+    });
+    let tablet = Removed::Key(device_id(60));
+
+    let output = node.berth(&["fleet", "revoke", "phone"]).await;
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(output.status.success(), "{stderr}");
+    assert!(
+        stderr.contains("still work: tablet") && stderr.contains("--with-approved"),
+        "{stderr}"
+    );
+    assert!(!home.is_buried(&tablet));
+    // As the hint says.
+    let phone = device_id(51).to_string();
+    let args = ["fleet", "revoke", &phone, "--with-approved"];
+    let revoked = node.json(&args).await;
+    assert_eq!(revoked["alsoRevoked"][0]["name"], "tablet");
+    assert_eq!(revoked["stillWork"], json!([]));
+    assert!(home.is_buried(&tablet));
 }
 
 #[tokio::test(flavor = "multi_thread")]
