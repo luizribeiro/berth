@@ -3,10 +3,11 @@ use std::{
     time::Duration,
 };
 
-use anyhow::Context as _;
-use berth_api::{ConnectQuery, StreamChannel, VmPath, ops};
+use anyhow::{Context as _, bail};
+use berth_api::{AgentState, ConnectQuery, StreamChannel, Vm, VmPath, ops};
 use berth_client::{ApiStream, Client, ClientError};
-use berth_types::{Name, StreamControl};
+use berth_spec::VmPhase;
+use berth_types::{Millis, Name, Protocol, StreamControl};
 use serde_json::json;
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
@@ -15,9 +16,11 @@ use tokio::{
 };
 
 use super::Which;
-use crate::{app::App, output};
+use crate::{app::App, output, parse};
 
 const BUFFER: usize = 32 << 10;
+/// How long a guest may take to start before a missing agent is no surprise any more.
+const BOOT: Millis = Millis(5 * 60_000);
 
 #[derive(Debug, clap::Args)]
 pub struct Connect {
@@ -50,6 +53,12 @@ pub async fn connect(app: &App, options: Connect) -> anyhow::Result<()> {
         // Whoever reads the output learns that there is no more only when this process ends.
         return relay(stream, stdin, stdout, Until::GuestIsDone).await;
     }
+    match which.get(&guest.client).await {
+        Ok(vm) => check(&vm, options.port)?,
+        // Whoever may only connect finds out by connecting.
+        Err(error) if error.is_denied() => {}
+        Err(error) => return Err(error.into()),
+    }
     let free = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
     let address = options.listen.unwrap_or(free);
     let listener = TcpListener::bind(address)
@@ -79,6 +88,36 @@ pub async fn connect(app: &App, options: Connect) -> anyhow::Result<()> {
             }
         });
     }
+}
+
+/// Whether a connection has a chance. A trial would tell more, and could use up a service that
+/// takes one client only.
+fn check(vm: &Vm, port: u16) -> anyhow::Result<()> {
+    let (name, status) = (&vm.metadata.name, &vm.status);
+    let phase = status.phase;
+    match phase {
+        VmPhase::Running | VmPhase::Starting | VmPhase::Unknown => {}
+        _ => bail!("{name} is {phase}, so nothing in it can be reached"),
+    }
+    let mut forwards = status.forwards.iter();
+    let is_forwarded =
+        forwards.any(|forward| forward.protocol == Protocol::Tcp && forward.guest_port == port);
+    let is_young = (status.incarnation).is_none_or(|run| parse::now() < run.time().after(BOOT));
+    match status.agent.state {
+        _ if is_forwarded => {}
+        AgentState::Lost => output::note(format!(
+            "berth: the guest agent in {name} does not answer now; connections work once it does"
+        )),
+        AgentState::Absent if is_young => output::note(format!(
+            "berth: no guest agent has answered in {name} yet; connections work once one does"
+        )),
+        AgentState::Absent => bail!(
+            "no guest agent has answered in {name}, and the VM does not forward its port {port}, \
+             so nothing can connect to it"
+        ),
+        _ => {}
+    }
+    Ok(())
 }
 
 #[derive(Clone)]

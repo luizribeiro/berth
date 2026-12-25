@@ -12,8 +12,8 @@ use tokio::{
 };
 
 use crate::{
-    replies::{VM, everything},
-    server::{Answer, Node, problem, stream},
+    replies::{VM, everything, vm},
+    server::{Answer, Node, ok, problem, stream},
 };
 
 fn control(message: &StreamControl) -> bytes::Bytes {
@@ -121,8 +121,54 @@ fn half_close() -> Answer {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn nothing_listens_for_a_vm_that_cannot_be_reached() {
+    let with = |phase: &'static str, state: &'static str| {
+        Node::start(move |_| {
+            let mut vm = vm();
+            vm["status"]["phase"] = phase.into();
+            vm["status"]["agent"]["state"] = state.into();
+            // From 2023.
+            vm["status"]["incarnation"] = VM.into();
+            ok(&vm)
+        })
+    };
+    let node = with("stopped", "absent");
+    let error = node.fails(&["vm", "connect", "web", "22"], 1).await;
+    assert!(error.contains("web is stopped"), "{error}");
+    let node = with("running", "absent");
+    let error = node.fails(&["vm", "connect", "web", "80"], 1).await;
+    assert!(
+        error.contains("no guest agent has answered in web"),
+        "{error}"
+    );
+    let node = Node::start(|_| problem(ProblemCode::NotFound));
+    node.fails(&["vm", "connect", "web", "80"], 4).await;
+
+    // Port 22 is forwarded, and an agent that is lost may come back.
+    for (state, port, warns) in [("absent", "22", false), ("lost", "80", true)] {
+        let node = with("running", state);
+        let mut child = (node.command(&["vm", "connect", "web", port]))
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+        let first = lines.next_line().await.unwrap().unwrap();
+        assert!(first.starts_with("127.0.0.1:"), "{first}");
+        child.kill().await.unwrap();
+        let mut said = String::new();
+        let mut stderr = child.stderr.take().unwrap();
+        stderr.read_to_string(&mut said).await.unwrap();
+        assert_eq!(said.contains("does not answer now"), warns, "{said}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_connection_can_end_in_one_direction_first() {
-    let node = Node::start(|_| half_close());
+    let node = Node::start(|seen| match seen.op.id {
+        "vm.get" => ok(&vm()),
+        _ => half_close(),
+    });
     let args = ["vm", "connect", "--stdio", "web", "80"];
     let output = node.berth_with(&args, b"abc").await;
     assert_eq!(output.stdout, b"cba");
