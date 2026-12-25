@@ -234,6 +234,10 @@ impl FleetService for Handle {
         self.look_into(ask).await
     }
 
+    async fn catch_up(&self) -> Result<(), Problem> {
+        self.ask_home().await
+    }
+
     async fn open_image(
         &self,
         node: NodeId,

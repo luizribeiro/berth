@@ -22,7 +22,7 @@ use berth_auth::{
 };
 use berth_client::{ProofScope, RequestSigner};
 use berth_fleet_core::{
-    Admitted, Assurance, CallerEvidence, InviteGrant, InviteKind, InviteToken, NodeAddr,
+    Admitted, Assurance, CallerEvidence, Change, InviteGrant, InviteKind, InviteToken, NodeAddr,
     QUOTE_DEADLINE, SecretBytes,
 };
 use berth_host::FakeEffects;
@@ -97,6 +97,8 @@ pub struct TestNode {
     fault: Mutex<Option<(String, Dies)>>,
     /// Requests for this path get no answer.
     pub silent_at: Mutex<Option<&'static str>>,
+    /// A change that comes after those in the chain, for a node of a later version.
+    pub newer: Mutex<Option<Signed<Change>>>,
     server: Mutex<Option<AbortHandle>>,
     has_power: Arc<AtomicBool>,
     /// Proofs that arrived here, for a node that wants to use them for something else.
@@ -361,11 +363,16 @@ impl TestNode {
                     .answer_created(&permit("noderpc.created")?, read(&body)?)
                     .await?,
             ),
-            "/v1/node/roster" => json(
-                fleet
-                    .answer_roster(&permit("noderpc.roster")?, read(&body)?)
-                    .await?,
-            ),
+            "/v1/node/roster" => {
+                let permit = permit("noderpc.roster")?;
+                let mut page = fleet.answer_roster(&permit, read(&body)?).await?;
+                if let Some(newer) = self.newer.lock().unwrap().clone() {
+                    page.seq += 1;
+                    page.head = newer.digest();
+                    page.changes.push(newer);
+                }
+                json(page)
+            }
             "/v1/node/commit" => {
                 permit("noderpc.commit")?;
                 let request: berth_api::CommitRequest = read(&body)?;
@@ -530,6 +537,7 @@ impl World {
             replay: Mutex::default(),
             fault: Mutex::default(),
             silent_at: Mutex::default(),
+            newer: Mutex::default(),
             server: Mutex::default(),
             has_power,
             seen: Mutex::default(),

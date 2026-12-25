@@ -17,7 +17,7 @@ use berth_fleet_core::{
 };
 use berth_types::NodeId;
 use futures_util::future::join_all;
-use tokio::time::sleep;
+use tokio::time::{sleep, timeout};
 
 use crate::{
     FleetNode,
@@ -37,6 +37,8 @@ const REPLY: Duration = Duration::from_secs(10);
 const MAX_ROUNDS: usize = 5;
 /// More changes than this are fetched and not sent, because a request has a limit.
 const MAX_PUSH: usize = 128 << 10;
+/// Well below the deadline of a reserve, because the node that is asked for one may wait for this.
+const CATCH_UP: Duration = Duration::from_secs(2);
 
 pub fn head(chain: &ChainStore) -> RosterHead {
     let (epoch, seq, head) = chain.roster().head();
@@ -148,6 +150,11 @@ fn bury_all(chain: &mut ChainStore, tombstones: &[Signed<Tombstone>]) {
     }
 }
 
+fn home_unreachable(why: &str) -> Problem {
+    let detail = format!("no news from the home node: {why}");
+    Problem::new(ProblemCode::HomeUnreachable, detail)
+}
+
 impl FleetNode {
     /// As the home node, writes down in the chain what authorities removed without it.
     pub(crate) fn record_removals(&self, chain: &mut ChainStore) -> Result<(), Problem> {
@@ -186,9 +193,11 @@ impl FleetNode {
     }
 
     /// Exchanges changes with another node until both have the same, or until that gets nowhere.
-    pub(crate) async fn sync_with(self: &Arc<Self>, node: &NodeRecord) -> Result<(), CallError> {
+    /// Returns whether this node has all that the other one had.
+    pub(crate) async fn sync_with(self: &Arc<Self>, node: &NodeRecord) -> Result<bool, CallError> {
         let refused = |problem| CallError::Refused(Box::new(problem));
         let mut known = self.peers.seen(&node.id).head;
+        let mut has_all = false;
         for _ in 0..MAX_ROUNDS {
             let live = self.replica.now();
             let ours = head(&live.chain);
@@ -226,13 +235,44 @@ impl FleetNode {
                 }
             }
             self.peers.learn_head(node.id, theirs);
-            let is_done = head(&self.replica.now().chain) == theirs;
-            if is_done || known == Some(theirs) {
+            let live = self.replica.now();
+            has_all = live.chain.has(theirs.seq, &theirs.head);
+            if head(&live.chain) == theirs || known == Some(theirs) {
                 break;
             }
             known = Some(theirs);
         }
-        Ok(())
+        Ok(has_all)
+    }
+
+    /// Hears from the home node what it has added until now.
+    pub(crate) async fn ask_home(self: &Arc<Self>) -> Result<(), Problem> {
+        let asked = timeout(CATCH_UP, async {
+            loop {
+                let roster = self.replica.roster();
+                if roster.home_is_gone() {
+                    return Err(home_unreachable("it was removed from the fleet"));
+                }
+                let home = roster.home();
+                if home == self.deps.node.id {
+                    return Ok(());
+                }
+                let synced = self.sync_with(&self.peers.node(&home)?).await;
+                let has_all =
+                    synced.map_err(|error| error.into_problem(ProblemCode::HomeUnreachable))?;
+                // It may have said that another node is the home now.
+                if self.replica.roster().home() != home {
+                    continue;
+                }
+                return if has_all {
+                    Ok(())
+                } else {
+                    Err(home_unreachable("this node cannot read all of its changes"))
+                };
+            }
+        });
+        let late = |_| Err(home_unreachable("no answer in time"));
+        asked.await.unwrap_or_else(late)
     }
 
     /// Answers the exchange. Whatever the other node could not send along is fetched afterwards.

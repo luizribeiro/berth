@@ -10,7 +10,7 @@ use berth_auth::{
     KeyDirectory as _, PolicyKind, PolicyObject, PolicySpec, Principal, Signed, SignedPayload,
     Signer as _, SignerId, Target, UserSpec,
 };
-use berth_fleet_core::{ChainStore, Change, Origin, Removed, RosterOp, Tombstone};
+use berth_fleet_core::{ChainStore, Change, Origin, REPLY_DEADLINE, Removed, RosterOp, Tombstone};
 use berth_service::NodeConfig;
 use berth_store::Record as _;
 use berth_types::{DeviceId, Labels};
@@ -60,6 +60,12 @@ struct Newer(Change, u8);
 impl SignedPayload for Newer {
     const DOMAIN: &'static str = Change::DOMAIN;
     const MAX_LEN: usize = Change::MAX_LEN;
+}
+
+fn newer(node: &TestNode, by: u8) -> Signed<Change> {
+    let next = next(node, put_user("bob"), by).peek_unverified().unwrap();
+    let newer = Signed::sign(&Newer(next, 1), &key(by)).unwrap();
+    Signed::from_token(&newer.to_token()).unwrap()
 }
 
 /// Adds the authority with the key 77.
@@ -484,11 +490,6 @@ async fn only_one_of_two_new_homes_is_the_home() {
 async fn a_node_says_that_it_cannot_read_a_change() {
     let world = World::fleet(&["berth-1", "berth-2"]).await;
     let (home, node) = (&world.nodes[0], &world.nodes[1]);
-    let newer = |by: u8| -> Signed<Change> {
-        let next = next(home, put_user("bob"), 1).peek_unverified().unwrap();
-        let newer = Signed::sign(&Newer(next, 1), &key(by)).unwrap();
-        Signed::from_token(&newer.to_token()).unwrap()
-    };
     let hear = async |last: Signed<Change>, known: &[Signed<Change>]| {
         let (epoch, seq, _) = home.roster().head();
         let sync = berth_api::RosterSync {
@@ -507,6 +508,7 @@ async fn a_node_says_that_it_cannot_read_a_change() {
         let own = fleet.nodes(&World::alice(), true).await.unwrap();
         own[0].status.outdated
     };
+    let newer = |by| newer(home, by);
     assert!(!hear(newer(2), &[]).await, "a stranger says nothing");
     for whole in [false, true] {
         let chain = chain(node).await;
@@ -541,6 +543,65 @@ async fn a_node_that_missed_a_change_hears_of_it_soon() {
     other.power_on();
     eventually("the change arrives", async || knows(other, "bob")).await;
     assert!(back.elapsed() < Duration::from_secs(15));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_node_can_ask_for_the_latest_changes() {
+    let world = World::fleet(&["berth-1", "berth-2", "berth-3"]).await;
+    let [home, other, third] = [0, 1, 2].map(|at| &world.nodes[at]);
+    let catch_up = async |node: &TestNode| {
+        let caught_up = node.fleet.fleet.catch_up().await;
+        caught_up.map_err(|problem| problem.code)
+    };
+    assert_eq!(catch_up(home).await, Ok(()));
+    other.power_off();
+    submit(home, put_user("bob")).await.unwrap();
+    assert_eq!(
+        catch_up(other).await,
+        Err(ProblemCode::HomeUnreachable),
+        "without power"
+    );
+    other.power_on();
+    assert_eq!(catch_up(other).await, Ok(()));
+    assert!(knows(other, "bob"));
+
+    *home.newer.lock().unwrap() = Some(newer(home, 1));
+    assert_eq!(
+        catch_up(other).await,
+        Err(ProblemCode::HomeUnreachable),
+        "a change of a later version"
+    );
+    *home.newer.lock().unwrap() = None;
+
+    *home.silent_at.lock().unwrap() = Some("/v1/node/roster");
+    let asked = Instant::now();
+    assert_eq!(catch_up(other).await, Err(ProblemCode::HomeUnreachable));
+    assert!(asked.elapsed() < Duration::from_millis(REPLY_DEADLINE.0));
+    *home.silent_at.lock().unwrap() = None;
+
+    // The old home is the only one that the third node knows, and says who the new one is.
+    third.power_off();
+    let transfer = chain(other).await.transfer_home(
+        other.id(),
+        other.roster().head().1,
+        other.deps.clock.now(),
+    );
+    let transfer = Signed::sign(&transfer, &key(AUTHORITY)).unwrap();
+    (home
+        .fleet
+        .fleet
+        .append(AppendChange::Change(transfer), None))
+    .await
+    .unwrap();
+    eventually("the new home knows", async || {
+        other.roster().home() == other.id()
+    })
+    .await;
+    submit(other, put_user("carol")).await.unwrap();
+    third.power_on();
+    assert_eq!(catch_up(third).await, Ok(()));
+    assert_eq!(third.roster().home(), other.id());
+    assert!(knows(third, "carol"));
 }
 
 #[tokio::test(flavor = "multi_thread")]
