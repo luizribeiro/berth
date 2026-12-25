@@ -158,6 +158,7 @@ impl Rig {
             signal: Some(11),
             oom: false,
             at: UnixMillis(1),
+            stop: None,
         };
         write_exit(self.paths(), &self.vm, &record).unwrap();
     }
@@ -427,6 +428,7 @@ impl VmmTask {
                             signal: exit.signal,
                             oom: exit.oom,
                             at: UnixMillis(1),
+                            stop: None,
                         };
                         write_exit(&self.paths, &self.vm, &record).unwrap();
                         return;

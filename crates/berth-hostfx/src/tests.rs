@@ -1693,6 +1693,7 @@ fn the_last_exit_can_be_asked_for() {
         signal: Some(9),
         oom: true,
         at: UnixMillis(7),
+        stop: None,
     };
     write_exit(host.paths(), &vm(1), &record).unwrap();
     assert_eq!(host.ok(ask), HostReply::Exit(Some(record)));

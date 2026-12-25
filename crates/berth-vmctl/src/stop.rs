@@ -5,8 +5,9 @@ use berth_host::ctl::{
     CtlEvent,
     blocking::{CtlClient, Happening},
 };
-use berth_hostfx::{Paths, read_stop_request, stop_of_run};
-use berth_ops::{Effect, Saga, SagaIn, StopLadder};
+use berth_hostfx::{Paths, StopNote, read_stop_request, stop_of_run};
+use berth_ops::{Effect, Saga, SagaIn, StopLadder, StopRung};
+use berth_privd_proto::{LaunchStop, StopStep};
 use berth_types::{Millis, VmId};
 use berth_vmm_proto::{ClientRole, VmmCommand};
 
@@ -23,15 +24,28 @@ pub fn run(paths: &Paths, vm: VmId) -> anyhow::Result<()> {
     let Some(vmm) = Process::from_systemd()? else {
         return Ok(());
     };
-    let mut stop = stop_of_run(paths, &vm);
-    if let Some(asked) = read_stop_request(paths, &vm)? {
-        stop.graceful = stop.graceful.min(asked);
-    }
+    let (stop, note) = prepare(paths, &vm);
     account::enter(paths, &vm)?;
     let client =
         CtlClient::connect(paths, vm, ClientRole::Vmctl).context("connecting to the proxy")?;
-    climb(StopLadder::new(vm, stop), &mut Running { client, vmm });
+    climb(
+        StopLadder::new(vm, stop),
+        &mut Running { client, vmm, note },
+    );
     Ok(())
+}
+
+/// How long the guest may take, and where to note how the stop goes. Nothing here may end this program:
+/// systemd would then end the VMM before the guest was asked.
+fn prepare(paths: &Paths, vm: &VmId) -> (LaunchStop, Option<StopNote>) {
+    let mut stop = stop_of_run(paths, vm);
+    match read_stop_request(paths, vm) {
+        Ok(asked) => stop.graceful = asked.map_or(stop.graceful, |asked| stop.graceful.min(asked)),
+        Err(error) => eprintln!("berth-vmctl: cannot tell how long the stop may take: {error}"),
+    }
+    let note = StopNote::open(paths, vm)
+        .inspect_err(|error| eprintln!("berth-vmctl: cannot note how the VM stops: {error}"));
+    (stop, note.ok())
 }
 
 /// A VMM that is on its way out.
@@ -41,11 +55,14 @@ trait Vmm {
     fn wait(&mut self, within: Millis) -> Option<SagaIn>;
     fn is_gone(&self) -> bool;
     fn kill(&self);
+    /// Before it is done: afterwards the VMM may be gone, and this process with it.
+    fn note(&mut self, step: StopStep);
 }
 
 struct Running {
     client: CtlClient,
     vmm: Process,
+    note: Option<StopNote>,
 }
 
 impl Vmm for Running {
@@ -69,6 +86,22 @@ impl Vmm for Running {
         // Otherwise systemd would wait for the whole time of a stop again before it does this.
         self.vmm.kill();
     }
+
+    fn note(&mut self, step: StopStep) {
+        if let Some(Err(error)) = self.note.as_mut().map(|note| note.note(step)) {
+            eprintln!("berth-vmctl: cannot note how the VM stops: {error}");
+        }
+    }
+}
+
+fn step_of(rung: StopRung) -> StopStep {
+    match rung {
+        StopRung::Quit => StopStep::Quit,
+        StopRung::Kill => StopStep::Kill,
+        StopRung::Agent | StopRung::Acpi | StopRung::AcpiAgain | StopRung::Waiting => {
+            StopStep::Asked
+        }
+    }
 }
 
 /// Returns when the VMM is gone or was killed.
@@ -77,6 +110,7 @@ fn climb(mut ladder: StopLadder, vmm: &mut dyn Vmm) {
     let now = || Millis(u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX));
     let mut inputs = VecDeque::from([SagaIn::Begin]);
     let mut wake = Millis(u64::MAX);
+    let mut noted = None;
     while !vmm.is_gone() {
         let input = match inputs.pop_front() {
             Some(input) => input,
@@ -90,7 +124,13 @@ fn climb(mut ladder: StopLadder, vmm: &mut dyn Vmm) {
             wake = Millis(u64::MAX);
         }
         let rung = ladder.rung();
-        for effect in ladder.step(now(), input) {
+        let effects = ladder.step(now(), input);
+        let step = Some(step_of(ladder.rung()));
+        if noted != step && !effects.is_empty() {
+            step.into_iter().for_each(|step| vmm.note(step));
+            noted = step;
+        }
+        for effect in effects {
             match effect {
                 Effect::Vmm(command) => vmm.send(command),
                 Effect::Wait(time) => wake = now().saturating_add(time),
@@ -107,9 +147,9 @@ fn climb(mut ladder: StopLadder, vmm: &mut dyn Vmm) {
 
 #[cfg(test)]
 mod tests {
-    use std::{cell::Cell, time::Duration};
+    use std::{cell::Cell, collections::BTreeMap, time::Duration};
 
-    use berth_privd_proto::LaunchStop;
+    use berth_privd_proto::HostMode;
     use berth_types::UnixMillis;
     use berth_vmm_proto::{Ack, AgentCommand, StopMode};
 
@@ -122,6 +162,7 @@ mod tests {
         replies: VecDeque<SagaIn>,
         gone: bool,
         killed: Cell<bool>,
+        noted: Vec<StopStep>,
     }
 
     impl Vmm for Guest {
@@ -146,9 +187,13 @@ mod tests {
         fn kill(&self) {
             self.killed.set(true);
         }
+
+        fn note(&mut self, step: StopStep) {
+            self.noted.push(step);
+        }
     }
 
-    fn stop(obeys: Option<VmmCommand>, graceful: u64) -> (Vec<VmmCommand>, bool, Duration) {
+    fn stop(obeys: Option<VmmCommand>, graceful: u64) -> (Guest, Duration) {
         let stop = LaunchStop {
             acpi: true,
             graceful: Millis(graceful),
@@ -160,11 +205,12 @@ mod tests {
             replies: VecDeque::new(),
             gone: false,
             killed: Cell::new(false),
+            noted: Vec::new(),
         };
         let start = Instant::now();
         let ladder = StopLadder::new(VmId::new(UnixMillis(1), [1; 10]), stop);
         climb(ladder, &mut guest);
-        (guest.heard, guest.killed.get(), start.elapsed())
+        (guest, start.elapsed())
     }
 
     const AGENT: VmmCommand = VmmCommand::Agent(AgentCommand::Shutdown { reboot: false });
@@ -172,21 +218,45 @@ mod tests {
     const QUIT: VmmCommand = VmmCommand::Stop(StopMode::Quit);
 
     #[test]
+    fn a_guest_is_asked_whatever_happened_to_the_records() {
+        let root = tempfile::tempdir().unwrap();
+        let paths = Paths::new(HostMode::System, None, &BTreeMap::new())
+            .unwrap()
+            .under(root.path());
+        let vm = VmId::new(UnixMillis(1), [1; 10]);
+        let request = paths.vm_record(&vm).join("stop");
+        std::fs::create_dir_all(paths.vm_record(&vm).join("stopping")).unwrap();
+        std::fs::write(&request, "700").unwrap();
+        let (stop, note) = prepare(&paths, &vm);
+        assert_eq!(stop.graceful, Millis(700));
+        assert!(note.is_none());
+
+        std::fs::write(&request, [0xff]).unwrap();
+        let (stop, _) = prepare(&paths, &vm);
+        assert_eq!(stop, stop_of_run(&paths, &vm));
+        assert!(stop.graceful > Millis(700));
+    }
+
+    #[test]
     fn it_ends_with_the_vmm_even_when_nobody_reports_that() {
         for (obeys, expected) in [(AGENT, vec![AGENT]), (ACPI, vec![AGENT, ACPI])] {
-            let (heard, killed, _) = stop(Some(obeys), 60_000);
-            assert_eq!((heard, killed), (expected, false));
+            let (guest, _) = stop(Some(obeys), 60_000);
+            assert_eq!((guest.heard, guest.killed.get()), (expected, false));
+            assert_eq!(guest.noted, [StopStep::Asked]);
         }
     }
 
     #[test]
     fn a_deaf_guest_is_killed_in_time() {
-        let (heard, killed, took) = stop(None, 100);
-        assert!(killed);
-        assert_eq!(heard.first(), Some(&AGENT));
-        assert_eq!(heard.last(), Some(&QUIT));
+        let (guest, took) = stop(None, 100);
+        assert!(guest.killed.get());
+        assert_eq!(guest.heard.first(), Some(&AGENT));
+        assert_eq!(guest.heard.last(), Some(&QUIT));
+        let all = [StopStep::Asked, StopStep::Quit, StopStep::Kill];
+        assert_eq!(guest.noted, all);
         assert!(took >= Duration::from_millis(150));
-        let (heard, killed, _) = stop(None, 0);
-        assert_eq!((heard, killed), (vec![QUIT], true));
+        let (guest, _) = stop(None, 0);
+        assert_eq!((guest.heard, guest.killed.get()), (vec![QUIT], true));
+        assert_eq!(guest.noted, all[1..]);
     }
 }

@@ -15,7 +15,7 @@ pub use launch::{
 };
 pub use reply::{
     ActiveState, ExitRecord, HostFactsRaw, HostMode, HostRefusal, HostReply, HostResult,
-    RefusalKind, UnitState, VolumeReply,
+    RefusalKind, StopStep, UnitState, VolumeReply,
 };
 pub use request::{
     AdmitImage, CoreRequest, HostRequest, MAX_SEED, PoolId, StorageRequest, UnitVerb, VolumeOp,

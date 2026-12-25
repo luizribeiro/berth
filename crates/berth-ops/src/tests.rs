@@ -237,6 +237,7 @@ impl World {
                     signal: None,
                     oom: false,
                     at: UnixMillis(1),
+                    stop: None,
                 })));
             }
             CoreRequest::Forget { .. } => {

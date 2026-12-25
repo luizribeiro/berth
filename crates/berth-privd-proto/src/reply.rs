@@ -90,6 +90,19 @@ pub struct ExitRecord {
     pub signal: Option<i32>,
     pub oom: bool,
     pub at: UnixMillis,
+    /// Absent if the VMM ended before anybody asked for it, or if nobody could write it down.
+    pub stop: Option<StopStep>,
+}
+
+/// The last thing that `berth-vmctl stop` did. The VMM ends the same way after each of them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum StopStep {
+    /// The guest was asked.
+    Asked,
+    /// The VMM was told to quit, whatever the guest was doing.
+    Quit,
+    Kill,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, thiserror::Error)]

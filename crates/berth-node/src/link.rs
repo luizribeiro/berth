@@ -11,7 +11,7 @@ use std::{
 use berth_api::{AgentState, AgentStatus, Condition, Problem, StopReason};
 use berth_caps::Cap;
 use berth_host::ctl::{CtlClient, CtlEvent, CtlEvents};
-use berth_privd_proto::{ExitRecord, UnitState};
+use berth_privd_proto::{ExitRecord, StopStep, UnitState};
 use berth_service::{Backend, GuestRefusals};
 use berth_spec::FieldError;
 use berth_types::{Incarnation, Millis, UnixMillis, VmId};
@@ -298,7 +298,8 @@ impl Node {
         // A proxy runs as the account of the VM, so what systemd saw comes first.
         let cause = info.cause().or(seen);
         let hints = link.map_or(&[][..], |link| &link.hints);
-        explain(&cause.unwrap_or_else(|| info.explain(hints)), requested)
+        let cause = cause.unwrap_or_else(|| info.explain(hints));
+        explain(&cause, exit.stop, requested)
     }
 }
 
@@ -400,8 +401,20 @@ async fn follow(
     }
 }
 
-fn explain(cause: &StopCause, requested: bool) -> (StopReason, String) {
+/// `step` is the last thing that was done to stop the VM, if anything was. The proxy may be gone
+/// before it could tell.
+fn explain(cause: &StopCause, step: Option<StopStep>, requested: bool) -> (StopReason, String) {
+    let requested = requested || step.is_some();
     let (reason, detail) = match cause {
+        StopCause::Indistinguishable(_)
+            if matches!(step, Some(StopStep::Quit | StopStep::Kill)) =>
+        {
+            (StopReason::Forced, "the VMM was told to quit".into())
+        }
+        StopCause::Indistinguishable(_) if requested && step.is_none() => (
+            StopReason::Requested,
+            "it stopped after it was asked to; berth cannot tell whether the guest finished".into(),
+        ),
         StopCause::GuestPoweroff | StopCause::Indistinguishable(_) if requested => (
             StopReason::Requested,
             "the VM was asked to stop, and did".into(),

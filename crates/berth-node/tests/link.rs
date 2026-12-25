@@ -577,10 +577,7 @@ async fn a_run_that_ended_before_its_start_did_shows_why() {
     up.reached.notified().await;
     up.open.notify_one();
     end.reached.notified().await;
-    let graceful = Millis(0);
-    let verb = UnitVerb::Stop { graceful };
-    let ends = CoreRequest::Unit { vm, verb };
-    world.host.fake.call(ends.into()).await.unwrap();
+    world.host.fake.exit(&vm, 0).unwrap();
     end.open.notify_one();
     assert_eq!(node.finished(&start).await.error, None);
     let seen = node.vms.get(&get).await.unwrap().status;
@@ -663,6 +660,29 @@ async fn a_vmm_that_had_to_be_told_to_quit_did_not_stop_when_asked() {
     assert_eq!(node.finished(&stop).await.error, None);
     let stop = node.vm(vm).await.status.last_stop.unwrap();
     assert_eq!(stop.reason, StopReason::Forced);
+}
+
+/// Nobody hears the proxy here, as if it had been gone too soon.
+#[tokio::test]
+async fn a_power_cut_is_never_called_a_clean_stop() {
+    let world = World::new();
+    let node = world.boot().await;
+    let vm = id(&node.create("web", json!({})).await);
+    let at_once = PowerOptions {
+        force: true,
+        ..PowerOptions::default()
+    };
+    for (options, reason) in [
+        (at_once, StopReason::Forced),
+        (PowerOptions::default(), StopReason::Requested),
+    ] {
+        node.power(vm, PowerVerb::Start).await;
+        let permit = node.on("vm.stop", vm).await;
+        let stop = node.vms.power(&permit, PowerVerb::Stop, options).await;
+        assert_eq!(node.finished(&stop.unwrap()).await.error, None);
+        let stop = node.vm(vm).await.status.last_stop.unwrap();
+        assert_eq!(stop.reason, reason, "{}", stop.detail);
+    }
 }
 
 /// Lets the proxy answer the next request for a stream.

@@ -1,12 +1,20 @@
 //! `rec/`: what is known about the current run of a VM. Only the launcher, before it gives up its
 //! privileges, `berth-vmctl cleanup` and the executor write here, so root may read it.
 
-use berth_privd_proto::{ExitRecord, HostRefusal, RefusalKind};
+use std::{
+    fs::File,
+    io::{Read, Write},
+    os::unix::fs::OpenOptionsExt,
+};
+
+use berth_privd_proto::{ExitRecord, HostRefusal, RefusalKind, StopStep};
 use berth_types::{Generation, Incarnation, Millis, UnixMillis, VmId};
 
-use crate::{HostError, Paths, files};
+use crate::{HostError, Paths, error::Context, files};
 
 const MODE: u32 = 0o644;
+/// Longer than any step.
+const MAX_STEP: u64 = 16;
 
 /// Which run of the VM this is, and what it was started from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -86,6 +94,49 @@ pub(crate) fn write_stop_request(
     }
 }
 
+/// Where `berth-vmctl stop` writes how far it had to go. It is opened as root, before the process
+/// becomes the account of the VM.
+pub struct StopNote(File);
+
+impl StopNote {
+    pub fn open(paths: &Paths, vm: &VmId) -> Result<Self, HostError> {
+        let path = paths.vm_record(vm).join("stopping");
+        // What is left of an earlier stop must not count for this one.
+        files::remove_file(&path)?;
+        let file = File::options()
+            .append(true)
+            .create_new(true)
+            .mode(MODE)
+            .open(&path);
+        file.map(Self).context("creating", path.display())
+    }
+
+    pub fn note(&mut self, step: StopStep) -> std::io::Result<()> {
+        self.0.set_len(0)?;
+        self.0.write_all(name_of(step).as_bytes())
+    }
+}
+
+fn name_of(step: StopStep) -> &'static str {
+    match step {
+        StopStep::Asked => "asked",
+        StopStep::Quit => "quit",
+        StopStep::Kill => "kill",
+    }
+}
+
+/// What a stop noted, once. `None` also for anything else that is in the file: whoever took over a
+/// VMM may have found a way to write there.
+pub fn take_stop_note(paths: &Paths, vm: &VmId) -> Option<StopStep> {
+    let path = paths.vm_record(vm).join("stopping");
+    let mut text = String::new();
+    let read = File::open(&path).and_then(|file| file.take(MAX_STEP).read_to_string(&mut text));
+    let _ = files::remove_file(&path);
+    read.ok()?;
+    let steps = [StopStep::Asked, StopStep::Quit, StopStep::Kill];
+    steps.into_iter().find(|step| name_of(*step) == text)
+}
+
 /// Reads `$SERVICE_RESULT`, `$EXIT_CODE` and `$EXIT_STATUS` as systemd gives them to `ExecStopPost`.
 pub fn exit_from_systemd(
     incarnation: Incarnation,
@@ -93,6 +144,7 @@ pub fn exit_from_systemd(
     code: &str,
     status: &str,
     at: UnixMillis,
+    stop: Option<StopStep>,
 ) -> ExitRecord {
     ExitRecord {
         incarnation,
@@ -102,6 +154,7 @@ pub fn exit_from_systemd(
             .flatten(),
         oom: result == "oom-kill",
         at,
+        stop,
     }
 }
 
@@ -147,7 +200,7 @@ mod tests {
     fn systemd_says_how_a_vmm_ended() {
         let incarnation = Incarnation::new(UnixMillis(1), [0; 10]);
         let read = |result, code, status| {
-            let record = exit_from_systemd(incarnation, result, code, status, UnixMillis(2));
+            let record = exit_from_systemd(incarnation, result, code, status, UnixMillis(2), None);
             (record.code, record.signal, record.oom)
         };
         assert_eq!(read("success", "exited", "0"), (Some(0), None, false));

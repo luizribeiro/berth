@@ -1,6 +1,8 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use berth_hostfx::{Env, Paths, ProcessEnv, exit_from_systemd, finish_run, read_start};
+use berth_hostfx::{
+    Env, Paths, ProcessEnv, exit_from_systemd, finish_run, read_start, take_stop_note,
+};
 use berth_types::{UnixMillis, VmId};
 
 /// Stays root, because only root may write the record. Nothing that it reads comes from the VM.
@@ -25,6 +27,7 @@ fn record(paths: &Paths, vm: &VmId, env: &dyn Env, now: UnixMillis) -> anyhow::R
         &var("EXIT_CODE"),
         &var("EXIT_STATUS"),
         now,
+        take_stop_note(paths, vm),
     );
     finish_run(paths, vm, &exit)?;
     Ok(())
@@ -34,8 +37,8 @@ fn record(paths: &Paths, vm: &VmId, env: &dyn Env, now: UnixMillis) -> anyhow::R
 mod tests {
     use std::collections::BTreeMap;
 
-    use berth_hostfx::{StartRecord, read_exit, write_start};
-    use berth_privd_proto::HostMode;
+    use berth_hostfx::{StartRecord, StopNote, read_exit, write_start};
+    use berth_privd_proto::{HostMode, StopStep};
     use berth_types::{Generation, Incarnation};
 
     use super::*;
@@ -77,5 +80,44 @@ mod tests {
         record(&paths, &vm, &failed, UnixMillis(8)).unwrap();
         let last = read_exit(&paths, &vm).unwrap().unwrap();
         assert_eq!((last.code, last.at), (Some(1), UnixMillis(8)));
+    }
+
+    #[test]
+    fn the_last_step_of_a_stop_is_kept_with_the_exit() {
+        let root = tempfile::tempdir().unwrap();
+        let paths = Paths::new(HostMode::System, None, &BTreeMap::new())
+            .unwrap()
+            .under(root.path());
+        let vm = VmId::new(UnixMillis(1), [1; 10]);
+        std::fs::create_dir_all(paths.vm_record(&vm)).unwrap();
+        let ended = exit("success", "exited", "0");
+        let mut runs = 0;
+        let mut end = |noted: &dyn Fn()| {
+            runs += 1;
+            let start = StartRecord {
+                incarnation: Incarnation::new(UnixMillis(2), [runs; 10]),
+                generation: Generation(1),
+            };
+            write_start(&paths, &vm, &start).unwrap();
+            noted();
+            record(&paths, &vm, &ended, UnixMillis(6)).unwrap();
+            read_exit(&paths, &vm).unwrap().unwrap().stop
+        };
+        let stop = |steps: &[StopStep]| {
+            let mut note = StopNote::open(&paths, &vm).unwrap();
+            for step in steps {
+                note.note(*step).unwrap();
+            }
+        };
+        let climbed = [StopStep::Asked, StopStep::Quit, StopStep::Kill];
+        assert_eq!(end(&|| stop(&climbed[..1])), Some(StopStep::Asked));
+        assert_eq!(end(&|| stop(&climbed[..2])), Some(StopStep::Quit));
+        assert_eq!(end(&|| stop(&climbed)), Some(StopStep::Kill));
+        assert_eq!(end(&|| ()), None, "the last one was for another run");
+        let forged = || {
+            let path = paths.vm_record(&vm).join("stopping");
+            std::fs::write(path, "asked".repeat(1_000)).unwrap();
+        };
+        assert_eq!(end(&forged), None);
     }
 }

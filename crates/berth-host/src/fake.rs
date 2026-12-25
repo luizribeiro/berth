@@ -11,9 +11,10 @@ use berth_hostfx::{
     prepare_runtime, prepare_user, read_start, write_exit, write_start,
 };
 use berth_privd_proto::{
-    ActiveState, CoreRequest, ExitRecord, HostRefusal, HostReply, HostRequest, HostResult, UnitVerb,
+    ActiveState, CoreRequest, ExitRecord, HostRefusal, HostReply, HostRequest, HostResult,
+    StopStep, UnitVerb,
 };
-use berth_types::{Incarnation, MiB, UnixMillis, VmId};
+use berth_types::{Incarnation, MiB, Millis, UnixMillis, VmId};
 use tokio::{net::UnixStream, sync::mpsc};
 
 use crate::{HostEffects, local::Local};
@@ -90,7 +91,7 @@ impl FakeEffects {
         };
         let unit = UnitKind::Vmm.name(self.paths(), vm);
         self.executor().units().set(&unit, active);
-        self.record_exit(vm, Some(status), None)
+        self.record_exit(vm, Some(status), None, None)
     }
 
     fn record_exit(
@@ -98,6 +99,7 @@ impl FakeEffects {
         vm: &VmId,
         code: Option<i32>,
         signal: Option<i32>,
+        stop: Option<StopStep>,
     ) -> Result<(), HostError> {
         let Some(StartRecord { incarnation, .. }) = read_start(self.paths(), vm)? else {
             return Ok(());
@@ -108,6 +110,7 @@ impl FakeEffects {
             signal,
             oom: false,
             at: now(),
+            stop,
         };
         write_exit(self.paths(), vm, &record)
     }
@@ -134,8 +137,16 @@ impl FakeEffects {
                 };
                 write_start(self.paths(), vm, &record)
             }
-            UnitVerb::Stop { .. } if was_running => self.record_exit(vm, Some(0), None),
-            UnitVerb::Kill if was_running => self.record_exit(vm, None, Some(9)),
+            UnitVerb::Stop { graceful } if was_running => {
+                let step = match graceful {
+                    Millis(0) => StopStep::Quit,
+                    _ => StopStep::Asked,
+                };
+                self.record_exit(vm, Some(0), None, Some(step))
+            }
+            UnitVerb::Kill if was_running => {
+                self.record_exit(vm, None, Some(9), Some(StopStep::Kill))
+            }
             _ => Ok(()),
         }
     }
@@ -204,7 +215,7 @@ mod tests {
     use std::path::Path;
 
     use berth_privd_proto::{HostMode, RefusalKind, UnitState};
-    use berth_types::{Generation, Millis};
+    use berth_types::Generation;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     use super::*;
