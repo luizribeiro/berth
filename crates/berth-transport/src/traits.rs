@@ -74,6 +74,11 @@ pub trait Connection: Send + Sync {
     /// Opens a new stream. Each stream carries one HTTP/1.1 connection.
     async fn open(&self) -> io::Result<BoxIo>;
     fn path(&self) -> PathInfo;
+    /// Why the other end closed the connection, if it did not want this one there any more. The
+    /// streams only end.
+    fn refusal(&self) -> Option<String> {
+        None
+    }
 }
 
 /// Keeps connections open and shares them between callers.

@@ -414,6 +414,13 @@ impl Connection for Peer {
         }))
     }
 
+    fn refusal(&self) -> Option<String> {
+        match closed(&self.connection.close_reason()?) {
+            DialError::NotAdmitted(why) => Some(why),
+            _ => None,
+        }
+    }
+
     fn path(&self) -> PathInfo {
         let paths = self.connection.paths();
         let path = paths.iter().find(|path| path.is_selected());

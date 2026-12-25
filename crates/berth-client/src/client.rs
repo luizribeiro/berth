@@ -13,7 +13,7 @@ use berth_api::{
 use berth_auth::{NodeRef, RequestTarget, Signed, SignerId, SoftwareKey};
 use berth_fleet_core::{ChainStore, InviteToken, NodeAddr, Roster, VmRecord};
 use berth_transport::{
-    ApiStream, BoxIo, Dialer, PathInfo, UnixDialer, UpgradeReply, request_upgrade, send,
+    ApiStream, BoxIo, DialError, Dialer, PathInfo, UnixDialer, UpgradeReply, request_upgrade, send,
 };
 use berth_transport_iroh::{IrohConfig, IrohTransport, PathPolicy};
 use berth_types::{Epoch, Name, NodeId, VmRef};
@@ -762,7 +762,7 @@ impl Client {
             let lost = |error: hyper::Error| ClientError::Lost(error.to_string());
             send(io, request).await.map_err(lost)
         };
-        let reply = reply.map_err(|error| draft.unanswered(error))?;
+        let reply = reply.map_err(|error| draft.unanswered(self.why(&to.node.node, error)))?;
         if reply.status().is_success() {
             return Ok(Reply::Response(reply));
         }
@@ -792,6 +792,14 @@ impl Client {
         Err(ClientError::Dial(error.into()))
     }
 
+    /// A node that removes a caller in the middle of a request closes the connection and says so
+    /// there.
+    fn why(&self, node: &NodeId, lost: ClientError) -> ClientError {
+        let learned = self.learned();
+        let refusal = (learned.connections.get(node)).and_then(|connection| connection.refusal());
+        refusal.map_or(lost, |why| DialError::NotAdmitted(why).into())
+    }
+
     async fn collect(
         &self,
         draft: &mut Draft,
@@ -802,9 +810,10 @@ impl Client {
             return Err(ClientError::Reply("a stream instead of a document".into()));
         };
         let body = Limited::new(reply.into_body(), MAX_REPLY).collect().await;
-        let bytes = body
-            .map_err(|error| draft.unanswered(ClientError::Lost(error.to_string())))?
-            .to_bytes();
+        let lost = |error: Box<dyn std::error::Error + Send + Sync>| {
+            draft.unanswered(self.why(&node, ClientError::Lost(error.to_string())))
+        };
+        let bytes = body.map_err(lost)?.to_bytes();
         if let Route::Fleet { .. } = self.shared.route {
             learn(&mut self.learned(), draft, node, &bytes);
         }

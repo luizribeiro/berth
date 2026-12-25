@@ -10,6 +10,7 @@ use berth_auth::Signer as _;
 use berth_fleet_core::{Admitted, HelloAudience, InviteGrant, NodeAddr, Removed};
 use berth_transport::{
     ALPN, Connection, DialError, HelloSource, Incoming, NoHello, PathInfo, PeerIdentity,
+    is_not_a_member,
 };
 use futures_util::FutureExt as _;
 use iroh::{Endpoint, EndpointAddr, RelayMode, TransportAddr, endpoint::presets};
@@ -457,6 +458,8 @@ async fn a_revoked_device_loses_its_connection_and_gets_no_other() {
     let end = timeout(Duration::from_secs(5), open.read_u8()).await;
     let end = format!("{:?}", end.unwrap().unwrap_err());
     assert!(end.contains("no longer a member"), "{end}");
+    let why = connection.refusal().unwrap();
+    assert!(is_not_a_member(&why), "{why}");
     refusal(dial(&laptop, &home.addr).await);
 }
 
