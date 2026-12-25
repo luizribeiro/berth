@@ -253,7 +253,6 @@ impl Node {
             return Err(locked(lock));
         }
 
-        let autostart = row.spec().autostart;
         // A definition that this host cannot run reaches it with the next start that works.
         let runs_here = self.cannot_run(&row.definition).0.is_empty();
         let op = if redefined && !row.definition.applied && runs_here {
@@ -265,7 +264,10 @@ impl Node {
             };
             Some(VmOp::Reconfigure { vm, define })
         } else {
-            let is_new = autostart != old.spec().autostart;
+            // The host may still have the launch file of another definition, and when it boots, it asks
+            // nobody. Such a VM is started by berthd.
+            let autostart = row.spec().autostart.filter(|_| row.definition.applied);
+            let is_new = redefined && autostart != old.spec().autostart;
             is_new.then_some(VmOp::Autostart { vm, autostart })
         };
         let (version, now) = (stored.version, self.deps.clock.now());
@@ -362,6 +364,11 @@ impl Node {
             offer
                 .refuse_more(&old.needs(), &next.needs())
                 .into_result()?;
+            if !next.applied && next.spec.autostart.is_some() && old.spec.autostart.is_none() {
+                let message = "the host cannot be asked for this while a change of the VM waits until \
+                               the host can run it";
+                return Err(unprocessable("autostart", code::CONFLICT, message));
+            }
         } else if next.unchecked.is_some() {
             next.runtime = self.platform.runtime;
             next.abi = Some(self.check_hardware(row.id, &row.name, &next, old.abi.as_ref())?);

@@ -9,8 +9,9 @@ use berth_api::{
 use berth_auth::{Permit, SystemTask};
 use berth_fleet_core::Capacity;
 use berth_node_core::{Backoff, DesiredVm, ReconcileAction, plan_reconcile, rearm};
-use berth_privd_proto::UnitState;
+use berth_privd_proto::{CoreRequest, HostReply, UnitState};
 use berth_service::{DeleteOptions, PowerOptions, PowerVerb, WriteOptions};
+use berth_spec::RunStrategy;
 use berth_store::{Expect, Tx, Version, Versioned};
 use berth_types::{Millis, UnixMillis, VmId};
 
@@ -187,6 +188,13 @@ impl Node {
         let (wall, now) = (self.deps.clock.now(), self.deps.clock.monotonic());
         let adopted = self.is_adopted(row.id, up);
         let busy = row.lock.is_some();
+        // The host starts no VM whose definition it does not have, so berthd does it.
+        let waits = row.spec().autostart.is_some() && !row.definition.applied;
+        let strategy = if waits && up.is_none() && self.host_has_booted_since(row).await {
+            RunStrategy::Always
+        } else {
+            row.spec().run_strategy
+        };
         let mut state = self.state();
         let watch = state.watches.entry(row.id).or_default();
         match (busy, up) {
@@ -198,7 +206,7 @@ impl Node {
             vm: row.id,
             // Without the reason why it is down, nobody knows whether it should be up again.
             should_run: row.desired_power == DesiredPower::Running && noted.is_ok(),
-            strategy: row.spec().run_strategy,
+            strategy,
             ended_well: last_stop.is_some_and(|stop| stop.reason == StopReason::Guest),
             restart_at: watch.restart_at,
             reap_at: watch.reap_at(row, wall, now),
@@ -206,6 +214,13 @@ impl Node {
             busy,
         };
         (desired, noted.err())
+    }
+
+    /// Whether the host went down after the last run of a VM. It forgets then how that ended.
+    async fn host_has_booted_since(&self, row: &VmRow) -> bool {
+        let request = CoreRequest::ExitRecord { vm: row.id };
+        let record = self.deps.host.call(request.into()).await;
+        row.last_run.is_some() && matches!(record, Ok(HostReply::Exit(None)))
     }
 
     async fn note_run(

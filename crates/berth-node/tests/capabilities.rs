@@ -271,6 +271,10 @@ async fn a_vm_that_its_host_cannot_run_any_more_can_be_changed() {
     let ordered = json!({ "disks": { "more": { "bootOrder": 1 } } });
     let refused = node.patch(vm, ordered, options()).await.unwrap_err();
     assert_eq!(refused.fields[0].path, "disks.more.bootOrder");
+    // Not every host can do it, and no launch file reaches this one that would find out.
+    let with_host = json!({ "autostart": { "order": 1 } });
+    let refused = node.patch(vm, with_host, options()).await.unwrap_err();
+    assert_eq!(refused.fields[0].path, "autostart");
     let conditions = node.vm(vm).await.status.conditions;
     let says_why = |condition: &Condition| condition.message.contains("leave out cpu.model");
     assert!(conditions.iter().any(says_why), "{conditions:?}");
@@ -326,6 +330,51 @@ async fn a_volume_that_lies_on_an_image_needs_what_an_image_does() {
     let smaller = json!({ "memory": { "mib": 512 } });
     let patch = node.patch(vm, smaller, WriteOptions::default());
     patch.await.unwrap();
+}
+
+/// The host would start the VM from its old launch file, and the owner would be told nothing of it.
+#[test]
+fn a_vm_whose_change_waits_starts_with_its_host_only_through_berthd() {
+    let world = World::new();
+    world.host.has_autostart();
+    let vms = berthd(async {
+        let node = world.boot().await;
+        let mut spec = a_named_cpu();
+        spec["autostart"] = json!({ "order": 1 });
+        spec["runStrategy"] = "manual".into();
+        let mut vms = Vec::new();
+        for called in ["up", "ended"] {
+            let vm = id(&node.create(called, spec.clone()).await);
+            node.try_power(vm, PowerVerb::Start, false).await.unwrap();
+            vms.push(vm);
+        }
+        vms
+    });
+    world.host.lack([Cap::CpuModels]);
+    berthd(async {
+        let node = world.boot().await;
+        for &vm in &vms {
+            let smaller = json!({ "memory": { "mib": 512 } });
+            let patch = node.patch(vm, smaller, WriteOptions::default());
+            patch.await.unwrap();
+            assert!(!world.host.starts_with_host(vm));
+        }
+        // A guest that shut down comes back with its host like any other.
+        world.host.fake.exit(&vms[1], 0).unwrap();
+        node.settled(vms[1], VmPhase::Stopped).await;
+        world.host.looked().await;
+        assert_eq!(node.vm(vms[1]).await.status.phase, VmPhase::Stopped);
+    });
+    world.host.reboot(&vms);
+    world.host.lack([]);
+    berthd(async {
+        let node = world.boot().await;
+        for &vm in &vms {
+            node.settled(vm, VmPhase::Running).await;
+            assert!(last_launch(&world, vm).contains("memory=512"));
+            assert!(world.host.starts_with_host(vm));
+        }
+    });
 }
 
 /// What the VMM was last told about a VM.
