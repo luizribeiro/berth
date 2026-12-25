@@ -27,16 +27,11 @@ pub struct WorkloadServices {
 }
 
 /// Must be called inside a Tokio runtime, which also keeps the ledger up to date in the background.
-pub fn with_guests(deps: Deps) -> WorkloadServices {
+pub fn new(deps: Deps) -> WorkloadServices {
     let (sender, guests) = guests::listener();
     let around = Arc::new(deps.late);
     let workload = Workload::new(deps.node, deps.clock, deps.store, around, sender);
     let workload = Arc::new(workload);
     service::run_in_background(&workload);
     WorkloadServices { workload, guests }
-}
-
-/// Without a listener for guests, so their connections are closed.
-pub fn new(deps: Deps) -> Arc<dyn WorkloadService> {
-    with_guests(deps).workload
 }

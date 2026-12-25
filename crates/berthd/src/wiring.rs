@@ -21,7 +21,7 @@ pub async fn services(
 ) -> Result<(Services, Arc<dyn Listener>), Problem> {
     let fleet = berth_fleet::new(deps.clone()).await?;
     let node = berth_node::new(deps.clone(), SystemAuthority::for_wiring()).await?;
-    let workload = berth_workload::with_guests(deps.clone());
+    let berth_workload::WorkloadServices { workload, guests } = berth_workload::new(deps.clone());
     let services = Services {
         vms: node.vms,
         admission: node.admission,
@@ -29,8 +29,8 @@ pub async fn services(
         storage: berth_storage::new(deps.clone()),
         access: berth_access::new(deps.clone()),
         fleet: fleet.fleet,
-        workload: workload.workload,
+        workload,
         dialer,
     };
-    Ok((services, workload.guests))
+    Ok((services, guests))
 }
