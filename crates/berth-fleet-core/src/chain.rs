@@ -85,6 +85,11 @@ impl ChainStore {
         self.changes.get(from..).unwrap_or_default()
     }
 
+    /// Whether the change with this number is the one with this digest. Number 0 is the genesis.
+    pub fn has(&self, seq: u64, digest: &Blake3) -> bool {
+        seq <= self.changes.len() as u64 && self.digest_at(seq) == *digest
+    }
+
     pub fn append(&mut self, change: Signed<Change>) -> Result<(), RosterError> {
         self.roster.apply(&change)?;
         self.changes.push(change);
@@ -273,6 +278,19 @@ mod tests {
             load(&swapped, None).unwrap_err(),
             RosterError::OutOfOrder { .. }
         ));
+    }
+
+    #[test]
+    fn a_chain_knows_which_heads_it_had() {
+        let mut lab = Lab::new();
+        let (_, seq, head) = lab.roster().head();
+        lab.push(HOME, put_user("carol"));
+        assert!(lab.0.has(seq, &head));
+        assert!(lab.0.has(0, &lab.0.genesis().digest()));
+        assert!(!lab.0.has(seq + 1, &head));
+        let (_, seq, head) = lab.roster().head();
+        assert!(!moved(&lab, ATTIC, seq - 1).0.has(seq, &head));
+        assert!(!lab.0.has(u64::MAX, &head));
     }
 
     #[test]
