@@ -13,14 +13,20 @@ mod fleet;
 mod needs;
 mod placement;
 mod storage;
+#[cfg(any(test, feature = "testing"))]
+pub mod testing;
 mod vm;
 mod workload;
 
 pub use about::About;
 pub use access::{AccessService, NamedPolicy, PolicyVerb, UnixPeer, policy_op};
 pub use config::{NodeConfig, Seed};
+#[cfg(any(test, feature = "testing"))]
+pub use deps::SomeServices;
 pub use deps::{Backend, Clock, Deps, Late, NodeIdentity, Services, SystemClock};
-pub use fleet::{FanoutCaller, FanoutReply, FleetService, ForwardReply, ForwardRequest};
+pub use fleet::{
+    FanoutCaller, FanoutReply, FleetService, ForwardReply, ForwardRequest, own_record,
+};
 pub use needs::{Ask, Needs};
 pub use placement::{Admission, ManagedBinding, PlacementService};
 pub use storage::{

@@ -3,11 +3,12 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use berth_api::{
     AcceptInvite, AppendChange, Applied, ClaimFleet, CreateInvite, Fleet, Invite, JoinFleet,
-    Method, Node, NodeSettings, NodeSettingsObject, NodeSpec, Problem, PutRequest, Relay,
-    RelaySpec, RosterHead, RosterPage, RosterQuery, RosterSync, VmCreated,
+    Method, Node, NodeSettings, NodeSettingsObject, NodeSpec, Problem, ProblemCode, PutRequest,
+    Relay, RelaySpec, RosterHead, RosterPage, RosterQuery, RosterSync, VmCreated,
 };
 use berth_auth::{
-    ChannelPrincipal, NodeRef, Nodes, Permit, Principal, RequestProof, Signed, Target,
+    ChannelPrincipal, KeyDirectory, NodeRef, Nodes, Permit, Principal, RequestProof, Signed,
+    SignerId, Target, Verified,
 };
 use berth_fleet_core::{
     Origin, QuoteReply, QuoteRequest, ReserveReply, ReserveRequest, Roster, RosterOp, VmRecord,
@@ -165,4 +166,19 @@ pub trait FleetService: Send + Sync {
     ) -> Result<VmCreated, Problem>;
     async fn answer_roster(&self, permit: &Permit, sync: RosterSync)
     -> Result<RosterPage, Problem>;
+}
+
+/// Reads the record of a VM. Only the node that runs a VM can say so.
+pub fn own_record(keys: &dyn KeyDirectory, signed: &Signed<VmRecord>) -> Result<VmRecord, Problem> {
+    let key = signed.claimed_key();
+    let record = signed.verify(key).map(Verified::into_inner);
+    let record = record.ok().filter(|record| {
+        let known = keys.key(&SignerId::Node(record.node));
+        record.fleet == keys.fleet()
+            && known.is_some_and(|known| known.key == *key && !known.revoked)
+    });
+    record.ok_or_else(|| {
+        let detail = "a node claims a VM with a record that is not its own";
+        Problem::new(ProblemCode::Internal, detail)
+    })
 }

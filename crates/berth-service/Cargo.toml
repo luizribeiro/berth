@@ -32,6 +32,8 @@ tokio = { workspace = true, features = ["macros", "rt", "time"] }
 [features]
 # Lets tests stop berthd at a named step. No release has it.
 failpoints = ["tokio/time"]
+# A fleet whose policy a test can write.
+testing = []
 
 [lints]
 workspace = true

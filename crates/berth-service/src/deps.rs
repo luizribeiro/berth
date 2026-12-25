@@ -94,6 +94,22 @@ macro_rules! late {
             $(pub $field: Arc<$service>,)*
         }
 
+        /// Only what a test needs. Everything else stays unavailable.
+        #[cfg(any(test, feature = "testing"))]
+        #[derive(Default)]
+        pub struct SomeServices {
+            $(pub $field: Option<Arc<$service>>,)*
+        }
+
+        #[cfg(any(test, feature = "testing"))]
+        impl Late {
+            pub fn fill_some(&self, services: SomeServices) {
+                $(if let Some(service) = services.$field {
+                    let _ = self.0.$field.set(service);
+                })*
+            }
+        }
+
         impl Late {
             /// Only the first call has an effect.
             pub fn fill(&self, services: Services) {
