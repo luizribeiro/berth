@@ -13,6 +13,7 @@ use berth_transport::{Connection, DialError, Dialer, ServerLimits, UnixTransport
 use berth_types::{InstanceName, Name, NodeId};
 use clap::ValueEnum;
 use hyper::service::service_fn;
+use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
 use sd_notify::NotifyState;
 use tokio::signal::unix::{SignalKind, signal};
 use tokio_util::sync::CancellationToken;
@@ -82,6 +83,19 @@ fn check_config(config: &NodeConfig) -> anyhow::Result<()> {
     }
 }
 
+/// The usual limit is far below the maximum for the sake of old programs that use `select`. A console,
+/// a port or a request of a guest takes a file each, for all VMs together.
+fn allow_many_files() {
+    let Rlimit { maximum, .. } = getrlimit(Resource::Nofile);
+    let limit = Rlimit {
+        current: maximum,
+        maximum,
+    };
+    if let Err(error) = setrlimit(Resource::Nofile, limit) {
+        tracing::warn!(%error, "cannot raise the limit of open files");
+    }
+}
+
 pub fn main(args: RunArgs) -> anyhow::Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(
@@ -91,6 +105,7 @@ pub fn main(args: RunArgs) -> anyhow::Result<()> {
         )
         .with_writer(std::io::stderr)
         .init();
+    allow_many_files();
     let mode = match args.mode {
         Mode::User => HostMode::User,
         Mode::System => HostMode::System,
@@ -239,6 +254,18 @@ mod tests {
     fn only_the_socket_of_the_whole_system_is_for_other_users() {
         assert_eq!(socket_mode(HostMode::User), 0o600);
         assert_eq!(socket_mode(HostMode::System), 0o666);
+    }
+
+    #[test]
+    fn the_limit_of_open_files_is_raised() {
+        let Rlimit { maximum, .. } = getrlimit(Resource::Nofile);
+        let low = Rlimit {
+            current: Some(256),
+            maximum,
+        };
+        setrlimit(Resource::Nofile, low).unwrap();
+        allow_many_files();
+        assert_eq!(getrlimit(Resource::Nofile).current, maximum);
     }
 
     #[test]
