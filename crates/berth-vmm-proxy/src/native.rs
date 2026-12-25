@@ -8,7 +8,10 @@ use berth_vmm_proto::{BudgetMeter, CloseReason, GuestBudget};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::UnixStream,
-    sync::mpsc::{self, error::TrySendError},
+    sync::{
+        mpsc::{self, error::TrySendError},
+        watch,
+    },
     time::{sleep, timeout},
 };
 
@@ -17,6 +20,8 @@ use crate::{clock::Clock, tasks::Task};
 const CONNECT_TIME: Duration = Duration::from_secs(5);
 /// How long the VMM may leave a message unread.
 const WRITE_TIME: Duration = Duration::from_secs(30);
+/// How long the start waits for the console, whose first output would be lost otherwise.
+const CONSOLE_TIME: Duration = Duration::from_secs(1);
 const PIECE: usize = 16 << 10;
 /// More than a VMM has to say. What is beyond that waits in its own buffers, so a VMM that was taken
 /// over cannot keep berthd busy.
@@ -52,6 +57,8 @@ pub struct Target {
     pub serial: u64,
     pub socket: PathBuf,
     pub after: Millis,
+    /// Whether somebody reads the console.
+    pub console: Option<watch::Receiver<bool>>,
 }
 
 impl<N: Send + 'static> Link<N> {
@@ -103,6 +110,9 @@ async fn run<C: Codec, F: Future<Output = Result<(), CloseReason>>>(
     notify: impl Fn(NativeEvent<C::In>) -> F,
 ) -> Result<(), CloseReason> {
     sleep(Duration::from_millis(target.after.0)).await;
+    if let Some(mut console) = target.console {
+        let _ = timeout(CONSOLE_TIME, console.wait_for(|connected| *connected)).await;
+    }
     let stream = timeout(CONNECT_TIME, UnixStream::connect(&target.socket)).await;
     let stream = stream.unwrap_or_else(|_| Err(io::ErrorKind::TimedOut.into()));
     let (mut reader, mut writer) = stream.map_err(|error| lost(&error))?.into_split();
@@ -174,6 +184,7 @@ mod tests {
             serial: 1,
             socket: address.as_pathname().unwrap().to_owned(),
             after: Millis(0),
+            console: None,
         };
         let (sender, notices) = mpsc::channel(8);
         let link = Link::start::<FakeCodec>(target, Clock::start(), sender);

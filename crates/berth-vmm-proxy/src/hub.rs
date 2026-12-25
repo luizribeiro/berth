@@ -9,14 +9,15 @@ use std::{
 };
 
 use berth_hostfx::{Paths, StartRecord, daemon_uid, read_exit, read_start};
-use berth_lower::{ControlPlan, RuntimeView};
+use berth_lower::{ControlPlan, NativePlan, RuntimeView};
 use berth_translate::{
     ChannelId, CodecIn, CodecOut, Endpoint, EndpointIn, EndpointInfo, EndpointOut, FdToken,
-    NativeIn, NativePlanOf, SessionId, Translate,
+    NativeIn, NativePlanOf, SessionId, StreamRecipe, Translate,
 };
 use berth_types::{Millis, VmId};
 use berth_vmm_proto::{
-    Ack, BackendError, ClientRole, CloseReason, ExitInfo, Hosting, StreamId, ToBackend, encode,
+    Ack, BackendError, ClientRole, CloseReason, ExitInfo, Hosting, StreamId, StreamKind, ToBackend,
+    encode,
 };
 use rustix::process::geteuid;
 use tokio::{
@@ -28,9 +29,12 @@ use tokio::{
 
 use crate::{
     clock::Clock,
+    console::{Console, Ended},
     hints::HintLog,
     native::{Link, NativeEvent, NativeNotice, Target},
+    ring::Ring,
     session::Session,
+    tasks::Task,
 };
 
 const MAX_NOTICES: usize = 256;
@@ -49,6 +53,8 @@ const GOODBYE: Duration = Duration::from_secs(1);
 pub enum Notice {
     Frame(SessionId, ToBackend),
     Detached(SessionId),
+    /// With the serial number of the [`Stream`].
+    StreamEnded(StreamId, u64, Ended),
 }
 
 /// What outlives a run of the VM.
@@ -78,9 +84,15 @@ enum Input<N> {
     Detached(SessionId),
     Native(ChannelId, NativeEvent<N>),
     Opened(StreamId, Result<OwnedFd, BackendError>),
+    StreamEnded(StreamId, Ended),
     AgentReply(berth_translate::AgentCall, Result<Ack, BackendError>),
     Exited(ExitInfo),
     Tick,
+}
+
+struct Stream {
+    serial: u64,
+    _task: Task,
 }
 
 enum Exit {
@@ -98,15 +110,18 @@ pub struct Hub<'a, T: Translate> {
     endpoint: Endpoint<T>,
     start: StartRecord,
     control: ControlPlan,
+    console: Option<Console>,
+    console_up: Option<watch::Receiver<bool>>,
     hints: HintLog,
 
     sessions: BTreeMap<SessionId, Session>,
+    streams: BTreeMap<StreamId, Stream>,
     links: BTreeMap<ChannelId, Link<CodecOut<T>>>,
     /// The control connection closed. What the VMM said before that on the other one comes first,
     /// because it may be why, and the two sockets are read in any order.
     control_closed: Option<(CloseReason, Instant)>,
     fds: BTreeMap<FdToken, OwnedFd>,
-    /// For sessions, links and descriptors.
+    /// For sessions, streams, links and descriptors.
     serial: u64,
     exit: Exit,
     look_closer_until: Instant,
@@ -145,8 +160,11 @@ where
             endpoint,
             start,
             control,
+            console: None,
+            console_up: None,
             hints,
             sessions: BTreeMap::new(),
+            streams: BTreeMap::new(),
             links: BTreeMap::new(),
             control_closed: None,
             fds: BTreeMap::new(),
@@ -157,6 +175,7 @@ where
             native,
             tasks: JoinSet::new(),
         };
+        hub.open_console(plan);
         for channel in hub.channels() {
             hub.link(channel, Millis(0));
         }
@@ -316,9 +335,36 @@ where
             serial: self.serial,
             socket: self.site.paths.vm_socket(&self.site.vm, socket),
             after,
+            console: self.console_up.clone(),
         };
         let link = Link::start::<T::Codec>(target, self.site.clock, self.native.clone());
         self.links.insert(channel, link);
+    }
+
+    fn open_console(&mut self, plan: &NativePlanOf<T>) {
+        let port = StreamKind::Serial { port: 0, replay: 0 };
+        if !plan.caps().contains(&berth_caps::Cap::SerialConsole) {
+            return;
+        }
+        let Ok(StreamRecipe::Connect { socket }) = self.endpoint.translator().stream(&port) else {
+            return;
+        };
+        let path = self
+            .site
+            .paths
+            .vm_private(&self.site.vm)
+            .join("console.ring");
+        match Ring::open(&path, self.start.incarnation) {
+            Ok(ring) => {
+                let socket = self.site.paths.vm_socket(&self.site.vm, socket);
+                let up = watch::Sender::new(false);
+                self.console_up = Some(up.subscribe());
+                let (console, link) = Console::new(socket, ring, up);
+                self.tasks.spawn(link);
+                self.console = Some(console);
+            }
+            Err(error) => tracing::error!(%error, "there is no room for the console's output"),
+        }
     }
 
     fn accept(&mut self, client: UnixStream) {
@@ -357,8 +403,22 @@ where
                 self.sessions.remove(&session);
                 Input::Detached(session)
             }
+            Notice::StreamEnded(stream, serial, ended) => {
+                if !self.is_current(stream, serial) {
+                    return;
+                }
+                self.streams.remove(&stream);
+                Input::StreamEnded(stream, ended)
+            }
         };
         self.feed(input);
+    }
+
+    /// A client that comes back may use the number of an old stream again.
+    fn is_current(&self, stream: StreamId, serial: u64) -> bool {
+        self.streams
+            .get(&stream)
+            .is_some_and(|stream| stream.serial == serial)
     }
 
     /// `true` when the VMM may have ended.
@@ -428,6 +488,16 @@ where
             Input::Opened(stream, result) => {
                 EndpointIn::Opened(stream, result.map(|fd| self.keep(fd)))
             }
+            Input::StreamEnded(stream, Ended { reason, lost }) => {
+                if lost > 0 {
+                    let input = EndpointIn::ConsoleLost {
+                        stream,
+                        bytes: lost,
+                    };
+                    self.endpoint.handle(now, input, out);
+                }
+                EndpointIn::StreamClosed(stream, reason)
+            }
             Input::AgentReply(call, result) => EndpointIn::AgentReply(call, result),
             Input::Exited(exit) => EndpointIn::Exited(exit),
             Input::Tick => EndpointIn::Tick,
@@ -484,17 +554,14 @@ where
                     self.link(channel, after);
                 }
             }
-            EndpointOut::Dial { stream, .. } => {
-                let error = BackendError::refused("this proxy cannot show the console yet");
-                return Some(Input::Opened(stream, Err(error)));
-            }
+            EndpointOut::Dial { stream, kind, .. } => return Some(self.attach(stream, &kind)),
             EndpointOut::AgentStream { stream, .. } => {
                 return Some(Input::Opened(stream, Err(no_agent())));
             }
             EndpointOut::AgentCommand(call, _) => {
                 return Some(Input::AgentReply(call, Err(no_agent())));
             }
-            EndpointOut::CloseStream(_) => {}
+            EndpointOut::CloseStream(stream) => drop(self.streams.remove(&stream)),
             EndpointOut::DropFd(fd) => drop(self.fds.remove(&fd)),
             // Guests have no way to the API yet.
             EndpointOut::GuestPolicy(_) => {}
@@ -505,6 +572,39 @@ where
             }
         }
         None
+    }
+
+    fn attach(&mut self, stream: StreamId, kind: &StreamKind) -> Input<CodecIn<T>> {
+        let (StreamKind::Serial { port: 0, replay }, Some(console)) = (kind, &self.console) else {
+            let error = BackendError::refused("this VM does not have that console");
+            return Input::Opened(stream, Err(error));
+        };
+        let (theirs, serve) = match console.attach(*replay) {
+            Ok(attached) => attached,
+            Err(error) => {
+                return Input::Opened(stream, Err(BackendError::bug(error.to_string())));
+            }
+        };
+        let notices = self.notices.clone();
+        self.start_stream(stream, async move |serial| {
+            let ended = serve.await;
+            let _ = notices
+                .send(Notice::StreamEnded(stream, serial, ended))
+                .await;
+        });
+        Input::Opened(stream, Ok(theirs))
+    }
+
+    fn start_stream<F>(&mut self, stream: StreamId, task: impl FnOnce(u64) -> F)
+    where
+        F: Future<Output = ()> + Send + 'static,
+    {
+        self.serial += 1;
+        let stream_task = Stream {
+            serial: self.serial,
+            _task: Task::spawn(task(self.serial)),
+        };
+        self.streams.insert(stream, stream_task);
     }
 }
 

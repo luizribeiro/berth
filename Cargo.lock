@@ -981,6 +981,7 @@ dependencies = [
  "async-trait",
  "berth-backend-fake",
  "berth-backend-qemu",
+ "berth-caps",
  "berth-host",
  "berth-hostfx",
  "berth-lower",

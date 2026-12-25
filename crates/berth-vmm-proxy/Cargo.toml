@@ -9,6 +9,7 @@ description = "Speaks to one VMM as its VM's account and hands berthd typed fram
 [dependencies]
 anyhow.workspace = true
 berth-backend-qemu = { workspace = true, features = ["endpoint"] }
+berth-caps.workspace = true
 berth-host.workspace = true
 berth-hostfx.workspace = true
 berth-lower.workspace = true
@@ -16,7 +17,7 @@ berth-privd-proto.workspace = true
 berth-translate.workspace = true
 berth-types.workspace = true
 berth-vmm-proto.workspace = true
-rustix = { workspace = true, features = ["fs", "process"] }
+rustix = { workspace = true, features = ["event", "fs", "process"] }
 sd-notify.workspace = true
 serde.workspace = true
 serde_json.workspace = true

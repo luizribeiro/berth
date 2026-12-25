@@ -2,9 +2,11 @@
 //! writes is parsed here, and berthd gets typed frames and descriptors.
 
 mod clock;
+mod console;
 mod hints;
 mod hub;
 mod native;
+mod ring;
 mod session;
 mod sockets;
 mod tasks;

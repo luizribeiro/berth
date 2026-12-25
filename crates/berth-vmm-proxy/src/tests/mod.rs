@@ -1,5 +1,6 @@
 //! The whole proxy over real sockets, with a VMM and a guest that the tests play.
 
+mod console;
 mod control;
 
 use std::{cell::RefCell, collections::BTreeMap, io, rc::Rc, sync::Arc, time::Duration};
@@ -16,7 +17,7 @@ use berth_privd_proto::{ExitRecord, HostMode, HostRequest, HostResult, SocketFil
 use berth_translate::{ChannelId, Happening, Vmm, campaign::Simulation};
 use berth_types::{Arch, Generation, Incarnation, Millis, UnixMillis, VmId};
 use berth_vmm_proto::{
-    ClientRole, Observed, RunState, VmmEvent,
+    ClientRole, CloseReason, Observed, RunState, VmmEvent,
     model::{FaultClass, GuestAction},
 };
 use proptest::{
@@ -244,6 +245,23 @@ async fn state(events: &mut CtlEvents, wanted: &RunState) {
     .await;
 }
 
+/// Writes until the other side has read nothing for a while. Returns how much that was.
+async fn fill(stream: &mut (impl AsyncWriteExt + Unpin), piece: &[u8]) -> usize {
+    let mut total = 0;
+    while let Ok(written) = timeout(Duration::from_millis(300), stream.write(piece)).await {
+        total += written.unwrap();
+    }
+    total
+}
+
+async fn stream_closed(events: &mut CtlEvents) -> CloseReason {
+    event(events, |event| match event {
+        CtlEvent::Event(VmmEvent::StreamClosed { reason, .. }) => Some(reason),
+        _ => None,
+    })
+    .await
+}
+
 async fn local<F: Future>(test: F) -> F::Output {
     LocalSet::new().run_until(test).await
 }
@@ -253,6 +271,8 @@ struct TestVmm {
     vmm: Rc<RefCell<FakeVmm>>,
     clock: Instant,
     changed: Rc<tokio::sync::Notify>,
+    /// Connections to the serial port, as the guest sees them.
+    serial: UnixListener,
     /// Connections that the proxy made to the control socket so far.
     dials: watch::Receiver<u32>,
     _task: Abort,
@@ -293,9 +313,14 @@ impl TestVmm {
             vmm,
             clock,
             changed,
+            serial: listen(rig, SocketFile::Serial),
             dials,
             _task: Abort(spawn_local(run.serve())),
         }
+    }
+
+    async fn serial(&self) -> UnixStream {
+        within(self.serial.accept()).await.unwrap().0
     }
 
     fn act(&self, act: impl FnOnce(&mut FakeVmm, Millis)) {
