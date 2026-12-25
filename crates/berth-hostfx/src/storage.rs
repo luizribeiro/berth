@@ -407,6 +407,10 @@ impl<U: UnitManager> Executor<U> {
     fn create_below_root(&self, path: &Path, daemon: Owner) -> Result<File, HostRefusal> {
         let root = self.root_of(path)?;
         let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC;
+        for place in self.ownership.way_to(root)? {
+            let directory = File::open(&place).context("opening", place.display())?;
+            self.check_way(&directory, &place, daemon)?;
+        }
         let mut place = root.clone();
         let mut directory = rustix::fs::open(root, flags, Mode::empty())
             .map(File::from)

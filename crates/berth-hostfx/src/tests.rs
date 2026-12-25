@@ -66,6 +66,7 @@ fn executor(mode: HostMode, root: &Path, bundle: Bundle) -> Executor<MemoryUnits
     let mut executor = Executor::new(paths(mode, root), bundle, MemoryUnits::default())
         .with_storage_roots(vec![root.join("srv")]);
     executor.ownership = Ownership::pretend(mode, Arc::new(Owners::default()));
+    executor.ownership.top = root.canonicalize().unwrap();
     executor
 }
 
@@ -901,7 +902,7 @@ fn an_overlay_is_never_smaller_than_its_image() {
 
 #[test]
 fn pools_stay_inside_the_storage_roots() {
-    let host = Host::new(HostMode::System);
+    let mut host = Host::new(HostMode::System);
     let srv = host.root.path().join("srv");
     let put = |name: &str, path: &Path| StorageRequest::PutPool {
         pool: PoolId(name.parse().unwrap()),
@@ -929,7 +930,8 @@ fn pools_stay_inside_the_storage_roots() {
     std::fs::create_dir_all(&pool).unwrap();
     let ours = accounts::me();
     let stranger = Owner { uid: 1234, ..ours };
-    for open in pool.ancestors().take(4) {
+    // The last one has the storage root in it.
+    for open in pool.ancestors().take(5) {
         let allow = |mode| {
             std::fs::set_permissions(open, std::fs::Permissions::from_mode(mode)).unwrap();
         };
@@ -945,6 +947,21 @@ fn pools_stay_inside_the_storage_roots() {
         give(stranger);
         assert_eq!(host.refused(put("big", &pool)), RefusalKind::NotOwned);
         give(ours);
+    }
+    // The real way counts too.
+    let (hidden, link) = (
+        host.root.path().join("hidden"),
+        host.root.path().join("link"),
+    );
+    std::fs::create_dir_all(hidden.join("disk")).unwrap();
+    symlink(hidden.join("disk"), &link).unwrap();
+    host.executor = host
+        .executor
+        .with_storage_roots(vec![srv.clone(), link.clone()]);
+    for (mode, expected) in [(0o777, Some(RefusalKind::NotOwned)), (0o755, None)] {
+        std::fs::set_permissions(&hidden, std::fs::Permissions::from_mode(mode)).unwrap();
+        let result = host.call(put("linked", &link.join("vms")));
+        assert_eq!(result.err().map(|refusal| refusal.kind), expected);
     }
     assert!(!pool.join("volumes").exists());
 

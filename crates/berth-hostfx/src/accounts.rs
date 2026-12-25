@@ -9,7 +9,7 @@ use std::{
         fd::AsFd,
         unix::fs::{MetadataExt, PermissionsExt},
     },
-    path::Path,
+    path::{Path, PathBuf},
     sync::Arc,
 };
 
@@ -59,6 +59,8 @@ pub(crate) struct Ownership {
     owners: Arc<dyn Chown>,
     pub vm_uids: RangeInclusive<u32>,
     allowed_bits: u32,
+    /// Where the host begins, which in a test is not `/`.
+    pub top: PathBuf,
 }
 
 impl Ownership {
@@ -68,6 +70,7 @@ impl Ownership {
             owners: Arc::new(Kernel),
             vm_uids: VM_UIDS,
             allowed_bits: 0o7777,
+            top: PathBuf::from("/"),
         }
     }
 
@@ -141,6 +144,20 @@ impl Ownership {
         };
         let metadata = directory.metadata().context("reading", path.display())?;
         Ok(self.owners.get(&metadata).uid == me().uid && metadata.mode() & foreign_writers == 0)
+    }
+
+    /// The directories that lead to a storage root, with the root. Whoever can change one of them can
+    /// put something else in the place of the next. A user already trusts whoever has theirs.
+    pub fn way_to(&self, root: &Path) -> Result<Vec<PathBuf>, HostError> {
+        if self.mode == HostMode::User {
+            return Ok(Vec::new());
+        }
+        let real = root.canonicalize().context("opening", root.display())?;
+        let way = root.ancestors().chain(real.ancestors());
+        Ok(way
+            .filter(|directory| directory.starts_with(&self.top))
+            .map(Path::to_owned)
+            .collect())
     }
 
     /// Whether berthd gets into a directory, on the way to what it stages.
