@@ -4,6 +4,7 @@ use std::{
 };
 
 use berth_agent_proto::{AgentError, AgentErrorCode, GuestMetadata};
+use rustix::fs::{XattrFlags, setxattr};
 
 use crate::{
     accounts,
@@ -14,6 +15,12 @@ use crate::{
 const SSH_KEYS: &str = "/run/berth/ssh";
 const MAX_HOSTNAME: usize = 64;
 const MAX_LABEL: usize = 63;
+
+/// Exists if the guest uses SELinux.
+const SELINUX: &str = "/sys/fs/selinux/enforce";
+/// What sshd may read under SELinux, which are not the files of services in /run. New files in the
+/// directory get the same type.
+const KEYS_LABEL: &[u8] = b"system_u:object_r:ssh_home_t:s0\0";
 
 /// Applies what the host says about the VM.
 pub struct Metadata {
@@ -49,6 +56,17 @@ impl Metadata {
 /// Leaves `directory` with this file, given by name and text, and no other.
 fn replace_files(directory: &Path, file: Option<(&str, &str)>) -> io::Result<()> {
     fs::create_dir_all(directory)?;
+    // Each time, because the guest's administrator may have the labels of all files set anew.
+    if Path::new(SELINUX).exists()
+        && let Err(error) = setxattr(
+            directory,
+            "security.selinux",
+            KEYS_LABEL,
+            XattrFlags::empty(),
+        )
+    {
+        eprintln!("sshd may be unable to read the host's keys: cannot label them: {error}");
+    }
     for entry in fs::read_dir(directory)? {
         let entry = entry?;
         if file.is_none_or(|(name, _)| entry.file_name() != name) {
