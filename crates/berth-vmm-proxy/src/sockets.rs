@@ -4,16 +4,21 @@ use std::{
         fd::{AsFd, OwnedFd},
         unix::fs::PermissionsExt,
     },
-    path::Path,
+    path::{Path, PathBuf},
     time::Duration,
 };
 
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use tokio::{
+    io::{AsyncRead, AsyncReadExt, AsyncWriteExt, copy, sink},
     net::{UnixListener, UnixStream},
     time::{sleep, timeout},
 };
 
+/// Longer than a guest that is up needs.
+const HANDSHAKE: Duration = Duration::from_secs(3);
+/// `OK ` and a port.
+const MAX_ANSWER: usize = 32;
 const LOOK_AGAIN: Duration = Duration::from_secs(1);
 /// For the guest to take what a client sent just before it left.
 const LAST_INPUT: Duration = Duration::from_secs(5);
@@ -54,4 +59,53 @@ pub async fn hung_up(socket: &impl AsFd) {
 pub async fn abandoned(client: &impl AsFd, input_ended: impl Future<Output = ()>) {
     hung_up(client).await;
     let _ = timeout(LAST_INPUT, input_ended).await;
+}
+
+/// Reads until the other side has nothing more to send.
+pub async fn drain(reader: &mut (impl AsyncRead + Unpin)) {
+    // Whether it ended well does not matter.
+    let _ = copy(reader, &mut sink()).await;
+}
+
+/// A port of the guest, behind the socket of the vsock sidecar.
+#[derive(Clone, Debug)]
+pub struct VsockPort {
+    pub socket: PathBuf,
+    pub port: u32,
+}
+
+#[derive(Debug)]
+pub enum DialError {
+    /// Nobody listens on the sidecar's socket.
+    NoSidecar,
+    /// The sidecar may be there, but this process or the sidecar has no room for a connection.
+    Busy,
+    /// Nobody in the guest does.
+    NoGuest,
+}
+
+impl VsockPort {
+    pub async fn dial(&self) -> Result<UnixStream, DialError> {
+        let connected = UnixStream::connect(&self.socket).await;
+        let mut stream = connected.map_err(|error| match error.kind() {
+            io::ErrorKind::ConnectionRefused | io::ErrorKind::NotFound => DialError::NoSidecar,
+            _ => DialError::Busy,
+        })?;
+        let answer = timeout(HANDSHAKE, self.shake_hands(&mut stream)).await;
+        match answer {
+            Ok(Ok(true)) => Ok(stream),
+            _ => Err(DialError::NoGuest),
+        }
+    }
+
+    async fn shake_hands(&self, stream: &mut UnixStream) -> io::Result<bool> {
+        let request = format!("CONNECT {}\n", self.port);
+        stream.write_all(request.as_bytes()).await?;
+        let mut answer = Vec::new();
+        // What follows the line belongs to the guest's service already.
+        while answer.last() != Some(&b'\n') && answer.len() < MAX_ANSWER {
+            answer.push(stream.read_u8().await?);
+        }
+        Ok(answer.starts_with(b"OK ") && answer.ends_with(b"\n"))
+    }
 }

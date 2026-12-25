@@ -8,6 +8,7 @@ use std::{
     time::Duration,
 };
 
+use berth_agent_proto::{AGENT_CONTROL_PORT, AGENT_STREAM_PORT};
 use berth_hostfx::{Paths, StartRecord, daemon_uid, read_exit, read_start};
 use berth_lower::{ControlPlan, NativePlan, RuntimeView};
 use berth_translate::{
@@ -16,8 +17,8 @@ use berth_translate::{
 };
 use berth_types::{Millis, VmId};
 use berth_vmm_proto::{
-    Ack, BackendError, ClientRole, CloseReason, ExitInfo, Hosting, StreamId, StreamKind, ToBackend,
-    encode,
+    Ack, AgentEvent, BackendError, ClientRole, CloseReason, ExitInfo, Hint, Hosting, StreamId,
+    StreamKind, ToBackend, encode,
 };
 use rustix::process::geteuid;
 use tokio::{
@@ -28,12 +29,14 @@ use tokio::{
 };
 
 use crate::{
+    agent::{self, Agent},
     clock::Clock,
     console::{Console, Ended},
     hints::HintLog,
     native::{Link, NativeEvent, NativeNotice, Target},
     ring::Ring,
     session::Session,
+    sockets::VsockPort,
     tasks::Task,
 };
 
@@ -53,8 +56,12 @@ const GOODBYE: Duration = Duration::from_secs(1);
 pub enum Notice {
     Frame(SessionId, ToBackend),
     Detached(SessionId),
-    /// With the serial number of the [`Stream`].
+    /// With the serial number of the [`Opening`].
+    Opened(StreamId, u64, Result<OwnedFd, BackendError>),
     StreamEnded(StreamId, u64, Ended),
+    AgentReply(berth_translate::AgentCall, Result<Ack, BackendError>),
+    Agent(AgentEvent),
+    Hint(Hint),
 }
 
 /// What outlives a run of the VM.
@@ -86,6 +93,8 @@ enum Input<N> {
     Opened(StreamId, Result<OwnedFd, BackendError>),
     StreamEnded(StreamId, Ended),
     AgentReply(berth_translate::AgentCall, Result<Ack, BackendError>),
+    Agent(AgentEvent),
+    Hint(Hint),
     Exited(ExitInfo),
     Tick,
 }
@@ -112,6 +121,9 @@ pub struct Hub<'a, T: Translate> {
     control: ControlPlan,
     console: Option<Console>,
     console_up: Option<watch::Receiver<bool>>,
+    agent: Agent,
+    /// The agent's client starts with the VMM, whose sidecar is up by then.
+    agent_requests: Option<mpsc::Receiver<agent::Request>>,
     hints: HintLog,
 
     sessions: BTreeMap<SessionId, Session>,
@@ -155,6 +167,7 @@ where
             hosting: Hosting::PerVmProxy,
         };
         let endpoint = Endpoint::<T>::new(plan, &runtime, info, hints.hints());
+        let (agent, agent_requests) = Agent::new();
         let mut hub = Self {
             site,
             endpoint,
@@ -162,6 +175,8 @@ where
             control,
             console: None,
             console_up: None,
+            agent,
+            agent_requests: Some(agent_requests),
             hints,
             sessions: BTreeMap::new(),
             streams: BTreeMap::new(),
@@ -403,6 +418,15 @@ where
                 self.sessions.remove(&session);
                 Input::Detached(session)
             }
+            Notice::Opened(stream, serial, result) => {
+                if !self.is_current(stream, serial) {
+                    return;
+                }
+                if result.is_err() {
+                    self.streams.remove(&stream);
+                }
+                Input::Opened(stream, result)
+            }
             Notice::StreamEnded(stream, serial, ended) => {
                 if !self.is_current(stream, serial) {
                     return;
@@ -410,6 +434,9 @@ where
                 self.streams.remove(&stream);
                 Input::StreamEnded(stream, ended)
             }
+            Notice::AgentReply(call, result) => Input::AgentReply(call, result),
+            Notice::Agent(event) => Input::Agent(event),
+            Notice::Hint(hint) => Input::Hint(hint),
         };
         self.feed(input);
     }
@@ -433,6 +460,7 @@ where
             return false;
         }
         let NativeEvent::Closed(reason) = event else {
+            self.start_agent();
             self.feed(Input::Native(channel, event));
             return false;
         };
@@ -451,6 +479,33 @@ where
         if let Some((reason, _)) = self.control_closed.take() {
             let closed = NativeEvent::Closed(reason);
             self.feed(Input::Native(ChannelId::Control, closed));
+        }
+    }
+
+    fn start_agent(&mut self) {
+        let Some(requests) = self.agent_requests.take() else {
+            return;
+        };
+        if let Ok(port) = self.vsock(AGENT_CONTROL_PORT) {
+            let incarnation = self.start.incarnation;
+            let notices = self.notices.clone();
+            self.tasks.spawn(agent::run(
+                port,
+                incarnation,
+                self.site.clock,
+                requests,
+                notices,
+            ));
+        }
+    }
+
+    fn vsock(&self, port: u32) -> Result<VsockPort, BackendError> {
+        match self.endpoint.vsock(port)? {
+            StreamRecipe::HybridVsock { socket, port } => Ok(VsockPort {
+                socket: self.site.paths.vm_socket(&self.site.vm, socket),
+                port,
+            }),
+            StreamRecipe::Connect { .. } => Err(BackendError::bug("not a way to a vsock port")),
         }
     }
 
@@ -499,6 +554,8 @@ where
                 EndpointIn::StreamClosed(stream, reason)
             }
             Input::AgentReply(call, result) => EndpointIn::AgentReply(call, result),
+            Input::Agent(event) => EndpointIn::Agent(event),
+            Input::Hint(hint) => EndpointIn::Hint(hint),
             Input::Exited(exit) => EndpointIn::Exited(exit),
             Input::Tick => EndpointIn::Tick,
         };
@@ -555,11 +612,12 @@ where
                 }
             }
             EndpointOut::Dial { stream, kind, .. } => return Some(self.attach(stream, &kind)),
-            EndpointOut::AgentStream { stream, .. } => {
-                return Some(Input::Opened(stream, Err(no_agent())));
-            }
-            EndpointOut::AgentCommand(call, _) => {
-                return Some(Input::AgentReply(call, Err(no_agent())));
+            EndpointOut::AgentStream { stream, kind } => self.open_stream(stream, kind),
+            EndpointOut::AgentCommand(call, command) => {
+                if !self.agent.ask(agent::Request { call, command }) {
+                    let error = BackendError::guest_unresponsive("the VM is not running yet");
+                    return Some(Input::AgentReply(call, Err(error)));
+                }
             }
             EndpointOut::CloseStream(stream) => drop(self.streams.remove(&stream)),
             EndpointOut::DropFd(fd) => drop(self.fds.remove(&fd)),
@@ -595,6 +653,29 @@ where
         Input::Opened(stream, Ok(theirs))
     }
 
+    fn open_stream(&mut self, stream: StreamId, kind: StreamKind) {
+        let port = self.vsock(AGENT_STREAM_PORT);
+        let notices = self.notices.clone();
+        self.start_stream(stream, async move |serial| {
+            let opened = match port {
+                Ok(port) => agent::open(&port, kind).await,
+                Err(error) => Err(error),
+            };
+            let (opened, carry) = match opened {
+                Ok((theirs, carry)) => (Ok(theirs), Some(carry)),
+                Err(error) => (Err(error), None),
+            };
+            let _ = notices.send(Notice::Opened(stream, serial, opened)).await;
+            if let Some(carry) = carry {
+                let reason = carry.await;
+                let ended = Ended { reason, lost: 0 };
+                let _ = notices
+                    .send(Notice::StreamEnded(stream, serial, ended))
+                    .await;
+            }
+        });
+    }
+
     fn start_stream<F>(&mut self, stream: StreamId, task: impl FnOnce(u64) -> F)
     where
         F: Future<Output = ()> + Send + 'static,
@@ -606,10 +687,6 @@ where
         };
         self.streams.insert(stream, stream_task);
     }
-}
-
-fn no_agent() -> BackendError {
-    BackendError::refused("this proxy cannot speak to the guest's agent yet")
 }
 
 async fn until(alarm: Option<Instant>) {

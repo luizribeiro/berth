@@ -1,6 +1,7 @@
 //! Stands between one VMM and berthd, as the VM's own account. Everything that the VMM or the guest
 //! writes is parsed here, and berthd gets typed frames and descriptors.
 
+mod agent;
 mod clock;
 mod console;
 mod hints;

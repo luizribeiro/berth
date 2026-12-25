@@ -979,6 +979,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "async-trait",
+ "berth-agent-proto",
  "berth-backend-fake",
  "berth-backend-qemu",
  "berth-caps",
@@ -995,6 +996,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "thiserror 2.0.24",
  "tokio",
  "tracing",
  "tracing-subscriber",

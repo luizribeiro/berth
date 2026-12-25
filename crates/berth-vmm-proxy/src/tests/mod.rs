@@ -1,5 +1,6 @@
-//! The whole proxy over real sockets, with a VMM and a guest that the tests play.
+//! The whole proxy over real sockets, with a VMM, a sidecar and a guest that the tests play.
 
+mod agent;
 mod console;
 mod control;
 
@@ -273,6 +274,8 @@ struct TestVmm {
     changed: Rc<tokio::sync::Notify>,
     /// Connections to the serial port, as the guest sees them.
     serial: UnixListener,
+    /// Requests of the host for a port of the guest, before they are answered.
+    sidecar: Option<Sidecar>,
     /// Connections that the proxy made to the control socket so far.
     dials: watch::Receiver<u32>,
     _task: Abort,
@@ -314,6 +317,7 @@ impl TestVmm {
             clock,
             changed,
             serial: listen(rig, SocketFile::Serial),
+            sidecar: Some(Sidecar(listen(rig, SocketFile::VsockBase))),
             dials,
             _task: Abort(spawn_local(run.serve())),
         }
@@ -335,6 +339,28 @@ impl TestVmm {
 
     fn kill(&self) {
         self.act(|vmm, now| vmm.fault(now, FaultClass::KillVmm));
+    }
+}
+
+struct Sidecar(UnixListener);
+
+impl Sidecar {
+    /// The next time that the host asks for a port. Agrees to it.
+    async fn accept(&self) -> (u32, UnixStream) {
+        loop {
+            let (mut stream, _) = within(self.0.accept()).await.unwrap();
+            let mut line = Vec::new();
+            while line.last() != Some(&b'\n') {
+                line.push(stream.read_u8().await.unwrap());
+            }
+            let line = String::from_utf8(line).unwrap();
+            let port = line.trim_end().strip_prefix("CONNECT ").unwrap();
+            let port = port.parse().unwrap();
+            // Fails for one that waited here for longer than the host does.
+            if stream.write_all(b"OK 1024\n").await.is_ok() {
+                return (port, stream);
+            }
+        }
     }
 }
 
