@@ -1,0 +1,301 @@
+use berth_api::{
+    DeleteVmQuery, ListQuery, NoBody, NoPath, Op, Operation, PowerQuery, ProjectQuery, Vm, VmPath,
+    ops,
+};
+use berth_client::{Client, ClientError};
+use berth_types::{Name, VmRef};
+
+use crate::{
+    app::App,
+    history::print_operation,
+    output::{self, Format, Row},
+    parse,
+};
+
+#[derive(Debug, clap::Subcommand)]
+pub enum Command {
+    /// List the VMs that you may see.
+    List {
+        /// Only those in this project.
+        #[arg(long)]
+        project: Option<Name>,
+    },
+    /// Show one VM.
+    Show(Which),
+    /// Start a VM.
+    Start {
+        #[command(flatten)]
+        which: Which,
+        /// Return at once.
+        #[arg(long)]
+        no_wait: bool,
+    },
+    /// Shut a VM down.
+    Stop(Power),
+    /// Shut a VM down and start it with its current spec.
+    Restart(Power),
+    /// Reset a VM without shutting it down, as the button on a computer does.
+    Reset {
+        #[command(flatten)]
+        which: Which,
+        /// Return at once.
+        #[arg(long)]
+        no_wait: bool,
+    },
+    /// Stop a VM and delete it with its disks.
+    Delete {
+        #[command(flatten)]
+        which: Which,
+        /// Pull the power instead of asking the guest.
+        #[arg(long)]
+        force: bool,
+        /// Keep the disks that were created with the VM, as volumes.
+        #[arg(long)]
+        keep_volumes: bool,
+        /// Delete it even if something else manages it, such as a Nix configuration.
+        #[arg(long)]
+        override_manager: bool,
+        /// Return at once.
+        #[arg(long)]
+        no_wait: bool,
+    },
+    /// Release the lock of an operation that is stuck.
+    Unlock(Which),
+}
+
+#[derive(Clone, Debug, clap::Args)]
+pub struct Which {
+    /// The name or the id of the VM.
+    pub vm: VmRef,
+    /// The project of a VM that is given by its name.
+    #[arg(long)]
+    pub project: Option<Name>,
+}
+
+impl Which {
+    fn path(&self) -> VmPath {
+        VmPath {
+            vm: self.vm.clone(),
+        }
+    }
+
+    async fn get(&self, client: &Client) -> Result<Vm, ClientError> {
+        get(client, self.path(), self.project.clone()).await
+    }
+}
+
+#[derive(Debug, clap::Args)]
+pub struct Power {
+    #[command(flatten)]
+    which: Which,
+    /// Pull the power instead of asking the guest.
+    #[arg(long)]
+    force: bool,
+    /// How long the guest may take to shut down, such as 30s.
+    #[arg(long, value_parser = parse::duration, conflicts_with = "force")]
+    grace: Option<std::time::Duration>,
+    /// Return at once.
+    #[arg(long)]
+    no_wait: bool,
+}
+
+type PowerOp = Op<VmPath, PowerQuery, NoBody, Operation>;
+
+pub async fn run(app: &App, command: Command) -> anyhow::Result<()> {
+    match command {
+        Command::List { project } => {
+            let query = ListQuery {
+                project,
+                local: false,
+            };
+            let client = app.client().await?;
+            let list = client.call(&ops::VM_LIST, NoPath {}, query, NoBody).await?;
+            output::list(&list, app.format())
+        }
+        Command::Show(which) => print(app, &which.get(&app.client().await?).await?),
+        Command::Start { which, no_wait } => {
+            power(app, &ops::VM_START, &which, PowerQuery::default(), no_wait).await
+        }
+        Command::Stop(options) => options.run(app, &ops::VM_STOP).await,
+        Command::Restart(options) => options.run(app, &ops::VM_RESTART).await,
+        Command::Reset { which, no_wait } => {
+            power(app, &ops::VM_RESET, &which, PowerQuery::default(), no_wait).await
+        }
+        Command::Delete {
+            which,
+            force,
+            keep_volumes,
+            override_manager,
+            no_wait,
+        } => {
+            let query = DeleteVmQuery {
+                project: which.project.clone(),
+                force,
+                keep_volumes,
+                override_manager,
+            };
+            delete(app, &which, query, no_wait).await
+        }
+        Command::Unlock(which) => {
+            let query = ProjectQuery {
+                project: which.project.clone(),
+            };
+            let client = app.client().await?;
+            let vm = client.call(&ops::VM_UNLOCK, which.path(), query, NoBody);
+            print(app, &vm.await?)
+        }
+    }
+}
+
+impl Power {
+    async fn run(self, app: &App, op: &PowerOp) -> anyhow::Result<()> {
+        let seconds = |grace: std::time::Duration| u32::try_from(grace.as_secs());
+        let query = PowerQuery {
+            project: None,
+            force: self.force,
+            timeout_seconds: self.grace.map(seconds).transpose()?,
+        };
+        power(app, op, &self.which, query, self.no_wait).await
+    }
+}
+
+async fn power(
+    app: &App,
+    op: &PowerOp,
+    which: &Which,
+    query: PowerQuery,
+    no_wait: bool,
+) -> anyhow::Result<()> {
+    let query = PowerQuery {
+        project: which.project.clone(),
+        ..query
+    };
+    let client = app.client().await?;
+    let operation = client.call(op, which.path(), query, NoBody).await?;
+    if no_wait {
+        return print_operation(app, &operation);
+    }
+    app.finish_operation(&client, &operation).await?;
+    print(app, &which.get(&client).await?)
+}
+
+async fn delete(
+    app: &App,
+    which: &Which,
+    query: DeleteVmQuery,
+    no_wait: bool,
+) -> anyhow::Result<()> {
+    let client = app.client().await?;
+    let operation = client.call(&ops::VM_DELETE, which.path(), query, NoBody);
+    let mut operation = operation.await?;
+    if !no_wait {
+        operation = app.finish_operation(&client, &operation).await?;
+    }
+    if app.is_json() || no_wait {
+        return print_operation(app, &operation);
+    }
+    output::line(format!("deleted {}", which.vm))
+}
+
+pub async fn get(client: &Client, path: VmPath, project: Option<Name>) -> Result<Vm, ClientError> {
+    let query = ProjectQuery { project };
+    client.call(&ops::VM_GET, path, query, NoBody).await
+}
+
+impl Row for Vm {
+    const HEADER: &'static [&'static str] = &[
+        "NAME", "PROJECT", "PHASE", "NODE", "VCPUS", "MEMORY", "EXPIRES", "ID",
+    ];
+
+    fn cells(&self) -> Vec<String> {
+        vec![
+            self.metadata.name.to_string(),
+            output::maybe(self.metadata.project.as_ref()),
+            self.status.phase.to_string(),
+            self.status.node.name.to_string(),
+            self.spec.cpu.vcpus.to_string(),
+            format!("{} MiB", self.spec.memory.mib),
+            self.status.expires_at.map(output::time).unwrap_or_default(),
+            self.metadata.id.clone(),
+        ]
+    }
+}
+
+pub fn print(app: &App, vm: &Vm) -> anyhow::Result<()> {
+    match app.format() {
+        Format::Json => output::json(vm),
+        Format::Table => output::fields(&lines(vm)),
+    }
+}
+
+fn lines(vm: &Vm) -> Vec<(&'static str, String)> {
+    let (metadata, spec, status) = (&vm.metadata, &vm.spec, &vm.status);
+    let mut lines = vec![
+        ("name", metadata.name.to_string()),
+        ("id", metadata.id.clone()),
+        ("phase", status.phase.to_string()),
+        ("wanted", status.desired_power.to_string()),
+        ("node", status.node.name.to_string()),
+        ("vcpus", spec.cpu.vcpus.to_string()),
+        ("memory", format!("{} MiB", spec.memory.mib)),
+    ];
+    let mut add = |name, value: Option<String>| lines.extend(value.map(|value| (name, value)));
+    add("project", metadata.project.as_ref().map(Name::to_string));
+    let labels = output::pairs(&metadata.labels.0);
+    add("labels", Some(labels).filter(|labels| !labels.is_empty()));
+    add("manager", metadata.managed_by.as_ref().map(Name::to_string));
+    let creator = metadata.owner.as_ref();
+    add(
+        "created by",
+        creator.and_then(|owner| owner.chain.last().map(|vm| format!("VM {vm}"))),
+    );
+    for (name, disk) in &spec.disks {
+        add("disk", Some(describe_disk(name, disk)));
+    }
+    for (name, nic) in &spec.nics {
+        add("network", Some(format!("{} ({name})", nic.network)));
+    }
+    for forward in &status.forwards {
+        let port = format!(
+            "{} -> {} ({})",
+            forward.host, forward.guest_port, forward.name
+        );
+        add("forward", Some(port));
+    }
+    add("agent", Some(status.agent.state.to_string()));
+    let addresses = output::joined(&status.agent.addresses);
+    add(
+        "addresses",
+        Some(addresses).filter(|addresses| !addresses.is_empty()),
+    );
+    add("expires", status.expires_at.map(output::time));
+    let pending = output::joined(&status.pending_restart);
+    add(
+        "at restart",
+        Some(pending).filter(|pending| !pending.is_empty()),
+    );
+    add(
+        "stopped",
+        (status.last_stop.as_ref()).map(|stop| format!("{} ({})", stop.reason, stop.detail)),
+    );
+    add(
+        "busy",
+        (status.lock.as_ref()).map(|lock| format!("{} ({})", lock.reason, lock.operation)),
+    );
+    for condition in status.conditions.iter().filter(|condition| !condition.ok) {
+        let text = format!("{}: {}", condition.kind, condition.message);
+        add("problem", Some(text));
+    }
+    lines
+}
+
+fn describe_disk(name: &Name, disk: &berth_spec::DiskSpec) -> String {
+    use berth_spec::DiskSource;
+    let source = match &disk.source {
+        DiskSource::Image(image) => format!("from image {image}"),
+        DiskSource::Blank => "blank".to_owned(),
+        DiskSource::Volume(volume) => format!("volume {volume}"),
+    };
+    let size = disk.size.map(|size| format!(", {size} GiB"));
+    format!("{name}: {source}{}", size.unwrap_or_default())
+}

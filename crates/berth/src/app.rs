@@ -3,7 +3,7 @@
 use std::{path::PathBuf, sync::OnceLock, time::Duration};
 
 use anyhow::Context as _;
-use berth_api::{NoBody, NoPath, NoQuery, ProblemCode, Version, ops};
+use berth_api::{NoBody, NoPath, NoQuery, OpState, Operation, Problem, ProblemCode, Version, ops};
 use berth_client::{
     Client, ClientError, ConnectOptions, ContextStore, Selection, SelectionInput, select,
 };
@@ -12,7 +12,7 @@ use serde::Serialize;
 
 use crate::{
     Global,
-    output::{self, Format},
+    output::{self, Format, Progress},
 };
 
 /// How old a saved context may get before the next command brings it up to date.
@@ -34,6 +34,10 @@ impl App {
             contexts: ContextStore::new(config.join("berth")),
             client: OnceLock::new(),
         })
+    }
+
+    pub fn format(&self) -> Format {
+        self.global.output
     }
 
     pub fn is_json(&self) -> bool {
@@ -73,6 +77,35 @@ impl App {
         Ok(self.client.get_or_init(|| client).clone())
     }
 
+    /// Waits until an operation has succeeded, and shows its steps meanwhile.
+    pub async fn finish_operation(
+        &self,
+        client: &Client,
+        operation: &Operation,
+    ) -> anyhow::Result<Operation> {
+        let mut progress = Progress::new();
+        let done = client.wait_with(operation, self.global.timeout, |operation| {
+            let running = |step: &&berth_api::Step| step.state == OpState::Running;
+            if let Some(step) = operation.steps.iter().find(running) {
+                progress.show(&describe(step));
+            }
+        });
+        let done = done.await;
+        drop(progress);
+        let done = done.with_context(|| {
+            let (id, node) = (&operation.id, &operation.node);
+            format!("the operation goes on; follow it with `berth op wait {id} --node {node}`")
+        })?;
+        if done.state == OpState::Succeeded {
+            return Ok(done);
+        }
+        let problem = done.error.unwrap_or_else(|| {
+            let detail = format!("the operation {} failed without a reason", done.id);
+            Problem::new(ProblemCode::Internal, detail)
+        });
+        Err(ClientError::from(problem).into())
+    }
+
     /// Ends the connections. Also stores what changed in the fleet, so this device still finds it
     /// when the nodes that it knows are gone.
     pub async fn finish(&self) {
@@ -97,6 +130,16 @@ impl App {
         let roster = client.roster().await?;
         self.contexts.refresh(context, &roster)
     }
+}
+
+fn describe(step: &berth_api::Step) -> String {
+    let done = step.progress.map(|progress| match progress.total {
+        Some(total) if total > 0 => {
+            format!(" {}%", progress.done.saturating_mul(100) / total)
+        }
+        _ => format!(" {}", output::bytes(progress.done)),
+    });
+    format!("{}…{}", step.name, done.unwrap_or_default())
 }
 
 /// A directory of the user, by the XDG rules.

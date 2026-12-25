@@ -1,8 +1,153 @@
 //! One node behind a Unix socket. It checks nothing, because the client is what is tested.
 
-use std::path::Path;
+use std::{
+    ffi::OsStr,
+    path::Path,
+    process::{Output, Stdio},
+    sync::{Arc, Mutex},
+};
 
-use berth_api::{Method, OPS, OpSpec};
+use berth_api::{Method, OPS, OpSpec, Problem, ProblemCode};
+use berth_transport::{Listener, ServerLimits, UnixTransport, serve};
+use bytes::Bytes;
+use http::{Request, Response};
+use http_body_util::Full;
+use hyper::{body::Incoming, service::service_fn};
+use serde::Serialize;
+use serde_json::Value;
+use tempfile::TempDir;
+use tokio::{io::AsyncWriteExt, process::Command};
+
+/// The instance that every test uses. Its directories are the test's own.
+const INSTANCE: &str = "berth-test";
+
+#[derive(Clone, Debug)]
+pub struct Seen {
+    pub op: &'static OpSpec,
+    /// Decoded, as pairs.
+    pub query: Vec<(String, String)>,
+}
+
+impl Seen {
+    pub fn query(&self, name: &str) -> Option<&str> {
+        let found = self.query.iter().find(|(key, _)| key == name);
+        found.map(|(_, value)| value.as_str())
+    }
+}
+
+pub enum Answer {
+    Reply(u16, Bytes),
+    HangUp,
+}
+
+pub fn ok(body: &impl Serialize) -> Answer {
+    status(200, body)
+}
+
+pub fn status(status: u16, body: &impl Serialize) -> Answer {
+    Answer::Reply(status, serde_json::to_vec(body).unwrap().into())
+}
+
+pub fn problem(code: ProblemCode) -> Answer {
+    let problem = Problem::new(code, "because the test says so");
+    status(problem.status, &problem)
+}
+
+type Script = Arc<dyn Fn(&Seen) -> Answer + Send + Sync>;
+
+pub struct Node {
+    dir: TempDir,
+    log: Arc<Mutex<Vec<Seen>>>,
+}
+
+impl Node {
+    pub fn start(script: impl Fn(&Seen) -> Answer + Send + Sync + 'static) -> Self {
+        let dir = tempfile::Builder::new()
+            .prefix("berth-test-")
+            .tempdir()
+            .unwrap();
+        let socket = dir.path().join("run/berth").join(INSTANCE).join("api.sock");
+        std::fs::create_dir_all(socket.parent().unwrap()).unwrap();
+        let listener = UnixTransport::bind(&socket, 0o600).unwrap();
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let node = Self { dir, log };
+        node.serve(listener, script);
+        node
+    }
+
+    /// Answers what arrives here too.
+    pub fn serve(
+        &self,
+        listener: impl Listener + 'static,
+        script: impl Fn(&Seen) -> Answer + Send + Sync + 'static,
+    ) {
+        let (script, seen): (Script, _) = (Arc::new(script), self.log.clone());
+        tokio::spawn(async move {
+            let service = service_fn(move |request| handle(script.clone(), seen.clone(), request));
+            let never = std::future::pending();
+            serve(&listener, service, ServerLimits::default(), never).await;
+        });
+    }
+
+    /// Every request so far.
+    pub fn seen(&self) -> Vec<Seen> {
+        self.log.lock().unwrap().clone()
+    }
+
+    /// The last request for this operation.
+    pub fn last(&self, op: &str) -> Seen {
+        let seen = self.seen();
+        let last = seen.iter().rfind(|seen| seen.op.id == op);
+        last.unwrap_or_else(|| panic!("{op} was not called"))
+            .clone()
+    }
+
+    /// The program, for this node and with directories of its own.
+    pub fn command<S: AsRef<OsStr>>(&self, args: &[S]) -> Command {
+        let mut command = Command::from(isolated(self.dir.path()));
+        command.env("BERTH_INSTANCE", INSTANCE).args(args);
+        command.kill_on_drop(true);
+        command
+    }
+
+    pub async fn berth(&self, args: &[&str]) -> Output {
+        self.berth_with(args, b"").await
+    }
+
+    pub async fn berth_with(&self, args: &[&str], stdin: &[u8]) -> Output {
+        let mut child = self
+            .command(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        // A program that ends early does not read it.
+        let _ = child.stdin.take().unwrap().write_all(stdin).await;
+        child.wait_with_output().await.unwrap()
+    }
+
+    pub async fn ok(&self, args: &[&str]) -> String {
+        let output = self.berth(args).await;
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{args:?}: {stderr}");
+        String::from_utf8(output.stdout).unwrap()
+    }
+
+    pub async fn json(&self, args: &[&str]) -> Value {
+        let args = [&["--output", "json"], args].concat();
+        let text = self.ok(&args).await;
+        serde_json::from_str(&text).unwrap_or_else(|error| panic!("{args:?}: {error}: {text}"))
+    }
+
+    /// Returns what the program said about the failure.
+    pub async fn fails(&self, args: &[&str], code: i32) -> String {
+        let output = self.berth(args).await;
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert_eq!(output.status.code(), Some(code), "{args:?}: {stderr}");
+        stderr
+    }
+}
 
 /// The program without anything from the environment of whoever runs the tests.
 pub fn isolated(dir: &Path) -> std::process::Command {
@@ -32,6 +177,28 @@ fn operation(method: &http::Method, path: &str) -> &'static OpSpec {
     let candidates = OPS.iter().filter(fits);
     let best = candidates.min_by_key(|op| op.path.matches('{').count());
     best.unwrap_or_else(|| panic!("no operation is {method} {path}"))
+}
+
+async fn handle(
+    script: Script,
+    log: Arc<Mutex<Vec<Seen>>>,
+    request: Request<Incoming>,
+) -> Result<Response<Full<Bytes>>, std::io::Error> {
+    let (head, _) = request.into_parts();
+    let query = head.uri.query().unwrap_or_default();
+    let seen = Seen {
+        op: operation(&head.method, head.uri.path()),
+        query: serde_urlencoded::from_str(query).unwrap(),
+    };
+    log.lock().unwrap().push(seen.clone());
+    match script(&seen) {
+        Answer::HangUp => Err(std::io::Error::other("hung up")),
+        Answer::Reply(status, body) => {
+            let mut reply = Response::new(Full::new(body));
+            *reply.status_mut() = status.try_into().unwrap();
+            Ok(reply)
+        }
+    }
 }
 
 #[test]

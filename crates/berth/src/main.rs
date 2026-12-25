@@ -2,8 +2,10 @@
 
 mod app;
 mod exit;
+mod history;
 mod output;
 mod parse;
+mod vm;
 
 use std::{process::ExitCode, time::Duration};
 
@@ -60,6 +62,12 @@ pub struct Global {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Create, control and delete VMs.
+    #[command(subcommand)]
+    Vm(vm::Command),
+    /// Show operations, or wait for one.
+    #[command(subcommand)]
+    Op(history::Operations),
     /// Show the version of this program and of the node that answers.
     Version,
     /// Print a completion script for your shell.
@@ -88,6 +96,8 @@ fn main() -> ExitCode {
 async fn run(cli: Cli) -> anyhow::Result<()> {
     let app = App::new(cli.global)?;
     let result = match cli.command {
+        Command::Vm(command) => vm::run(&app, command).await,
+        Command::Op(command) => history::operations(&app, command).await,
         Command::Version => app::version(&app).await,
         Command::Completions { shell } => {
             let mut script = Vec::new();

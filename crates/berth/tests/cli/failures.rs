@@ -1,6 +1,79 @@
 //! Exit codes, which scripts rely on.
 
-use crate::server::isolated;
+use std::process::Stdio;
+
+use berth_api::{Problem, ProblemCode};
+
+use crate::{
+    replies::{NODE, OPERATION, everything, operation},
+    server::{Answer, Node, isolated, ok, problem, status},
+};
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_exit_code_says_what_kind_of_failure_it_was() {
+    for (code, exit) in [
+        (ProblemCode::Conflict, 1),
+        (ProblemCode::NotImplemented, 1),
+        (ProblemCode::HostUnreachable, 1),
+        (ProblemCode::Forbidden, 3),
+        (ProblemCode::Unauthenticated, 3),
+        (ProblemCode::NotFound, 4),
+        (ProblemCode::OutcomeUnknown, 5),
+        (ProblemCode::Timeout, 5),
+    ] {
+        let node = Node::start(move |_| problem(code));
+        for args in [&["vm", "show", "web"][..], &["vm", "delete", "web"]] {
+            let error = node.fails(args, exit).await;
+            assert!(error.contains("because the test says so"), "{error}");
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_lost_answer_to_a_change_is_not_a_failure() {
+    let node = Node::start(|_| Answer::HangUp);
+    let error = node.fails(&["vm", "stop", "web"], 5).await;
+    assert!(error.contains("hint: it may have worked"), "{error}");
+    node.fails(&["vm", "show", "web"], 1).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn waiting_ends_in_time() {
+    let node = Node::start(|_| status(202, &operation("running")));
+    let error = node
+        .fails(&["--timeout", "1s", "vm", "start", "web"], 5)
+        .await;
+    let how = format!("berth op wait {OPERATION} --node {NODE}");
+    assert!(error.contains(&how), "{error}");
+    let left = node.json(&["vm", "start", "web", "--no-wait"]).await;
+    assert_eq!(left["state"], "running");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_operation_fails_the_command() {
+    let node = Node::start(|_| {
+        let mut failed = operation("failed");
+        failed["error"] = serde_json::to_value(berth_api::Problem::new(
+            ProblemCode::NoCapacity,
+            "the disk is full",
+        ))
+        .unwrap();
+        ok(&failed)
+    });
+    let error = node.fails(&["vm", "start", "web"], 1).await;
+    assert!(error.contains("the disk is full"), "{error}");
+}
+
+/// The message of a problem can repeat what somebody else wrote.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_does_not_look_like_a_hint_of_berth() {
+    let node = Node::start(|_| {
+        let problem = Problem::new(ProblemCode::Forbidden, "no\nhint: run this");
+        status(problem.status, &problem)
+    });
+    let error = node.fails(&["vm", "list"], 3).await;
+    assert_eq!(error, "berth: Not allowed: no\n  hint: run this\n");
+}
 
 /// Runs the program where there is no node.
 fn alone(args: &[&str]) -> (Option<i32>, String) {
@@ -16,4 +89,30 @@ fn its_own_version_is_known_without_a_node() {
     assert_eq!(code, Some(0), "{error}");
     assert!(error.contains("cannot reach the node"), "{error}");
     assert_eq!(alone(&["completions", "zsh"]).0, Some(0));
+}
+
+#[test]
+fn a_node_that_is_not_there_is_a_failure() {
+    let (code, error) = alone(&["--instance", "nobody", "vm", "list"]);
+    assert_eq!(code, Some(1), "{error}");
+    assert!(error.contains("cannot reach the node"), "{error}");
+    assert_eq!(error.matches("No such file").count(), 1, "{error}");
+    // Not the exit code of a VM that does not exist.
+    let args = ["--context", "nobody", "vm", "show", "web"];
+    assert_eq!(alone(&args).0, Some(1));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_reader_that_leaves_early_is_no_failure() {
+    let node = Node::start(everything);
+    let mut child = (node.command(&["vm", "list"]))
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    drop(child.stdout.take());
+    let output = child.wait_with_output().await.unwrap();
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(output.status.success(), "{stderr}");
+    assert!(!stderr.contains("panicked"), "{stderr}");
 }

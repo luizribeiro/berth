@@ -4,10 +4,13 @@
 use std::{
     borrow::Cow,
     fmt::{Display, Write as _},
-    io::{self, Write as _},
+    io::{self, IsTerminal, Write as _},
 };
 
+use berth_api::{List, UnreachableNode};
+use berth_types::UnixMillis;
 use clap::ValueEnum;
+use jiff::Timestamp;
 use serde::Serialize;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, ValueEnum)]
@@ -44,6 +47,10 @@ pub fn written(result: io::Result<()>) -> anyhow::Result<()> {
 pub fn raw(bytes: &[u8]) -> anyhow::Result<()> {
     let mut stdout = io::stdout().lock();
     written(stdout.write_all(bytes).and_then(|()| stdout.flush()))
+}
+
+pub fn line(text: impl Display) -> anyhow::Result<()> {
+    raw(format!("{}\n", one_line(&text.to_string())).as_bytes())
 }
 
 pub fn json(value: &impl Serialize) -> anyhow::Result<()> {
@@ -119,6 +126,56 @@ fn clean_json(json: &str) -> Cow<'_, str> {
     clean.into()
 }
 
+/// How a kind of object looks in a list.
+pub trait Row {
+    const HEADER: &'static [&'static str];
+
+    fn cells(&self) -> Vec<String>;
+}
+
+pub fn list<T: Row + Serialize>(list: &List<T>, format: Format) -> anyhow::Result<()> {
+    unreachable(&list.unreachable);
+    match format {
+        Format::Json => json(list),
+        Format::Table => rows(&list.items),
+    }
+}
+
+pub fn rows<T: Row>(items: &[T]) -> anyhow::Result<()> {
+    raw(table(T::HEADER, items.iter().map(Row::cells)).as_bytes())
+}
+
+pub fn unreachable(nodes: &[UnreachableNode]) {
+    for node in nodes {
+        warn(format!(
+            "the node {} did not answer: {}",
+            node.name, node.reason
+        ));
+    }
+}
+
+pub fn table(header: &[&str], rows: impl IntoIterator<Item = Vec<String>>) -> String {
+    let rows: Vec<Vec<String>> = std::iter::once(header.iter().map(ToString::to_string).collect())
+        .chain(rows)
+        .map(|row| row.iter().map(|cell| one_line(cell)).collect())
+        .collect();
+    let width = |column| {
+        let cells = rows.iter().filter_map(|row| row.get(column));
+        cells
+            .map(|cell: &String| cell.chars().count())
+            .max()
+            .unwrap_or(0)
+    };
+    let widths: Vec<_> = (0..header.len()).map(width).collect();
+    let line = |row: &Vec<String>| {
+        let cells: Vec<_> = (row.iter().zip(&widths))
+            .map(|(cell, width)| format!("{cell:width$}"))
+            .collect();
+        format!("{}\n", cells.join("  ").trim_end())
+    };
+    rows.iter().map(line).collect()
+}
+
 /// Names and values below each other.
 pub fn fields(fields: &[(&str, String)]) -> anyhow::Result<()> {
     let width = fields.iter().map(|(name, _)| name.len()).max().unwrap_or(0);
@@ -129,6 +186,76 @@ pub fn fields(fields: &[(&str, String)]) -> anyhow::Result<()> {
     raw(text.as_bytes())
 }
 
+pub fn pairs<K: Display, V: Display>(pairs: impl IntoIterator<Item = (K, V)>) -> String {
+    joined(
+        pairs
+            .into_iter()
+            .map(|(name, value)| format!("{name}={value}")),
+    )
+}
+
+pub fn joined<T: Display>(items: impl IntoIterator<Item = T>) -> String {
+    let items: Vec<_> = items.into_iter().map(|item| item.to_string()).collect();
+    items.join(", ")
+}
+
+/// Empty when absent.
+pub fn maybe<T: Display>(value: Option<&T>) -> String {
+    value.map(ToString::to_string).unwrap_or_default()
+}
+
+/// In UTC, to the second.
+pub fn time(at: UnixMillis) -> String {
+    let seconds = i64::try_from(at.0 / 1000).ok();
+    let time = seconds.and_then(|seconds| Timestamp::from_second(seconds).ok());
+    time.map_or_else(|| at.to_string(), |time| time.to_string())
+}
+
+pub fn bytes(bytes: u64) -> String {
+    const UNITS: [&str; 5] = ["B", "KiB", "MiB", "GiB", "TiB"];
+    let mut value = bytes;
+    let mut rest = 0;
+    let mut unit = 0;
+    while value >= 1024 && unit + 1 < UNITS.len() {
+        rest = value % 1024;
+        value /= 1024;
+        unit += 1;
+    }
+    match rest * 10 / 1024 {
+        0 => format!("{value} {}", UNITS[unit]),
+        tenth => format!("{value}.{tenth} {}", UNITS[unit]),
+    }
+}
+
+/// One line on the terminal that shows what is happening right now, and nothing when standard error
+/// is not a terminal.
+pub struct Progress {
+    shown: String,
+    enabled: bool,
+}
+
+impl Progress {
+    pub fn new() -> Self {
+        Self {
+            shown: String::new(),
+            enabled: io::stderr().is_terminal(),
+        }
+    }
+
+    pub fn show(&mut self, text: &str) {
+        if self.enabled && text != self.shown {
+            text.clone_into(&mut self.shown);
+            eprint!("\r\x1b[K{}", clean(text).replace('\n', " "));
+        }
+    }
+}
+
+impl Drop for Progress {
+    fn drop(&mut self) {
+        self.show("");
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;
@@ -136,9 +263,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn columns_are_as_wide_as_their_widest_cell() {
+        let rows = [["ø", "x"], ["long", ""]].map(|row| row.map(String::from).to_vec());
+        assert_eq!(table(&["A", "B"], rows), "A     B\nø     x\nlong\n");
+    }
+
+    #[test]
     fn a_name_cannot_control_the_terminal() {
         let evil = "a\x1b[2Jb\u{9b}c\u{202e}d\r";
         assert_eq!(clean(evil), "a\\u{1b}[2Jb\\u{9b}c\\u{202e}d\\r");
+        assert_eq!(table(&["A"], [vec!["x\ny".into()]]), "A\nx\\ny\n");
         assert_eq!(clean("two\nlines"), "two\nlines");
         assert_eq!(
             clean("\u{61c}\u{2028}\u{2029}"),
@@ -154,5 +288,14 @@ mod tests {
         let text = serde_json::to_string_pretty(&value).unwrap();
         let clean = clean_json(&text);
         assert!(!clean.contains(|c| is_unsafe(c) && c != '\n'));
+    }
+
+    #[test]
+    fn sizes_and_times_are_readable() {
+        assert_eq!(bytes(0), "0 B");
+        assert_eq!(bytes(1536), "1.5 KiB");
+        assert_eq!(bytes(20 << 30), "20 GiB");
+        assert_eq!(time(UnixMillis(1_700_000_000_123)), "2023-11-14T22:13:20Z");
+        assert_eq!(time(UnixMillis(u64::MAX)), u64::MAX.to_string());
     }
 }

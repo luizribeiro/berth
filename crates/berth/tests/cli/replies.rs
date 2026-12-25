@@ -1,0 +1,93 @@
+//! Replies of the API. They are JSON and not types, so a change of the API that the program does
+//! not follow makes a test fail.
+
+use serde_json::{Value, json};
+
+use crate::server::{Answer, Seen, ok, status};
+
+pub const VM: &str = "018bcfe5-6800-7000-8000-000000000001";
+pub const OPERATION: &str = "018bcfe5-6800-7000-8000-000000000002";
+pub const NODE: &str = "n_aaaaaaaaaaaaaaaaaaaaaaaaaa";
+fn resource(kind: &str, name: &str, spec: Value, status: Value) -> Value {
+    json!({
+        "kind": kind,
+        "metadata": {
+            "id": name, "name": name, "project": null, "labels": { "site": "attic" },
+            "generation": 1, "resourceVersion": "v7", "managedBy": null,
+            "createdAt": 1_700_000_000_000_u64, "owner": null,
+        },
+        "spec": spec,
+        "status": status,
+    })
+}
+
+pub fn vm() -> Value {
+    let mut vm = resource(
+        "vm",
+        "web",
+        json!({
+            "cpu": { "vcpus": 2 },
+            "disks": { "root": { "source": { "image": "debian-13" }, "size": 20 } },
+            "nics": { "lan": { "forwards": { "ssh": { "guestPort": 22 } } } },
+            "cloudInit": { "user": "ana" },
+        }),
+        json!({
+            "phase": "running", "desiredPower": "running",
+            "node": { "id": NODE, "name": "attic" },
+            "observedGeneration": 1, "incarnation": null, "lastStop": null,
+            "agent": { "state": "ready", "version": "1", "addresses": ["10.0.2.15"] },
+            "forwards": [{
+                "nic": "lan", "name": "ssh", "protocol": "tcp",
+                "host": "127.0.0.1:40022", "guestPort": 22,
+            }],
+            "pendingRestart": [], "expiresAt": null, "lock": null, "conditions": [],
+            "userDataDigest": null, "abi": null,
+        }),
+    );
+    vm["metadata"]["id"] = VM.into();
+    vm["metadata"]["project"] = "default".into();
+    vm
+}
+
+pub fn operation(state: &str) -> Value {
+    json!({
+        "id": OPERATION, "node": NODE, "vm": VM, "kind": "start", "state": state,
+        "error": null, "steps": [], "createdAt": 1_700_000_000_000_u64, "finishedAt": null,
+    })
+}
+
+/// The object that `get`, `put` and `list` of a kind return.
+fn object(kind: &str) -> Option<Value> {
+    Some(match kind {
+        "vm" => vm(),
+        _ => return None,
+    })
+}
+
+fn other(op: &str) -> Value {
+    match op {
+        "version.get" => json!({ "version": "0.1.0", "api": "v1" }),
+        "vm.start" | "vm.stop" | "vm.restart" | "vm.reset" | "vm.delete" | "operation.get" => {
+            operation("succeeded")
+        }
+        "vm.unlock" => vm(),
+        "operation.list" => json!({ "items": [operation("running")] }),
+        _ => panic!("no reply for {op}"),
+    }
+}
+
+/// A node on which everything exists and works.
+pub fn everything(seen: &Seen) -> Answer {
+    let (kind, action) = seen.op.id.rsplit_once('.').unwrap();
+    let object = object(kind);
+    match (action, object) {
+        ("list", Some(object)) => ok(&json!({
+            "items": [object],
+            "unreachable": [{ "id": NODE, "name": "cellar", "reason": "timed out" }],
+        })),
+        ("get", Some(object)) => ok(&object),
+        ("put" | "patch", Some(object)) => ok(&json!({ "changed": true, "object": object })),
+        _ if seen.op.success == 204 => Answer::Reply(204, bytes::Bytes::new()),
+        _ => status(seen.op.success, &other(seen.op.id)),
+    }
+}

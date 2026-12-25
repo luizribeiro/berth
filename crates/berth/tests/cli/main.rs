@@ -2,6 +2,8 @@
 
 #![allow(clippy::unwrap_used)]
 
+mod commands;
 mod failures;
+mod replies;
 mod server;
 mod usage;
