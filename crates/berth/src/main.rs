@@ -3,6 +3,7 @@
 mod access;
 mod app;
 mod exit;
+mod grant;
 mod history;
 mod image;
 mod node;
@@ -91,6 +92,9 @@ enum Command {
     /// Say who may do what.
     #[command(subcommand)]
     Access(access::Command),
+    /// Let a VM create VMs of its own.
+    #[command(subcommand)]
+    Grant(grant::Command),
     /// Show who you are to the node that answers.
     Whoami,
     /// Show operations, or wait for one.
@@ -131,6 +135,7 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
         Command::Storage(command) => storage::run(&app, command).await,
         Command::Node(command) => node::run(&app, command).await,
         Command::Access(command) => access::run(&app, command).await,
+        Command::Grant(command) => grant::run(&app, command).await,
         Command::Whoami => access::whoami(&app).await,
         Command::Op(command) => history::operations(&app, command).await,
         Command::Version => app::version(&app).await,

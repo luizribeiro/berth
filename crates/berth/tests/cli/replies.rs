@@ -145,6 +145,17 @@ fn object(kind: &str) -> Option<Value> {
             json!({ "path": "/projects/lab", "subject": { "user": "ana" }, "role": "starter" }),
             none,
         ),
+        "grant" => resource(
+            kind,
+            "lab",
+            json!({ "project": "lab", "bind": [VM], "ceilings": { "maxVms": 3 } }),
+            json!({
+                "creator": "user:ana",
+                "bound": [{ "vm": VM, "node": NODE, "name": "web" }],
+                "images": {},
+                "usage": { "vms": 1, "vcpus": 2, "memory": 1024, "disk": 10 },
+            }),
+        ),
         _ => return None,
     })
 }

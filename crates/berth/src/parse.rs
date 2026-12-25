@@ -3,7 +3,8 @@
 use std::{fs, io::Read, path::Path, str::FromStr, time::Duration};
 
 use anyhow::Context;
-use berth_types::{GiB, LabelKey, LabelValue, Labels, MiB};
+use berth_types::{GiB, LabelKey, LabelValue, Labels, MiB, UnixMillis};
+use jiff::Timestamp;
 use serde::de::DeserializeOwned;
 
 use crate::exit::usage;
@@ -34,6 +35,17 @@ pub fn duration(text: &str) -> Result<Duration, String> {
     let units = [("s", 1), ("m", 60), ("h", 60 * 60), ("d", 24 * 60 * 60)];
     let expected = "a whole number followed by s, m, h or d";
     quantity(text, &units, expected).map(Duration::from_secs)
+}
+
+pub fn now() -> UnixMillis {
+    let now = Timestamp::now().as_millisecond();
+    UnixMillis(u64::try_from(now).unwrap_or(0))
+}
+
+/// Milliseconds after now.
+pub fn later(by: Duration) -> UnixMillis {
+    let by = u64::try_from(by.as_millis()).unwrap_or(u64::MAX);
+    UnixMillis(now().0.saturating_add(by))
 }
 
 /// `key=value`

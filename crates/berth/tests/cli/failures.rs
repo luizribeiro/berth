@@ -75,6 +75,18 @@ async fn a_vm_that_nobody_waited_for_can_be_found() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn only_what_exists_can_be_changed() {
+    let node = Node::start(|_| problem(ProblemCode::NotFound));
+    for args in [
+        &["grant", "bind", "lab", "web"][..],
+        &["node", "set", "cellar", "--pool", "fast"],
+    ] {
+        node.fails(args, 4).await;
+    }
+    assert!(node.seen().iter().all(|seen| !seen.op.id.ends_with(".put")));
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_failed_operation_fails_the_command() {
     let node = Node::start(|_| {
         let mut failed = operation("failed");
@@ -106,6 +118,7 @@ async fn arguments_that_make_no_sense_are_not_sent() {
         &["vm", "exec", "web"],
         &["vm", "connect", "web", "0"],
         &["image", "import", "debian", &secret],
+        &["grant", "create", "lab"],
         &["access", "acl", "set", "new", "--role", "viewer"],
         &["access", "role", "set", "x", "--allow", "vm.teleport"],
     ] {

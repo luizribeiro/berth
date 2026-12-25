@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 
 use crate::{
     replies::{NODE, OPERATION, VM, everything, vm},
-    server::{Node, ok, problem},
+    server::{Answer, Node, ok, problem},
 };
 
 /// Every command that calls the API and ends by itself, and the operation that it is for.
@@ -75,6 +75,11 @@ fn commands(node: &Node) -> Vec<(Vec<String>, &'static str)> {
             "access effective /projects/lab --user ana",
             "access.effective",
         ),
+        ("grant list", "grant.list"),
+        ("grant show lab", "grant.get"),
+        ("grant bind lab db", "grant.put"),
+        ("grant unbind lab web", "grant.put"),
+        ("grant delete lab", "grant.delete"),
         ("op list", "operation.list"),
         (&format!("op show {OPERATION}"), "operation.get"),
         (
@@ -234,6 +239,57 @@ async fn a_node_is_adopted_even_when_nothing_else_changes() {
     node.ok(&["node", "settings", "attic", "--adopt"]).await;
     assert_eq!(puts(), 1);
     assert_eq!(node.last("node.settings.put").query("adopt"), Some("true"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_grant_says_what_the_user_network_reaches() {
+    let node = Node::start(|seen| match seen.op.id {
+        "grant.get" => problem(ProblemCode::NotFound),
+        _ => everything(seen),
+    });
+    let args = [
+        "grant",
+        "create",
+        "lab",
+        "--project",
+        "lab",
+        "--bind",
+        "web",
+        "--max-vms",
+        "2",
+        "--network",
+        "user",
+        "--image",
+        "debian-13",
+    ];
+    let output = node.berth(&args).await;
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(output.status.success(), "{stderr}");
+    assert!(stderr.contains("the internet, your LAN and the other addresses of the host"));
+    let spec = &node.last("grant.put").json()["spec"];
+    assert_eq!(spec["bind"], json!(["web"]));
+    assert_eq!(spec["ceilings"]["maxVms"], 2);
+    assert_eq!(spec["ceilings"]["networks"], json!(["user"]));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_node_that_is_not_the_home_cannot_say_what_a_grant_uses() {
+    let node = Node::start(|seen| {
+        let Answer::Reply(200, body) = everything(seen) else {
+            panic!("no grant for {}", seen.op.id);
+        };
+        let mut grants: Value = serde_json::from_slice(&body).unwrap();
+        grants["items"][0]["status"]["usage"] = Value::Null;
+        ok(&grants)
+    });
+    assert!(node.ok(&["grant", "list"]).await.contains("?/3"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_vm_is_unbound_by_its_name_when_the_grant_has_its_id() {
+    let node = Node::start(everything);
+    node.ok(&["grant", "unbind", "lab", "web"]).await;
+    assert_eq!(node.last("grant.put").json()["spec"]["bind"], json!([]));
 }
 
 #[tokio::test(flavor = "multi_thread")]

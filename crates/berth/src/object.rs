@@ -228,6 +228,27 @@ where
         report(app, self.name, &which, current.as_ref(), &applied, write)
     }
 
+    /// Refuses to go on if the object exists, because a write would replace all of it.
+    pub async fn must_be_new(&self, client: &Client, path: P) -> anyhow::Result<()> {
+        let (kind, which) = (self.name, identity(&path));
+        if optional(self.get(client, path, None).await)?.is_some() {
+            anyhow::bail!("there already is a {kind} {which}; change that one or delete it first");
+        }
+        Ok(())
+    }
+
+    /// Writes an object for which [`Self::must_be_new`] has passed, and says so.
+    pub async fn create(&self, app: &App, path: P, write: &Write, body: B) -> anyhow::Result<()>
+    where
+        B: Payload + Serialize,
+        Applied<Resource<S, T>>: Payload + DeserializeOwned,
+    {
+        let client = app.client().await?;
+        let which = identity(&path);
+        let applied = self.store(&client, path, None, write, None, body).await?;
+        report(app, self.name, &which, None, &applied, write)
+    }
+
     /// Writes an object, and fails if it is not `current` any more.
     pub async fn store(
         &self,
