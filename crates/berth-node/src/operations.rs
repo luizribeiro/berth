@@ -206,7 +206,8 @@ impl Node {
                     self.journal(id, &record).await?;
                     if (record.step.as_str(), &record.state) == ("stop", &StepState::Done) {
                         // The next look at the VM tries again, and the operation cannot wait.
-                        if let Err(problem) = self.note_stop(vm, true).await {
+                        let noted = async { self.note_stop(&self.row(vm).await?, true).await };
+                        if let Err(problem) = noted.await {
                             tracing::warn!(%vm, %problem, "cannot tell why a VM ended");
                         }
                     }

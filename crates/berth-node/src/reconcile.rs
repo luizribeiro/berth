@@ -178,7 +178,7 @@ impl Node {
             (Some(lock), _) => self.pick_up(lock.operation).await,
             (None, Some(unit)) => self.note_run(stored, unit).await,
             (None, None) => {
-                let stop = self.note_stop(row.id, false).await;
+                let stop = self.note_stop(stored, false).await;
                 stop.map(|stop| last_stop = stop)
             }
         };

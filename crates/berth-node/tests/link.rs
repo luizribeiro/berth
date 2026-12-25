@@ -257,6 +257,27 @@ async fn a_change_while_the_end_is_written_down_does_not_cost_the_reason() {
     assert_eq!(stop.reason, StopReason::GuestPanic);
 }
 
+/// The node looks at its VMs one after the other, and what it knows of the last one is old by then.
+#[tokio::test]
+async fn a_vm_that_was_started_during_a_look_has_not_ended() {
+    let world = World::new();
+    let node = world.boot().await;
+    let slow = id(&node.create("slow", json!({})).await);
+    let manual = json!({ "runStrategy": "manual" });
+    let vm = id(&node.create("web", manual).await);
+
+    let is_about_slow = move |request: &HostRequest| matches!(request, HostRequest::Core(CoreRequest::ExitRecord { vm }) if *vm == slow);
+    let gate = world.host.hold_next(is_about_slow);
+    world.host.fake.exit(&slow, 1).unwrap();
+    gate.reached.notified().await;
+    node.power(vm, PowerVerb::Start).await;
+    gate.open.notify_one();
+    world.host.looked().await;
+    let now = node.vm(vm).await;
+    assert_eq!(now.status.phase, VmPhase::Running);
+    assert_eq!(now.status.last_stop, None);
+}
+
 #[tokio::test]
 async fn a_vmm_that_had_to_be_told_to_quit_did_not_stop_when_asked() {
     let world = World::new();

@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use berth_api::{
     Condition, DesiredPower, EventAction, ForwardStatus, Kind, Metadata, MissingCapability,
-    NodeSummary, OpKind, OwnerInfo, Problem, ProblemCode, StopReason, StopRecord, Vm, VmStatus,
+    NodeSummary, OpKind, OwnerInfo, Problem, StopReason, StopRecord, Vm, VmStatus,
 };
 use berth_ops::host_problem;
 use berth_privd_proto::{ActiveState, CoreRequest, ExitRecord, HostReply, RefusalKind, UnitState};
@@ -230,20 +230,16 @@ impl Node {
     }
 
     /// Writes down why a VM is down, because the host forgets it at the next start. Lets go of the
-    /// VM's proxy after that.
+    /// VM's proxy after that. Nothing is written if the VM changed since it was `seen` to be down: it
+    /// may run again.
     pub async fn note_stop(
         self: &Arc<Self>,
-        vm: VmId,
+        seen: &Versioned<VmRow>,
         requested: bool,
     ) -> Result<Option<StopRecord>, Problem> {
-        let stored = match self.row(vm).await {
-            Ok(stored) => stored,
-            Err(problem) if problem.code == ProblemCode::NotFound => return Ok(None),
-            Err(problem) => return Err(problem),
-        };
-        let (version, row) = (stored.version, stored.record);
+        let (vm, version, row) = (seen.record.id, seen.version, &seen.record);
         self.hear_out(vm).await;
-        let stop = self.stop_of(&row, requested).await?;
+        let stop = self.stop_of(row, requested).await?;
         let last_run = row.last_run;
         if stop != row.last_stop || row.running.is_some() {
             let (now, last_stop, node) = (self.deps.clock.now(), stop.clone(), self.clone());
