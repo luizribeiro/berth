@@ -218,16 +218,14 @@ fn describe(step: &berth_api::Step) -> String {
     format!("{}…{}", step.name, done.unwrap_or_default())
 }
 
-/// A directory of the user, by the XDG rules.
+/// A directory of the user, by the XDG rules. A service has no HOME, but its user has a home.
 pub fn directory(variable: &str, below_home: &str) -> anyhow::Result<PathBuf> {
-    let absolute = |name| {
-        std::env::var_os(name)
-            .map(PathBuf::from)
-            .filter(|path| path.is_absolute())
-    };
-    absolute(variable)
-        .or_else(|| absolute("HOME").map(|home| home.join(below_home)))
-        .with_context(|| format!("neither {variable} nor HOME is set"))
+    let absolute = |path: &PathBuf| path.is_absolute();
+    let own = std::env::var_os(variable).map(PathBuf::from);
+    let home = || std::env::home_dir().filter(absolute);
+    (own.filter(absolute))
+        .or_else(|| home().map(|home| home.join(below_home)))
+        .with_context(|| format!("{variable} is not set, and this user has no home directory"))
 }
 
 #[derive(Serialize)]

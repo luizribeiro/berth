@@ -284,3 +284,15 @@ async fn whoever_may_not_delete_a_protected_vm_learns_what_to_type() {
         assert!(expected.is_none_or(|hint| error.contains(&hint)), "{error}");
     }
 }
+
+/// As systemd starts it, which is how most programs in a guest run.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_service_that_has_no_home_variable_can_ask() {
+    let node = Node::start(everything);
+    let mut command = node.command(&["vm", "list"]);
+    for variable in ["HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME"] {
+        command.env_remove(variable);
+    }
+    let output = command.output().await.unwrap();
+    assert!(output.status.success(), "{output:?}");
+}
