@@ -546,11 +546,14 @@ fn a_volume_stays_while_the_helpers_of_its_vm_run() {
     let units = host.executor.units();
     for kind in [UnitKind::Proxy, UnitKind::Net] {
         let unit = kind.name(host.paths(), &vm(1));
-        crate::UnitManager::start(units, &unit).unwrap();
         for op in [detach.clone(), VolumeOp::Remove { id: id(1) }] {
+            crate::UnitManager::start(units, &unit).unwrap();
+            // One that cannot start would never end by itself.
+            units.set(&unit, ActiveState::Activating);
             assert_eq!(host.refused(op), RefusalKind::Busy, "{unit}");
+            let last = units.calls().pop();
+            assert_eq!(last, Some(format!("stop {unit}")));
         }
-        crate::UnitManager::stop(units, &unit).unwrap();
     }
     host.ok(detach);
 }

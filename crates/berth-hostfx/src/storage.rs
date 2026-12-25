@@ -678,6 +678,8 @@ impl<U: UnitManager> Executor<U> {
             .flat_map(|vm| UnitKind::ALL.map(|kind| (vm, kind)))
         {
             if !self.is_unit_down(vm, kind)? {
+                // systemd stops it only once it is up, and tries one that cannot start for ever.
+                self.units().stop(&kind.name(self.paths(), vm))?;
                 return Err(HostError::Busy(format!(
                     "volume {id} by the helpers of VM {vm}"
                 )));
