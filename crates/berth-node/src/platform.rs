@@ -18,9 +18,16 @@ use berth_privd_proto::{
 use berth_service::{Backend, Deps};
 use berth_spec::{AbiPin, ResolvedVmSpec};
 use berth_types::{Arch, Generation, GiB, MiB, Millis, Name, RuntimeId, UnixMillis, VmId};
-use tokio::{io::AsyncWriteExt, process::Command};
+use tokio::{
+    io::AsyncWriteExt,
+    process::Command,
+    time::{Instant, sleep},
+};
 
 use crate::{Node, internal};
+
+/// passt ends at once when it is told to.
+const LINGER: Duration = Duration::from_secs(5);
 
 /// What this host has, and the backend that runs its VMs.
 pub struct Platform {
@@ -261,6 +268,18 @@ impl Node {
     pub async fn unit(&self, vm: VmId) -> Result<Option<UnitState>, Problem> {
         let units = self.units().await?.into_iter();
         Ok(units.filter(|unit| unit.vm == vm).find(is_up))
+    }
+
+    /// The network of a VM ends after its VMM, and holds the ports of the VM until then. They must
+    /// not look as if another program had taken them.
+    pub async fn wait_for_ports(&self, vm: VmId) -> Result<(), Problem> {
+        let until = Instant::now() + LINGER;
+        // The network of a VM that runs is not that of its last run.
+        let holds = |unit: &UnitState| unit.vm == vm && !is_up(unit) && !unit.net.is_down();
+        while self.units().await?.iter().any(holds) && Instant::now() < until {
+            sleep(Duration::from_millis(20)).await;
+        }
+        Ok(())
     }
 
     /// The pools with what is really free in them, whatever the VMs were promised.

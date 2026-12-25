@@ -4,7 +4,7 @@
 mod common;
 
 use std::{
-    net::{Ipv4Addr, TcpListener},
+    net::{Ipv4Addr, SocketAddr, TcpListener},
     sync::atomic::Ordering,
     time::Duration,
 };
@@ -968,6 +968,86 @@ fn nobody_is_blamed_for_a_stop_that_berthd_could_not_know_of() {
 }
 
 #[tokio::test]
+async fn a_vm_keeps_its_port_if_its_last_network_is_slow_to_end() {
+    let world = World::new();
+    let node = world.boot().await;
+    let forwards = json!({ "ssh": { "guestPort": 22 } });
+    let spec = json!({ "runStrategy": "manual", "nics": { "lan": { "forwards": forwards } } });
+    let vm = id(&node.create("web", spec).await);
+    let started = node.power(vm, PowerVerb::Start).await;
+    let port = started.status.forwards[0].host;
+    node.power(vm, PowerVerb::Stop).await;
+
+    let host = &world.host.fake;
+    let net = UnitKind::Net.name(host.paths(), &vm);
+    let units = host.executor().units();
+    units.start(&net).unwrap();
+    units.set(&net, ActiveState::Deactivating);
+    let held = node.occupy(SocketAddr::V4(port)).await;
+    let ends = async {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        drop(held);
+        units.set(&net, ActiveState::Inactive);
+    };
+    let (started, ()) = tokio::join!(node.power(vm, PowerVerb::Start), ends);
+    assert_eq!(started.status.forwards[0].host, port);
+}
+
+#[tokio::test]
+async fn a_start_leaves_a_vm_alone_that_another_one_started_meanwhile() {
+    let starts = |request: &HostRequest| {
+        let start = UnitVerb::Start;
+        matches!(request, HostRequest::Core(CoreRequest::Unit { verb, .. }) if *verb == start)
+    };
+    for is_chosen in [false, true] {
+        let world = World::new();
+        let node = world.boot().await;
+        let mut ssh = json!({ "guestPort": 22 });
+        if is_chosen {
+            let free = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+            ssh["hostPort"] = json!(free.local_addr().unwrap().port());
+        }
+        let nics = json!({ "lan": { "forwards": { "ssh": ssh } } });
+        let spec = json!({ "runStrategy": "manual", "nics": nics });
+        let vm = id(&node.create("web", spec).await);
+        node.power(vm, PowerVerb::Start).await;
+        node.power(vm, PowerVerb::Stop).await;
+        world.host.looked().await;
+
+        let host = &world.host.fake;
+        let net = UnitKind::Net.name(host.paths(), &vm);
+        let units = host.executor().units();
+        units.start(&net).unwrap();
+        units.set(&net, ActiveState::Deactivating);
+        let permit = node.on("vm.start", vm).await;
+        let start = || (node.vms).power(&permit, PowerVerb::Start, PowerOptions::default());
+        let other = async {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            // The second start is about to look at the network again.
+            let look = world.host.hold_next(is_look);
+            look.reached.notified().await;
+            units.set(&net, ActiveState::Inactive);
+            let runs = world.host.hold_next(starts);
+            let first = start().await.unwrap();
+            runs.reached.notified().await;
+            units.start(&net).unwrap();
+            let port = node.vm(vm).await.status.forwards[0].host;
+            let passt = node.occupy(SocketAddr::V4(port)).await;
+            look.open.notify_one();
+            runs.open.notify_one();
+            assert_eq!(node.finished(&first).await.error, None);
+            (node.vm(vm).await.status, passt)
+        };
+        let (second, (before, _passt)) = tokio::join!(start(), other);
+        assert_eq!(node.finished(&second.unwrap()).await.error, None);
+        let after = node.vm(vm).await.status;
+        assert_eq!(after.forwards, before.forwards);
+        assert_eq!(after.incarnation, before.incarnation);
+        assert_eq!(after.pending_restart, [""; 0]);
+    }
+}
+
+#[tokio::test]
 async fn a_vm_whose_network_died_says_so() {
     let world = World::new();
     let node = world.boot().await;
@@ -1698,4 +1778,31 @@ async fn a_create_is_remembered_for_as_long_as_its_vm() {
     assert!(matches!(again, ReserveReply::Existing(_)), "{again:?}");
     let again = node.admission.created(vm).await.unwrap();
     assert_eq!(again.operation.id, created.operation.id);
+}
+
+#[tokio::test]
+async fn a_start_joins_one_that_began_while_it_looked_at_the_host() {
+    let world = World::new();
+    let node = world.boot().await;
+    let vm = id(&node.create("web", json!({ "runStrategy": "manual" })).await);
+    let permit = node.on("vm.start", vm).await;
+    let start = || (node.vms).power(&permit, PowerVerb::Start, PowerOptions::default());
+    let looks = world
+        .host
+        .hold_next(|request| matches!(request, HostRequest::Core(CoreRequest::Applied { .. })));
+    let runs = world.host.hold_next(|request| {
+        let start = UnitVerb::Start;
+        matches!(request, HostRequest::Core(CoreRequest::Unit { verb, .. }) if *verb == start)
+    });
+    let other = async {
+        looks.reached.notified().await;
+        let first = start().await.unwrap();
+        runs.reached.notified().await;
+        looks.open.notify_one();
+        first
+    };
+    let (second, first) = tokio::join!(start(), other);
+    assert_eq!(second.unwrap().id, first.id);
+    runs.open.notify_one();
+    assert_eq!(node.finished(&first).await.error, None);
 }

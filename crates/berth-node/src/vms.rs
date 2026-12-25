@@ -53,11 +53,10 @@ impl Node {
         let vm = permit.vm_id()?;
         let stored = self.row(vm).await?;
         let row = &stored.record;
-        if let (PowerVerb::Start, Some(lock)) = (verb, &row.lock) {
-            let running = self.operation_row(lock.operation).await?;
-            if matches!(running.op, VmOp::Start { .. }) {
-                return Ok(running.operation);
-            }
+        if verb == PowerVerb::Start
+            && let Some(running) = self.running_start(row).await?
+        {
+            return Ok(running);
         }
         // Nothing may give way to a request that is refused after that.
         check_power(row, verb, true, self.deps.clock.now())?;
@@ -69,11 +68,17 @@ impl Node {
             return Ok(*running);
         }
         let unit = self.unit(vm).await?;
+        if verb == PowerVerb::Start && unit.is_none() {
+            self.wait_for_ports(vm).await?;
+        }
         // Nobody is there to say that the VM may be cut off when its time is over.
         let is_system = permit.principal().is_none();
         let on_host = self.launch_on_host(vm).await?;
         let node = self.clone();
-        let begun = self.begin(vm, if_match, move |row| {
+        // A start that ran meanwhile is over, and the VM may be up with the ports that this one
+        // would find taken.
+        let seen = (verb == PowerVerb::Start).then_some(stored.version);
+        let begun = self.begin(vm, if_match.or(seen), move |row| {
             let is_up = unit.is_some();
             check_power(row, verb, is_up, node.deps.clock.now())?;
             // Also if it is up, because its guest may be shutting down.
@@ -94,7 +99,29 @@ impl Node {
             };
             Ok(plan_power(row, verb, &options, next, is_up))
         });
-        begun.await.map(|begun| begun.operation)
+        match begun.await {
+            // Another start can have begun while this one looked at the host.
+            Err(problem) if verb == PowerVerb::Start && problem.code == ProblemCode::Locked => {
+                let row = self.row(vm).await?.record;
+                self.running_start(&row).await?.ok_or(problem)
+            }
+            Err(problem)
+                if verb == PowerVerb::Start
+                    && if_match.is_none()
+                    && problem.code == ProblemCode::PreconditionFailed =>
+            {
+                Box::pin(self.power(permit, verb, options, None)).await
+            }
+            begun => begun.map(|begun| begun.operation),
+        }
+    }
+
+    async fn running_start(&self, row: &VmRow) -> Result<Option<Operation>, Problem> {
+        let Some(lock) = &row.lock else {
+            return Ok(None);
+        };
+        let running = self.operation_row(lock.operation).await?;
+        Ok(matches!(running.op, VmOp::Start { .. }).then_some(running.operation))
     }
 
     pub async fn delete(
