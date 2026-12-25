@@ -73,14 +73,18 @@ fn plan_vm(vm: &DesiredVm, state: ActiveState, now: Millis) -> Option<ReconcileA
         // Settles by itself.
         ActiveState::Activating | ActiveState::Deactivating => None,
         ActiveState::Inactive | ActiveState::Failed => {
-            let wanted = match vm.strategy {
-                RunStrategy::Always => true,
-                RunStrategy::RerunOnFailure => !vm.ended_well,
-                RunStrategy::Manual | RunStrategy::Halted => false,
-            };
-            (wanted && vm.should_run && vm.restart_at <= now)
-                .then_some(ReconcileAction::Start(vm.vm))
+            let wanted = vm.should_run && starts_again(vm.strategy, vm.ended_well);
+            (wanted && vm.restart_at <= now).then_some(ReconcileAction::Start(vm.vm))
         }
+    }
+}
+
+/// Whether a VM that ended by itself is started again.
+pub const fn starts_again(strategy: RunStrategy, ended_well: bool) -> bool {
+    match strategy {
+        RunStrategy::Always => true,
+        RunStrategy::RerunOnFailure => !ended_well,
+        RunStrategy::Manual | RunStrategy::Halted => false,
     }
 }
 

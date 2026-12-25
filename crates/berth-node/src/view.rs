@@ -5,6 +5,7 @@ use berth_api::{
     NodeSummary, OpKind, OwnerInfo, Problem, StopReason, StopRecord, Vm, VmStatus,
 };
 use berth_caps::Cap;
+use berth_node_core::starts_again;
 use berth_ops::host_problem;
 use berth_privd_proto::{ActiveState, CoreRequest, ExitRecord, HostReply, RefusalKind, UnitState};
 use berth_spec::{RunStrategy, VmPhase};
@@ -139,6 +140,20 @@ impl Node {
             phase = VmPhase::Paused;
             conditions.append(&mut why);
         }
+        let ended_well = (last_stop.as_ref()).is_some_and(|stop| stop.reason == StopReason::Guest);
+        let restarts = running.is_none()
+            && row.lock.is_none()
+            && row.desired_power == DesiredPower::Running
+            && !row.is_over(self.deps.clock.now())
+            && starts_again(row.spec().run_strategy(), ended_well);
+        let restarts_in = if restarts {
+            let now = self.deps.clock.monotonic();
+            let state = self.state();
+            let watch = state.watches.get(&row.id);
+            watch.and_then(|watch| watch.restarts_in(now))
+        } else {
+            None
+        };
         let status = VmStatus {
             phase,
             desired_power: row.desired_power,
@@ -161,6 +176,7 @@ impl Node {
                 .collect(),
             pending_restart,
             expires_at,
+            restart_at: restarts_in.map(|time| self.deps.clock.now().after(time)),
             lock: row.lock,
             conditions,
             missing: self.missing(definition, earlier),

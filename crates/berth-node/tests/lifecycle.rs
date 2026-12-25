@@ -19,7 +19,9 @@ use berth_hostfx::{UnitKind, UnitManager as _};
 use berth_privd_proto::{
     ActiveState, CoreRequest, HostRefusal, HostRequest, RefusalKind, RenderedLaunch, UnitVerb,
 };
-use berth_service::{DeleteOptions, PowerOptions, PowerVerb, StreamRequest, WriteOptions};
+use berth_service::{
+    Clock as _, DeleteOptions, PowerOptions, PowerVerb, StreamRequest, WriteOptions,
+};
 use berth_spec::{CompleteSpec, VmPhase, VmSpec, merge, spec_hash};
 use berth_types::{Blake3, Labels, MiB, Millis, VmId, VmRef};
 use serde_json::{Value, json};
@@ -956,6 +958,24 @@ async fn whoever_does_not_wait_for_the_guest_overtakes() {
         assert_eq!(status.desired_power == DesiredPower::Running, runs);
         assert_eq!(status.conditions, []);
     }
+}
+
+#[tokio::test]
+async fn a_stop_that_gave_way_makes_no_restart_slower() {
+    let world = World::new();
+    let node = world.boot().await;
+    let vm = id(&node.create("web", json!({ "runStrategy": "always" })).await);
+    for _ in 0..3 {
+        wait_for_guest(&world, &node, vm, PowerVerb::Stop).await;
+        let restart = begin(&node, vm, PowerVerb::Restart, FORCED).await;
+        assert_eq!(node.finished(&restart).await.error, None);
+    }
+    world.host.fake.exit(&vm, 1).unwrap();
+    let restart_at = node.eventually("the node saw the end", async || {
+        node.vm(vm).await.status.restart_at
+    });
+    let wait = restart_at.await.saturating_sub(world.clock.now());
+    assert!(wait.0 <= 1_000, "{wait}");
 }
 
 #[tokio::test]

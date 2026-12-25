@@ -44,17 +44,24 @@ impl Watch {
             OpKind::Create | OpKind::Start | OpKind::Restart if !failed => {
                 self.up_since = Some(now);
             }
+            // Not an end that the VM came to by itself.
+            OpKind::Stop if !failed => self.up_since = None,
             OpKind::Start | OpKind::Restart | OpKind::Create => {
                 self.up_since = None;
                 self.restart_at = now.saturating_add(self.backoff.next(Millis(0)));
             }
-            OpKind::Stop if !failed => {}
             OpKind::Delete | OpKind::Stop => {
                 let again = now.saturating_add(self.backoff.next(Millis(0)));
                 self.reap = self.reap.map(|(end, at)| (end, at.max(again)));
             }
             _ => {}
         }
+    }
+
+    /// When a VM that is down starts again, unless that is due already.
+    pub fn restarts_in(&self, now: Millis) -> Option<Millis> {
+        let left = self.restart_at.saturating_sub(now);
+        (self.up_since.is_none() && left > Millis(0)).then_some(left)
     }
 
     fn is_up(&mut self, now: Millis) {

@@ -314,7 +314,8 @@ impl Node {
                             let detail = format!("a {to} took its place while the VM stopped");
                             let problem = Problem::new(ProblemCode::Conflict, detail);
                             let started = has_started.then_some(vm);
-                            return self.finish(id, started, Err(problem)).await;
+                            // Nothing went wrong with the VM, so its next restart need not wait.
+                            return self.end(id, started, Err(problem)).await.map(drop);
                         }
                         Some(Hurry::Sooner(graceful)) => {
                             if let Some(sooner) = saga.hurry(now(), graceful) {
@@ -588,6 +589,22 @@ impl Node {
         result: Result<(), Problem>,
     ) -> Result<(), Problem> {
         let failed = result.is_err();
+        if let Some((vm, kind)) = self.end(id, started, result).await? {
+            let now = self.deps.clock.monotonic();
+            let mut state = self.state();
+            let watch = state.watches.entry(vm).or_default();
+            watch.operation_ended(kind, failed, now);
+        }
+        Ok(())
+    }
+
+    /// Writes down how an operation ended. Returns what it did to which VM, if that still exists.
+    async fn end(
+        self: &Arc<Self>,
+        id: OperationId,
+        started: Option<VmId>,
+        result: Result<(), Problem>,
+    ) -> Result<Option<(VmId, OpKind)>, Problem> {
         // Written together with the end, so that the version of the VM then stays what it is.
         let units = self.units().await.ok();
         let is_down =
@@ -602,18 +619,14 @@ impl Node {
             node.write_end(tx, id, result, units)
         });
         let Some((vm, kind, gone)) = written.await? else {
-            return Ok(());
+            return Ok(None);
         };
-        let monotonic = self.deps.clock.monotonic();
-        let mut state = self.state();
         if gone {
+            let mut state = self.state();
             state.watches.remove(&vm);
             state.links.remove(&vm);
-        } else {
-            let watch = state.watches.entry(vm).or_default();
-            watch.operation_ended(kind, failed, monotonic);
         }
-        Ok(())
+        Ok((!gone).then_some((vm, kind)))
     }
 
     /// Returns the VM, what was done to it, and whether it is gone now.

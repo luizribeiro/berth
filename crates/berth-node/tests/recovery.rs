@@ -8,6 +8,7 @@ use std::{
     io::Write,
     net::{Ipv4Addr, TcpListener},
     path::PathBuf,
+    time::Duration,
 };
 
 use berth_api::{
@@ -18,7 +19,7 @@ use berth_auth::{AllowReason, SystemTask};
 use berth_fleet_core::ReserveReply;
 use berth_host::HostEffects;
 use berth_privd_proto::{CoreRequest, HostRefusal, HostRequest, PoolId, RefusalKind, UnitVerb};
-use berth_service::{DeleteOptions, PowerOptions, PowerVerb, WriteOptions};
+use berth_service::{Clock as _, DeleteOptions, PowerOptions, PowerVerb, WriteOptions};
 use berth_spec::VmPhase;
 use berth_types::{Millis, OperationId, VmId, VmRef};
 use serde_json::{Value, json};
@@ -261,6 +262,27 @@ fn a_vm_outlives_berthd() {
     });
     assert_eq!(after.status, before.status);
     assert_eq!(world.host.starts(), 2);
+}
+
+#[tokio::test]
+async fn stops_that_somebody_asked_for_make_no_restart_slower() {
+    let world = World::new();
+    let node = world.boot().await;
+    let vm = node.create("web", json!({ "runStrategy": "always" })).await;
+    for _ in 0..4 {
+        let stopped = node.power(id(&vm), PowerVerb::Stop).await;
+        assert_eq!(stopped.status.restart_at, None);
+        // The node looks at its VMs after each operation, and sees this one down.
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        node.power(id(&vm), PowerVerb::Start).await;
+    }
+    world.host.fake.exit(&id(&vm), 1).unwrap();
+    let restart_at = node.eventually("the node saw the end", async || {
+        node.vm(id(&vm)).await.status.restart_at
+    });
+    let wait = restart_at.await.saturating_sub(world.clock.now());
+    assert!(wait.0 <= 1_000, "{wait}");
+    again(&node, &vm).await;
 }
 
 #[tokio::test]

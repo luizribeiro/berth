@@ -359,6 +359,12 @@ fn lines(vm: &Vm) -> Vec<(&'static str, String)> {
         Some(OnExpire::Stop) | None => "is stopped at",
     };
     add(end, status.expires_at.map(output::time));
+    let restarts_in =
+        (status.restart_at).map(|at| at.saturating_sub(parse::now()).0.div_ceil(1000));
+    add(
+        "restarts",
+        restarts_in.map(|seconds| format!("in {seconds} s")),
+    );
     let pending = output::joined(&status.pending_restart);
     add(
         "at restart",

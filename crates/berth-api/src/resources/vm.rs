@@ -42,6 +42,7 @@ impl Vm {
             forwards: Vec::new(),
             pending_restart: Vec::new(),
             expires_at: None,
+            restart_at: None,
             lock: None,
             conditions: Vec::new(),
             missing: Vec::new(),
@@ -89,6 +90,9 @@ pub struct VmStatus {
     /// Fields whose new value applies at the next restart.
     pub pending_restart: Vec<String>,
     pub expires_at: Option<UnixMillis>,
+    /// When the node starts the VM again. The wait gets longer each time that the VM ends by itself.
+    #[serde(default)]
+    pub restart_at: Option<UnixMillis>,
     pub lock: Option<LockInfo>,
     pub conditions: Vec<Condition>,
     /// What VMs usually have, and this one does without. It is no fault, and the VM runs.

@@ -6,4 +6,4 @@ mod reconcile;
 pub use ledger::{
     Demand, Held, Holding, HostPort, Ledger, LedgerError, LedgerState, Origin, PortDemand,
 };
-pub use reconcile::{Backoff, DesiredVm, ReconcileAction, plan_reconcile, rearm};
+pub use reconcile::{Backoff, DesiredVm, ReconcileAction, plan_reconcile, rearm, starts_again};
