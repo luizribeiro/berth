@@ -46,17 +46,27 @@ impl BudgetMeter {
     /// Whether a request may start now. Call [`Self::finish`] once for every `true`.
     #[must_use]
     pub fn start(&mut self, now: Millis) -> bool {
+        if self.running >= self.budget.concurrent || !self.spend(now, 1) {
+            return false;
+        }
+        self.running += 1;
+        true
+    }
+
+    /// Whether the budget has room for this many requests that take no time, such as messages or
+    /// their bytes. They are taken from it only then.
+    #[must_use]
+    pub fn spend(&mut self, now: Millis, count: u32) -> bool {
         let elapsed = now.saturating_sub(self.refilled).0;
         self.refilled = self.refilled.max(now);
         self.tokens = elapsed
             .saturating_mul(u64::from(self.budget.requests_per_second))
             .saturating_add(self.tokens)
             .min(u64::from(self.budget.burst) * REQUEST);
-        if self.tokens < REQUEST || self.running >= self.budget.concurrent {
+        let Some(left) = self.tokens.checked_sub(u64::from(count) * REQUEST) else {
             return false;
-        }
-        self.tokens -= REQUEST;
-        self.running += 1;
+        };
+        self.tokens = left;
         true
     }
 
@@ -94,6 +104,16 @@ mod tests {
         assert_eq!((0..20).filter(|_| meter.start(Millis(0))).count(), 8);
         meter.finish();
         assert!(meter.start(Millis(0)));
+    }
+
+    #[test]
+    fn what_does_not_fit_costs_nothing() {
+        let mut meter = BudgetMeter::new(GuestBudget::default(), Millis(0));
+        assert!(!meter.spend(Millis(0), 41));
+        assert!(meter.spend(Millis(0), 40));
+        assert!(!meter.spend(Millis(0), 1));
+        assert!(meter.spend(Millis(100), 2));
+        assert!(!meter.spend(Millis(100), u32::MAX));
     }
 
     proptest! {

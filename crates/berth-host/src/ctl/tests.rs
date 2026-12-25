@@ -14,9 +14,9 @@ use berth_privd_proto::{CoreRequest, HostMode, UnitVerb};
 use berth_types::{Epoch, Millis, UnixMillis, VmId};
 use berth_vmm_proto::{
     Ack, AgentCommand, BackendError, ClientRole, CloseReason, CmdId, EndpointHello, ErrorKind,
-    FromBackend, GuestBudget, GuestPolicy, GuestRefusal, GuestRefused, Hosting, MAX_BODY,
-    MAX_PENDING, PROTO, ProtoVersion, RunState, StreamEnd, StreamKind, ToBackend, VmmCommand,
-    VmmEvent, encode,
+    FromBackend, GuestBudget, GuestPolicy, GuestRefusal, GuestRefused, HEADER_LEN, Hosting,
+    MAX_BODY, MAX_PENDING, PROTO, ProtoVersion, RunState, StreamEnd, StreamKind, ToBackend,
+    VmmCommand, VmmEvent, encode,
 };
 use proptest::{collection::vec, prelude::*, test_runner::TestRunner};
 use rustix::net::{
@@ -696,6 +696,10 @@ async fn hostile_proxies_are_dropped() {
     let mut oversized = (MAX_BODY as u32 + 1).to_be_bytes().to_vec();
     oversized.extend([0; 4]);
     let request = frame(&FromBackend::GuestRequest { conn: 1 });
+    // Of the largest size, and from a newer release, so nothing else is wrong with it.
+    let mut unknown = (MAX_BODY as u32).to_be_bytes().to_vec();
+    unknown.extend([0, 9, 0, 0]);
+    unknown.resize(HEADER_LEN + MAX_BODY, 0);
     let cases: Vec<(&str, Vec<u8>, usize)> = vec![
         ("garbage", vec![0xff; 64], 0),
         ("an oversized frame", oversized, 0),
@@ -718,6 +722,7 @@ async fn hostile_proxies_are_dropped() {
         ("two descriptors for one", request, 2),
         ("a descriptor for nothing", event(1), 1),
         ("too many events", (1..5000).flat_map(event).collect(), 0),
+        ("too many bytes", unknown.repeat(8), 0),
     ];
     let stage = Stage::new().await;
     for (name, bytes, fds) in cases {

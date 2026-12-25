@@ -41,6 +41,12 @@ const MESSAGES: GuestBudget = GuestBudget {
     burst: 2000,
     concurrent: 1,
 };
+/// The same in bytes. A few of the largest frames may come at once.
+const BYTES: GuestBudget = GuestBudget {
+    requests_per_second: 1 << 20,
+    burst: 4 << 20,
+    concurrent: 1,
+};
 /// Connections of one guest that are open at the same time.
 const MAX_GUESTS: usize = 32;
 
@@ -263,7 +269,8 @@ struct Connection {
     hello: EndpointHello,
     /// Of the last event.
     last: Option<(Epoch, u64)>,
-    meter: BudgetMeter,
+    messages: BudgetMeter,
+    bytes: BudgetMeter,
     since: Instant,
 }
 
@@ -318,7 +325,8 @@ async fn greet(target: &Target) -> Result<Connection, CtlError> {
         writer,
         hello,
         last: None,
-        meter: BudgetMeter::new(MESSAGES, Millis(0)),
+        messages: BudgetMeter::new(MESSAGES, Millis(0)),
+        bytes: BudgetMeter::new(BYTES, Millis(0)),
         since: Instant::now(),
     })
 }
@@ -525,10 +533,12 @@ impl Driver {
         frame: &Decoded,
         fds: Vec<ReceivedFd>,
     ) -> Result<(), CtlError> {
-        if !connection.meter.start(millis(connection.since.elapsed())) {
-            return Err(CtlError::Protocol("too many messages"));
+        let now = millis(connection.since.elapsed());
+        // The size of a frame is limited to far less.
+        let size = u32::try_from(frame.body.len()).unwrap_or(u32::MAX);
+        if !connection.messages.spend(now, 1) || !connection.bytes.spend(now, size) {
+            return Err(CtlError::Protocol("it sends too much"));
         }
-        connection.meter.finish();
         let event = match frame.message().map_err(LinkError::from)? {
             None | Some(FromBackend::Unknown) => return Ok(()),
             Some(FromBackend::Ack { id, result }) => return self.answer(id, result, fds),
