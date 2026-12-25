@@ -8,10 +8,12 @@ use std::{
     time::Duration,
 };
 
-use berth_api::{AgentState, AgentStatus, Condition, StopReason};
+use berth_api::{AgentState, AgentStatus, Condition, Problem, StopReason};
+use berth_caps::Cap;
 use berth_host::ctl::{Closer, CtlClient, CtlEvent, CtlEvents};
 use berth_privd_proto::{ExitRecord, UnitState};
 use berth_service::{Backend, GuestRefusals};
+use berth_spec::FieldError;
 use berth_types::{Incarnation, Millis, UnixMillis, VmId};
 use berth_vmm_proto::{
     Ack, AgentCommand, AgentEvent, BackendError, ClientRole, EndpointHello, ExitInfo, GuestBudget,
@@ -55,6 +57,19 @@ pub struct Link {
 }
 
 impl Link {
+    /// Whether it belongs to this run of the VM and not to one before.
+    fn is_of(&self, unit: &UnitState) -> bool {
+        Some(self.run) == unit.incarnation
+    }
+
+    /// A proxy that comes back tells of the agent again if it knows one, and says nothing if not.
+    fn lose(&mut self, now: UnixMillis) {
+        (self.lost, self.since) = (true, now);
+        if self.agent.state != AgentState::Absent {
+            self.agent.state = AgentState::Lost;
+        }
+    }
+
     fn note(&mut self, event: VmmEvent) {
         match event {
             VmmEvent::Observed(observed) => {
@@ -205,11 +220,36 @@ impl Node {
         client.command(command, ANSWER).await
     }
 
+    /// Whether a VM that runs can do something. Its own VMM counts, which may be older than the one
+    /// that this node would start now.
+    pub fn check_cap(&self, unit: &UnitState, cap: Cap) -> Result<(), Problem> {
+        let state = self.state();
+        let link = state.links.get(&unit.vm).filter(|link| link.is_of(unit));
+        let client = link.map(|link| link.client.borrow());
+        let hello = client.and_then(|client| client.as_ref().map(CtlClient::hello));
+        let has = match hello {
+            Some(hello) if hello.caps.contains(&cap) => Ok(()),
+            Some(hello) => Err(cap.lack(&format!("the backend {}", hello.backend), None)),
+            None => self.platform.offer.has(cap),
+        };
+        has.map_err(|why| Problem::unsupported(vec![FieldError::unsupported("", why)]))
+    }
+
+    /// Whether somebody can ask the guest to shut down. If not, a stop would cut it off after the
+    /// caller was told that it is a graceful one.
+    pub fn check_graceful(&self, unit: &UnitState, graceful: Millis) -> Result<(), Problem> {
+        let hears = |link: &Link| link.is_of(unit) && link.agent.state == AgentState::Ready;
+        if graceful == Millis(0) || self.state().links.get(&unit.vm).is_some_and(hears) {
+            return Ok(());
+        }
+        self.check_cap(unit, Cap::AcpiShutdown)
+    }
+
     /// What only the VMM and the guest's agent know.
     pub fn link_status(&self, vm: VmId, unit: Option<&UnitState>) -> (AgentStatus, Vec<Condition>) {
         let state = self.state();
-        let run = unit.and_then(|unit| unit.incarnation);
-        let link = state.links.get(&vm).filter(|link| Some(link.run) == run);
+        let is_current = |link: &&Link| unit.is_some_and(|unit| link.is_of(unit));
+        let link = state.links.get(&vm).filter(is_current);
         let Some(link) = link else {
             return (AgentStatus::default(), Vec::new());
         };
@@ -321,7 +361,7 @@ async fn follow(
             CtlEvent::Back(_) => node.note_link(vm, run, |link| link.lost = false),
             CtlEvent::Lost => {
                 let now = node.deps.clock.now();
-                node.note_link(vm, run, |link| (link.lost, link.since) = (true, now));
+                node.note_link(vm, run, |link| link.lose(now));
                 // It may be the end of the VM, which a look at the unit tells.
                 node.changed.notify_one();
             }

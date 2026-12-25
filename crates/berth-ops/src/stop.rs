@@ -74,7 +74,9 @@ impl StopLadder {
             _ if left == Millis(0) => return self.climb(now, StopRung::Quit),
             StopRung::Agent => {
                 let shutdown = AgentCommand::Shutdown { reboot: false };
-                (Some(VmmCommand::Agent(shutdown)), ANSWER.min(left))
+                // Without a power button nobody else can ask, so a slow agent gets all the time.
+                let wait = if self.stop.acpi { ANSWER } else { left };
+                (Some(VmmCommand::Agent(shutdown)), wait.min(left))
             }
             StopRung::Acpi | StopRung::AcpiAgain if !self.stop.acpi => {
                 return self.climb(now, StopRung::Waiting);
@@ -318,6 +320,19 @@ mod tests {
         };
         let (said, _) = walk(STOP, &deaf);
         assert_eq!(said.last(), Some(&(Millis(90_000), "quit")));
+    }
+
+    #[test]
+    fn a_slow_agent_is_waited_for_if_nobody_else_can_ask() {
+        let mut ladder = ladder(LaunchStop {
+            acpi: false,
+            ..STOP
+        });
+        ladder.step(Millis(0), SagaIn::Begin);
+        assert_eq!(ladder.step(Millis(3_000), SagaIn::Tick), []);
+        let effects = ladder.step(Millis(4_000), SagaIn::VmmReply(Ok(Ack::Done)));
+        assert_eq!(effects, [Effect::Wait(Millis(86_000))]);
+        assert_eq!(ladder.rung(), StopRung::Waiting);
     }
 
     #[test]

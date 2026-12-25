@@ -3,15 +3,16 @@
 
 mod common;
 
-use berth_api::{OpState, Problem, ProblemCode};
-use berth_caps::Cap;
+use berth_api::{AgentState, OpState, Problem, ProblemCode};
+use berth_caps::{Cap, CapSet};
 use berth_fleet_core::{RefusalClass, ReserveReply};
-use berth_service::{PowerOptions, PowerVerb, WriteOptions};
+use berth_service::{DeleteOptions, PowerOptions, PowerVerb, StreamRequest, WriteOptions};
 use berth_spec::VmPhase;
 use berth_types::VmId;
+use berth_vmm_proto::{AgentEvent, VmmEvent};
 use serde_json::{Value, json};
 
-use common::{Node, World, create, id};
+use common::{Node, Proxy, World, create, id};
 
 async fn world_without<const N: usize>(caps: [Cap; N]) -> (World, Node) {
     let world = World::new();
@@ -36,6 +37,21 @@ impl Node {
         let operation = self.finished(&operation).await;
         assert_eq!(operation.state, OpState::Succeeded, "{operation:?}");
         Ok(())
+    }
+
+    async fn try_delete(&self, vm: VmId, power_off: bool) -> Result<(), Problem> {
+        let permit = self.on("vm.delete", vm).await;
+        let options = DeleteOptions {
+            power_off,
+            ..DeleteOptions::default()
+        };
+        let operation = self.vms.delete(&permit, options).await?;
+        assert_eq!(self.finished(&operation).await.error, None);
+        Ok(())
+    }
+
+    async fn operations(&self) -> usize {
+        self.vms.operations(&self.admin()).await.unwrap().len()
     }
 }
 
@@ -87,6 +103,97 @@ async fn a_node_leaves_what_it_does_not_know_to_others() {
         };
         assert_eq!(refusal.class, RefusalClass::Unsupported, "{refusal}");
     }
+}
+
+/// Nothing says that a VM may be cut off when a guest cannot be asked, so nobody may do it on the way.
+#[tokio::test]
+async fn a_vm_is_never_cut_off_without_a_word() {
+    let (_world, node) = world_without([Cap::AcpiShutdown]).await;
+    let vm = id(&node.create("web", json!({})).await);
+    let before = node.operations().await;
+    let problems = [
+        node.try_power(vm, PowerVerb::Stop, false).await,
+        node.try_power(vm, PowerVerb::Restart, false).await,
+        node.try_delete(vm, false).await,
+    ];
+    for problem in problems {
+        is_unsupported(&problem.unwrap_err(), "force it");
+    }
+    assert_eq!(node.vm(vm).await.status.phase, VmPhase::Running);
+    assert_eq!(node.operations().await, before);
+
+    node.try_power(vm, PowerVerb::Stop, true).await.unwrap();
+    // One that is down needs no power button.
+    node.try_delete(vm, false).await.unwrap();
+}
+
+#[tokio::test]
+async fn an_agent_can_be_asked_instead_of_a_power_button_while_it_is_there() {
+    let (world, node) = world_without([Cap::AcpiShutdown]).await;
+    let vm = id(&node.create("web", json!({})).await);
+    let all: CapSet = Cap::ALL.iter().copied().collect();
+    let without = &all - &[Cap::AcpiShutdown].into();
+    let agent_is = async |state| {
+        let is_so = async || (node.vm(vm).await.status.agent.state == state).then_some(());
+        node.eventually("the state of the agent is known", is_so)
+            .await;
+    };
+    let ready = || VmmEvent::Agent(AgentEvent::ready("1.0", "boot"));
+    let mut proxy = Proxy::with_caps(&world, vm, without.clone()).await;
+    proxy.tell(ready()).await;
+    agent_is(AgentState::Ready).await;
+
+    // The next proxy has yet to find the agent.
+    drop(proxy);
+    agent_is(AgentState::Lost).await;
+    let mut proxy = Proxy::with_caps(&world, vm, without).await;
+    let refused = node.try_power(vm, PowerVerb::Stop, false).await;
+    is_unsupported(&refused.unwrap_err(), "force it");
+    proxy.tell(ready()).await;
+    agent_is(AgentState::Ready).await;
+    node.try_power(vm, PowerVerb::Stop, false).await.unwrap();
+
+    // What the agent of the last run said is no word about the guest of this one.
+    node.try_power(vm, PowerVerb::Start, false).await.unwrap();
+    let refused = node.try_power(vm, PowerVerb::Stop, false).await;
+    is_unsupported(&refused.unwrap_err(), "force it");
+}
+
+#[tokio::test]
+async fn an_action_that_the_backend_lacks_is_refused_and_changes_nothing() {
+    let caps = [Cap::Reset, Cap::SerialConsole, Cap::VsockChannel];
+    let (_world, node) = world_without(caps).await;
+    let vm = id(&node.create("web", json!({})).await);
+    let before = node.operations().await;
+    let reset = node.try_power(vm, PowerVerb::Reset, false).await;
+    is_unsupported(&reset.unwrap_err(), "restart the VM");
+    for (request, text) in [
+        (StreamRequest::Console { replay_bytes: 0 }, "serial console"),
+        (StreamRequest::Connect { port: 22 }, "port 22 of the guest"),
+    ] {
+        let permit = node.on(request.op(), vm).await;
+        let refused = node.vms.stream(&permit, request).await.err().unwrap();
+        is_unsupported(&refused, text);
+    }
+    assert_eq!(node.operations().await, before);
+}
+
+/// After an update the node knows a newer backend than the one that still runs the VM.
+#[tokio::test]
+async fn the_vmm_that_runs_a_vm_says_what_it_can_do() {
+    let world = World::new();
+    let node = world.boot().await;
+    let vm = id(&node.create("web", json!({})).await);
+    let all: CapSet = Cap::ALL.iter().copied().collect();
+    let without = &all - &[Cap::SerialConsole].into();
+    let _proxy = Proxy::with_caps(&world, vm, without).await;
+    let permit = node.on("vm.console", vm).await;
+    node.eventually("the proxy is heard", async || {
+        let request = StreamRequest::Console { replay_bytes: 0 };
+        let refused = node.vms.stream(&permit, request).await.err()?;
+        (refused.code == ProblemCode::Unsupported).then_some(())
+    })
+    .await;
 }
 
 #[tokio::test]

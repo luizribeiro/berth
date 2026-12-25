@@ -6,6 +6,7 @@ use berth_api::{
     PatchVm, Problem, ProblemCode, PutVm, Vm, VmCreated,
 };
 use berth_auth::{Permit, Principal, Signed, Target};
+use berth_caps::Cap;
 use berth_fleet_core::VmRecord;
 use berth_ops::{Define, VmOp};
 use berth_service::{
@@ -57,16 +58,24 @@ impl Node {
                 return Ok(running.operation);
             }
         }
-        let is_up = self.unit(vm).await?.is_some();
+        let unit = self.unit(vm).await?;
         let node = self.clone();
         let begun = self.begin(vm, if_match, move |row| {
+            let is_up = unit.is_some();
             check_power(row.spec().run_strategy, verb, is_up)?;
+            match (verb, &unit) {
+                (PowerVerb::Reset, Some(unit)) => node.check_cap(unit, Cap::Reset)?,
+                (PowerVerb::Stop | PowerVerb::Restart, Some(unit)) => {
+                    node.check_graceful(unit, patience(row, &options))?;
+                }
+                (PowerVerb::Start, _) | (_, None) => {}
+            }
             let next = match verb {
                 PowerVerb::Start if !is_up => node.refreshed(row, true)?,
                 PowerVerb::Restart => node.refreshed(row, false)?,
                 _ => None,
             };
-            Ok(plan_power(row, verb, options, next, is_up))
+            Ok(plan_power(row, verb, &options, next, is_up))
         });
         begun.await.map(|begun| begun.operation)
     }
@@ -91,6 +100,10 @@ impl Node {
         let write = write.permitted_by(permit);
         let vm = permit.vm_id()?;
         let expected = write.if_match.as_deref().map(version).transpose()?;
+        let unit = self.unit(vm).await?;
+        // Nobody is there to say that the VM may be cut off when its time is over.
+        let is_system = permit.principal().is_none();
+        let node = self.clone();
         let begun: Begun = self
             .begin(vm, expected, move |row| {
                 check_manager(row, &write)?;
@@ -99,6 +112,9 @@ impl Node {
                 } else {
                     graceful(row.spec())
                 };
+                if let Some(unit) = unit.filter(|_| !is_system) {
+                    node.check_graceful(&unit, graceful)?;
+                }
                 let mut volumes = row.volumes();
                 for volume in &mut volumes {
                     let mut disks = row.definition.disks.values();
@@ -126,12 +142,20 @@ fn check_power(strategy: RunStrategy, verb: PowerVerb, is_up: bool) -> Result<()
     Err(Problem::new(ProblemCode::Conflict, detail))
 }
 
+/// How long the guest may take to shut down. Without any time nobody asks it.
+fn patience(row: &VmRow, options: &PowerOptions) -> Millis {
+    if options.force {
+        return Millis(0);
+    }
+    options.graceful.unwrap_or_else(|| graceful(row.spec()))
+}
+
 /// Changes the record to what the verb wants. `next` is the definition to start with, if that is
 /// another one.
 fn plan_power(
     row: &mut VmRow,
     verb: PowerVerb,
-    options: PowerOptions,
+    options: &PowerOptions,
     next: Option<Definition>,
     is_up: bool,
 ) -> Change {
@@ -164,11 +188,7 @@ fn plan_power(
         ..row.definition.since(Some(&before.definition))
     });
     let before = define.is_some().then_some(before);
-    let graceful = if options.force {
-        Millis(0)
-    } else {
-        options.graceful.unwrap_or_else(|| graceful(row.spec()))
-    };
+    let graceful = patience(row, options);
     let op = match verb {
         PowerVerb::Start => VmOp::Start { vm, define },
         PowerVerb::Stop => VmOp::Stop { vm, graceful },

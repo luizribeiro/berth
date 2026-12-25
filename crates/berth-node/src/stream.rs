@@ -20,9 +20,9 @@ const LAST_WORDS: Duration = Duration::from_secs(5);
 
 impl Node {
     pub async fn open(&self, vm: VmId, request: StreamRequest) -> Result<VmStream, Problem> {
-        if self.unit(vm).await?.is_none() {
+        let Some(unit) = self.unit(vm).await? else {
             return Err(Problem::new(ProblemCode::Conflict, "the VM is not running"));
-        }
+        };
         let is_framed = matches!(request, StreamRequest::Exec(_));
         let kind = match request {
             StreamRequest::Console { replay_bytes } => StreamKind::Serial {
@@ -32,6 +32,7 @@ impl Node {
             StreamRequest::Exec(request) => StreamKind::Exec(request),
             StreamRequest::Connect { port } => StreamKind::Connect { port },
         };
+        self.check_cap(&unit, kind.needs())?;
         let client = self.client(vm).await.map_err(vmm_problem)?;
         let stream = client.open_stream(kind).await.map_err(vmm_problem)?;
         let (guest_out, guest_in) = tokio::io::split(stream);
