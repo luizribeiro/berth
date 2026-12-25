@@ -56,12 +56,7 @@ pub(crate) async fn run(
     admit: Arc<dyn PeerAdmission>,
     door: mpsc::Sender<Incoming>,
 ) {
-    let host = Arc::new(Host {
-        key: *endpoint.id().as_bytes(),
-        admit,
-        door,
-        peers: Mutex::default(),
-    });
+    let host = Arc::new(Host::new(*endpoint.id().as_bytes(), admit, door));
     let strangers = Arc::new(Semaphore::new(STRANGERS));
     let mut connections = JoinSet::new();
     loop {
@@ -94,17 +89,17 @@ pub(crate) async fn run(
             };
             match end {
                 Ok(()) => connection.close(DONE, b""),
+                // Whoever refused the peer has told it.
                 Err(reason) => {
                     let peer = connection.remote_id();
                     tracing::info!(%peer, reason, "refused a peer");
-                    connection.close(REFUSED, reason.as_bytes());
                 }
             }
         });
     }
 }
 
-struct Host {
+pub(crate) struct Host {
     key: [u8; 32],
     admit: Arc<dyn PeerAdmission>,
     door: mpsc::Sender<Incoming>,
@@ -115,9 +110,28 @@ struct Host {
 type PeerId = String;
 
 impl Host {
-    /// Hands out the peer's streams until the connection ends, or says why the peer has to go.
-    async fn receive(&self, connection: &Connection, visit: &Visit) -> Result<(), String> {
-        let _counted = self.count(visit.admitted)?;
+    pub(crate) fn new(
+        key: [u8; 32],
+        admit: Arc<dyn PeerAdmission>,
+        door: mpsc::Sender<Incoming>,
+    ) -> Self {
+        Self {
+            key,
+            admit,
+            door,
+            peers: Mutex::default(),
+        }
+    }
+
+    /// Hands out the peer's streams until the connection ends. If the peer has to go, it has been
+    /// told why, and the connection is closed.
+    pub(crate) async fn receive(
+        &self,
+        connection: &Connection,
+        visit: &Visit,
+    ) -> Result<(), String> {
+        let _counted = (self.count(visit.admitted))
+            .inspect_err(|reason| connection.close(REFUSED, reason.as_bytes()))?;
         tokio::select! {
             () = self.streams(connection, visit.admitted) => Ok(()),
             reason = self.watch(connection, visit) => Err(reason.into()),
@@ -147,6 +161,9 @@ impl Host {
         loop {
             ticks.tick().await;
             if let Some(reason) = visit.is_over(&*self.admit, connection.remote_id().as_bytes()) {
+                // Before `streams` ends and drops a stream that waits at the door. Its peer would
+                // hear of the end of the stream first.
+                connection.close(REFUSED, reason.as_bytes());
                 return reason;
             }
         }

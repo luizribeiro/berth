@@ -11,13 +11,16 @@ use berth_fleet_core::{Admitted, HelloAudience, InviteGrant, NodeAddr, Removed};
 use berth_transport::{
     ALPN, Connection, DialError, HelloSource, Incoming, NoHello, PathInfo, PeerIdentity,
 };
-use iroh::{Endpoint, EndpointAddr, RelayMode, endpoint::presets};
+use iroh::{Endpoint, EndpointAddr, RelayMode, TransportAddr, endpoint::presets};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
-    time::timeout,
+    time::{sleep, timeout},
 };
 
-use crate::{IrohConfig, IrohTransport, PathPolicy, endpoint_key};
+use crate::{
+    IrohConfig, IrohTransport, PathPolicy, endpoint_key, greeting,
+    listen::{Door, Host},
+};
 
 #[path = "../../berth-transport/tests/fleet/mod.rs"]
 mod fleet;
@@ -165,6 +168,89 @@ async fn strangers_are_told_why_they_may_not_enter() {
     refusal(dial(&client(fleet.device(77)).await, &home.addr).await);
 }
 
+async fn endpoint(n: u8) -> Endpoint {
+    let builder = Endpoint::builder(presets::Minimal)
+        .secret_key([n; 32].into())
+        .relay_mode(RelayMode::Disabled)
+        .alpns(vec![ALPN.to_vec()])
+        .clear_ip_transports()
+        .bind_addr("127.0.0.1:0");
+    builder.unwrap().bind().await.unwrap()
+}
+
+fn address(of: &Endpoint) -> EndpointAddr {
+    let direct = of.bound_sockets().into_iter().map(TransportAddr::Ip);
+    EndpointAddr::from_parts(of.id(), direct)
+}
+
+/// The end of the stream would tell the peer nothing if it came first. Which one does is a race if
+/// `receive` leaves the order to chance, so one try shows little.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refusal_comes_before_the_end_of_the_greeting() {
+    let fleet = new_fleet();
+    let (home, stranger) = (endpoint(HOME).await, endpoint(99).await);
+    let to = address(&home);
+    let (admission, me) = (fleet.admission(), transport_key(HOME));
+    for _ in 0..100 {
+        let (accepted, connection) = tokio::join!(
+            async { home.accept().await.unwrap().await.unwrap() },
+            async { stranger.connect(to.clone(), ALPN).await.unwrap() },
+        );
+        let (told, refused) = tokio::join!(
+            greeting::introduce(&connection, None),
+            greeting::receive(&accepted, &me, &*admission),
+        );
+        let said = refused.map(|_| ()).unwrap_err();
+        let told = told.unwrap_err();
+        assert!(
+            matches!(&told, DialError::NotAdmitted(reason) if *reason == said),
+            "{told:?}"
+        );
+    }
+}
+
+/// Dropping the stream ends it, so `receive` has to say why before that.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_removed_peer_hears_why_on_a_stream_that_nobody_took() {
+    let fleet = new_fleet();
+    let (home, attic) = (endpoint(HOME).await, endpoint(ATTIC).await);
+    let to = address(&home);
+    let (admission, me) = (fleet.admission(), transport_key(HOME));
+    let (accepted, connection) = tokio::join!(
+        async { home.accept().await.unwrap().await.unwrap() },
+        async { attic.connect(to, ALPN).await.unwrap() },
+    );
+    let (told, visit) = tokio::join!(
+        greeting::introduce(&connection, None),
+        greeting::receive(&accepted, &me, &*admission),
+    );
+    told.unwrap();
+    let visit = visit.map_err(|reason| panic!("{reason}")).unwrap();
+
+    let (_door, sender) = Door::new();
+    let mut streams = Vec::new();
+    for _ in 0..=sender.max_capacity() {
+        let (mut send, receive) = connection.open_bi().await.unwrap();
+        send.write_all(b"x").await.unwrap();
+        streams.push((send, receive));
+    }
+    let host = Host::new(me, admission, sender.clone());
+    let remove = async {
+        while sender.capacity() > 0 {
+            sleep(Duration::from_millis(10)).await;
+        }
+        // For the last stream, which finds the door full.
+        sleep(Duration::from_millis(100)).await;
+        fleet.bury(Removed::Node(node(ATTIC)));
+    };
+    let (gone, ()) = tokio::join!(host.receive(&accepted, &visit), remove);
+    assert!(gone.is_err());
+    let (_, last) = streams.last_mut().unwrap();
+    let end = timeout(Duration::from_secs(5), last.read_to_end(1)).await;
+    let end = format!("{:?}", end.unwrap());
+    assert!(end.contains("no longer a member"), "{end}");
+}
+
 #[tokio::test]
 async fn an_invite_reaches_only_the_home_node() {
     let fleet = new_fleet();
@@ -193,7 +279,7 @@ async fn an_invited_peer_leaves_when_its_invite_ends() {
 async fn ends(connection: &dyn Connection) {
     let end = async {
         while echo(connection).await.is_ok() {
-            tokio::time::sleep(Duration::from_millis(50)).await;
+            sleep(Duration::from_millis(50)).await;
         }
     };
     timeout(Duration::from_secs(5), end).await.unwrap();
@@ -211,7 +297,8 @@ async fn a_revoked_device_loses_its_connection_and_gets_no_other() {
 
     fleet.bury(Removed::Key(device(LAPTOP)));
     let end = timeout(Duration::from_secs(5), open.read_u8()).await;
-    assert!(end.unwrap().is_err());
+    let end = format!("{:?}", end.unwrap().unwrap_err());
+    assert!(end.contains("no longer a member"), "{end}");
     refusal(dial(&laptop, &home.addr).await);
 }
 
@@ -328,7 +415,7 @@ async fn a_peer_that_speaks_something_else_is_refused_at_once() {
     let direct = home.addr.direct.iter().copied();
     let to = EndpointAddr::from_parts(
         iroh::PublicKey::from_bytes(&home.addr.transport_key).unwrap(),
-        direct.map(iroh::TransportAddr::Ip),
+        direct.map(TransportAddr::Ip),
     );
     let connection = endpoint.connect(to, ALPN).await.unwrap();
     let (mut send, _receive) = connection.open_bi().await.unwrap();

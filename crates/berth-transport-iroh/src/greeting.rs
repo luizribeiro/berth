@@ -13,6 +13,8 @@ use tokio::{
     time::timeout,
 };
 
+use crate::REFUSED;
+
 const WELCOME: u8 = 1;
 
 /// A signature and a key are added to the payload.
@@ -49,15 +51,18 @@ pub(crate) async fn introduce(
     }
 }
 
-/// Whom the connection belongs to, or what to tell the peer before closing it.
+/// Whom the connection belongs to. If the peer may not enter, it has been told why, and the
+/// connection is closed.
 pub(crate) async fn receive(
     connection: &Connection,
     me: &[u8; 32],
     admission: &dyn PeerAdmission,
 ) -> Result<Visit, String> {
     let key = *connection.remote_id().as_bytes();
+    let mut streams = None;
     let exchange = async {
-        let (mut send, mut receive) = connection.accept_bi().await.map_err(|e| e.to_string())?;
+        let accepted = connection.accept_bi().await.map_err(|e| e.to_string())?;
+        let (send, receive) = streams.insert(accepted);
         let length = receive.read_u32().await.map_err(|e| e.to_string())?;
         let visit = match usize::try_from(length) {
             Ok(length) if length <= MAX_LEN => {
@@ -73,9 +78,14 @@ pub(crate) async fn receive(
         send.write_u8(WELCOME).await.map_err(|e| e.to_string())?;
         Ok(visit)
     };
-    timeout(PATIENCE, exchange)
+    let greeting: Result<_, String> = timeout(PATIENCE, exchange)
         .await
-        .unwrap_or_else(|_| Err("no greeting in time".into()))
+        .unwrap_or_else(|_| Err("no greeting in time".into()));
+    if let Err(reason) = &greeting {
+        // Dropping the streams ends them, and a peer that hears of the end first never asks why.
+        connection.close(REFUSED, reason.as_bytes());
+    }
+    greeting
 }
 
 fn decide(
