@@ -68,12 +68,17 @@ pub struct CpuFacts {
     pub threads: u16,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// What one VM can have at most, as its spec counts it: the disk with what cloud-init should do comes
+/// on top. A limit that an older node does not state reads as 0, so nobody counts on what it never
+/// said.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(default)]
 pub struct Limits {
     pub max_vcpus: u16,
     pub max_memory: MiB,
-    pub max_vms: Option<u32>,
+    pub max_disks: u16,
+    pub max_nics: u16,
 }
 
 #[cfg(test)]
@@ -83,10 +88,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn facts_from_a_newer_release_still_parse() {
-        let limits = r#"{"max_vcpus":8,"max_memory":4096,"max_vms":null,"max_queues":4}"#;
-        let limits: Limits = serde_json::from_str(limits).unwrap();
+    fn limits_of_another_release_still_parse() {
+        let newer =
+            r#"{"max_vcpus":8,"max_memory":4096,"max_disks":2,"max_nics":1,"max_queues":4}"#;
+        let limits: Limits = serde_json::from_str(newer).unwrap();
         assert_eq!(limits.max_memory, MiB(4096));
+        let older = r#"{"max_vcpus":8,"max_memory":4096}"#;
+        let limits: Limits = serde_json::from_str(older).unwrap();
+        assert_eq!((limits.max_vcpus, limits.max_nics), (8, 0));
     }
 
     proptest! {

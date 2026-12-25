@@ -824,6 +824,9 @@
           "abi.disk-serial",
           "abi.smbios",
           "identity.vmgenid",
+          "disk.overlay",
+          "boot.order",
+          "cpu.models",
           "stop.acpi",
           "lifecycle.pause",
           "lifecycle.reset",
@@ -1847,7 +1850,7 @@
             "type": "string"
           },
           "path": {
-            "description": "Dotted path from the spec's root, such as `disks.root.size`.",
+            "description": "Dotted path from the spec's root, such as `disks.root.size`. Empty for the whole object.",
             "type": "string"
           }
         },

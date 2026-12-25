@@ -12,7 +12,7 @@ use rand_core::CryptoRng;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::{CpuModel, VmClass, VmSpec};
+use crate::{CpuModel, FirmwareKind, VmClass, VmSpec};
 
 /// A spec with every choice made: the only input of lowering besides platform facts.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -26,6 +26,7 @@ pub struct ResolvedVmSpec {
     pub vcpus: u16,
     pub cpu_model: CpuModel,
     pub memory: MiB,
+    pub firmware: FirmwareKind,
     pub nvram: VolumeId,
     pub seed: Option<VolumeId>,
     pub disks: Vec<ResolvedDisk>,

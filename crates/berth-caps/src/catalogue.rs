@@ -10,14 +10,30 @@ pub fn known_caps<'de, D: Deserializer<'de>>(deserializer: D) -> Result<CapSet, 
     Ok(keys.iter().filter_map(|key| key.parse().ok()).collect())
 }
 
+/// Like [`known_caps`], for pairs.
+pub(crate) fn known_pairs<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Vec<(Cap, Cap)>, D::Error> {
+    let pairs = Vec::<(String, String)>::deserialize(deserializer)?;
+    let known = pairs
+        .iter()
+        .filter_map(|(first, second)| Some((first.parse().ok()?, second.parse().ok()?)));
+    Ok(known.collect())
+}
+
 pub struct CapMeta {
     pub requires: &'static [Cap],
     pub doc: &'static str,
+    /// What a backend without it does, to follow its name.
+    pub lacks: &'static str,
+    /// What somebody can do who needed it.
+    pub instead: Option<&'static str>,
 }
 
 /// Generates [`Cap`]. The key is the capability's wire name and the id of its conformance group.
 macro_rules! caps {
-    ($($variant:ident => $key:literal [$($requires:ident),*], $doc:literal;)*) => {
+    ($($variant:ident => $key:literal [$($requires:ident),*], $doc:literal,
+        lacks $lacks:literal, instead $instead:expr;)*) => {
         berth_types::keyed_enum!(
             #[non_exhaustive]
             Cap {
@@ -31,6 +47,8 @@ macro_rules! caps {
                     $(Self::$variant => &CapMeta {
                         requires: &[$(Self::$requires),*],
                         doc: $doc,
+                        lacks: $lacks,
+                        instead: $instead,
                     },)*
                 }
             }
@@ -38,22 +56,59 @@ macro_rules! caps {
     };
 }
 
+impl Cap {
+    /// A sentence for a person: what is missing, why, and what to do about it. `who` lacks it.
+    pub fn lack(self, who: &str, why: Option<&str>) -> String {
+        let CapMeta { lacks, instead, .. } = self.meta();
+        let why = why.map_or_else(String::new, |why| format!(" on this host: {why}"));
+        let instead = instead.map_or_else(String::new, |instead| format!("; {instead}"));
+        format!("{who} {lacks}{why}{instead}")
+    }
+}
+
 caps! {
-    BootUefi => "boot.uefi" [], "The guest boots through UEFI firmware.";
-    PersistentNvram => "nvram.persistent" [BootUefi], "UEFI variables survive a restart.";
-    DirectKernel => "boot.direct-kernel" [], "The VMM loads a kernel without firmware.";
-    SerialConsole => "console.serial" [], "A serial console the host can read and write.";
-    StableMac => "abi.mac" [], "The guest sees the MAC address from its identity.";
-    DiskSerial => "abi.disk-serial" [], "The guest sees the disk serial from its identity.";
-    SmbiosIdentity => "abi.smbios" [], "The guest sees the SMBIOS UUID from its identity.";
-    VmGenId => "identity.vmgenid" [], "The guest sees a VM generation id.";
-    AcpiShutdown => "stop.acpi" [], "The ACPI power button asks the guest to shut down.";
-    Pause => "lifecycle.pause" [], "The guest can be paused and resumed.";
-    Reset => "lifecycle.reset" [], "The guest can be reset without restarting the VMM.";
-    VsockChannel => "guest-channel.vsock" [], "The host reaches vsock ports in the guest.";
+    BootUefi => "boot.uefi" [], "The guest boots through UEFI firmware.",
+        lacks "cannot boot a guest through UEFI firmware", instead None;
+    PersistentNvram => "nvram.persistent" [BootUefi], "UEFI variables survive a restart.",
+        lacks "forgets the UEFI variables of a guest when it stops", instead None;
+    DirectKernel => "boot.direct-kernel" [], "The VMM loads a kernel without firmware.",
+        lacks "cannot load a kernel without firmware", instead None;
+    SerialConsole => "console.serial" [], "A serial console the host can read and write.",
+        lacks "has no serial console", instead Some("log in over SSH");
+    StableMac => "abi.mac" [], "The guest sees the MAC address from its identity.",
+        lacks "cannot give a guest a MAC address that stays the same", instead None;
+    DiskSerial => "abi.disk-serial" [], "The guest sees the disk serial from its identity.",
+        lacks "cannot give a disk the serial number that the guest knows it by", instead None;
+    SmbiosIdentity => "abi.smbios" [], "The guest sees the SMBIOS UUID from its identity.",
+        lacks "cannot give a guest an SMBIOS UUID that stays the same", instead None;
+    VmGenId => "identity.vmgenid" [], "The guest sees a VM generation id.",
+        lacks "cannot tell a guest that it is a copy (VM generation id)", instead None;
+    DiskOverlay => "disk.overlay" [],
+        "A disk can hold only what differs from an image (qcow2).",
+        lacks "cannot give a guest a disk that starts from an image",
+        instead None;
+    BootOrder => "boot.order" [BootUefi], "The spec says which disk the guest boots from.",
+        lacks "cannot choose the disk that a guest boots from",
+        instead Some("leave out bootOrder, and the first disk with a boot loader is used");
+    CpuModels => "cpu.models" [], "The guest sees the CPU model that the spec names.",
+        lacks "cannot give a guest another CPU model than that of the host",
+        instead Some("leave out cpu.model");
+    AcpiShutdown => "stop.acpi" [], "The ACPI power button asks the guest to shut down.",
+        lacks "cannot press the power button of a guest",
+        instead Some("shut the guest down from inside, or force it, which is like pulling the plug");
+    Pause => "lifecycle.pause" [], "The guest can be paused and resumed.",
+        lacks "cannot pause a guest", instead None;
+    Reset => "lifecycle.reset" [], "The guest can be reset without restarting the VMM.",
+        lacks "cannot reset a guest", instead Some("restart the VM");
+    VsockChannel => "guest-channel.vsock" [], "The host reaches vsock ports in the guest.",
+        lacks "has no channel to the agent in a guest",
+        instead Some("forward a port to port 22 of the guest and use ssh");
     ReadoptAfterControllerCrash => "lifecycle.readopt" [],
-        "A new controller can take over a running VMM.";
-    GuestPanicEvent => "stop.cause.panic" [], "A guest panic is reported as such.";
+        "A new controller can take over a running VMM.",
+        lacks "loses its VMs when berth restarts", instead None;
+    GuestPanicEvent => "stop.cause.panic" [], "A guest panic is reported as such.",
+        lacks "cannot tell a crash of a guest from a shutdown",
+        instead Some("set runStrategy to manual, or to always for a VM that is no sandbox");
 }
 
 #[cfg(test)]

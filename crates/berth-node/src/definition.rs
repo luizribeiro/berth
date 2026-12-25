@@ -137,6 +137,7 @@ impl Definition {
             vcpus: spec.cpu.vcpus,
             cpu_model: spec.cpu.model.clone(),
             memory: spec.memory.mib,
+            firmware: self.spec.firmware.kind,
             nvram: self.nvram,
             seed: self.seed,
             disks: disks.collect::<Result<_, Problem>>()?,

@@ -1,0 +1,274 @@
+//! Which capabilities a spec asks for. Placement, the node and the backends all start from here.
+
+use berth_caps::{Cap, Needs, Rejection};
+use berth_types::{Arch, DeviceSlot, MiB};
+
+use crate::{
+    CpuModel, CpuSpec, DiskSource, DiskSpec, FieldError, FirmwareKind, FirmwareSpec, MemorySpec,
+    NicSpec, ResolvedDisk, ResolvedNic, ResolvedVmSpec, RunStrategy, StopPolicy, VmSpec,
+};
+
+/// Every pattern here names all fields, so that a new one does not compile before somebody has
+/// decided what it needs of a backend.
+impl VmSpec {
+    pub fn needs(&self) -> Needs {
+        let Self {
+            class: _,
+            arch,
+            cpu: CpuSpec { vcpus, model },
+            memory: MemorySpec { mib },
+            firmware:
+                FirmwareSpec {
+                    kind,
+                    // No release has it yet, so `validate` refuses it.
+                    secure_boot: _,
+                },
+            disks,
+            nics,
+            // A disk like any other to the backend.
+            cloud_init: _,
+            run_strategy,
+            // Without a power button, whoever stops the VM is asked to force it.
+            stop: StopPolicy {
+                graceful_timeout_seconds: _,
+            },
+            // Up to the host's service manager.
+            autostart: _,
+            ttl_seconds: _,
+            // Says which node, and not what the node has to be able to do.
+            placement: _,
+            delegate,
+        } = self;
+        let mut needs = hardware(&Hardware {
+            arch: *arch,
+            vcpus: *vcpus,
+            memory: *mib,
+            cpu_model: model,
+            firmware: *kind,
+        });
+        for (name, disk) in disks {
+            let DiskSpec {
+                source,
+                // Made by berth, whatever the backend is.
+                size: _,
+                storage: _,
+                // Every VMM can attach a disk so. Conformance writes to one from a guest.
+                read_only: _,
+                boot_order,
+            } = disk;
+            let is_overlay = match source {
+                DiskSource::Image(_) => true,
+                // The node that has the volume knows what is under it, and asks for the resolved disk.
+                DiskSource::Volume(_) | DiskSource::Blank => false,
+            };
+            add_disk(&mut needs, name.as_str(), boot_order.is_some(), is_overlay);
+        }
+        for (name, nic) in nics {
+            let NicSpec {
+                // A choice among berth's own networks.
+                network: _,
+                // Chosen or not, the guest sees one that stays the same.
+                mac: _,
+                // Carried by a process of berth's own.
+                forwards: _,
+            } = nic;
+            add_nic(&mut needs, name.as_str());
+        }
+        match run_strategy {
+            RunStrategy::RerunOnFailure => needs.ask(Cap::GuestPanicEvent, "runStrategy"),
+            RunStrategy::Always | RunStrategy::Manual | RunStrategy::Halted => {}
+        }
+        if delegate.is_some() {
+            needs.ask(Cap::VsockChannel, "delegate");
+        }
+        needs
+    }
+}
+
+impl ResolvedVmSpec {
+    /// The same as [`VmSpec::needs`] for everything that a guest sees. How the VM is run is not part
+    /// of a resolved spec.
+    pub fn needs(&self) -> Needs {
+        let Self {
+            vm: _,
+            name: _,
+            generation: _,
+            class: _,
+            arch,
+            vcpus,
+            cpu_model,
+            memory,
+            firmware,
+            nvram: _,
+            // Comes on top of every limit.
+            seed: _,
+            disks,
+            nics,
+            identity: _,
+        } = self;
+        let mut needs = hardware(&Hardware {
+            arch: Some(*arch),
+            vcpus: *vcpus,
+            memory: *memory,
+            cpu_model,
+            firmware: *firmware,
+        });
+        for disk in disks {
+            let ResolvedDisk {
+                slot,
+                volume: _,
+                // Follows from `base`.
+                format: _,
+                base,
+                size: _,
+                read_only: _,
+                boot_order,
+            } = disk;
+            add_disk(
+                &mut needs,
+                name_of(slot),
+                boot_order.is_some(),
+                base.is_some(),
+            );
+        }
+        for nic in nics {
+            let ResolvedNic { slot, forwards: _ } = nic;
+            add_nic(&mut needs, name_of(slot));
+        }
+        needs
+    }
+}
+
+impl From<Rejection> for FieldError {
+    fn from(rejection: Rejection) -> Self {
+        Self::unsupported(rejection.path, rejection.hint)
+    }
+}
+
+struct Hardware<'a> {
+    arch: Option<Arch>,
+    vcpus: u16,
+    memory: MiB,
+    cpu_model: &'a CpuModel,
+    firmware: FirmwareKind,
+}
+
+fn hardware(hardware: &Hardware<'_>) -> Needs {
+    let mut needs = Needs {
+        arch: hardware.arch,
+        vcpus: hardware.vcpus,
+        memory: hardware.memory,
+        ..Needs::default()
+    };
+    match hardware.firmware {
+        FirmwareKind::Uefi => {
+            needs.ask(Cap::BootUefi, "firmware.kind");
+            needs.ask(Cap::PersistentNvram, "firmware.kind");
+        }
+    }
+    // Every VM has an identity, and no field turns it off.
+    needs.ask(Cap::SmbiosIdentity, "");
+    needs.ask(Cap::VmGenId, "");
+    // A VM goes on when berthd restarts.
+    needs.ask(Cap::ReadoptAfterControllerCrash, "");
+    match hardware.cpu_model {
+        CpuModel::Host => {}
+        CpuModel::Named(model) => {
+            needs.ask(Cap::CpuModels, "cpu.model");
+            needs.cpu_model = Some(model.clone());
+        }
+    }
+    needs
+}
+
+fn add_disk(needs: &mut Needs, name: &str, ordered: bool, is_overlay: bool) {
+    needs.disks = needs.disks.saturating_add(1);
+    needs.ask(Cap::DiskSerial, format!("disks.{name}"));
+    if is_overlay {
+        needs.ask(Cap::DiskOverlay, format!("disks.{name}.source"));
+    }
+    if ordered {
+        needs.ask(Cap::BootOrder, format!("disks.{name}.bootOrder"));
+    }
+}
+
+fn add_nic(needs: &mut Needs, name: &str) {
+    needs.nics = needs.nics.saturating_add(1);
+    needs.ask(Cap::StableMac, format!("nics.{name}"));
+}
+
+/// The name in the spec of the disk or network interface in a slot.
+fn name_of(slot: &DeviceSlot) -> &str {
+    let slot = slot.as_str();
+    slot.split_once('-').map_or(slot, |(_, name)| name)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+
+    use serde_json::json;
+
+    use super::*;
+
+    fn needs(spec: serde_json::Value) -> Needs {
+        serde_json::from_value::<VmSpec>(spec).unwrap().needs()
+    }
+
+    #[test]
+    fn each_field_asks_for_its_own_capability() {
+        let plain = needs(json!({}));
+        let base: BTreeSet<_> = plain.caps.keys().copied().collect();
+        assert_eq!((plain.arch, plain.cpu_model), (None, None));
+        for (spec, cap, field) in [
+            (
+                json!({ "disks": { "root": { "source": "blank" } } }),
+                Cap::DiskSerial,
+                "disks.root",
+            ),
+            (json!({ "nics": { "lan": {} } }), Cap::StableMac, "nics.lan"),
+            (
+                json!({ "cpu": { "model": { "named": "EPYC-v4" } } }),
+                Cap::CpuModels,
+                "cpu.model",
+            ),
+            (
+                json!({ "runStrategy": "rerunOnFailure" }),
+                Cap::GuestPanicEvent,
+                "runStrategy",
+            ),
+            (
+                json!({ "delegate": { "privileges": ["vm.create"] } }),
+                Cap::VsockChannel,
+                "delegate",
+            ),
+        ] {
+            let needs = needs(spec);
+            let more: Vec<_> = needs
+                .caps
+                .iter()
+                .filter(|(cap, _)| !base.contains(cap))
+                .map(|(cap, field)| (*cap, field.as_str()))
+                .collect();
+            assert_eq!(more, [(cap, field)]);
+        }
+    }
+
+    #[test]
+    fn the_first_disk_that_asks_is_named() {
+        let blank = json!({ "source": "blank" });
+        let first = json!({ "source": "blank", "bootOrder": 1 });
+        let needs = needs(json!({ "disks": { "a": blank, "b": first, "c": first } }));
+        assert_eq!(needs.disks, 3);
+        assert_eq!(needs.caps[&Cap::DiskSerial], "disks.a");
+        assert_eq!(needs.caps[&Cap::BootOrder], "disks.b.bootOrder");
+        assert!(!needs.caps.contains_key(&Cap::DiskOverlay));
+    }
+
+    #[test]
+    fn a_disk_from_an_image_asks_for_an_overlay() {
+        let image = json!({ "source": { "image": "debian13" } });
+        let needs = needs(json!({ "disks": { "root": image } }));
+        assert_eq!(needs.caps[&Cap::DiskOverlay], "disks.root.source");
+    }
+}

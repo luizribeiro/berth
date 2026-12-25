@@ -759,9 +759,7 @@ impl Checker {
         }
         let cut_off = state.blind || state.lost || state.exiting.is_some();
         let legal = match &error.kind {
-            ErrorKind::Unsupported(cap) => {
-                command.needs() == Some(*cap) && !self.report.caps.contains(cap)
-            }
+            ErrorKind::Unsupported(cap) => command.needs() == Some(*cap) && !self.usable(*cap),
             ErrorKind::Unavailable { cap, .. } => {
                 command.needs() == Some(*cap) && self.report.unavailable.contains_key(cap)
             }

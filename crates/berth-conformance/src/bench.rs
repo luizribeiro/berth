@@ -10,8 +10,8 @@ use std::{
 use anyhow::{Context, anyhow, bail};
 use berth_caps::CapReport;
 use berth_spec::{
-    CpuModel, GuestAbi, GuestIdentity, ResolvedDisk, ResolvedForward, ResolvedNic, ResolvedVmSpec,
-    VmClass,
+    CpuModel, FirmwareKind, GuestAbi, GuestIdentity, ResolvedDisk, ResolvedForward, ResolvedNic,
+    ResolvedVmSpec, VmClass,
 };
 use berth_translate::{
     CodecIn, EndpointIn, FdToken, Translate,
@@ -126,6 +126,7 @@ impl Shape {
             vcpus: 2,
             cpu_model: CpuModel::Host,
             memory: MiB(256),
+            firmware: FirmwareKind::Uefi,
             nvram: volume("nvram"),
             seed: None,
             disks,

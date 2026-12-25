@@ -44,14 +44,27 @@ pub mod code {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct FieldError {
-    /// Dotted path from the spec's root, such as `disks.root.size`.
+    /// Dotted path from the spec's root, such as `disks.root.size`. Empty for the whole object.
     pub path: String,
     pub code: String,
     pub message: String,
 }
 
+impl FieldError {
+    pub fn unsupported(path: impl Into<String>, message: impl Into<String>) -> Self {
+        Self {
+            path: path.into(),
+            code: code::UNSUPPORTED.to_owned(),
+            message: message.into(),
+        }
+    }
+}
+
 impl fmt::Display for FieldError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.path.is_empty() {
+            return f.write_str(&self.message);
+        }
         write!(f, "{}: {}", self.path, self.message)
     }
 }

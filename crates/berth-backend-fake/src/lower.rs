@@ -23,6 +23,9 @@ pub enum Mood {
     Adversarial { seed: u64 },
 }
 
+/// Any other name of a CPU model is refused, as it is everywhere.
+const CPU_MODELS: [&str; 2] = ["EPYC-v4", "Fake-v1"];
+
 /// Arguments in a style of its own.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FakePlan {
@@ -133,14 +136,17 @@ impl Lower for FakeLower {
             limits: berth_caps::Limits {
                 max_vcpus: host.cpu.threads,
                 max_memory: host.memory,
-                max_vms: None,
+                max_disks: 16,
+                max_nics: 1,
             },
             native: (),
         })
     }
 
     fn declared(facts: &PlatformFacts) -> CapReport {
-        CapReport::new(caps(), facts.limits)
+        let mut report = CapReport::new(caps(), facts.limits);
+        report.cpu_models = CPU_MODELS.map(str::to_owned).into();
+        report
     }
 
     fn lower(input: &LowerInput<'_, ()>) -> Result<LaunchPlan<FakePlan>, Rejections> {
@@ -216,7 +222,6 @@ impl Lower for FakeLower {
                 cpu_weight: 100,
             },
             stop: StopHints {
-                acpi: true,
                 quit_grace: Millis(5_000),
             },
             bringup_timeout: Millis(60_000),

@@ -8,6 +8,7 @@ use crate::{Cap, CapSet};
 /// One reason a backend cannot run a spec, tied to the field that asked for it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Rejection {
+    /// Empty when no change to the VM would help.
     pub path: String,
     pub needs: Need,
     pub hint: String,
@@ -25,6 +26,8 @@ pub enum Need {
         name: String,
         max: u64,
     },
+    /// The guest can have this CPU model on another host.
+    CpuModel(String),
     /// What the operator must change on the host.
     HostConfig(String),
     /// The resolved spec contradicts itself, which is a mistake in berth.
@@ -56,7 +59,10 @@ impl fmt::Display for Rejections {
             if index > 0 {
                 f.write_str("; ")?;
             }
-            write!(f, "{}: {}", rejection.path, rejection.hint)?;
+            if !rejection.path.is_empty() {
+                write!(f, "{}: ", rejection.path)?;
+            }
+            f.write_str(&rejection.hint)?;
         }
         Ok(())
     }

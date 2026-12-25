@@ -1,4 +1,6 @@
-use berth_caps::{Cap, CapReport, CapSet, HostFacts, Need, PlatformFacts, Rejections};
+use berth_caps::{
+    Cap, CapReport, CapSet, HostFacts, Need, PlatformFacts, Rejections, Unavailability,
+};
 use berth_lower::{
     Arg, BundleProgram, ControlPlan, HostForward, LaunchLimits, LaunchPlan, LaunchProcess,
     LaunchResource, LaunchResourceKind, Lower, LowerInput, NativePlan, NetProcess, Probe,
@@ -85,14 +87,33 @@ impl NativePlan for QemuArgv {
     }
 
     fn caps(&self) -> CapSet {
-        caps()
+        // A VM may claim only what its host has, and a host can lack the named models. Once a VM
+        // runs, nobody can ask it for either of these.
+        let decided = [Cap::BootOrder, Cap::CpuModels].into();
+        &CapSet::from(CAPS) - &decided
     }
 }
 
-fn caps() -> CapSet {
-    let caps = Cap::ALL.iter().copied();
-    caps.filter(|cap| *cap != Cap::DirectKernel).collect()
-}
+/// Only what this file does and a conformance case has shown. A capability that is not here is
+/// refused, which costs its user a sentence.
+const CAPS: [Cap; 16] = [
+    Cap::BootUefi,
+    Cap::PersistentNvram,
+    Cap::SerialConsole,
+    Cap::StableMac,
+    Cap::DiskSerial,
+    Cap::SmbiosIdentity,
+    Cap::VmGenId,
+    Cap::DiskOverlay,
+    Cap::BootOrder,
+    Cap::CpuModels,
+    Cap::AcpiShutdown,
+    Cap::Pause,
+    Cap::Reset,
+    Cap::VsockChannel,
+    Cap::ReadoptAfterControllerCrash,
+    Cap::GuestPanicEvent,
+];
 
 impl Lower for QemuLower {
     const ID: &'static str = "qemu";
@@ -105,12 +126,26 @@ impl Lower for QemuLower {
     }
 
     fn declared(facts: &PlatformFacts<QemuFacts>) -> CapReport {
-        CapReport::new(caps(), facts.limits)
+        let mut report = CapReport::new(CAPS.into(), facts.limits);
+        report.blocked = blocked(facts);
+        match &facts.native.cpu_models {
+            Some(models) if models.is_empty() => {
+                let what = "CPU model that this host can provide in full".to_owned();
+                let lacks = Unavailability::VmmLacks(what);
+                report.unavailable.insert(Cap::CpuModels, lacks);
+            }
+            Some(models) => report.cpu_models.clone_from(models),
+            None => {
+                let why = "it may not use KVM itself on this host".to_owned();
+                let unknown = Unavailability::NotKnown(why);
+                report.unavailable.insert(Cap::CpuModels, unknown);
+            }
+        }
+        report
     }
 
     fn lower(input: &LowerInput<'_, QemuFacts>) -> Result<LaunchPlan<QemuArgv>, Rejections> {
         let mut rejections = check(input, &Self::declared(input.facts));
-        check_host(input, &mut rejections);
         check_spec(input.spec, &mut rejections);
         rejections.into_result()?;
 
@@ -148,7 +183,6 @@ impl Lower for QemuLower {
                 cpu_weight: 100,
             },
             stop: StopHints {
-                acpi: true,
                 quit_grace: Millis(10_000),
             },
             bringup_timeout: Millis(60_000),
@@ -168,44 +202,24 @@ fn memory_max(spec: &ResolvedVmSpec) -> MiB {
     MiB(spec.memory.0 + page_tables + MEMORY_OVERHEAD.0 + vcpus)
 }
 
-fn check_host(input: &LowerInput<'_, QemuFacts>, rejections: &mut Rejections) {
-    let facts = input.facts;
-    let mut lacks = |path: &str, what: String, hint: String| {
-        rejections.push(path, Need::HostConfig(what), hint);
-    };
+/// Why this host runs no VM at all, whatever its spec says.
+fn blocked(facts: &PlatformFacts<QemuFacts>) -> Vec<Unavailability> {
     if facts.host.arch != Arch::X86_64 {
-        lacks(
-            "arch",
-            "an x86_64 processor".into(),
-            "the QEMU backend runs x86_64 guests only".into(),
-        );
+        let why = "the backend qemu runs x86_64 guests on x86_64 hosts only".to_owned();
+        return vec![Unavailability::WrongHost(why)];
     }
+    let mut blocked = Vec::new();
     if !facts.host.kvm {
-        lacks(
-            "arch",
-            "KVM".into(),
-            "/dev/kvm is missing or not accessible".into(),
-        );
+        blocked.push(Unavailability::MissingDevice("/dev/kvm".into()));
     }
     let machines = &facts.native.machines;
     if !machines.iter().any(|known| known.name.as_str() == MACHINE) {
-        lacks(
-            "arch",
-            MACHINE.into(),
-            format!(
-                "QEMU {} does not have the machine {MACHINE}",
-                facts.vmm_version
-            ),
-        );
+        blocked.push(Unavailability::VmmLacks(format!(
+            "machine {MACHINE} (this is QEMU {})",
+            facts.vmm_version
+        )));
     }
-    if let CpuModel::Named(model) = &input.spec.cpu_model {
-        let hint = match &facts.native.cpu_models {
-            Some(known) if known.contains(model) => return,
-            Some(_) => format!("this host cannot provide every feature of {model}"),
-            None => "berth could not ask KVM which CPU models this host has".into(),
-        };
-        lacks("cpu.model", format!("a {model} CPU"), hint);
-    }
+    blocked
 }
 
 /// What would end up in an argument with another meaning, or not reach the guest as it is.

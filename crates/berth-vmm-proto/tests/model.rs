@@ -78,7 +78,8 @@ fn caps() -> CapReport {
     let limits = Limits {
         max_vcpus: 8,
         max_memory: MiB(4096),
-        max_vms: None,
+        max_disks: 16,
+        max_nics: 1,
     };
     let caps = [
         Cap::Pause,

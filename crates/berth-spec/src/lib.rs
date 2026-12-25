@@ -1,6 +1,7 @@
 //! What a VM should be: the user's spec, its resolved form, and the identity the guest sees.
 
 mod abi;
+mod needs;
 mod placement;
 mod resolved;
 mod validate;

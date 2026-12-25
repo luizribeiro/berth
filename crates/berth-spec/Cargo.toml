@@ -13,6 +13,7 @@ schema = []
 
 [dependencies]
 berth-auth.workspace = true
+berth-caps = { workspace = true, features = ["schema"] }
 berth-types = { workspace = true, features = ["schema"] }
 data-encoding.workspace = true
 rand_core.workspace = true

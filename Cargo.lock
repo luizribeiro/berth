@@ -816,6 +816,7 @@ name = "berth-spec"
 version = "0.1.0"
 dependencies = [
  "berth-auth",
+ "berth-caps",
  "berth-types",
  "data-encoding",
  "proptest",

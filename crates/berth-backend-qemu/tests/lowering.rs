@@ -5,7 +5,7 @@ mod common;
 use std::fmt::Write as _;
 
 use berth_backend_qemu::{QemuArgv, QemuFacts, QemuLower};
-use berth_caps::{Need, PlatformFacts};
+use berth_caps::{Cap, Need, PlatformFacts};
 use berth_lower::{Arg, LaunchPlan, Lower, LowerInput, SocketFile, props};
 use berth_spec::{CpuModel, ResolvedForward, ResolvedNic, ResolvedVmSpec};
 use berth_types::{Arch, DeviceSlot, ImageFormat, Mac, MiB, Protocol, UnixMillis, VmId};
@@ -142,37 +142,37 @@ golden! {
 
 #[test]
 fn what_the_host_lacks_is_named() {
-    let host_config = |what: &str| Need::HostConfig(what.into());
     let mut spec = bare();
     spec.cpu_model = CpuModel::Named("Skylake-Server-v5".into());
     let mut facts = facts();
-    let cpu = (
-        "cpu.model".to_owned(),
-        host_config("a Skylake-Server-v5 CPU"),
-    );
-    assert_eq!(refused(&spec, &facts), std::slice::from_ref(&cpu));
+    let cpu = Need::CpuModel("Skylake-Server-v5".into());
+    assert_eq!(refused(&spec, &facts), [("cpu.model".to_owned(), cpu)]);
 
     facts.host.kvm = false;
     facts.native.machines.clear();
-    let arch = |what| ("arch".to_owned(), host_config(what));
-    let reasons = refused(&spec, &facts);
-    assert_eq!(reasons, [arch("KVM"), arch("pc-q35-11.1"), cpu]);
+    let host = |what: &str| (String::new(), Need::HostConfig(what.into()));
+    let kvm = host("/dev/kvm is missing or not accessible");
+    let machine = host("the VMM has no machine pc-q35-11.1 (this is QEMU 11.1.2)");
+    assert_eq!(refused(&spec, &facts), [kvm, machine]);
 }
 
 /// In system mode berthd has no access to KVM, and only the launcher does.
 #[test]
-fn without_kvm_the_probe_only_costs_the_named_cpu_models() {
-    let mut facts = facts();
-    facts.native.cpu_models = None;
-    let mut spec = bare();
-    let input = LowerInput {
-        spec: &spec,
-        facts: &facts,
-    };
-    QemuLower::lower(&input).unwrap();
-    spec.cpu_model = CpuModel::Named("EPYC-v4".into());
-    let cpu = Need::HostConfig("a EPYC-v4 CPU".into());
-    assert_eq!(refused(&spec, &facts), [("cpu.model".to_owned(), cpu)]);
+fn a_host_without_usable_cpu_models_only_loses_the_named_ones() {
+    // The probe had no KVM, or KVM can provide none of the models in full.
+    for models in [None, Some([].into())] {
+        let mut facts = facts();
+        facts.native.cpu_models = models;
+        let mut spec = bare();
+        let input = LowerInput {
+            spec: &spec,
+            facts: &facts,
+        };
+        props::audit::<QemuLower>(&input).unwrap().unwrap();
+        spec.cpu_model = CpuModel::Named("EPYC-v4".into());
+        let cpu = Need::Cap(Cap::CpuModels);
+        assert_eq!(refused(&spec, &facts), [("cpu.model".to_owned(), cpu)]);
+    }
 }
 
 #[test]

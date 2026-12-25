@@ -50,6 +50,8 @@ const INPUT: &str = concat!(
 const MAX_PROBE: usize = 1 << 20;
 /// More would need interrupt remapping.
 const MAX_VCPUS: u16 = 255;
+/// Each has a root port of its own, and there are enough for these besides the other devices.
+const MAX_DISKS: u16 = 16;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -134,7 +136,8 @@ pub(crate) fn interpret(
         limits: Limits {
             max_vcpus: host.cpu.threads.min(MAX_VCPUS),
             max_memory: host.memory,
-            max_vms: None,
+            max_disks: MAX_DISKS,
+            max_nics: 1,
         },
         native: QemuFacts {
             machines: machines

@@ -3,7 +3,7 @@
 use berth_backend_qemu::{QemuArgv, QemuFacts, QemuLower};
 use berth_caps::PlatformFacts;
 use berth_lower::{LaunchPlan, Lower, LowerInput, props};
-use berth_spec::{CpuModel, GuestIdentity, ResolvedDisk, ResolvedVmSpec, VmClass};
+use berth_spec::{CpuModel, FirmwareKind, GuestIdentity, ResolvedDisk, ResolvedVmSpec, VmClass};
 use berth_types::{
     Arch, DeviceSlot, Generation, GiB, ImageFormat, MiB, Name, Sha256, UnixMillis, VmId, VolumeId,
 };
@@ -45,6 +45,7 @@ pub fn bare() -> ResolvedVmSpec {
         vcpus: 2,
         cpu_model: CpuModel::Host,
         memory: MiB(2048),
+        firmware: FirmwareKind::Uefi,
         nvram: volume(0),
         seed: None,
         disks: Vec::new(),

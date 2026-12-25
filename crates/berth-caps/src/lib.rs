@@ -2,10 +2,14 @@
 
 mod catalogue;
 mod facts;
+mod needs;
+mod offer;
 mod rejection;
 mod report;
 
 pub use catalogue::{Cap, CapMeta, CapSet, known_caps};
 pub use facts::{BackendId, CpuFacts, HostFacts, Limits, PlatformFacts};
+pub use needs::Needs;
+pub use offer::Offer;
 pub use rejection::{Need, Rejection, Rejections};
 pub use report::{CapReport, Relaxation, Unavailability};

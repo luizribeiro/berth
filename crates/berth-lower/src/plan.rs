@@ -1,4 +1,4 @@
-use berth_caps::CapSet;
+use berth_caps::{Cap, CapSet};
 use berth_privd_proto::{
     LAUNCH_VERSION, LaunchError, LaunchLimits, LaunchProcess, LaunchResource, LaunchStop,
     NetProcess, RenderedLaunch, SocketFile,
@@ -38,8 +38,6 @@ pub struct LaunchPlan<N> {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StopHints {
-    /// The guest has a power button.
-    pub acpi: bool,
     /// How long the VMM may take to end once it was told to.
     pub quit_grace: Millis,
 }
@@ -70,7 +68,7 @@ impl<N: NativePlan> LaunchPlan<N> {
             limits: self.limits,
             bringup_timeout: self.bringup_timeout,
             stop: LaunchStop {
-                acpi: self.stop.acpi,
+                acpi: self.native.caps().contains(&Cap::AcpiShutdown),
                 graceful: context.graceful,
                 quit_grace: self.stop.quit_grace,
             },

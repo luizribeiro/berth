@@ -15,7 +15,7 @@ pub use berth_privd_proto::{
 use berth_spec::{GuestAbi, ResolvedVmSpec};
 use serde::{Serialize, de::DeserializeOwned};
 
-pub use check::{check, needed_caps, resources, slot_name};
+pub use check::{check, resources, slot_name};
 pub use plan::{
     ControlPlan, LaunchContext, LaunchPlan, NativePlan, RuntimeView, StopHints, native_plan,
 };

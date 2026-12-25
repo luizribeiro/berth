@@ -107,6 +107,17 @@ pub enum StreamKind {
     Unknown,
 }
 
+impl StreamKind {
+    pub const fn needs(&self) -> Cap {
+        match self {
+            Self::Serial { .. } => Cap::SerialConsole,
+            Self::Exec(_) | Self::Connect { .. } | Self::Vsock { .. } | Self::Unknown => {
+                Cap::VsockChannel
+            }
+        }
+    }
+}
+
 impl VmmCommand {
     /// The capability without which the command is `Unsupported`.
     pub const fn needs(&self) -> Option<Cap> {
@@ -114,12 +125,15 @@ impl VmmCommand {
             Self::Pause | Self::Resume => Some(Cap::Pause),
             Self::Reset => Some(Cap::Reset),
             Self::Stop(StopMode::Acpi) => Some(Cap::AcpiShutdown),
-            Self::OpenStream {
-                kind: StreamKind::Serial { .. },
-                ..
-            } => Some(Cap::SerialConsole),
-            Self::OpenStream { .. } | Self::Agent(_) => Some(Cap::VsockChannel),
-            _ => None,
+            Self::OpenStream { kind, .. } => Some(kind.needs()),
+            Self::Agent(_) => Some(Cap::VsockChannel),
+            Self::Bringup
+            | Self::Probe
+            | Self::Stop(StopMode::Quit | StopMode::Unknown)
+            | Self::CloseStream { .. }
+            | Self::QueryStats
+            | Self::Cancel { .. }
+            | Self::Unknown => None,
         }
     }
 

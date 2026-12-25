@@ -100,7 +100,7 @@ impl BackendError {
     }
 
     pub fn unsupported(cap: Cap) -> Self {
-        let message = format!("this VM does not support {cap}");
+        let message = cap.lack("the backend of this VM", None);
         Self::new(ErrorKind::Unsupported(cap), Retry::Never, message)
     }
 

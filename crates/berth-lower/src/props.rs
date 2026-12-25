@@ -8,7 +8,8 @@ use std::{
 use berth_caps::{CpuFacts, HostFacts, Limits, PlatformFacts};
 use berth_privd_proto::RenderedLaunch;
 use berth_spec::{
-    CpuModel, GuestIdentity, ResolvedDisk, ResolvedForward, ResolvedNic, ResolvedVmSpec, VmClass,
+    CpuModel, FirmwareKind, GuestIdentity, ResolvedDisk, ResolvedForward, ResolvedNic,
+    ResolvedVmSpec, VmClass,
 };
 use berth_types::{
     Arch, DeviceSlot, Generation, GiB, ImageFormat, Mac, MiB, Millis, Name, Protocol, RuntimeId,
@@ -60,7 +61,8 @@ pub fn facts<L: Lower>(arch: Arch, native: L::Facts) -> PlatformFacts<L::Facts> 
         limits: Limits {
             max_vcpus: 64,
             max_memory: MiB(128 << 10),
-            max_vms: None,
+            max_disks: 16,
+            max_nics: 1,
         },
         native,
     }
@@ -70,7 +72,10 @@ fn volume() -> impl Strategy<Value = VolumeId> {
     uniform10(any::<u8>()).prop_map(|rand| VolumeId::new(UnixMillis(1), rand))
 }
 
-type Disk = (VolumeId, Option<(u8, bool)>, u64, bool);
+type Disk = (VolumeId, Option<(u8, bool)>, u64, bool, Option<u8>);
+
+/// A CPU model that the test facts of every backend have.
+pub const NAMED_CPU: &str = "EPYC-v4";
 
 /// Specs as the node resolves them: complete, consistent and with distinct volumes.
 pub fn spec(arch: Arch) -> impl Strategy<Value = ResolvedVmSpec> {
@@ -87,8 +92,13 @@ pub fn spec(arch: Arch) -> impl Strategy<Value = ResolvedVmSpec> {
         option::of((0u8..3, any::<bool>())),
         1u64..500,
         any::<bool>(),
+        option::of(1u8..4),
     );
-    let shape = (1u16..=64, 128u64..=65536, any::<bool>(), 1u64..100);
+    let cpu = prop_oneof![
+        Just(CpuModel::Host),
+        Just(CpuModel::Named(NAMED_CPU.to_owned()))
+    ];
+    let shape = (1u16..=64, cpu, 128u64..=65536, any::<bool>(), 1u64..100);
     let devices = (
         names(0..6),
         vec(disk, 6),
@@ -99,7 +109,7 @@ pub fn spec(arch: Arch) -> impl Strategy<Value = ResolvedVmSpec> {
     );
     let seed = (any::<[u8; 16]>(), any::<[u8; 16]>(), any::<[u8; 5]>());
     (shape, devices, seed).prop_map(move |(shape, devices, (smbios, vmgenid, mac))| {
-        let (vcpus, memory, sandbox, generation) = shape;
+        let (vcpus, cpu_model, memory, sandbox, generation) = shape;
         let (disk_names, disks, nic, forwards, nvram, seed) = devices;
         let nic = nic.map(|name| ResolvedNic {
             slot: DeviceSlot::nic(&name),
@@ -123,8 +133,9 @@ pub fn spec(arch: Arch) -> impl Strategy<Value = ResolvedVmSpec> {
             },
             arch,
             vcpus,
-            cpu_model: CpuModel::Host,
+            cpu_model,
             memory: MiB(memory),
+            firmware: FirmwareKind::Uefi,
             nvram,
             seed,
             identity: GuestIdentity {
@@ -156,7 +167,9 @@ fn forward((host, guest_port): (u16, u16)) -> ResolvedForward {
     }
 }
 
-fn resolve_disk((name, (volume, base, size, read_only)): (&Name, Disk)) -> ResolvedDisk {
+fn resolve_disk(
+    (name, (volume, base, size, read_only, boot_order)): (&Name, Disk),
+) -> ResolvedDisk {
     ResolvedDisk {
         slot: DeviceSlot::disk(name),
         volume,
@@ -175,7 +188,7 @@ fn resolve_disk((name, (volume, base, size, read_only)): (&Name, Disk)) -> Resol
         }),
         size: GiB(size),
         read_only,
-        boot_order: None,
+        boot_order,
     }
 }
 
@@ -217,7 +230,7 @@ pub fn audit<L: Lower>(
     let native = &plan.native;
     ensure(plan.backend == L::ID, "the plan names another backend")?;
     ensure(
-        native.caps().is_subset(&report.caps),
+        native.caps().is_subset(&report.effective()),
         "the VM can do what the backend cannot",
     )?;
     let readback = L::readback(native).map_err(|error| error.to_string())?;
@@ -227,8 +240,13 @@ pub fn audit<L: Lower>(
     )?;
     let (abi, spec) = (&plan.abi, input.spec);
     let identity = &spec.identity;
+    let cpu_model = match &spec.cpu_model {
+        CpuModel::Host => "host",
+        CpuModel::Named(model) => model,
+    };
     ensure(
         abi.vcpus == spec.vcpus
+            && abi.cpu_model == cpu_model
             && abi.memory == spec.memory
             && abi.macs == identity.macs
             && abi.disk_serials == identity.disk_serials
