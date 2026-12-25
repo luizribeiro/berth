@@ -73,6 +73,7 @@
           );
           ovmf-code = firmware "code" pkgs.OVMF.firmware "QEMU_EFI.fd";
           ovmf-vars = firmware "vars" pkgs.OVMF.variables "QEMU_VARS.fd";
+          guest-agent = config.packages.guest-agent-setup;
         };
       };
     };

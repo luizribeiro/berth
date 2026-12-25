@@ -43,6 +43,7 @@ pub(crate) fn gather(bundle: &Bundle) -> Result<HostFactsRaw, HostError> {
             .into_iter()
             .filter_map(|program| Some((program, bundle.program(program)?.display().to_string())))
             .collect::<BTreeMap<_, _>>(),
+        guest_agent: bundle.guest_agent().map(|path| path.display().to_string()),
     })
 }
 

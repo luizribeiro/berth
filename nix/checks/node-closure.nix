@@ -3,6 +3,7 @@
 let
   closure = pkgs.closureInfo { rootPaths = [ berth.packages.berth-node ]; };
   expected = [
+    "berth-guest-agent-setup"
     "berth-node"
     "berth-qemu"
     "bundle.toml"

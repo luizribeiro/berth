@@ -25,6 +25,7 @@ struct Programs {
     ovmf_code: PathBuf,
     ovmf_vars: PathBuf,
     systemctl: PathBuf,
+    guest_agent: Option<PathBuf>,
 }
 
 impl Bundle {
@@ -67,6 +68,7 @@ impl Bundle {
         ]
         .into_iter()
         .chain(&programs.cloud_hypervisor)
+        .chain(&programs.guest_agent)
         .map(PathBuf::as_path)
     }
 
@@ -107,6 +109,12 @@ impl Bundle {
         &self.programs.systemctl
     }
 
+    /// A directory with the packages of the guest agent and the script that installs one of them.
+    /// `None` when the bundle was built without it.
+    pub fn guest_agent(&self) -> Option<&Path> {
+        self.programs.guest_agent.as_deref()
+    }
+
     /// A bundle of empty files in `directory`, for hosts that run no guests.
     pub fn placeholder(directory: &Path) -> Result<Self, HostError> {
         let text: String = [
@@ -145,11 +153,28 @@ mod tests {
             Some(directory.path().join("vmm-proxy").as_path())
         );
 
+        assert_eq!(bundle.guest_agent(), None);
+
         let copy = directory.path().join("copy.toml");
         std::fs::write(&copy, bundle.text()).unwrap();
         assert_eq!(Bundle::load(&copy).unwrap().id(), bundle.id());
         std::fs::write(&copy, format!("{}# changed\n", bundle.text())).unwrap();
         assert_ne!(Bundle::load(&copy).unwrap().id(), bundle.id());
+    }
+
+    #[test]
+    fn a_guest_agent_must_exist_if_there_is_one() {
+        let directory = tempfile::tempdir().unwrap();
+        let bundle = Bundle::placeholder(directory.path()).unwrap();
+        let path = directory.path().join("with-agent.toml");
+        let agent = directory.path().join("agent");
+        std::fs::write(&path, format!("{}guest-agent = {agent:?}\n", bundle.text())).unwrap();
+        Bundle::load(&path).unwrap_err();
+        std::fs::create_dir(&agent).unwrap();
+        assert_eq!(
+            Bundle::load(&path).unwrap().guest_agent(),
+            Some(agent.as_path())
+        );
     }
 
     #[test]

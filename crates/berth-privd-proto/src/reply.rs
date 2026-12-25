@@ -50,6 +50,8 @@ pub struct HostFactsRaw {
     pub runtime: RuntimeId,
     /// Where the programs of the current bundle are.
     pub programs: BTreeMap<BundleProgram, String>,
+    /// The directory with what installs the guest agent, if the current bundle has it.
+    pub guest_agent: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
