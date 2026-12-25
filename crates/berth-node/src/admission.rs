@@ -363,6 +363,7 @@ impl Node {
         // The home node cut what nobody said to the grant, and the lease has the result.
         let asker = lease.as_ref().map_or(Asker::Person, |lease| Asker::Guest {
             max_ttl_seconds: lease.demand.ttl_seconds.unwrap_or(u64::MAX),
+            reach: lease.demand.reach,
         });
         // Once, so that the VM is the one that was compared with the lease.
         let completed = settings::complete(&create.spec, asker, roster.policy(), &project)?;

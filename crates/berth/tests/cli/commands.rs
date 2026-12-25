@@ -418,7 +418,7 @@ async fn a_node_is_adopted_even_when_nothing_else_changes() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_grant_says_what_the_user_network_reaches() {
+async fn a_grant_says_how_far_the_new_vms_get() {
     let node = Node::start(|seen| match seen.op.id {
         "grant.get" => problem(ProblemCode::NotFound),
         _ => everything(seen),
@@ -435,17 +435,20 @@ async fn a_grant_says_what_the_user_network_reaches() {
         "2",
         "--network",
         "user",
+        "--reach",
+        "all",
         "--image",
         "debian-13",
     ];
     let output = node.berth(&args).await;
     let stderr = String::from_utf8(output.stderr).unwrap();
     assert!(output.status.success(), "{stderr}");
-    assert!(stderr.contains("the internet, your LAN and the other addresses of the host"));
+    assert!(stderr.contains("the host itself"), "{stderr}");
     let spec = &node.last("grant.put").json()["spec"];
     assert_eq!(spec["bind"], json!(["web"]));
     assert_eq!(spec["ceilings"]["maxVms"], 2);
     assert_eq!(spec["ceilings"]["networks"], json!(["user"]));
+    assert_eq!(spec["ceilings"]["reach"], "all");
 }
 
 #[tokio::test(flavor = "multi_thread")]

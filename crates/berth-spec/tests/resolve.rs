@@ -408,7 +408,10 @@ fn a_vm_that_is_deleted_at_its_end_has_one() {
 #[test]
 fn a_grant_cuts_only_what_its_guest_does_not_say() {
     let guest = |max_ttl_seconds, spec| {
-        let asker = Asker::Guest { max_ttl_seconds };
+        let asker = Asker::Guest {
+            max_ttl_seconds,
+            reach: Reach::Lan,
+        };
         berth_spec::resolve(&parse(spec), asker, &[]).unwrap()
     };
     let delete = json!({ "onExpire": "delete" });
@@ -428,6 +431,43 @@ fn a_grant_cuts_only_what_its_guest_does_not_say() {
         (Some(900), None)
     );
     assert_eq!(guest(600, json!({})).spec.ttl_seconds, None);
+}
+
+#[test]
+fn a_guest_gets_no_more_of_a_network_by_default_than_its_grant_allows() {
+    let guest = |reach, spec| {
+        let asker = Asker::Guest {
+            max_ttl_seconds: u64::MAX,
+            reach,
+        };
+        berth_spec::resolve(&parse(spec), asker, &[]).unwrap()
+    };
+    let child = guest(Reach::Internet, json!({}));
+    assert_eq!(reach(&child), (Reach::Internet, BUILT_IN));
+    assert_eq!(child.origins["nics.lan.reach"].cut_by, Some(CutBy::Grant));
+    for allowed in [Reach::Lan, Reach::All] {
+        let child = guest(allowed, json!({}));
+        assert_eq!(reach(&child), (Reach::Lan, BUILT_IN));
+        assert_eq!(child.origins["nics.lan.reach"].cut_by, None);
+    }
+    // Another change takes nothing from a VM. An interface that comes with it gets the least.
+    let least = Asker::Guest {
+        max_ttl_seconds: u64::MAX,
+        reach: Reach::Internet,
+    };
+    let patch = json!({ "cpu": { "vcpus": 3 }, "nics": { "more": {} } });
+    let child = guest(Reach::Lan, json!({}));
+    let changed = berth_spec::rewrite(&child, SpecChange::Patch(&patch), least, &[]).unwrap();
+    assert_eq!(reach(&changed), (Reach::Lan, BUILT_IN));
+    let origin = &changed.origins["nics.more.reach"];
+    assert_eq!(
+        changed.spec.nics()[&"more".parse::<Name>().unwrap()].reach(),
+        Reach::Internet
+    );
+    assert_eq!(origin.cut_by, Some(CutBy::Grant));
+    // More than the grant allows is for the grant to refuse.
+    let asked = json!({ "nics": { "lan": { "reach": "lan" } } });
+    assert_eq!(reach(&guest(Reach::Internet, asked)), (Reach::Lan, None));
 }
 
 #[test]
@@ -495,6 +535,7 @@ fn a_put_does_not_take_what_a_former_end_brought_to_another_one() {
     // A child is not protected with any end, so to repeat that is no question.
     let guest = Asker::Guest {
         max_ttl_seconds: u64::MAX,
+        reach: Reach::All,
     };
     let child = berth_spec::resolve(&VmSpec::default(), guest, &[]).unwrap();
     let mut read = serde_json::to_value(&child.spec).unwrap();
@@ -514,6 +555,7 @@ fn only_a_vm_of_a_person_that_stays_is_protected() {
     };
     let guest = Asker::Guest {
         max_ttl_seconds: 60,
+        reach: Reach::All,
     };
     let default = |protected| (protected, Some(SettingOrigin::BuiltIn));
     let delete = json!({ "onExpire": "delete" });
@@ -657,7 +699,7 @@ proptest! {
         of_a_guest in any::<bool>(),
         how in 0..4,
     ) {
-        let guest = Asker::Guest { max_ttl_seconds: u64::MAX };
+        let guest = Asker::Guest { max_ttl_seconds: u64::MAX, reach: Reach::Internet };
         let asker = if of_a_guest { guest } else { Asker::Person };
         let vm = berth_spec::resolve(&parse(first), asker, &project(&then)).unwrap();
         let mut read = serde_json::to_value(&vm.spec).unwrap();

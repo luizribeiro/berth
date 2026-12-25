@@ -1,6 +1,6 @@
 use std::fmt;
 
-use berth_types::{FleetId, Name, NodeId, UnixMillis, VmId};
+use berth_types::{FleetId, Name, NodeId, Reach, UnixMillis, VmId};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -670,6 +670,12 @@ fn new_child<'a>(
             used.target.kind == TargetKind::Network
                 && used.target.project.as_ref() == Some(&spec.project)
         }
+        // Ports that are open to everybody need it too. The demand has been refused if it has any.
+        (Privilege::NetworkExpose, _) => {
+            spec.ceilings.reach == Reach::All
+                && used.target.kind == TargetKind::Network
+                && used.target.project.as_ref() == Some(&spec.project)
+        }
         (Privilege::VmNest, _) => {
             spec.ceilings.nested && used.target.project.as_ref() == Some(&spec.project)
         }
@@ -1046,6 +1052,10 @@ mod tests {
             change(&mut demand);
             Ask::create(parent(), demand)
         };
+        let expose = |ask: &mut Ask| {
+            let network = Target::network(name("lab"), node(1));
+            ask.uses.push((Privilege::NetworkExpose, network));
+        };
         let without = |by: Principal, forgotten| {
             with(Ask::create(by, demand()), &|ask| {
                 ask.uses.retain(|(privilege, _)| *privilege != forgotten);
@@ -1414,6 +1424,31 @@ mod tests {
                 DenyCode::CreatorLost,
             ),
             (
+                "a guest of its own in the local network",
+                world.clone(),
+                needs(&|d| d.reach = Reach::Lan),
+                ceiling("reach"),
+            ),
+            (
+                "a port for everybody, where only the way out is open",
+                edit_grant(&|grant| grant.entry.spec.ceilings.reach = Reach::All),
+                with(needs(&|d| d.exposes = true), &expose),
+                ceiling("exposes"),
+            ),
+            (
+                "the host itself, of an author who may not open it",
+                {
+                    let mut world = edit_grant(&|grant| {
+                        grant.entry.spec.ceilings.reach = Reach::All;
+                        grant.resolved.creator = Creator::Subject(user("bob"));
+                    });
+                    world.allow("bob", "/", user("bob"), "operator");
+                    world
+                },
+                with(needs(&|d| d.reach = Reach::All), &expose),
+                DenyCode::CreatorLost,
+            ),
+            (
                 "another node",
                 world.clone(),
                 needs(&|d| d.nodes = vec![node(1), node(3)]),
@@ -1502,6 +1537,14 @@ mod tests {
                 world.clone(),
                 with(Ask::create(on_device("alice"), demand()), &|ask| {
                     ask.demand.as_mut().unwrap().nested = true;
+                }),
+                DenyCode::UseDenied { index: 4 },
+            ),
+            (
+                "a way to the host that nobody asked about",
+                world.clone(),
+                with(Ask::create(on_device("alice"), demand()), &|ask| {
+                    ask.demand.as_mut().unwrap().reach = Reach::All;
                 }),
                 DenyCode::UseDenied { index: 4 },
             ),

@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use berth_types::{GiB, MiB, Name, NetworkName};
+use berth_types::{GiB, MiB, Name, NetworkName, Reach};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -20,6 +20,8 @@ pub struct Ceilings {
     pub persistent: bool,
     /// Whether a child may run VMs of its own.
     pub nested: bool,
+    /// How far a child may get over its networks.
+    pub reach: Reach,
     pub images: BTreeSet<Name>,
     pub networks: BTreeSet<NetworkName>,
     pub storage: BTreeSet<Name>,
@@ -63,6 +65,7 @@ impl Ceilings {
             max_ttl_seconds: 0,
             persistent: false,
             nested: false,
+            reach: Reach::Internet,
             images: BTreeSet::new(),
             networks: BTreeSet::new(),
             storage: BTreeSet::new(),
@@ -86,6 +89,7 @@ impl Ceilings {
             max_ttl_seconds: self.max_ttl_seconds.min(other.max_ttl_seconds),
             persistent: self.persistent && other.persistent,
             nested: self.nested && other.nested,
+            reach: self.reach.min(other.reach),
             images: common(&self.images, &other.images),
             networks: common(&self.networks, &other.networks),
             storage: common(&self.storage, &other.storage),
@@ -128,6 +132,7 @@ mod tests {
         let none = Ceilings::default();
         assert_eq!(none.max_vms, 0);
         assert!(!none.persistent && !none.nested);
+        assert_eq!(none.reach, Reach::Internet);
         assert_eq!(serde_json::from_str::<Ceilings>("{}").unwrap(), none);
     }
 
@@ -173,6 +178,7 @@ mod tests {
                 && a.max_ttl_seconds <= b.max_ttl_seconds
                 && a.persistent <= b.persistent
                 && a.nested <= b.nested
+                && a.reach <= b.reach
                 && a.images.is_subset(&b.images)
                 && a.networks.is_subset(&b.networks)
                 && a.storage.is_subset(&b.storage)

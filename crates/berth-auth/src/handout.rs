@@ -8,7 +8,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use berth_types::{DeviceId, Name, NodeId, TokenId, UnixMillis, VmId, VolumeRef};
+use berth_types::{DeviceId, Name, NodeId, Reach, TokenId, UnixMillis, VmId, VolumeRef};
 
 use crate::{
     Approval, AuthContext, BuiltinRole, Creator, Denied, DenyCode, GrantResolved, GrantSpec,
@@ -719,6 +719,8 @@ fn check_grant(
     let networks = (ceilings.networks.iter())
         .map(|_| (Privilege::NetworkUse, Target::within([project.clone()])));
     let nesting = (ceilings.nested).then(|| (Privilege::VmNest, Target::within([project.clone()])));
+    let opening = (ceilings.reach == Reach::All)
+        .then(|| (Privilege::NetworkExpose, Target::within([project.clone()])));
     let bound = resolved.bound.keys().map(|vm| {
         let project = projects.get(vm).cloned().map(ScopePath::Project);
         let vm = Target::at(&ScopePath::Vm(*vm), cx.nodes);
@@ -732,6 +734,7 @@ fn check_grant(
         .chain(images)
         .chain(networks)
         .chain(nesting)
+        .chain(opening)
         .chain(storage)
         .chain(targets)
         .chain(bound);
@@ -1091,6 +1094,15 @@ mod tests {
         let without = all_but(Some(Privilege::VmNest));
         assert_eq!(by_bob(&without, |_, _| {}), Ok(()));
         assert_eq!(by_bob(&without, nested), Err(DenyCode::Escalation));
+
+        let open: fn(&mut GrantSpec, &mut GrantResolved) =
+            |spec, _| spec.ceilings.reach = Reach::All;
+        assert_eq!(by_bob(&all_but(None), open), Ok(()));
+        let without = all_but(Some(Privilege::NetworkExpose));
+        let lan: fn(&mut GrantSpec, &mut GrantResolved) =
+            |spec, _| spec.ceilings.reach = Reach::Lan;
+        assert_eq!(by_bob(&without, lan), Ok(()));
+        assert_eq!(by_bob(&without, open), Err(DenyCode::Escalation));
 
         // A right on each node of today is not one on the nodes of tomorrow.
         let mut world = all_but(Some(Privilege::NodeTarget));

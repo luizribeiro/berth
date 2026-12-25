@@ -147,7 +147,9 @@ mod tests {
         ChannelPrincipal, Creator, Demand, GUEST_GRANTABLE, OwnerChain, Subject, UserVia,
         WorkloadId,
     };
-    use berth_types::{DeviceId, FleetId, GiB, Incarnation, LeaseId, MiB, Millis, UnixMillis};
+    use berth_types::{
+        DeviceId, FleetId, GiB, Incarnation, LeaseId, MiB, Millis, Reach, UnixMillis,
+    };
 
     use super::*;
     use crate::{
@@ -224,6 +226,7 @@ mod tests {
                 host_forwards: 0,
                 exposes: false,
                 nested: false,
+                reach: Reach::Internet,
                 nodes: vec![node(ATTIC)],
                 delegate: None,
             },

@@ -171,7 +171,7 @@ mod tests {
     use std::collections::{BTreeMap, BTreeSet};
 
     use berth_auth::{Creator, OwnerChain, Signer as _, SoftwareKey};
-    use berth_types::{Blake3, Epoch, FleetId, GiB, LeaseId, MiB, NodeId, UnixMillis};
+    use berth_types::{Blake3, Epoch, FleetId, GiB, LeaseId, MiB, NodeId, Reach, UnixMillis};
 
     use super::*;
 
@@ -203,6 +203,7 @@ mod tests {
                 host_forwards: 0,
                 exposes: false,
                 nested: false,
+                reach: Reach::Internet,
                 nodes: vec![node],
                 delegate: None,
             },

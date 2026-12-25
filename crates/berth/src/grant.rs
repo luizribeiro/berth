@@ -4,7 +4,7 @@ use std::{collections::BTreeSet, time::Duration};
 
 use berth_api::{Grant, GrantStatus, ListQuery, NamePath, NoQuery, PutRequest, ops};
 use berth_auth::{Ceilings, GUEST_GRANTABLE, GrantSpec, NodeCeiling, Privilege};
-use berth_types::{GiB, MiB, Name, NetworkName, VmRef};
+use berth_types::{GiB, MiB, Name, NetworkName, Reach, VmRef};
 
 use crate::{
     app::App,
@@ -108,11 +108,13 @@ struct Limits {
     /// Allow VMs that can run VMs of their own. They can use much more of the host's kernel.
     #[arg(long)]
     nested: bool,
+    /// How far the new VMs may get over their networks. `internet` when absent.
+    #[arg(long, value_parser = parse::reach())]
+    reach: Option<Reach>,
     /// Allow this image.
     #[arg(long, value_name = "IMAGE")]
     image: Vec<Name>,
-    /// Allow this network. `user` reaches the internet, your LAN and the other addresses of the
-    /// host. Without any, the new VMs have no network.
+    /// Allow this network, such as `user`. Without any, the new VMs have no network.
     #[arg(long, value_name = "NETWORK")]
     network: Vec<NetworkName>,
     /// Allow this storage pool. `default` when absent.
@@ -176,6 +178,7 @@ impl Limits {
         set(&mut ceilings.max_ttl_seconds, max_ttl);
         ceilings.persistent |= self.persistent;
         ceilings.nested |= self.nested;
+        set(&mut ceilings.reach, self.reach);
         replace(&mut ceilings.images, self.image);
         replace(&mut ceilings.networks, self.network);
         replace(&mut ceilings.storage, self.storage);
@@ -215,13 +218,19 @@ impl Create {
 /// What nobody would guess from the names in a grant.
 fn warnings(spec: &GrantSpec) -> Vec<String> {
     let mut warnings = Vec::new();
-    if spec.ceilings.networks.contains(&NetworkName::user()) {
-        warnings.push(
-            "the network `user` reaches the internet, your LAN and the other addresses of the \
-             host, so the guest and every VM that it creates can too"
-                .to_owned(),
-        );
-    }
+    let (reach, networks) = (spec.ceilings.reach, &spec.ceilings.networks);
+    let reached = match reach {
+        Reach::Internet => None,
+        _ if networks.is_empty() => {
+            Some("no network is allowed, so the new VMs reach nothing, whatever `reach` says")
+        }
+        Reach::Lan => Some("the new VMs can reach your local network, and not only the internet"),
+        Reach::All => Some(
+            "the new VMs can reach the host itself and everything that it reaches, such as your \
+             local network, its containers and its VPNs",
+        ),
+    };
+    warnings.extend(reached.map(str::to_owned));
     if spec.ceilings.images.is_empty() {
         warnings.push("no image is allowed, so the new VMs start with empty disks".to_owned());
     }
@@ -363,27 +372,25 @@ mod tests {
         );
         assert!(ceilings.networks.is_empty() && ceilings.images.is_empty());
         assert!(!ceilings.persistent && !ceilings.nested);
+        assert_eq!(ceilings.reach, Reach::Internet);
         assert_eq!(ceilings.nodes, NodeCeiling::Host);
         assert_eq!(spec.privileges.len(), GUEST_GRANTABLE.len());
         assert_eq!(spec.expires_at, None);
     }
 
     #[test]
-    fn what_the_user_network_reaches_is_said() {
+    fn what_a_network_reaches_besides_the_internet_is_said() {
         let of = |args: &[&str]| warnings(&spec(args).unwrap()).join("\n");
-        let open = of(&[
-            "--max-vms",
-            "1",
-            "--network",
-            "user",
-            "--image",
-            "debian-13",
-        ]);
-        for reached in ["the internet", "LAN", "other addresses of the host"] {
-            assert!(open.contains(reached), "{open}");
-        }
         let plain = ["--max-vms", "1", "--image", "debian-13"];
         assert_eq!(of(&plain), "");
+        let network = [&plain[..], &["--network", "user"]].concat();
+        assert_eq!(of(&network), "");
+        for (reach, reached) in [("lan", "local network"), ("all", "the host itself")] {
+            let text = of(&[&network[..], &["--reach", reach]].concat());
+            assert!(text.contains(reached), "{text}");
+            let text = of(&[&plain[..], &["--reach", reach]].concat());
+            assert!(text.contains("no network is allowed"), "{text}");
+        }
         assert!(of(&[&plain[..], &["--nested"]].concat()).contains("kernel"));
     }
 }

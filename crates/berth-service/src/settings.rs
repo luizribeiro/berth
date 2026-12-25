@@ -4,7 +4,7 @@
 use berth_api::{Problem, Vm};
 use berth_auth::{AuthContext, OwnerChain, Policy, Principal, Privilege, grant_of};
 use berth_spec::{Asker, CompleteSpec, Completed, Level, SpecChange, VmSpec, resolve, rewrite};
-use berth_types::{Name, OnExpire, SettingOrigin};
+use berth_types::{Name, OnExpire, Reach, SettingOrigin};
 
 use crate::WriteOptions;
 
@@ -43,6 +43,7 @@ pub fn complete_for(
     let grant = grant.map(|(_, grant)| &grant.entry.spec);
     let asker = Asker::Guest {
         max_ttl_seconds: grant.map_or(u64::MAX, |grant| grant.ceilings.max_ttl_seconds),
+        reach: grant.map_or(Reach::All, |grant| grant.ceilings.reach),
     };
     complete(
         asked,
@@ -94,9 +95,11 @@ pub fn changed(
 ) -> Result<Completed, Problem> {
     let is_child = owner.is_some_and(|owner| owner.links().len() > 1);
     let asker = if is_child {
-        // Whoever gives a child another end has to say when it comes, so nothing is cut.
         Asker::Guest {
+            // Whoever gives a child another end has to say when it comes, so nothing is cut.
             max_ttl_seconds: u64::MAX,
+            // Its grant may allow more. Whoever knows that can say it.
+            reach: Reach::Internet,
         }
     } else {
         Asker::Person

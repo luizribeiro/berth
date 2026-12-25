@@ -232,10 +232,11 @@ impl CompleteSpec {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Asker {
     Person,
-    /// A guest that has a grant with this ceiling. What it does not say is at most that. What it
+    /// A guest that has a grant with these ceilings. What it does not say is at most that. What it
     /// says is not changed, and refused if it is more.
     Guest {
         max_ttl_seconds: u64,
+        reach: Reach,
     },
 }
 
@@ -678,7 +679,7 @@ impl Fill<'_> {
     }
 
     /// Makes a default fit what a grant allows.
-    fn cut(&mut self, path: &str, field: &mut Option<u64>, most: u64) {
+    fn cut<T: PartialOrd>(&mut self, path: &str, field: &mut Option<T>, most: T) {
         if let (Some(value), Some(origin)) = (field, self.origins.get_mut(path))
             && *value > most
         {
@@ -739,7 +740,10 @@ fn fill(mut spec: VmSpec, origins: Origins, asker: Asker, levels: &[Level<'_>]) 
     if *on_expire == Some(OnExpire::Delete) && ttl_seconds.is_none() {
         let ttl = built_in::TTL_SECONDS;
         fill.field(path::TTL_SECONDS, ttl_seconds, |_| None, ttl);
-        if let Asker::Guest { max_ttl_seconds } = asker {
+        if let Asker::Guest {
+            max_ttl_seconds, ..
+        } = asker
+        {
             fill.cut(path::TTL_SECONDS, ttl_seconds, max_ttl_seconds);
         }
     }
@@ -755,7 +759,15 @@ fn fill(mut spec: VmSpec, origins: Origins, asker: Asker, levels: &[Level<'_>]) 
             // Chosen by the node.
             mac: _,
         } = nic;
-        fill.field(&path::reach(name), reach, |_| None, built_in::reach(end));
+        let path = path::reach(name);
+        let is_kept = reach.is_some();
+        fill.field(&path, reach, |_| None, built_in::reach(end));
+        // What a VM has by default, its grant allowed when it came.
+        if let Asker::Guest { reach: most, .. } = asker
+            && !is_kept
+        {
+            fill.cut(&path, reach, most);
+        }
     }
     Completed {
         spec: CompleteSpec(spec),

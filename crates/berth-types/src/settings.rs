@@ -102,6 +102,13 @@ crate::keyed_enum!(
     }
 );
 
+/// The least, so that nobody gets further because something was left out.
+impl Default for Reach {
+    fn default() -> Self {
+        Self::Internet
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

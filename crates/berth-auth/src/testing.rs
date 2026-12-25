@@ -3,8 +3,8 @@
 use std::{collections::BTreeSet, sync::OnceLock};
 
 use berth_types::{
-    DeviceId, FleetId, GiB, Incarnation, Labels, MiB, Name, NodeId, Sha256, TokenId, UnixMillis,
-    VmId,
+    DeviceId, FleetId, GiB, Incarnation, Labels, MiB, Name, NodeId, Reach, Sha256, TokenId,
+    UnixMillis, VmId,
 };
 use proptest::prelude::*;
 
@@ -83,12 +83,13 @@ pub fn ceilings() -> impl Strategy<Value = Ceilings> {
         0..3u64,
     );
     let sets = (names(), names(), names(), node_ceiling());
-    let flags = (any::<bool>(), any::<bool>());
+    let reach = proptest::sample::select(Reach::ALL);
+    let flags = (any::<bool>(), any::<bool>(), reach);
     (sizes, sets, flags, 0..3u16, 0..3u8).prop_map(
         |(
             sizes,
             (images, networks, storage, nodes),
-            (persistent, nested),
+            (persistent, nested, reach),
             host_forwards,
             max_depth,
         )| {
@@ -103,6 +104,7 @@ pub fn ceilings() -> impl Strategy<Value = Ceilings> {
                 max_ttl_seconds: sizes.7,
                 persistent,
                 nested,
+                reach,
                 images,
                 networks: networks
                     .iter()
@@ -296,6 +298,7 @@ pub fn grant(creator: Creator) -> PolicySpec {
                 max_ttl_seconds: 3600,
                 persistent: false,
                 nested: false,
+                reach: Reach::Internet,
                 images: [name("debian")].into(),
                 networks: ["user".parse().unwrap()].into(),
                 storage: [name("default")].into(),
@@ -326,6 +329,7 @@ pub fn demand() -> Demand {
         host_forwards: 0,
         exposes: false,
         nested: false,
+        reach: Reach::Internet,
         nodes: vec![node(1)],
         delegate: None,
     }

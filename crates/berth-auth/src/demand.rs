@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use berth_types::{GiB, MiB, Name, NetworkName, NodeId, Sha256};
+use berth_types::{GiB, MiB, Name, NetworkName, NodeId, Reach, Sha256};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -41,9 +41,17 @@ pub struct Demand {
     /// Whether the VM may run VMs of its own.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub nested: bool,
+    /// The furthest that the guest gets over any of its networks.
+    #[serde(default, skip_serializing_if = "is_least")]
+    pub reach: Reach,
     /// The nodes that may run the VM.
     pub nodes: Vec<NodeId>,
     pub delegate: Option<DelegateSpec>,
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)]
+fn is_least(reach: &Reach) -> bool {
+    *reach == Reach::default()
 }
 
 impl Demand {
@@ -90,6 +98,7 @@ impl Demand {
         within(self.host_forwards <= ceilings.host_forwards, "hostForwards")?;
         within(!self.exposes, "exposes")?;
         within(!self.nested || ceilings.nested, "nested")?;
+        within(self.reach <= ceilings.reach, "reach")?;
         let allowed_node = |id: &NodeId| match &ceilings.nodes {
             NodeCeiling::Host => id == holder,
             NodeCeiling::Any => cx.nodes.contains_key(id),
@@ -140,6 +149,7 @@ impl Demand {
             (self.host_forwards <= leased.host_forwards, "hostForwards"),
             (!self.exposes, "exposes"),
             (!self.nested || leased.nested, "nested"),
+            (self.reach <= leased.reach, "reach"),
             (delegate_fits, "delegate"),
         ];
         fits.iter().find(|(ok, _)| !ok).map(|(_, field)| *field)
@@ -157,7 +167,7 @@ impl Demand {
             && (self.storage.iter())
                 .all(|pool| names(Privilege::StorageUse, ScopePath::Storage(pool.clone())))
             && (self.networks.is_empty() || has(Privilege::NetworkUse))
-            && (!self.exposes || has(Privilege::NetworkExpose))
+            && (!(self.exposes || self.reach == Reach::All) || has(Privilege::NetworkExpose))
             && (!self.nested || has(Privilege::VmNest));
         if covered {
             return Ok(());

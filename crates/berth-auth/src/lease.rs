@@ -1,6 +1,8 @@
 use std::collections::BTreeMap;
 
-use berth_types::{FleetId, GiB, LeaseId, MiB, Millis, Name, NodeId, ParseError, UnixMillis, VmId};
+use berth_types::{
+    FleetId, GiB, LeaseId, MiB, Millis, Name, NodeId, ParseError, Reach, UnixMillis, VmId,
+};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -381,6 +383,12 @@ fn author_can(cx: &AuthContext<'_>, grant: &GrantEntry, demand: &Demand) -> Resu
     });
     let nesting =
         (demand.nested).then(|| (Privilege::VmNest, Target::new_vm(project.clone(), cx.me)));
+    let opening = (demand.reach == Reach::All).then(|| {
+        (
+            Privilege::NetworkExpose,
+            Target::network(project.clone(), cx.me),
+        )
+    });
     let images = (demand.images.keys())
         .map(|image| (Privilege::ImageUse, Target::image(image.clone(), cx.me)));
     let networks = (!demand.networks.is_empty()).then(|| {
@@ -389,7 +397,9 @@ fn author_can(cx: &AuthContext<'_>, grant: &GrantEntry, demand: &Demand) -> Resu
             Target::network(project.clone(), cx.me),
         )
     });
-    let mut needed = on_nodes.chain(images).chain(networks).chain(nesting);
+    let mut needed = (on_nodes.chain(images).chain(networks))
+        .chain(nesting)
+        .chain(opening);
     let missing = needed.find(|(privilege, on)| !rights.on(cx, on).contains(privilege));
     missing.map_or(Ok(()), |(privilege, on)| {
         Err(lost(format!(
@@ -738,6 +748,45 @@ mod tests {
     }
 
     #[test]
+    fn a_guest_opens_the_host_only_as_long_as_the_author_may() {
+        let open = Demand {
+            reach: Reach::All,
+            ..demand()
+        };
+        let mut world = World::new();
+        let mut book = LeaseBook::default();
+        let parent = guest(&[(1, 1)]);
+        let edit = |world: &mut World, edit: fn(&mut GrantEntry)| {
+            edit(world.policy.grants.get_mut(&name("agents")).unwrap());
+        };
+        edit(&mut world, |grant| {
+            grant.entry.spec.ceilings.reach = Reach::Lan
+        });
+        assert!(matches!(
+            try_reserve(&mut book, &world, &parent, &open, 2),
+            Err(DenyCode::CeilingExceeded { field }) if field == "reach"
+        ));
+        edit(&mut world, |grant| {
+            grant.entry.spec.ceilings.reach = Reach::All
+        });
+        assert!(try_reserve(&mut book, &world, &parent, &open, 2).is_ok());
+
+        edit(&mut world, |grant| {
+            grant.resolved.creator = Creator::Subject(user("bob"))
+        });
+        world.allow("bob", "/", user("bob"), "operator");
+        let near = Demand {
+            reach: Reach::Lan,
+            ..demand()
+        };
+        assert!(try_reserve(&mut book, &world, &parent, &near, 3).is_ok());
+        assert_eq!(
+            try_reserve(&mut book, &world, &parent, &open, 4),
+            Err(DenyCode::CreatorLost)
+        );
+    }
+
+    #[test]
     fn a_lease_admits_no_more_than_it_was_made_for() {
         let lease = try_reserve(
             &mut LeaseBook::default(),
@@ -752,7 +801,7 @@ mod tests {
         assert_eq!(code(&demand(), 2, NOW), DenyCode::NoGrant);
         assert_eq!(code(&demand(), 1, lease.not_after), DenyCode::Expired);
         type Change = fn(&mut Demand);
-        let more: [(&str, Change); 11] = [
+        let more: [(&str, Change); 12] = [
             ("vcpus", |d| d.vcpus += 1),
             ("memory", |d| d.memory.0 += 1),
             ("disk", |d| d.disk.0 += 1),
@@ -763,6 +812,7 @@ mod tests {
             ("hostForwards", |d| d.host_forwards += 1),
             ("exposes", |d| d.exposes = true),
             ("nested", |d| d.nested = true),
+            ("reach", |d| d.reach = Reach::Lan),
             ("delegate", |d| d.delegate = Some(DelegateSpec::default())),
         ];
         for (field, change) in more {

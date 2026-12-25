@@ -128,6 +128,7 @@ impl Needs {
                 host_forwards: u16::try_from(spec.forwards().count()).unwrap_or(u16::MAX),
                 exposes,
                 nested: spec.nested(),
+                reach: spec.reach().unwrap_or_default(),
                 nodes: ask.candidates.to_vec(),
                 delegate: spec.delegate.clone(),
             },
@@ -242,6 +243,7 @@ mod tests {
             let expose = "network.expose /projects/lab".to_owned();
             assert_eq!(uses(&needs).contains(&expose), uses_expose, "{reach}");
             assert!(!needs.demand.exposes);
+            assert_eq!(needs.demand.reach.key(), reach);
         }
     }
 

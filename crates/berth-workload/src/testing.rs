@@ -32,7 +32,7 @@ use berth_transport::{
     Dialer, Incoming, Listener, MemoryTransport, PeerIdentity, ServerLimits, serve,
 };
 use berth_types::{
-    Arch, Blake3, Epoch, GiB, Incarnation, Labels, MiB, Millis, Name, NodeId, ReservationId,
+    Arch, Blake3, Epoch, GiB, Incarnation, Labels, MiB, Millis, Name, NodeId, Reach, ReservationId,
     Sha256, UnixMillis, VmId, VmRef,
 };
 use bytes::Bytes;
@@ -676,6 +676,7 @@ pub fn ceilings() -> Ceilings {
         max_ttl_seconds: 3600,
         persistent: false,
         nested: false,
+        reach: Reach::Internet,
         images: [name("debian")].into(),
         networks: ["user".parse().unwrap()].into(),
         storage: [name("rack")].into(),
@@ -715,6 +716,7 @@ pub fn demand(nodes: &[u8]) -> Demand {
         host_forwards: 0,
         exposes: false,
         nested: false,
+        reach: Reach::Internet,
         nodes: nodes.iter().copied().map(node).collect(),
         delegate: None,
     }

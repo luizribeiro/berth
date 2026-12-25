@@ -347,7 +347,10 @@ async fn a_guest_gets_what_was_set_aside_for_it_and_no_more() {
     };
 
     let (child, other) = (node.new_id(), node.new_id());
+    let mut near = job(Some(child), 256);
+    near["spec"]["nics"] = json!({ "lan": { "reach": "lan" } });
     let refusals = [
+        ask(child, near, Some(lease(&node, &who, child, 256))).await,
         ask(child, job(Some(child), 256), None).await,
         ask(
             child,
