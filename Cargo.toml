@@ -88,9 +88,9 @@ iroh-relay = { version = "=1.7.0", default-features = false, features = [
 ] }
 jiff = { version = "1.1.1", default-features = false, features = ["std"] }
 jsonschema = { version = "0.67.0", default-features = false }
-libc = "0.2"
 libtest-mimic = "0.8.2"
 n0-error = "1.0.3"
+nix = { version = "0.31.4", default-features = false }
 p256 = { version = "0.14.0", default-features = false, features = [
   "alloc",
   "ecdsa",

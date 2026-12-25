@@ -1,6 +1,54 @@
-use std::process::ExitCode;
+//! Runs as root in a guest and does what the host asks of it over vsock.
 
-fn main() -> ExitCode {
-    eprintln!("berth-agent: not implemented");
-    ExitCode::from(2)
+mod control;
+mod report;
+mod sockets;
+mod vsock;
+mod wire;
+
+use std::{future::Future, io, time::Duration};
+
+use anyhow::Context;
+use tokio::{net::UnixStream, task::spawn_local, time::sleep};
+
+use crate::{sockets::Sockets, vsock::VsockListener};
+
+fn main() -> anyhow::Result<()> {
+    if std::env::args().any(|argument| argument == "--version") {
+        println!("berth-agent {}", env!("CARGO_PKG_VERSION"));
+        return Ok(());
+    }
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    tokio::task::LocalSet::new().block_on(&runtime, run())
+}
+
+async fn run() -> anyhow::Result<()> {
+    let sockets = Sockets::take().context("opening the agent's sockets")?;
+    serve(sockets.control, "control", control::serve).await;
+    Ok(())
+}
+
+async fn serve<F>(listener: VsockListener, name: &'static str, handle: impl Fn(UnixStream) -> F)
+where
+    F: Future<Output = io::Result<()>> + 'static,
+{
+    loop {
+        match listener.accept().await {
+            Ok(stream) => {
+                let handled = handle(stream);
+                spawn_local(async move {
+                    if let Err(error) = handled.await {
+                        eprintln!("{name} connection: {error}");
+                    }
+                });
+            }
+            Err(error) => {
+                eprintln!("cannot accept on the {name} socket: {error}");
+                // Without a pause, an agent that is out of descriptors would spin.
+                sleep(Duration::from_millis(200)).await;
+            }
+        }
+    }
 }
