@@ -791,7 +791,7 @@ struct RawOperation(Value);
 
 impl Record for RawOperation {
     const KIND: &'static str = "operation";
-    const SCHEMA: u16 = 3;
+    const SCHEMA: u16 = 4;
 
     fn key(&self) -> String {
         self.0["operation"]["id"].as_str().unwrap().to_owned()

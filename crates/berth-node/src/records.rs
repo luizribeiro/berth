@@ -483,7 +483,8 @@ pub struct OperationRow {
 
 impl Record for OperationRow {
     const KIND: &'static str = "operation";
-    const SCHEMA: u16 = 3;
+    // It goes up with the one of a VM whenever a definition has another form.
+    const SCHEMA: u16 = 4;
 
     fn key(&self) -> String {
         self.operation.id.to_string()
