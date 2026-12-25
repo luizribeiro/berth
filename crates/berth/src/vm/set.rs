@@ -11,7 +11,7 @@ use serde_json::{Map, Value, json};
 
 use super::{
     Which,
-    spec::{EndOptions, RunStrategyOption, Switch},
+    spec::{CpuOptions, EndOptions, RunStrategyOption, Switch},
 };
 use crate::{
     app::App,
@@ -27,6 +27,8 @@ pub struct Set {
     /// How many virtual CPUs the VM gets.
     #[arg(long)]
     cpus: Option<u16>,
+    #[command(flatten)]
+    cpu: CpuOptions,
     /// For example 512M or 2G.
     #[arg(long, value_parser = parse::memory)]
     memory: Option<MiB>,
@@ -64,6 +66,12 @@ impl Set {
             .ok_or_else(|| usage("the file must hold a JSON object"))?;
         if let Some(cpus) = self.cpus {
             field(spec, &["cpu", "vcpus"], cpus.into())?;
+        }
+        if let Some(model) = &self.cpu.cpu_type {
+            field(spec, &["cpu", "model"], serde_json::to_value(model)?)?;
+        }
+        if let Some(nested) = self.cpu.nested() {
+            field(spec, &["cpu", "nested"], nested.into())?;
         }
         if let Some(memory) = self.memory {
             field(spec, &["memory", "mib"], memory.0.into())?;
@@ -247,6 +255,18 @@ mod tests {
             set.insist(&mut patch, &current).unwrap();
             assert_eq!(patch["placement"]["require"]["capabilities"], all);
         }
+    }
+
+    #[test]
+    fn the_cpu_changes_without_its_size() {
+        assert_eq!(
+            patch(&["--cpu-type", "host", "--nested", "off"]).unwrap(),
+            json!({ "cpu": { "model": "host", "nested": false } })
+        );
+        assert_eq!(
+            patch(&["--nested"]).unwrap(),
+            json!({ "cpu": { "nested": true } })
+        );
     }
 
     #[test]

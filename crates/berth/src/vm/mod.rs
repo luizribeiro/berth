@@ -326,6 +326,20 @@ fn memory(spec: &VmSpec) -> String {
     mib.map(|mib| format!("{mib} MiB")).unwrap_or_default()
 }
 
+/// Whether the guest may run VMs of its own. The spec says what the next start gives it, and a VM that
+/// runs still has what it was started with.
+fn nesting(vm: &Vm) -> &'static str {
+    let pending = &vm.status.pending_restart;
+    let waits = pending.iter().any(|path| path == "cpu.nested");
+    match (vm.spec.cpu.nested, waits) {
+        (Some(true), false) => "possible",
+        (Some(true), true) => "impossible until it restarts, possible then",
+        (Some(false), false) => "impossible",
+        (Some(false), true) => "possible until it restarts, impossible then",
+        (None, _) => "the node does not say",
+    }
+}
+
 pub fn print(app: &App, vm: &Vm) -> anyhow::Result<()> {
     match app.format() {
         Format::Json => output::json(vm),
@@ -343,6 +357,8 @@ fn lines(vm: &Vm) -> Vec<(&'static str, String)> {
         ("node", status.node.name.to_string()),
         ("vcpus", output::maybe(spec.cpu.vcpus.as_ref())),
         ("memory", memory(spec)),
+        ("cpu type", output::maybe(spec.cpu.model.as_ref())),
+        ("VMs inside", nesting(vm).to_owned()),
     ];
     let mut add = |name, value: Option<String>| lines.extend(value.map(|value| (name, value)));
     add("project", metadata.project.as_ref().map(Name::to_string));

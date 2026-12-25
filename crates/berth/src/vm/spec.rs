@@ -5,7 +5,7 @@ use std::{collections::BTreeMap, path::Path, str::FromStr, time::Duration};
 use anyhow::Context as _;
 use berth_caps::CapKey;
 use berth_spec::{
-    CloudInitSpec, DiskSource, DiskSpec, ImageRef, NicSpec, PlacementTarget, PortForward,
+    CloudInitSpec, CpuModel, DiskSource, DiskSpec, ImageRef, NicSpec, PlacementTarget, PortForward,
     RunStrategy, VmSpec,
 };
 use berth_types::{GiB, MiB, Name, NetworkName, OnExpire};
@@ -25,6 +25,8 @@ pub struct SpecOptions {
     /// How many virtual CPUs the VM gets.
     #[arg(long)]
     pub cpus: Option<u16>,
+    #[command(flatten)]
+    cpu: CpuOptions,
     /// For example 512M or 2G.
     #[arg(long, value_parser = parse::memory)]
     pub memory: Option<MiB>,
@@ -60,6 +62,32 @@ pub struct SpecOptions {
     placement: PlacementOptions,
     #[command(flatten)]
     file: SpecFile,
+}
+
+#[derive(Debug, Default, clap::Args)]
+pub struct CpuOptions {
+    /// What the guest sees as its CPU. `host`, the CPU of the node, is the fastest and safest choice.
+    /// A model such as EPYC-v4 hides what it lacks, and runs only on nodes that have all of it.
+    #[arg(long, value_name = "TYPE")]
+    pub cpu_type: Option<CpuModel>,
+    /// Let the guest run VMs of its own. Such a guest can use much more of the host's kernel, and so of
+    /// its flaws, so it takes the right vm.nest. No guest can do it unless you say this. Whoever may
+    /// change the disks or the user data of the VM decides what runs in it, also without that right.
+    #[arg(
+        long,
+        value_enum,
+        value_name = "on|off",
+        num_args = 0..=1,
+        default_missing_value = "on",
+        hide_possible_values = true
+    )]
+    nested: Option<Switch>,
+}
+
+impl CpuOptions {
+    pub fn nested(&self) -> Option<bool> {
+        self.nested.map(|switch| switch == Switch::On)
+    }
 }
 
 /// When the VM ends, and how.
@@ -195,6 +223,8 @@ impl SpecOptions {
         let plain = from_file.is_none();
         let mut spec = from_file.unwrap_or_default();
         spec.cpu.vcpus = self.cpus.or(spec.cpu.vcpus);
+        spec.cpu.nested = self.cpu.nested().or(spec.cpu.nested);
+        spec.cpu.model = self.cpu.cpu_type.or(spec.cpu.model);
         spec.memory.mib = self.memory.or(spec.memory.mib);
         spec.run_strategy = self.run_strategy.map(Into::into).or(spec.run_strategy);
         let protected = self.protected.map(|switch| switch == Switch::On);
@@ -442,6 +472,29 @@ mod tests {
         assert_eq!(spec.cpu.vcpus, Some(8));
         assert_eq!(spec.memory.mib, Some(MiB(1024)));
         assert_eq!(spec.nics, None);
+    }
+
+    #[test]
+    fn only_whoever_says_it_gets_a_vm_that_runs_vms() {
+        let nested = |args: &[&str]| spec(None, args).cpu.nested;
+        assert_eq!(nested(&[]), None);
+        assert_eq!(nested(&["--nested"]), Some(true));
+        assert_eq!(nested(&["--nested", "--memory", "1G"]), Some(true));
+        assert_eq!(nested(&["--nested", "off"]), Some(false));
+        // Otherwise the name of a VM could be lost here.
+        assert!(build(None, &["--nested", "web"]).is_err());
+    }
+
+    #[test]
+    fn the_type_of_the_cpu_is_one_word() {
+        let model = |args: &[&str]| spec(None, args).cpu.model.map(|model| model.to_string());
+        assert_eq!(model(&[]), None);
+        assert_eq!(model(&["--cpu-type", "host"]).as_deref(), Some("host"));
+        assert_eq!(
+            model(&["--cpu-type", "EPYC-v4"]).as_deref(),
+            Some("EPYC-v4")
+        );
+        assert!(build(None, &["--cpu-type", "host,svm=on"]).is_err());
     }
 
     #[test]
