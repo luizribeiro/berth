@@ -1,8 +1,94 @@
 # berth
 
 berth is a virtualization platform written in Rust, inspired by Proxmox. It is
-at an early stage: the crates and their interfaces exist, most of the code
-behind them does not, and nothing runs a VM yet.
+at an early stage: it runs Linux VMs on one machine, and much of what is planned
+[does not work yet](#what-does-not-work-yet).
+
+## Quick start
+
+This runs berth as your own user, with nothing installed and without root. It
+needs an x86_64 Linux machine with systemd, access to `/dev/kvm`, and
+[Nix](https://nixos.org/download/) with
+[flakes](https://wiki.nixos.org/wiki/Flakes) switched on. Nix builds berth from
+source, which takes a while the first time.
+
+```sh
+nix shell github:luizribeiro/berth#berth-dist github:luizribeiro/berth#berth-node-dist
+berthd user up
+export BERTH_INSTANCE=default
+```
+
+The variable makes `berth` talk to this berthd. Without it, `berth` looks for one that
+serves the whole system.
+
+Create a VM from a cloud image of Debian. `--user` and `--ssh-key` say who may
+log in, and `--forward` makes port 22 of the VM port 2222 of your machine. If
+you have no SSH key yet, `ssh-keygen -t ed25519` makes one.
+
+```sh
+berth image pull debian-13 \
+  https://cloud.debian.org/images/cloud/trixie/20261217-2695/debian-13-genericcloud-amd64-20261217-2695.qcow2 \
+  --sha256 439392024a2d372cd83d32f115196f3eec70436ae98a5d3adbf3f9232b1b4369
+berth vm create web --image debian-13 --cpus 2 --memory 2G --disk 10G \
+  --user me --ssh-key ~/.ssh/id_ed25519.pub --forward 2222:22
+```
+
+It takes some seconds until the VM has booted. Then log in, or watch its console,
+which you leave with Ctrl-] and a dot:
+
+```sh
+ssh -p 2222 me@127.0.0.1
+berth vm console web
+```
+
+The VM keeps running when berthd stops or crashes, and its disk stays when you
+stop it:
+
+```sh
+berth vm list
+berth vm stop web
+berth vm start web
+```
+
+This deletes the VM, and then stops berthd and deletes everything that it has stored:
+
+```sh
+berth vm delete web
+berthd user down --stop-vms --purge
+```
+
+`berth --help` shows what else there is.
+
+## On NixOS
+
+The module runs berth as a service of the system, in which each VM has an account
+of its own:
+
+```nix
+{
+  imports = [ inputs.berth.nixosModules.berth ];
+  services.berth = {
+    enable = true;
+    # The ids of the users who may do everything with berth, besides root.
+    node.localAdmins = [ 1000 ];
+  };
+}
+```
+
+## What does not work yet
+
+The commands for these exist, and answer that they are not implemented yet or that
+the guest's agent does not answer:
+
+- More than one machine, and more than one person: `berth fleet`, `berth login` and
+  `berth node`, and every change to users, groups, roles, projects, tokens and grants.
+- `berth vm ssh`, `berth vm exec` and `berth vm connect`. They need berth's agent in
+  the guest, and no image has it yet. Use a forwarded port, as above.
+
+And these do not exist yet: networks other than the user-mode one, through which
+a VM reaches the internet, your network and your machine; guests without UEFI;
+snapshots, backups and migration; graphical consoles; passing devices through;
+backends other than QEMU; and the web UI.
 
 ## Planned platforms
 
