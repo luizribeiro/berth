@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use anyhow::Context as _;
 use berth_api::{ExecQuery, ops};
-use berth_client::ClientError;
+use berth_client::{ClientError, StreamError};
 use berth_types::{ExecRequest, PtySize};
 
 use super::{
@@ -72,7 +72,16 @@ pub async fn exec(app: &App, options: Exec) -> anyhow::Result<()> {
             .transpose()
             .context("taking over the terminal")?,
     };
-    match session.run(stream).await? {
+    let end = session.run(stream).await.map_err(|error| {
+        let is_cut = error.is::<StreamError>()
+            || matches!(error.downcast_ref(), Some(ClientError::Stream(_)));
+        if !is_cut {
+            return error;
+        }
+        let why = format!("{error:#}, and the command may still run");
+        anyhow::Error::from(ClientError::UnknownOutcome).context(why)
+    });
+    match end? {
         End::Exited(0) => Ok(()),
         End::Exited(code) => Err(Exit(code).into()),
         End::Signal(signal) => Err(Exit(u8::try_from(by_signal(signal))?).into()),

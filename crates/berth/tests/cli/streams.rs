@@ -71,6 +71,10 @@ async fn a_command_that_was_lost_has_an_unknown_outcome() {
     let node = Node::start(|_| stream(async |stream| drop(stream.close().await)));
     let error = node.fails(&["vm", "exec", "web", "true"], 5).await;
     assert!(error.contains("before the command"), "{error}");
+    // The daemon ended, so nobody said goodbye.
+    let node = Node::start(|_| stream(async |stream| drop(stream)));
+    let error = node.fails(&["vm", "exec", "web", "true"], 5).await;
+    assert!(error.contains("may still run"), "{error}");
     let node = Node::start(|_| problem(ProblemCode::NotFound));
     node.fails(&["vm", "exec", "web", "true"], 4).await;
 }
