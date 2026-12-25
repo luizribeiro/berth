@@ -10,12 +10,11 @@ description = "The privileged half of berth: carries out checked host requests a
 anyhow.workspace = true
 berth-hostfx.workspace = true
 berth-privd-proto.workspace = true
-berth-types.workspace = true
-postcard.workspace = true
-rustix = { workspace = true, features = ["fs", "net", "process"] }
+rustix = { workspace = true, features = ["event", "net", "process"] }
 sd-notify.workspace = true
 
 [dev-dependencies]
+berth-types.workspace = true
 proptest.workspace = true
 tempfile.workspace = true
 

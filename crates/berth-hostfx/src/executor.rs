@@ -7,7 +7,7 @@ use berth_privd_proto::{
 use berth_types::{Autostart, Generation, Millis, VmId};
 
 use crate::{
-    Bundle, HostError, Paths, UnitKind, UnitManager,
+    Bundle, Env, HostError, Paths, Systemctl, UnitKind, UnitManager,
     accounts::{self, Ownership, me},
     facts, files, records,
     render::{drop_in, relay_unit},
@@ -25,6 +25,21 @@ pub struct Executor<U: UnitManager> {
 
 fn refuse(kind: RefusalKind, message: impl Into<String>) -> HostRefusal {
     HostRefusal::new(kind, message)
+}
+
+impl Executor<Systemctl> {
+    /// With the real systemd, and the programs that `BERTH_BUNDLE` names.
+    pub fn from_env(paths: Paths, env: &dyn Env) -> Result<Self, HostError> {
+        let bundle = env
+            .var("BERTH_BUNDLE")
+            .ok_or_else(|| HostError::Missing("BERTH_BUNDLE is not set".into()))?;
+        let bundle = Bundle::load(&PathBuf::from(bundle))?;
+        let units = Systemctl {
+            user: paths.mode() == HostMode::User,
+            bin: bundle.systemctl().to_owned(),
+        };
+        Ok(Self::new(paths, bundle, units))
+    }
 }
 
 impl<U: UnitManager> Executor<U> {
