@@ -4,6 +4,7 @@
 mod agent;
 mod clock;
 mod console;
+mod guest;
 mod hints;
 mod hub;
 mod native;
@@ -20,10 +21,12 @@ use std::{
 };
 
 use anyhow::Context;
+use berth_agent_proto::GUEST_API_PORT;
 use berth_backend_qemu::QemuTranslate;
 use berth_host::ctl::split;
 use berth_hostfx::{Paths, StartRecord, read_launch, read_start};
 use berth_lower::{ControlPlan, Lower, NativePlan, RuntimeView, native_plan};
+use berth_privd_proto::SocketFile;
 use berth_translate::{CodecIn, CodecOut, NativePlanOf, Translate};
 use berth_types::{Epoch, VmId};
 use berth_vmm_proto::{CloseReason, FromBackend, MAX_TEXT, clean};
@@ -40,6 +43,7 @@ use crate::{
 
 /// berthd and berth-vmctl may connect. Who they are is checked for each connection.
 const CONTROL_MODE: u32 = 0o660;
+const PRIVATE_MODE: u32 = 0o600;
 const LOOK: Duration = Duration::from_millis(50);
 /// How often to look for another run after one that cannot be served.
 const LOOK_AGAIN: Duration = Duration::from_secs(1);
@@ -65,8 +69,11 @@ async fn serve_runs(
     run: impl AsyncFn(&Site, StartRecord, Option<UnixStream>) -> anyhow::Result<End>,
 ) -> anyhow::Result<()> {
     let control = paths.control_socket(&vm);
+    let base = paths.vm_socket(&vm, SocketFile::VsockBase);
+    let guest = format!("{}_{GUEST_API_PORT}", base.display());
     let site = Site {
         control: bind(&control, CONTROL_MODE)?,
+        guest: bind(guest.as_ref(), PRIVATE_MODE)?,
         clock: Clock::start(),
         stop: stop.clone(),
         paths,

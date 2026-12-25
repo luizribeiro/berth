@@ -9,6 +9,7 @@ description = "Speaks to one VMM as its VM's account and hands berthd typed fram
 [dependencies]
 anyhow.workspace = true
 berth-agent-proto.workspace = true
+berth-api.workspace = true
 berth-backend-qemu = { workspace = true, features = ["endpoint"] }
 berth-caps.workspace = true
 berth-host.workspace = true
@@ -18,6 +19,7 @@ berth-privd-proto.workspace = true
 berth-translate.workspace = true
 berth-types.workspace = true
 berth-vmm-proto.workspace = true
+httparse.workspace = true
 rustix = { workspace = true, features = ["event", "fs", "process"] }
 sd-notify.workspace = true
 serde.workspace = true
@@ -39,6 +41,9 @@ tracing-subscriber.workspace = true
 async-trait.workspace = true
 berth-backend-fake.workspace = true
 berth-lower = { workspace = true, features = ["props"] }
+berth-transport.workspace = true
+http-body-util.workspace = true
+hyper.workspace = true
 proptest.workspace = true
 rustix = { workspace = true, features = ["net"] }
 tempfile.workspace = true

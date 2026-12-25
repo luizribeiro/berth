@@ -3,6 +3,7 @@
 mod agent;
 mod console;
 mod control;
+mod guest;
 
 use std::{cell::RefCell, collections::BTreeMap, io, rc::Rc, sync::Arc, time::Duration};
 
@@ -18,7 +19,7 @@ use berth_privd_proto::{ExitRecord, HostMode, HostRequest, HostResult, SocketFil
 use berth_translate::{ChannelId, Happening, Vmm, campaign::Simulation};
 use berth_types::{Arch, Generation, Incarnation, Millis, UnixMillis, VmId};
 use berth_vmm_proto::{
-    ClientRole, CloseReason, Observed, RunState, VmmEvent,
+    ClientRole, CloseReason, GuestBudget, GuestPolicy, Observed, RunState, VmmEvent,
     model::{FaultClass, GuestAction},
 };
 use proptest::{
@@ -197,6 +198,14 @@ impl Rig {
 
     async fn connect(&self) -> (CtlClient, CtlEvents) {
         self.connect_as(ClientRole::Controller).await
+    }
+
+    fn policy(&self) -> GuestPolicy {
+        GuestPolicy {
+            incarnation: self.incarnation(),
+            self_enabled: true,
+            budget: GuestBudget::default(),
+        }
     }
 }
 

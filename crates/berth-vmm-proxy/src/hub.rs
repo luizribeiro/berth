@@ -5,6 +5,7 @@ use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
     io,
     os::fd::OwnedFd,
+    sync::Arc,
     time::Duration,
 };
 
@@ -17,8 +18,8 @@ use berth_translate::{
 };
 use berth_types::{Millis, VmId};
 use berth_vmm_proto::{
-    Ack, AgentEvent, BackendError, ClientRole, CloseReason, ExitInfo, Hint, Hosting, StreamId,
-    StreamKind, ToBackend, encode,
+    Ack, AgentEvent, BackendError, ClientRole, CloseReason, ExitInfo, GuestPolicy, GuestRefused,
+    Hint, Hosting, StreamId, StreamKind, ToBackend, encode,
 };
 use rustix::process::geteuid;
 use tokio::{
@@ -32,6 +33,7 @@ use crate::{
     agent::{self, Agent},
     clock::Clock,
     console::{Console, Ended},
+    guest::Door,
     hints::HintLog,
     native::{Link, NativeEvent, NativeNotice, Target},
     ring::Ring,
@@ -61,6 +63,8 @@ pub enum Notice {
     StreamEnded(StreamId, u64, Ended),
     AgentReply(berth_translate::AgentCall, Result<Ack, BackendError>),
     Agent(AgentEvent),
+    GuestConnection(OwnedFd),
+    GuestRefused(GuestRefused),
     Hint(Hint),
 }
 
@@ -69,6 +73,7 @@ pub struct Site {
     pub paths: Paths,
     pub vm: VmId,
     pub control: UnixListener,
+    pub guest: UnixListener,
     pub clock: Clock,
     /// Set once the proxy has to end.
     pub stop: watch::Receiver<bool>,
@@ -94,6 +99,8 @@ enum Input<N> {
     StreamEnded(StreamId, Ended),
     AgentReply(berth_translate::AgentCall, Result<Ack, BackendError>),
     Agent(AgentEvent),
+    GuestConnection(OwnedFd),
+    GuestRefused(GuestRefused),
     Hint(Hint),
     Exited(ExitInfo),
     Tick,
@@ -125,6 +132,8 @@ pub struct Hub<'a, T: Translate> {
     /// The agent's client starts with the VMM, whose sidecar is up by then.
     agent_requests: Option<mpsc::Receiver<agent::Request>>,
     hints: HintLog,
+    policy: watch::Sender<Option<GuestPolicy>>,
+    door: Arc<Door>,
 
     sessions: BTreeMap<SessionId, Session>,
     streams: BTreeMap<StreamId, Stream>,
@@ -168,6 +177,8 @@ where
         };
         let endpoint = Endpoint::<T>::new(plan, &runtime, info, hints.hints());
         let (agent, agent_requests) = Agent::new();
+        let policy = watch::Sender::new(None);
+        let door = Door::new(policy.subscribe(), site.clock, notices.clone());
         let mut hub = Self {
             site,
             endpoint,
@@ -178,6 +189,8 @@ where
             agent,
             agent_requests: Some(agent_requests),
             hints,
+            policy,
+            door: Arc::new(door),
             sessions: BTreeMap::new(),
             streams: BTreeMap::new(),
             links: BTreeMap::new(),
@@ -252,6 +265,10 @@ where
                         next_look = Instant::now();
                     }
                 }
+                guest = self.site.guest.accept() => match guest {
+                    Ok((guest, _)) => self.guest(guest),
+                    Err(error) => self.cannot_accept(&error).await,
+                },
                 Some(_) = self.tasks.join_next() => {}
             }
         }
@@ -411,6 +428,20 @@ where
         roles
     }
 
+    fn guest(&mut self, guest: UnixStream) {
+        let is_sidecar = guest
+            .peer_cred()
+            .is_ok_and(|peer| peer.uid() == geteuid().as_raw());
+        if is_sidecar && matches!(self.exit, Exit::None) {
+            match self.door.enter(&guest) {
+                Ok(slot) => {
+                    self.tasks.spawn(Arc::clone(&self.door).serve(guest, slot));
+                }
+                Err(refused) => self.feed(Input::GuestRefused(refused)),
+            }
+        }
+    }
+
     fn notice(&mut self, notice: Notice) {
         let input = match notice {
             Notice::Frame(session, frame) => Input::Frame(session, frame),
@@ -436,6 +467,8 @@ where
             }
             Notice::AgentReply(call, result) => Input::AgentReply(call, result),
             Notice::Agent(event) => Input::Agent(event),
+            Notice::GuestConnection(fd) => Input::GuestConnection(fd),
+            Notice::GuestRefused(refused) => Input::GuestRefused(refused),
             Notice::Hint(hint) => Input::Hint(hint),
         };
         self.feed(input);
@@ -555,6 +588,8 @@ where
             }
             Input::AgentReply(call, result) => EndpointIn::AgentReply(call, result),
             Input::Agent(event) => EndpointIn::Agent(event),
+            Input::GuestConnection(fd) => EndpointIn::GuestConnection(self.keep(fd)),
+            Input::GuestRefused(refused) => EndpointIn::GuestRefused(refused),
             Input::Hint(hint) => EndpointIn::Hint(hint),
             Input::Exited(exit) => EndpointIn::Exited(exit),
             Input::Tick => EndpointIn::Tick,
@@ -621,8 +656,9 @@ where
             }
             EndpointOut::CloseStream(stream) => drop(self.streams.remove(&stream)),
             EndpointOut::DropFd(fd) => drop(self.fds.remove(&fd)),
-            // Guests have no way to the API yet.
-            EndpointOut::GuestPolicy(_) => {}
+            EndpointOut::GuestPolicy(policy) => {
+                self.policy.send_replace(policy);
+            }
             EndpointOut::RecordHint(hint) => {
                 if let Err(error) = self.hints.append(hint) {
                     tracing::warn!(%error, "cannot record what the VMM said");
