@@ -1,10 +1,19 @@
 //! This node's copy of the fleet's chain. Every change is stored before anybody sees it.
 
-use std::sync::Arc;
+use std::{
+    collections::BTreeSet,
+    fs::{self, File},
+    io::{self, Write},
+    path::{Path, PathBuf},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+};
 
 use berth_api::Problem;
-use berth_auth::Nodes;
-use berth_fleet_core::{ChainStore, Roster};
+use berth_auth::{Nodes, Signed};
+use berth_fleet_core::{ChainStore, Roster, RosterError};
 use berth_service::{Clock, Deps};
 use berth_store::{Store, StoreError, Tx};
 use tokio::sync::{Mutex, watch};
@@ -12,7 +21,7 @@ use tokio::sync::{Mutex, watch};
 use crate::{
     errors::{internal, roster_problem},
     genesis,
-    records::{replace_chain, store_chain, stored_chain},
+    records::{HighWater, drop_forgotten, replace_chain, store_chain, stored_chain},
 };
 
 /// The fleet as this node knows it at one moment.
@@ -49,8 +58,11 @@ pub struct Next<T> {
 pub struct Replica {
     store: Store,
     clock: Arc<dyn Clock>,
+    high: PathBuf,
     live: watch::Sender<Arc<Live>>,
     rosters: watch::Sender<Arc<Roster>>,
+    /// Whether the store may have removals that the fleet has forgotten.
+    has_forgotten: AtomicBool,
     /// Held from reading the chain until its successor is stored and visible.
     writing: Mutex<()>,
 }
@@ -58,20 +70,50 @@ pub struct Replica {
 impl Replica {
     /// Loads and verifies what is stored. A node that is in no fleet starts one of its own.
     pub async fn open(deps: &Deps) -> Result<Arc<Self>, Problem> {
+        let high = deps.host.paths().daemon().join("roster.head");
         let chain = match deps.store.read(stored_chain).await? {
             None => ChainStore::new(genesis::found(deps).await?).map_err(roster_problem)?,
             Some(stored) => {
-                ChainStore::load(stored.genesis, stored.changes, stored.tombstones, None)
+                let fleet = ChainStore::new(stored.genesis.clone())
                     .map_err(|error| internal(format!("the stored fleet is not valid: {error}")))?
+                    .roster()
+                    .fleet_id();
+                let high = match read_high(&high).map_err(|error| cannot("read", &high, &error))? {
+                    // The last join was stored, and berthd stopped before it could note that.
+                    Some(high) if high.fleet != fleet && stored.former.contains(&high.fleet) => {
+                        None
+                    }
+                    Some(high) if high.fleet != fleet => return Err(rolled_back()),
+                    high => high,
+                };
+                let head = high.as_ref().map(|high| (high.epoch, high.seq));
+                // Also those that the chain leaves out, see `store_chain`.
+                let there: BTreeSet<_> = stored.tombstones.iter().map(Signed::digest).collect();
+                let chain =
+                    ChainStore::load(stored.genesis, stored.changes, stored.tombstones, head)
+                        .map_err(|error| match error {
+                            RosterError::RolledBack => rolled_back(),
+                            error => internal(format!("the stored fleet is not valid: {error}")),
+                        })?;
+                if high.is_some_and(|high| !high.tombstones.is_subset(&there)) {
+                    return Err(rolled_back());
+                }
+                chain
             }
         };
         genesis::check_identity(deps, &chain)?;
+        write_high(&high, &HighWater::of(&chain))
+            .map_err(|error| cannot("write", &high, &error))?;
+        let known = chain.clone();
+        (deps.store.write(move |tx| drop_forgotten(tx, &known))).await?;
         let live = Live::new(chain, false);
         Ok(Arc::new(Self {
             store: deps.store.clone(),
             clock: deps.clock.clone(),
+            high,
             rosters: watch::Sender::new(live.roster.clone()),
             live: watch::Sender::new(Arc::new(live)),
+            has_forgotten: false.into(),
             writing: Mutex::default(),
         }))
     }
@@ -113,7 +155,7 @@ impl Replica {
                     .await?;
             }
             if !same {
-                this.publish(next.chain, next.outdated);
+                this.publish(next.chain, next.outdated).await;
             }
             Ok(next.reply)
         });
@@ -140,17 +182,67 @@ impl Replica {
                     also(tx)
                 })
                 .await?;
-            this.publish(chain, false);
+            this.publish(chain, false).await;
             Ok(())
         });
         task.await
             .map_err(|_| internal("the move to another fleet panicked"))?
     }
 
-    fn publish(&self, chain: ChainStore, outdated: bool) {
-        let live = Live::new(chain, outdated);
-        let roster = live.roster.clone();
-        self.live.send_replace(Arc::new(live));
-        self.rosters.send_replace(roster);
+    async fn publish(&self, chain: ChainStore, outdated: bool) {
+        // The chain itself is stored, so this only weakens the check at the next start.
+        let noted = write_high(&self.high, &HighWater::of(&chain));
+        if let Err(error) = &noted {
+            tracing::error!(%error, "cannot note how new the roster is");
+        }
+        let live = Arc::new(Live::new(chain, outdated));
+        let before = self.live.send_replace(live.clone());
+        self.rosters.send_replace(live.roster.clone());
+        let known: BTreeSet<_> = live.chain.tombstones().map(Signed::digest).collect();
+        if (before.chain.tombstones()).any(|old| !known.contains(&old.digest())) {
+            self.has_forgotten.store(true, Ordering::Relaxed);
+        }
+        if noted.is_err() || !self.has_forgotten.load(Ordering::Relaxed) {
+            return;
+        }
+        let dropped = self.store.write(move |tx| drop_forgotten(tx, &live.chain));
+        match dropped.await {
+            Ok(()) => self.has_forgotten.store(false, Ordering::Relaxed),
+            // The next change tries again, or the next start.
+            Err(error) => tracing::warn!(%error, "keeping removals that the fleet has forgotten"),
+        }
+    }
+}
+
+fn rolled_back() -> Problem {
+    internal(format!(
+        "{}; restore the newest copy of the database, because this one would bring back keys \
+         that were revoked",
+        RosterError::RolledBack
+    ))
+}
+
+fn cannot(what: &str, path: &Path, error: &io::Error) -> Problem {
+    internal(format!("cannot {what} {}: {error}", path.display()))
+}
+
+fn read_high(path: &Path) -> io::Result<Option<HighWater>> {
+    match fs::read(path) {
+        Ok(bytes) => Ok(Some(serde_json::from_slice(&bytes)?)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+/// Lies next to the database and not in it, so that an old copy of the database does not match.
+fn write_high(path: &Path, high: &HighWater) -> io::Result<()> {
+    let unfinished = path.with_extension("new");
+    let mut file = File::create(&unfinished)?;
+    file.write_all(&serde_json::to_vec(high)?)?;
+    file.sync_all()?;
+    fs::rename(&unfinished, path)?;
+    match path.parent() {
+        Some(directory) => File::open(directory)?.sync_all(),
+        None => Ok(()),
     }
 }

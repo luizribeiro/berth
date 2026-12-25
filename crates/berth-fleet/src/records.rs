@@ -1,9 +1,11 @@
 //! What berth-fleet stores.
 
+use std::collections::BTreeSet;
+
 use berth_auth::Signed;
 use berth_fleet_core::{ChainStore, Change, Genesis, InviteGrant, Tombstone};
 use berth_store::{Expect, Record, StoreError, Tx};
-use berth_types::{FleetId, InviteId, UnixMillis};
+use berth_types::{Blake3, Epoch, FleetId, InviteId, UnixMillis};
 use serde::{Deserialize, Serialize};
 
 use crate::errors::internal;
@@ -55,6 +57,30 @@ record!(TombstoneRecord, "rosterTombstone", |record| record
     .digest()
     .to_string());
 
+/// The newest state of the fleet that this node ever had. A copy of the database that is older than
+/// this would bring revoked keys back.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HighWater {
+    pub fleet: FleetId,
+    pub epoch: Epoch,
+    pub seq: u64,
+    /// The chain says nothing of a removal until the home node has written it down there.
+    pub tombstones: BTreeSet<Blake3>,
+}
+
+impl HighWater {
+    pub fn of(chain: &ChainStore) -> Self {
+        let (epoch, seq, _) = chain.roster().head();
+        Self {
+            fleet: chain.roster().fleet_id(),
+            epoch,
+            seq,
+            tombstones: chain.tombstones().map(Signed::digest).collect(),
+        }
+    }
+}
+
 /// The chain of a fleet that this node has left. It explains who allowed what before.
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -94,12 +120,14 @@ pub fn stored_chain(tx: &Tx<'_>) -> Result<Option<StoredChain>, StoreError> {
     };
     let changes = tx.list::<ChangeRecord>()?;
     let tombstones = tx.list::<TombstoneRecord>()?;
+    let former = tx.list::<FormerFleet>()?;
     Ok(Some(StoredChain {
         genesis: genesis.record.genesis,
         changes: changes.into_iter().map(|row| row.record.change).collect(),
         tombstones: (tombstones.into_iter())
             .map(|row| row.record.tombstone)
             .collect(),
+        former: former.into_iter().map(|row| row.record.fleet).collect(),
     }))
 }
 
@@ -107,10 +135,13 @@ pub struct StoredChain {
     pub genesis: Signed<Genesis>,
     pub changes: Vec<Signed<Change>>,
     pub tombstones: Vec<Signed<Tombstone>>,
+    /// The fleets that this node was in before.
+    pub former: Vec<FleetId>,
 }
 
 /// Stores the difference between two states of one fleet. A removal whose authority was left behind
-/// stays, or a crash before the new [`HighWater`] is written would look like an old copy.
+/// stays, or a crash before the new [`HighWater`] is written would look like an old copy. After that
+/// it has to go, see [`drop_forgotten`].
 pub fn store_chain(
     tx: &mut Tx<'_>,
     before: &ChainStore,
@@ -136,6 +167,18 @@ pub fn store_chain(
         };
         if tx.get::<TombstoneRecord>(&record.key())?.is_none() {
             tx.put(&record, Expect::Absent)?;
+        }
+    }
+    Ok(())
+}
+
+/// Drops the removals that `chain` has forgotten. Their authority may be added again, and would then
+/// have removed all of that once more.
+pub fn drop_forgotten(tx: &mut Tx<'_>, chain: &ChainStore) -> Result<(), StoreError> {
+    let known: BTreeSet<_> = chain.tombstones().map(|one| one.digest()).collect();
+    for stored in tx.list::<TombstoneRecord>()? {
+        if !known.contains(&stored.record.tombstone.digest()) {
+            tx.delete::<TombstoneRecord>(&stored.record.key(), Expect::Any)?;
         }
     }
     Ok(())

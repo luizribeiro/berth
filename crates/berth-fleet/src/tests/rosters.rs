@@ -12,11 +12,13 @@ use berth_auth::{
 };
 use berth_fleet_core::{ChainStore, Change, Origin, Removed, RosterOp, Tombstone};
 use berth_service::NodeConfig;
+use berth_store::Record as _;
 use berth_types::{DeviceId, Labels};
 use futures_util::future::join_all;
 use tokio::time::sleep;
 
 use super::world::{AUTHORITY, DEVICE, TestNode, World, eventually, key, name};
+use crate::records::TombstoneRecord;
 
 fn put_user(called: &str) -> RosterOp {
     let spec = PolicySpec::User(UserSpec::default());
@@ -319,6 +321,54 @@ async fn a_fleet_outlives_an_authority_that_went_with_the_old_home() {
     }
 }
 
+/// Its key is good again then, and so is all that it ever signed.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_authority_that_comes_back_does_not_bring_its_removals() {
+    let mut world = World::fleet(&["berth-1"]).await;
+    let home = world.nodes[0].clone();
+    let append = async |change| home.fleet.fleet.append(change, None).await.unwrap();
+    let good = home.roster().head().1;
+    append(AppendChange::Change(next(&home, spare(), AUTHORITY))).await;
+    append(bury(&world, Removed::Key(laptop()), 77)).await;
+    let removed = chain(&home).await.tombstones().next().cloned().unwrap();
+    move_home(&world, 0, 0, good).await;
+    assert!(!is_revoked(&home, &laptop()));
+    append(AppendChange::Change(next(&home, spare(), AUTHORITY))).await;
+    let restarted = async |world: &mut World| {
+        world.restart(0).await.unwrap();
+        is_revoked(&world.nodes[0], &laptop())
+    };
+    assert!(!restarted(&mut world).await);
+
+    // The disk is full, and berthd cannot note yet that the removal does not count any more.
+    move_home(&world, 0, 0, good).await;
+    let home = world.nodes[0].clone();
+    let append = async |change| home.fleet.fleet.append(change, None).await.unwrap();
+    append(AppendChange::Change(next(&home, spare(), AUTHORITY))).await;
+    append(bury(&world, Removed::Key(laptop()), 77)).await;
+    let in_the_way = home.deps.host.paths().daemon().join("roster.new");
+    std::fs::create_dir(&in_the_way).unwrap();
+    move_home(&world, 0, 0, good).await;
+    std::fs::remove_dir(&in_the_way).unwrap();
+    append(AppendChange::Change(next(&home, spare(), AUTHORITY))).await;
+    assert!(!restarted(&mut world).await);
+
+    // berthd stopped before it could forget the removal.
+    move_home(&world, 0, 0, good).await;
+    let put = move |tx: &mut berth_store::Tx<'_>| {
+        let tombstone = removed.clone();
+        tx.put(&TombstoneRecord { tombstone }, berth_store::Expect::Absent)
+            .map(drop)
+    };
+    world.nodes[0].deps.store.write(put).await.unwrap();
+    assert!(!restarted(&mut world).await);
+    let add = AppendChange::Change(next(&world.nodes[0], spare(), AUTHORITY));
+    (world.nodes[0].fleet.fleet.append(add, None))
+        .await
+        .unwrap();
+    assert!(!restarted(&mut world).await);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_node_can_join_after_an_authority_went_with_the_old_home() {
     let mut world = World::fleet(&["berth-1", "berth-2"]).await;
@@ -453,6 +503,51 @@ async fn the_last_home_cannot_go_and_a_dead_one_can() {
         .unwrap();
     let refused = submit(&world.nodes[1], put_user("bob")).await;
     assert_eq!(refused.unwrap_err().code, ProblemCode::HomeUnreachable);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_old_copy_of_the_database_is_refused() {
+    let mut world = World::fleet(&["berth-1"]).await;
+    submit(&world.nodes[0], put_user("bob")).await.unwrap();
+    let file = world.nodes[0]
+        .deps
+        .host
+        .paths()
+        .daemon()
+        .join("roster.head");
+    let mut high: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    let seq = high["seq"].as_u64().unwrap();
+    assert_eq!(seq, world.nodes[0].roster().head().1);
+    high["seq"] = (seq + 1).into();
+    std::fs::write(&file, high.to_string()).unwrap();
+    let refused = world.restart(0).await.unwrap_err();
+    assert!(refused.detail.contains("restore"), "{refused:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_old_copy_of_the_database_does_not_undo_a_revocation() {
+    let mut world = World::fleet(&["berth-1", "berth-2"]).await;
+    // Nobody else can tell the node what it has forgotten.
+    world.nodes[0].power_off();
+    let revoke = bury(&world, Removed::Key(laptop()), AUTHORITY);
+    world.nodes[1]
+        .fleet
+        .fleet
+        .append(revoke, None)
+        .await
+        .unwrap();
+    world.restart(1).await.unwrap();
+    let store = world.nodes[1].deps.store.clone();
+    let forget = store.write(|tx| {
+        let tombstones = tx.list::<TombstoneRecord>()?;
+        tombstones.iter().try_for_each(|row| {
+            tx.delete::<TombstoneRecord>(&row.record.key(), berth_store::Expect::Any)
+        })
+    });
+    forget.await.unwrap();
+    let refused = world.restart(1).await.unwrap_err();
+    assert!(refused.detail.contains("restore"), "{refused:?}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
