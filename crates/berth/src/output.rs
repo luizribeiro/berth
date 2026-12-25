@@ -190,10 +190,10 @@ pub fn table(header: &[&str], rows: impl IntoIterator<Item = Vec<String>>) -> St
 }
 
 /// Names and values below each other.
-pub fn fields(fields: &[(&str, String)]) -> anyhow::Result<()> {
+pub fn fields(fields: &[(impl AsRef<str>, String)]) -> anyhow::Result<()> {
     // A name can be the key of a map that somebody else wrote.
     let fields: Vec<_> = (fields.iter())
-        .map(|(name, value)| (one_line(name), one_line(value)))
+        .map(|(name, value)| (one_line(name.as_ref()), one_line(value)))
         .collect();
     let widths = fields.iter().map(|(name, _)| name.chars().count());
     let width = widths.max().unwrap_or(0);
@@ -209,9 +209,16 @@ pub fn object<S: Serialize, T: Serialize>(
     object: &Resource<S, T>,
     format: Format,
 ) -> anyhow::Result<()> {
-    if format == Format::Json {
-        return json(object);
+    match format {
+        Format::Json => json(object),
+        Format::Table => fields(&everything(object)?),
     }
+}
+
+/// The fields of an object, by their paths.
+pub fn everything<S: Serialize, T: Serialize>(
+    object: &Resource<S, T>,
+) -> anyhow::Result<Vec<(String, String)>> {
     let metadata = &object.metadata;
     let mut lines = vec![("name".to_owned(), metadata.name.to_string())];
     let mut add = |name: &str, value: Option<String>| {
@@ -226,11 +233,7 @@ pub fn object<S: Serialize, T: Serialize>(
     add("created", Some(time(metadata.created_at)));
     flatten("", &serde_json::to_value(&object.spec)?, &mut lines);
     flatten("status", &serde_json::to_value(&object.status)?, &mut lines);
-    let lines: Vec<_> = lines
-        .iter()
-        .map(|(name, value)| (name.as_str(), value.clone()))
-        .collect();
-    fields(&lines)
+    Ok(lines)
 }
 
 fn flatten(path: &str, value: &Value, lines: &mut Vec<(String, String)>) {

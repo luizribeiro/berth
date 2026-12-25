@@ -12,7 +12,7 @@ use berth_api::{OPS, ProblemCode};
 use serde_json::{Value, json};
 
 use crate::{
-    replies::{NODE, OPERATION, VM, event, everything, vm},
+    replies::{self, NODE, OPERATION, VM, event, everything, vm},
     server::{Answer, Node, ok, problem},
 };
 
@@ -54,6 +54,7 @@ fn commands(node: &Node) -> Vec<(Vec<String>, &'static str)> {
         ("storage set fast --path /srv/fast", "storage.put"),
         ("storage delete fast", "storage.delete"),
         ("node list", "node.list"),
+        ("node list --cpu", "node.list"),
         ("node show attic", "node.get"),
         ("node set attic --pool slow --no-pool fast", "node.put"),
         ("node settings attic", "node.settings.get"),
@@ -513,6 +514,118 @@ async fn a_list_says_who_did_not_answer() {
         stderr.contains("cellar did not answer: timed out"),
         "{stderr}"
     );
+}
+
+fn node_with(change: impl Fn(&mut Value)) -> Value {
+    let mut node = replies::node();
+    change(&mut node["status"]);
+    node
+}
+
+fn line<'a>(shown: &'a str, name: &str) -> &'a str {
+    let line = shown.lines().find(|line| line.starts_with(name));
+    let line = line.unwrap_or_else(|| panic!("no {name} in {shown}"));
+    line[name.len()..].trim()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_node_says_what_it_can_do_and_why_not_more() {
+    let node = Node::start(everything);
+    let shown = node.ok(&["node", "show", "attic"]).await;
+    assert_eq!(line(&shown, "cpu "), "AMD Ryzen 9 9950X, x86-64-v3");
+    assert_eq!(line(&shown, "VMs inside "), "possible");
+    assert_eq!(line(&shown, "cpu types "), "EPYC-v4, Haswell-v2");
+    let limits =
+        "qemu, for each VM at most 8 vCPUs, 16384 MiB of memory, 16 disks and 1 network interface";
+    assert_eq!(line(&shown, "backend "), limits);
+    let why = "copy (VM generation id) on this host: it is too old";
+    assert!(shown.contains(why), "{shown}");
+    assert!(!shown.contains("status.offers"), "{shown}");
+    assert!(!shown.contains("is a VM"), "{shown}");
+
+    let node = Node::start(|_| {
+        ok(&node_with(|status| {
+            status["cpu"] = json!({ "name": "Cortex-A72", "commonTypes": [], "aes": false });
+            status["virtualMachine"] = json!(true);
+            status["offers"][0]["caps"] = json!([]);
+            status["offers"][0]["blocked"] = json!(["/dev/kvm is missing"]);
+        }))
+    });
+    let shown = node.ok(&["node", "show", "attic"]).await;
+    assert_eq!(line(&shown, "cpu "), "Cortex-A72, no AES");
+    let why = "impossible: this host cannot run VMs: /dev/kvm is missing";
+    assert_eq!(line(&shown, "VMs inside "), why);
+    assert_eq!(line(&shown, "no VMs "), "/dev/kvm is missing");
+    assert!(shown.contains("is a VM"), "{shown}");
+    assert!(!shown.contains("without"), "{shown}");
+
+    // A node that has never answered.
+    let node = Node::start(|_| {
+        ok(&node_with(|status| {
+            (status["cpu"], status["virtualMachine"]) = (Value::Null, Value::Null);
+            status["offers"] = json!([]);
+        }))
+    });
+    let shown = node.ok(&["node", "show", "attic"]).await;
+    assert!(!shown.contains("VMs inside"), "{shown}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_processors_of_a_fleet_can_be_compared() {
+    let compare = async |others: &[Value]| {
+        let mut items = vec![replies::node()];
+        items.extend_from_slice(others);
+        let node = Node::start(move |_| ok(&json!({ "items": items, "unreachable": [] })));
+        let output = node.berth(&["node", "list", "--cpu"]).await;
+        assert!(output.status.success());
+        [output.stdout, output.stderr].map(|text| String::from_utf8(text).unwrap())
+    };
+    let old = node_with(|status| {
+        status["cpu"]["name"] = json!("Intel Xeon E5-2620");
+        status["cpu"]["commonTypes"] = json!(["x86-64-v2"]);
+        status["offers"][0]["caps"] = json!([]);
+    });
+    let pi = node_with(|status| {
+        status["arch"] = json!("aarch64");
+        status["cpu"] = json!({ "name": "Cortex-A72", "commonTypes": [], "aes": false });
+        status["offers"][0]["caps"] = json!([]);
+    });
+    let silent = node_with(|status| {
+        status["cpu"] = Value::Null;
+        status["offers"] = json!([]);
+    });
+    let [table, note] = compare(&[old.clone(), pi.clone()]).await;
+    let rows: Vec<Vec<_>> = (table.lines())
+        .map(|line| {
+            line.split("  ")
+                .map(str::trim)
+                .filter(|cell| !cell.is_empty())
+                .collect()
+        })
+        .collect();
+    assert_eq!(
+        rows[1],
+        [
+            "attic",
+            "x86_64",
+            "AMD Ryzen 9 9950X",
+            "x86-64-v3",
+            "possible"
+        ]
+    );
+    assert_eq!(
+        rows[2][2..],
+        ["Intel Xeon E5-2620", "x86-64-v2", "impossible"]
+    );
+    assert_eq!(
+        rows[3][1..],
+        ["aarch64", "Cortex-A72, no AES", "impossible"]
+    );
+    assert_eq!(note, "all x86_64 nodes have x86-64-v2\n");
+
+    let [_, note] = compare(&[old, silent]).await;
+    assert_eq!(note, "all x86_64 nodes that answered have x86-64-v2\n");
+    assert_eq!(compare(&[pi]).await[1], "");
 }
 
 #[tokio::test(flavor = "multi_thread")]

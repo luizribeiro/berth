@@ -77,7 +77,7 @@ fn image() -> Value {
     )
 }
 
-fn node() -> Value {
+pub fn node() -> Value {
     let capacity = json!({ "vcpus": 8, "memory": 16384, "disk": 500 });
     resource(
         "node",
@@ -85,8 +85,17 @@ fn node() -> Value {
         json!({ "pools": ["fast"], "explicitOnly": false }),
         json!({
             "id": NODE, "home": true, "online": true, "arch": "x86_64", "kernel": "6.18",
-            "version": "0.1.0", "capacity": capacity, "free": capacity, "cpu": null,
-            "virtualMachine": null, "offers": [],
+            "version": "0.1.0", "capacity": capacity, "free": capacity,
+            "cpu": {
+                "name": "AMD Ryzen 9 9950X", "commonTypes": ["x86-64-v2", "x86-64-v3"], "aes": true,
+            },
+            "virtualMachine": false,
+            "offers": [{
+                "backend": "qemu", "arch": "x86_64", "caps": ["cpu.nested", "cpu.models"],
+                "lacking": { "identity.vmgenid": "it is too old" }, "conflicts": [],
+                "limits": { "maxVcpus": 8, "maxMemory": 16384, "maxDisks": 16, "maxNics": 1 },
+                "cpuModels": ["EPYC-v4", "Haswell-v2"], "blocked": [],
+            }],
             "isolation": "user", "guestReach": ["internet", "lan", "all"], "outdated": false,
             "hostConfig": null, "os": null, "path": "direct", "lastSeen": null,
         }),

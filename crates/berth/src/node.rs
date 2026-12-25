@@ -1,17 +1,18 @@
 use std::{path::PathBuf, time::Duration};
 
 use berth_api::{
-    ListQuery, MAX_JSON_BODY, NoBody, NoQuery, Node, NodePath, NodeSettings, NodeSpec, NodeStatus,
-    ProjectQuery, PutRequest, ops,
+    ListQuery, MAX_JSON_BODY, NoBody, NoPath, NoQuery, Node, NodePath, NodeSettings, NodeSpec,
+    NodeStatus, ProjectQuery, PutRequest, ops,
 };
 use berth_auth::NodeRef;
-use berth_types::{GiB, MiB, Name};
+use berth_caps::{Cap, CommonCpu, CpuLabel, Limits};
+use berth_types::{Arch, GiB, MiB, Name};
 
 use crate::{
     app::App,
     exit::not_found,
     object::{self, DeleteOptions, Kind, SpecFile, Write},
-    output::{self, Row},
+    output::{self, Format, Row},
     parse,
 };
 
@@ -28,7 +29,11 @@ const NODES: Nodes = Kind {
 #[derive(Debug, clap::Subcommand)]
 pub enum Command {
     /// List the nodes of the fleet.
-    List,
+    List {
+        /// Compare their processors, for a VM that needs a special one.
+        #[arg(long)]
+        cpu: bool,
+    },
     /// Show one node.
     Show { node: NodeRef },
     /// Change what the fleet says about a node: its labels, its pools, and whether placement may
@@ -104,10 +109,138 @@ impl Row for Node {
     }
 }
 
+/// Nobody guesses that encryption in a VM is several times slower without AES.
+fn processor(cpu: &CpuLabel) -> String {
+    let aes = if cpu.aes { "" } else { ", no AES" };
+    format!("{}{aes}", cpu.name)
+}
+
+pub fn describe(cpu: &CpuLabel) -> String {
+    let highest = cpu.common_types.last();
+    let highest = highest.map(|common| format!(", {common}"));
+    format!("{}{}", processor(cpu), highest.unwrap_or_default())
+}
+
+/// Whether a VM can run VMs there, and if not, why. `None` if nobody knows.
+fn nesting(status: &NodeStatus) -> Option<Result<(), String>> {
+    let offers = status.offers.iter().map(|offer| offer.has(Cap::Nested));
+    offers.reduce(Result::or)
+}
+
+fn show(app: &App, node: &Node) -> anyhow::Result<()> {
+    if app.format() == Format::Json {
+        return output::json(node);
+    }
+    let mut lines = output::everything(node)?;
+    let described = ["status.cpu.", "status.virtualMachine", "status.offers."];
+    lines.retain(|(name, _)| !described.iter().any(|field| name.starts_with(field)));
+    let mut add = |name: &str, value: String| lines.push((name.to_owned(), value));
+    let status = &node.status;
+    if let Some(cpu) = &status.cpu {
+        add("cpu", describe(cpu));
+    }
+    if let Some(nesting) = nesting(status) {
+        let nesting = nesting.err().map(|why| format!("impossible: {why}"));
+        add(
+            "VMs inside",
+            nesting.unwrap_or_else(|| "possible".to_owned()),
+        );
+    }
+    if status.virtual_machine == Some(true) {
+        add("is a VM", "yes, so VMs on it are slower".to_owned());
+    }
+    for offer in &status.offers {
+        let Limits {
+            max_vcpus,
+            max_memory,
+            max_disks,
+            max_nics,
+        } = offer.limits;
+        let count = |number: u16, what| match number {
+            1 => format!("1 {what}"),
+            _ => format!("{number} {what}s"),
+        };
+        let limits = format!(
+            "{}, for each VM at most {}, {max_memory} MiB of memory, {} and {}",
+            offer.backend,
+            count(max_vcpus, "vCPU"),
+            count(max_disks, "disk"),
+            count(max_nics, "network interface"),
+        );
+        add("backend", limits);
+        if !offer.cpu_models.is_empty() {
+            add("cpu types", output::joined(&offer.cpu_models));
+        }
+        for why in &offer.blocked {
+            add("no VMs", why.clone());
+        }
+        // One reason is enough when there are no VMs at all, and nesting has a line above.
+        let others = Cap::ALL.iter().filter(|cap| **cap != Cap::Nested);
+        let others = others.filter(|_| offer.blocked.is_empty());
+        for why in others.filter_map(|cap| offer.has(*cap).err()) {
+            add("without", why);
+        }
+    }
+    output::fields(&lines)
+}
+
+async fn compare(app: &App) -> anyhow::Result<()> {
+    let client = app.client().await?;
+    let nodes = (client.call(&ops::NODE_LIST, NoPath {}, ListQuery::default(), NoBody)).await?;
+    output::unreachable(&nodes.unreachable);
+    if app.format() == Format::Json {
+        return output::json(&nodes);
+    }
+    let rows = nodes.items.iter().map(|node| {
+        let status = &node.status;
+        let cpu = status.cpu.as_ref();
+        vec![
+            node.metadata.name.to_string(),
+            status.arch.to_string(),
+            cpu.map(processor).unwrap_or_default(),
+            output::maybe(cpu.and_then(|cpu| cpu.common_types.last())),
+            match nesting(status) {
+                Some(Ok(())) => "possible",
+                Some(Err(_)) => "impossible",
+                None => "",
+            }
+            .to_owned(),
+        ]
+    });
+    let header = ["NAME", "ARCH", "CPU", "COMMON", "VMS INSIDE"];
+    output::raw(output::table(&header, rows).as_bytes())?;
+    in_common(&nodes.items).into_iter().for_each(output::note);
+    Ok(())
+}
+
+/// The best common type that every x86 node has.
+fn in_common(nodes: &[Node]) -> Option<String> {
+    let x86 = nodes.iter().filter(|node| node.status.arch == Arch::X86_64);
+    let cpus: Vec<_> = x86.map(|node| node.status.cpu.as_ref()).collect();
+    let known = || cpus.iter().flatten();
+    if known().count() < 2 {
+        return None;
+    }
+    let which = if cpus.contains(&None) {
+        "all x86_64 nodes that answered"
+    } else {
+        "all x86_64 nodes"
+    };
+    let has = |common: &&CommonCpu| known().all(|cpu| cpu.common_types.contains(common));
+    Some(match CommonCpu::ALL.iter().rev().find(has) {
+        Some(common) => format!("{which} have {common}"),
+        None => format!("{which} together have no common CPU type"),
+    })
+}
+
 pub async fn run(app: &App, command: Command) -> anyhow::Result<()> {
     match command {
-        Command::List => NODES.list(app, ListQuery::default()).await,
-        Command::Show { node } => NODES.show(app, NodePath { node }, None).await,
+        Command::List { cpu: false } => NODES.list(app, ListQuery::default()).await,
+        Command::List { cpu: true } => compare(app).await,
+        Command::Show { node } => {
+            let client = app.client().await?;
+            show(app, &NODES.get(&client, NodePath { node }, None).await?)
+        }
         Command::Set {
             node,
             pool,
