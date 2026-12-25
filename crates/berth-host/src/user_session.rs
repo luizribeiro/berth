@@ -205,6 +205,7 @@ impl<U: UnitManager> Session<U> {
         }
         remove_units(paths)?;
         self.units().reload()?;
+        forget_host_keys(paths)?;
         for directory in [paths.runtime(), paths.state()] {
             match std::fs::remove_dir_all(directory) {
                 Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
@@ -253,6 +254,29 @@ impl<U: UnitManager> Session<U> {
         }
         Ok(said)
     }
+}
+
+/// `berth vm ssh` keeps those of a VM until the VM is deleted, beside the state of all instances.
+fn forget_host_keys(paths: &Paths) -> anyhow::Result<()> {
+    let Some(kept) = paths.state().parent().map(|all| all.join("known_hosts")) else {
+        return Ok(());
+    };
+    let vms = match std::fs::read_dir(paths.vms()) {
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
+        vms => vms.with_context(|| format!("reading {}", paths.vms().display()))?,
+    };
+    for vm in vms {
+        let file = kept.join(vm?.file_name());
+        match std::fs::remove_file(&file) {
+            Err(error) if error.kind() != ErrorKind::NotFound => {
+                return Err(error).with_context(|| format!("removing {}", file.display()));
+            }
+            _ => {}
+        }
+    }
+    // Fails while it has the keys of others.
+    let _ = std::fs::remove_dir(kept);
+    Ok(())
 }
 
 fn describe(state: ActiveState) -> &'static str {
@@ -470,7 +494,13 @@ mod tests {
             format!("berthd-one.service: stopped\nVM {vm}: running\n")
         );
 
+        let keys = one.paths().state().parent().unwrap().join("known_hosts");
+        std::fs::create_dir(&keys).unwrap();
+        for vm in [vm.to_string(), "of-another".to_owned()] {
+            std::fs::write(keys.join(vm), "a key").unwrap();
+        }
         one.down(true, true).unwrap();
+        assert!(!keys.join(vm.to_string()).exists() && keys.join("of-another").exists());
         assert_eq!(one.status().unwrap(), "berthd-one.service: stopped\n");
         assert_eq!(unit_files(root.path()), others);
         assert!(!one.paths().state().exists() && !one.paths().runtime().exists());
