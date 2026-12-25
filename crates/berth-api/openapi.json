@@ -755,6 +755,10 @@
         },
         "type": "object"
       },
+      "BackendId": {
+        "pattern": "^[a-z0-9-]{1,32}$",
+        "type": "string"
+      },
       "Blake3": {
         "pattern": "^[0-9a-f]{64}$",
         "type": "string"
@@ -863,26 +867,25 @@
       "Capacity": {
         "properties": {
           "disk": {
+            "default": 0,
+            "description": "In the storage pool `default`. Every other pool is counted by itself.",
             "format": "uint64",
             "minimum": 0,
             "type": "integer"
           },
           "memory": {
+            "default": 0,
             "format": "uint64",
             "minimum": 0,
             "type": "integer"
           },
           "vcpus": {
+            "default": 0,
             "format": "uint32",
             "minimum": 0,
             "type": "integer"
           }
         },
-        "required": [
-          "vcpus",
-          "memory",
-          "disk"
-        ],
         "type": "object"
       },
       "CapacityOverride": {
@@ -1190,6 +1193,14 @@
         ],
         "type": "object"
       },
+      "CommonCpu": {
+        "enum": [
+          "x86-64-v2",
+          "x86-64-v3",
+          "x86-64-v4"
+        ],
+        "type": "string"
+      },
       "Condition": {
         "properties": {
           "kind": {
@@ -1211,6 +1222,30 @@
           "message",
           "since"
         ],
+        "type": "object"
+      },
+      "CpuLabel": {
+        "description": "What a person wants to know about the processor of a node.",
+        "properties": {
+          "aes": {
+            "default": false,
+            "description": "It has instructions for AES. Encryption, as in TLS and SSH, is several times slower without.",
+            "type": "boolean"
+          },
+          "commonTypes": {
+            "default": [],
+            "description": "Every common type that it is good for, so that a release that does not know the highest one\nstill knows the others.",
+            "items": {
+              "$ref": "#/components/schemas/CommonCpu"
+            },
+            "type": "array",
+            "uniqueItems": true
+          },
+          "name": {
+            "default": "",
+            "type": "string"
+          }
+        },
         "type": "object"
       },
       "CpuModel": {
@@ -2830,6 +2865,39 @@
         ],
         "type": "object"
       },
+      "Limits": {
+        "description": "What one VM can have at most, as its spec counts it: the disk with what cloud-init should do comes\non top. A limit that an older node does not state reads as 0, so nobody counts on what it never\nsaid.",
+        "properties": {
+          "maxDisks": {
+            "default": 0,
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxMemory": {
+            "default": 0,
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxNics": {
+            "default": 0,
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxVcpus": {
+            "default": 0,
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
       "LocateReply": {
         "properties": {
           "records": {
@@ -3247,12 +3315,16 @@
           "capacity": {
             "$ref": "#/components/schemas/Capacity"
           },
-          "caps": {
-            "items": {
-              "$ref": "#/components/schemas/Cap"
-            },
-            "type": "array",
-            "uniqueItems": true
+          "cpu": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CpuLabel"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What is known of the processor. Nothing, as long as the node has not answered."
           },
           "free": {
             "$ref": "#/components/schemas/Capacity"
@@ -3298,6 +3370,14 @@
               }
             ]
           },
+          "offers": {
+            "default": [],
+            "description": "What VMs can have there, for each backend that the answering node can read, and why not more.\nNone, as long as the node has not said it.",
+            "items": {
+              "$ref": "#/components/schemas/Offer"
+            },
+            "type": "array"
+          },
           "online": {
             "type": "boolean"
           },
@@ -3323,8 +3403,22 @@
               "null"
             ]
           },
+          "problem": {
+            "description": "Why the rest may be old or missing, such as that the node did not answer, or that the answering\none cannot read what it says or offers.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "version": {
             "type": "string"
+          },
+          "virtualMachine": {
+            "description": "Whether the node is itself a virtual machine. Only x86 processors say it.",
+            "type": [
+              "boolean",
+              "null"
+            ]
           }
         },
         "required": [
@@ -3336,7 +3430,6 @@
           "version",
           "capacity",
           "free",
-          "caps",
           "isolation",
           "guestReach",
           "outdated"
@@ -3355,6 +3448,76 @@
         "required": [
           "id",
           "name"
+        ],
+        "type": "object"
+      },
+      "Offer": {
+        "description": "What a backend can do on one host, as every node of the fleet may know it. Nodes of other releases\nread this, so a field that comes later needs a default, and none ever changes its meaning.",
+        "properties": {
+          "arch": {
+            "$ref": "#/components/schemas/Arch"
+          },
+          "backend": {
+            "$ref": "#/components/schemas/BackendId"
+          },
+          "blocked": {
+            "description": "Why no VM can run here at all.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "caps": {
+            "items": {
+              "$ref": "#/components/schemas/Cap"
+            },
+            "type": "array",
+            "uniqueItems": true
+          },
+          "conflicts": {
+            "description": "Pairs that one VM cannot use together.",
+            "items": {
+              "maxItems": 2,
+              "minItems": 2,
+              "prefixItems": [
+                {
+                  "$ref": "#/components/schemas/Cap"
+                },
+                {
+                  "$ref": "#/components/schemas/Cap"
+                }
+              ],
+              "type": "array"
+            },
+            "type": "array"
+          },
+          "cpuModels": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "uniqueItems": true
+          },
+          "lacking": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Why the host lacks what the backend has elsewhere, by the key of the capability.",
+            "type": "object"
+          },
+          "limits": {
+            "$ref": "#/components/schemas/Limits"
+          }
+        },
+        "required": [
+          "backend",
+          "arch",
+          "caps",
+          "lacking",
+          "conflicts",
+          "limits",
+          "cpuModels",
+          "blocked"
         ],
         "type": "object"
       },
@@ -6482,6 +6645,17 @@
               "$ref": "#/components/schemas/Condition"
             },
             "type": "array"
+          },
+          "cpu": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CpuLabel"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The processor of the node, if the guest sees all of it. A VM that runs may have been started\nwith another `cpu.model` than its spec has now."
           },
           "desiredPower": {
             "$ref": "#/components/schemas/DesiredPower"
