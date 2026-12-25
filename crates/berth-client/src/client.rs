@@ -559,11 +559,8 @@ impl Client {
 
     async fn destination(&self, draft: &mut Draft) -> Result<Destination, ClientError> {
         if let Route::Channel(node) = &self.shared.route {
-            let to = Destination::channel(node.clone());
-            if draft.spec.scope == OpScope::Place {
-                self.plan(&to, draft).await?;
-            }
-            return Ok(to);
+            // Whoever signs nothing leaves the choice of a node to the one that it talks to.
+            return Ok(Destination::channel(node.clone()));
         }
         let known = match draft.spec.scope {
             OpScope::Home => self.learned().home,
@@ -598,7 +595,7 @@ impl Client {
         let mut plan = body.plan()?;
         let reply = self.exchange(to, &mut plan).await?;
         let plan: PlanReply = decode(&self.collect(&mut plan, to.node.node, reply).await?)?;
-        draft.content = body.pinned(plan.pins.clone(), to.target.is_some())?;
+        draft.content = body.pinned(plan.pins.clone())?;
         candidates(&plan)
     }
 

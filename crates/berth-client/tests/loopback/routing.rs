@@ -353,16 +353,12 @@ async fn a_vm_that_fits_nowhere_is_not_requested() {
 }
 
 #[tokio::test]
-async fn a_channel_that_knows_its_caller_gets_no_proof_and_no_id() {
+async fn a_channel_that_knows_its_caller_gets_no_proof_and_finds_a_node_itself() {
     let fleet = Fleet::default();
     let id = vm_id(1);
     fleet.start_with(
         1,
-        [
-            ok(&plan([1])),
-            status(202, &created(id, node(1))),
-            misdirected(node(2)),
-        ],
+        [status(202, &created(id, node(1))), misdirected(node(2))],
     );
     let dialer = std::sync::Arc::new(fleet.transport.clone());
     let client = Client::with_channel(dialer, addr(1), ConnectOptions::default());
@@ -378,9 +374,9 @@ async fn a_channel_that_knows_its_caller_gets_no_proof_and_no_id() {
         seen.iter()
             .all(|seen| seen.proof.is_none() && seen.node == node(1))
     );
-    let sent: CreateVm = serde_json::from_slice(&seen[1].body).unwrap();
-    assert_eq!(sent.id, None);
-    assert!(sent.pins.contains_key(&name("debian")));
+    assert_eq!(seen[0].path, "/v1/vms");
+    let sent: CreateVm = serde_json::from_slice(&seen[0].body).unwrap();
+    assert_eq!(sent, create(&[]));
 }
 
 #[tokio::test]

@@ -179,7 +179,7 @@ async fn no_operation_is_forgotten() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_new_vm_is_planned_and_gets_what_the_options_say() {
+async fn a_new_vm_gets_what_the_options_say() {
     let node = Node::start(everything);
     let key = node.write("id.pub", "ssh-ed25519 AAAA ana\n");
     let args = [
@@ -212,11 +212,11 @@ async fn a_new_vm_is_planned_and_gets_what_the_options_say() {
     ];
     let created = node.json(&args).await;
     assert_eq!(created["metadata"]["id"], VM);
+    assert!((node.seen().iter()).all(|seen| seen.op.id != "placement.plan"));
     let sent = node.last("vm.create").json();
     assert_eq!(sent["name"], "web");
     assert_eq!(sent["project"], "lab");
     assert_eq!(sent["labels"], json!({ "tier": "front" }));
-    assert_eq!(sent["pins"].as_object().unwrap().len(), 1);
     let spec = &sent["spec"];
     assert_eq!(spec["cpu"]["vcpus"], 4);
     assert_eq!(spec["memory"]["mib"], 4096);

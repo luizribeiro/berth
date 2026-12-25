@@ -39,17 +39,11 @@ impl Placed {
         Draft::new(&PLACEMENT_PLAN, &NoPath {}, &NoQuery {}, content)
     }
 
-    /// Fixes which image each name means. With `mint` it also fixes the VM's id, so that the
-    /// request can be repeated without making a second VM.
-    pub(crate) fn pinned(
-        self,
-        images: BTreeMap<Name, Sha256>,
-        mint: bool,
-    ) -> Result<Content, ClientError> {
+    /// Fixes which image each name means, and the VM's id, so that the request can be repeated
+    /// without making a second VM.
+    pub(crate) fn pinned(self, images: BTreeMap<Name, Sha256>) -> Result<Content, ClientError> {
         let Self(mut create) = self;
-        if mint {
-            (create.id).get_or_insert_with(|| VmId::new(now(), rand::random()));
-        }
+        (create.id).get_or_insert_with(|| VmId::new(now(), rand::random()));
         for (name, digest) in images {
             create.pins.entry(name).or_insert(digest);
         }
