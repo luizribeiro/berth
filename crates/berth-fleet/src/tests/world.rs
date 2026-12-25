@@ -13,16 +13,17 @@ use std::{
 use async_trait::async_trait;
 use berth_api::{
     AcceptInvite, ClaimFleet, CreateInvite, CreateVm, Fleet, IMAGE_FACTS_HEADER, JoinFleet, NewKey,
-    PROOF_HEADER, Problem, ProblemCode, RosterPage, find,
+    PROOF_HEADER, Payload, Problem, ProblemCode, RosterPage, find,
 };
 use berth_auth::{
     AccessRequest, BodyDigest, ChannelPrincipal, NodeRef, ObservedBody, Permit, Principal,
     ReplayCache, RequestProof, RequestTarget, RequestView, Signed, Signer as _, SoftwareKey,
-    Target, UserVia, VerifyContext, authorize, verify_request,
+    Target, UserVia, VerifyContext, authorize, covered_headers, verify_request,
 };
 use berth_client::{ProofScope, RequestSigner};
 use berth_fleet_core::{
-    Admitted, Assurance, InviteGrant, InviteKind, InviteToken, NodeAddr, SecretBytes,
+    Admitted, Assurance, CallerEvidence, InviteGrant, InviteKind, InviteToken, NodeAddr,
+    SecretBytes,
 };
 use berth_host::FakeEffects;
 use berth_hostfx::Paths;
@@ -51,7 +52,7 @@ use crate::{
     FleetServices,
     join::Door,
     open,
-    peers::{address, parse, request},
+    peers::{address, attach, parse, request},
 };
 
 /// Real time, which a test can move forward for the services. Signatures between nodes keep the
@@ -202,6 +203,10 @@ impl TestNode {
 
     pub fn node_target(&self, node: NodeId) -> Target {
         Target::node(node, &self.fleet.fleet.node_facts())
+    }
+
+    pub fn signer(&self) -> RequestSigner {
+        RequestSigner::node(self.roster().fleet_id(), self.deps.node.signer.clone())
     }
 
     /// The next request for this path costs the node its power, before or after it has its effect.
@@ -657,6 +662,35 @@ impl World {
         RequestSigner::device(fleet, Arc::new(key(DEVICE)))
     }
 
+    pub fn evidence(
+        &self,
+        at: usize,
+        create: &CreateVm,
+        nodes: Vec<NodeId>,
+        manager: Option<&str>,
+    ) -> (Vec<u8>, CallerEvidence) {
+        let body = serde_json::to_vec(create).unwrap();
+        let mut request = request(berth_api::Method::Post, "/v1/vms", body.clone().into()).unwrap();
+        if let Some(manager) = manager {
+            let value = HeaderValue::from_str(manager).unwrap();
+            request.headers_mut().insert("berth-manager", value);
+        }
+        let target = RequestTarget::Place {
+            via: self.nodes[at].id(),
+            nodes,
+        };
+        let proof = self.sign(&self.laptop(at), &mut request, target, &body, None);
+        let headers: Vec<_> = (request.headers().iter())
+            .map(|(name, value)| (name.as_str(), value.as_bytes()))
+            .collect();
+        let evidence = CallerEvidence {
+            proof,
+            headers: covered_headers(&headers),
+            lease: None,
+        };
+        (body, evidence)
+    }
+
     pub fn sign(
         &self,
         signer: &RequestSigner,
@@ -673,6 +707,44 @@ impl World {
         let token = request.headers().get(PROOF_HEADER).unwrap();
         Signed::from_token(token.to_str().unwrap()).unwrap()
     }
+
+    /// Sends a request to a node as it is, for tests of what the node makes of it.
+    pub async fn send<R: Payload + DeserializeOwned>(
+        &self,
+        from: PeerIdentity,
+        to: usize,
+        request: Request<Full<Bytes>>,
+    ) -> Result<R, Problem> {
+        let to = &self.nodes[to];
+        let roster = to.roster();
+        let address = address(&roster, roster.node(&to.id()).unwrap());
+        let connection = self.transport.dialer(from).dial(&address).await.unwrap();
+        let reply = send(connection.open().await.unwrap(), request)
+            .await
+            .unwrap();
+        let status = reply.status().as_u16();
+        let body = reply.into_body().collect().await.unwrap().to_bytes();
+        parse(status, &body).map_err(|error| error.into_problem(ProblemCode::Internal))
+    }
+}
+
+pub fn as_node(node: &TestNode) -> PeerIdentity {
+    PeerIdentity::Endpoint {
+        key: node.deps.node.transport_key,
+        admitted: Admitted::Node(node.id()),
+    }
+}
+
+/// Repeats a proof with any request.
+pub fn with_proof(
+    method: berth_api::Method,
+    path: &str,
+    body: Vec<u8>,
+    proof: &Signed<RequestProof>,
+) -> Request<Full<Bytes>> {
+    let mut request = request(method, path, body.into()).unwrap();
+    attach(&mut request, proof).unwrap();
+    request
 }
 
 pub fn vm(called: &str, memory: u64) -> CreateVm {

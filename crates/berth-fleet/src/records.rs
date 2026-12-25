@@ -155,6 +155,14 @@ record!(ManagerRecord, "rosterManager", |record| record
     .object
     .clone());
 
+/// Proofs from before this moment may have been used here. See [`berth_auth::ReplayFloor`].
+#[derive(Serialize, Deserialize)]
+pub struct FloorRecord {
+    pub floor: UnixMillis,
+}
+
+record!(FloorRecord, "evidenceFloor", |_record| ONLY.to_owned());
+
 /// What was stored of the chain. `None` if this node has never been in a fleet.
 pub fn stored_chain(tx: &Tx<'_>) -> Result<Option<StoredChain>, StoreError> {
     let Some(genesis) = tx.get::<GenesisRecord>("genesis")? else {

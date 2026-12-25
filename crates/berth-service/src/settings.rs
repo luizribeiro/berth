@@ -2,7 +2,7 @@
 //! decide about the same one.
 
 use berth_api::{Problem, Vm};
-use berth_auth::{AuthContext, OwnerChain, Policy, Principal, Privilege, grant_of};
+use berth_auth::{AuthContext, Lease, OwnerChain, Policy, Principal, Privilege, grant_of};
 use berth_spec::{Asker, CompleteSpec, Completed, Level, SpecChange, VmSpec, resolve, rewrite};
 use berth_types::{Name, OnExpire, Reach, SettingOrigin};
 
@@ -51,6 +51,15 @@ pub fn complete_for(
         policy,
         grant.map_or(project, |grant| &grant.project),
     )
+}
+
+/// Who asks the node that will run the VM. The home node cut what nobody said to the grant, and the
+/// lease has the result.
+pub fn asker(lease: Option<&Lease>) -> Asker {
+    lease.map_or(Asker::Person, |lease| Asker::Guest {
+        max_ttl_seconds: lease.demand.ttl_seconds.unwrap_or(u64::MAX),
+        reach: lease.demand.reach,
+    })
 }
 
 /// What a change needs because of the end that it gives the VM, besides the right to change it.

@@ -244,28 +244,28 @@ impl FleetService for Handle {
     async fn answer_quote(
         &self,
         permit: &Permit,
-        _request: QuoteRequest,
+        request: QuoteRequest,
     ) -> Result<QuoteReply, Problem> {
         permit.require("noderpc.quote")?;
-        Err(Problem::not_implemented("fleet.answer_quote"))
+        self.quote_for(permit, request).await
     }
 
     async fn answer_reserve(
         &self,
         permit: &Permit,
-        _request: ReserveRequest,
+        request: ReserveRequest,
     ) -> Result<ReserveReply, Problem> {
         permit.require("noderpc.reserve")?;
-        Err(Problem::not_implemented("fleet.answer_reserve"))
+        self.reserve_for(permit, request).await
     }
 
     async fn answer_created(
         &self,
         permit: &Permit,
-        _request: ReserveRequest,
+        request: ReserveRequest,
     ) -> Result<VmCreated, Problem> {
         permit.require("noderpc.created")?;
-        Err(Problem::not_implemented("fleet.answer_created"))
+        self.created_for(permit, request).await
     }
 
     async fn answer_roster(

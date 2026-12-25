@@ -19,7 +19,7 @@ use berth_service::{
     projects::{check_project, hear_of_project},
     settings,
 };
-use berth_spec::{Asker, CompleteSpec, DiskSource, ImageRef, RunStrategy, VmSpec};
+use berth_spec::{CompleteSpec, DiskSource, ImageRef, RunStrategy, VmSpec};
 use berth_store::{Expect, StoreError, Tx};
 use berth_types::{
     Blake3, Epoch, FleetId, GiB, Labels, Millis, Name, ReservationId, UnixMillis, VmId, VolumeRef,
@@ -360,11 +360,7 @@ impl Node {
         }
         hear_of_project(&self.deps, &project).await?;
         let (roster, now) = (self.deps.late.fleet()?.roster(), self.deps.clock.now());
-        // The home node cut what nobody said to the grant, and the lease has the result.
-        let asker = lease.as_ref().map_or(Asker::Person, |lease| Asker::Guest {
-            max_ttl_seconds: lease.demand.ttl_seconds.unwrap_or(u64::MAX),
-            reach: lease.demand.reach,
-        });
+        let asker = settings::asker(lease.as_ref());
         // Once, so that the VM is the one that was compared with the lease.
         let completed = settings::complete(&create.spec, asker, roster.policy(), &project)?;
         if let Some(lease) = &lease {

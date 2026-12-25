@@ -1,5 +1,6 @@
 //! A node's membership in its fleet, and the coordinator for placements that start here.
 
+mod answers;
 mod appliance;
 mod errors;
 mod genesis;
@@ -18,17 +19,19 @@ mod sync;
 #[cfg(test)]
 mod tests;
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, atomic::AtomicU64};
 
 use berth_api::Problem;
+use berth_auth::{ReplayCache, ReplayFloor};
 use berth_fleet_core::Origin;
 use berth_service::{Deps, FleetService, PlacementService};
+use berth_types::UnixMillis;
 
 pub use join::with_hints;
 use join::{Door, Network};
 use membership::Owner;
 use peers::Peers;
-use records::{ONLY, SettingsRecord};
+use records::{FloorRecord, ONLY, SettingsRecord};
 use replica::Replica;
 
 pub struct FleetServices {
@@ -44,13 +47,25 @@ pub async fn new(deps: Deps) -> Result<FleetServices, Problem> {
 }
 
 async fn open(deps: Deps, door: Arc<dyn Door>) -> Result<FleetServices, Problem> {
-    let settings = deps.store.read(|tx| tx.get::<SettingsRecord>(ONLY));
-    let settings = settings.await?.map(|row| row.record.settings);
+    let stored = deps.store.read(|tx| {
+        let settings = tx.get::<SettingsRecord>(ONLY)?;
+        let floor = tx.get::<FloorRecord>(ONLY)?;
+        Ok((
+            settings.map(|row| row.record.settings),
+            floor.map(|row| row.record.floor),
+        ))
+    });
+    let (settings, floor) = stored.await?;
+    let floor = ReplayFloor::new(floor.unwrap_or_default());
     let replica = Replica::open(&deps, settings.unwrap_or_default()).await?;
     let node = Arc::new(FleetNode {
         peers: Peers::new(deps.clone(), replica.clone()),
         replica,
         door,
+        started: floor.started(deps.clock.now()),
+        replay: Mutex::default(),
+        floor: tokio::sync::Mutex::new(floor),
+        requests: AtomicU64::new(1),
         writing: tokio::sync::Mutex::default(),
         deps,
     });
@@ -79,6 +94,13 @@ struct FleetNode {
     replica: Arc<Replica>,
     peers: Peers,
     door: Arc<dyn Door>,
+    /// Proofs that are older than this are refused, because `replay` does not know them.
+    started: UnixMillis,
+    /// Of creates that other nodes send here. The API has a cache of its own for its requests.
+    replay: Mutex<ReplayCache>,
+    floor: tokio::sync::Mutex<ReplayFloor>,
+    /// Numbers the decisions in the audit log.
+    requests: AtomicU64,
     /// Held from the look at who manages an object until the object is written.
     writing: tokio::sync::Mutex<()>,
 }
