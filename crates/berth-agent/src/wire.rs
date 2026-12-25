@@ -1,12 +1,14 @@
-use std::io;
+use std::{io, time::Duration};
 
 use berth_agent_proto::{
     AgentError, AgentErrorCode, Frame, FrameDecoder, FrameError, encode_message,
 };
+use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use serde::Serialize;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::unix::{OwnedReadHalf, OwnedWriteHalf},
+    time::sleep,
 };
 
 /// Payload of one data frame. The host passes them on in frames of at most this size.
@@ -15,6 +17,8 @@ pub const CHUNK: usize = 64 << 10;
 /// Linux spreads a larger write over several descriptors, and the host's vsock device drops such a
 /// packet.
 pub const MAX_WRITE: usize = 16 << 10;
+
+const CLOSED_INTERVAL: Duration = Duration::from_secs(1);
 
 pub struct Frames {
     reader: OwnedReadHalf,
@@ -40,6 +44,26 @@ impl Frames {
             match self.reader.read(&mut self.buffer).await? {
                 0 => return Ok(None),
                 count => self.decoder.push(&self.buffer[..count]),
+            }
+        }
+    }
+
+    /// Returns when the host hangs up, whatever it says until then.
+    pub async fn wait_for_close(&mut self) {
+        while let Ok(1..) = self.reader.read(&mut self.buffer).await {}
+    }
+
+    /// Returns when the host has hung up, also while there is something left to read. For whoever
+    /// waits for a reader that may never come.
+    pub async fn closed(&self) {
+        let closed = PollFlags::RDHUP | PollFlags::HUP;
+        loop {
+            // Tokio cannot wait for this alone: a socket with unread data is always ready.
+            sleep(CLOSED_INTERVAL).await;
+            let mut socket = [PollFd::new(self.reader.as_ref(), closed)];
+            let now = Timespec::default();
+            if poll(&mut socket, Some(&now)).is_ok() && socket[0].revents().intersects(closed) {
+                return;
             }
         }
     }

@@ -1,10 +1,12 @@
 //! Runs as root in a guest and does what the host asks of it over vsock.
 
 mod accounts;
+mod connect;
 mod control;
 mod metadata;
 mod report;
 mod sockets;
+mod stream;
 mod system;
 mod vsock;
 mod wire;
@@ -35,10 +37,14 @@ async fn run() -> anyhow::Result<()> {
         booted.send_replace(true);
     });
     let metadata = Rc::new(Metadata::system());
-    serve(sockets.control, "control", |stream| {
-        control::serve(stream, boot.clone(), metadata.clone())
-    })
-    .await;
+    tokio::join!(
+        serve(sockets.control, "control", |stream| control::serve(
+            stream,
+            boot.clone(),
+            metadata.clone()
+        )),
+        serve(sockets.stream, "stream", stream::serve),
+    );
     Ok(())
 }
 

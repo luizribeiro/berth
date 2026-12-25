@@ -4,7 +4,7 @@ use std::{
 };
 
 use anyhow::{Context, bail};
-use berth_agent_proto::AGENT_CONTROL_PORT;
+use berth_agent_proto::{AGENT_CONTROL_PORT, AGENT_STREAM_PORT};
 use nix::sys::socket::{
     AddressFamily, Backlog, SockFlag, SockType, SockaddrStorage, VsockAddr, bind, getsockname,
     listen, socket,
@@ -17,11 +17,13 @@ const ANY_CID: u32 = u32::MAX;
 
 pub struct Sockets {
     pub control: VsockListener,
+    pub stream: VsockListener,
 }
 
 #[derive(Debug, PartialEq, Eq)]
 enum Purpose {
     Control,
+    Stream,
 }
 
 impl Purpose {
@@ -32,6 +34,7 @@ impl Purpose {
     fn of_port(port: u32) -> Option<Self> {
         match port {
             AGENT_CONTROL_PORT => Some(Self::Control),
+            AGENT_STREAM_PORT => Some(Self::Stream),
             _ => None,
         }
     }
@@ -41,11 +44,12 @@ impl Sockets {
     /// The sockets that systemd holds for the agent, which then stay open while it restarts. The
     /// agent opens what it was not given.
     pub fn take() -> anyhow::Result<Self> {
-        let mut control = None;
+        let (mut control, mut stream) = (None, None);
         for raw in sd_notify::listen_fds()? {
             let address: SockaddrStorage = getsockname(raw)?;
             let slot = match Purpose::of(&address) {
                 Some(Purpose::Control) => &mut control,
+                Some(Purpose::Stream) => &mut stream,
                 None => bail!("systemd passed a socket that the agent does not know"),
             };
             *slot = Some(own(raw));
@@ -59,6 +63,7 @@ impl Sockets {
         };
         Ok(Self {
             control: vsock(control, AGENT_CONTROL_PORT)?,
+            stream: vsock(stream, AGENT_STREAM_PORT)?,
         })
     }
 }
@@ -88,6 +93,7 @@ mod tests {
     #[test]
     fn a_socket_is_known_by_its_port() {
         assert_eq!(Purpose::of_port(1000), Some(Purpose::Control));
+        assert_eq!(Purpose::of_port(1001), Some(Purpose::Stream));
         assert_eq!(Purpose::of_port(22), None);
     }
 }
