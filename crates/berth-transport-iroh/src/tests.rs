@@ -120,6 +120,142 @@ async fn nodes_know_each_other_by_their_endpoint_keys() {
     assert!(Arc::ptr_eq(&connection, &again));
 }
 
+/// What others know of a node that has neither an address nor a relay.
+fn nowhere(n: u8) -> NodeAddr {
+    addr(n, transport_key(n), &[])
+}
+
+#[tokio::test]
+async fn a_node_is_reached_by_the_connection_that_it_opened() {
+    let fleet = new_fleet();
+    let home = start(&fleet, HOME).await;
+    let attic = IrohTransport::bind(config(ATTIC), Arc::new(NoHello), Some(fleet.admission()))
+        .await
+        .unwrap();
+    assert!(dial(&home.transport, &nowhere(ATTIC)).await.is_err());
+
+    let to_home = dial(&attic, &home.addr).await.unwrap();
+    let to_attic = dial(&home.transport, &nowhere(ATTIC)).await.unwrap();
+    assert_eq!(to_attic.peer().node(), Some(node(ATTIC)));
+    let mut stream = to_attic.open().await.unwrap();
+    stream.write_all(b"x").await.unwrap();
+    let incoming = attic.listener().accept().await.unwrap();
+    assert_eq!(incoming.peer.node(), Some(node(HOME)));
+    echo(&*to_home).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_connection_stays_open_while_either_node_uses_it() {
+    let fleet = new_fleet();
+    let home = start(&fleet, HOME).await;
+    let attic = start(&fleet, ATTIC).await;
+    let to_home = dial(&attic.transport, &home.addr).await.unwrap();
+    let to_attic = dial(&home.transport, &nowhere(ATTIC)).await.unwrap();
+    let mut stream = to_attic.open().await.unwrap();
+    stream.write_all(b"x").await.unwrap();
+    assert_eq!(stream.read_u8().await.unwrap(), b'x');
+
+    home.transport.pool.sweep(Duration::ZERO);
+    attic.transport.pool.sweep(Duration::ZERO);
+    echo(&*to_attic).await.unwrap();
+    echo(&*to_home).await.unwrap();
+
+    drop(stream);
+    let mut stream = to_home.open().await.unwrap();
+    // Home does not know what the attic uses the connection for.
+    home.transport.pool.sweep(Duration::ZERO);
+    stream.write_all(b"y").await.unwrap();
+    assert_eq!(stream.read_u8().await.unwrap(), b'y');
+    drop(stream);
+    let closed = async {
+        while to_home.open().await.is_ok() {
+            attic.transport.pool.sweep(Duration::ZERO);
+            sleep(Duration::from_millis(50)).await;
+        }
+    };
+    timeout(Duration::from_secs(5), closed).await.unwrap();
+    ends(&*to_attic).await;
+    assert!(dial(&home.transport, &nowhere(ATTIC)).await.is_err());
+    echo(&*dial(&home.transport, &attic.addr).await.unwrap())
+        .await
+        .unwrap();
+}
+
+/// A node that lost its power says goodbye to nobody, so its old connections look alive.
+#[tokio::test]
+async fn a_node_that_was_restarted_is_reached_by_its_new_connection() {
+    let fleet = new_fleet();
+    for home_dialed in [false, true] {
+        let home = start(&fleet, HOME).await;
+        // Takes streams and never answers.
+        let before = IrohTransport::bind(config(ATTIC), Arc::new(NoHello), Some(fleet.admission()))
+            .await
+            .unwrap();
+        let mut its = nowhere(ATTIC);
+        if home_dialed {
+            its.direct = before.bound().await;
+        } else {
+            dial(&before, &home.addr).await.unwrap();
+        }
+        let old = dial(&home.transport, &its).await.unwrap();
+
+        let after = start(&fleet, ATTIC).await;
+        dial(&after.transport, &home.addr).await.unwrap();
+        let found = async {
+            loop {
+                let connection = dial(&home.transport, &its).await.unwrap();
+                if !Arc::ptr_eq(&connection, &old) {
+                    return connection;
+                }
+                sleep(Duration::from_millis(20)).await;
+            }
+        };
+        let new = timeout(Duration::from_secs(5), found).await.unwrap();
+        timeout(Duration::from_secs(5), echo(&*new))
+            .await
+            .unwrap()
+            .unwrap();
+        let again = dial(&home.transport, &its).await.unwrap();
+        assert!(Arc::ptr_eq(&new, &again));
+
+        home.transport.pool.sweep(Duration::ZERO);
+        // Whoever dialed closes what it does not use.
+        assert_eq!(old.open().await.is_err(), home_dialed);
+    }
+}
+
+#[tokio::test]
+async fn a_removed_node_is_heard_no_more_on_a_connection_that_others_opened() {
+    let of_home = new_fleet();
+    let home = start(&of_home, HOME).await;
+    // Home has not heard yet that the attic is gone.
+    let of_attic = new_fleet();
+    let attic = start(&of_attic, ATTIC).await;
+    let to_attic = dial(&home.transport, &attic.addr).await.unwrap();
+    let to_home = dial(&attic.transport, &nowhere(HOME)).await.unwrap();
+    echo(&*to_attic).await.unwrap();
+    echo(&*to_home).await.unwrap();
+
+    of_home.bury(Removed::Node(node(ATTIC)));
+    ends(&*to_home).await;
+    assert!(dial(&attic.transport, &nowhere(HOME)).await.is_err());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn nodes_that_dial_each_other_at_once_both_get_through() {
+    let fleet = new_fleet();
+    for _ in 0..10 {
+        let home = start(&fleet, HOME).await;
+        let attic = start(&fleet, ATTIC).await;
+        let (to_attic, to_home) = tokio::join!(
+            dial(&home.transport, &attic.addr),
+            dial(&attic.transport, &home.addr),
+        );
+        echo(&*to_attic.unwrap()).await.unwrap();
+        echo(&*to_home.unwrap()).await.unwrap();
+    }
+}
+
 #[tokio::test]
 async fn the_listener_says_who_opened_a_stream() {
     let fleet = new_fleet();

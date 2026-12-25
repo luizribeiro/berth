@@ -1,20 +1,28 @@
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex, PoisonError},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use async_trait::async_trait;
 use berth_fleet_core::Admitted;
 use berth_transport::{Incoming, Listener, PeerAdmission, PeerIdentity, Visit};
-use iroh::{Endpoint, endpoint::Connection};
+use berth_types::NodeId;
+use iroh::{
+    Endpoint,
+    endpoint::{Connection, WeakConnectionHandle},
+};
 use tokio::{
-    sync::{Semaphore, mpsc},
+    sync::{Semaphore, mpsc, watch},
     task::JoinSet,
     time::{MissedTickBehavior, interval, timeout},
 };
 
-use crate::{DONE, REFUSED, greeting, stream::Stream};
+use crate::{
+    DONE, REFUSED, greeting,
+    link::MAX_STREAMS,
+    stream::{Stream, Usage},
+};
 
 /// Connections whose peer has not introduced itself yet. A flood of them must not take much.
 const STRANGERS: usize = 256;
@@ -51,12 +59,7 @@ impl Listener for Door {
 }
 
 /// Accepts connections until the endpoint closes.
-pub(crate) async fn run(
-    endpoint: Endpoint,
-    admit: Arc<dyn PeerAdmission>,
-    door: mpsc::Sender<Incoming>,
-) {
-    let host = Arc::new(Host::new(*endpoint.id().as_bytes(), admit, door));
+pub(crate) async fn run(endpoint: Endpoint, host: Arc<Host>) {
     let strangers = Arc::new(Semaphore::new(STRANGERS));
     let mut connections = JoinSet::new();
     loop {
@@ -104,6 +107,14 @@ pub(crate) struct Host {
     admit: Arc<dyn PeerAdmission>,
     door: mpsc::Sender<Incoming>,
     peers: Mutex<HashMap<PeerId, usize>>,
+    /// The connections of nodes that dialed this one, the latest last.
+    nodes: watch::Sender<Vec<Arrival>>,
+}
+
+struct Arrival {
+    node: NodeId,
+    connection: WeakConnectionHandle,
+    at: Instant,
 }
 
 /// A device or a token may use many endpoint keys, one for each of its processes.
@@ -120,34 +131,87 @@ impl Host {
             admit,
             door,
             peers: Mutex::default(),
+            nodes: watch::Sender::default(),
         }
     }
 
-    /// Hands out the peer's streams until the connection ends. If the peer has to go, it has been
-    /// told why, and the connection is closed.
+    /// The latest connection by which the node dialed this one, if it is still open.
+    pub(crate) fn connection_from(
+        &self,
+        node: NodeId,
+        key: &[u8; 32],
+    ) -> Option<(Connection, Instant)> {
+        let nodes = self.nodes.borrow();
+        let its = nodes.iter().rev().filter(|arrival| arrival.node == node);
+        its.filter_map(|arrival| Some((open(&arrival.connection)?, arrival.at)))
+            .find(|(connection, _)| connection.remote_id().as_bytes() == key)
+    }
+
+    /// Changes when a node has dialed this one.
+    pub(crate) fn arrivals(&self) -> watch::Receiver<impl Sized + use<>> {
+        self.nodes.subscribe()
+    }
+
+    /// Hands out the streams of a peer that dialed this node, until the connection ends. If the
+    /// peer has to go, it has been told why, and the connection is closed.
     pub(crate) async fn receive(
         &self,
         connection: &Connection,
         visit: &Visit,
     ) -> Result<(), String> {
+        if let Admitted::Node(node) = visit.admitted {
+            self.nodes.send_modify(|nodes| {
+                nodes.retain(|arrival| open(&arrival.connection).is_some());
+                nodes.push(Arrival {
+                    node,
+                    connection: connection.weak_handle(),
+                    at: Instant::now(),
+                });
+            });
+        }
+        self.serve(connection, visit, None).await
+    }
+
+    /// The same for a node that this one dialed.
+    pub(crate) async fn receive_dialed(&self, connection: &Connection, usage: &Usage) {
+        let key = connection.remote_id();
+        let Some(visit) = Visit::of_node(&*self.admit, key.as_bytes()) else {
+            return;
+        };
+        connection.set_max_concurrent_bi_streams(MAX_STREAMS);
+        if let Err(reason) = self.serve(connection, &visit, Some(usage)).await {
+            tracing::info!(peer = %key, reason, "left a peer");
+        }
+    }
+
+    async fn serve(
+        &self,
+        connection: &Connection,
+        visit: &Visit,
+        usage: Option<&Usage>,
+    ) -> Result<(), String> {
         let _counted = (self.count(visit.admitted))
             .inspect_err(|reason| connection.close(REFUSED, reason.as_bytes()))?;
         tokio::select! {
-            () = self.streams(connection, visit.admitted) => Ok(()),
+            () = self.streams(connection, visit.admitted, usage) => Ok(()),
             reason = self.watch(connection, visit) => Err(reason.into()),
         }
     }
 
-    async fn streams(&self, connection: &Connection, admitted: Admitted) {
+    async fn streams(&self, connection: &Connection, admitted: Admitted, usage: Option<&Usage>) {
         let peer = PeerIdentity::Endpoint {
             key: *connection.remote_id().as_bytes(),
             admitted,
         };
         while let Ok((send, receive)) = connection.accept_bi().await {
+            let in_use = usage.map(Usage::enter);
+            if matches!(in_use, Some(None)) {
+                return;
+            }
             let io = Box::new(Stream {
                 send,
                 receive,
-                _in_use: None,
+                _in_use: in_use.flatten(),
             });
             if self.door.send(Incoming { io, peer }).await.is_err() {
                 return;
@@ -181,6 +245,11 @@ impl Host {
         *connections += 1;
         Ok(Counted { host: self, peer })
     }
+}
+
+fn open(connection: &WeakConnectionHandle) -> Option<Connection> {
+    let connection = connection.upgrade()?;
+    connection.close_reason().is_none().then_some(connection)
 }
 
 struct Counted<'a> {

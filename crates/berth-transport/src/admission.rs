@@ -87,9 +87,8 @@ impl Visit {
         hello: Option<&Signed<PeerHello>>,
         audience: &HelloAudience,
     ) -> Result<Self, String> {
-        if let Some(admitted) = admission.node(key) {
-            let until = None;
-            return Ok(Self { admitted, until });
+        if let Some(visit) = Self::of_node(admission, key) {
+            return Ok(visit);
         }
         let hello = hello.ok_or(STRANGER)?;
         let admitted = admission
@@ -97,6 +96,12 @@ impl Visit {
             .map_err(|error| refusal_reason(&error, hello, admission.now()))?;
         let until = invited_until(hello, admission.now());
         Ok(Self { admitted, until })
+    }
+
+    pub fn of_node(admission: &dyn PeerAdmission, key: &[u8; 32]) -> Option<Self> {
+        let admitted = admission.node(key)?;
+        let until = None;
+        Some(Self { admitted, until })
     }
 
     /// Why the peer has to go now, if it has to.

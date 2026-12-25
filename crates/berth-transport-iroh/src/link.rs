@@ -18,7 +18,7 @@ use tokio::{sync::Notify, time::timeout};
 use crate::{PathPolicy, names::Names};
 
 /// Streams that a peer may have open at once. Consoles and event streams stay open for long.
-const MAX_STREAMS: VarInt = VarInt::from_u32(256);
+pub(crate) const MAX_STREAMS: VarInt = VarInt::from_u32(256);
 
 /// What one connection may keep in memory in each direction, however many streams it has.
 const WINDOW: u32 = 16 << 20;

@@ -2,8 +2,8 @@ use std::{
     collections::HashMap,
     io,
     net::SocketAddr,
-    sync::{Arc, Mutex, PoisonError},
-    time::Duration,
+    sync::{Arc, Mutex, PoisonError, Weak},
+    time::{Duration, Instant},
 };
 
 use async_trait::async_trait;
@@ -27,6 +27,7 @@ use tokio::{
 use crate::{
     DONE, PathPolicy, REFUSED, greeting,
     link::{Link, Links, Settings, refused_by_relays, relay_trouble, transport_config, usable},
+    listen::Host,
     stream::{Stream, Usage},
 };
 
@@ -34,6 +35,10 @@ use crate::{
 const DIAL_TIMEOUT: Duration = Duration::from_secs(15);
 
 const RELAY_PATIENCE: Duration = Duration::from_secs(4);
+
+/// How long a dial goes on after the node has dialed this one. That node then knows that it was
+/// admitted. Two nodes that dial each other at once would otherwise both give up.
+const CROSSING: Duration = Duration::from_secs(2);
 
 /// Longer than the pauses of somebody who types commands.
 const IDLE: Duration = Duration::from_secs(120);
@@ -89,6 +94,22 @@ enum Slot {
 #[derive(Default)]
 struct Slots(Mutex<HashMap<[u8; 32], Slot>>);
 
+impl Peer {
+    fn is_open(&self) -> bool {
+        self.connection.close_reason().is_none()
+    }
+
+    /// Whether nobody needs the connection any more, which is then closed.
+    fn ends(&self, idle: Duration) -> bool {
+        // Only the node that dialed knows whether both use it.
+        let is_idle = !self.is_theirs && self.usage.retire(idle);
+        if is_idle {
+            self.connection.close(DONE, b"idle");
+        }
+        is_idle || !self.is_open()
+    }
+}
+
 impl Slots {
     fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<[u8; 32], Slot>> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
@@ -97,16 +118,23 @@ impl Slots {
 
 pub(crate) struct Pool {
     links: Arc<Links>,
+    /// Absent if this endpoint accepts nothing. The listener ends with the last owner of its host.
+    host: Option<Weak<Host>>,
     slots: Arc<Slots>,
-    /// A dial goes on when the caller who began it gives up. It ends with the pool.
+    /// Connections that this end opened, to nodes that have dialed it since.
+    replaced: Mutex<Vec<Arc<Peer>>>,
+    /// A dial goes on when the caller who began it gives up, and then takes the streams that the
+    /// peer opens. It ends with the pool.
     dials: Mutex<JoinSet<()>>,
 }
 
 impl Pool {
-    pub(crate) fn new(links: Arc<Links>) -> Self {
+    pub(crate) fn new(links: Arc<Links>, host: Option<Weak<Host>>) -> Self {
         Self {
             links,
+            host,
             slots: Arc::default(),
+            replaced: Mutex::default(),
             dials: Mutex::default(),
         }
     }
@@ -122,15 +150,21 @@ impl Pool {
     pub(crate) fn sweep(&self, idle: Duration) {
         self.slots.lock().retain(|_, slot| {
             let Slot::Open(peer) = slot else { return true };
-            if !peer.is_open() {
-                return false;
-            }
-            let is_idle = peer.usage.retire(idle);
-            if is_idle {
-                peer.connection.close(DONE, b"idle");
-            }
-            !is_idle
+            !peer.ends(idle)
         });
+        self.replaced().retain(|peer| !peer.ends(idle));
+    }
+
+    fn replaced(&self) -> std::sync::MutexGuard<'_, Vec<Arc<Peer>>> {
+        self.replaced.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Whether the node has dialed this one since the connection was made. It would have used that
+    /// one if it still had it, so it has probably been restarted.
+    fn is_outdated(&self, peer: &Peer, to: &NodeAddr) -> bool {
+        let host = self.host.as_ref().and_then(Weak::upgrade);
+        let latest = host.and_then(|host| host.connection_from(to.node, &to.transport_key));
+        latest.is_some_and(|(_, at)| at > peer.since)
     }
 
     fn dials(&self) -> std::sync::MutexGuard<'_, JoinSet<()>> {
@@ -144,24 +178,35 @@ impl Pool {
                 peer.connection.close(DONE, b"");
             }
         }
+        for peer in self.replaced().drain(..) {
+            peer.connection.close(DONE, b"");
+        }
     }
 
     /// Whoever calls this puts the result in the node's slot before it unlocks the slots.
     fn start(&self, to: &NodeAddr) -> Shared<oneshot::Receiver<Outcome>> {
         let (tell, outcome) = oneshot::channel();
         let (links, slots, to) = (self.links.clone(), self.slots.clone(), to.clone());
+        let host = self.host.as_ref().and_then(Weak::upgrade);
         let mut dials = self.dials();
         while dials.try_join_next().is_some() {}
         dials.spawn(async move {
-            let outcome = connect(&links, &to).await.map(Arc::new).map_err(Arc::new);
-            let mut slots = slots.lock();
+            let outcome = reach(&links, host.as_deref(), &to).await;
+            let outcome = outcome.map(Arc::new).map_err(Arc::new);
             match &outcome {
-                Ok(peer) => drop(slots.insert(to.transport_key, Slot::Open(peer.clone()))),
-                Err(_) => drop(slots.remove(&to.transport_key)),
+                Ok(peer) => {
+                    let slot = Slot::Open(peer.clone());
+                    slots.lock().insert(to.transport_key, slot);
+                }
+                Err(_) => drop(slots.lock().remove(&to.transport_key)),
             }
-            drop(slots);
             // Nobody may be waiting any more.
-            let _ = tell.send(outcome);
+            let _ = tell.send(outcome.clone());
+            if let (Some(host), Ok(peer)) = (host, outcome)
+                && !peer.is_theirs
+            {
+                host.receive_dialed(&peer.connection, &peer.usage).await;
+            }
         });
         outcome.shared()
     }
@@ -174,14 +219,21 @@ impl Dialer for Pool {
             let (is_same, outcome) = {
                 let mut slots = self.slots.lock();
                 match slots.get(&to.transport_key) {
-                    Some(Slot::Open(peer)) if peer.is_open() => return Ok(peer.clone()),
+                    Some(Slot::Open(peer)) if peer.is_open() && !self.is_outdated(peer, to) => {
+                        return Ok(peer.clone());
+                    }
                     // A dial that panicked left its slot behind.
                     Some(Slot::Dialing { to: other, outcome })
                         if !matches!(outcome.peek(), Some(Err(_))) =>
                     {
                         (other == to, outcome.clone())
                     }
-                    _ => {
+                    slot => {
+                        if let Some(Slot::Open(peer)) = slot
+                            && !peer.is_theirs
+                        {
+                            self.replaced().push(peer.clone());
+                        }
                         let outcome = self.start(to);
                         let slot = Slot::Dialing {
                             to: to.clone(),
@@ -237,6 +289,50 @@ fn ways(links: &Links, to: &NodeAddr) -> Result<(Vec<RelayUrl>, Vec<SocketAddr>)
     Ok((relays, direct))
 }
 
+/// Dials the node, unless it has dialed this one: a node without an address may have no other way.
+/// And iroh begins a second connection to a peer only on the path that it chose for the first one,
+/// but from whichever of this node's addresses the kernel picks.
+async fn reach(links: &Links, host: Option<&Host>, to: &NodeAddr) -> Result<Peer, DialError> {
+    let Some(host) = host else {
+        return connect(links, to).await;
+    };
+    let from_it = || host.connection_from(to.node, &to.transport_key);
+    let theirs = async |(connection, since)| Peer {
+        connection,
+        since,
+        is_theirs: true,
+        identity: identity(to),
+        usage: Usage::new(),
+        _link: links.current().await,
+    };
+    let mut arrivals = host.arrivals();
+    if let Some(connection) = from_it() {
+        return Ok(theirs(connection).await);
+    }
+    let dialed_us = async {
+        while arrivals.changed().await.is_ok() {
+            if from_it().is_some() {
+                sleep(CROSSING).await;
+            }
+            if let Some(connection) = from_it() {
+                return connection;
+            }
+        }
+        std::future::pending().await
+    };
+    tokio::select! {
+        dialed = connect(links, to) => dialed,
+        connection = dialed_us => Ok(theirs(connection).await),
+    }
+}
+
+fn identity(to: &NodeAddr) -> PeerIdentity {
+    PeerIdentity::Endpoint {
+        key: to.transport_key,
+        admitted: Admitted::Node(to.node),
+    }
+}
+
 async fn connect(links: &Links, to: &NodeAddr) -> Result<Peer, DialError> {
     let (relays, direct) = ways(links, to)?;
     let key = PublicKey::from_bytes(&to.transport_key)
@@ -262,10 +358,9 @@ async fn connect(links: &Links, to: &NodeAddr) -> Result<Peer, DialError> {
     })?;
     Ok(Peer {
         connection,
-        identity: PeerIdentity::Endpoint {
-            key: to.transport_key,
-            admitted: Admitted::Node(to.node),
-        },
+        since: Instant::now(),
+        is_theirs: false,
+        identity: identity(to),
         usage: Usage::new(),
         _link: link,
     })
@@ -294,16 +389,13 @@ async fn greet(
 
 struct Peer {
     connection: iroh::endpoint::Connection,
+    since: Instant,
+    /// Whether the node dialed this one. It closes the connection when neither uses it.
+    is_theirs: bool,
     identity: PeerIdentity,
     usage: Usage,
     /// Closing the endpoint would close the connection.
     _link: Arc<Link>,
-}
-
-impl Peer {
-    fn is_open(&self) -> bool {
-        self.connection.close_reason().is_none()
-    }
 }
 
 #[async_trait]

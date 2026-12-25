@@ -1,7 +1,8 @@
 //! QUIC between ed25519 endpoint keys, directly or through relays that the fleet runs itself.
 //!
 //! Every connection starts with a greeting on its first stream, see `greeting`. All later
-//! streams carry one HTTP/1.1 connection each.
+//! streams carry one HTTP/1.1 connection each. Between two nodes either of them opens streams,
+//! whichever dialed.
 
 mod dial;
 mod greeting;
@@ -22,7 +23,7 @@ use tokio::task::JoinSet;
 use crate::{
     dial::Pool,
     link::{Links, Settings},
-    listen::Door,
+    listen::{Door, Host},
     names::Names,
 };
 
@@ -77,8 +78,11 @@ impl IrohTransport {
             names: Names::default(),
         };
         let links = Arc::new(Links::new(settings, &config.relays).await?);
-        let pool = Arc::new(Pool::new(links.clone()));
+        let endpoint = links.current().await.endpoint().clone();
         let (door, visitors) = Door::new();
+        let key = *endpoint.id().as_bytes();
+        let host = admit.map(|admit| Arc::new(Host::new(key, admit, visitors)));
+        let pool = Arc::new(Pool::new(links.clone(), host.as_ref().map(Arc::downgrade)));
         let mut tasks = JoinSet::new();
         tasks.spawn({
             let links = links.clone();
@@ -88,8 +92,7 @@ impl IrohTransport {
             let pool = pool.clone();
             async move { pool.close_idle().await }
         });
-        if let Some(admit) = admit {
-            let endpoint = links.current().await.endpoint().clone();
+        if let Some(host) = host {
             let addresses = endpoint.bound_sockets();
             if is_open && !addresses.is_empty() {
                 tracing::warn!(
@@ -97,7 +100,7 @@ impl IrohTransport {
                     "no address to listen on is configured, so peers may connect on all of them"
                 );
             }
-            tasks.spawn(listen::run(endpoint, admit, visitors));
+            tasks.spawn(listen::run(endpoint, host));
         }
         Ok(Self {
             links,

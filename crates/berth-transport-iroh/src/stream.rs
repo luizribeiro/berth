@@ -66,7 +66,7 @@ impl Drop for InUse {
 pub(crate) struct Stream {
     pub(crate) send: SendStream,
     pub(crate) receive: RecvStream,
-    /// Held for the connections that this side pools.
+    /// Held for the connections that this side dialed, because it closes them when they are idle.
     pub(crate) _in_use: Option<InUse>,
 }
 
