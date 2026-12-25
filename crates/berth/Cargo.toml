@@ -19,6 +19,7 @@ failpoints = ["berth-client/failpoints", "berth-converge/failpoints"]
 anyhow.workspace = true
 berth-api.workspace = true
 berth-auth.workspace = true
+berth-caps.workspace = true
 berth-client.workspace = true
 berth-converge.workspace = true
 berth-fleet-core.workspace = true

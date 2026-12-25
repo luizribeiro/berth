@@ -406,7 +406,7 @@ fn placement(spec: &VmSpec, placement: &PlacementSpec, issues: &mut Issues) {
 }
 
 /// Digest of the spec as canonical JSON. A field that later releases add does not change it while
-/// the field is unset.
+/// the field is null.
 pub fn spec_hash(spec: &VmSpec) -> Blake3 {
     Blake3::of(&canonical_json(spec))
 }

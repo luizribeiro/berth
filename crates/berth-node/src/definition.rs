@@ -21,7 +21,7 @@ use berth_types::{
 use crate::{
     Node, internal,
     operations::no_vm,
-    records::{Base, Definition, DiskRow, Made, VmRow, addresses, needs},
+    records::{Base, Definition, DiskRow, Made, RunningAs, VmRow, addresses, needs},
 };
 
 /// A volume that exists already and that a spec names.
@@ -261,11 +261,12 @@ impl Node {
     }
 
     /// Makes the choices that a spec leaves open, and keeps those of `before`. The ports come from
-    /// the ledger later.
+    /// the ledger later. `running` is what the VM was started with, if it is up.
     pub fn define(
         &self,
         spec: VmSpec,
         before: Option<&Definition>,
+        running: Option<&RunningAs>,
         pins: BTreeMap<Name, Sha256>,
         volumes: &BTreeMap<Name, Existing>,
     ) -> Result<Definition, Problem> {
@@ -314,9 +315,15 @@ impl Node {
         }
         let mut needs = needs(&spec, &disks);
         if let Some(before) = before {
-            needs.keep_all(&before.has);
+            // The guest knows nothing yet of a change that waits for a restart, or for a host that can
+            // run it. One that is down may have started with its last definition otherwise, so it has
+            // all of that.
+            let guest = running.or(before.unchecked.as_deref());
+            let guest = guest.map(|guest| (&guest.spec, &guest.has));
+            let (old, has) = guest.unwrap_or((&before.spec, &before.has));
+            needs.keep_all(has);
             // What the hardware of the VM lacks, it does not get by the way.
-            let old = before.spec.needs().wishes;
+            let old = old.needs().wishes;
             needs.wishes.retain(|cap, _| !old.contains_key(cap));
         }
         let identity = before.map(|before| &before.identity);
@@ -336,7 +343,7 @@ impl Node {
             forwards: before.map_or_else(Vec::new, |before| before.forwards.clone()),
             pins,
             abi: None,
-            unchecked: false,
+            unchecked: None,
             runtime: self.platform.runtime,
             applied: false,
             spec,
@@ -445,9 +452,8 @@ impl Node {
         let mut next = row.definition.clone();
         // Also with the same runtime: the host may have changed since the VM was made.
         let pin = self.check_hardware(row.id, &row.name, &next, next.abi.as_ref())?;
-        if next.unchecked {
+        if next.unchecked.take().is_some() {
             next.abi = Some(pin);
-            next.unchecked = false;
             next.runtime = self.platform.runtime;
         } else if next.runtime != self.platform.runtime {
             if let Some(before) = next.abi.as_ref().filter(|before| **before != pin) {

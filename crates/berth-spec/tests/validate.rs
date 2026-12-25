@@ -252,7 +252,7 @@ fn every_problem_is_reported_at_once() {
 fn the_hash_of_a_spec_is_stable() {
     assert_eq!(
         spec_hash(&VmSpec::default()).to_string(),
-        "81c63a2b746ef74390b4805a36fbc77e12ddcfd620295969f907b60ca41fd64e"
+        "43a843ccce80ffe799dcd1caefd55cd396b07a98e0969d65839507c65f64d7cd"
     );
 }
 

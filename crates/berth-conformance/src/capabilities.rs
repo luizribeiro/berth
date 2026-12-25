@@ -12,8 +12,8 @@ use crate::{
     cases::Case,
 };
 
-/// Neither a spec nor an action asks for these, so nobody has to refuse them.
-const NEVER_ASKED: [Cap; 1] = [Cap::DirectKernel];
+/// Nothing in a VM needs these. Only an owner who insists on them asks.
+const NEVER_NEEDED: [Cap; 1] = [Cap::DirectKernel];
 
 pub fn is_proven_or_refused<B: Bench>(cap: Cap, cases: &[Case]) -> anyhow::Result<Completion> {
     let offer = offer::<B>()?;
@@ -37,11 +37,18 @@ fn names(rejections: &Rejections, cap: Cap) -> bool {
 }
 
 pub fn is_refused<B: Bench>(cap: Cap) -> anyhow::Result<Completion> {
-    if NEVER_ASKED.contains(&cap) {
-        return Ok(Completion::ignored_with("nothing asks for it"));
-    }
     let facts = B::facts()?;
     let offer = offer::<B>()?;
+    let mut insists = VmSpec::default();
+    let require = &mut insists.placement.require;
+    require.capabilities.insert(cap.into());
+    ensure!(
+        names(&offer.refuse(&insists.needs()), cap),
+        "{cap} is missing, and nobody refused a VM that insists on it"
+    );
+    if NEVER_NEEDED.contains(&cap) {
+        return Ok(Completion::Completed);
+    }
     let run = VmSpec {
         run_strategy: RunStrategy::RerunOnFailure,
         ..VmSpec::default()

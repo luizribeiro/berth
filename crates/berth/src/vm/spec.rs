@@ -3,6 +3,7 @@
 use std::{collections::BTreeMap, path::Path, str::FromStr, time::Duration};
 
 use anyhow::Context as _;
+use berth_caps::CapKey;
 use berth_spec::{
     CloudInitSpec, DiskSource, DiskSpec, ImageRef, NicSpec, PlacementTarget, PortForward,
     RunStrategy, VmClass, VmSpec,
@@ -73,6 +74,10 @@ struct PlacementOptions {
     /// Run only on nodes that have this label.
     #[arg(long, value_name = "KEY=VALUE", value_parser = parse::pair::<berth_types::LabelKey, berth_types::LabelValue>)]
     require: Vec<Label>,
+    /// Run only where the backend has this, such as identity.vmgenid for a guest that must notice
+    /// when it is a copy.
+    #[arg(long, value_name = "CAPABILITY", value_parser = parse::capability())]
+    require_capability: Vec<CapKey>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
@@ -189,7 +194,9 @@ impl PlacementOptions {
         } else if self.somewhere {
             placement.target = PlacementTarget::Auto;
         }
-        placement.require.node_labels.0.extend(self.require);
+        let require = &mut placement.require;
+        require.node_labels.0.extend(self.require);
+        require.capabilities.extend(self.require_capability);
     }
 }
 
@@ -311,6 +318,7 @@ pub fn live_for(spec: &mut VmSpec, class: Option<VmClass>, ttl: Option<Duration>
 
 #[cfg(test)]
 mod tests {
+    use berth_caps::Cap;
     use berth_spec::validate;
     use clap::Parser;
     use serde_json::json;
@@ -430,6 +438,16 @@ mod tests {
         assert!(build(None, &["--on", "attic", "--somewhere"]).is_err());
         let spec = spec(None, &["--require", "disk=nvme"]);
         assert_eq!(spec.placement.require.node_labels.0.len(), 1);
+    }
+
+    #[test]
+    fn a_vm_can_insist_on_a_capability() {
+        let args = ["--require-capability", "identity.vmgenid"];
+        let require = spec(None, &args).placement.require;
+        assert_eq!(require.capabilities, [Cap::VmGenId.into()].into());
+        let wrong = build(None, &["--require-capability", "telepathy"]);
+        let told = wrong.unwrap_err().to_string();
+        assert!(told.contains("identity.vmgenid"), "{told}");
     }
 
     #[test]

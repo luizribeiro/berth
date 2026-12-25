@@ -95,9 +95,9 @@ pub struct Definition {
     pub pins: BTreeMap<Name, Sha256>,
     /// The virtual hardware that the guest sees.
     pub abi: Option<AbiPin>,
-    /// Whether [`Self::abi`] is still the one of an earlier definition, because this host cannot run
-    /// the VM.
-    pub unchecked: bool,
+    /// The last definition that a guest may have seen, while this one waits for a host that can run
+    /// the VM. [`Self::abi`] is still the one of that.
+    pub unchecked: Option<Box<RunningAs>>,
     pub runtime: RuntimeId,
     /// Whether the host has it for sure.
     pub applied: bool,
@@ -137,7 +137,20 @@ pub struct RunningAs {
     pub generation: Generation,
     pub launch: Generation,
     pub spec: VmSpec,
+    pub has: Granted,
     pub disks: BTreeMap<Name, DiskRow>,
+}
+
+impl RunningAs {
+    pub fn of(definition: &Definition) -> Self {
+        Self {
+            generation: definition.generation,
+            launch: definition.launch,
+            spec: definition.spec.clone(),
+            has: definition.has.clone(),
+            disks: definition.disks.clone(),
+        }
+    }
 }
 
 impl DiskRow {

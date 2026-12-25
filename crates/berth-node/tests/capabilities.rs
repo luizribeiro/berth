@@ -77,6 +77,14 @@ async fn what_a_spec_asks_for_in_vain_is_refused_before_anything_is_made() {
         (a_named_cpu(), "cpu.model"),
         (ordered, "disks.a.bootOrder"),
         (json!({ "runStrategy": "rerunOnFailure" }), "runStrategy"),
+        (
+            json!({ "placement": { "require": { "capabilities": ["cpu.models"] } } }),
+            "placement.require.capabilities",
+        ),
+        (
+            json!({ "placement": { "require": { "capabilities": ["cpu.nested"] } } }),
+            "placement.require.capabilities",
+        ),
     ] {
         let reply = node.reserve(node.new_id(), &create("web", spec)).await;
         let ReserveReply::Refuse(refusal) = reply.unwrap() else {
@@ -85,10 +93,9 @@ async fn what_a_spec_asks_for_in_vain_is_refused_before_anything_is_made() {
         assert_eq!(refusal.class, RefusalClass::Unsupported);
         let fields: Vec<_> = refusal.unsupported.iter().map(|why| &*why.path).collect();
         assert_eq!(fields, [field]);
-        assert!(
-            refusal.reason.contains("the backend fake cannot"),
-            "{refusal}"
-        );
+        let is_told = ["the backend fake cannot", "no capability cpu.nested"];
+        let is_told = is_told.iter().any(|text| refusal.reason.contains(text));
+        assert!(is_told, "{refusal}");
     }
     assert_eq!(world.leftovers(), Vec::<String>::new());
     let advert = node.admission.advert().await.unwrap();
@@ -331,6 +338,114 @@ fn last_launch(world: &World, vm: VmId) -> String {
     format!("{:?}", launches.next().unwrap().vmm)
 }
 
+/// So a rollback of berthd costs at most the VMs that have something new.
+#[test]
+fn a_vm_of_a_newer_release_stops_only_itself() {
+    let world = World::new();
+    let (newer, other) = berthd(async {
+        let node = world.boot().await;
+        let manual = || json!({ "runStrategy": "manual" });
+        let newer = id(&node.create("newer", manual()).await);
+        let other = id(&node.create("other", manual()).await);
+        node.rewrite(newer, |row| {
+            let definition = &mut row["definition"];
+            let has = definition["has"].as_array_mut().unwrap();
+            has.push("cpu.nested".into());
+            let require = &mut definition["spec"]["placement"]["require"];
+            require["capabilities"] = json!(["tpm"]);
+        })
+        .await;
+        (newer, other)
+    });
+    let has_new = async |node: &Node| {
+        let [condition] = &node.vm(newer).await.status.conditions[..] else {
+            panic!("it should lack something");
+        };
+        let texts = ["no capability tpm", "the VM has cpu.nested"];
+        texts.map(|text| condition.message.contains(text))
+    };
+    berthd(async {
+        let node = world.boot().await;
+        assert_eq!(node.vms.list(&node.admin()).await.unwrap().len(), 2);
+        node.try_power(other, PowerVerb::Start, false)
+            .await
+            .unwrap();
+        assert_eq!(has_new(&node).await, [true, true]);
+        let refused = node.try_power(newer, PowerVerb::Start, false).await;
+        is_unsupported(&refused.unwrap_err(), "newer release");
+        // Whoever withdraws the requirement still has a VM with the rest.
+        let change = json!({
+            "memory": { "mib": 512 },
+            "placement": { "require": { "capabilities": [] } },
+        });
+        let patch = node.patch(newer, change, WriteOptions::default());
+        patch.await.unwrap();
+        assert_eq!(has_new(&node).await, [false, true]);
+    });
+    berthd(async {
+        let node = world.boot().await;
+        assert_eq!(has_new(&node).await, [false, true]);
+    });
+}
+
+/// No guest has seen what no host could run, so withdrawing it leaves nothing behind.
+#[test]
+fn a_requirement_that_reached_no_host_can_be_withdrawn() {
+    let world = World::new();
+    world.host.lack([Cap::VmGenId]);
+    let mut spec = a_named_cpu();
+    spec["runStrategy"] = "manual".into();
+    let vm = berthd(async {
+        let node = world.boot().await;
+        id(&node.create("web", spec).await)
+    });
+    let require = async |node: &Node, caps: Value| {
+        let change = json!({ "placement": { "require": { "capabilities": caps } } });
+        let patch = node.patch(vm, change, WriteOptions::default());
+        patch.await.unwrap();
+    };
+    world.host.lack([Cap::CpuModels]);
+    berthd(async {
+        let node = world.boot().await;
+        require(&node, json!(["identity.vmgenid"])).await;
+        assert_eq!(node.missing(vm).await, []);
+        require(&node, json!([])).await;
+        assert_eq!(node.missing(vm).await.len(), 1);
+    });
+    world.host.lack([Cap::VmGenId]);
+    berthd(async {
+        let node = world.boot().await;
+        node.try_power(vm, PowerVerb::Start, false).await.unwrap();
+        assert!(!last_launch(&world, vm).contains("vmgenid="));
+    });
+}
+
+/// A restart would be refused, so nobody may be told that it brings the rest.
+#[test]
+fn what_a_vm_was_promised_and_the_host_lost_meanwhile_is_not_promised_any_more() {
+    let world = World::new();
+    world.host.lack([Cap::VmGenId]);
+    let vm = berthd(async {
+        let node = world.boot().await;
+        id(&node.create("web", json!({})).await)
+    });
+    for (lacks, told) in [
+        (CapSet::new(), "when it restarts"),
+        ([Cap::VmGenId].into(), "cannot tell a guest"),
+    ] {
+        world.host.lack(lacks);
+        berthd(async {
+            let node = world.boot().await;
+            let caps = json!(["identity.vmgenid"]);
+            let change = json!({ "placement": { "require": { "capabilities": caps } } });
+            let patch = node.patch(vm, change, WriteOptions::default());
+            patch.await.unwrap();
+            let why = &node.missing(vm).await[0].1;
+            assert!(why.contains(told), "{why}");
+        });
+    }
+}
+
 #[test]
 fn a_vm_runs_without_what_it_only_wished_for_and_gets_no_other_hardware_later() {
     let world = World::new();
@@ -362,10 +477,40 @@ fn a_vm_runs_without_what_it_only_wished_for_and_gets_no_other_hardware_later() 
         node.try_power(vm, PowerVerb::Restart, false).await.unwrap();
         assert!(!last_launch(&world, vm).contains("vmgenid="));
         let why = &node.missing(vm).await[0].1;
-        assert!(why.contains("made on a host that lacked it"), "{why}");
+        assert!(why.contains("made without it"), "{why}");
+        let asks = |caps: Value| json!({ "placement": { "require": { "capabilities": caps } } });
+        let ask = asks(json!(["identity.vmgenid"]));
         let new = id(&node.create("new", json!({})).await);
         assert!(last_launch(&world, new).contains("vmgenid="));
         assert_eq!(node.missing(new).await, []);
+        let patch = node.patch(new, ask.clone(), WriteOptions::default());
+        let changed = patch.await.unwrap();
+        assert_eq!(changed.object.status.pending_restart, [""; 0]);
+
+        // Whoever asks for it gets it, and keeps it.
+        let patch = node.patch(vm, ask.clone(), WriteOptions::default());
+        let changed = patch.await.unwrap();
+        let pending = changed.object.status.pending_restart;
+        assert_eq!(pending, ["placement.require.capabilities"]);
+        assert!(node.missing(vm).await[0].1.contains("when it restarts"));
+        // Not if nobody asks for it any more before the guest has seen it.
+        let nothing = asks(json!([]));
+        let patch = node.patch(vm, nothing.clone(), WriteOptions::default());
+        let changed = patch.await.unwrap();
+        assert_eq!(changed.object.status.pending_restart, [""; 0]);
+        node.try_power(vm, PowerVerb::Restart, false).await.unwrap();
+        assert!(!last_launch(&world, vm).contains("vmgenid="));
+        assert_eq!(node.missing(vm).await.len(), 1);
+
+        node.patch(vm, ask, WriteOptions::default()).await.unwrap();
+        node.try_power(vm, PowerVerb::Restart, false).await.unwrap();
+        assert!(last_launch(&world, vm).contains("vmgenid="));
+        let patch = node.patch(vm, nothing, WriteOptions::default());
+        let changed = patch.await.unwrap();
+        assert_eq!(changed.object.status.pending_restart, [""; 0]);
+        node.try_power(vm, PowerVerb::Restart, false).await.unwrap();
+        assert!(last_launch(&world, vm).contains("vmgenid="));
+        assert_eq!(node.missing(vm).await, []);
     });
 }
 

@@ -364,7 +364,7 @@ impl Node {
             id: vm,
             name: create.name.clone(),
             project: project.clone(),
-            definition: self.define(create.spec, None, create.pins, &volumes)?,
+            definition: self.define(create.spec, None, None, create.pins, &volumes)?,
             asked_by,
             body,
         };

@@ -1,6 +1,11 @@
+use std::collections::BTreeSet;
+
 use anyhow::Context as _;
 use berth_api::{MAX_JSON_BODY, PatchVm, Vm, ops};
+use berth_caps::CapKey;
+use berth_spec::PlacementRequire;
 use berth_types::{GiB, MiB, Name};
+use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
 use super::{Which, spec::RunStrategyOption};
@@ -30,6 +35,9 @@ pub struct Set {
     /// Delete the VM this long after its creation, such as 2h, or `never`.
     #[arg(long, value_parser = ttl)]
     ttl: Option<Ttl>,
+    /// Give the VM this of its backend too, such as identity.vmgenid. It keeps what it has.
+    #[arg(long, value_name = "CAPABILITY", value_parser = parse::capability())]
+    require_capability: Vec<CapKey>,
     /// Anything else: a JSON file with the part of the spec that changes, or `-`. A null removes
     /// what it names.
     #[arg(long, short, value_name = "FILE")]
@@ -89,6 +97,21 @@ impl Set {
         }
         Ok(patch)
     }
+
+    /// A patch replaces a whole set, so it has to name what the VM requires already.
+    fn insist(&self, patch: &mut Value, current: &PlacementRequire) -> anyhow::Result<()> {
+        if self.require_capability.is_empty() {
+            return Ok(());
+        }
+        let mut all: BTreeSet<CapKey> = match patch.pointer("/placement/require/capabilities") {
+            Some(listed) => Option::deserialize(listed)?.unwrap_or_default(),
+            None => current.capabilities.clone(),
+        };
+        all.extend(self.require_capability.iter().cloned());
+        let path = ["placement", "require", "capabilities"];
+        let spec = patch.as_object_mut().context("a patch is an object")?;
+        field(spec, &path, serde_json::to_value(all)?)
+    }
 }
 
 fn field(object: &mut Map<String, Value>, path: &[&str], value: Value) -> anyhow::Result<()> {
@@ -107,15 +130,17 @@ fn field(object: &mut Map<String, Value>, path: &[&str], value: Value) -> anyhow
 }
 
 pub async fn set(app: &App, options: Set) -> anyhow::Result<()> {
-    let patch = options.patch()?;
+    let mut patch = options.patch()?;
     let relabels = !(options.write.labels.label.is_empty() && options.write.unlabel.is_empty());
-    let respecs = patch.as_object().is_some_and(|patch| !patch.is_empty());
+    let respecs = patch.as_object().is_some_and(|patch| !patch.is_empty())
+        || !options.require_capability.is_empty();
     if !relabels && !respecs && !options.write.adopt {
         return Err(usage("nothing to change was given"));
     }
     let client = app.client().await?;
     let which = &options.which;
     let current = which.get(&client).await?;
+    options.insist(&mut patch, &current.spec.placement.require)?;
     let labels = options.write.relabel(Some(&current));
     let body = PatchVm {
         labels: relabels.then_some(labels),
@@ -176,6 +201,31 @@ mod tests {
                 "ttlSeconds": null,
             })
         );
+    }
+
+    #[test]
+    fn a_vm_goes_on_requiring_what_it_did() {
+        let current = PlacementRequire {
+            capabilities: ["abi.smbios".parse().unwrap()].into(),
+            ..PlacementRequire::default()
+        };
+        let line = ["set", "web", "--require-capability", "identity.vmgenid"];
+        let set = Line::try_parse_from(line).unwrap().set;
+        for (file, all) in [
+            (json!({}), json!(["abi.smbios", "identity.vmgenid"])),
+            (
+                json!(["boot.uefi"]),
+                json!(["boot.uefi", "identity.vmgenid"]),
+            ),
+            (json!(null), json!(["identity.vmgenid"])),
+        ] {
+            let mut patch = match file {
+                Value::Object(_) => file,
+                listed => json!({ "placement": { "require": { "capabilities": listed } } }),
+            };
+            set.insist(&mut patch, &current).unwrap();
+            assert_eq!(patch["placement"]["require"]["capabilities"], all);
+        }
     }
 
     #[test]

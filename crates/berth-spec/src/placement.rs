@@ -1,5 +1,6 @@
 use std::collections::BTreeSet;
 
+use berth_caps::{CapKey, CapSet};
 use berth_types::{Arch, Labels, Name};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -29,6 +30,11 @@ pub struct PlacementRequire {
     pub arch: Option<Arch>,
     pub node_labels: Labels,
     pub not_on: BTreeSet<Name>,
+    /// What the VM must have of its backend, such as `identity.vmgenid`. Berth knows what the rest of
+    /// the spec needs. This is for what only the owner knows, such as a guest that is a domain
+    /// controller or a licence that is bound to the SMBIOS UUID.
+    #[schemars(with = "CapSet")]
+    pub capabilities: BTreeSet<CapKey>,
 }
 
 /// Only changes the order of the nodes that qualify.

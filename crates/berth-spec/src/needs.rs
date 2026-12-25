@@ -5,7 +5,8 @@ use berth_types::{Arch, DeviceSlot, MiB};
 
 use crate::{
     CpuModel, CpuSpec, DiskSource, DiskSpec, FieldError, FirmwareKind, FirmwareSpec, MemorySpec,
-    NicSpec, ResolvedDisk, ResolvedNic, ResolvedVmSpec, RunStrategy, StopPolicy, VmSpec,
+    NicSpec, PlacementPrefer, PlacementRequire, PlacementSpec, ResolvedDisk, ResolvedNic,
+    ResolvedVmSpec, RunStrategy, StopPolicy, VmSpec,
 };
 
 /// Every pattern here names all fields, so that a new one does not compile before somebody has
@@ -35,8 +36,24 @@ impl VmSpec {
             // Up to the host's service manager.
             autostart: _,
             ttl_seconds: _,
-            // Says which node, and not what the node has to be able to do.
-            placement: _,
+            placement:
+                PlacementSpec {
+                    target: _,
+                    require:
+                        PlacementRequire {
+                            // These say which node, and not what it has to be able to do.
+                            arch: _,
+                            node_labels: _,
+                            not_on: _,
+                            capabilities,
+                        },
+                    // Only orders the nodes that can run the VM.
+                    prefer:
+                        PlacementPrefer {
+                            near: _,
+                            strategy: _,
+                        },
+                },
             delegate,
         } = self;
         let mut needs = hardware(&Hardware {
@@ -80,6 +97,9 @@ impl VmSpec {
         }
         if delegate.is_some() {
             needs.ask(Cap::VsockChannel, "delegate");
+        }
+        for key in capabilities {
+            needs.ask_key(key, "placement.require.capabilities");
         }
         needs
     }
@@ -247,6 +267,11 @@ mod tests {
                 json!({ "delegate": { "privileges": ["vm.create"] } }),
                 Cap::VsockChannel,
                 "delegate",
+            ),
+            (
+                json!({ "placement": { "require": { "capabilities": ["identity.vmgenid"] } } }),
+                Cap::VmGenId,
+                "placement.require.capabilities",
             ),
         ] {
             let needs = needs(spec);

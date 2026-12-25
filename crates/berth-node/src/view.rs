@@ -15,7 +15,7 @@ use crate::{
     operations::event,
     platform::unexpected,
     reconfigure::hardware_changes,
-    records::{Definition, VmRow, user_data_digest},
+    records::{Definition, RunningAs, VmRow, user_data_digest},
 };
 
 impl Node {
@@ -36,7 +36,10 @@ impl Node {
                 && earlier.launch != definition.launch
         });
         let pending_restart = earlier.map_or_else(Vec::new, |earlier| {
-            hardware_changes(&earlier.spec, &definition.spec)
+            hardware_changes(
+                (&earlier.spec, &earlier.has),
+                (&definition.spec, &definition.has),
+            )
         });
         let observed_generation = (earlier.filter(|_| !pending_restart.is_empty()))
             .map_or(definition.generation, |earlier| earlier.generation);
@@ -87,7 +90,7 @@ impl Node {
             expires_at,
             lock: row.lock,
             conditions,
-            missing: self.missing(definition),
+            missing: self.missing(definition, earlier),
             user_data_digest: user_data_digest(&row.digest_key, &definition.spec),
             abi: definition.abi.clone(),
         };
@@ -109,15 +112,32 @@ impl Node {
         })
     }
 
-    /// The wishes of the VM that were not granted when it was made.
-    fn missing(&self, definition: &Definition) -> Vec<MissingCapability> {
-        let missing = definition.needs().wishes.into_keys().map(|cap| {
-            let why = self.platform.offer.lacks_for(cap, &definition.has.caps);
-            let made_without = || "the VM was made on a host that lacked it".to_owned();
-            MissingCapability {
-                capability: cap.to_string(),
-                message: why.unwrap_or_else(made_without),
+    /// The wishes of the VM that were not granted when it was made. If it still runs as `earlier`,
+    /// its guest has only what that says.
+    fn missing(
+        &self,
+        definition: &Definition,
+        earlier: Option<&RunningAs>,
+    ) -> Vec<MissingCapability> {
+        let earlier = earlier.map(|earlier| (&earlier.spec, &earlier.has));
+        let (spec, has) = earlier.unwrap_or((&definition.spec, &definition.has));
+        let mut needs = spec.needs();
+        needs.keep(&has.caps);
+        let why = |cap| {
+            let lack = self.platform.offer.lacks_for(cap, &has.caps);
+            if lack.is_none() && definition.has.caps.contains(&cap) {
+                return "the VM gets it when it restarts".to_owned();
             }
+            lack.unwrap_or_else(|| {
+                format!(
+                    "the VM was made without it, and its hardware does not change by itself; add \
+                     {cap} to placement.require.capabilities and restart the VM to give it one"
+                )
+            })
+        };
+        let missing = needs.wishes.into_keys().map(|cap| MissingCapability {
+            capability: cap.to_string(),
+            message: why(cap),
         });
         missing.collect()
     }

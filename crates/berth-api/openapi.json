@@ -3571,6 +3571,15 @@
             ],
             "default": null
           },
+          "capabilities": {
+            "default": [],
+            "description": "What the VM must have of its backend, such as `identity.vmgenid`. Berth knows what the rest of\nthe spec needs. This is for what only the owner knows, such as a guest that is a domain\ncontroller or a licence that is bound to the SMBIOS UUID.",
+            "items": {
+              "$ref": "#/components/schemas/Cap"
+            },
+            "type": "array",
+            "uniqueItems": true
+          },
           "nodeLabels": {
             "additionalProperties": false,
             "default": {},
@@ -3606,6 +3615,7 @@
             "$ref": "#/components/schemas/PlacementRequire",
             "default": {
               "arch": null,
+              "capabilities": [],
               "nodeLabels": {},
               "notOn": []
             }
@@ -5203,6 +5213,7 @@
                 },
                 "require": {
                   "arch": null,
+                  "capabilities": [],
                   "nodeLabels": {},
                   "notOn": []
                 },
@@ -6256,6 +6267,7 @@
               },
               "require": {
                 "arch": null,
+                "capabilities": [],
                 "nodeLabels": {},
                 "notOn": []
               },

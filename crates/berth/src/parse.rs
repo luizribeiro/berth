@@ -3,7 +3,9 @@
 use std::{fs, io::Read, path::Path, str::FromStr, time::Duration};
 
 use anyhow::Context;
+use berth_caps::{Cap, CapKey};
 use berth_types::{GiB, LabelKey, LabelValue, Labels, MiB, UnixMillis};
+use clap::builder::{PossibleValue, PossibleValuesParser, TypedValueParser};
 use jiff::Timestamp;
 use serde::de::DeserializeOwned;
 
@@ -35,6 +37,13 @@ pub fn duration(text: &str) -> Result<Duration, String> {
     let units = [("s", 1), ("m", 60), ("h", 60 * 60), ("d", 24 * 60 * 60)];
     let expected = "a whole number followed by s, m, h or d";
     quantity(text, &units, expected).map(Duration::from_secs)
+}
+
+/// What a backend can give a VM. Clap lists them for whoever does not know the word.
+pub fn capability() -> impl TypedValueParser<Value = CapKey> {
+    let known = Cap::ALL.iter();
+    let known = known.map(|cap| PossibleValue::new(cap.key()).help(cap.meta().doc));
+    PossibleValuesParser::new(known).try_map(|key| key.parse())
 }
 
 pub fn now() -> UnixMillis {

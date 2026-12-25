@@ -111,6 +111,22 @@ fn unknown_values_in_replies_read_as_unknown() {
     assert_eq!(access.privileges, PrivilegeSet::from([Privilege::VmRead]));
 }
 
+/// Otherwise one VM with something new would hide all others from an older client.
+#[test]
+fn a_vm_can_require_what_only_a_newer_release_knows() {
+    let mut newer = vm();
+    let require = json!({ "capabilities": ["cpu.nested", "identity.vmgenid"] });
+    newer["spec"]["placement"] = json!({ "require": require });
+    let list: List<Vm> = read(&json!({ "items": [vm(), newer], "unreachable": [] }));
+    let require = &list.items[1].spec.placement.require;
+    let keys: Vec<_> = require
+        .capabilities
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+    assert_eq!(keys, ["identity.vmgenid", "cpu.nested"]);
+}
+
 #[test]
 fn an_audit_record_with_a_new_verdict_is_still_a_record() {
     let record: AuditRecord = read(&json!({

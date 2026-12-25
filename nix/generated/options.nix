@@ -87,6 +87,25 @@ let
         };
       };
     };
+    Cap = enum [
+      "boot.uefi"
+      "nvram.persistent"
+      "boot.direct-kernel"
+      "console.serial"
+      "abi.mac"
+      "abi.disk-serial"
+      "abi.smbios"
+      "identity.vmgenid"
+      "disk.overlay"
+      "boot.order"
+      "cpu.models"
+      "stop.acpi"
+      "lifecycle.pause"
+      "lifecycle.reset"
+      "guest-channel.vsock"
+      "lifecycle.readopt"
+      "stop.cause.panic"
+    ];
     CapacityOverride = submodule {
       options = {
         disk = mkOption {
@@ -718,6 +737,11 @@ let
         arch = mkOption {
           type = nullOr types.Arch;
           default = null;
+        };
+        capabilities = mkOption {
+          type = listOf types.Cap;
+          default = [ ];
+          description = "What the VM must have of its backend, such as `identity.vmgenid`. Berth knows what the rest of\nthe spec needs. This is for what only the owner knows, such as a guest that is a domain\ncontroller or a licence that is bound to the SMBIOS UUID.";
         };
         nodeLabels = mkOption {
           type = mapOf {

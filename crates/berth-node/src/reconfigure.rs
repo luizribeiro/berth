@@ -4,13 +4,15 @@ use std::{sync::Arc, time::Duration};
 
 use berth_api::{Applied, CloneVm, DesiredPower, EventAction, Problem, ProblemCode, Vm, VmCreated};
 use berth_auth::{OwnerChain, Permit, Privilege};
-use berth_caps::Granted;
+use berth_caps::{CapSet, Granted};
 use berth_fleet_core::VmRecord;
 use berth_node_core::{Ledger, LedgerState};
 use berth_ops::{Define, OwnVolume, VmOp};
 use berth_privd_proto::UnitState;
 use berth_service::{About, WriteOptions, projects::hear_of_project};
-use berth_spec::{DiskSource, FieldError, ImageRef, VmSpec, code, mint, validate};
+use berth_spec::{
+    DiskSource, FieldError, ImageRef, PlacementRequire, PlacementSpec, VmSpec, code, mint, validate,
+};
 use berth_store::{Expect, StoreError, Version, Versioned};
 use berth_types::{Blake3, Generation, Labels};
 use serde_json::{Value, json};
@@ -65,7 +67,19 @@ fn hardware(spec: &VmSpec) -> [(&'static str, Value); 8] {
         run_strategy: _,
         autostart: _,
         ttl_seconds: _,
-        placement: _,
+        placement:
+            PlacementSpec {
+                target: _,
+                require:
+                    PlacementRequire {
+                        arch: _,
+                        node_labels: _,
+                        not_on: _,
+                        // The VM may have them already.
+                        capabilities: _,
+                    },
+                prefer: _,
+            },
         delegate: _,
     } = spec;
     [
@@ -80,13 +94,24 @@ fn hardware(spec: &VmSpec) -> [(&'static str, Value); 8] {
     ]
 }
 
-/// The fields of the hardware that differ, as paths.
-pub fn hardware_changes(from: &VmSpec, to: &VmSpec) -> Vec<String> {
+/// The fields of the hardware that differ, as paths. Each spec comes with what a VM of it has.
+pub fn hardware_changes(from: (&VmSpec, &Granted), to: (&VmSpec, &Granted)) -> Vec<String> {
     let mut paths = Vec::new();
-    for ((field, from), (_, to)) in hardware(from).into_iter().zip(hardware(to)) {
+    for ((field, from), (_, to)) in hardware(from.0).into_iter().zip(hardware(to.0)) {
         differences(&from, &to, field.to_owned(), &mut paths);
     }
+    if !extras(from).is_subset(&to.1.caps) || !extras(to).is_subset(&from.1.caps) {
+        paths.push("placement.require.capabilities".to_owned());
+    }
     paths
+}
+
+/// What the VM has, and could do without if nobody asked for it. Its hardware shows each of these.
+fn extras((spec, has): (&VmSpec, &Granted)) -> CapSet {
+    let mut spec = spec.clone();
+    spec.placement.require.capabilities.clear();
+    let wishes = spec.needs().wishes.into_keys();
+    wishes.filter(|cap| has.caps.contains(cap)).collect()
 }
 
 fn differences(from: &Value, to: &Value, path: String, paths: &mut Vec<String>) {
@@ -305,17 +330,27 @@ impl Node {
                 return Err(unprocessable(path, code::REQUIRED, message));
             }
         }
-        let hardware = !hardware_changes(&old.spec, &spec).is_empty();
+        let running = unit.and_then(|unit| {
+            let earlier = row.running.take();
+            let earlier = earlier.filter(|earlier| earlier.launch == unit.generation);
+            earlier.or_else(|| (unit.generation == old.launch).then(|| RunningAs::of(&old)))
+        });
         let expires = spec.ttl_seconds != old.spec.ttl_seconds;
         let volumes = self
             .existing_volumes(&spec, &row.project, Some(row.id))
             .await?;
-        let mut next = self.define(spec, Some(&old), old.pins.clone(), &volumes)?;
+        let pins = old.pins.clone();
+        let mut next = self.define(spec, Some(&old), running.as_ref(), pins, &volumes)?;
+        let changes = hardware_changes((&old.spec, &old.has), (&next.spec, &next.has));
+        let hardware = !changes.is_empty();
         next.generation = Generation(old.generation.0 + 1);
         next.abi.clone_from(&old.abi);
         next.runtime = old.runtime;
         next.applied = old.applied && !hardware;
-        next.unchecked = old.unchecked || hardware;
+        next.unchecked.clone_from(&old.unchecked);
+        if hardware && next.unchecked.is_none() {
+            next.unchecked = Some(Box::new(RunningAs::of(&old)));
+        }
         if hardware {
             // One that never reached the host leaves its number free.
             next.launch = Generation(old.launch.0 + u64::from(old.applied));
@@ -327,10 +362,10 @@ impl Node {
             offer
                 .refuse_more(&old.needs(), &next.needs())
                 .into_result()?;
-        } else if next.unchecked {
+        } else if next.unchecked.is_some() {
             next.runtime = self.platform.runtime;
             next.abi = Some(self.check_hardware(row.id, &row.name, &next, old.abi.as_ref())?);
-            next.unchecked = false;
+            next.unchecked = None;
         }
 
         let known = next.volumes();
@@ -340,16 +375,7 @@ impl Node {
         row.unused.extend(own);
         row.drop.extend(of_others);
         row.drop.retain(|own| !is_known(own));
-        row.running = match (unit, row.running.take()) {
-            (Some(unit), None) if unit.generation == old.launch => Some(RunningAs {
-                generation: old.generation,
-                launch: old.launch,
-                spec: old.spec,
-                disks: old.disks,
-            }),
-            (Some(_), running) => running,
-            (None, _) => None,
-        };
+        row.running = running;
         row.definition = next;
         if expires
             && row
@@ -508,7 +534,7 @@ impl Node {
             forwards: Vec::new(),
             pins: original.pins.clone(),
             abi: None,
-            unchecked: false,
+            unchecked: None,
             runtime: self.platform.runtime,
             applied: false,
             spec,
