@@ -8,8 +8,9 @@
     {
       imports = [ ./module ];
       services.berth = {
-        package = lib.mkDefault packages.berth-node;
-        clientPackage = lib.mkDefault packages.berth;
+        package = lib.mkDefault packages.berth-node-dist;
+        clientPackage = lib.mkDefault packages.berth-dist;
+        bundle = lib.mkDefault packages.berth-bundle;
       };
     };
 }

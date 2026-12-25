@@ -1,10 +1,199 @@
-{ config, lib, ... }:
+# The daemon, its helpers and the settings that a node needs before it has an API.
+{
+  config,
+  lib,
+  pkgs,
+  ...
+}:
 let
+  inherit (lib) mkOption types;
   cfg = config.services.berth;
+  roots = cfg.node.storageRoots;
+
+  nodeConfig = (pkgs.formats.toml { }).generate "node.toml" (
+    lib.filterAttrsRecursive (_: value: value != null) cfg.node
+  );
+  units = pkgs.runCommand "berth-units" { } ''
+    ${lib.getExe' cfg.package "berth-vmctl"} render-units --mode system --bundle ${cfg.bundle} $out
+  '';
+
+  # A disk that is missing holds up neither berthd nor the VMs that are elsewhere.
+  optionalRoots = map (root: "-${root}") roots;
+  waitForRoots = lib.optionalAttrs (roots != [ ]) { WantsMountsFor = roots; };
+
+  # ProtectHome also hides what ReadWritePaths names in there.
+  hiddenRoots = [
+    "/home/"
+    "/root/"
+    "/run/user/"
+  ];
+
+  # Accounts of VMs, from berth_hostfx::accounts.
+  firstVmUid = 900000;
+  lastVmUid = 965535;
 in
 {
+  options.services.berth = {
+    openFirewall = mkOption {
+      type = types.bool;
+      default = false;
+      description = "Whether to open the UDP port of {option}`services.berth.node.listen.iroh`.";
+    };
+
+    # Written as they are, so their names are those of berth_service::NodeConfig.
+    node = {
+      name = mkOption {
+        type = types.nullOr (types.strMatching "[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?");
+        default = null;
+        description = "The name of the node. The host's name by default. Has no effect after the first start.";
+      };
+      listen.iroh = mkOption {
+        type = types.nullOr types.str;
+        default = null;
+        example = "0.0.0.0:8443";
+        description = ''
+          Address and port for other nodes and for clients. Without it the node only dials out, and
+          is reached through a relay.
+        '';
+      };
+      storageRoots = mkOption {
+        # Without `..`, which berth refuses, and characters that mean something to systemd.
+        type = types.listOf (types.strMatching "(/[.]?[A-Za-z0-9_+@-][A-Za-z0-9._+@-]*)+");
+        default = [ ];
+        example = [ "/mnt/disks" ];
+        description = ''
+          Directories that may hold storage pools besides the default pool. They and all directories
+          above them have to belong to root, and nobody else may write to them.
+        '';
+      };
+      localAdmins = mkOption {
+        type = types.listOf types.ints.unsigned;
+        default = [ ];
+        example = [ 1000 ];
+        description = ''
+          Ids of users of this host who may do everything on this node. Root always may. Other users
+          get nothing.
+        '';
+      };
+      manifest = mkOption {
+        type = types.nullOr types.path;
+        default = null;
+        description = "The file with the objects that are declared in Nix.";
+      };
+      fleet = {
+        admins = mkOption {
+          type = types.attrsOf (
+            types.submodule {
+              options = {
+                authority = mkOption {
+                  type = types.str;
+                  description = "The public key that signs changes of the roster.";
+                };
+                devices = mkOption {
+                  type = types.attrsOf types.str;
+                  default = { };
+                  description = "Public keys that sign the user's requests, by device name.";
+                };
+              };
+            }
+          );
+          default = { };
+          description = "Users who administer the new fleet that this node starts.";
+        };
+        joinTokenFile = mkOption {
+          type = types.nullOr types.externalPath;
+          default = null;
+          example = "/run/secrets/berth-invite";
+          description = ''
+            A file with an invite, to join an existing fleet. The user `berth` must be able to read it.
+          '';
+        };
+        hostHints = mkOption {
+          type = types.attrsOf (types.listOf types.str);
+          default = { };
+          description = "Addresses of relays by host name, to reach them without public DNS.";
+        };
+      };
+    };
+  };
+
   config = lib.mkIf cfg.enable {
-    environment.systemPackages = [ cfg.clientPackage ];
-    warnings = [ "services.berth does not start a daemon yet." ];
+    assertions = [
+      {
+        assertion = !lib.any (root: lib.any (home: lib.hasPrefix home "${root}/") hiddenRoots) roots;
+        message = "services.berth.node.storageRoots cannot be in ${lib.concatStringsSep " or " hiddenRoots}, which the units of berth do not see.";
+      }
+      {
+        assertion = cfg.openFirewall -> cfg.node.listen.iroh != null;
+        message = "services.berth.openFirewall needs services.berth.node.listen.iroh.";
+      }
+    ]
+    ++ lib.mapAttrsToList (name: user: {
+      assertion = lib.all (
+        range: range.startUid + range.count <= firstVmUid || range.startUid > lastVmUid
+      ) user.subUidRanges;
+      message = "The subordinate ids of ${name} include some of ${toString firstVmUid}-${toString lastVmUid}, which are for VMs of berth.";
+    }) config.users.users;
+
+    environment = {
+      systemPackages = [ cfg.clientPackage ];
+      etc."berth/node.toml".source = nodeConfig;
+    };
+
+    users = {
+      users = {
+        berth = {
+          isSystemUser = true;
+          group = "berth";
+          description = "berth daemon";
+        };
+        berth-relay = {
+          isSystemUser = true;
+          group = "berth-relay";
+          description = "berth relay";
+        };
+      };
+      groups = {
+        berth = { };
+        berth-relay = { };
+      };
+    };
+
+    networking.firewall.allowedUDPPorts = lib.optional (
+      cfg.openFirewall && cfg.node.listen.iroh != null
+    ) (lib.toInt (lib.last (lib.splitString ":" cfg.node.listen.iroh)));
+
+    systemd = {
+      packages = [ units ];
+      tmpfiles.packages = [ units ];
+      # NixOS ignores the [Install] section of packaged units.
+      sockets = lib.genAttrs [ "berth-privd-core" "berth-privd-storage" ] (_: {
+        wantedBy = [ "sockets.target" ];
+      });
+      services = {
+        berthd = {
+          wantedBy = [ "multi-user.target" ];
+          restartTriggers = [ nodeConfig ];
+          unitConfig = waitForRoots;
+          serviceConfig.ReadWritePaths = optionalRoots;
+        };
+        berth-autostart = {
+          wantedBy = [ "multi-user.target" ];
+          restartIfChanged = false;
+        };
+        berth-privd-storage = {
+          restartTriggers = roots;
+          unitConfig = waitForRoots;
+          serviceConfig.ReadWritePaths = optionalRoots;
+        };
+      }
+      // lib.optionalAttrs (roots != [ ]) {
+        "berth-vm@" = {
+          restartIfChanged = false;
+          unitConfig = waitForRoots;
+          serviceConfig.BindPaths = optionalRoots;
+        };
+      };
+    };
   };
 }
