@@ -1,7 +1,8 @@
 //! One node that is killed at the worst moments, and VMs that outlive it.
 //!
-//! They run without guests, so they show what berthd does with its records and its host, and not
-//! that a VMM works.
+//! The tests named `guest_*` boot real guests. The others run without any, so they show what berthd
+//! does with its records and its host, and not that a VMM works.
+//! fixtures: debian-cloud-image
 #![allow(clippy::unwrap_used)]
 
 mod common;
@@ -12,16 +13,16 @@ use std::{
 };
 
 use berth_api::{
-    CreateVm, DesiredPower, List, NoBody, NoPath, NoQuery, OpState, Operation, PatchVm, PowerQuery,
-    ProblemCode, PutQuery, Vm, VmCreated, VmPath, ops,
+    CreateVm, DeleteVmQuery, DesiredPower, List, NoBody, NoPath, NoQuery, OpState, Operation,
+    PatchVm, PowerQuery, ProblemCode, PutQuery, Vm, VmCreated, VmPath, ops,
 };
 use berth_client::ClientError;
-use berth_e2e::Instance;
+use berth_e2e::{Instance, fixture};
 use berth_spec::VmPhase;
 use berth_types::{Labels, Name, UnixMillis, VmId, VmRef};
 use serde_json::{Value, json};
 
-use common::{fails, fake, leaves_nothing, left_of_vms, ok, read, settled, spec_file};
+use common::{fails, fake, leaves_nothing, left_of_vms, ok, read, settled, spec_file, start};
 
 const PATIENCE: Duration = Duration::from_secs(120);
 
@@ -237,5 +238,85 @@ async fn a_restart_brings_what_was_changed_before() {
     assert_eq!(vm.status.pending_restart, Vec::<String>::new());
     assert_ne!(vm.status.incarnation, pending.status.incarnation);
     ok(&node, &["vm", "delete", "web", "--force"]).await;
+    leaves_nothing(node).await;
+}
+
+/// It has no agent that could be asked for the boot id.
+const TELL_BOOT_ID: &str = "#cloud-config\nbootcmd:\n\
+     - echo berth-test-boot-id=$(cat /proc/sys/kernel/random/boot_id) > /dev/ttyS0\n";
+
+/// Boots a guest and returns the id of its VM.
+async fn boot(node: &Instance, image: &str, extra: Value) -> VmId {
+    let file = fixture(image);
+    let import = ["image", "import", image, file.to_str().unwrap()];
+    ok(node, &[&import[..], &["--format", "qcow2"]].concat()).await;
+    let mut spec = json!({
+        "cpu": { "vcpus": 2 },
+        "memory": { "mib": 1024 },
+        "disks": { "root": { "source": { "image": image }, "size": 10, "bootOrder": 1 } },
+        "nics": { "lan": {} },
+        "cloudInit": { "hostname": "web" },
+        "runStrategy": "always",
+    });
+    for (field, value) in extra.as_object().unwrap() {
+        spec[field] = value.clone();
+    }
+    let file = spec_file(node, image, &spec);
+    let vm: Vm = read(node, &["vm", "create", "web", "--file", &file]).await;
+    vm.metadata.id.parse().unwrap()
+}
+
+async fn boots_stops_and_outlives_berthd(image: &str, extra: Value) {
+    let mut node = start(false).await;
+    let vm = boot(&node, image, extra).await;
+    node.wait_console(&vm, "login:").await.unwrap();
+    let boot_id = node.boot_id(&vm).await.unwrap();
+    node.kill_daemon().await.unwrap();
+    node.start_daemon().await.unwrap();
+    assert_eq!(node.boot_id(&vm).await.unwrap(), boot_id);
+
+    let stopped: Vm = read(&node, &["vm", "stop", "web"]).await;
+    assert_eq!(stopped.status.phase, VmPhase::Stopped);
+    let stop = stopped.status.last_stop.unwrap();
+    assert_eq!(stop.reason.to_string(), "requested", "{}", stop.detail);
+    ok(&node, &["vm", "start", "web"]).await;
+    node.wait_console(&vm, "login:").await.unwrap();
+    assert_ne!(node.boot_id(&vm).await.unwrap(), boot_id);
+    ok(&node, &["vm", "delete", "web"]).await;
+    leaves_nothing(node).await;
+}
+
+#[tokio::test]
+#[ignore = "e2e"]
+async fn guest_debian_boots_stops_and_outlives_berthd() {
+    let extra = json!({ "cloudInit": { "hostname": "web", "userData": TELL_BOOT_ID } });
+    boots_stops_and_outlives_berthd("debian-cloud-image", extra).await;
+}
+
+#[tokio::test]
+#[ignore = "e2e"]
+async fn guest_that_ignores_the_power_button_is_stopped_in_time() {
+    let node = start(false).await;
+    let user_data = "#cloud-config\nruncmd:\n\
+         - mkdir -p /etc/systemd/logind.conf.d\n\
+         - printf '[Login]\\nHandlePowerKey=ignore\\n' > /etc/systemd/logind.conf.d/key.conf\n\
+         - systemctl restart systemd-logind\n\
+         - echo deaf > /dev/ttyS0\n";
+    let extra = json!({
+        "cloudInit": { "hostname": "web", "userData": user_data },
+        "stop": { "gracefulTimeoutSeconds": 10 },
+    });
+    let vm = boot(&node, "debian-cloud-image", extra).await;
+    node.wait_console(&vm, "deaf").await.unwrap();
+    let since = std::time::Instant::now();
+    let stopped: Vm = read(&node, &["vm", "stop", "web"]).await;
+    assert!(since.elapsed() >= Duration::from_secs(10));
+    let stop = stopped.status.last_stop.unwrap();
+    assert_eq!(stop.reason.to_string(), "forced", "{}", stop.detail);
+    let client = node.client().await.unwrap();
+    let path = VmPath { vm: VmRef::Id(vm) };
+    let query = DeleteVmQuery::default();
+    let operation = client.call(&ops::VM_DELETE, path, query, NoBody).await;
+    finished(&node, &operation.unwrap()).await;
     leaves_nothing(node).await;
 }
