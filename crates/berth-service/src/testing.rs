@@ -172,6 +172,17 @@ impl TestFleet {
         Signed::sign(&binding, &key(AUTHORITY)).expect("a binding can be signed")
     }
 
+    /// Makes the key of this node an authority, as it is in a fleet that nobody has claimed.
+    pub fn trust_home(&self) {
+        let op = RosterOp::AddAuthority {
+            key: self.me.signer.public(),
+            name: self.me.name.clone(),
+            assurance: Assurance::Software,
+        };
+        let added = self.append(op, Origin::Authority, &key(AUTHORITY));
+        added.expect("the authority adds another one");
+    }
+
     pub fn add_key(&self, key: KeyGrant) {
         let evidence = KeyEvidence::Binding(self.approve(&key));
         self.apply(RosterOp::AddKey { key, evidence });

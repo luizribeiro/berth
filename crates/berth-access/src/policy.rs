@@ -840,6 +840,49 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_name_of_a_revoked_key_gives_nothing_to_the_next_one() {
+        let setup = setup().await;
+        setup.fleet.trust_home();
+        setup.add_user("alice", 20, "/", "admin");
+        setup.fleet.add_key(KeyGrant {
+            owner: KeyOwner::Token {
+                user: name("alice"),
+            },
+            ..device("alice", "ci", 30)
+        });
+        let keys = [Privilege::KeyRead, Privilege::KeyManage];
+        setup.fleet.put("porter", &role(&keys));
+        let porter = setup.add_user("porter", 21, "/", "porter");
+        let root = setup.root();
+        for (kind, called) in [
+            (PolicyKind::Device, "alice-laptop"),
+            (PolicyKind::Token, "ci"),
+        ] {
+            setup.delete(&root, kind, called).await.unwrap();
+        }
+        for (called, spec) in [
+            (
+                "alice-laptop",
+                device_spec(&device("alice", "alice-laptop", 31)),
+            ),
+            ("ci", token("alice", 32, "admin")),
+        ] {
+            let before = head(&setup);
+            for dry_run in [false, true] {
+                let options = WriteOptions {
+                    dry_run,
+                    ..options()
+                };
+                let refused = setup.put(&porter, called, spec.clone(), options).await;
+                assert_eq!(code(refused), ProblemCode::Forbidden, "{called}");
+            }
+            assert_eq!(head(&setup), before);
+            let applied = setup.put(&root, called, spec, options()).await.unwrap();
+            assert!(!applied.object.entry.revoked);
+        }
+    }
+
+    #[tokio::test]
     async fn the_last_administrator_stays() {
         let setup = setup().await;
         setup.add_user("alice", 20, "/", "admin");

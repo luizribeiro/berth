@@ -540,6 +540,15 @@ impl Policy {
 
     /// Stores an object that [`Policy::check`] accepts.
     pub fn put(&mut self, object: &PolicyObject, spec: PolicySpec, at: UnixMillis) {
+        if self.contains(object.kind, &object.name) && self.introduces_key(&object.name, &spec) {
+            // The new key must not get what was given to the one that had the name before.
+            self.delete(object.kind, &object.name);
+            match object.kind {
+                PolicyKind::Token => drop(self.tokens.remove(&object.name)),
+                PolicyKind::Device => drop(self.devices.remove(&object.name)),
+                _ => {}
+            }
+        }
         match spec {
             PolicySpec::Project(spec) => put(&mut self.projects, object, spec, at),
             PolicySpec::User(spec) => put(&mut self.users, object, spec, at),

@@ -455,15 +455,13 @@ impl State {
         at: UnixMillis,
     ) -> Result<(), RosterError> {
         let id = key.id();
-        let (kind, holder, known) = match &id {
+        let (holder, known) = match &id {
             SignerId::Token(id) => (
-                PolicyKind::Token,
                 (self.policy.tokens.get(&key.name))
                     .map(|token| (SignerId::Token(token.spec.id()), token.revoked)),
                 self.policy.token(id).is_some(),
             ),
             SignerId::Device(id) => (
-                PolicyKind::Device,
                 (self.policy.devices.get(&key.name))
                     .map(|device| (SignerId::Device(device.spec.id()), device.revoked)),
                 self.policy.device(id).is_some(),
@@ -483,13 +481,6 @@ impl State {
             _ if known || self.replaced.contains(&id) => return Err(exists(&id)),
             Some((_, false)) => return Err(exists(&key.name)),
             Some((holder, true)) => {
-                // The new key must not get what was given to the name.
-                self.policy.delete(kind, &key.name);
-                self.policy
-                    .tokens
-                    .retain(|_, token| SignerId::Token(token.spec.id()) != holder);
-                (self.policy.devices)
-                    .retain(|_, device| SignerId::Device(device.spec.id()) != holder);
                 self.assurance.remove(&holder);
                 self.replaced.insert(holder);
             }
