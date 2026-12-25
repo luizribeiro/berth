@@ -1,14 +1,20 @@
 //! Commands that talk to a guest. Only the ones without a terminal; those are in `terminal`.
 
-use std::{process::Stdio, time::Duration};
+use std::{fs, os::unix::fs::PermissionsExt, process::Stdio, time::Duration};
 
 use berth_api::{ProblemCode, StreamChannel};
 use berth_types::StreamControl;
 use rustix::process::{Pid, Signal, kill_process};
 use serde_json::json;
-use tokio::io::AsyncReadExt;
+use tokio::{
+    io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
+    net::TcpStream,
+};
 
-use crate::server::{Answer, Node, problem, stream};
+use crate::{
+    replies::{VM, everything},
+    server::{Answer, Node, problem, stream},
+};
 
 fn control(message: &StreamControl) -> bytes::Bytes {
     serde_json::to_vec(message).unwrap().into()
@@ -91,6 +97,58 @@ async fn a_console_takes_every_byte_of_a_script() {
     assert_eq!(node.last("vm.console").query("replayBytes"), Some("100"));
 }
 
+/// The guest talks after the client has no more to say, as a web server does.
+fn half_close() -> Answer {
+    stream(async |mut stream| {
+        let mut got = Vec::new();
+        loop {
+            match stream.recv().await.unwrap() {
+                Some((StreamChannel::Stdin, data)) => got.extend_from_slice(&data),
+                Some((_, data)) if is(&data, &StreamControl::StdinEof) => break,
+                other => panic!("{other:?}"),
+            }
+        }
+        got.reverse();
+        stream
+            .send(StreamChannel::Stdout, got.into())
+            .await
+            .unwrap();
+        let done = control(&StreamControl::StdinEof);
+        stream.send(StreamChannel::Control, done).await.unwrap();
+        // Hangs up only after the client has.
+        while let Ok(Some(_)) = stream.recv().await {}
+    })
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_connection_can_end_in_one_direction_first() {
+    let node = Node::start(|_| half_close());
+    let args = ["vm", "connect", "--stdio", "web", "80"];
+    let output = node.berth_with(&args, b"abc").await;
+    assert_eq!(output.stdout, b"cba");
+    assert!(output.status.success());
+    assert_eq!(node.last("vm.connect").query("port"), Some("80"));
+
+    let mut child = (node.command(&["-o", "json", "vm", "connect", "web", "80"]))
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+    let first = lines.next_line().await.unwrap().unwrap();
+    let first: serde_json::Value = serde_json::from_str(&first).unwrap();
+    let address = first["listen"].as_str().unwrap();
+    assert!(address.starts_with("127.0.0.1:"), "{address}");
+    for text in ["one", "two"] {
+        let mut connection = TcpStream::connect(address).await.unwrap();
+        connection.write_all(text.as_bytes()).await.unwrap();
+        connection.shutdown().await.unwrap();
+        let mut reply = String::new();
+        connection.read_to_string(&mut reply).await.unwrap();
+        assert_eq!(reply, text.chars().rev().collect::<String>());
+    }
+    child.kill().await.unwrap();
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn an_interrupted_console_ends_like_any_interrupted_program() {
     let node = Node::start(|_| {
@@ -112,4 +170,34 @@ async fn an_interrupted_console_ends_like_any_interrupted_program() {
     kill_process(pid.unwrap(), Signal::TERM).unwrap();
     let status = tokio::time::timeout(Duration::from_secs(10), child.wait());
     assert_eq!(status.await.unwrap().unwrap().code(), Some(143));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ssh_gets_a_proxy_command_and_host_keys_of_this_vm() {
+    let node = Node::start(everything);
+    fs::create_dir(node.path("bin")).unwrap();
+    let ssh = node.write("bin/ssh", "#!/bin/sh\nprintf '%s\\n' \"$@\"\nexit 7\n");
+    fs::set_permissions(&ssh, fs::Permissions::from_mode(0o755)).unwrap();
+    let args = ["vm", "ssh", "web", "--ssh-arg=-A", "uptime", "-p"];
+    let output = node.berth(&args).await;
+    assert_eq!(output.status.code(), Some(7));
+    let text = String::from_utf8(output.stdout).unwrap();
+    let lines: Vec<_> = text.lines().collect();
+    let berth = env!("CARGO_BIN_EXE_berth");
+    let proxy = format!("ProxyCommand={berth} --instance berth-test vm connect --stdio {VM} 22");
+    assert!(lines.contains(&&*proxy), "{text}");
+    let hosts = node.path("state/berth/known_hosts").join(VM);
+    let hosts = format!("UserKnownHostsFile=\"{}\"", hosts.display());
+    assert!(lines.contains(&&*hosts), "{text}");
+    // Otherwise ssh may hide what the proxy command says.
+    assert!(lines.contains(&"ControlPersist=no"), "{text}");
+    assert!(
+        lines.ends_with(&["-l", "ana", "-A", "--", VM, "uptime", "-p"]),
+        "{text}"
+    );
+
+    // The keys of a VM go with it.
+    let hosts = node.write(&format!("state/berth/known_hosts/{VM}"), "a key");
+    node.ok(&["vm", "delete", "web"]).await;
+    assert!(!fs::exists(hosts).unwrap());
 }

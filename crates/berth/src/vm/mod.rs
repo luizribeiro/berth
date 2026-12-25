@@ -1,9 +1,11 @@
+mod connect;
 mod console;
 mod create;
 mod exec;
 mod session;
 mod set;
 mod spec;
+mod ssh;
 
 use berth_api::{
     CloneVm, DeleteVmQuery, ListQuery, NoBody, NoPath, Op, Operation, PowerQuery, ProjectQuery, Vm,
@@ -91,8 +93,12 @@ pub enum Command {
     Unlock(Which),
     /// Attach to the serial console. Press Ctrl-] and then a dot to leave.
     Console(console::Console),
+    /// Log in to a VM with this device's ssh.
+    Ssh(ssh::Ssh),
     /// Run a command in a VM, and exit with its exit code.
     Exec(exec::Exec),
+    /// Connect to a port in a VM, whether or not it has a network.
+    Connect(connect::Connect),
 }
 
 #[derive(Clone, Debug, clap::Args)]
@@ -199,7 +205,9 @@ pub async fn run(app: &App, command: Command) -> anyhow::Result<()> {
             print(app, &vm.await?)
         }
         Command::Console(options) => console::console(app, options).await,
+        Command::Ssh(options) => ssh::ssh(app, options).await,
         Command::Exec(options) => exec::exec(app, options).await,
+        Command::Connect(options) => connect::connect(app, options).await,
     }
 }
 
@@ -246,6 +254,9 @@ async fn delete(
     let mut operation = operation.await?;
     if !no_wait {
         operation = app.finish_operation(&client, &operation).await?;
+        if let Some(vm) = &operation.vm {
+            ssh::forget(vm);
+        }
     }
     if app.is_json() || no_wait {
         return print_operation(app, &operation);

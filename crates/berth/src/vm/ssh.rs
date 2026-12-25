@@ -1,0 +1,156 @@
+use std::{fs, os::unix::process::CommandExt as _, path::PathBuf, process::Command};
+
+use anyhow::Context as _;
+use berth_types::VmId;
+
+use super::Which;
+use crate::{
+    Global,
+    app::{App, directory},
+};
+
+#[derive(Debug, clap::Args)]
+pub struct Ssh {
+    #[command(flatten)]
+    which: Which,
+    /// The user to log in as. The one that cloud-init created when absent.
+    #[arg(long, short)]
+    user: Option<String>,
+    /// The port of the guest's ssh server.
+    #[arg(long, default_value_t = 22, value_parser = clap::value_parser!(u16).range(1..))]
+    port: u16,
+    /// An argument for ssh itself, such as --ssh-arg=-A. May be repeated.
+    #[arg(long, value_name = "ARG", allow_hyphen_values = true)]
+    ssh_arg: Vec<String>,
+    /// A command to run instead of a login shell.
+    #[arg(trailing_var_arg = true)]
+    command: Vec<String>,
+}
+
+pub async fn ssh(app: &App, options: Ssh) -> anyhow::Result<()> {
+    let client = app.client().await?;
+    let vm = options.which.get(&client).await?;
+    app.finish().await;
+    let id: VmId = vm.metadata.id.parse().context("the id of the VM")?;
+    let known_hosts = known_hosts(&id)?;
+    if let Some(dir) = known_hosts.parent() {
+        fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
+    }
+    let berth = std::env::current_exe().context("finding this program")?;
+    let berth = berth.to_str().context("the path of this program")?;
+    let known_hosts = known_hosts.to_str().context("the path of the host keys")?;
+    let created = vm.spec.cloud_init.and_then(|cloud_init| cloud_init.user);
+    let user = options
+        .user
+        .or_else(|| created.map(|user| user.to_string()));
+
+    let mut ssh = Command::new("ssh");
+    ssh.args([
+        "-o",
+        &proxy_command(berth, &app.global, &id, options.port),
+        "-o",
+        &format!("UserKnownHostsFile=\"{}\"", known_hosts.replace('%', "%%")),
+        "-o",
+        // The id is never used again, so another key under it is never right.
+        &format!("HostKeyAlias={id}"),
+        "-o",
+        "StrictHostKeyChecking=accept-new",
+        "-o",
+        // If a user's configuration sets it, ssh hides why the proxy command failed.
+        "ControlPersist=no",
+    ]);
+    ssh.args(user.iter().flat_map(|user| ["-l", user.as_str()]));
+    ssh.args(&options.ssh_arg);
+    ssh.arg("--").arg(id.to_string()).args(&options.command);
+    Err(ssh.exec()).context("running ssh")
+}
+
+/// One file for each VM, because names are used again and ids are not.
+fn known_hosts(vm: &VmId) -> anyhow::Result<PathBuf> {
+    let state = directory("XDG_STATE_HOME", ".local/state")?;
+    Ok(state.join("berth/known_hosts").join(vm.to_string()))
+}
+
+/// Drops the host keys of a VM that is gone.
+pub fn forget(vm: &VmId) {
+    if let Ok(path) = known_hosts(vm) {
+        // Most VMs have none.
+        let _ = fs::remove_file(path);
+    }
+}
+
+/// How ssh starts this program again to reach the guest.
+fn proxy_command(berth: &str, global: &Global, vm: &VmId, port: u16) -> String {
+    let mut command = vec![berth.to_owned()];
+    let mut option = |name: &str, value: Option<String>| {
+        command.extend(value.into_iter().flat_map(|value| [name.to_owned(), value]));
+    };
+    option(
+        "--context",
+        global.context.as_ref().map(ToString::to_string),
+    );
+    option(
+        "--instance",
+        global.instance.as_ref().map(ToString::to_string),
+    );
+    option("--via", global.via.as_ref().map(ToString::to_string));
+    if global.relay_only {
+        command.push("--relay-only".to_owned());
+    }
+    command.extend(["vm", "connect", "--stdio"].map(str::to_owned));
+    command.extend([vm.to_string(), port.to_string()]);
+    let command: Vec<_> = command.iter().map(|word| quote(word)).collect();
+    format!(
+        "ProxyCommand={}",
+        // ssh replaces what follows a percent sign.
+        command.join(" ").replace('%', "%%")
+    )
+}
+
+/// For the shell that ssh starts.
+fn quote(word: &str) -> String {
+    let plain = |c: char| c.is_ascii_alphanumeric() || "-_./=:".contains(c);
+    if word.chars().all(plain) {
+        return word.to_owned();
+    }
+    format!("'{}'", word.replace('\'', r"'\''"))
+}
+
+#[cfg(test)]
+mod tests {
+    use berth_types::UnixMillis;
+    use clap::Parser as _;
+
+    use super::*;
+    use crate::Cli;
+
+    #[test]
+    fn ssh_reaches_the_vm_the_same_way_as_this_command() {
+        let args = [
+            "berth",
+            "--context=home",
+            "--relay-only",
+            "--via=attic",
+            "version",
+        ];
+        let global = Cli::try_parse_from(args).unwrap().global;
+        let vm = VmId::new(UnixMillis(0), [0; 10]);
+        let command = proxy_command("/opt/100% my/berth", &global, &vm, 22);
+        assert_eq!(
+            command,
+            format!(
+                "ProxyCommand='/opt/100%% my/berth' --context home --via attic --relay-only \
+                 vm connect --stdio {vm} 22"
+            )
+        );
+    }
+
+    #[test]
+    fn a_word_is_one_word_for_a_shell() {
+        assert_eq!(
+            quote("/nix/store/x-1.0/bin/berth"),
+            "/nix/store/x-1.0/bin/berth"
+        );
+        assert_eq!(quote("it's $HOME"), r"'it'\''s $HOME'");
+    }
+}

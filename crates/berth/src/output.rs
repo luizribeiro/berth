@@ -58,6 +58,12 @@ pub fn json(value: &impl Serialize) -> anyhow::Result<()> {
     raw(format!("{}\n", clean_json(&text)).as_bytes())
 }
 
+/// One document on one line, for output without an end.
+pub fn json_line(value: &impl Serialize) -> anyhow::Result<()> {
+    let text = serde_json::to_string(value)?;
+    raw(format!("{}\n", clean_json(&text)).as_bytes())
+}
+
 /// Says something to a person without mixing it into the output.
 pub fn note(text: impl Display) {
     eprintln!("{}", clean(&text.to_string()));
