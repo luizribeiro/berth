@@ -72,7 +72,11 @@ async fn open(call: Call, request: StreamRequest) -> Result<Reply, Problem> {
     let (reply, io) = call.accept_stream()?;
     // Whoever connects to a port may end one direction and go on in the other, as in TCP.
     let takes_control = !matches!(request, StreamRequest::Console { .. });
-    let stream = call.deps().late.vms()?.stream(&permit, request).await?;
+    let stream = (call.deps().late.vms()?.stream(&permit, request.clone())).await?;
+    if let (Some(forward), Some(note)) = (stream.forward, note(&request)) {
+        let note = format!("{note}, through the port forward {forward}");
+        call.permit_noting(target, &note).await?;
+    }
     tokio::spawn(async move {
         if let Ok(io) = io.await {
             run(&call, io, stream, takes_control).await;
@@ -84,7 +88,9 @@ async fn open(call: Call, request: StreamRequest) -> Result<Reply, Problem> {
 /// Copies both ways until one side is finished or the caller may no longer look.
 async fn run(call: &Call, io: BoxIo, stream: VmStream, takes_control: bool) {
     let (mut sender, mut receiver) = ApiStream::server(io).await.split();
-    let VmStream { input, mut output } = stream;
+    let VmStream {
+        input, mut output, ..
+    } = stream;
     let ended = {
         let mut from_guest = pin!(send(&mut sender, &mut output));
         let mut from_client = pin!(receive(&mut receiver, &input, takes_control));

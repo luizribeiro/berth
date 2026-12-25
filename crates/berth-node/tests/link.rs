@@ -7,7 +7,7 @@ use std::{sync::Arc, time::Duration};
 
 use berth_api::{AgentState, OpState, ProblemCode, StopReason, StreamChannel};
 use berth_host::HostEffects;
-use berth_hostfx::UnitKind;
+use berth_hostfx::{UnitKind, UnitManager as _};
 use berth_privd_proto::{
     ActiveState, CoreRequest, HostRefusal, HostRequest, RefusalKind, UnitVerb,
 };
@@ -150,6 +150,61 @@ async fn whoever_wants_something_of_a_guest_without_an_agent_learns_why_it_fails
     let (detail, hint) = refused(&mut proxy).await;
     assert!(detail.contains("broke on the host"), "{detail}");
     assert_eq!(hint, "`berth vm restart web` brings it back");
+}
+
+#[tokio::test]
+async fn a_port_forward_replaces_an_agent_that_is_not_there() {
+    let world = World::new();
+    let node = world.boot().await;
+    let forwards = json!({ "ssh": { "hostAddress": "0.0.0.0", "guestPort": 22 } });
+    let spec = json!({
+        "runStrategy": "manual",
+        "nics": { "lan": { "forwards": forwards } },
+    });
+    let vm = id(&node.create("web", spec).await);
+    start(&node, vm).await;
+    let mut proxy = connected(&world, vm).await;
+    let host = node.vm(vm).await.status.forwards[0].host;
+    let guest = node.occupy(host).await;
+    guest.set_nonblocking(true).unwrap();
+    let guest = tokio::net::TcpListener::from_std(guest).unwrap();
+    let permit = node.on("vm.connect", vm).await;
+    let connect = |port| node.vms.stream(&permit, StreamRequest::Connect { port });
+    let refuse = async |proxy: &mut Proxy| {
+        let ToBackend::Cmd { id, .. } = proxy.next().await else {
+            panic!("not a command");
+        };
+        let result = Err(BackendError::guest_unresponsive("it does not answer"));
+        proxy.send(&FromBackend::Ack { id, result }).await;
+    };
+
+    // The port is somebody else's while the network of the VM is down.
+    let (stream, ()) = tokio::join!(connect(22), refuse(&mut proxy));
+    let refused = stream.err().unwrap();
+    assert_eq!(refused.code, ProblemCode::AgentUnavailable);
+    let hint = refused.hint.unwrap();
+    assert!(hint.contains("`berth vm ssh web`"), "{hint}");
+    let accepted = tokio::time::timeout(Duration::from_millis(50), guest.accept());
+    assert!(accepted.await.is_err());
+
+    let net = UnitKind::Net.name(world.host.fake.paths(), &vm);
+    world.host.fake.executor().units().start(&net).unwrap();
+    let mut stream = connect(22).await.unwrap();
+    assert_eq!(stream.forward, Some(host));
+    let (mut inside, _) = guest.accept().await.unwrap();
+    inside.write_all(b"SSH-2.0").await.unwrap();
+    assert_eq!(&stream.output.recv().await.unwrap().data[..], b"SSH-2.0");
+    let (stream, ()) = tokio::join!(connect(80), refuse(&mut proxy));
+    assert_eq!(stream.err().unwrap().code, ProblemCode::AgentUnavailable);
+
+    // The agent knows whether somebody listens in the guest, so it is asked first.
+    let ready = AgentEvent::ready("1.0", "boot");
+    proxy.tell(VmmEvent::Agent(ready)).await;
+    let ToBackend::Cmd { .. } = proxy.next().await else {
+        panic!("the agent does not hear the keys");
+    };
+    let (stream, ()) = tokio::join!(connect(22), refuse(&mut proxy));
+    assert_eq!(stream.unwrap().forward, Some(host));
 }
 
 #[tokio::test]

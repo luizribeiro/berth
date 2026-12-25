@@ -85,8 +85,9 @@ the guest's agent does not answer:
 
 - More than one machine, and more than one person: `berth fleet`, `berth login` and
   `berth node`, and every change to users, groups, roles, projects, tokens and grants.
-- `berth vm ssh`, `berth vm exec` and `berth vm connect`. They need berth's agent in
-  the guest, and no image has it yet. Use a forwarded port, as above.
+- `berth vm exec`. It needs berth's agent in the guest, and no image has it yet.
+  Without the agent, `berth vm ssh` and `berth vm connect` reach only the ports of a
+  VM that are forwarded, like port 22 above.
 
 And these do not exist yet: networks other than the user-mode one, through which
 a VM reaches the internet, your network and your machine; guests without UEFI;

@@ -165,6 +165,25 @@ async fn a_client_sends_only_what_the_stream_takes() {
     }
 }
 
+/// What passes a port forward does not depend on the guest's agent, or on what it allows.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_audit_log_names_the_way_into_a_guest() {
+    let world = World::new().await;
+    let web = world.vm("web").await;
+    for (spec, passes) in [(ops::VM_CONNECT.spec, true), (ops::VM_EXEC.spec, false)] {
+        let _stream = open(&world, Caller::Admin, spec, &web).await.unwrap();
+        let log = world.audit().await;
+        let mut notes = log.iter().filter(|record| record.op == spec.id);
+        let named = notes.any(|record| {
+            record.is_allowed()
+                && record
+                    .target
+                    .contains("through the port forward 127.0.0.1:40022")
+        });
+        assert_eq!(named, passes, "{log:?}");
+    }
+}
+
 /// A request for a stream is signed for one node and one path like every other.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_stream_needs_a_proof_for_exactly_this_stream() {

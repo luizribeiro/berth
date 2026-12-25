@@ -1,21 +1,28 @@
-use std::time::Duration;
-
-use berth_api::{Problem, ProblemCode, StreamChannel};
-use berth_host::ctl::CtlStream;
-use berth_ops::vmm_problem;
-use berth_service::{StreamFrame, StreamRequest, VmStream};
-use berth_types::{StreamControl, VmId};
-use berth_vmm_proto::{ErrorKind, ExecDecoder, MAX_EXEC_PAYLOAD, StreamKind, encode_exec};
-use tokio::{
-    io::{AsyncReadExt, AsyncWriteExt, ReadHalf, WriteHalf},
-    sync::mpsc,
+use std::{
+    net::{Ipv4Addr, SocketAddrV4},
+    time::Duration,
 };
 
-use crate::Node;
+use berth_api::{AgentState, Problem, ProblemCode, StreamChannel};
+use berth_ops::vmm_problem;
+use berth_privd_proto::{ActiveState, UnitState};
+use berth_service::{StreamFrame, StreamRequest, VmStream};
+use berth_types::{Protocol, StreamControl, VmId};
+use berth_vmm_proto::{ErrorKind, ExecDecoder, MAX_EXEC_PAYLOAD, StreamKind, encode_exec};
+use tokio::{
+    io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadHalf, WriteHalf},
+    net::TcpStream,
+    sync::mpsc,
+    time::timeout,
+};
+
+use crate::{Node, records::VmRow};
 
 const CHUNK: usize = 32 << 10;
 /// Frames that wait for a slow reader, in each direction. Then the guest has to wait.
 const QUEUE: usize = 16;
+/// For a port of this host.
+const DIAL: Duration = Duration::from_secs(2);
 const LAST_WORDS: Duration = Duration::from_secs(5);
 
 impl Node {
@@ -23,6 +30,17 @@ impl Node {
         let Some(unit) = self.unit(vm).await? else {
             return Err(Problem::new(ProblemCode::Conflict, "the VM is not running"));
         };
+        let row = self.row(vm).await?.record;
+        let port = match request {
+            StreamRequest::Connect { port } => Some(port),
+            _ => None,
+        };
+        // passt accepts whether or not somebody in the guest does, so the agent comes first.
+        if self.link_status(vm, Some(&unit)).0.state != AgentState::Ready
+            && let Some((forward, stream)) = through_forward(&row, &unit, port).await
+        {
+            return Ok(carry(vm, stream, false, Some(forward)));
+        }
         let is_framed = matches!(request, StreamRequest::Exec(_));
         let wanted = match &request {
             StreamRequest::Connect { port } => format!("connect to its port {port}"),
@@ -41,25 +59,73 @@ impl Node {
         let stream = match client.open_stream(kind).await {
             Ok(stream) => stream,
             Err(error) if error.kind == ErrorKind::GuestUnresponsive => {
-                return Err(self.no_agent(&self.row(vm).await?.record, wanted, &error));
+                return match through_forward(&row, &unit, port).await {
+                    Some((forward, stream)) => Ok(carry(vm, stream, false, Some(forward))),
+                    None => Err(self.no_agent(&row, wanted, &error)),
+                };
             }
             Err(error) => return Err(vmm_problem(error)),
         };
-        let (guest_out, guest_in) = tokio::io::split(stream);
-        let (input, from_caller) = mpsc::channel(QUEUE);
-        let (to_caller, output) = mpsc::channel(QUEUE);
-        tokio::spawn(async move {
-            // Each half ends the other one, because a caller closes the stream by dropping either.
-            let done = tokio::select! {
-                done = send(from_caller, &to_caller, guest_in, is_framed) => done,
-                done = receive(guest_out, &to_caller, is_framed) => done,
-                () = abandoned(&to_caller) => Ok(()),
-            };
-            if let Err(error) = done {
-                tracing::debug!(%vm, %error, "a stream into a guest broke");
-            }
+        Ok(carry(vm, stream, is_framed, None))
+    }
+}
+
+/// Connects to a port of the guest as anybody on this host can, if the VM forwards it.
+async fn through_forward(
+    row: &VmRow,
+    unit: &UnitState,
+    port: Option<u16>,
+) -> Option<(SocketAddrV4, TcpStream)> {
+    // Anything may listen on the port of a VM whose network is down.
+    if unit.net != ActiveState::Active {
+        return None;
+    }
+    let forwards = row.spec().forwards().zip(&row.definition.forwards);
+    for ((nic, name, forward), host) in forwards {
+        let fits = forward.protocol == Protocol::Tcp && Some(forward.guest_port) == port;
+        // What waits for a restart of the VM is no way into the one that runs.
+        let runs = (row.running.as_ref()).is_none_or(|running| {
+            (running.spec.forwards()).any(|known| known == (nic, name, forward))
         });
-        Ok(VmStream { input, output })
+        if !fits || !runs {
+            continue;
+        }
+        let address = match *host.ip() {
+            Ipv4Addr::UNSPECIFIED => Ipv4Addr::LOCALHOST,
+            address => address,
+        };
+        let address = SocketAddrV4::new(address, host.port());
+        if let Ok(Ok(stream)) = timeout(DIAL, TcpStream::connect(address)).await {
+            return Some((*host, stream));
+        }
+    }
+    None
+}
+
+fn carry(
+    vm: VmId,
+    stream: impl AsyncRead + AsyncWrite + Send + 'static,
+    is_framed: bool,
+    forward: Option<SocketAddrV4>,
+) -> VmStream {
+    let (guest_out, guest_in) = tokio::io::split(stream);
+    let (input, from_caller) = mpsc::channel(QUEUE);
+    let (to_caller, output) = mpsc::channel(QUEUE);
+    tokio::spawn(async move {
+        // Each half ends the other one, because a caller closes the stream by dropping either.
+        let done = tokio::select! {
+            done = send(from_caller, &to_caller, guest_in, is_framed) => done,
+            done = receive(guest_out, &to_caller, is_framed) => done,
+            () = abandoned(&to_caller) => Ok(()),
+        };
+        if let Err(error) = done {
+            tracing::debug!(%vm, %error, "a stream into a guest broke");
+        }
+    });
+    VmStream {
+        input,
+        output,
+        forward,
     }
 }
 
@@ -72,7 +138,7 @@ async fn abandoned(caller: &mpsc::Sender<StreamFrame>) {
 async fn send(
     mut frames: mpsc::Receiver<StreamFrame>,
     caller: &mpsc::Sender<StreamFrame>,
-    mut guest: WriteHalf<CtlStream>,
+    mut guest: WriteHalf<impl AsyncWrite>,
     is_framed: bool,
 ) -> anyhow::Result<()> {
     loop {
@@ -107,7 +173,7 @@ async fn send(
 }
 
 async fn receive(
-    mut guest: ReadHalf<CtlStream>,
+    mut guest: ReadHalf<impl AsyncRead>,
     frames: &mpsc::Sender<StreamFrame>,
     is_framed: bool,
 ) -> anyhow::Result<()> {

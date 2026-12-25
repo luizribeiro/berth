@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, net::SocketAddrV4};
 
 use async_trait::async_trait;
 use berth_api::{
@@ -74,6 +74,8 @@ pub struct StreamFrame {
 pub struct VmStream {
     pub input: mpsc::Sender<StreamFrame>,
     pub output: mpsc::Receiver<StreamFrame>,
+    /// The port of the host that it takes, if it goes around the guest's agent.
+    pub forward: Option<SocketAddrV4>,
 }
 
 /// The VMs of this node.

@@ -2,6 +2,7 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet},
+    net::{Ipv4Addr, SocketAddrV4},
     sync::{Arc, Mutex},
 };
 
@@ -206,6 +207,9 @@ impl VmService for Echo {
             StreamRequest::Exec(_) => "vm.exec",
             StreamRequest::Connect { .. } => "vm.connect",
         })?;
+        // Everything else reaches the guest through its agent.
+        let forward = SocketAddrV4::new(Ipv4Addr::LOCALHOST, 40_022);
+        let forward = matches!(request, StreamRequest::Connect { .. }).then_some(forward);
         let (input, mut said) = mpsc::channel(16);
         let (answer, output) = mpsc::channel(16);
         self.open.send_modify(|open| *open += 1);
@@ -218,7 +222,11 @@ impl VmService for Echo {
             }
             open.send_modify(|open| *open -= 1);
         });
-        Ok(VmStream { input, output })
+        Ok(VmStream {
+            input,
+            output,
+            forward,
+        })
     }
 
     async fn operations(&self, principal: &Principal) -> Result<Vec<Operation>, Problem> {
