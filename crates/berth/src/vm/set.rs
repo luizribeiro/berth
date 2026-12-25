@@ -1,8 +1,9 @@
 use std::{collections::BTreeSet, time::Duration};
 
 use anyhow::Context as _;
-use berth_api::{MAX_JSON_BODY, PatchVm, Vm, ops};
+use berth_api::{MAX_JSON_BODY, PatchVm, ProblemCode, Vm, ops};
 use berth_caps::CapKey;
+use berth_client::ClientError;
 use berth_spec::PlacementRequire;
 use berth_types::{MiB, OnExpire};
 use serde::Deserialize;
@@ -124,8 +125,22 @@ fn field(object: &mut Map<String, Value>, path: &[&str], value: Value) -> anyhow
     )
 }
 
+/// How often a change is made if others change the same VM at the same time.
+const TRIES: u32 = 10;
+
+/// Those who were refused at the same time must not all try again at the same time.
+async fn step_aside(tries: u32) {
+    let longest = 20 * u64::from(tries);
+    tokio::time::sleep(Duration::from_millis(rand::random::<u64>() % longest)).await;
+}
+
+fn is_outdated(error: &ClientError) -> bool {
+    let problem = error.problem();
+    problem.is_some_and(|problem| problem.code == ProblemCode::PreconditionFailed)
+}
+
 pub async fn set(app: &App, options: Set) -> anyhow::Result<()> {
-    let mut patch = options.patch()?;
+    let patch = options.patch()?;
     let relabels = !(options.write.labels.label.is_empty() && options.write.unlabel.is_empty());
     let respecs = patch.as_object().is_some_and(|patch| !patch.is_empty())
         || !options.require_capability.is_empty();
@@ -134,21 +149,33 @@ pub async fn set(app: &App, options: Set) -> anyhow::Result<()> {
     }
     let client = app.client().await?;
     let which = &options.which;
-    let current = which.get(&client).await?;
-    options.insist(&mut patch, &current.spec.placement.require)?;
-    // This clock and the server's are at most a minute and a half apart, because the server refuses
-    // a request that was signed at another time.
-    let age = (parse::now().0).saturating_sub(current.metadata.created_at.0);
-    options.add_age(&mut patch, Duration::from_millis(age));
-    let labels = options.write.relabel(Some(&current));
-    let body = PatchVm {
-        labels: relabels.then_some(labels),
-        spec: respecs.then_some(patch),
+    let mut tries = 1;
+    let (current, applied) = loop {
+        let current = which.get(&client).await?;
+        let mut patch = patch.clone();
+        options.insist(&mut patch, &current.spec.placement.require)?;
+        // This clock and the server's are at most a minute and a half apart, because the server
+        // refuses a request that was signed at another time.
+        let age = (parse::now().0).saturating_sub(current.metadata.created_at.0);
+        options.add_age(&mut patch, Duration::from_millis(age));
+        let labels = options.write.relabel(Some(&current));
+        let body = PatchVm {
+            labels: relabels.then_some(labels),
+            spec: respecs.then_some(patch),
+        };
+        let query = options.write.query(which.project.clone());
+        let writer = client.if_match(&current.metadata.resource_version)?;
+        let applied = writer.call(&ops::VM_PATCH, which.path(), query, body);
+        match applied.await {
+            // The options say what to change and not from what, so they mean the same for the VM
+            // that somebody else has changed.
+            Err(error) if tries < TRIES && is_outdated(&error) => {
+                step_aside(tries).await;
+                tries += 1;
+            }
+            applied => break (current, applied?),
+        }
     };
-    let query = options.write.query(which.project.clone());
-    let client = client.if_match(&current.metadata.resource_version)?;
-    let applied = client.call(&ops::VM_PATCH, which.path(), query, body);
-    let applied = applied.await?;
     let name = which.vm.to_string();
     object::report(app, "VM", &name, Some(&current), &applied, &options.write)?;
     remind(&applied.object);

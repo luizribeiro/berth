@@ -1,6 +1,12 @@
 //! What each command asks the API for, and what it prints.
 
-use std::collections::BTreeSet;
+use std::{
+    collections::BTreeSet,
+    sync::{
+        Arc,
+        atomic::{AtomicU32, Ordering},
+    },
+};
 
 use berth_api::{OPS, ProblemCode};
 use serde_json::{Value, json};
@@ -317,6 +323,65 @@ async fn what_is_known_only_in_part_is_shown_and_not_written_back() {
         assert!(refused.contains("a newer berth wrote ops"), "{refused}");
         assert!(node.seen().iter().all(|seen| seen.op.id == "group.get"));
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_change_is_made_again_if_somebody_else_was_faster() {
+    let others = AtomicU32::new(0);
+    let node = Node::start(move |seen| match seen.op.id {
+        "vm.get" => {
+            let mut vm = vm();
+            let changed = others.load(Ordering::SeqCst);
+            vm["metadata"]["resourceVersion"] = format!("v{changed}").into();
+            vm["metadata"]["labels"] = json!({ "changes": changed.to_string() });
+            ok(&vm)
+        }
+        "vm.patch" if others.fetch_add(1, Ordering::SeqCst) < 2 => {
+            problem(ProblemCode::PreconditionFailed)
+        }
+        _ => everything(seen),
+    });
+    node.ok(&["vm", "set", "web", "--label", "site=berlin"])
+        .await;
+    let patch = node.last("vm.patch");
+    assert_eq!(patch.headers["if-match"], "\"v2\"");
+    let labels = json!({ "changes": "2", "site": "berlin" });
+    assert_eq!(patch.json()["labels"], labels);
+
+    let node = Node::start(|seen| match seen.op.id {
+        "vm.patch" => problem(ProblemCode::PreconditionFailed),
+        _ => everything(seen),
+    });
+    node.fails(&["vm", "set", "web", "--cpus", "4"], 1).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn eight_changes_at_once_are_all_made() {
+    let version = AtomicU32::new(0);
+    let made = Arc::new(AtomicU32::new(0));
+    let count = made.clone();
+    let node = Node::start(move |seen| match seen.op.id {
+        "vm.get" => {
+            let mut vm = vm();
+            let version = version.load(Ordering::SeqCst);
+            vm["metadata"]["resourceVersion"] = version.to_string().into();
+            ok(&vm)
+        }
+        "vm.patch" => {
+            let based_on = seen.headers["if-match"].to_str().unwrap();
+            let based_on: u32 = based_on.trim_matches('"').parse().unwrap();
+            let (seq, next) = (Ordering::SeqCst, based_on + 1);
+            if version.compare_exchange(based_on, next, seq, seq).is_err() {
+                return problem(ProblemCode::PreconditionFailed);
+            }
+            count.fetch_add(1, seq);
+            everything(seen)
+        }
+        _ => everything(seen),
+    });
+    let set = || node.ok(&["vm", "set", "web", "--label", "a=b"]);
+    tokio::join!(set(), set(), set(), set(), set(), set(), set(), set());
+    assert_eq!(made.load(Ordering::SeqCst), 8);
 }
 
 #[tokio::test(flavor = "multi_thread")]
