@@ -3,13 +3,16 @@
 mod address;
 mod init;
 mod invite;
+mod revoke;
 
 use berth_api::{
     Fleet, JoinFleet, ListQuery, NamePath, NoBody, NoPath, NoQuery, NoStatus, PutRequest, Relay,
-    RelaySpec, ops,
+    RelaySpec, UnreachableNode, ops,
 };
+use berth_client::{Client, ClientError, Survey, Told};
 use berth_fleet_core::{InviteToken, Roster};
-use berth_types::Name;
+use berth_types::{Name, NodeId};
+use serde::Serialize;
 
 pub use address::FleetAddress;
 
@@ -44,6 +47,8 @@ pub enum Command {
     /// Say which relays the fleet uses.
     #[command(subcommand)]
     Relay(RelayCommand),
+    /// Shut a lost device, token or node out at once, even when the home node is gone.
+    Revoke(revoke::Revoke),
 }
 
 #[derive(Debug, clap::Subcommand)]
@@ -110,6 +115,7 @@ pub async fn run(app: &App, command: Command) -> anyhow::Result<()> {
         Command::Invite(command) => invite::run(app, command).await,
         Command::Join { invite, name } => join(app, &invite, name).await,
         Command::Relay(command) => relay(app, command).await,
+        Command::Revoke(options) => revoke::revoke(app, options).await,
     }
 }
 
@@ -210,6 +216,68 @@ async fn relay(app: &App, command: RelayCommand) -> anyhow::Result<()> {
             RELAYS.delete(app, NamePath { name }, None, &options).await
         }
     }
+}
+
+/// The roster by the word of every node, because the one that answers first can be the stolen one.
+async fn survey(client: &Client) -> anyhow::Result<Survey> {
+    let survey = client.survey().await.map_err(|error| {
+        let disputed = matches!(error, ClientError::Disputed(..));
+        let error = anyhow::Error::from(error);
+        if disputed {
+            return error.context(
+                "nothing was changed; ask every node with `berth --via NODE fleet status`, and \
+                 then name the one that you trust with --via",
+            );
+        }
+        error
+    })?;
+    if let Some(node) = &client.options().node {
+        output::note(format!("only the changes that node {node} knows are used"));
+    }
+    if client.context().is_none() && survey.chain.roster().nodes().count() > 1 {
+        output::note(
+            "only the node behind this socket is asked and told; with a saved context every node is",
+        );
+    }
+    Ok(survey)
+}
+
+/// For people and scripts, the nodes that did not answer.
+fn silent(survey: &Survey) -> Vec<UnreachableNode> {
+    let roster = survey.chain.roster();
+    let of = |(id, error): &(NodeId, ClientError)| {
+        Some(UnreachableNode {
+            id: *id,
+            name: roster.node(id)?.name.clone(),
+            reason: error.to_string(),
+        })
+    };
+    survey.silent.iter().filter_map(of).collect()
+}
+
+#[derive(Debug, Serialize)]
+struct Refusal {
+    id: NodeId,
+    /// Absent for a node that has left the roster.
+    name: Option<Name>,
+    reason: String,
+}
+
+/// The nodes that answered and did not take what an authority signed. A person is told, too.
+fn refusals(survey: &Survey, told: &Told) -> Vec<Refusal> {
+    let of = |(id, error): &(NodeId, ClientError)| Refusal {
+        id: *id,
+        name: survey.chain.roster().node(id).map(|node| node.name.clone()),
+        reason: error.to_string(),
+    };
+    let refused: Vec<_> = told.refused.iter().map(of).collect();
+    for Refusal { id, name, reason } in &refused {
+        let name = name
+            .as_ref()
+            .map_or_else(|| id.to_string(), Name::to_string);
+        output::warn(format!("{name} did not take it from this device: {reason}"));
+    }
+    refused
 }
 
 /// Whether anybody could reach the home node with only what the roster says.

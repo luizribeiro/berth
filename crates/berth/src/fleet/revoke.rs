@@ -1,0 +1,142 @@
+use berth_api::{AppendChange, KeyPath, NoBody, NoPath, NoQuery, RevokeQuery, ops};
+use berth_auth::{Signed, SignerId};
+use berth_client::Client;
+use berth_fleet_core::{Removed, Roster, Tombstone};
+use berth_types::{InviteId, NodeId};
+use serde_json::json;
+
+use super::{refusals, silent, survey};
+use crate::{
+    app::App,
+    exit::{not_found, usage},
+    keys::AuthorityOption,
+    output, parse,
+};
+
+#[derive(Debug, clap::Args)]
+pub struct Revoke {
+    /// The name or the id of a device, a token or a node, or the id of an invite.
+    target: String,
+    #[command(flatten)]
+    authority: AuthorityOption,
+    /// Print the signed removal for a Nix configuration, and change nothing in the fleet.
+    #[arg(long)]
+    print: bool,
+}
+
+/// With the authority key any node takes the removal and passes it on, so every node but the
+/// removed one is told. Without it the home node has to decide, and for keys only.
+pub async fn revoke(app: &App, options: Revoke) -> anyhow::Result<()> {
+    let client = app.client().await?;
+    let survey = survey(&client).await?;
+    let roster = survey.chain.roster();
+    let what = resolve(roster, &options.target)?;
+    let mut unreachable = Vec::new();
+    let mut refused = Vec::new();
+    if let Some(key) = options.authority.find(&app.contexts, roster)? {
+        let tombstone = Tombstone {
+            fleet: roster.fleet_id(),
+            what,
+            at: parse::now(),
+        };
+        let change = AppendChange::Tombstone(Signed::sign(&tombstone, &key)?);
+        if options.print {
+            return output::json(&change);
+        }
+        let itself = match what {
+            Removed::Node(node) => Some(node),
+            Removed::Key(_) | Removed::Invite(_) => None,
+        };
+        let told = client.tell(&survey, itself, &[change]).await?;
+        refused = refusals(&survey, &told);
+        unreachable = silent(&survey);
+        unreachable.retain(|node| Some(node.id) != itself);
+        output::unreachable(&unreachable);
+        if client.context().is_none() && itself.is_some() && itself == answering(&client).await {
+            output::note(
+                "that is the node that answers here; make sure that another node has heard of it",
+            );
+        }
+    } else if options.print {
+        return Err(usage("--print needs the fleet's authority key"));
+    } else {
+        ask_home(&client, what).await?;
+    }
+    if app.is_json() {
+        output::json(&json!({
+            "revoked": id(&what),
+            "unreachable": unreachable,
+            "refused": refused,
+        }))?;
+    } else {
+        output::line(format!("revoked {} ({})", options.target, id(&what)))?;
+    }
+    if what == Removed::Node(roster.home()) {
+        output::note("that was the home node; choose another with `berth fleet home set NODE`");
+    }
+    if client.signer().is_some_and(|me| what == Removed::Key(me)) {
+        output::note("that was the key of this device; it can do nothing in this fleet any more");
+    }
+    Ok(())
+}
+
+/// `None` if it does not say, as a node may that was just shut out.
+async fn answering(client: &Client) -> Option<NodeId> {
+    let fleet = client.call(&ops::FLEET_GET, NoPath {}, NoQuery {}, NoBody);
+    fleet.await.ok().map(|fleet| fleet.node)
+}
+
+async fn ask_home(client: &Client, what: Removed) -> anyhow::Result<()> {
+    let Removed::Key(key) = what else {
+        return Err(usage(
+            "only the fleet's authority key can do this at once; say with --authority-key FILE \
+             where it is, or use `berth node remove` or `berth fleet invite revoke`",
+        ));
+    };
+    let query = RevokeQuery::default();
+    (client.call(&ops::KEY_REVOKE, KeyPath { key }, query, NoBody)).await?;
+    Ok(())
+}
+
+fn id(what: &Removed) -> String {
+    match what {
+        Removed::Node(id) => id.to_string(),
+        Removed::Key(id) => id.to_string(),
+        Removed::Invite(id) => id.to_string(),
+    }
+}
+
+/// Never guesses: a name that means two things is refused.
+fn resolve(roster: &Roster, target: &str) -> anyhow::Result<Removed> {
+    if let Ok(key) = target.parse::<SignerId>() {
+        return Ok(match key {
+            SignerId::Node(node) => Removed::Node(node),
+            key => Removed::Key(key),
+        });
+    }
+    if let Ok(invite) = target.parse::<InviteId>() {
+        return Ok(Removed::Invite(invite));
+    }
+    let policy = roster.policy();
+    let named = |name: &berth_types::Name| name.as_str() == target;
+    let devices = policy.devices.iter().filter(|(name, _)| named(name));
+    let tokens = policy.tokens.iter().filter(|(name, _)| named(name));
+    let nodes = roster.nodes().filter(|node| named(&node.name));
+    let found: Vec<_> = devices
+        .map(|(_, device)| Removed::Key(SignerId::Device(device.spec.id())))
+        .chain(tokens.map(|(_, token)| Removed::Key(SignerId::Token(token.spec.id()))))
+        .chain(nodes.map(|node| Removed::Node(node.id)))
+        .collect();
+    match found[..] {
+        [] => Err(not_found(format!(
+            "the fleet has no device, token or node named {target}"
+        ))),
+        [one] => Ok(one),
+        _ => {
+            let ids = output::joined(found.iter().map(id));
+            Err(usage(format!(
+                "{target} is the name of several things; give one of {ids}"
+            )))
+        }
+    }
+}

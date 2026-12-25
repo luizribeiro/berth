@@ -8,13 +8,15 @@ use std::{
 };
 
 use berth_api::{
-    AcceptInvite, ClaimFleet, CreateInvite, Fleet, Invite, InviteState, InviteSummary, ProblemCode,
-    RosterPage,
+    AcceptInvite, AppendChange, ClaimFleet, CreateInvite, Fleet, Invite, InviteState,
+    InviteSummary, Problem, ProblemCode, RosterHead, RosterPage,
 };
-use berth_auth::{PolicyObject, PolicySpec, PublicKey, Signed, Signer, SoftwareKey, UserSpec};
+use berth_auth::{
+    PolicyObject, PolicySpec, PublicKey, Signed, Signer, SignerId, SoftwareKey, UserSpec,
+};
 use berth_fleet_core::{
     Assurance, ChainStore, Genesis, InviteKind, InviteToken, KeyEvidence, KeyGrant, KeyOwner,
-    NodeRecord, Origin, RosterOp,
+    NodeRecord, Origin, Removed, RosterOp,
 };
 use berth_transport_iroh::endpoint_key;
 use berth_types::{Arch, Labels, Name, NodeId, UnixMillis};
@@ -165,6 +167,29 @@ impl Home {
         }
     }
 
+    fn append(&self, change: AppendChange) -> Answer {
+        let mut chain = self.chain.lock().unwrap();
+        let result = match change {
+            AppendChange::Change(change) => {
+                let next = change.peek_unverified().unwrap();
+                if matches!(next.op, RosterOp::TransferHome { .. }) {
+                    let kept = chain.changes()[..usize::try_from(next.seq - 1).unwrap()].to_vec();
+                    let genesis = chain.genesis().clone();
+                    let tombstones: Vec<_> = chain.tombstones().cloned().collect();
+                    *chain = ChainStore::load(genesis, kept, tombstones, None).unwrap();
+                }
+                chain.append(change)
+            }
+            AppendChange::Tombstone(tombstone) => chain.bury(tombstone).map(drop),
+        };
+        if let Err(error) = result {
+            let problem = Problem::new(ProblemCode::Invalid, error.to_string());
+            return status(problem.status, &problem);
+        }
+        let (epoch, seq, head) = chain.roster().head();
+        ok(&RosterHead { epoch, seq, head })
+    }
+
     pub fn answer(&self, seen: &Seen) -> Answer {
         match seen.op.id {
             "fleet.get" => ok(&self.fleet()),
@@ -200,6 +225,7 @@ impl Home {
                 ok(&self.page())
             }
             "roster.get" => ok(&self.page()),
+            "roster.append" => self.append(serde_json::from_slice(&seen.body).unwrap()),
             "invite.create" => {
                 let invite: CreateInvite = serde_json::from_slice(&seen.body).unwrap();
                 let grant = invite.invite.peek_unverified().unwrap();
@@ -226,6 +252,15 @@ impl Home {
         let home = self.clone();
         Node::start(move |seen| home.answer(seen))
     }
+
+    fn is_buried(&self, what: &Removed) -> bool {
+        self.chain.lock().unwrap().roster().buried().contains(what)
+    }
+}
+
+fn device_id(n: u8) -> SignerId {
+    use berth_types::DeviceId;
+    SignerId::Device(DeviceId::from_digest(&key(n).public().digest()))
 }
 
 pub const INIT: &[&str] = &["fleet", "init", "--user", "ana", "--device", "laptop"];
@@ -321,6 +356,47 @@ async fn an_invite_names_the_home_and_is_signed() {
         .unwrap();
     let error = node.fails(&["fleet", "invite", "node"], 2).await;
     assert!(error.contains("--authority-key"), "{error}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_lost_device_is_revoked_without_the_home_node() {
+    let home = Home::new(None);
+    let node = home.start();
+    node.ok(INIT).await;
+    let error = node.fails(&["fleet", "revoke", "cellar"], 2).await;
+    assert!(error.contains("several things"), "{error}");
+    node.fails(&["fleet", "revoke", "nobody"], 4).await;
+
+    let printed = node.json(&["fleet", "revoke", "phone", "--print"]).await;
+    assert!(!home.is_buried(&Removed::Key(device_id(51))));
+    let printed: AppendChange = serde_json::from_value(printed).unwrap();
+    assert!(matches!(printed, AppendChange::Tombstone(_)));
+    let revoked = node.json(&["fleet", "revoke", "phone"]).await;
+    assert_eq!(revoked["refused"], json!([]));
+    assert!(home.is_buried(&Removed::Key(device_id(51))));
+    let target = node_id(CELLAR).to_string();
+    node.ok(&["fleet", "revoke", &target]).await;
+    assert!(home.is_buried(&Removed::Node(node_id(CELLAR))));
+
+    // Without the authority key the home node decides, and for keys only.
+    let fleet = home.fleet().id;
+    let authority = node.path(&format!("config/berth/keys/authority-{fleet}.pem"));
+    let offline = node.path("usb-stick.pem");
+    fs::rename(&authority, &offline).unwrap();
+    let laptop = node.json(&["fleet", "revoke", "laptop"]).await;
+    let revoked = node.last("key.revoke").path;
+    assert!(
+        revoked.contains(laptop["revoked"].as_str().unwrap()),
+        "{revoked}"
+    );
+    node.fails(&["fleet", "revoke", "attic"], 2).await;
+    let offline = offline.to_str().unwrap();
+    let args = ["fleet", "revoke", "attic", "--authority-key", offline];
+    let output = node.berth(&args).await;
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(output.status.success(), "{stderr}");
+    assert!(stderr.contains("another node has heard of it"), "{stderr}");
+    assert!(home.is_buried(&Removed::Node(node_id(HOME))));
 }
 
 #[tokio::test(flavor = "multi_thread")]
