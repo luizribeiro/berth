@@ -45,16 +45,20 @@ pub fn needed_for_end(old: &CompleteSpec, new: &CompleteSpec) -> Option<Privileg
     }
 }
 
-/// The spec of a VM after a change that its host could not carry out. How the VM ends concerns no
-/// host, and whoever heard that the VM lives longer relies on it. What would end the VM sooner is
-/// taken back with everything else: its owner may think that nothing happened. A deletion that
-/// became a stop stays one also if it comes sooner, because nothing of the VM is lost with it.
+/// The spec of a VM after a change that its host could not carry out. How the VM ends and whether it
+/// is protected concerns no host, and whoever heard that the VM lives longer relies on it. What
+/// would end the VM sooner is taken back with everything else: its owner may think that nothing
+/// happened. A deletion that became a stop stays one also if it comes sooner, because nothing of
+/// the VM is lost with it.
 pub fn after_failure(old: &Completed, new: &Completed) -> Completed {
     let mut after = old.clone();
     let is_spared = old.spec.deleted_after().is_some() && new.spec.deleted_after().is_none();
     let is_later = is_spared || needed_for_end(&old.spec, &new.spec).is_none();
     if is_later {
         after.take_end(new);
+    }
+    if new.spec.protected() || (is_later && !old.spec.protected()) {
+        after.take_protection(new);
     }
     after
 }
@@ -103,7 +107,7 @@ mod tests {
 
     use super::*;
 
-    /// Every end that somebody can choose.
+    /// Every end that somebody can choose, with every protection that goes with it.
     fn ends() -> Vec<Completed> {
         let mut ends = Vec::new();
         for (end, after) in [
@@ -114,9 +118,11 @@ mod tests {
             ("delete", Some(3600)),
             ("delete", None),
         ] {
-            let spec = json!({ "onExpire": end, "ttlSeconds": after });
-            let spec = serde_json::from_value(spec).unwrap();
-            ends.push(resolve(&spec, Asker::Person, &[]).unwrap());
+            for protected in [None, Some(false), Some(true)] {
+                let spec = json!({ "onExpire": end, "ttlSeconds": after, "protected": protected });
+                let spec = serde_json::from_value(spec).unwrap();
+                ends.extend(resolve(&spec, Asker::Person, &[]).ok());
+            }
         }
         ends
     }
@@ -125,6 +131,7 @@ mod tests {
     fn a_failed_change_ends_no_vm_sooner_than_anybody_was_told() {
         let deleted = |vm: &Completed| vm.spec.deleted_after().unwrap_or(u64::MAX);
         let ends = ends();
+        assert_eq!(ends.len(), 15);
         for (old, new) in ends
             .iter()
             .flat_map(|old| ends.iter().map(move |new| (old, new)))
@@ -135,6 +142,8 @@ mod tests {
             // Still a VM that somebody could have asked for.
             let valid = resolve(&after.spec, Asker::Person, &[]);
             assert_eq!(valid.unwrap().spec, after.spec, "{context}");
+            let is_protected = old.spec.protected() || new.spec.protected();
+            assert_eq!(after.spec.protected(), is_protected, "{context}");
             if deleted(old) == deleted(new) {
                 let stopped = |vm: &Completed| vm.spec.ttl_seconds.unwrap_or(u64::MAX);
                 assert_eq!(stopped(&after), stopped(old).max(stopped(new)), "{context}");

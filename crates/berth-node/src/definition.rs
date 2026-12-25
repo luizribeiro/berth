@@ -129,6 +129,7 @@ impl Definition {
             run_strategy: _,
             ttl_seconds: _,
             on_expire: _,
+            protected: _,
             placement: _,
             delegate: _,
         } = &*self.spec;

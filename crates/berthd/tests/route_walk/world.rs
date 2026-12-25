@@ -377,7 +377,11 @@ impl World {
         let body = json!({
             "name": called,
             "project": project,
-            "spec": { "memory": { "mib": 128 }, "cloudInit": { "userData": SECRET } },
+            "spec": {
+                "memory": { "mib": 128 },
+                "cloudInit": { "userData": SECRET },
+                "protected": false,
+            },
         });
         let answer = self.send(root(), request("POST", "/v1/vms", &body)).await;
         assert_eq!(answer.status, StatusCode::ACCEPTED, "{}", answer.body);

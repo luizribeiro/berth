@@ -92,6 +92,9 @@ async fn commands_print_json_that_parses() {
     let start = json(&node, &["vm", "start", "web", "--no-wait"]).await;
     let done = json(&node, &["op", "wait", start["id"].as_str().unwrap()]).await;
     assert_eq!(done["state"], "succeeded");
+    let refused = fails(&node, &["vm", "delete", "web", "--force"], 1).await;
+    assert!(refused.contains("protected"), "{refused}");
+    json(&node, &["vm", "set", "web", "--protected", "off"]).await;
     json(&node, &["vm", "delete", "web", "--force"]).await;
 }
 

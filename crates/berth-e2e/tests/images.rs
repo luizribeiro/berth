@@ -244,7 +244,9 @@ async fn hostile_images_are_refused() {
     nothing_is_left(&node, &client).await;
 }
 
-fn create(vm: &str, spec: serde_json::Value, plan: &PlanReply) -> CreateVm {
+fn create(vm: &str, mut spec: serde_json::Value, plan: &PlanReply) -> CreateVm {
+    // Every test here deletes what it made.
+    spec["protected"] = false.into();
     CreateVm {
         id: None,
         name: name(vm),

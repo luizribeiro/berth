@@ -10,6 +10,7 @@ use berth_api::{Manifest, Problem, ProblemCode};
 use berth_auth::{Signed, Signer, SoftwareKey};
 use berth_converge::{ApplyError, ApplyOptions, Outcome, Report, run};
 use berth_fleet_core::{Assurance, KeyBinding, KeyGrant, KeyOwner, Removed, Tombstone};
+use berth_spec::{Asker, resolve};
 use berth_types::{DeviceId, FleetId, Sha256, UnixMillis};
 use node::{Node, failed, id};
 use serde_json::{Value, json};
@@ -724,6 +725,43 @@ async fn a_vm_leaves_as_its_last_entry_said() {
             assert_eq!(bench.node.manager("/v1/vms/web"), Value::Null);
         }
         assert!(!bench.apply(&manifest).await.changed(), "{on_remove}");
+    }
+}
+
+#[tokio::test]
+async fn a_dry_run_says_that_a_protected_vm_stays() {
+    let mut without_vms = everything();
+    without_vms["vms"] = json!({});
+    without_vms["grants"] = json!({});
+    for (is_person, protected, stays) in [
+        (false, Value::Null, false),
+        (false, json!(true), true),
+        (true, Value::Null, true),
+        (true, json!(false), false),
+    ] {
+        let bench = Bench::new();
+        bench.node.state().is_person = is_person;
+        let mut manifest = everything();
+        manifest["vms"]["web"]["spec"]["protected"] = protected.clone();
+        bench.apply(&manifest).await;
+        bench.node.edit("/v1/vms/web", |vm| {
+            let asked = serde_json::from_value(vm["spec"].clone()).unwrap();
+            let shown = resolve(&asked, Asker::Person, &[]).unwrap();
+            vm["spec"] = json!(shown.spec);
+            vm["status"]["origins"] = json!(shown.origins);
+        });
+        let options = ApplyOptions {
+            dry_run: true,
+            ..bench.options()
+        };
+        let report = bench.try_apply(&without_vms, &options).await.unwrap();
+        let mut vms = report.objects.iter().filter(|o| o.entry == "vms.web");
+        let outcome = &vms.next().unwrap().outcome;
+        if stays {
+            assert_eq!(code(outcome), ProblemCode::Conflict);
+        } else {
+            assert_eq!(*outcome, Outcome::Deleted);
+        }
     }
 }
 

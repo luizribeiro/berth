@@ -65,7 +65,8 @@ fn a_vm_of_which_nobody_says_anything_gets_the_documented_values() {
         (end, vm.spec.deleted_after()),
         ((OnExpire::Stop, None), None)
     );
-    assert_eq!(vm.origins.len(), 8);
+    assert!(vm.spec.protected());
+    assert_eq!(vm.origins.len(), 9);
 }
 
 #[test]
@@ -306,10 +307,11 @@ fn another_end_brings_its_own_lifetime() {
         assert_eq!(ends(&after), (OnExpire::Stop, Some(3600)));
         assert_eq!(from(&after, "ttlSeconds"), None);
     }
-    let chosen = resolve(&parse(json!({ "ttlSeconds": 60 })), &[]).unwrap();
+    let stays = |spec| resolve(&parse(spec), &[]).unwrap();
+    let chosen = stays(json!({ "ttlSeconds": 60, "protected": false }));
     let after = patch(&chosen, &delete, &[]);
     assert_eq!(ends(&after), (OnExpire::Delete, Some(60)));
-    let forever = resolve(&VmSpec::default(), &[]).unwrap();
+    let forever = stays(json!({ "protected": false }));
     let after = patch(&forever, &delete, &[]);
     assert_eq!(ends(&after), (OnExpire::Delete, Some(3600)));
 }
@@ -325,11 +327,89 @@ fn a_put_does_not_take_what_a_former_end_brought_to_another_one() {
         let errors = rewrite(&temporary, SpecChange::Put(&spec), &[]).unwrap_err();
         errors.into_iter().map(|error| error.path).collect()
     };
-    assert_eq!(refused(&read), ["ttlSeconds"]);
+    assert_eq!(refused(&read), ["ttlSeconds", "protected"]);
     read["ttlSeconds"] = json!(7200);
+    assert_eq!(refused(&read), ["protected"]);
+    read.as_object_mut().unwrap().remove("protected");
     let kept = put(&temporary, read.clone(), &[]);
-    assert_eq!(kept.spec.ttl_seconds, Some(7200));
+    assert_eq!(
+        (kept.spec.ttl_seconds, kept.spec.protected()),
+        (Some(7200), true)
+    );
     assert_eq!(put(&kept, read, &[]), kept);
+
+    // A patch says what it means.
+    let unprotected = json!({ "onExpire": "stop", "protected": false });
+    let kept = patch(&temporary, &unprotected, &[]);
+    assert_eq!(
+        (kept.spec.protected(), from(&kept, "protected")),
+        (false, None)
+    );
+
+    // A child is not protected with any end, so to repeat that is no question.
+    let guest = Asker::Guest {
+        max_ttl_seconds: u64::MAX,
+    };
+    let child = berth_spec::resolve(&VmSpec::default(), guest, &[]).unwrap();
+    let mut read = serde_json::to_value(&child.spec).unwrap();
+    read["onExpire"] = json!("delete");
+    let change = parse(read);
+    let once = berth_spec::rewrite(&child, SpecChange::Put(&change), guest, &[]).unwrap();
+    let twice = berth_spec::rewrite(&once, SpecChange::Put(&change), guest, &[]);
+    assert_eq!(twice.unwrap(), once);
+}
+
+#[test]
+fn only_a_vm_of_a_person_that_stays_is_protected() {
+    let is_protected = |spec: Value, asker| {
+        let vm = berth_spec::resolve(&parse(spec), asker, &[]).unwrap();
+        (vm.spec.protected(), from(&vm, "protected"))
+    };
+    let guest = Asker::Guest {
+        max_ttl_seconds: 60,
+    };
+    let default = |protected| (protected, Some(SettingOrigin::BuiltIn));
+    let delete = json!({ "onExpire": "delete" });
+    assert_eq!(is_protected(json!({}), Asker::Person), default(true));
+    assert_eq!(is_protected(delete.clone(), Asker::Person), default(false));
+    assert_eq!(is_protected(json!({}), guest), default(false));
+    let chosen = json!({ "protected": false });
+    assert_eq!(is_protected(chosen, Asker::Person), (false, None));
+
+    let child = berth_spec::resolve(&VmSpec::default(), guest, &[]).unwrap();
+    assert!(!child.spec.protected() && child.for_clone().spec.protected());
+    let temporary = resolve(&parse(delete), &[]).unwrap();
+    assert!(!temporary.for_clone().spec.protected());
+    let chosen = berth_spec::resolve(&parse(json!({ "protected": false })), guest, &[]).unwrap();
+    assert!(!chosen.for_clone().spec.protected());
+}
+
+#[test]
+fn a_protected_vm_is_not_made_temporary_by_accident() {
+    let vm = resolve(&VmSpec::default(), &[]).unwrap();
+    // To have said it once does not make it weaker.
+    let chosen = resolve(&parse(json!({ "protected": true })), &[]).unwrap();
+    let delete = json!({ "onExpire": "delete", "ttlSeconds": 1 });
+    for vm in [&vm, &chosen] {
+        let mut read = serde_json::to_value(&vm.spec).unwrap();
+        merge(&mut read, delete.clone());
+        for change in [
+            SpecChange::Patch(&delete),
+            SpecChange::Put(&parse(delete.clone())),
+            SpecChange::Put(&parse(read)),
+            SpecChange::Declared(&parse(delete.clone())),
+        ] {
+            let errors = rewrite(vm, change, &[]).unwrap_err();
+            assert_eq!(errors[0].path, "protected");
+        }
+    }
+    let on_purpose = json!({ "onExpire": "delete", "protected": false });
+    let temporary = patch(&vm, &on_purpose, &[]);
+    assert_eq!(temporary.spec.deleted_after(), Some(3600));
+
+    let temporary = resolve(&parse(json!({ "onExpire": "delete" })), &[]).unwrap();
+    let kept = patch(&temporary, &json!({ "onExpire": "stop" }), &[]);
+    assert!(kept.spec.protected());
 }
 
 #[test]
@@ -359,24 +439,31 @@ fn asked() -> impl Strategy<Value = Value> {
                 .prop_map(Value::from)
                 .boxed(),
         ),
+        some(any::<bool>().prop_map(Value::from).boxed()),
     );
-    fields.prop_map(|(vcpus, mib, nics, strategy, graceful, on_expire, ttl)| {
-        let mut spec = json!({ "cpu": {}, "memory": {}, "stop": {} });
-        let fields = [
-            ("/cpu", "vcpus", vcpus),
-            ("/memory", "mib", mib),
-            ("", "nics", nics),
-            ("", "runStrategy", strategy),
-            ("/stop", "gracefulTimeoutSeconds", graceful),
-            ("", "onExpire", on_expire),
-            ("", "ttlSeconds", ttl),
-        ];
-        for (parent, name, value) in fields {
-            if let Some(value) = value {
-                spec.pointer_mut(parent).unwrap()[name] = value;
+    let specs = fields.prop_map(
+        |(vcpus, mib, nics, strategy, graceful, on_expire, ttl, protected)| {
+            let mut spec = json!({ "cpu": {}, "memory": {}, "stop": {} });
+            let fields = [
+                ("/cpu", "vcpus", vcpus),
+                ("/memory", "mib", mib),
+                ("", "nics", nics),
+                ("", "runStrategy", strategy),
+                ("/stop", "gracefulTimeoutSeconds", graceful),
+                ("", "onExpire", on_expire),
+                ("", "ttlSeconds", ttl),
+                ("", "protected", protected),
+            ];
+            for (parent, name, value) in fields {
+                if let Some(value) = value {
+                    spec.pointer_mut(parent).unwrap()[name] = value;
+                }
             }
-        }
-        spec
+            spec
+        },
+    );
+    specs.prop_filter("protected from its own end", |spec| {
+        spec["onExpire"] != "delete" || spec["protected"] != true
     })
 }
 
@@ -435,7 +522,7 @@ proptest! {
             Ok(once) => once,
             Err(errors) => {
                 // Only what belongs to the former end of the VM can be in the way.
-                let known = |error: &FieldError| error.path == "ttlSeconds";
+                let known = |error: &FieldError| ["ttlSeconds", "protected"].contains(&&*error.path);
                 prop_assert!(errors.iter().all(known), "{errors:?}");
                 let end = second["onExpire"].as_str().unwrap_or("stop");
                 prop_assert_ne!(vm.spec.on_expire().to_string(), end);

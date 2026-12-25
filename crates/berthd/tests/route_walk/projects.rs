@@ -46,7 +46,7 @@ impl World {
     }
 
     async fn new_vm(&self, called: &str) -> Answer {
-        let body = json!({ "name": called, "project": "lab", "spec": {} });
+        let body = json!({ "name": called, "project": "lab", "spec": { "protected": false } });
         self.as_root("POST", "/v1/vms", &body).await
     }
 

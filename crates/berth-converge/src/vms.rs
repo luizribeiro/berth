@@ -3,9 +3,10 @@ use std::collections::BTreeMap;
 use berth_api::{
     CreateVm, DeleteVmQuery, DesiredPower, ListQuery, Manifest, NoBody, NoPath, NoQuery, OnRemove,
     OpState, Operation, PowerQuery, Problem, ProblemCode, ProjectQuery, PutQuery, PutVm,
-    RestartPolicy, Vm, VmEntry, VmPath,
-    ops::{VM_CREATE, VM_DELETE, VM_GET, VM_LIST, VM_PUT, VM_RESTART},
+    RestartPolicy, Vm, VmEntry, VmPath, WhoAmI,
+    ops::{VM_CREATE, VM_DELETE, VM_GET, VM_LIST, VM_PUT, VM_RESTART, WHOAMI_GET},
 };
+use berth_auth::Principal;
 use berth_client::ClientError;
 use berth_spec::{Asker, CompleteSpec, Completed, SpecChange, VmPhase, rewrite};
 use berth_types::{Name, VmRef};
@@ -23,17 +24,21 @@ fn path(name: &Name) -> VmPath {
     }
 }
 
+fn completed(vm: &Vm) -> Option<Completed> {
+    let spec = CompleteSpec::try_from(vm.spec.clone()).ok()?;
+    Some(Completed {
+        spec,
+        origins: vm.status.origins.clone(),
+    })
+}
+
 /// The VM as a node would show it with the entry, as far as that can be told from here.
 fn expected(before: &Vm, entry: &VmEntry) -> Vm {
     let mut vm = before.clone();
     vm.metadata.labels.clone_from(&entry.labels);
-    let stored = CompleteSpec::try_from(before.spec.clone()).map(|spec| Completed {
-        spec,
-        origins: before.status.origins.clone(),
-    });
     let declared = SpecChange::Declared(&entry.spec);
-    match stored.map(|stored| rewrite(&stored, declared, Asker::Person, &[])) {
-        Ok(Ok(completed)) => {
+    match completed(before).map(|stored| rewrite(&stored, declared, Asker::Person, &[])) {
+        Some(Ok(completed)) => {
             vm.spec = completed.spec.into_inner();
             vm.status.origins = completed.origins;
         }
@@ -291,6 +296,18 @@ impl Run<'_> {
         }
     }
 
+    /// Whether the node takes the manifest for its own. Then to remove the entry of a VM is enough
+    /// to delete it, unless somebody asked for its protection.
+    async fn is_own_manifest(&self) -> Result<bool, ClientError> {
+        let ask = async || (self.client.call(&WHOAMI_GET, NoPath {}, NoQuery {}, NoBody)).await;
+        let WhoAmI { principal, node } = patiently(ask).await?;
+        let service = Principal::Service {
+            name: self.manager.clone(),
+            node,
+        };
+        Ok(principal == service)
+    }
+
     async fn remove_vm(&self, vm: &Declared, found: Vm) -> Result<Outcome, ClientError> {
         let project = Some(vm.project.clone());
         if vm.on_remove == OnRemove::Release {
@@ -313,6 +330,15 @@ impl Run<'_> {
             return patiently(release).await.map(|_| Outcome::Released);
         }
         if self.options.dry_run {
+            let vm = completed(&found).filter(|vm| vm.spec.protected());
+            if let Some(vm) = vm
+                && (vm.is_protected_by_choice() || !self.is_own_manifest().await?)
+            {
+                let detail = "the VM is protected from being deleted";
+                let problem = Problem::new(ProblemCode::Conflict, detail);
+                let hint = "apply its entry with protected = false first, and remove it then";
+                return Ok(Outcome::Failed(problem.with_hint(hint)));
+            }
             return Ok(Outcome::Deleted);
         }
         let query = DeleteVmQuery {

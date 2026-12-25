@@ -53,6 +53,9 @@ pub struct SpecOptions {
     /// What happens when the VM stops by itself.
     #[arg(long, value_enum)]
     run_strategy: Option<RunStrategyOption>,
+    /// Whether the VM is protected from being deleted. One that stays is, unless you say `off`.
+    #[arg(long, value_enum)]
+    protected: Option<Switch>,
     #[command(flatten)]
     placement: PlacementOptions,
     #[command(flatten)]
@@ -101,6 +104,12 @@ struct PlacementOptions {
     /// when it is a copy.
     #[arg(long, value_name = "CAPABILITY", value_parser = parse::capability())]
     require_capability: Vec<CapKey>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum Switch {
+    On,
+    Off,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
@@ -186,6 +195,8 @@ impl SpecOptions {
         spec.cpu.vcpus = self.cpus.or(spec.cpu.vcpus);
         spec.memory.mib = self.memory.or(spec.memory.mib);
         spec.run_strategy = self.run_strategy.map(Into::into).or(spec.run_strategy);
+        let protected = self.protected.map(|switch| switch == Switch::On);
+        spec.protected = protected.or(spec.protected);
         let has_image = image.is_some();
         if let Some(image) = image {
             put_disk(&mut spec, Name::root_disk(), DiskSource::Image(image), None);

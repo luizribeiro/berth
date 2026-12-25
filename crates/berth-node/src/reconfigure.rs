@@ -68,6 +68,7 @@ fn hardware(spec: &VmSpec) -> [(&'static str, Value); 8] {
         autostart: _,
         ttl_seconds: _,
         on_expire: _,
+        protected: _,
         placement:
             PlacementSpec {
                 target: _,

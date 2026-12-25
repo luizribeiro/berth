@@ -48,8 +48,19 @@ fn create(id: VmId, name: &str, spec: Value) -> CreateVm {
     }
 }
 
+const CREATE_WEB: [&str; 7] = [
+    "vm",
+    "create",
+    "web",
+    "--memory",
+    "256M",
+    "--protected",
+    "off",
+];
+
 fn spec() -> Value {
     json!({
+        "protected": false,
         "cpu": { "vcpus": 1 },
         "memory": { "mib": 256 },
         "disks": { "data": { "source": "blank", "size": 1 } },
@@ -139,8 +150,10 @@ async fn a_create_survives_a_kill_at_every_point() {
 #[ignore = "e2e"]
 async fn a_stop_goes_on_after_a_kill_and_holds() {
     let mut node = fake().await;
-    ok(&node, &["vm", "create", "web", "--memory", "256M"]).await;
-    let spec = json!({ "memory": { "mib": 256 }, "runStrategy": "always" });
+    ok(&node, &CREATE_WEB).await;
+    let spec = json!({
+        "memory": { "mib": 256 }, "runStrategy": "always", "protected": false,
+    });
     let file = spec_file(&node, "other", &spec);
     ok(&node, &["vm", "create", "other", "--file", &file]).await;
 
@@ -223,7 +236,7 @@ async fn more_than_the_host_has_is_refused() {
 #[ignore = "e2e"]
 async fn a_restart_brings_what_was_changed_before() {
     let node = fake().await;
-    ok(&node, &["vm", "create", "web", "--memory", "256M"]).await;
+    ok(&node, &CREATE_WEB).await;
     let client = node.client().await.unwrap();
     let patch = PatchVm {
         labels: None,
@@ -259,6 +272,7 @@ async fn boot(node: &Instance, image: &str, extra: Value) -> VmId {
         "nics": { "lan": {} },
         "cloudInit": { "hostname": "web" },
         "runStrategy": "always",
+        "protected": false,
     });
     for (field, value) in extra.as_object().unwrap() {
         spec[field] = value.clone();

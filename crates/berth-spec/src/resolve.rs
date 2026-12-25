@@ -21,6 +21,7 @@ use crate::{
 pub mod built_in {
     use berth_types::{MiB, OnExpire};
 
+    use super::Asker;
     use crate::{CpuModel, RunStrategy};
 
     pub const VCPUS: u16 = 2;
@@ -32,6 +33,11 @@ pub mod built_in {
     pub const ON_EXPIRE: OnExpire = OnExpire::Stop;
     /// Only for a VM that is deleted then. One that stays has no end.
     pub const TTL_SECONDS: u64 = 3600;
+
+    /// A guest could not take the protection away again.
+    pub fn protected(asker: Asker, on_expire: OnExpire) -> bool {
+        asker == Asker::Person && on_expire == OnExpire::Stop
+    }
 }
 
 /// A spec in which every field with a default has a value. Whoever decides about a VM takes this, so
@@ -143,6 +149,11 @@ impl CompleteSpec {
         self.0.ttl_seconds.filter(|_| is_deleted)
     }
 
+    pub fn protected(&self) -> bool {
+        let by_default = built_in::protected(Asker::Person, self.on_expire());
+        self.0.protected.unwrap_or(by_default)
+    }
+
     /// None of it has a default that comes from elsewhere, so changing it leaves a spec complete.
     pub fn placement_mut(&mut self) -> &mut PlacementSpec {
         &mut self.0.placement
@@ -241,10 +252,16 @@ pub fn rewrite(
 /// end. Whether that is a wish or just what was read, nobody can tell. The same request sent again
 /// would count as a wish, because it differs then from what the VM has.
 fn check_repeated(asked: &VmSpec, got: &CompleteSpec) -> Result<(), Vec<FieldError>> {
-    let repeated = [(
-        path::TTL_SECONDS,
-        asked.ttl_seconds.is_none() || asked.ttl_seconds == got.ttl_seconds,
-    )];
+    let repeated = [
+        (
+            path::TTL_SECONDS,
+            asked.ttl_seconds.is_none() || asked.ttl_seconds == got.ttl_seconds,
+        ),
+        (
+            path::PROTECTED,
+            asked.protected.is_none() || asked.protected == got.protected,
+        ),
+    ];
     let unclear = repeated.into_iter().filter(|(_, same)| !same);
     let errors: Vec<_> = unclear
         .map(|(path, _)| FieldError {
@@ -270,6 +287,11 @@ impl Completed {
         self.take_origins(other, &[path::ON_EXPIRE, path::TTL_SECONDS]);
     }
 
+    pub fn take_protection(&mut self, other: &Self) {
+        self.spec.0.protected = other.spec.0.protected;
+        self.take_origins(other, &[path::PROTECTED]);
+    }
+
     /// They go with the values, or a later change would replace what somebody chose by a default.
     fn take_origins(&mut self, other: &Self, paths: &[&str]) {
         for path in paths {
@@ -280,12 +302,23 @@ impl Completed {
         }
     }
 
+    /// Whether somebody asked for the protection of this VM.
+    pub fn is_protected_by_choice(&self) -> bool {
+        self.spec.protected() && !self.origins.contains_key(path::PROTECTED)
+    }
+
     /// For a copy of the VM, without what only one VM can have. It goes on having what the original
-    /// had from a default.
+    /// had from a default, except that the copy belongs to a person, also if a guest made the
+    /// original.
     #[must_use]
     pub fn for_clone(&self) -> Self {
+        let mut spec = CompleteSpec(self.spec.for_clone());
+        if self.origins.contains_key(path::PROTECTED) {
+            let protected = built_in::protected(Asker::Person, spec.on_expire());
+            spec.0.protected = Some(protected);
+        }
         Self {
-            spec: CompleteSpec(self.spec.for_clone()),
+            spec,
             origins: self.origins.clone(),
         }
     }
@@ -347,7 +380,8 @@ fn each_field<E: EachField>(each: &mut E) -> ControlFlow<E::Break> {
     })?;
     each.field(path::AUTOSTART, |spec| &mut spec.autostart.enabled)?;
     each.field(path::ON_EXPIRE, |spec| &mut spec.on_expire)?;
-    each.depends_on_end(path::TTL_SECONDS, |spec| &mut spec.ttl_seconds)
+    each.depends_on_end(path::TTL_SECONDS, |spec| &mut spec.ttl_seconds)?;
+    each.depends_on_end(path::PROTECTED, |spec| &mut spec.protected)
 }
 
 mod path {
@@ -360,6 +394,7 @@ mod path {
     pub const AUTOSTART: &str = "autostart.enabled";
     pub const ON_EXPIRE: &str = "onExpire";
     pub const TTL_SECONDS: &str = "ttlSeconds";
+    pub const PROTECTED: &str = "protected";
 }
 
 struct Missing<'a>(&'a mut VmSpec);
@@ -401,7 +436,16 @@ struct Keep<'a> {
 }
 
 impl Keep<'_> {
-    /// Whether the change says nothing about a field whose value was a default.
+    /// Puts back the value that the VM has, unless the change says another one.
+    fn keep<T: Clone + PartialEq>(&mut self, path: &str, pick: Pick<T>) {
+        if self.is_left_alone(path, pick) {
+            pick(&mut self.asked).clone_from(pick(&mut self.stored));
+            let origin = self.origins.get(path);
+            (self.kept).extend(origin.map(|origin| (path.to_owned(), *origin)));
+        }
+    }
+
+    /// Whether the change says nothing about the field.
     fn is_left_alone<T: PartialEq>(&mut self, path: &str, pick: Pick<T>) -> bool {
         let (had, now) = (pick(&mut self.stored), pick(&mut self.asked));
         match self.change {
@@ -421,12 +465,8 @@ impl EachField for Keep<'_> {
         path: &'static str,
         pick: Pick<T>,
     ) -> ControlFlow<std::convert::Infallible> {
-        let Some(origin) = self.origins.get(path) else {
-            return ControlFlow::Continue(());
-        };
-        if self.is_left_alone(path, pick) {
-            pick(&mut self.asked).clone_from(pick(&mut self.stored));
-            self.kept.insert(path.to_owned(), *origin);
+        if self.origins.contains_key(path) {
+            self.keep(path, pick);
         }
         ControlFlow::Continue(())
     }
@@ -437,8 +477,18 @@ impl EachField for Keep<'_> {
         pick: Pick<T>,
     ) -> ControlFlow<std::convert::Infallible> {
         let end = |spec: &VmSpec| spec.on_expire.unwrap_or(built_in::ON_EXPIRE);
-        if end(&self.stored) == end(&self.asked) {
+        let (before, after) = (end(&self.stored), end(&self.asked));
+        if before == after {
             return self.field(path, pick);
+        }
+        // Otherwise a new end would delete what nobody may delete. This also holds for what
+        // somebody chose, which a whole spec takes back by not repeating it.
+        if path == path::PROTECTED
+            && after == OnExpire::Delete
+            && self.stored.protected == Some(true)
+        {
+            self.keep(path, pick);
+            return ControlFlow::Continue(());
         }
         // It was the default for another end.
         if self.origins.contains_key(path) && self.is_left_alone(path, pick) {
@@ -516,6 +566,7 @@ fn fill(mut spec: VmSpec, origins: Origins, asker: Asker, levels: &[Level<'_>]) 
         },
         ttl_seconds,
         on_expire,
+        protected,
         // Absent means something else than a value.
         arch: _,
         cloud_init: _,
@@ -547,6 +598,8 @@ fn fill(mut spec: VmSpec, origins: Origins, asker: Asker, levels: &[Level<'_>]) 
             fill.cut(path::TTL_SECONDS, ttl_seconds, max_ttl_seconds);
         }
     }
+    let by_default = built_in::protected(asker, on_expire.unwrap_or(built_in::ON_EXPIRE));
+    fill.field(path::PROTECTED, protected, |_| None, by_default);
     Completed {
         spec: CompleteSpec(spec),
         origins: fill.origins,

@@ -46,6 +46,7 @@ async fn a_vm_is_created_stopped_started_and_deleted() {
     assert_ne!(started.status.incarnation, Some(first));
     assert!(ok(&node, &["vm", "show", "web"]).await.contains("running"));
 
+    ok(&node, &["vm", "set", "web", "--protected", "off"]).await;
     ok(&node, &["vm", "delete", "web"]).await;
     fails(&node, &["vm", "show", "web"], 4).await;
     let list: List<Vm> = read(&node, &["vm", "list"]).await;
@@ -63,6 +64,7 @@ async fn a_vm_with_disks_and_ports_leaves_nothing_behind() {
         "disks": { "data": { "source": "blank", "size": 1 } },
         "nics": { "lan": { "forwards": { "ssh": { "guestPort": 22 } } } },
         "cloudInit": { "hostname": "db" },
+        "protected": false,
     });
     let file = spec_file(&node, "db", &spec);
     let vm: Vm = read(&node, &["vm", "create", "db", "--file", &file]).await;

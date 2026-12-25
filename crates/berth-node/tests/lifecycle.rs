@@ -201,6 +201,80 @@ async fn an_earlier_end_needs_the_right_to_end_the_vm_now() {
 }
 
 #[tokio::test]
+async fn a_protected_vm_is_deleted_only_after_a_second_decision() {
+    let world = World::new();
+    let node = world.boot().await;
+    let vm = id(&node.create("web", json!({ "protected": null })).await);
+    let delete = async |force| {
+        let permit = node.on("vm.delete", vm).await;
+        let mut options = DeleteOptions {
+            power_off: true,
+            ..DeleteOptions::default()
+        };
+        options.write.force = force;
+        node.vms.delete(&permit, options).await
+    };
+    for force in [false, true] {
+        let refused = delete(force).await.unwrap_err();
+        assert_eq!(refused.code, ProblemCode::Conflict);
+    }
+    let off = json!({ "protected": false });
+    let changed = node.patch(vm, off, WriteOptions::default()).await.unwrap();
+    assert!(changed.object.status.pending_restart.is_empty());
+    delete(false).await.unwrap();
+}
+
+#[tokio::test]
+async fn to_remove_the_entry_of_a_vm_is_the_decision_unless_the_entry_protects_it() {
+    let world = World::new();
+    let node = world.boot().await;
+    let vm = id(&node.create("web", json!({ "protected": null })).await);
+    let nix = || WriteOptions {
+        adopt: true,
+        manager: Some(name("nix")),
+        ..WriteOptions::default()
+    };
+    // The converger writes the whole entry, and berth would have protected the VM anyway.
+    let entry = async |spec| {
+        let entry = PutVm {
+            labels: Labels::default(),
+            spec: serde_json::from_value(spec).unwrap(),
+        };
+        let permit = node.on("vm.put", vm).await;
+        node.vms.put(&permit, entry, nix()).await.unwrap()
+    };
+    entry(json!({})).await;
+    assert!(entry(json!({ "protected": true })).await.changed);
+    assert!(!entry(json!({ "protected": true })).await.changed);
+    let delete = async |manifest: Option<&str>| {
+        let by = Principal::LocalAdmin {
+            node: node.me(),
+            uid: 0,
+            manifest: manifest.map(name),
+        };
+        let target = node.vms.target(&VmRef::Id(vm), &name("default")).await;
+        let roster = node.deps.late.fleet().unwrap().roster();
+        let context = roster.auth(node.me(), node.deps.clock.now());
+        let target = target.unwrap();
+        let permit = node.permit_for(&context, &by, "vm.delete", &target, &[], None);
+        let options = DeleteOptions {
+            write: nix(),
+            ..DeleteOptions::default()
+        };
+        node.vms.delete(&permit, options).await
+    };
+    let code = |result: Result<_, Problem>| result.map(drop).unwrap_err().code;
+    assert_eq!(code(delete(Some("nix")).await), ProblemCode::Conflict);
+
+    assert!(entry(json!({})).await.changed);
+    // Anybody can say who manages the VM, but only the node itself says that a manifest asks.
+    for by in [None, Some("other")] {
+        assert_eq!(code(delete(by).await), ProblemCode::Conflict);
+    }
+    delete(Some("nix")).await.unwrap();
+}
+
+#[tokio::test]
 async fn a_finished_operation_leaves_the_version_alone() {
     let world = World::new();
     let node = world.boot().await;
@@ -371,14 +445,14 @@ async fn who_kept_a_vm_has_it_also_if_the_host_fails() {
     let spec = json!({ "onExpire": "delete", "memory": { "mib": 256 } });
     let vm = id(&node.create("web", spec).await);
     let (before, hash) = (node.vm(vm).await, record(vm).await);
-    let keep = json!({ "onExpire": "stop", "ttlSeconds": null });
+    let keep = json!({ "onExpire": "stop", "ttlSeconds": null, "protected": true });
     let (problem, kept) = fail(vm, keep.clone()).await;
-    let hint = "the VM has this of the change: onExpire, ttlSeconds";
+    let hint = "the VM has this of the change: onExpire, protected, ttlSeconds";
     assert_eq!(problem.hint.unwrap(), hint);
     let mut expected = serde_json::to_value(&before.spec).unwrap();
     merge(&mut expected, keep);
     assert_eq!(serde_json::to_value(&kept.spec).unwrap(), expected);
-    assert!(!kept.status.origins.contains_key("onExpire"));
+    assert!(!kept.status.origins.contains_key("protected"));
     assert!(kept.metadata.generation > before.metadata.generation);
     assert_ne!(record(vm).await, hash);
     world.clock.pass(Millis(3_601_000));
@@ -386,7 +460,7 @@ async fn who_kept_a_vm_has_it_also_if_the_host_fails() {
     assert_eq!(node.vm(vm).await.status.phase, VmPhase::Running);
 
     // Nobody loses a VM because of a change that he thinks did not happen.
-    let give_up = json!({ "onExpire": "delete", "ttlSeconds": 7200 });
+    let give_up = json!({ "onExpire": "delete", "ttlSeconds": 7200, "protected": false });
     let (problem, after) = fail(vm, give_up).await;
     assert_eq!((problem.hint, &after.spec), (None, &kept.spec));
     assert_eq!(after.metadata.generation, kept.metadata.generation);

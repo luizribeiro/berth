@@ -50,9 +50,12 @@ berth vm stop web
 berth vm start web
 ```
 
-This deletes the VM, and then stops berthd and deletes everything that it has stored:
+A VM that you keep is protected from being deleted by mistake. This takes the
+protection away and deletes the VM, and then stops berthd and deletes everything
+that it has stored:
 
 ```sh
+berth vm set web --protected off
 berth vm delete web
 berthd user down --stop-vms --purge
 ```

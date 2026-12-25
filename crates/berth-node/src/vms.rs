@@ -112,12 +112,14 @@ impl Node {
         let vm = permit.vm_id()?;
         let expected = write.if_match.as_deref().map(version).transpose()?;
         let unit = self.unit(vm).await?;
+        let principal = permit.principal().cloned();
         // Nobody is there to say that the VM may be cut off when its time is over.
-        let is_system = permit.principal().is_none();
+        let is_system = principal.is_none();
         let node = self.clone();
         let begun: Begun = self
             .begin(vm, expected, move |row| {
                 check_manager(row, &write)?;
+                check_protection(row, principal.as_ref())?;
                 let graceful = if power_off {
                     Millis(0)
                 } else {
@@ -140,6 +142,22 @@ impl Node {
             .await?;
         Ok(begun.operation)
     }
+}
+
+/// Nobody gets around it with force. Only for the manifest of the node there is no second command:
+/// to remove the entry of a VM is the decision, unless the entry itself asked for the protection.
+fn check_protection(row: &VmRow, by: Option<&Principal>) -> Result<(), Problem> {
+    let is_removed_entry = matches!(
+        by,
+        Some(Principal::LocalAdmin { manifest: Some(service), .. })
+            if row.manager.as_ref() == Some(service)
+    );
+    let is_chosen = row.definition.completed().is_protected_by_choice();
+    if !row.spec().protected() || (is_removed_entry && !is_chosen) {
+        return Ok(());
+    }
+    let detail = "the VM is protected from being deleted; set protected to false first";
+    Err(Problem::new(ProblemCode::Conflict, detail))
 }
 
 fn check_power(strategy: RunStrategy, verb: PowerVerb, is_up: bool) -> Result<(), Problem> {

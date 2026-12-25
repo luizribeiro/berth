@@ -5,7 +5,7 @@ use std::{
 };
 
 use berth_auth::GUEST_GRANTABLE;
-use berth_types::{Blake3, GiB, MiB, Name, NetworkName};
+use berth_types::{Blake3, GiB, MiB, Name, NetworkName, OnExpire};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -127,6 +127,13 @@ fn lifetime(spec: &VmSpec, issues: &mut Issues) {
             "ttlSeconds",
             code::OUT_OF_RANGE,
             format!("must be 1 to {MAX_TTL_SECONDS}"),
+        );
+    }
+    if (spec.protected, spec.on_expire) == (Some(true), Some(OnExpire::Delete)) {
+        issues.add(
+            "protected",
+            code::CONFLICT,
+            "a VM that is deleted at its end cannot be protected; set this to false as well",
         );
     }
     if spec.autostart.enabled == Some(true) {

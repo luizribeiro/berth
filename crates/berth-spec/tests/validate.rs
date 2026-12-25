@@ -59,6 +59,10 @@ fn each_rule_names_the_field_that_breaks_it() {
     let forward = |forwards: Value| json!({ "nics": { "lan": { "forwards": forwards } } });
     let cases = [
         (json!({ "ttlSeconds": 0 }), "ttlSeconds out_of_range"),
+        (
+            json!({ "onExpire": "delete", "protected": true }),
+            "protected conflict",
+        ),
         (json!({ "ttlSeconds": u64::MAX }), "ttlSeconds out_of_range"),
         (
             json!({ "runStrategy": "halted", "autostart": { "enabled": true } }),
@@ -251,7 +255,7 @@ fn hash(spec: Value) -> berth_types::Blake3 {
 fn the_hash_of_a_spec_is_stable() {
     assert_eq!(
         hash(json!({})).to_string(),
-        "c275c3ff8c0fb601df2cd32fe34caa8ce43a50af851942210e94b4a6ad4c8f62"
+        "2b60608b19cc9114c2fa86ee4bd5fbda68926965dc4e71f55fbd29da0b9fef5f"
     );
 }
 

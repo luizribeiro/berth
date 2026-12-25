@@ -440,7 +440,11 @@ pub fn berthd<T>(life: impl Future<Output = T>) -> T {
 }
 
 /// The body of a create, as a client would write it.
-pub fn create(called: &str, spec: Value) -> Value {
+/// Without protection, unless the spec asks for it, because most tests delete what they made.
+pub fn create(called: &str, mut spec: Value) -> Value {
+    if let Some(spec) = spec.as_object_mut() {
+        spec.entry("protected").or_insert(json!(false));
+    }
     json!({ "name": called, "spec": spec })
 }
 

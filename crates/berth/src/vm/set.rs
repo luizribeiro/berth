@@ -8,7 +8,10 @@ use berth_types::{GiB, MiB, Name};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
-use super::{Which, spec::RunStrategyOption};
+use super::{
+    Which,
+    spec::{RunStrategyOption, Switch},
+};
 use crate::{
     app::App,
     exit::usage,
@@ -32,7 +35,10 @@ pub struct Set {
     /// What happens when the VM stops by itself.
     #[arg(long, value_enum)]
     run_strategy: Option<RunStrategyOption>,
-    /// Delete the VM this long after its creation, such as 2h, or `never`.
+    /// Whether the VM is protected from being deleted.
+    #[arg(long, value_enum)]
+    protected: Option<Switch>,
+    /// How long the VM may exist after its creation, such as 2h, or `never`.
     #[arg(long, value_parser = ttl)]
     ttl: Option<Ttl>,
     /// Give the VM this of its backend too, such as identity.vmgenid. It keeps what it has.
@@ -89,6 +95,9 @@ impl Set {
         if let Some(strategy) = self.run_strategy {
             let strategy = berth_spec::RunStrategy::from(strategy);
             field(spec, &["runStrategy"], serde_json::to_value(strategy)?)?;
+        }
+        if let Some(switch) = self.protected {
+            field(spec, &["protected"], (switch == Switch::On).into())?;
         }
         match self.ttl {
             Some(Ttl::Never) => field(spec, &["ttlSeconds"], Value::Null)?,
@@ -192,6 +201,8 @@ mod tests {
             "data=50G",
             "--ttl",
             "never",
+            "--protected",
+            "off",
         ];
         assert_eq!(
             patch(&args).unwrap(),
@@ -199,6 +210,7 @@ mod tests {
                 "memory": { "mib": 4096 },
                 "disks": { "data": { "size": 50 } },
                 "ttlSeconds": null,
+                "protected": false,
             })
         );
     }

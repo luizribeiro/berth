@@ -40,6 +40,8 @@ impl CompleteSpec {
             // What berthd does when the time of the VM is up.
             ttl_seconds: _,
             on_expire: _,
+            // Only berth itself deletes a VM.
+            protected: _,
             placement:
                 PlacementSpec {
                     target: _,

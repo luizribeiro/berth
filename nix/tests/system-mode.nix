@@ -369,6 +369,7 @@ in
         host.succeed(berth("vm", "start", "real"), timeout=300)
         opened = host.succeed(f"ls -l /proc/{prop(real.unit, 'MainPID')}/fd")
         assert "anon_inode:kvm-vcpu:1" in opened, opened
+        host.succeed(berth("vm", "set", "real", "--protected", "off"), timeout=300)
         host.succeed(berth("vm", "delete", "real", "--force"), timeout=300)
 
     with subtest("everybody else gets nothing"):
@@ -520,6 +521,7 @@ in
         assert host.succeed("cat /root/secret").strip() == SECRET
 
     with subtest("a deleted VM leaves nothing"):
+        host.succeed(berth("vm", "set", "three", "--protected", "off"), timeout=300)
         host.succeed(berth("vm", "delete", "three"), timeout=300)
         host.fail(f"test -e /var/lib/berth/vm/{three.id}")
         host.fail(f"test -e /run/berth/vm/{three.id}")

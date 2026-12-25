@@ -35,6 +35,10 @@ pub struct VmSpec {
     /// What happens then. The VM is stopped when absent, and keeps its disks.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub on_expire: Option<OnExpire>,
+    /// Refuse to delete the VM until this is false. True when absent, except for a VM that is
+    /// deleted at its end or that a guest made.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub protected: Option<bool>,
     pub placement: PlacementSpec,
     /// What the new VM may create itself. Only a creator that holds as much may give it.
     #[serde(skip_serializing_if = "Option::is_none")]

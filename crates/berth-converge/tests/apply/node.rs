@@ -12,8 +12,8 @@ use berth_api::{
 };
 use berth_auth::{
     AclSpec, Creator, DeviceSpec, GrantResolved, GrantSpec, GroupSpec, NodeFacts, Policy,
-    PolicyKind, PolicyObject, PolicySpec, ProjectSpec, RoleSpec, SignerId, SoftwareKey, TokenSpec,
-    UserSpec,
+    PolicyKind, PolicyObject, PolicySpec, Principal, ProjectSpec, RoleSpec, SignerId, SoftwareKey,
+    TokenSpec, UserSpec,
 };
 use berth_client::{Client, ConnectOptions, Context, KeyKind, KeyRef, RequestSigner};
 use berth_fleet_core::NodeAddr;
@@ -70,6 +70,8 @@ pub struct State {
     pub failing_operations: bool,
     pub tombstones: Vec<Value>,
     pub home: Option<NodeId>,
+    /// Whether the client is a person, and not the service that applies the node's own manifest.
+    pub is_person: bool,
     /// The body of the last PUT of each path, dry runs included.
     pub puts: BTreeMap<String, Value>,
     log: Vec<(String, bool)>,
@@ -266,6 +268,19 @@ impl State {
         let collection = COLLECTIONS.iter().find(|(prefix, _)| *prefix == path);
         match (call.method.as_str(), path) {
             ("GET", "/v1/fleet") => Ok((200, self.fleet())),
+            ("GET", "/v1/whoami") => {
+                let service = Principal::Service {
+                    name: call.manager.clone().unwrap(),
+                    node: id(1),
+                };
+                let person = Principal::LocalAdmin {
+                    node: id(1),
+                    uid: 1000,
+                    manifest: None,
+                };
+                let principal = if self.is_person { person } else { service };
+                Ok((200, json!({ "principal": principal, "node": id(1) })))
+            }
             ("GET", "/v1/fleet/roster") => {
                 let mut page = self.head();
                 // Nobody reads the genesis here.
