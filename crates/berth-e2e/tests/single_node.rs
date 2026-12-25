@@ -2,7 +2,7 @@
 //!
 //! The tests named `guest_*` boot real guests. The others run without any, so they show what berthd
 //! does with its records and its host, and not that a VMM works.
-//! fixtures: debian-cloud-image
+//! fixtures: debian-cloud-image guest-image
 #![allow(clippy::unwrap_used)]
 
 mod common;
@@ -23,6 +23,7 @@ use berth_e2e::{Instance, fixture};
 use berth_spec::VmPhase;
 use berth_types::{Labels, Name, UnixMillis, VmId, VmRef};
 use serde_json::{Value, json};
+use tokio::time::{sleep, timeout};
 
 use common::{fails, fake, leaves_nothing, left_of_vms, ok, read, settled, spec_file, start};
 
@@ -307,6 +308,40 @@ async fn boots_stops_and_outlives_berthd(image: &str, extra: Value) {
 async fn guest_debian_boots_stops_and_outlives_berthd() {
     let extra = json!({ "cloudInit": { "hostname": "web", "userData": TELL_BOOT_ID } });
     boots_stops_and_outlives_berthd("debian-cloud-image", extra).await;
+}
+
+#[tokio::test]
+#[ignore = "e2e"]
+async fn guest_with_an_agent_boots_stops_and_outlives_berthd() {
+    boots_stops_and_outlives_berthd("guest-image", json!({})).await;
+}
+
+#[tokio::test]
+#[ignore = "e2e"]
+async fn guest_with_an_agent_lets_the_keys_of_its_spec_in() {
+    let node = start(false).await;
+    let key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBerthTestKeyThatNobodyHasTheOtherHalfOf";
+    let extra = json!({ "cloudInit": { "sshAuthorizedKeys": [key] } });
+    let vm = boot(&node, "guest-image", extra).await;
+    node.wait_console(&vm, "login:").await.unwrap();
+    let look = "until test -e /run/berth/ssh/root; do sleep 0.1; done; cat /run/berth/ssh/root";
+    let look = ["vm", "exec", "web", "--", "timeout", "30", "sh", "-c", look];
+    assert_eq!(ok(&node, &look).await.trim(), key);
+
+    // They are in memory, and only the guest knows that it starts again.
+    let boot_id = node.boot_id(&vm).await.unwrap();
+    let restart = ["vm", "exec", "web", "--", "systemctl", "reboot"];
+    // The guest may be gone before it says how that went.
+    node.berth(&restart).await.unwrap();
+    let is_back = async {
+        while !matches!(node.boot_id(&vm).await, Ok(now) if now != boot_id) {
+            sleep(Duration::from_millis(200)).await;
+        }
+    };
+    timeout(PATIENCE, is_back).await.unwrap();
+    assert_eq!(ok(&node, &look).await.trim(), key);
+    ok(&node, &["vm", "delete", "web"]).await;
+    leaves_nothing(node).await;
 }
 
 #[tokio::test]
