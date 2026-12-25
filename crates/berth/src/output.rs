@@ -65,8 +65,14 @@ pub fn json_line(value: &impl Serialize) -> anyhow::Result<()> {
     raw(format!("{}\n", clean_json(&text)).as_bytes())
 }
 
-/// Says something to a person without mixing it into the output.
+/// Says something to a person without mixing it into the output. Always one line, so a name from
+/// elsewhere cannot make another one that looks as if berth said it.
 pub fn note(text: impl Display) {
+    eprintln!("{}", one_line(&text.to_string()));
+}
+
+/// Like [`note`] for several lines, and only for words of berth itself.
+pub fn explain(text: impl Display) {
     eprintln!("{}", clean(&text.to_string()));
 }
 
@@ -185,10 +191,15 @@ pub fn table(header: &[&str], rows: impl IntoIterator<Item = Vec<String>>) -> St
 
 /// Names and values below each other.
 pub fn fields(fields: &[(&str, String)]) -> anyhow::Result<()> {
-    let width = fields.iter().map(|(name, _)| name.len()).max().unwrap_or(0);
+    // A name can be the key of a map that somebody else wrote.
+    let fields: Vec<_> = (fields.iter())
+        .map(|(name, value)| (one_line(name), one_line(value)))
+        .collect();
+    let widths = fields.iter().map(|(name, _)| name.chars().count());
+    let width = widths.max().unwrap_or(0);
     let mut text = String::new();
     for (name, value) in fields {
-        let _ = writeln!(text, "{name:width$}  {}", one_line(value));
+        let _ = writeln!(text, "{name:width$}  {value}");
     }
     raw(text.as_bytes())
 }

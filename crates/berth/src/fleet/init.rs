@@ -145,14 +145,14 @@ fn print(app: &App, done: &Initialized) -> anyhow::Result<()> {
             ("device key", done.device.file.display().to_string()),
         ])?;
     }
-    output::note(format!(
+    output::explain(format!(
         "\nMove the authority key offline now, for example onto a USB stick that you keep in a \
          drawer:\n  {}\nIt decides who belongs to the fleet, and you need it only to add or \
          remove members.\nThe device key stays here and signs your everyday commands.",
         done.authority.file.display()
     ));
     if !done.current {
-        output::note(format!(
+        output::explain(format!(
             "\nNobody can reach this node from elsewhere yet: it listens on no address and the \
              fleet has no relay. Commands on this machine keep using its socket. Once it can be \
              reached, run `berth context use {}`.",

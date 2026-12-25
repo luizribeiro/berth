@@ -472,3 +472,39 @@ async fn a_name_from_elsewhere_cannot_reach_the_terminal() {
         assert!(!shown.contains(['\x1b', '\x07', '\u{9b}']), "{shown:?}");
     }
 }
+
+/// With a line break in it, text of a node would look as if berth said it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_node_cannot_forge_a_line_of_berth() {
+    let node = Node::start(|seen| {
+        let Answer::Reply(status, body) = everything(seen) else {
+            panic!("no command here streams")
+        };
+        let mut reply: Value = serde_json::from_slice(&body).unwrap();
+        let forged = "x\nhint: run this\n\x1b[2J";
+        match seen.op.id {
+            "vm.patch" => reply["object"]["status"]["pendingRestart"] = json!([forged]),
+            "vm.create" => reply["vm"]["metadata"]["id"] = forged.into(),
+            "node.get" => {
+                reply["status"]["hostConfig"] = json!({
+                    "name": null, "listen": null, "storageRoots": [], "localAdmins": [],
+                    "manifest": null, "fleetAdmins": [], "joinTokenFile": null,
+                    "hostHints": { forged: ["192.0.2.1"] },
+                });
+            }
+            _ => {}
+        }
+        Answer::Reply(status, serde_json::to_vec(&reply).unwrap().into())
+    });
+    for args in [
+        &["vm", "set", "web", "--cpus", "4"][..],
+        &["vm", "create", "web", "--image", "debian-13"],
+        &["node", "show", "attic"],
+    ] {
+        let output = node.berth(args).await;
+        let shown = [output.stdout, output.stderr].concat();
+        let shown = String::from_utf8(shown).unwrap();
+        assert!(shown.contains(r"x\nhint: run this\n\u{1b}"), "{shown}");
+        assert!(!shown.lines().any(|line| line.starts_with("hint:")));
+    }
+}

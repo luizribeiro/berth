@@ -132,7 +132,7 @@ impl Session {
             let _ = timeout(FAREWELL, delivery).await;
         }
         if lost > 0 {
-            output::note(format!(
+            output::explain(format!(
                 "\nthe guest did not read its input, so at least {lost} bytes of it are lost"
             ));
         }

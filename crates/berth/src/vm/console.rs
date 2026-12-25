@@ -58,7 +58,7 @@ pub async fn console(app: &App, options: Console) -> anyhow::Result<()> {
     match session.run(stream).await? {
         End::Signal(signal) => Err(Exit(u8::try_from(by_signal(signal))?).into()),
         End::Left if interactive => {
-            output::note(format!("\nleft the console of {}", which.vm));
+            output::explain(format!("\nleft the console of {}", which.vm));
             Ok(())
         }
         End::Closed => {
