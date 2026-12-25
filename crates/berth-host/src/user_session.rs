@@ -2,6 +2,7 @@
 
 use std::{
     fmt::Write as _,
+    io::{ErrorKind, Write},
     time::{Duration, Instant},
 };
 
@@ -64,8 +65,15 @@ pub fn main(args: UserArgs) -> anyhow::Result<()> {
         } => session.down(stop_vms, purge)?,
         UserCommand::Status { .. } => session.status()?,
     };
-    print!("{said}");
-    Ok(())
+    say(&mut std::io::stdout().lock(), &said)
+}
+
+fn say(out: &mut impl Write, text: &str) -> anyhow::Result<()> {
+    match out.write_all(text.as_bytes()).and_then(|()| out.flush()) {
+        // Whoever reads has seen enough, as `head` does.
+        Err(error) if error.kind() == ErrorKind::BrokenPipe => Ok(()),
+        written => written.context("writing to standard output"),
+    }
 }
 
 struct Session<U: UnitManager> {
@@ -316,6 +324,13 @@ mod tests {
         let said = session(root.path(), "default").up(&programs(root.path()));
         let said = said.unwrap();
         assert!(said.contains("berth --instance default vm list"), "{said}");
+    }
+
+    #[test]
+    fn a_reader_that_has_seen_enough_is_no_failure() {
+        let (reader, mut writer) = std::io::pipe().unwrap();
+        drop(reader);
+        say(&mut writer, "berthd is up\n").unwrap();
     }
 
     #[test]
