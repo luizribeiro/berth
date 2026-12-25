@@ -25,6 +25,16 @@
           postInstall = ''
             wrapProgram $out/bin/berthd --set-default BERTH_BUNDLE ${config.packages.berth-bundle}
           '';
+          # The only library that they need of the compiler's, which are fifty times as large together.
+          postFixup =
+            let
+              inherit (pkgs.stdenv.cc) cc;
+            in
+            ''
+              for program in $(find $out/bin -type f); do
+                patchelf --set-rpath "$(patchelf --print-rpath $program | sed 's|${cc.lib}|${cc.libgcc}|g')" $program
+              done
+            '';
           meta.mainProgram = "berthd";
         };
       };

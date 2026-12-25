@@ -148,7 +148,7 @@ jobs:
           - os: ubuntu-26.04-arm
             packages: >-
               .#berth .#berth-node .#berth-bundle
-              .#checks.aarch64-linux.qemu-parts
+              .#checks.aarch64-linux.node-closure .#checks.aarch64-linux.qemu-parts
           - os: macos-26
             packages: .#berth
     runs-on: ${{ matrix.os }}

@@ -22,6 +22,15 @@
       only = pkgs.callPackage ./bundle/only.nix { };
       qemu = pkgs.callPackage ./bundle/qemu.nix { };
       emulator = qemu.override { tcg = true; };
+      # The directory that they come from has everything twice. For aarch64 the usual files are filled up
+      # with zeros to the 64 MiB each that QEMU wants, which is left to whoever starts a guest there: no
+      # backend does yet.
+      firmware =
+        part: x86_64: aarch64:
+        let
+          file = if pkgs.stdenv.hostPlatform.isAarch64 then "${pkgs.OVMF.fd}/FV/${aarch64}" else x86_64;
+        in
+        pkgs.runCommand "ovmf-${part}.fd" { } "cp ${file} $out";
     in
     {
       packages = lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
@@ -30,14 +39,27 @@
 
         berth-bundle = (pkgs.formats.toml { }).generate "bundle.toml" {
           qemu = lib.getExe config.packages.berth-qemu;
-          vhost-device-vsock = lib.getExe' pkgs.vhost-device-vsock "vhost-device-vsock";
-          passt = lib.getExe' passt "passt";
+          vhost-device-vsock = lib.getExe (
+            only "vhost-device-vsock" pkgs.vhost-device-vsock [ "vhost-device-vsock" ]
+          );
+          # It starts the other one, which has to be beside it, where the processor has AVX2.
+          passt = lib.getExe (
+            only "passt" passt ([ "passt" ] ++ lib.optional pkgs.stdenv.hostPlatform.isx86_64 "passt.avx2")
+          );
           # A running VM keeps the proxy it was started with. Not from berth-node, whose programs
           # refer to this bundle.
-          vmm-proxy = lib.getExe' (berthBuild { crates = [ "berth-vmm-proxy" ]; }) "berth-vmm-proxy";
-          ovmf-code = pkgs.OVMF.firmware;
-          ovmf-vars = pkgs.OVMF.variables;
-          systemctl = lib.getExe' pkgs.systemd "systemctl";
+          vmm-proxy = lib.getExe (
+            only "vmm-proxy" (berthBuild { crates = [ "berth-vmm-proxy" ]; }) [ "berth-vmm-proxy" ]
+          );
+          # The unit that waits for KVM expects udevadm beside it.
+          systemctl = lib.getExe (
+            only "systemctl" pkgs.systemd [
+              "systemctl"
+              "udevadm"
+            ]
+          );
+          ovmf-code = firmware "code" pkgs.OVMF.firmware "QEMU_EFI.fd";
+          ovmf-vars = firmware "vars" pkgs.OVMF.variables "QEMU_VARS.fd";
         };
       };
     };
