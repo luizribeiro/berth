@@ -1,8 +1,8 @@
 use std::{collections::BTreeMap, time::Duration};
 
-use berth_api::{Event, EventQuery, Kind, NoPath, Problem, ops};
+use berth_api::{Event, EventAction, EventQuery, Kind, NoPath, Problem, ops};
 use berth_auth::{ObjectRef, PolicyKind, Privilege, Target};
-use berth_types::{Name, VmId, VmRef, VolumeRef};
+use berth_types::{Name, VmId, VolumeRef};
 use bytes::Bytes;
 use tokio::{sync::mpsc, time::Interval};
 
@@ -25,7 +25,7 @@ struct Watch {
     call: Call,
     project: Option<Name>,
     events: mpsc::Receiver<Event>,
-    /// What was visible once. After a VM is gone nobody else knows whose it was.
+    /// Whose VMs they are, which never changes. After a VM is gone nobody else knows it.
     vms: BTreeMap<VmId, Target>,
     checks: Interval,
     quiet: u32,
@@ -37,10 +37,10 @@ async fn watch(call: Call, _: NoPath, query: EventQuery) -> Result<Reply, Proble
     let vms = call.deps().late.vms()?;
     let events = vms.events(call.principal()?, query).await?;
     let watch = Watch {
-        call,
         project,
         events,
-        vms: BTreeMap::new(),
+        vms: vms.targets().await?,
+        call,
         checks: tokio::time::interval(RECHECK),
         quiet: 0,
     };
@@ -99,15 +99,19 @@ impl Watch {
         Some(match event.kind {
             Kind::Vm => {
                 let id: VmId = event.id.parse().ok()?;
-                let vms = self.call.deps().late.vms().ok()?;
-                let now = vms.target(&VmRef::Id(id), &Name::default_project()).await;
-                let target = match now {
-                    Ok(target) => {
-                        self.vms.insert(id, target.clone());
-                        target
-                    }
-                    Err(_) => (self.vms.remove(&id))
-                        .or_else(|| Some(Target::new_vm(event.project.clone()?, me)))?,
+                if !self.vms.contains_key(&id) {
+                    let vms = self.call.deps().late.vms().ok()?;
+                    self.vms.extend(vms.targets().await.unwrap_or_default());
+                }
+                let known = if event.action == EventAction::Deleted {
+                    self.vms.remove(&id)
+                } else {
+                    self.vms.get(&id).cloned()
+                };
+                // It was gone before the watch began.
+                let target = match known {
+                    Some(target) => target,
+                    None => Target::new_vm(event.project.clone()?, me),
                 };
                 (Privilege::VmRead, target)
             }

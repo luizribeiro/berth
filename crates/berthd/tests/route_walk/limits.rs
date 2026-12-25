@@ -2,9 +2,13 @@ use std::time::{Duration, Instant};
 
 use berth_api::{AuthKind, List, Method, OPS, ProblemCode, Verdict, Vm, ops};
 use berth_auth::{PolicySpec, Privilege, RoleSpec};
+use berth_privd_proto::{CoreRequest, HostRefusal, HostRequest, RefusalKind};
+use berth_transport::send;
 use berth_types::UnixMillis;
 use http::{StatusCode, header::IF_MATCH};
+use http_body_util::{BodyExt, Full};
 use serde_json::{Value, json};
+use tokio::time::timeout;
 
 use crate::world::{Caller, World, acl, code, is_unwritten, present, request, root, user};
 
@@ -286,7 +290,7 @@ async fn a_caller_who_hangs_up_leaves_no_vm_locked() {
         let body = json!({ "name": format!("vm{attempt}"), "spec": { "memory": { "mib": 128 } } });
         let create = world.send(root(), request("POST", "/v1/vms", &body));
         let patience = Duration::from_micros(attempt * 100);
-        let _ = tokio::time::timeout(patience, create).await;
+        let _ = timeout(patience, create).await;
     }
     // They take as long as they take, but one that nobody drives any more gets nowhere.
     let began = Instant::now();
@@ -323,6 +327,50 @@ async fn a_list_asks_the_host_about_all_vms_at_once() {
     assert_eq!(list.items.len(), VMS);
     // The node looks at its VMs by itself, too.
     assert!(asked < VMS, "{asked}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn whoever_follows_events_does_not_ask_the_host_about_each() {
+    const VMS: usize = 12;
+    let world = World::new().await;
+    for n in 0..VMS {
+        world.vm(&format!("vm{n}")).await;
+    }
+    let before = world.host.requests().len();
+    let watch = request("GET", "/v1/events?since=0", &Value::Null).map(Full::new);
+    let reply = send(world.connect(root()), watch).await.unwrap();
+    let mut body = reply.into_body();
+    let mut text = Vec::new();
+    let done = async {
+        while text.windows(9).filter(|part| part == b"succeeded").count() < VMS {
+            let frame = body.frame().await.unwrap().unwrap();
+            text.extend_from_slice(&frame.into_data().unwrap());
+        }
+    };
+    timeout(Duration::from_secs(30), done).await.unwrap();
+    let asked = world.host.requests().len() - before;
+    // The node looks at its VMs by itself, too.
+    assert!(asked < VMS, "{asked}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn events_can_be_followed_while_the_host_does_not_answer() {
+    let world = World::new().await;
+    world.vm("web").await;
+    let is_look =
+        |request: &HostRequest| matches!(request, HostRequest::Core(CoreRequest::UnitStates));
+    // Also for the looks of the node itself.
+    for _ in 0..50 {
+        let restarts = HostRefusal::new(RefusalKind::Io, "it restarts");
+        world.host.refuse_next(is_look, restarts);
+    }
+    let watch = request("GET", "/v1/events?since=0", &Value::Null).map(Full::new);
+    let reply = send(world.connect(root()), watch).await.unwrap();
+    assert_eq!(reply.status(), StatusCode::OK);
+    let frame = timeout(Duration::from_secs(10), reply.into_body().frame()).await;
+    let line = frame.unwrap().unwrap().unwrap().into_data().unwrap();
+    let event: Value = serde_json::from_slice(&line).unwrap();
+    assert_eq!(event["name"], "web");
 }
 
 /// A client that asks for a version and gets a change anyway would overwrite what it never saw.

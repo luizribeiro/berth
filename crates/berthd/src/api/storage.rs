@@ -8,7 +8,7 @@ use berth_api::{
 use berth_auth::{Permit, Privilege, Target};
 use berth_service::{BoxRead, ImportImage, WriteOptions, any_image};
 use berth_spec::{ImageRef, code};
-use berth_types::{Name, VmRef, VolumeRef};
+use berth_types::{Name, VolumeRef};
 use bytes::Bytes;
 use http_body_util::BodyExt;
 use hyper::body::Incoming;
@@ -50,18 +50,25 @@ impl Call {
         self.permit(target, Also::uses(&uses)).await
     }
 
-    /// Whoever may see an image learns only of those of its VMs that it may see as well.
     async fn with_known_users(&self, mut image: Image) -> Result<Image, Problem> {
-        let vms = self.deps().late.vms()?;
-        let mut known = Vec::new();
-        for vm in std::mem::take(&mut image.status.used_by) {
-            let target = vms.target(&VmRef::Id(vm), &Name::default_project()).await;
-            if target.is_ok_and(|target| self.has(Privilege::VmRead, &target)) {
-                known.push(vm);
-            }
-        }
-        image.status.used_by = known;
+        self.show_known_users(std::slice::from_mut(&mut image))
+            .await?;
         Ok(image)
+    }
+
+    /// Whoever may see an image learns only of those of its VMs that it may see as well.
+    async fn show_known_users(&self, images: &mut [Image]) -> Result<(), Problem> {
+        if images.iter().all(|image| image.status.used_by.is_empty()) {
+            return Ok(());
+        }
+        let vms = self.deps().late.vms()?.targets().await?;
+        for image in images {
+            image.status.used_by.retain(|vm| {
+                let target = vms.get(vm);
+                target.is_some_and(|target| self.has(Privilege::VmRead, target))
+            });
+        }
+        Ok(())
     }
 }
 
@@ -72,18 +79,10 @@ async fn images(
     _: NoBody,
 ) -> Result<List<Image>, Problem> {
     call.audit_list().await?;
-    let images = call
-        .deps()
-        .late
-        .storage()?
-        .images(call.principal()?)
-        .await?;
-    let mut items = Vec::new();
-    for image in images {
-        if call.may(&Target::image(image.metadata.name.clone(), call.me())) {
-            items.push(call.with_known_users(image).await?);
-        }
-    }
+    let storage = call.deps().late.storage()?;
+    let mut items = storage.images(call.principal()?).await?;
+    items.retain(|image| call.may(&Target::image(image.metadata.name.clone(), call.me())));
+    call.show_known_users(&mut items).await?;
     let is_from = |image: &Image, node| image.status.node == node;
     let unreachable = call.ask_others(query.local, &mut items, is_from).await?;
     Ok(List { items, unreachable })
