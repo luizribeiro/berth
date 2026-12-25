@@ -1,42 +1,195 @@
-use std::collections::{BTreeMap, BTreeSet};
+//! Finds a node for a new VM, and creates it there exactly once.
 
-use async_trait::async_trait;
-use berth_api::{CreateVm, PlanReply, PlanRequest, Problem, ProblemCode, VmCreated};
-use berth_auth::{Permit, Principal, RequestTarget};
+use std::{
+    collections::BTreeMap,
+    future::Future,
+    pin::Pin,
+    sync::{Arc, PoisonError, Weak},
+    time::Duration,
+};
+
+use berth_api::{
+    CommitRequest, CreateVm, NoBody, NoPath, OutcomeRequest, PlanReply, PlanRequest, Problem,
+    ProblemCode, ReleaseRequest, VmCreated,
+    ops::{
+        NODERPC_ADVERT, NODERPC_COMMIT, NODERPC_CREATED, NODERPC_OUTCOME, NODERPC_QUOTE,
+        NODERPC_RELEASE, NODERPC_RESERVE,
+    },
+};
+use berth_auth::{Permit, Principal, RequestTarget, Signed, Target};
 use berth_fleet_core::{
     CallerEvidence, Candidate, CommitReply, Coordinator, CoordinatorIn, CoordinatorOut, Lost,
-    PlacementAsk, PlacementOutcome, QuoteRequest, Refusal, RefusalClass, Requirements,
-    ReserveRequest, decide, requirements,
+    NodeAdvert, NodeRecord, OutcomeReply, PlacementAsk, PlacementOutcome, QuoteReply, QuoteRequest,
+    REPLY_DEADLINE, RESERVATION_TTL, Refusal, RefusalClass, Reservation, ReserveReply,
+    ReserveRequest, VmRecord, decide, requirements,
 };
-use berth_service::{PlacementService, failpoint, settings};
-use berth_spec::VmSpec;
-use berth_types::{Blake3, Bytes64, Millis, Name, NodeId};
+use berth_service::{failpoint, settings};
+use berth_spec::{CompleteSpec, VmSpec};
+use berth_store::Expect;
+use berth_types::{Blake3, Bytes64, Millis, Name, NodeId, ReservationId, UnixMillis, VmId, VmRef};
+use futures_util::{
+    StreamExt as _,
+    future::{join_all, try_join_all},
+    stream::FuturesUnordered,
+};
+use tokio::{
+    sync::Mutex,
+    time::{MissedTickBehavior, interval, sleep},
+};
 
-use crate::{FleetNode, Handle};
+use crate::{
+    FleetNode,
+    errors::internal,
+    peers::CallError,
+    records::{AbortRecord, CommitRecord, CommitState, forget},
+};
 
-#[async_trait]
-impl PlacementService for Handle {
-    async fn plan(&self, permit: &Permit, request: PlanRequest) -> Result<PlanReply, Problem> {
-        permit.require("placement.plan")?;
-        let names: BTreeSet<_> = request.spec.image_names().cloned().collect();
+/// A little longer than the coordinator waits, so that it sees the reason and not only a silence.
+const REPLY: Duration = Duration::from_millis(REPLY_DEADLINE.0 + 500);
+const CREATED: Duration = Duration::from_secs(10);
+/// How long a commit can still be on its way. After this, a node without the VM will never have it.
+const SETTLED: Millis = Millis(4 * RESERVATION_TTL.0);
+/// How long a repeated create is sent to the node that got the first one.
+const REMEMBERED: Millis = Millis(24 * 60 * 60 * 1000);
+const SWEEP: Duration = Duration::from_secs(5);
+
+/// One create, whoever repeats it.
+struct Placing<'a> {
+    permit: &'a Permit,
+    caller: &'a Principal,
+    ask: PlacementAsk,
+    quote: QuoteRequest,
+    reserve: ReserveRequest,
+}
+
+impl Placing<'_> {
+    fn is_leased(&self) -> bool {
+        self.reserve.evidence.lease.is_some()
+    }
+
+    fn commit(&self, node: NodeId, state: CommitState, at: UnixMillis) -> CommitRecord {
+        CommitRecord {
+            vm: self.ask.vm,
+            create: self.ask.create,
+            caller: self.caller.clone(),
+            node,
+            at,
+            state,
+            leased: self.is_leased(),
+        }
+    }
+}
+
+/// Answers with what became of a commit.
+enum Fate {
+    Placed(Signed<VmRecord>),
+    /// The node does not have the VM and will not get it.
+    Gone,
+    Unknown(String),
+}
+
+fn unknown(node: &dyn std::fmt::Display, why: &str) -> Problem {
+    let detail = format!("the node {node} did not say whether it created the VM: {why}");
+    Problem::new(ProblemCode::OutcomeUnknown, detail)
+        .with_hint("send the same request again to find out")
+}
+
+impl FleetNode {
+    pub(crate) async fn explain(
+        &self,
+        permit: &Permit,
+        request: PlanRequest,
+    ) -> Result<PlanReply, Problem> {
+        let spec = &request.spec;
+        let caller = permit.principal();
+        let caller = caller.ok_or_else(|| internal("nobody asks for this plan"))?;
+        let names = spec
+            .image_names()
+            .cloned()
+            .collect::<std::collections::BTreeSet<_>>();
         let pins = if names.is_empty() {
             BTreeMap::new()
         } else {
             self.deps.late.storage()?.pin_images(&names).await?
         };
-        let candidate = self.candidate().await;
-        let requirements = self.requirements(permit, &request.spec, &request.project)?;
-        let candidates = [candidate];
-        let decision = decide(
-            &requirements,
-            &request.spec.placement,
-            &candidates,
-            &self.replica.roster(),
-        );
+        let facts = self.image_facts(spec, &pins, caller).await?;
+        let completed = self.completed(caller, spec, &request.project)?;
+        let requirements = requirements(&completed, &facts);
+        let placement = &completed.placement;
+        let near = placement.prefer.near.as_ref();
+        let near = self.near(caller, &request.project, near).await;
+        let failures = self.peers.recent_failures();
+        let others = self.peers.others();
+        let asked = others.iter().map(|node| self.offer_of(node));
+        let (own, offers) = tokio::join!(self.own_offer(), join_all(asked));
+        let ids = [self.deps.node.id]
+            .into_iter()
+            .chain(others.iter().map(|node| node.id));
+        let candidates: Vec<_> = ids
+            .zip([own].into_iter().chain(offers))
+            .map(|(node, (offer, rtt))| Candidate {
+                node,
+                offer,
+                rtt: near.map_or(Some(rtt), |near| (near == node).then_some(Millis(0))),
+                recent_failures: failures.get(&node).copied().unwrap_or(0),
+            })
+            .collect();
+        let roster = self.replica.roster();
+        let decision = decide(&requirements, placement, &candidates, &roster);
         Ok(PlanReply { decision, pins })
     }
 
-    async fn create(
+    /// Every node fills in a spec by itself, so this comes to what the chosen one will make of it.
+    fn completed(
+        &self,
+        caller: &Principal,
+        spec: &VmSpec,
+        project: &Name,
+    ) -> Result<CompleteSpec, Problem> {
+        let roster = self.replica.roster();
+        let context = roster.auth(self.deps.node.id, self.deps.clock.now());
+        Ok(settings::complete_for(&context, caller, spec, project)?.spec)
+    }
+
+    async fn own_offer(&self) -> (Result<NodeAdvert, String>, Millis) {
+        let advert = async {
+            let advert = self.deps.late.admission()?.advert().await?;
+            Ok::<_, Problem>(advert.verify(&self.deps.node.signer.public())?.into_inner())
+        };
+        (advert.await.map_err(|problem| problem.detail), Millis(0))
+    }
+
+    async fn offer_of(&self, node: &NodeRecord) -> (Result<NodeAdvert, String>, Millis) {
+        let clock = &self.deps.clock;
+        let asked = clock.monotonic();
+        let within = self.quote_timeout();
+        let reply = (self.peers).call(node, &NODERPC_ADVERT, &NoPath {}, &NoBody, within);
+        let reply = reply.await;
+        let rtt = clock.monotonic().saturating_sub(asked);
+        let offer = match reply {
+            Ok(reply) => {
+                (self.peers.learn_advert(node, &reply.advert)).map_err(|problem| problem.detail)
+            }
+            Err(error) => Err(format!("did not answer: {error}")),
+        };
+        (offer, rtt)
+    }
+
+    /// The node with the VM that the new one should be close to. A preference ends no request, and
+    /// the plan must not tell whether there is a VM that the caller may not see.
+    async fn near(&self, caller: &Principal, project: &Name, vm: Option<&Name>) -> Option<NodeId> {
+        let found = self.find_vm(&VmRef::Name(vm?.clone()), project).await;
+        let record = found.ok()?.peek_unverified().ok()?;
+        let target = Target::vm(record.vm, record.node, record.project, record.chain);
+        self.may_see(caller, &target).ok()?;
+        Some(record.node)
+    }
+
+    fn quote_timeout(&self) -> Duration {
+        Duration::from_millis(self.quote_deadline.0)
+    }
+
+    pub(crate) async fn create_vm(
         &self,
         permit: &Permit,
         request: CreateVm,
@@ -44,195 +197,533 @@ impl PlacementService for Handle {
         evidence: CallerEvidence,
         manager: Option<Name>,
     ) -> Result<VmCreated, Problem> {
-        if manager.is_some() {
-            return Err(Problem::not_implemented("creating managed VMs"));
+        let vm = request
+            .id
+            .ok_or_else(|| internal("a create reached placement without an id"))?;
+        let is_leased = evidence.lease.is_some();
+        let created = self.try_create(vm, permit, request, body, evidence, manager);
+        let created = created.await;
+        let is_used =
+            (created.as_ref()).is_ok_and(|created| created.vm.metadata.id == vm.to_string());
+        if is_leased && !is_used {
+            self.return_lease(vm).await;
         }
-        let vm = request.id.ok_or_else(|| {
-            Problem::new(
-                ProblemCode::Internal,
-                "a create reached placement without an id",
-            )
-        })?;
+        created
+    }
+
+    async fn try_create(
+        &self,
+        vm: VmId,
+        permit: &Permit,
+        request: CreateVm,
+        body: Vec<u8>,
+        evidence: CallerEvidence,
+        manager: Option<Name>,
+    ) -> Result<VmCreated, Problem> {
+        if manager.is_some() {
+            return Err(Problem::not_implemented("placing a VM for a manager"));
+        }
+        let caller = permit.principal();
+        let caller = caller.ok_or_else(|| internal("nobody asks for this VM"))?;
         let RequestTarget::Place { nodes, .. } = evidence.proof.peek_unverified()?.target else {
-            return Err(Problem::new(
-                ProblemCode::Invalid,
-                "the request names no nodes that may run the VM",
-            ));
+            let detail = "the request names no nodes that may run the VM";
+            return Err(Problem::new(ProblemCode::Invalid, detail));
         };
         let create = Blake3::of(&body);
-        let requirements = self.requirements(permit, &request.spec, &request.project)?;
-        let ask = PlacementAsk {
-            vm,
-            create,
-            nodes,
-            requirements,
-            placement: request.spec.placement.clone(),
-            near: None,
-            recent_failures: BTreeMap::new(),
+        let facts = (self.image_facts(&request.spec, &request.pins, caller)).await?;
+        let completed = self.completed(caller, &request.spec, &request.project)?;
+        let requirements = requirements(&completed, &facts);
+        let placement = completed.placement.clone();
+        let near = placement.prefer.near.as_ref();
+        let near = self.near(caller, &request.project, near).await;
+        let placing = Placing {
+            permit,
+            caller,
+            ask: PlacementAsk {
+                vm,
+                create,
+                nodes,
+                requirements,
+                placement,
+                near,
+                recent_failures: self.peers.recent_failures(),
+            },
+            quote: QuoteRequest {
+                vm,
+                create,
+                evidence: evidence.clone(),
+            },
+            reserve: ReserveRequest {
+                vm,
+                create: Bytes64(body),
+                evidence,
+                manager: None,
+            },
         };
-        let quote = QuoteRequest {
-            vm,
-            create,
-            evidence: evidence.clone(),
-        };
-        let reserve = ReserveRequest {
-            vm,
-            create: Bytes64(body),
-            evidence,
-            manager,
-        };
-        self.place(permit, ask, quote, reserve).await
+        self.create_once(placing).await
     }
 
-    async fn managed(
-        &self,
-        _manager: &Name,
-        _project: &Name,
-        _name: &Name,
-    ) -> Result<NodeId, Problem> {
-        Err(Problem::not_implemented("placement.managed"))
+    fn gate(&self, key: String) -> Arc<Mutex<()>> {
+        let mut gates = self.gates.lock().unwrap_or_else(PoisonError::into_inner);
+        gates.retain(|_, gate| Arc::strong_count(gate) > 1);
+        gates.entry(key).or_default().clone()
     }
-}
 
-/// What to do about a node that is not this one, until requests go between nodes.
-fn elsewhere<T>(node: NodeId) -> Result<T, Lost> {
-    Err(Lost(format!("this version cannot reach the node {node}")))
-}
+    /// Only whoever holds this decides what becomes of the VM, and writes its commit record.
+    fn gate_of(&self, vm: VmId) -> Arc<Mutex<()>> {
+        self.gate(format!("vm/{vm}"))
+    }
 
-fn caller(permit: &Permit) -> Result<&Principal, Problem> {
-    let caller = permit.principal();
-    caller.ok_or_else(|| Problem::new(ProblemCode::Internal, "nobody asks for this VM"))
-}
-
-impl FleetNode {
-    async fn candidate(&self) -> Candidate {
-        let own_key = self.deps.node.signer.public();
-        let advert = async {
-            let advert = self.deps.late.admission()?.advert().await?;
-            Ok::<_, Problem>(advert.verify(&own_key)?.into_inner())
-        };
-        Candidate {
-            node: self.deps.node.id,
-            offer: advert.await.map_err(|problem| problem.detail),
-            rtt: Some(Millis(0)),
-            recent_failures: 0,
+    /// Creates the VM unless an earlier request with the same id did.
+    async fn create_once(&self, placing: Placing<'_>) -> Result<VmCreated, Problem> {
+        let vm = placing.ask.vm;
+        // A caller that got no answer in time repeats the request while the first one still runs.
+        let _one_at_a_time = self.gate_of(vm).lock_owned().await;
+        if let Some(before) = self.commit_of(vm).await? {
+            match self.fate(&before).await {
+                Fate::Placed(_)
+                    if (&before.caller, before.create) != (placing.caller, placing.ask.create) =>
+                {
+                    return Err(conflict());
+                }
+                Fate::Placed(record) => return self.finish(&placing, record).await,
+                // Somebody has deleted it since, and a request creates only one VM.
+                Fate::Gone if before.state == CommitState::Placed => return Err(conflict()),
+                Fate::Gone => self.forget_commit(vm).await?,
+                Fate::Unknown(why) => return Err(unknown(&before.node, &why)),
+            }
         }
+        let record = placed(self.place(&placing).await?)?;
+        self.finish(&placing, record).await
     }
 
-    fn requirements(
+    async fn finish(
         &self,
-        permit: &Permit,
-        spec: &VmSpec,
-        project: &Name,
-    ) -> Result<Requirements, Problem> {
-        if spec.placement.prefer.near.is_some() {
-            return Err(Problem::not_implemented("placing a VM near another one"));
-        }
-        let roster = self.replica.roster();
-        let context = roster.auth(self.deps.node.id, self.deps.clock.now());
-        let completed = settings::complete_for(&context, caller(permit)?, spec, project)?;
-        Ok(requirements(&completed.spec, &BTreeMap::new()))
-    }
-
-    /// Feeds the coordinator with the answers of this node. Its admission runs in this process, so
-    /// an error of it before the commit says that nothing was promised.
-    async fn place(
-        &self,
-        permit: &Permit,
-        ask: PlacementAsk,
-        quote: QuoteRequest,
-        reserve: ReserveRequest,
+        placing: &Placing<'_>,
+        record: Signed<VmRecord>,
     ) -> Result<VmCreated, Problem> {
-        let (me, vm) = (self.deps.node.id, ask.vm);
-        let admission = self.deps.late.admission()?;
-        let caller = caller(permit)?;
+        let node = record.peek_unverified()?.node;
+        let mut state = CommitState::Placed;
+        if placing.is_leased()
+            && let Err(problem) = self.deps.late.workload()?.settle(record).await
+        {
+            // The sweep tells the home node later.
+            state = CommitState::Sent;
+            tracing::warn!(vm = %placing.ask.vm, detail = %problem.detail, "cannot settle a lease");
+        }
+        let now = self.deps.clock.now();
+        self.note_commit(placing.commit(node, state, now)).await?;
+        failpoint!("place.after_commit");
+        self.created_at(node, &placing.reserve).await
+    }
+
+    async fn created_at(
+        &self,
+        node: NodeId,
+        request: &ReserveRequest,
+    ) -> Result<VmCreated, Problem> {
+        if node == self.deps.node.id {
+            return self.deps.late.admission()?.created(request.vm).await;
+        }
+        let record = self.peers.node(&node)?;
+        let reply = (self.peers).call(&record, &NODERPC_CREATED, &NoPath {}, request, CREATED);
+        reply.await.map_err(|error| match error {
+            // The VM is there, only the signature is too old to ask for it.
+            CallError::Refused(problem) if problem.status != 401 => *problem,
+            error => unknown(&record.name, &error.to_string()),
+        })
+    }
+
+    /// Gives back what the home node set aside for a VM that was not created.
+    async fn return_lease(&self, vm: VmId) {
+        let released = async {
+            let _one_at_a_time = self.gate_of(vm).lock_owned().await;
+            // Then the VM may exist, and the sweep finds out.
+            if self.commit_of(vm).await?.is_some() {
+                return Ok(());
+            }
+            self.deps.late.workload()?.release(vm).await
+        };
+        if let Err(problem) = released.await {
+            tracing::warn!(%vm, detail = %problem.detail, "cannot give a lease back");
+        }
+    }
+
+    async fn commit_of(&self, vm: VmId) -> Result<Option<CommitRecord>, Problem> {
+        let key = vm.to_string();
+        let commit = self.deps.store.read(move |tx| tx.get::<CommitRecord>(&key));
+        Ok(commit.await?.map(|row| row.record))
+    }
+
+    async fn note_commit(&self, record: CommitRecord) -> Result<(), Problem> {
+        let written = self
+            .deps
+            .store
+            .write(move |tx| tx.put(&record, Expect::Any));
+        Ok(written.await.map(drop)?)
+    }
+
+    async fn forget_commit(&self, vm: VmId) -> Result<(), Problem> {
+        let key = vm.to_string();
+        let deleted = (self.deps.store).write(move |tx| forget::<CommitRecord>(tx, &key));
+        Ok(deleted.await?)
+    }
+
+    /// What became of a commit. The node that got it is the only one that can know.
+    async fn fate(&self, commit: &CommitRecord) -> Fate {
+        // An answer is as old as the question, and the commit may have arrived since.
+        let is_settled = commit.at.after(SETTLED) < self.deps.clock.now();
+        match self.ask_outcome(commit.node, commit.vm).await {
+            Ok(OutcomeReply::Committed(record)) => match self.own_or_peer(commit.node) {
+                Some(node)
+                    if (self.check_record(&node, &record))
+                        .is_ok_and(|content| content.vm == commit.vm) =>
+                {
+                    Fate::Placed(record)
+                }
+                _ => Fate::Unknown("it sent a record that is not valid".to_owned()),
+            },
+            // A commit takes as long as it takes to copy an image.
+            Ok(OutcomeReply::Reserved) => Fate::Unknown("it is not finished".to_owned()),
+            Ok(_) if is_settled || commit.state == CommitState::Placed => Fate::Gone,
+            Ok(_) => Fate::Unknown("the request may still arrive".to_owned()),
+            // It took its VMs along, or they went with it.
+            Err(_) if self.own_or_peer(commit.node).is_none() => Fate::Gone,
+            Err(Lost(why)) => Fate::Unknown(why),
+        }
+    }
+
+    fn own_or_peer(&self, node: NodeId) -> Option<NodeRecord> {
+        self.replica.roster().node(&node).cloned()
+    }
+
+    /// Runs the coordinator until it has an outcome. An answer that comes after that is dropped, and
+    /// what it reserved lapses.
+    async fn place(&self, placing: &Placing<'_>) -> Result<PlacementOutcome, Problem> {
         let clock = &self.deps.clock;
-        let mut coordinator = Coordinator::new(ask, self.replica.roster());
+        let vm = placing.ask.vm;
+        let mut coordinator = Coordinator::new(placing.ask.clone(), self.replica.roster())
+            .with_quote_deadline(self.quote_deadline);
         let mut todo = coordinator.step(clock.monotonic(), CoordinatorIn::Tick);
+        let mut asked: FuturesUnordered<Pin<Box<dyn Future<Output = CoordinatorIn> + Send + '_>>> =
+            FuturesUnordered::new();
         let mut wake_at = None;
         loop {
-            let mut answers = Vec::new();
             for out in std::mem::take(&mut todo) {
                 match out {
-                    CoordinatorOut::Quote(node) => {
-                        let reply = if node == me {
-                            Ok(admission.quote(caller, quote.clone()).await?)
-                        } else {
-                            elsewhere(node)
-                        };
-                        answers.push(CoordinatorIn::Quote(node, reply));
-                    }
+                    CoordinatorOut::Quote(node) => asked.push(Box::pin(async move {
+                        CoordinatorIn::Quote(node, self.ask_quote(node, placing).await)
+                    })),
                     CoordinatorOut::Reserve(node) => {
                         failpoint!("place.after_decide");
-                        let reply = if node == me {
-                            Ok(admission.reserve(permit, reserve.clone()).await?)
-                        } else {
-                            elsewhere(node)
-                        };
-                        answers.push(CoordinatorIn::Reserve(node, reply));
+                        asked.push(Box::pin(async move {
+                            CoordinatorIn::Reserve(node, self.ask_reserve(node, placing).await)
+                        }));
                     }
                     CoordinatorOut::Commit(node, reservation) => {
                         failpoint!("place.after_reserve");
-                        let reply = if node == me {
-                            admission.commit(reservation).await.or_else(refused)
-                        } else {
-                            elsewhere(node)
-                        };
-                        answers.push(CoordinatorIn::Commit(node, reply));
+                        self.note_commit(placing.commit(node, CommitState::Sent, clock.now()))
+                            .await?;
+                        asked.push(Box::pin(async move {
+                            CoordinatorIn::Commit(node, self.ask_commit(node, reservation).await)
+                        }));
                     }
-                    CoordinatorOut::Release(node, id) if node == me => {
-                        admission.release(id, vm).await?;
+                    CoordinatorOut::Release(node, reservation) => {
+                        // It lapses anyway, and this placement goes on without it.
+                        if let Err(problem) = self.give_back(node, reservation, vm).await {
+                            let detail = problem.detail;
+                            tracing::warn!(%node, %vm, %detail, "cannot give a reservation back");
+                        }
                     }
-                    CoordinatorOut::Release(..) => {}
-                    CoordinatorOut::AskOutcome(node) => {
-                        let reply = if node == me {
-                            let outcome = admission.outcome(vm).await;
-                            outcome.map_err(|problem| Lost(problem.detail))
-                        } else {
-                            elsewhere(node)
-                        };
-                        answers.push(CoordinatorIn::Outcome(node, reply));
-                    }
+                    CoordinatorOut::AskOutcome(node) => asked.push(Box::pin(async move {
+                        CoordinatorIn::Outcome(node, self.ask_outcome(node, vm).await)
+                    })),
                     CoordinatorOut::WakeAt(at) => wake_at = Some(at),
-                    CoordinatorOut::Finished(outcome) => {
-                        placed(outcome)?;
-                        failpoint!("place.after_commit");
-                        return admission.created(vm).await;
-                    }
+                    CoordinatorOut::Finished(outcome) => return Ok(outcome),
                 }
             }
-            if answers.is_empty() {
-                let at = wake_at.take().ok_or_else(|| {
-                    Problem::new(ProblemCode::Internal, "the placement waits for nothing")
-                })?;
-                let wait = at.saturating_sub(clock.monotonic());
-                tokio::time::sleep(std::time::Duration::from_millis(wait.0)).await;
-                answers.push(CoordinatorIn::Tick);
+            let at = wake_at.ok_or_else(|| internal("the placement waits for nothing"))?;
+            let wait = Duration::from_millis(at.saturating_sub(clock.monotonic()).0);
+            let input = tokio::select! {
+                Some(answer) = asked.next() => answer,
+                () = sleep(wait) => CoordinatorIn::Tick,
+            };
+            // The node says that nothing was created, so the next one may be asked.
+            if let CoordinatorIn::Commit(_, Ok(CommitReply::Refuse(_) | CommitReply::Expired)) =
+                &input
+            {
+                self.forget_commit(vm).await?;
             }
-            for answer in answers {
-                todo.extend(coordinator.step(clock.monotonic(), answer));
+            todo = coordinator.step(clock.monotonic(), input);
+        }
+    }
+
+    fn peer(&self, node: NodeId) -> Result<NodeRecord, Lost> {
+        self.own_or_peer(node)
+            .ok_or_else(|| Lost("it is not in the fleet".to_owned()))
+    }
+
+    async fn ask_quote(&self, node: NodeId, placing: &Placing<'_>) -> Result<QuoteReply, Lost> {
+        if node == self.deps.node.id {
+            let quote = async {
+                let admission = self.deps.late.admission()?;
+                admission.quote(placing.caller, placing.quote.clone()).await
+            };
+            return quote.await.map_err(|problem| Lost(problem.detail));
+        }
+        let peer = self.peer(node)?;
+        let (ask, within) = (&placing.quote, self.quote_timeout());
+        let reply = (self.peers).call(&peer, &NODERPC_QUOTE, &NoPath {}, ask, within);
+        let reply = reply.await?;
+        if let QuoteReply::Offer { advert } = &reply
+            && let Err(problem) = self.peers.learn_advert(&peer, advert)
+        {
+            return Err(Lost(problem.detail));
+        }
+        Ok(reply)
+    }
+
+    async fn ask_reserve(&self, node: NodeId, placing: &Placing<'_>) -> Result<ReserveReply, Lost> {
+        let ask = &placing.reserve;
+        let refused = |problem: Problem| {
+            let class = match (problem.code, problem.status) {
+                // Another node may have another backend, or a later version of berth.
+                (ProblemCode::Unsupported, _) => RefusalClass::Unsupported,
+                // Whatever is wrong with the request is wrong for every node.
+                (_, 400 | 422) => RefusalClass::Invalid,
+                _ => RefusalClass::Internal,
+            };
+            Ok(ReserveReply::Refuse(Refusal {
+                class,
+                reason: problem.detail,
+                field: None,
+                unsupported: problem.fields,
+            }))
+        };
+        if node == self.deps.node.id {
+            let reserve = async {
+                let admission = self.deps.late.admission()?;
+                admission.reserve(placing.permit, ask.clone()).await
+            };
+            return reserve.await.or_else(refused);
+        }
+        let peer = self.peer(node)?;
+        match (self
+            .peers
+            .call(&peer, &NODERPC_RESERVE, &NoPath {}, ask, REPLY))
+        .await
+        {
+            Err(CallError::Refused(problem)) => refused(*problem),
+            reply => Ok(reply?),
+        }
+    }
+
+    async fn ask_commit(
+        &self,
+        node: NodeId,
+        reservation: Signed<Reservation>,
+    ) -> Result<CommitReply, Lost> {
+        // Certain, and not a lost answer: a commit that fails stores nothing.
+        let refused = |class, reason| {
+            Ok(CommitReply::Refuse(Refusal {
+                class,
+                reason,
+                field: None,
+                unsupported: Vec::new(),
+            }))
+        };
+        if node == self.deps.node.id {
+            let commit = async { self.deps.late.admission()?.commit(reservation).await };
+            return commit.await.or_else(|problem| {
+                let class = match problem.code {
+                    ProblemCode::AlreadyExists => RefusalClass::Invalid,
+                    _ => RefusalClass::Internal,
+                };
+                refused(class, problem.detail)
+            });
+        }
+        let peer = self.peer(node)?;
+        let ask = CommitRequest { reservation };
+        match (self
+            .peers
+            .call(&peer, &NODERPC_COMMIT, &NoPath {}, &ask, REPLY))
+        .await
+        {
+            Err(CallError::Unsent(why)) => refused(RefusalClass::Internal, why),
+            reply => Ok(reply?),
+        }
+    }
+
+    async fn ask_outcome(&self, node: NodeId, vm: VmId) -> Result<OutcomeReply, Lost> {
+        if node == self.deps.node.id {
+            let outcome = async { self.deps.late.admission()?.outcome(vm).await };
+            return outcome.await.map_err(|problem| Lost(problem.detail));
+        }
+        let peer = self.peer(node)?;
+        let ask = OutcomeRequest { vm };
+        Ok((self
+            .peers
+            .call(&peer, &NODERPC_OUTCOME, &NoPath {}, &ask, REPLY))
+        .await?)
+    }
+
+    /// Writes down first that the reservation has to go back, so that a crash does not keep the
+    /// capacity of another node.
+    async fn give_back(
+        &self,
+        node: NodeId,
+        reservation: ReservationId,
+        vm: VmId,
+    ) -> Result<(), Problem> {
+        if node == self.deps.node.id {
+            return self.deps.late.admission()?.release(reservation, vm).await;
+        }
+        let record = AbortRecord {
+            reservation,
+            vm,
+            node,
+            lapses_at: self.deps.clock.now().after(RESERVATION_TTL),
+        };
+        let written = self
+            .deps
+            .store
+            .write(move |tx| tx.put(&record, Expect::Any));
+        written.await?;
+        self.sweep_soon.notify_one();
+        Ok(())
+    }
+
+    async fn sweep_aborts(&self, now: UnixMillis) -> Result<(), Problem> {
+        let aborts = self.deps.store.read(|tx| tx.list::<AbortRecord>()).await?;
+        // At once, so that nodes that are away do not hold up what is meant for the others.
+        try_join_all(
+            aborts
+                .into_iter()
+                .map(|row| self.sweep_abort(row.record, now)),
+        )
+        .await?;
+        Ok(())
+    }
+
+    async fn sweep_abort(&self, abort: AbortRecord, now: UnixMillis) -> Result<(), Problem> {
+        let is_done = abort.lapses_at <= now
+            || match self.own_or_peer(abort.node) {
+                None => true,
+                Some(peer) => {
+                    let ask = ReleaseRequest {
+                        reservation: abort.reservation,
+                        vm: abort.vm,
+                    };
+                    let call = &NODERPC_RELEASE;
+                    let released = self.peers.call(&peer, call, &NoPath {}, &ask, REPLY);
+                    !matches!(
+                        released.await,
+                        Err(CallError::Unsent(_) | CallError::Unanswered(_))
+                    )
+                }
+            };
+        if is_done {
+            let key = abort.reservation.to_string();
+            let forgotten = (self.deps.store).write(move |tx| forget::<AbortRecord>(tx, &key));
+            forgotten.await?;
+        }
+        Ok(())
+    }
+
+    /// Finds out about commits without an answer, so that a guest's capacity does not stay taken.
+    async fn sweep_commits(&self, now: UnixMillis) -> Result<(), Problem> {
+        let commits = self.deps.store.read(|tx| tx.list::<CommitRecord>()).await?;
+        let commits = commits.into_iter().map(|row| row.record);
+        let due = commits.filter(|commit| is_due(commit, now));
+        join_all(due.map(async |commit| {
+            // Whoever is creating the VM asks for itself what became of the commit.
+            let Ok(_alone) = self.gate_of(commit.vm).try_lock_owned() else {
+                return;
+            };
+            if let Err(problem) = self.close_commit(commit.vm, now).await {
+                let detail = problem.detail;
+                tracing::warn!(vm = %commit.vm, %detail, "cannot finish a placement");
             }
+        }))
+        .await;
+        Ok(())
+    }
+
+    /// The caller holds the gate of the VM.
+    async fn close_commit(&self, vm: VmId, now: UnixMillis) -> Result<(), Problem> {
+        let commit = self.commit_of(vm).await?;
+        let Some(commit) = commit.filter(|commit| is_due(commit, now)) else {
+            return Ok(());
+        };
+        if commit.state == CommitState::Placed {
+            return self.forget_commit(vm).await;
+        }
+        match self.fate(&commit).await {
+            Fate::Placed(record) => {
+                if commit.leased {
+                    self.deps.late.workload()?.settle(record).await?;
+                }
+                self.note_commit(CommitRecord {
+                    at: now,
+                    state: CommitState::Placed,
+                    ..commit
+                })
+                .await
+            }
+            Fate::Gone => {
+                if commit.leased {
+                    self.deps.late.workload()?.release(commit.vm).await?;
+                }
+                self.forget_commit(commit.vm).await
+            }
+            Fate::Unknown(_) => Ok(()),
         }
     }
 }
 
-/// A commit that failed in this process stored nothing, which is certain and not a lost answer.
-fn refused(problem: Problem) -> Result<CommitReply, Lost> {
-    let class = match problem.code {
-        ProblemCode::AlreadyExists => RefusalClass::Invalid,
-        _ => RefusalClass::Internal,
+/// Finishes what placements left behind, also those of an earlier run of berthd.
+pub async fn run(node: Weak<FleetNode>) {
+    let Some(soon) = node.upgrade().map(|node| node.sweep_soon.clone()) else {
+        return;
     };
-    Ok(CommitReply::Refuse(Refusal {
-        class,
-        reason: problem.detail,
-        field: None,
-        unsupported: Vec::new(),
-    }))
+    let mut ticks = interval(SWEEP);
+    ticks.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    loop {
+        tokio::select! {
+            _ = ticks.tick() => {}
+            () = soon.notified() => {}
+        }
+        let Some(node) = node.upgrade() else { return };
+        if node.deps.late.dialer().is_err() {
+            continue;
+        }
+        let now = node.deps.clock.now();
+        let swept = async {
+            node.sweep_aborts(now).await?;
+            node.sweep_commits(now).await
+        };
+        if let Err(problem) = swept.await {
+            tracing::warn!(detail = %problem.detail, "cannot finish a placement");
+        }
+    }
 }
 
-fn placed(outcome: PlacementOutcome) -> Result<(), Problem> {
+/// Whether nobody waits for an answer to the commit, or nobody will repeat the create.
+fn is_due(commit: &CommitRecord, now: UnixMillis) -> bool {
+    let kept = match commit.state {
+        CommitState::Sent => RESERVATION_TTL,
+        CommitState::Placed => REMEMBERED,
+    };
+    commit.at.after(kept) < now
+}
+
+fn conflict() -> Problem {
+    Problem::new(ProblemCode::AlreadyExists, "another VM has this name or id")
+}
+
+fn placed(outcome: PlacementOutcome) -> Result<Signed<VmRecord>, Problem> {
     let (code, detail) = match outcome {
-        PlacementOutcome::Placed(..) => return Ok(()),
+        PlacementOutcome::Placed(record, _) => return Ok(record),
         PlacementOutcome::NoCandidate(decision) => return Err(Problem::no_candidate(&decision)),
         PlacementOutcome::Refused(_, refusal) => {
             let code = match refusal.class {
@@ -244,14 +735,10 @@ fn placed(outcome: PlacementOutcome) -> Result<(), Problem> {
             };
             (code, refusal.reason)
         }
-        PlacementOutcome::Conflict(_) => (
-            ProblemCode::AlreadyExists,
-            "another VM has this name or id".to_owned(),
-        ),
-        PlacementOutcome::OutcomeUnknown(node) => (
-            ProblemCode::OutcomeUnknown,
-            format!("the node {node} did not say whether it created the VM"),
-        ),
+        PlacementOutcome::Conflict(_) => return Err(conflict()),
+        PlacementOutcome::OutcomeUnknown(node) => {
+            return Err(unknown(&node, "the answer was lost"));
+        }
     };
     Err(Problem::new(code, detail))
 }

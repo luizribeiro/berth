@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     CallerEvidence, Candidate, Decision, NodeAdvert, RejectedNode, Requirements, Roster, VmRecord,
-    decide,
+    decide, unsuitable,
 };
 
 pub const QUOTE_DEADLINE: Millis = Millis(800);
@@ -211,6 +211,7 @@ pub struct Coordinator {
     until: Millis,
     decision: Decision,
     next: VecDeque<NodeId>,
+    quote_deadline: Millis,
 }
 
 impl Coordinator {
@@ -222,7 +223,14 @@ impl Coordinator {
             until: Millis(0),
             decision: Decision::default(),
             next: VecDeque::new(),
+            quote_deadline: QUOTE_DEADLINE,
         }
+    }
+
+    /// Gives the nodes another time to make their offers than [`QUOTE_DEADLINE`].
+    pub fn with_quote_deadline(mut self, deadline: Millis) -> Self {
+        self.quote_deadline = deadline;
+        self
     }
 
     pub fn vm(&self) -> VmId {
@@ -272,7 +280,7 @@ impl Coordinator {
         }
         let mut out: Vec<_> = offers.keys().copied().map(CoordinatorOut::Quote).collect();
         self.phase = Phase::Quoting { sent: now, offers };
-        out.push(self.wait(now, QUOTE_DEADLINE));
+        out.push(self.wait(now, self.quote_deadline));
         out
     }
 
@@ -283,7 +291,11 @@ impl Coordinator {
         reply: Result<QuoteReply, Lost>,
     ) -> Vec<CoordinatorOut> {
         let offer = match reply {
-            Ok(QuoteReply::Existing(record)) => return self.existing(now, node, record),
+            Ok(QuoteReply::Existing(record)) if self.may_have_it(node) => {
+                return self.existing(now, node, record);
+            }
+            // By its own word it would get VMs that are not meant for it.
+            Ok(QuoteReply::Existing(_)) => Err("says that it has the VM already".to_owned()),
             Ok(QuoteReply::Offer { advert }) => (self.trusted(node, &advert))
                 .ok_or_else(|| "sent an offer that this node cannot verify".to_owned()),
             Ok(QuoteReply::Refuse(refusal)) => Err(refusal.reason),
@@ -494,6 +506,11 @@ impl Coordinator {
         self.ask.recent_failures.get(&node).copied().unwrap_or(0)
     }
 
+    fn may_have_it(&self, node: NodeId) -> bool {
+        let record = self.roster.node(&node);
+        record.is_some_and(|record| unsuitable(&self.ask.placement, record).is_empty())
+    }
+
     fn is_ours(&self, node: NodeId, record: &Signed<VmRecord>) -> bool {
         self.trusted(node, record).is_some()
     }
@@ -689,10 +706,11 @@ mod tests {
 
     #[test]
     fn a_silent_node_costs_the_deadline_and_is_named() {
-        let mut coordinator = Coordinator::new(ask(1, &[ATTIC, CELLAR]), roster());
+        let mut coordinator =
+            Coordinator::new(ask(1, &[ATTIC, CELLAR]), roster()).with_quote_deadline(Millis(3000));
         coordinator.step(START, CoordinatorIn::Tick);
         coordinator.step(START, offer(CELLAR, 4));
-        let deadline = START.saturating_add(QUOTE_DEADLINE);
+        let deadline = START.saturating_add(Millis(3000));
         let early = coordinator.step(START, CoordinatorIn::Tick);
         assert_eq!(early, [CoordinatorOut::WakeAt(deadline)]);
         let out = coordinator.step(deadline, CoordinatorIn::Tick);
@@ -739,6 +757,29 @@ mod tests {
             "was not asked"
         );
         let out = coordinator.step(START, CoordinatorIn::Quote(node(ATTIC), Err(lost())));
+        assert!(matches!(finished(&out), PlacementOutcome::NoCandidate(_)));
+    }
+
+    #[test]
+    fn a_node_gets_no_vm_that_may_not_go_there_by_saying_that_it_has_it() {
+        let has_it = || {
+            let record = QuoteReply::Existing(placed_on(CELLAR));
+            CoordinatorIn::Quote(node(CELLAR), Ok(record))
+        };
+        let mut coordinator = Coordinator::new(ask(1, &[ATTIC, CELLAR]), roster());
+        coordinator.step(START, CoordinatorIn::Tick);
+        let out = coordinator.step(START, has_it());
+        assert!(matches!(finished(&out), PlacementOutcome::Placed(..)));
+
+        let mut ask = ask(1, &[ATTIC, CELLAR]);
+        ask.placement.require.not_on = [name("cellar")].into();
+        let mut coordinator = Coordinator::new(ask, roster());
+        coordinator.step(START, CoordinatorIn::Tick);
+        assert_eq!(coordinator.step(START, has_it()), []);
+        let out = coordinator.step(START, offer(ATTIC, 4));
+        assert_eq!(asked(&out), [&CoordinatorOut::Reserve(node(ATTIC))]);
+        let refuse = Ok(ReserveReply::Refuse(refusal(RefusalClass::Capacity)));
+        let out = coordinator.step(START, CoordinatorIn::Reserve(node(ATTIC), refuse));
         assert!(matches!(finished(&out), PlacementOutcome::NoCandidate(_)));
     }
 

@@ -19,13 +19,17 @@ mod sync;
 #[cfg(test)]
 mod tests;
 
-use std::sync::{Arc, Mutex, atomic::AtomicU64};
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, Mutex, atomic::AtomicU64},
+};
 
 use berth_api::Problem;
 use berth_auth::{ReplayCache, ReplayFloor};
-use berth_fleet_core::Origin;
+use berth_fleet_core::{Origin, QUOTE_DEADLINE};
 use berth_service::{Deps, FleetService, PlacementService};
-use berth_types::UnixMillis;
+use berth_types::{Millis, UnixMillis};
+use tokio::sync::Notify;
 
 pub use join::with_hints;
 use join::{Door, Network};
@@ -43,10 +47,14 @@ pub struct FleetServices {
 /// to somebody. Requests to other nodes begin once `deps.late` is filled in.
 pub async fn new(deps: Deps) -> Result<FleetServices, Problem> {
     let hints = deps.config.fleet.host_hints.clone();
-    open(deps, Arc::new(Network { hints })).await
+    open(deps, Arc::new(Network { hints }), QUOTE_DEADLINE).await
 }
 
-async fn open(deps: Deps, door: Arc<dyn Door>) -> Result<FleetServices, Problem> {
+async fn open(
+    deps: Deps,
+    door: Arc<dyn Door>,
+    quote_deadline: Millis,
+) -> Result<FleetServices, Problem> {
     let stored = deps.store.read(|tx| {
         let settings = tx.get::<SettingsRecord>(ONLY)?;
         let floor = tx.get::<FloorRecord>(ONLY)?;
@@ -62,11 +70,14 @@ async fn open(deps: Deps, door: Arc<dyn Door>) -> Result<FleetServices, Problem>
         peers: Peers::new(deps.clone(), replica.clone()),
         replica,
         door,
+        quote_deadline,
         started: floor.started(deps.clock.now()),
         replay: Mutex::default(),
         floor: tokio::sync::Mutex::new(floor),
         requests: AtomicU64::new(1),
+        gates: Mutex::default(),
         writing: tokio::sync::Mutex::default(),
+        sweep_soon: Arc::default(),
         deps,
     });
     let admins = &node.deps.config.fleet.admins;
@@ -80,6 +91,7 @@ async fn open(deps: Deps, door: Arc<dyn Door>) -> Result<FleetServices, Problem>
     let weak = Arc::downgrade(&node);
     tokio::spawn(sync::run(weak.clone()));
     tokio::spawn(relays::run(weak.clone()));
+    tokio::spawn(placement::run(weak.clone()));
     tokio::spawn(join::join_from_file(weak));
 
     let node = Arc::new(Handle(node));
@@ -94,6 +106,7 @@ struct FleetNode {
     replica: Arc<Replica>,
     peers: Peers,
     door: Arc<dyn Door>,
+    quote_deadline: Millis,
     /// Proofs that are older than this are refused, because `replay` does not know them.
     started: UnixMillis,
     /// Of creates that other nodes send here. The API has a cache of its own for its requests.
@@ -101,8 +114,11 @@ struct FleetNode {
     floor: tokio::sync::Mutex<ReplayFloor>,
     /// Numbers the decisions in the audit log.
     requests: AtomicU64,
+    /// One lock for each id and each managed name whose VM is being created.
+    gates: Mutex<BTreeMap<String, Arc<tokio::sync::Mutex<()>>>>,
     /// Held from the look at who manages an object until the object is written.
     writing: tokio::sync::Mutex<()>,
+    sweep_soon: Arc<Notify>,
 }
 
 /// What the services hold. The tasks in the background end when the last one is dropped.

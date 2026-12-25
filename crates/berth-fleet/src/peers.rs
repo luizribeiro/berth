@@ -156,6 +156,36 @@ impl Peers {
         self.record(node, |seen, _| seen.head = Some(head));
     }
 
+    /// Checks that the node signed the advert for this fleet, and keeps it if it is the latest.
+    pub fn learn_advert(
+        &self,
+        node: &NodeRecord,
+        advert: &Signed<NodeAdvert>,
+    ) -> Result<NodeAdvert, Problem> {
+        let advert = advert.verify(&node.sign_key)?.into_inner();
+        if advert.node != node.id || advert.fleet != self.replica.roster().fleet_id() {
+            let detail = "the node sent an offer that is not its own";
+            return Err(Problem::new(ProblemCode::Forbidden, detail));
+        }
+        self.record(node.id, |seen, _| {
+            if (seen.advert.as_ref()).is_none_or(|known| known.seq < advert.seq) {
+                seen.advert = Some(advert.clone());
+            }
+        });
+        Ok(advert)
+    }
+
+    pub fn recent_failures(&self) -> BTreeMap<NodeId, u32> {
+        let now = self.deps.clock.now();
+        let count = |seen: &Seen| {
+            let recent = (seen.failures.iter()).filter(|at| at.0 + FAILURE_MEMORY > now.0);
+            u32::try_from(recent.count()).unwrap_or(u32::MAX)
+        };
+        (self.lock().iter())
+            .map(|(node, seen)| (*node, count(seen)))
+            .collect()
+    }
+
     /// Opens a stream to the node. The transport shares connections, so one that broke unnoticed
     /// gets a second try.
     async fn open(&self, node: &NodeRecord) -> Result<(BoxIo, PathInfo), CallError> {

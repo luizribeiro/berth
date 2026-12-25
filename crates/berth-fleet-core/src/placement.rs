@@ -134,7 +134,7 @@ pub struct Candidate {
     pub offer: Result<NodeAdvert, String>,
     /// How far the node is from the requester, or from the VM that `prefer.near` names.
     pub rtt: Option<Millis>,
-    /// Refusals and boot failures of this node in the last hour.
+    /// How often the node could not be reached lately.
     pub recent_failures: u32,
 }
 
@@ -273,7 +273,7 @@ fn unsupported(needs: &Needs, candidate: &Candidate, record: &NodeRecord) -> Vec
 }
 
 /// Why the VM may not go to the node, whatever the node offers.
-fn unsuitable(placement: &PlacementSpec, record: &NodeRecord) -> Vec<String> {
+pub fn unsuitable(placement: &PlacementSpec, record: &NodeRecord) -> Vec<String> {
     let mut reasons = Vec::new();
     let named = match &placement.target {
         PlacementTarget::Auto => false,

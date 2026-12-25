@@ -2,17 +2,19 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use berth_api::{
-    AcceptInvite, AppendChange, Applied, AskProject, ClaimFleet, CreateInvite, Fleet, Invite,
-    JoinFleet, Node, NodeSettings, NodeSettingsObject, NodeSpec, Problem, ProjectContents,
-    PutRequest, Relay, RelaySpec, RosterHead, RosterPage, RosterQuery, RosterSync, VmCreated,
+    AcceptInvite, AppendChange, Applied, AskProject, ClaimFleet, CreateInvite, CreateVm, Fleet,
+    Invite, JoinFleet, Node, NodeSettings, NodeSettingsObject, NodeSpec, PlanReply, PlanRequest,
+    Problem, ProjectContents, PutRequest, Relay, RelaySpec, RosterHead, RosterPage, RosterQuery,
+    RosterSync, VmCreated,
 };
 use berth_auth::{NodeRef, Nodes, Permit, Principal, Signed, Target};
 use berth_fleet_core::{
-    Origin, QuoteReply, QuoteRequest, ReserveReply, ReserveRequest, Roster, RosterOp, VmRecord,
+    CallerEvidence, Origin, QuoteReply, QuoteRequest, ReserveReply, ReserveRequest, Roster,
+    RosterOp, VmRecord,
 };
 use berth_service::{
     About as _, FanoutCaller, FanoutReply, FleetService, ForwardReply, ForwardRequest,
-    ImageContent, WriteOptions,
+    ImageContent, PlacementService, WriteOptions,
 };
 use berth_types::{InviteId, Name, NodeId, Sha256, VmRef};
 use tokio::sync::watch;
@@ -275,5 +277,34 @@ impl FleetService for Handle {
     ) -> Result<RosterPage, Problem> {
         permit.require("noderpc.roster")?;
         self.answer_sync(permit, sync).await
+    }
+}
+
+#[async_trait]
+impl PlacementService for Handle {
+    async fn plan(&self, permit: &Permit, request: PlanRequest) -> Result<PlanReply, Problem> {
+        permit.require("placement.plan")?;
+        self.explain(permit, request).await
+    }
+
+    async fn create(
+        &self,
+        permit: &Permit,
+        request: CreateVm,
+        body: Vec<u8>,
+        evidence: CallerEvidence,
+        manager: Option<Name>,
+    ) -> Result<VmCreated, Problem> {
+        self.create_vm(permit, request, body, evidence, manager)
+            .await
+    }
+
+    async fn managed(
+        &self,
+        _manager: &Name,
+        _project: &Name,
+        _name: &Name,
+    ) -> Result<NodeId, Problem> {
+        Err(Problem::not_implemented("placement.managed"))
     }
 }

@@ -13,7 +13,7 @@ use std::{
 use async_trait::async_trait;
 use berth_api::{
     AcceptInvite, ClaimFleet, CreateInvite, CreateVm, Fleet, IMAGE_FACTS_HEADER, JoinFleet, NewKey,
-    PROOF_HEADER, Payload, Problem, ProblemCode, RosterPage, find,
+    PROOF_HEADER, Payload, Problem, ProblemCode, RosterPage, VmCreated, find,
 };
 use berth_auth::{
     AccessRequest, BodyDigest, ChannelPrincipal, NodeRef, ObservedBody, Permit, Principal,
@@ -23,7 +23,7 @@ use berth_auth::{
 use berth_client::{ProofScope, RequestSigner};
 use berth_fleet_core::{
     Admitted, Assurance, CallerEvidence, InviteGrant, InviteKind, InviteToken, NodeAddr,
-    SecretBytes,
+    QUOTE_DEADLINE, SecretBytes,
 };
 use berth_host::FakeEffects;
 use berth_hostfx::Paths;
@@ -431,6 +431,8 @@ pub struct World {
     pub transport: MemoryTransport,
     pub clock: Arc<TestClock>,
     pub nodes: Vec<Arc<TestNode>>,
+    /// Of nodes that start from now on.
+    pub quote_deadline: Millis,
 }
 
 /// The one-time keys of invites count from here.
@@ -449,6 +451,8 @@ impl World {
                 ahead: AtomicU64::new(0),
             }),
             nodes: Vec::new(),
+            // On a busy machine, a late offer says nothing about the node.
+            quote_deadline: Millis(10 * QUOTE_DEADLINE.0),
         };
         for called in names {
             world.add(called, NodeConfig::default()).await;
@@ -497,7 +501,7 @@ impl World {
         dir: Arc<TempDir>,
     ) -> Result<Arc<TestNode>, Problem> {
         let door = Arc::new(TestDoor(self.transport.clone()));
-        let fleet = open(deps.clone(), door).await?;
+        let fleet = open(deps.clone(), door, self.quote_deadline).await?;
         let fake = Fake::new(deps.clone());
         let has_power = Arc::<AtomicBool>::default();
         let me = PeerIdentity::Endpoint {
@@ -662,6 +666,22 @@ impl World {
         RequestSigner::device(fleet, Arc::new(key(DEVICE)))
     }
 
+    /// Alice asks one node for a VM that may run on all of them.
+    pub async fn create(&self, at: usize, create: &CreateVm) -> Result<VmCreated, Problem> {
+        self.create_managed(at, create, None).await
+    }
+
+    pub async fn create_managed(
+        &self,
+        at: usize,
+        create: &CreateVm,
+        manager: Option<&str>,
+    ) -> Result<VmCreated, Problem> {
+        let nodes = self.nodes.iter().map(|node| node.id()).collect();
+        let (body, evidence) = self.evidence(at, create, nodes, manager);
+        self.place(at, create, body, evidence, manager).await
+    }
+
     pub fn evidence(
         &self,
         at: usize,
@@ -706,6 +726,24 @@ impl World {
         signer.sign(request, scope).unwrap();
         let token = request.headers().get(PROOF_HEADER).unwrap();
         Signed::from_token(token.to_str().unwrap()).unwrap()
+    }
+
+    pub async fn place(
+        &self,
+        at: usize,
+        create: &CreateVm,
+        body: Vec<u8>,
+        evidence: CallerEvidence,
+        manager: Option<&str>,
+    ) -> Result<VmCreated, Problem> {
+        let node = &self.nodes[at];
+        let target = Target::new_vm(create.project.clone(), node.id());
+        let permit = node.permit("vm.create", &Self::alice(), &target)?;
+        let manager = manager.map(name);
+        let placement = &node.fleet.placement;
+        placement
+            .create(&permit, create.clone(), body, evidence, manager)
+            .await
     }
 
     /// Sends a request to a node as it is, for tests of what the node makes of it.

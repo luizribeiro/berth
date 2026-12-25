@@ -3,10 +3,12 @@
 use std::collections::BTreeSet;
 
 use berth_api::NodeSettings;
-use berth_auth::Signed;
+use berth_auth::{Principal, Signed};
 use berth_fleet_core::{ChainStore, Change, Genesis, InviteGrant, Tombstone};
 use berth_store::{Expect, Record, StoreError, Tx};
-use berth_types::{Blake3, Epoch, FleetId, Generation, InviteId, Name, UnixMillis};
+use berth_types::{
+    Blake3, Epoch, FleetId, Generation, InviteId, Name, NodeId, ReservationId, UnixMillis, VmId,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::errors::internal;
@@ -154,6 +156,46 @@ pub struct ManagerRecord {
 record!(ManagerRecord, "rosterManager", |record| record
     .object
     .clone());
+
+/// A reservation that has to be given back. Kept until the node has it, or until it has lapsed.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AbortRecord {
+    pub reservation: ReservationId,
+    pub vm: VmId,
+    pub node: NodeId,
+    pub lapses_at: UnixMillis,
+}
+
+record!(AbortRecord, "abort", |record| record
+    .reservation
+    .to_string());
+
+/// The node that was last told to commit to a VM. Written before it is told, so whoever repeats the
+/// create after a crash asks that node, and there are never two of the VM.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CommitRecord {
+    pub vm: VmId,
+    /// The request is repeated only if both of these are the same.
+    pub create: Blake3,
+    pub caller: Principal,
+    pub node: NodeId,
+    pub at: UnixMillis,
+    pub state: CommitState,
+    /// A guest asked, so the home node counts the VM and has to hear how this ended.
+    pub leased: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CommitState {
+    /// No answer is known.
+    Sent,
+    Placed,
+}
+
+record!(CommitRecord, "commit", |record| record.vm.to_string());
 
 /// Proofs from before this moment may have been used here. See [`berth_auth::ReplayFloor`].
 #[derive(Serialize, Deserialize)]

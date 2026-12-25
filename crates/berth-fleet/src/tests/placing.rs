@@ -1,0 +1,580 @@
+//! One create gives one VM, whichever node is asked and whichever node dies.
+
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+    time::{Duration, Instant},
+};
+
+use berth_api::{
+    CreateVm, Method, NodeSpec, PlanRequest, Problem, ProblemCode, PutRequest, VmCreated,
+};
+use berth_auth::{
+    AccessRequest, AclSpec, Ceilings, ChannelPrincipal, Creator, GrantResolved, GrantSpec,
+    GuestExposure, Lease, NodeCeiling, NodeRef, OwnerChain, PolicyObject, PolicySpec, Principal,
+    Privilege, RequestTarget, RoleSpec, ScopePath, Signed, Subject, Target, Use, UserSpec, UserVia,
+    WorkloadId, authorize,
+};
+use berth_fleet_core::{
+    CallerEvidence, QUOTE_DEADLINE, REPLY_DEADLINE, RESERVATION_TTL, RejectedNode, RosterOp,
+};
+use berth_service::{Ask, Clock as _, Needs, WriteOptions, settings};
+use berth_spec::PlacementTarget;
+use berth_types::{
+    GiB, Incarnation, Labels, LeaseId, MiB, Millis, NodeId, ReservationId, UnixMillis, VmId, VmRef,
+};
+use tokio::time::sleep;
+
+use super::{
+    rosters::submit,
+    world::{Dies, TestNode, World, eventually, name, vm},
+};
+use crate::{peers::request, records::AbortRecord};
+
+/// A debug build takes so long for a signature that a node looks far away, so the numbers in these
+/// tests are far apart.
+fn with_memory(world: &World, memory: &[u64]) {
+    for (node, memory) in world.nodes.iter().zip(memory) {
+        node.fake.state().capacity.memory = MiB(*memory);
+    }
+}
+
+fn place_of(created: &VmCreated) -> NodeId {
+    created.vm.status.node.id
+}
+
+fn holders(world: &World, vm: VmId) -> Vec<NodeId> {
+    let holds = |node: &&Arc<TestNode>| node.fake.state().vms.contains_key(&vm);
+    world
+        .nodes
+        .iter()
+        .filter(holds)
+        .map(|node| node.id())
+        .collect()
+}
+
+async fn shape(world: &World, at: usize, role: &str, pool: Option<&str>, explicit_only: bool) {
+    let home = &world.nodes[0];
+    let node = NodeRef::Id(world.nodes[at].id());
+    let target = home.fleet.fleet.node_target(&node).await.unwrap();
+    let permit = home.permit("node.put", &World::alice(), &target).unwrap();
+    let put = PutRequest {
+        labels: serde_json::from_value(serde_json::json!({ "role": role })).unwrap(),
+        spec: NodeSpec {
+            pools: pool.map(name).into_iter().collect(),
+            explicit_only,
+        },
+    };
+    let done = home
+        .fleet
+        .fleet
+        .put_node(&permit, put, WriteOptions::default());
+    done.await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_vm_goes_where_the_most_is_free() {
+    let world = World::fleet(&["berth-1", "berth-2", "berth-3"]).await;
+    with_memory(&world, &[1100, 1100, 65536]);
+    let created = world.create(0, &vm("web", 1024)).await.unwrap();
+    assert_eq!(place_of(&created), world.nodes[2].id());
+    let guest = world.nodes[2].fake.state().vms.values().next().cloned();
+    assert_eq!(guest.unwrap().by, World::alice());
+    let audit = world.nodes[2].fake.state().audit.clone();
+    assert_eq!((audit.len(), audit[0].op.as_str()), (1, "vm.create"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn constraints_come_before_free_memory() {
+    let world = World::fleet(&["berth-1", "berth-2", "berth-3"]).await;
+    with_memory(&world, &[1100, 32768, 65536]);
+    shape(&world, 1, "build", Some("lab"), false).await;
+    shape(&world, 2, "build", None, true).await;
+    world.agree().await;
+    let [small, middle, large] = [0, 1, 2].map(|at| world.nodes[at].id());
+
+    let mut create = vm("anywhere", 1024);
+    let created = world.create(0, &create).await.unwrap();
+    assert_eq!(place_of(&created), middle, "nobody asked for the largest");
+
+    create = vm("build", 1024);
+    let labels = serde_json::json!({ "role": "build" });
+    create.spec.placement.require.node_labels = serde_json::from_value(labels).unwrap();
+    assert_eq!(place_of(&world.create(0, &create).await.unwrap()), middle);
+
+    create = vm("lab", 1024);
+    create.spec.placement.target = PlacementTarget::Pool(name("lab"));
+    assert_eq!(place_of(&world.create(2, &create).await.unwrap()), middle);
+
+    create = vm("not-there", 1024);
+    create.spec.placement.require.not_on = [name("berth-2")].into();
+    assert_eq!(place_of(&world.create(0, &create).await.unwrap()), small);
+
+    create = vm("named", 1024);
+    create.spec.placement.target = PlacementTarget::Node(name("berth-3"));
+    assert_eq!(place_of(&world.create(0, &create).await.unwrap()), large);
+
+    create = vm("nowhere", 1024);
+    create.spec.placement.target = PlacementTarget::Pool(name("other"));
+    let refused = world.create(0, &create).await.unwrap_err();
+    assert_eq!(refused.code, ProblemCode::NoCapacity);
+    assert!(refused.detail.contains("berth-2"), "{refused:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_repeated_create_finds_the_vm_of_the_first() {
+    let world = World::fleet(&["berth-1", "berth-2"]).await;
+    with_memory(&world, &[1024, 8192]);
+    let create = vm("web", 1024);
+    let first = world.create(0, &create).await.unwrap();
+    let again = world.create(0, &create).await.unwrap();
+    assert_eq!(first.vm.metadata.id, again.vm.metadata.id);
+    // Another node has no record of the first request and finds the VM by asking.
+    with_memory(&world, &[65536, 8192]);
+    let elsewhere = world.create(1, &create).await.unwrap();
+    assert_eq!(place_of(&elsewhere), place_of(&first));
+    assert_eq!(holders(&world, create.id.unwrap()).len(), 1);
+
+    let twice = vm("twice", 1024);
+    let both = tokio::join!(world.create(0, &twice), world.create(0, &twice));
+    assert_eq!(place_of(&both.0.unwrap()), place_of(&both.1.unwrap()));
+    assert_eq!(holders(&world, twice.id.unwrap()).len(), 1);
+
+    let mut other = vm("web", 1024);
+    other.id = create.id;
+    other.spec.cpu.vcpus = Some(4);
+    let refused = world.create(1, &other).await.unwrap_err();
+    assert_eq!(refused.code, ProblemCode::AlreadyExists, "{refused:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_node_that_dies_after_it_reserved_is_replaced() {
+    let world = World::fleet(&["berth-1", "berth-2", "berth-3"]).await;
+    with_memory(&world, &[256, 1100, 65536]);
+    world.nodes[2].die_at("/v1/node/reserve", Dies::After);
+    let create = vm("web", 1024);
+    let created = world.create(0, &create).await.unwrap();
+    assert_eq!(place_of(&created), world.nodes[1].id());
+    assert_eq!(world.nodes[2].fake.state().held.len(), 1);
+    assert_eq!(holders(&world, create.id.unwrap()).len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_lost_commit_never_makes_two_vms() {
+    let world = World::fleet(&["berth-1", "berth-2", "berth-3"]).await;
+    with_memory(&world, &[256, 1100, 65536]);
+    for (called, dies) in [("before", Dies::Before), ("after", Dies::After)] {
+        world.nodes[2].die_at("/v1/node/commit", dies);
+        let create = vm(called, 1024);
+        let id = create.id.unwrap();
+        let unknown = world.create(0, &create).await.unwrap_err();
+        assert_eq!(unknown.code, ProblemCode::OutcomeUnknown);
+        // The node is still away, and nobody else may be asked instead.
+        let unknown = world.create(0, &create).await.unwrap_err();
+        assert_eq!(unknown.code, ProblemCode::OutcomeUnknown);
+        world.nodes[2].power_on();
+        if dies == Dies::Before {
+            let unknown = world.create(0, &create).await.unwrap_err();
+            assert_eq!(unknown.code, ProblemCode::OutcomeUnknown);
+            // The commit may still be on its way, whatever the node says.
+            let held = std::mem::take(&mut world.nodes[2].fake.state().held);
+            let unknown = world.create(0, &create).await.unwrap_err();
+            assert_eq!(unknown.code, ProblemCode::OutcomeUnknown);
+            world.nodes[2].fake.state().held = held;
+            // As long as the node holds the capacity, it may still be busy with the commit.
+            world.clock.skip(Millis(5 * RESERVATION_TTL.0));
+            let unknown = world.create(0, &create).await.unwrap_err();
+            assert_eq!(unknown.code, ProblemCode::OutcomeUnknown);
+            world.nodes[2].fake.state().held.clear();
+        }
+        let created = world.create(0, &create).await.unwrap();
+        assert_eq!(created.vm.metadata.id, id.to_string());
+        assert_eq!(holders(&world, id), [place_of(&created)]);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_slow_look_at_an_old_commit_does_not_undo_a_new_one() {
+    let world = World::fleet(&["berth-1", "berth-2", "berth-3"]).await;
+    with_memory(&world, &[256, 1100, 65536]);
+    world.nodes[2].die_at("/v1/node/commit", Dies::Before);
+    let create = vm("web", 1024);
+    let unknown = world.create(0, &create).await.unwrap_err();
+    assert_eq!(unknown.code, ProblemCode::OutcomeUnknown);
+    let slow = &world.nodes[2];
+    slow.power_on();
+    slow.fake.state().held.clear();
+    with_memory(&world, &[256, 65536, 1100]);
+    (slow.fake.state().slow).insert("outcome", Duration::from_secs(4));
+    world.clock.skip(Millis(5 * RESERVATION_TTL.0));
+    eventually("somebody asks what became of the commit", async || {
+        slow.fake.state().slow.is_empty()
+    })
+    .await;
+
+    world.nodes[1].die_at("/v1/node/commit", Dies::After);
+    for _ in 0..2 {
+        let unknown = world.create(0, &create).await.unwrap_err();
+        assert_eq!(unknown.code, ProblemCode::OutcomeUnknown);
+        sleep(Duration::from_secs(2)).await;
+    }
+    assert_eq!(holders(&world, create.id.unwrap()), [world.nodes[1].id()]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_silent_node_holds_up_a_create_only_until_the_deadline() {
+    let mut world = World::fleet(&["berth-1", "berth-2"]).await;
+    world.quote_deadline = QUOTE_DEADLINE;
+    world.restart(0).await.unwrap();
+    with_memory(&world, &[1100, 65536]);
+    *world.nodes[1].silent_at.lock().unwrap() = Some("/v1/node/quote");
+    let begin = Instant::now();
+    let created = world.create(0, &vm("web", 1024)).await.unwrap();
+    assert_eq!(place_of(&created), world.nodes[0].id());
+    let took = begin.elapsed();
+    assert!(took >= Duration::from_millis(QUOTE_DEADLINE.0), "{took:?}");
+    assert!(
+        took < Duration::from_millis(8 * QUOTE_DEADLINE.0),
+        "{took:?}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_reservation_that_cannot_go_back_ends_no_create() {
+    let world = World::fleet(&["berth-1", "berth-2"]).await;
+    with_memory(&world, &[65536, 1100]);
+    let [own, other] = [0, 1].map(|at| world.nodes[at].fake.clone());
+    let late = Duration::from_millis(REPLY_DEADLINE.0 + 500);
+    own.state().slow.insert("reserve", late);
+    own.state().broken = Some(("release", ProblemCode::Internal));
+    // Still busy when the late reservation arrives.
+    (other.state().slow).insert("reserve", Duration::from_secs(3));
+    let created = world.create(0, &vm("web", 1024)).await.unwrap();
+    assert_eq!(place_of(&created), world.nodes[1].id());
+    assert_eq!(own.state().held.len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_node_with_the_wrong_backend_is_passed_over() {
+    let world = World::fleet(&["berth-1", "berth-2"]).await;
+    with_memory(&world, &[65536, 1100]);
+    world.nodes[0].fake.state().broken = Some(("reserve", ProblemCode::Unsupported));
+    let created = world.create(1, &vm("web", 1024)).await.unwrap();
+    assert_eq!(place_of(&created), world.nodes[1].id());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn two_nodes_that_want_the_last_slot_do_not_both_get_it() {
+    let world = World::fleet(&["berth-1", "berth-2", "berth-3"]).await;
+    with_memory(&world, &[256, 256, 1024]);
+    let (one, other) = (vm("one", 1024), vm("other", 1024));
+    let both = tokio::join!(world.create(0, &one), world.create(1, &other));
+    let results = [both.0, both.1];
+    let refused: Vec<_> = results
+        .iter()
+        .filter_map(|done| done.as_ref().err())
+        .collect();
+    assert_eq!(refused.len(), 1, "{refused:?}");
+    assert_eq!(refused[0].code, ProblemCode::NoCapacity);
+    assert_eq!(world.nodes[2].fake.state().vms.len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_reservation_goes_back_after_a_restart() {
+    let mut world = World::fleet(&["berth-1", "berth-2"]).await;
+    let reservation = ReservationId::new(UnixMillis(5), [5; 10]);
+    let abort = AbortRecord {
+        reservation,
+        vm: VmId::new(UnixMillis(5), [5; 10]),
+        node: world.nodes[1].id(),
+        lapses_at: berth_service::Clock::now(&*world.clock).after(RESERVATION_TTL),
+    };
+    let store = world.nodes[0].deps.store.clone();
+    store
+        .write(move |tx| tx.put(&abort, berth_store::Expect::Any))
+        .await
+        .unwrap();
+    world.restart(0).await.unwrap();
+    eventually("the other node has it back", async || {
+        world.nodes[1].fake.state().released == [reservation]
+    })
+    .await;
+    eventually("nothing is left to do", async || {
+        let left = store.read(|tx| tx.list::<AbortRecord>()).await.unwrap();
+        left.is_empty()
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_plan_says_why_a_node_was_not_chosen() {
+    let world = World::fleet(&["berth-1", "berth-2", "berth-3"]).await;
+    with_memory(&world, &[256, 8192, 8192]);
+    world.nodes[2].power_off();
+    let node = &world.nodes[0];
+    let target = Target::new_vm(name("default"), node.id());
+    let permit = node
+        .permit("placement.plan", &World::alice(), &target)
+        .unwrap();
+    let request = PlanRequest {
+        project: name("default"),
+        spec: vm("web", 1024).spec,
+    };
+    let plan = node.fleet.placement.plan(&permit, request).await.unwrap();
+    let decision = plan.decision;
+    assert_eq!(decision.chosen[0].node, world.nodes[1].id());
+    let rejected: BTreeSet<_> = decision
+        .rejected
+        .iter()
+        .map(|RejectedNode { name, .. }| name.as_str())
+        .collect();
+    assert_eq!(rejected, ["berth-1", "berth-3"].into());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_vm_is_near_another_only_for_whoever_may_see_that() {
+    let world = World::fleet(&["berth-1", "berth-2"]).await;
+    with_memory(&world, &[8192, 8192]);
+    let home = &world.nodes[0];
+    world.nodes[1].fake.run(&vm("db", 1), &World::alice());
+    let put = |called: &str, spec: PolicySpec| {
+        let object = PolicyObject::new(name(called), Labels::default(), None, &spec).unwrap();
+        submit(home, RosterOp::PutPolicy(Box::new(object)))
+    };
+    let bob = UserSpec {
+        local_uids: [(name("berth-1"), 1000)].into(),
+        ..UserSpec::default()
+    };
+    put("bob", PolicySpec::User(bob)).await.unwrap();
+    let maker = RoleSpec {
+        description: String::new(),
+        privileges: [Privilege::VmCreate].into(),
+    };
+    put("maker", PolicySpec::Role(maker)).await.unwrap();
+    let acl = AclSpec {
+        path: ScopePath::Root,
+        subject: Subject::User(name("bob")),
+        role: name("maker"),
+        propagate: true,
+    };
+    put("bob-makes", PolicySpec::Acl(acl)).await.unwrap();
+    world.agree().await;
+
+    let near = async |who: &Principal, other: &str| {
+        let target = Target::new_vm(name("default"), home.id());
+        let permit = home.permit("placement.plan", who, &target).unwrap();
+        let mut spec = vm("web", 1024).spec;
+        spec.placement.prefer.near = Some(name(other));
+        let project = name("default");
+        let plan = (home.fleet.placement).plan(&permit, PlanRequest { project, spec });
+        let chosen = plan.await.unwrap().decision.chosen;
+        chosen
+            .iter()
+            .find(|scored| scored.node == home.id())
+            .unwrap()
+            .near
+    };
+    let alice = World::alice();
+    let bob = Principal::User {
+        user: name("bob"),
+        via: UserVia::LocalSocket {
+            node: home.id(),
+            uid: 1000,
+        },
+    };
+    let nobody = near(&alice, "nobody").await;
+    assert_eq!(near(&alice, "db").await, 0, "the other node is near");
+    assert_eq!(near(&bob, "db").await, nobody);
+
+    let mut create = vm("web", 1024);
+    create.spec.placement.prefer.near = Some(name("db"));
+    let created = world.create(0, &create).await.unwrap();
+    assert_eq!(place_of(&created), world.nodes[1].id());
+    world.nodes[1].power_off();
+    assert_eq!(near(&alice, "db").await, nobody);
+    let mut create = vm("api", 1024);
+    create.spec.placement.prefer.near = Some(name("db"));
+    let created = world.create(0, &create).await.unwrap();
+    assert_eq!(place_of(&created), home.id());
+}
+
+/// A guest of the first node that may create VMs anywhere.
+async fn parent(world: &World) -> WorkloadId {
+    let (vm, node) = (VmId::new(UnixMillis(7), [7; 10]), world.nodes[0].id());
+    let creator = Creator::Subject(Subject::User(name("alice")));
+    let project = name("default");
+    let spec = GrantSpec {
+        project: project.clone(),
+        bind: [VmRef::Id(vm)].into(),
+        privileges: [Privilege::VmCreate].into(),
+        ceilings: Ceilings {
+            max_vms: 10,
+            total_vcpus: 64,
+            total_memory: MiB(65536),
+            total_disk: GiB(100),
+            vm_vcpus: 4,
+            vm_memory: MiB(4096),
+            vm_disk: GiB(10),
+            persistent: true,
+            networks: ["user".parse().unwrap()].into(),
+            nodes: NodeCeiling::Any,
+            max_depth: 1,
+            ..Ceilings::default_deny()
+        },
+        expires_at: None,
+    };
+    let resolved = GrantResolved {
+        creator: creator.clone(),
+        bound: [(vm, node)].into(),
+        images: BTreeMap::new(),
+    };
+    let spec = PolicySpec::Grant {
+        spec: Box::new(spec),
+        resolved,
+    };
+    let grant = PolicyObject::new(name("ci"), Labels::default(), None, &spec).unwrap();
+    let grant = RosterOp::PutPolicy(Box::new(grant));
+    submit(&world.nodes[0], grant).await.unwrap();
+    world.agree().await;
+    WorkloadId {
+        vm,
+        node,
+        incarnation: Incarnation::new(UnixMillis(8), [8; 10]),
+        project,
+        chain: OwnerChain::new(creator, vm, node),
+    }
+}
+
+/// The guest asks its own node, which has a lease of the home node for this VM.
+async fn create_by(
+    world: &World,
+    who: &WorkloadId,
+    create: &CreateVm,
+) -> Result<VmCreated, Problem> {
+    let nodes = world.nodes.iter().map(|node| node.id()).collect();
+    let via = world.nodes[0].id();
+    create_with(world, who, create, RequestTarget::Place { via, nodes }).await
+}
+
+async fn create_with(
+    world: &World,
+    who: &WorkloadId,
+    create: &CreateVm,
+    target: RequestTarget,
+) -> Result<VmCreated, Problem> {
+    let node = &world.nodes[0];
+    let (me, roster, now) = (node.id(), node.roster(), world.clock.now());
+    let nodes: Vec<_> = world.nodes.iter().map(|node| node.id()).collect();
+    let guest = Principal::Workload(who.clone());
+    let auth = roster.auth(me, now);
+    let completed = settings::complete_for(&auth, &guest, &create.spec, &create.project)?;
+    let needs = Needs::of(&Ask {
+        create,
+        spec: &completed.spec,
+        me,
+        nodes: &node.fleet.fleet.node_facts(),
+        candidates: &nodes,
+        image_sizes: &BTreeMap::new(),
+        volumes: &BTreeMap::new(),
+    })?;
+    let lease = Lease {
+        fleet: roster.fleet_id(),
+        id: LeaseId::new(now, rand::random()),
+        grant: name("ci"),
+        child: create.id.unwrap(),
+        chain: who.chain.clone(),
+        project: create.project.clone(),
+        privileges: [Privilege::VmCreate].into(),
+        demand: needs.demand.clone(),
+        nodes,
+        not_after: now.after(Millis(60_000)),
+    };
+    let body = serde_json::to_vec(create).unwrap();
+    let mut request = request(Method::Post, "/v1/vms", body.clone().into()).unwrap();
+    let on_behalf = Some(ChannelPrincipal::Workload(who.clone()));
+    let evidence = CallerEvidence {
+        proof: world.sign(&node.signer(), &mut request, target, &body, on_behalf),
+        headers: vec![("content-type".into(), "application/json".into())],
+        lease: Some(Signed::sign(&lease, &*node.deps.node.signer).unwrap()),
+    };
+    let uses: Vec<_> = (needs.uses.iter())
+        .map(|(privilege, target)| Use {
+            privilege: *privilege,
+            target,
+        })
+        .collect();
+    let access = AccessRequest {
+        op: "vm.create",
+        privilege: Privilege::VmCreate,
+        guest: GuestExposure::Granted,
+        principal: &guest,
+        target: &Target::new_vm(create.project.clone(), me),
+        uses: &uses,
+        demand: Some(&needs.demand),
+        grant: None,
+        manager: None,
+    };
+    let permit = authorize(&roster.auth(me, now), &access)?;
+    let placement = &node.fleet.placement;
+    placement
+        .create(&permit, create.clone(), body, evidence, None)
+        .await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_guest_uses_up_its_lease_or_gives_it_back() {
+    let world = World::fleet(&["berth-1", "berth-2"]).await;
+    with_memory(&world, &[256, 65536]);
+    let who = parent(&world).await;
+    let create = vm("child", 1024);
+    let created = create_by(&world, &who, &create).await.unwrap();
+    assert_eq!(place_of(&created), world.nodes[1].id());
+    assert_eq!(world.nodes[0].fake.state().settled, [create.id.unwrap()]);
+
+    with_memory(&world, &[256, 1100]);
+    let create = vm("another", 1024);
+    let refused = create_by(&world, &who, &create).await.unwrap_err();
+    assert_eq!(refused.code, ProblemCode::NoCapacity, "{refused:?}");
+    let fake = &world.nodes[0].fake;
+    assert_eq!(fake.state().returned, [create.id.unwrap()]);
+
+    // An error before any node is asked.
+    let create = vm("third", 1024);
+    let target = RequestTarget::Node(world.nodes[0].id());
+    let failed = create_with(&world, &who, &create, target).await;
+    assert_eq!(failed.unwrap_err().code, ProblemCode::Invalid);
+    let state = fake.state();
+    assert_eq!(state.returned[1..], [create.id.unwrap()]);
+    assert_eq!(state.settled.len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_home_node_hears_of_a_child_whose_answer_was_lost() {
+    let world = World::fleet(&["berth-1", "berth-2"]).await;
+    with_memory(&world, &[256, 65536]);
+    let who = parent(&world).await;
+    let mut children = Vec::new();
+    for called in ["one", "two"] {
+        world.nodes[1].die_at("/v1/node/commit", Dies::After);
+        let create = vm(called, 1024);
+        let unknown = create_by(&world, &who, &create).await.unwrap_err();
+        assert_eq!(unknown.code, ProblemCode::OutcomeUnknown);
+        children.push(create.id.unwrap());
+        world.nodes[1].power_on();
+    }
+    children.sort();
+    // The one that cannot be reported does not hold up the other.
+    let fake = &world.nodes[0].fake;
+    fake.state().unsettled = Some(children[0]);
+    world.clock.skip(Millis(2 * RESERVATION_TTL.0));
+    eventually("the second child is known", async || {
+        fake.state().settled == children[1..]
+    })
+    .await;
+    fake.state().unsettled = None;
+    eventually("both children are known", async || {
+        fake.state().settled.len() == 2
+    })
+    .await;
+    assert!(fake.state().returned.is_empty());
+}

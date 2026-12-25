@@ -3,6 +3,7 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::{Arc, Mutex, MutexGuard, PoisonError},
+    time::Duration,
 };
 
 use async_trait::async_trait;
@@ -72,6 +73,10 @@ pub struct State {
     /// The home node cannot be told about this VM.
     pub unsettled: Option<VmId>,
     pub returned: Vec<VmId>,
+    /// The next answer of this kind takes this long.
+    pub slow: BTreeMap<&'static str, Duration>,
+    /// Every answer of this kind is an error.
+    pub broken: Option<(&'static str, ProblemCode)>,
     /// What a hostile node says about VMs, next to the truth.
     pub forged: Vec<Signed<VmRecord>>,
 }
@@ -99,6 +104,8 @@ impl Fake {
                 settled: Vec::new(),
                 unsettled: None,
                 returned: Vec::new(),
+                slow: BTreeMap::new(),
+                broken: None,
                 forged: Vec::new(),
             }),
         })
@@ -106,6 +113,21 @@ impl Fake {
 
     pub fn state(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    async fn fault(&self, kind: &'static str) -> Result<(), Problem> {
+        let (slow, broken) = {
+            let mut state = self.state();
+            let broken = state.broken.filter(|(broken, _)| *broken == kind);
+            (state.slow.remove(kind), broken)
+        };
+        if let Some(slow) = slow {
+            tokio::time::sleep(slow).await;
+        }
+        match broken {
+            Some((_, code)) => Err(Problem::new(code, format!("no {kind}"))),
+            None => Ok(()),
+        }
     }
 
     fn sign<T: berth_auth::SignedPayload>(&self, payload: &T) -> Signed<T> {
@@ -261,6 +283,7 @@ impl Admission for Fake {
         request: ReserveRequest,
     ) -> Result<ReserveReply, Problem> {
         permit.require("vm.create")?;
+        self.fault("reserve").await?;
         let create: CreateVm = serde_json::from_slice(&request.create.0).unwrap();
         let body = Blake3::of(&request.create.0);
         let by = permit.principal().unwrap().clone();
@@ -322,6 +345,7 @@ impl Admission for Fake {
     }
 
     async fn release(&self, reservation: ReservationId, vm: VmId) -> Result<(), Problem> {
+        self.fault("release").await?;
         let mut state = self.state();
         state.held.remove(&vm);
         state.released.push(reservation);
@@ -329,6 +353,7 @@ impl Admission for Fake {
     }
 
     async fn outcome(&self, vm: VmId) -> Result<OutcomeReply, Problem> {
+        self.fault("outcome").await?;
         let state = self.state();
         Ok(match (state.vms.get(&vm), state.held.get(&vm)) {
             (Some(guest), _) => OutcomeReply::Committed(guest.signed.clone()),
