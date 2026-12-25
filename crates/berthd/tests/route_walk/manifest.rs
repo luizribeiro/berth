@@ -3,13 +3,15 @@
 use std::{fs, os::unix::fs::PermissionsExt, path::Path};
 
 use berth_api::{MANAGER_HEADER, OPS, OpSpec, Verdict, VmCreated, ops};
-use berth_auth::{PolicySpec, Principal, Privilege, RoleSpec};
-use berth_service::NodeConfig;
+use berth_auth::{ChannelPrincipal, PolicySpec, Principal, Privilege, RoleSpec};
+use berth_service::{NodeConfig, testing::key};
+use berth_types::{OperationId, VmId};
 use http::StatusCode;
 use serde_json::{Value, json};
 
 use crate::world::{
-    Answer, Caller, World, acl, converger, directory, is_unwritten, request, root, stranger, user,
+    ATTIC, Answer, CONVERGER, Caller, World, acl, converger, directory, is_unwritten, name,
+    request, root, stranger, user,
 };
 
 fn declare(path: &Path, manifest: &Value) {
@@ -191,6 +193,47 @@ async fn the_converger_lets_in_whom_root_declared() {
     assert_eq!(changed.body["object"]["spec"]["cpu"]["nested"], true);
 }
 
+/// On the node that runs a declared VM the service is nobody, so root of this node asks there.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_converger_follows_what_root_declared_to_another_node() {
+    let nix = Converger::new(&json!({
+        "version": 1,
+        "vms": { "web": { "project": "lab", "spec": {} } },
+    }))
+    .await;
+    let world = &nix.world;
+    for (id, vm) in [(1, "web"), (2, "yard")] {
+        let id = VmId::new(world.deps.clock.now(), [id; 10]);
+        let record = world.record(id, name(vm), &key(ATTIC));
+        world.fleet.records.lock().unwrap().push(record);
+    }
+    let operation = OperationId::new(world.deps.clock.now(), [0; 10]);
+    let operation = format!("/v1/operations/{operation}?node={}", world.attic);
+    for (path, goes_on) in [
+        ("/v1/vms/web?project=lab", true),
+        ("/v1/vms/yard?project=lab", false),
+        (&operation, true),
+    ] {
+        world.fleet.forwarded.lock().unwrap().clear();
+        let answer = nix.ask("GET", path, &Value::Null).await;
+        let forwarded = world.fleet.forwarded.lock().unwrap().clone();
+        if !goes_on {
+            assert_eq!(answer.status, StatusCode::FORBIDDEN, "{path}");
+            assert!(forwarded.is_empty(), "{path}");
+            continue;
+        }
+        let [forwarded] = &forwarded[..] else {
+            panic!("{path}: {}", answer.body);
+        };
+        assert_eq!(forwarded.node, world.attic);
+        let by_root = ChannelPrincipal::LocalAdmin {
+            uid: CONVERGER,
+            manifest: Some(name("nix")),
+        };
+        assert_eq!(forwarded.on_behalf, by_root);
+    }
+}
+
 /// What others can write to is not what root says.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_manifest_that_others_can_change_gives_nothing() {
@@ -349,9 +392,9 @@ async fn nobody_else_makes_or_hands_over_a_vm_as_the_converger() {
     let maker = acl("/projects/lab", user("oscar"), "maker");
     world.fleet.put("oscar-lab", &maker);
     let new = |name: &str| {
-        let id = berth_types::VmId::new(world.deps.clock.now(), rand::random());
+        let id = VmId::new(world.deps.clock.now(), rand::random());
         json!({ "id": id, "name": name, "project": "lab", "spec": { "cloudInit": {
-            "user": "oscar", "sshAuthorizedKeys": ["ssh-ed25519 AAAA oscar"],
+            "userData": "password: of-oscar",
         } } })
     };
     let (oscar, create) = (Caller::ForeignOperator, ops::VM_CREATE.spec);
@@ -375,8 +418,12 @@ async fn nobody_else_makes_or_hands_over_a_vm_as_the_converger() {
         let patch = patch.await;
         assert_eq!(patch.status, StatusCode::FORBIDDEN, "{}", patch.body);
     }
+    let web = "/v1/vms/web?project=lab";
+    let seen = nix.ask("GET", web, &Value::Null).await;
+    assert_eq!(seen.status, StatusCode::OK, "{}", seen.body);
+    assert!(!seen.body.to_string().contains("of-oscar"), "{}", seen.body);
     let declared = json!({ "spec": declared });
-    let put = nix.ask("PUT", "/v1/vms/web?project=lab", &declared).await;
+    let put = nix.ask("PUT", web, &declared).await;
     assert_eq!(put.status, StatusCode::CONFLICT, "{}", put.body);
     assert_eq!(world.idle(&own).await.spec, own.spec);
 

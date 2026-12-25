@@ -5,7 +5,7 @@ use berth_api::{
     OperationPath, OperationQuery, PatchVm, PowerQuery, Problem, ProblemCode, ProjectQuery,
     PutQuery, PutVm, Vm, VmCreated, VmPath, ops,
 };
-use berth_auth::{Denied, DenyCode, Permit, Privilege, Signed, Target};
+use berth_auth::{Denied, DenyCode, Permit, Principal, Privilege, Signed, Target};
 use berth_fleet_core::VmRecord;
 use berth_service::{
     DeleteOptions, PowerOptions, PowerVerb, UNKNOWN_IMAGE, WriteOptions, settings,
@@ -47,9 +47,21 @@ pub fn add(routes: &mut Routes) {
     routes.add(&ops::OPERATION_GET, operation);
 }
 
+/// Whether the service that applies the manifest asks about a VM that somebody else made. It acts as
+/// root for a name in the manifest, and the VM that has the name need not be the one that root meant.
+fn is_of_others(call: &Call, target: &Target) -> bool {
+    match call.principal() {
+        Ok(Principal::LocalAdmin {
+            manifest: Some(service),
+            ..
+        }) => target.managed_by.as_ref() != Some(service),
+        _ => false,
+    }
+}
+
 /// User data often holds passwords, so whoever sees it can log in.
 pub(super) fn redacted(call: &Call, vm: Vm, target: &Target) -> Vm {
-    if call.has(Privilege::VmCredentials, target) {
+    if call.has(Privilege::VmCredentials, target) && !is_of_others(call, target) {
         vm
     } else {
         vm.without_user_data()

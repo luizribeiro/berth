@@ -347,13 +347,14 @@ impl Call {
             return Ok(());
         }
         // Also for a read, which may be all that follows from an entry that keeps its data now.
-        let manifest = self.api.manifest.read(&self.deps().store).await;
-        let Some(manifest) = manifest.filter(|_| self.spec.method != Method::Get) else {
+        let Some(manifest) = self.api.manifest.read(&self.deps().store).await else {
             return Ok(());
         };
-        if self.is_declared(&manifest, &service).await?
-            && let Some(caller) = &mut self.caller
-        {
+        let is_declared = match self.spec.method {
+            Method::Get => self.is_about_declared(&manifest, &service).await?,
+            _ => self.is_declared(&manifest, &service).await?,
+        };
+        if is_declared && let Some(caller) = &mut self.caller {
             caller.principal = Principal::LocalAdmin {
                 node,
                 uid,
@@ -361,6 +362,27 @@ impl Call {
             };
         }
         Ok(())
+    }
+
+    /// What a service reads to follow a VM that it declares, which may run on a node where the
+    /// service itself is nobody. An operation only tells how a write ended.
+    async fn is_about_declared(
+        &self,
+        manifest: &Manifest,
+        service: &Name,
+    ) -> Result<bool, Problem> {
+        if self.spec.id == ops::OPERATION_GET.spec.id {
+            return Ok(true);
+        }
+        if self.spec.id != ops::VM_GET.spec.id {
+            return Ok(false);
+        }
+        let object = self.object(Kind::Vm)?;
+        let Some(vm) = &object else {
+            return Ok(false);
+        };
+        let is_named = manifest.names(Kind::Vm, vm.project.as_ref(), &vm.name);
+        Ok(is_named || self.is_managed(&object, service).await?)
     }
 
     async fn is_declared(&self, manifest: &Manifest, service: &Name) -> Result<bool, Problem> {

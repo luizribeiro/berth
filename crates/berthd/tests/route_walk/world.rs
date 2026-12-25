@@ -12,11 +12,11 @@ use berth_api::{
     VmCreated, ops,
 };
 use berth_auth::{
-    AclSpec, BodyDigest, BuiltinRole, ChannelPrincipal, PolicyKind, PolicySpec, Privilege,
-    ProjectSpec, RequestProof, RequestTarget, RoleSpec, Signed, Signer as _, SignerId, SoftwareKey,
-    Subject, TokenRole, TokenSpec, UserSpec, WorkloadId, headers_digest,
+    AclSpec, BodyDigest, BuiltinRole, ChannelPrincipal, Creator, OwnerChain, PolicyKind,
+    PolicySpec, Privilege, ProjectSpec, RequestProof, RequestTarget, RoleSpec, Signed, Signer,
+    SignerId, SoftwareKey, Subject, TokenRole, TokenSpec, UserSpec, WorkloadId, headers_digest,
 };
-use berth_fleet_core::{Admitted, InviteGrant, InviteKind, KeyGrant};
+use berth_fleet_core::{Admitted, InviteGrant, InviteKind, KeyGrant, VmRecord};
 use berth_host::FakeEffects;
 use berth_hostfx::Paths;
 use berth_privd_proto::HostMode;
@@ -27,7 +27,8 @@ use berth_service::{
 use berth_store::Store;
 use berth_transport::{Incoming, MemoryTransport, PeerIdentity, ServerLimits, send, serve_stream};
 use berth_types::{
-    Blake3, DeviceId, InviteId, Name, NodeId, Sha256, TokenId, UnixMillis, VmId, VmRef,
+    Blake3, DeviceId, Epoch, InviteId, Name, NodeId, ReservationId, Sha256, TokenId, UnixMillis,
+    VmId, VmRef,
 };
 use berthd::{api::Api, wiring::services};
 use bytes::Bytes;
@@ -56,7 +57,7 @@ pub const NOBODY: u8 = 99;
 pub const SECRET: &str = "password: secret";
 
 /// The account of the converger. Nobody else in the tests has it.
-const CONVERGER: u32 = 4_000_000;
+pub const CONVERGER: u32 = 4_000_000;
 
 pub struct World {
     _root: TempDir,
@@ -241,6 +242,25 @@ pub struct Answer {
 }
 
 impl World {
+    /// What the node of the key says about one of its VMs, which is in the project `lab`.
+    pub fn record(&self, vm: VmId, called: Name, by: &dyn Signer) -> Signed<VmRecord> {
+        let node = NodeId::from_digest(&by.public().digest());
+        let creator = Creator::User(self.fleet.unique(PolicyKind::User, "alice"));
+        let record = VmRecord {
+            fleet: self.fleet.roster().fleet_id(),
+            vm,
+            node,
+            epoch: Epoch(1),
+            name: called,
+            project: self.fleet.unique(PolicyKind::Project, "lab"),
+            spec_hash: Blake3::of(b"spec"),
+            chain: OwnerChain::new(creator, vm, node),
+            reservation: ReservationId::new(self.deps.clock.now(), [0; 10]),
+            at: self.deps.clock.now(),
+        };
+        Signed::sign(&record, by).unwrap()
+    }
+
     pub async fn new() -> Self {
         Self::with(NodeConfig::default()).await
     }

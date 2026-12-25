@@ -3,13 +3,9 @@
 use std::time::Duration;
 
 use berth_api::{AuditRecord, Grant, List, PeerKind, ProblemCode, Verdict};
-use berth_auth::{
-    Creator, GrantResolved, OwnerChain, PolicyKind, PolicySpec, Principal, Privilege, RoleSpec,
-    Signed,
-};
-use berth_fleet_core::VmRecord;
-use berth_service::{FanoutReply, FleetService as _};
-use berth_types::{Blake3, Epoch, Name, NodeId, ReservationId, UnixMillis, VmId};
+use berth_auth::{Creator, GrantResolved, PolicyKind, PolicySpec, Principal, Privilege, RoleSpec};
+use berth_service::FanoutReply;
+use berth_types::{NodeId, UnixMillis, VmId};
 use http::{Request, StatusCode};
 use http_body_util::{BodyExt as _, StreamBody};
 use hyper::body::Frame;
@@ -48,24 +44,6 @@ fn grant(world: &World, bound: VmId, node: NodeId) -> PolicySpec {
     }
 }
 
-/// What this node says about one of its VMs.
-fn record(world: &World, vm: VmId, called: Name) -> Signed<VmRecord> {
-    let creator = Creator::User(world.fleet.unique(PolicyKind::User, "alice"));
-    let record = VmRecord {
-        fleet: world.fleet.roster().fleet_id(),
-        vm,
-        node: world.me(),
-        epoch: Epoch(1),
-        name: called,
-        project: world.fleet.unique(PolicyKind::Project, "lab"),
-        spec_hash: Blake3::of(b"spec"),
-        chain: OwnerChain::new(creator, vm, world.me()),
-        reservation: ReservationId::new(world.deps.clock.now(), [0; 10]),
-        at: world.deps.clock.now(),
-    };
-    Signed::sign(&record, &*world.deps.node.signer).unwrap()
-}
-
 #[tokio::test(flavor = "multi_thread")]
 async fn a_grant_names_its_vms_as_far_as_somebody_says_and_the_caller_may_know() {
     let world = World::new().await;
@@ -80,10 +58,9 @@ async fn a_grant_names_its_vms_as_far_as_somebody_says_and_the_caller_may_know()
     for n in 0..count {
         let vm = world.vm(&format!("web{n}")).await;
         let id = vm.metadata.id.parse().unwrap();
-        world
-            .fleet
-            .put(&format!("g{n}"), &grant(&world, id, world.me()));
-        let record = record(&world, id, vm.metadata.name);
+        let grant = grant(&world, id, world.me());
+        world.fleet.put(&format!("g{n}"), &grant);
+        let record = world.record(id, vm.metadata.name, &*world.deps.node.signer);
         world.fleet.records.lock().unwrap().push(record);
     }
 
@@ -115,7 +92,7 @@ async fn a_name_that_another_node_has_too_changes_nothing() {
     let world = World::new().await;
     let web = world.vm("web").await;
     let elsewhere = VmId::new(UnixMillis(1), [1; 10]);
-    let record = record(&world, elsewhere, name("web"));
+    let record = world.record(elsewhere, name("web"), &*world.deps.node.signer);
     world.fleet.records.lock().unwrap().push(record);
     let id = &web.metadata.id;
     let delete = |vm: &str| {
