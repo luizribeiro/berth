@@ -20,11 +20,11 @@
             "berth-relay"
           ];
           pname = "berth-node";
-          nativeBuildInputs = [ pkgs.makeWrapper ];
+          nativeBuildInputs = [ pkgs.makeBinaryWrapper ];
+          # For `berthd user up`. Units name the bundle themselves, so nothing that runs as root is
+          # wrapped.
           postInstall = ''
-            for program in $out/bin/*; do
-              wrapProgram "$program" --set-default BERTH_BUNDLE ${config.packages.berth-bundle}
-            done
+            wrapProgram $out/bin/berthd --set-default BERTH_BUNDLE ${config.packages.berth-bundle}
           '';
           meta.mainProgram = "berthd";
         };
