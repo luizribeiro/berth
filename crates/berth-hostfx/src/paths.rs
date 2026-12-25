@@ -330,6 +330,12 @@ impl Paths {
         self.pools().join(pool.0.as_str())
     }
 
+    /// Which disk the pool is on. Lies next to the pool, because without the disk nothing in it can be
+    /// read.
+    pub(crate) fn pool_id(&self, pool: &PoolId) -> PathBuf {
+        self.pools().join(format!(".{}.id", pool.0))
+    }
+
     pub fn volumes(&self, pool: &PoolId) -> PathBuf {
         self.pool(pool).join("volumes")
     }

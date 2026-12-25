@@ -84,14 +84,6 @@ pub(crate) fn exists_in(parent: impl AsFd, name: &str, path: &Path) -> Result<bo
     }
 }
 
-/// Creates an empty file that is still there after a crash.
-pub(crate) fn create_in(parent: impl AsFd, name: &str, path: &Path) -> Result<(), HostError> {
-    let flags = OFlags::WRONLY | OFlags::CREATE | OFlags::NOFOLLOW | OFlags::CLOEXEC;
-    rustix::fs::openat(&parent, name, flags, Mode::from_raw_mode(0o644))
-        .and_then(|_| rustix::fs::fsync(&parent))
-        .context("creating", path.join(name).display())
-}
-
 pub(crate) fn sync_dir(path: &Path) -> Result<(), HostError> {
     let directory = open_dir(path)?;
     rustix::fs::fsync(directory.as_fd()).context("syncing", path.display())

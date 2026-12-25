@@ -11,7 +11,7 @@ description = "Host effects: paths, units, generations and volumes"
 berth-privd-proto.workspace = true
 berth-types.workspace = true
 postcard.workspace = true
-rustix = { workspace = true, features = ["fs", "process", "system"] }
+rustix = { workspace = true, features = ["fs", "process", "rand", "system"] }
 serde.workspace = true
 sha2.workspace = true
 thiserror.workspace = true

@@ -13,7 +13,10 @@ use berth_privd_proto::{
     RefusalKind, RenderedLaunch, StorageRequest, VolumeFormat, VolumeOp, VolumeReply,
 };
 use berth_types::{GiB, ImageFormat, Incarnation, Name, Sha256, VmId, VolumeId};
-use rustix::fs::{Mode, OFlags, SeekFrom};
+use rustix::{
+    fs::{Mode, OFlags, SeekFrom},
+    rand::GetRandomFlags,
+};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sha2::Digest as _;
 
@@ -29,7 +32,8 @@ const RECORD_VERSION: u16 = 1;
 const COPY_BUFFER: usize = 1 << 20;
 /// berthd has to get to the files that it stages.
 const POOL_MODE: u32 = 0o755;
-/// Says that berth made the directories next to it. They may have taken more than one attempt.
+/// Says that berth made the directories next to it, which may have taken more than one attempt. Holds
+/// the same as [`Paths::pool_id`].
 const MARKER: &str = ".berth-pool";
 
 /// What berth knows about a volume without opening it. Lies next to it, where only berth writes.
@@ -84,13 +88,35 @@ pub(crate) fn pools(paths: &Paths) -> Result<Vec<PoolId>, HostError> {
     Ok(names.into_iter().map(PoolId).collect())
 }
 
-/// Fails while the disk of a pool elsewhere is not mounted. What is in the pool cannot be known then.
+/// Fails while the disk of a pool is not mounted. What is in the pool cannot be known then.
 fn check_there(paths: &Paths, pool: &PoolId) -> Result<(), HostError> {
-    if !paths.pool(pool).is_symlink() || paths.volumes(pool).is_dir() {
+    let (place, id) = (paths.pool(pool), paths.pool_id(pool));
+    let is_link = place.is_symlink();
+    if !is_link && !place.exists() {
         return Ok(());
     }
-    let error = io::Error::new(io::ErrorKind::NotFound, "its directories are not there");
+    let is_there = match files::read_text(&id)? {
+        Some(id) => files::read_text(&place.join(MARKER))? == Some(id),
+        // Its first attempt has not come to its end.
+        None => !is_link || paths.volumes(pool).is_dir(),
+    };
+    if is_there {
+        return Ok(());
+    }
+    let error = io::Error::new(
+        io::ErrorKind::NotFound,
+        format!(
+            "its disk is not mounted; if the disk is lost for good, remove {} to give up what was on it",
+            if is_link { place } else { id }.display()
+        ),
+    );
     Err(error).context("looking into storage pool", &pool.0)
+}
+
+fn new_pool_id() -> Result<String, HostError> {
+    let mut bytes = [0; 16];
+    rustix::rand::getrandom(&mut bytes, GetRandomFlags::empty()).context("making", "an id")?;
+    Ok(format!("{:032x}\n", u128::from_be_bytes(bytes)))
 }
 
 pub(crate) fn check_all_there(paths: &Paths) -> Result<(), HostError> {
@@ -273,6 +299,8 @@ impl<U: UnitManager> Executor<U> {
                 format!("pool {} exists with another path", pool.0),
             ));
         }
+        // Or it would begin anew in the directory where its disk belongs.
+        check_there(paths, pool)?;
         if let Some(target) = &target {
             for other in pools(paths)?.iter().filter(|other| *other != pool) {
                 let link = paths.pool(other).read_link().unwrap_or_default();
@@ -294,6 +322,8 @@ impl<U: UnitManager> Executor<U> {
             ("images", 0o750, for_daemon(daemon)),
             ("staging", 0o700, daemon),
         ];
+        let marker = path.join(MARKER);
+        let id = files::read_text(&marker)?.filter(|id| !id.is_empty());
         if target.is_some() && !files::exists_in(&directory, MARKER, path)? {
             for (name, ..) in &parts {
                 if files::exists_in(&directory, name, path)? {
@@ -303,7 +333,22 @@ impl<U: UnitManager> Executor<U> {
                     ));
                 }
             }
-            files::create_in(&directory, MARKER, path)?;
+        }
+        let id = match id {
+            Some(id) => id,
+            None => {
+                let id = new_pool_id()?;
+                files::write_atomic(&marker, id.as_bytes(), 0o644)?;
+                id
+            }
+        };
+        for other in pools(paths)?.iter().filter(|other| *other != pool) {
+            if files::read_text(&paths.pool_id(other))?.as_ref() == Some(&id) {
+                return Err(refuse(
+                    RefusalKind::Exists,
+                    format!("{} already is pool {}", path.display(), other.0),
+                ));
+            }
         }
         for (name, mode, owner) in parts {
             let path = path.join(name);
@@ -313,6 +358,8 @@ impl<U: UnitManager> Executor<U> {
         if let Some(target) = &target {
             files::link_atomic(target, &place)?;
         }
+        // Not before everything else is there. From now on there may be volumes in it.
+        files::write_if_changed(&paths.pool_id(pool), id.as_bytes(), 0o644)?;
         Ok(HostReply::Done)
     }
 
@@ -380,6 +427,7 @@ impl<U: UnitManager> Executor<U> {
             return Err(self.no_pool(pool));
         }
         let paths = self.paths();
+        check_there(paths, pool)?;
         let parts = [paths.volumes(pool), paths.images(pool), paths.staging(pool)];
         for part in &parts {
             if !files::entries::<Content>(part)?.is_empty() {
@@ -392,10 +440,14 @@ impl<U: UnitManager> Executor<U> {
         for part in &parts {
             files::remove_tree(part)?;
         }
-        if place.read_link().is_ok() {
-            files::remove_file(&place.join(MARKER))?;
+        let id = paths.pool_id(pool);
+        if let Ok(target) = place.read_link() {
+            // Without the link there is no pool, whatever a crash leaves of the rest.
             files::remove_file(&place)?;
+            files::remove_file(&target.join(MARKER))?;
+            files::remove_file(&id)?;
         } else {
+            files::remove_file(&id)?;
             files::remove_tree(&place)?;
         }
         files::sync_dir(&paths.pools())?;
@@ -407,10 +459,10 @@ impl<U: UnitManager> Executor<U> {
     }
 
     fn check_pool(&self, pool: &PoolId) -> Result<(), HostRefusal> {
+        check_there(self.paths(), pool)?;
         if self.paths().volumes(pool).is_dir() {
             return Ok(());
         }
-        check_there(self.paths(), pool)?;
         Err(self.no_pool(pool))
     }
 

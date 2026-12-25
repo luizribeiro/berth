@@ -1043,6 +1043,7 @@ fn a_pool_whose_disk_is_not_mounted_is_not_empty() {
         path: Some(srv.join("disk/vms").display().to_string()),
     };
     host.ok(put.clone());
+    let drop = StorageRequest::DropPool { pool: big.clone() };
     host.ok(CoreRequest::AllocateUid { vm: vm(1) });
     let blank = |n, pool| VolumeOp::CreateBlank {
         id: id(n),
@@ -1056,14 +1057,21 @@ fn a_pool_whose_disk_is_not_mounted_is_not_empty() {
     std::fs::rename(&disk, &elsewhere).unwrap();
     for request in [
         VolumeOp::Remove { id: id(1) }.into(),
-        blank(2, big).into(),
+        blank(2, big.clone()).into(),
         HostRequest::Storage(StorageRequest::RemoveImage {
             pool: pool(),
             digest: base(),
         }),
+        put.clone().into(),
+        drop.clone().into(),
     ] {
         assert_eq!(host.refused(request), RefusalKind::Io);
     }
+    // Where it is mounted there can be a directory all the same.
+    std::fs::create_dir_all(disk.join("vms/volumes")).unwrap();
+    assert_eq!(host.refused(blank(2, big.clone())), RefusalKind::Io);
+    assert_eq!(host.refused(put), RefusalKind::Io);
+    std::fs::remove_dir_all(&disk).unwrap();
     // The other pools can be used, and other VMs can go.
     host.ok(CoreRequest::AllocateUid { vm: vm(2) });
     host.ok(CoreRequest::Forget { vm: vm(2) });
@@ -1076,6 +1084,66 @@ fn a_pool_whose_disk_is_not_mounted_is_not_empty() {
     assert_eq!(host.refused(allocate.clone()), RefusalKind::Io);
     std::fs::rename(&elsewhere, &disk).unwrap();
     assert_eq!(host.ok(allocate), HostReply::Uid(900_001));
+}
+
+/// It cannot be given another path, so an administrator mounts a disk in its place.
+#[test]
+fn the_default_pool_does_not_begin_anew_without_its_disk() {
+    let host = Host::new(HostMode::System);
+    host.define(1);
+    let place = host.paths().pool(&pool());
+    let disk = host.root.path().join("disk");
+    std::fs::rename(&place, &disk).unwrap();
+    std::fs::create_dir(&place).unwrap();
+    let put = StorageRequest::PutPool {
+        pool: pool(),
+        path: None,
+    };
+    let requests: [HostRequest; 2] = [put.clone().into(), VolumeOp::Remove { id: id(1) }.into()];
+    for request in requests {
+        let refusal = host.call(request).unwrap_err();
+        assert_eq!(refusal.kind, RefusalKind::Io);
+        let id = host.paths().pool_id(&pool()).display().to_string();
+        assert!(refusal.message.contains(&id), "{}", refusal.message);
+    }
+    assert_eq!(std::fs::read_dir(&place).unwrap().count(), 0);
+
+    std::fs::remove_dir(&place).unwrap();
+    std::fs::rename(&disk, &place).unwrap();
+    host.ok(put.clone());
+    host.call(VolumeOp::Remove { id: id(1) }).unwrap();
+
+    // What the message says for a disk that is lost.
+    std::fs::rename(&place, &disk).unwrap();
+    std::fs::create_dir(&place).unwrap();
+    std::fs::remove_file(host.paths().pool_id(&pool())).unwrap();
+    host.ok(put);
+    assert_eq!(
+        host.refused(VolumeOp::Remove { id: id(101) }),
+        RefusalKind::Missing
+    );
+}
+
+#[test]
+fn a_directory_is_only_one_pool() {
+    let mut host = Host::new(HostMode::System);
+    let (srv, other) = (host.root.path().join("srv"), host.root.path().join("mnt"));
+    std::fs::create_dir(&srv).unwrap();
+    std::fs::set_permissions(&srv, std::fs::Permissions::from_mode(0o755)).unwrap();
+    symlink(&srv, &other).unwrap();
+    host.executor = host
+        .executor
+        .with_storage_roots(vec![srv.clone(), other.clone()]);
+    let put = |name: &str, path: PathBuf| StorageRequest::PutPool {
+        pool: PoolId(name.parse().unwrap()),
+        path: Some(path.display().to_string()),
+    };
+    host.ok(put("one", srv.join("vms")));
+    let two = put("two", other.join("vms"));
+    assert_eq!(host.refused(two.clone()), RefusalKind::Exists);
+    let pool = PoolId("one".parse().unwrap());
+    host.call(StorageRequest::DropPool { pool }).unwrap();
+    host.ok(two);
 }
 
 #[test]
