@@ -182,6 +182,12 @@ fn what_a_change_adds_is_what_the_vm_lacked() {
     assert!(nothing.disks.is_empty() && nothing.nics().is_empty());
     assert_eq!(nothing.placement, PlacementSpec::default());
 
+    new["disks"]["root"]["bootOrder"] = json!(2);
+    assert!(complete(new.clone()).added_to(&old).disks.is_empty());
+    let mut larger = new.clone();
+    larger["disks"]["root"]["size"] = json!(20);
+    assert_eq!(complete(larger).added_to(&old).disks.len(), 1);
+
     new["cpu"]["nested"] = json!(true);
     let nested = complete(new.clone());
     assert!(!nested.added_to(&old).nested());

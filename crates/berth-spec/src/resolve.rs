@@ -96,12 +96,18 @@ impl CompleteSpec {
     }
 
     /// Only what this spec has and `old` lacks: its new or changed disks and network interfaces, and
-    /// another placement. Everything else is as it is here, except for nesting: whether that is
-    /// new is a question about the whole VM, for [`Self::newly_nested`].
+    /// another placement. When a VM boots from a disk says nothing about whose data that is.
+    /// Everything else is as it is here, except for nesting: whether that is new is a question about
+    /// the whole VM, for [`Self::newly_nested`].
     #[must_use]
     pub fn added_to(&self, old: &Self) -> Self {
+        let unordered = |disk: &crate::DiskSpec| crate::DiskSpec {
+            boot_order: None,
+            ..disk.clone()
+        };
         let mut added = self.0.clone();
-        (added.disks).retain(|name, disk| old.disks.get(name) != Some(disk));
+        (added.disks)
+            .retain(|name, disk| old.disks.get(name).map(unordered) != Some(unordered(disk)));
         if let Some(nics) = &mut added.nics {
             nics.retain(|name, nic| old.nics().get(name) != Some(nic));
         }
