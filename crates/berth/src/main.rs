@@ -2,6 +2,7 @@
 
 mod access;
 mod app;
+mod context;
 mod exit;
 mod fleet;
 mod grant;
@@ -100,6 +101,9 @@ enum Command {
     /// Let a VM create VMs of its own.
     #[command(subcommand)]
     Grant(grant::Command),
+    /// Choose between the fleets that this device knows.
+    #[command(subcommand)]
+    Context(context::Command),
     /// Show who you are to the node that answers.
     Whoami,
     /// Show operations, or wait for one.
@@ -142,6 +146,7 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
         Command::Fleet(command) => fleet::run(&app, command).await,
         Command::Access(command) => access::run(&app, command).await,
         Command::Grant(command) => grant::run(&app, command).await,
+        Command::Context(command) => context::run(&app, command),
         Command::Whoami => access::whoami(&app).await,
         Command::Op(command) => history::operations(&app, command).await,
         Command::Version => app::version(&app).await,

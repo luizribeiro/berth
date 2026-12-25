@@ -162,6 +162,11 @@ impl ContextStore {
     }
 
     pub fn list(&self) -> Result<Vec<Context>, ClientError> {
+        self.names()?.iter().map(|name| self.get(name)).collect()
+    }
+
+    /// Of every context, also of one that cannot be read.
+    pub fn names(&self) -> Result<Vec<Name>, ClientError> {
         let files = match fs::read_dir(self.contexts()) {
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
             files => files?,
@@ -173,7 +178,7 @@ impl ContextStore {
             names.extend(name.and_then(|name| name.parse::<Name>().ok()));
         }
         names.sort();
-        names.iter().map(|name| self.get(name)).collect()
+        Ok(names)
     }
 
     pub fn get(&self, name: &Name) -> Result<Context, ClientError> {

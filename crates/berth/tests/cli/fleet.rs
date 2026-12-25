@@ -14,7 +14,7 @@ use berth_fleet_core::{
 };
 use berth_transport_iroh::endpoint_key;
 use berth_types::{Arch, Labels, Name, NodeId, UnixMillis};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::{
     replies::everything,
@@ -205,6 +205,8 @@ async fn a_claim_makes_two_keys_and_says_to_move_the_first() {
     );
     // Nobody could reach this node with the context, so it is not in use.
     assert_eq!(done["current"], false);
+    let contexts = node.json(&["context", "list"]).await;
+    assert_eq!(contexts["items"][0]["name"], "home", "{contexts}");
 
     let fleet = node.ok(&["fleet", "status"]).await;
     assert!(fleet.contains("software root key"), "{fleet}");
@@ -239,4 +241,20 @@ async fn a_fleet_has_one_first_administrator() {
         "{error}"
     );
     assert!(!stranger.path("config/berth").exists());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_context_is_chosen_by_its_name() {
+    let node = Home::new(None).start();
+    node.ok(INIT).await;
+    let used = node.json(&["context", "use", "home"]).await;
+    assert_eq!(
+        (&used["name"], &used["current"]),
+        (&json!("home"), &json!(true))
+    );
+    let contexts = node.json(&["context", "list"]).await;
+    assert_eq!(contexts["items"][0]["current"], true);
+    node.fails(&["context", "use", "nobody"], 4).await;
+    let shown = node.json(&["context", "show"]).await;
+    assert_eq!(shown["name"], "home");
 }
