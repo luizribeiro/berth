@@ -18,8 +18,11 @@ pub struct DelegateSpec {
 }
 
 /// What a new VM would consume, compared with a grant's ceilings field by field.
+///
+/// Home nodes sign it for nodes of other versions. A field that comes later is left out while it
+/// asks for nothing, so that those can go on reading what does not use it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Demand {
     pub vcpus: u16,
     pub memory: MiB,

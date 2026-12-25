@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     AuthContext, Ceilings, Demand, Denied, DenyCode, GrantEntry, OwnerChain, OwnerLink, Privilege,
-    PrivilegeSet, SignedPayload, Target, WorkloadId, grant_of, rights::Rights,
+    PrivilegeSet, SignedPayload, Target, WorkloadId, grant_of, json_bytes, rights::Rights,
 };
 
 /// How long a node may take to turn a lease into a VM.
@@ -27,6 +27,9 @@ pub struct Lease {
     pub project: Name,
     /// What the parent may do with the child.
     pub privileges: PrivilegeSet,
+    /// Read strictly: whoever does not know everything that was asked for cannot tell whether a
+    /// child is within it.
+    #[serde(with = "json_bytes")]
     pub demand: Demand,
     pub nodes: Vec<NodeId>,
     /// Until when the child may be created.
@@ -34,8 +37,8 @@ pub struct Lease {
 }
 
 impl SignedPayload for Lease {
-    const DOMAIN: &'static str = "berth/lease/v1";
-    const MAX_LEN: usize = 32 << 10;
+    const DOMAIN: &'static str = "berth/lease/v2";
+    const MAX_LEN: usize = 64 << 10;
 }
 
 impl Lease {
@@ -400,10 +403,11 @@ mod tests {
 
     use super::*;
     use crate::{
-        Creator, DelegateSpec, GUEST_GRANTABLE, NodeCeiling, PolicySpec, Subject, UserSpec,
+        Creator, DelegateSpec, GUEST_GRANTABLE, NodeCeiling, PolicySpec, Signed, Subject, UserSpec,
+        Verified, VerifyError,
         testing::{
-            NOW, World, ceilings_of, debian, demand, grant, guest, incarnation, name, node, user,
-            vm,
+            NOW, World, ceilings_of, debian, demand, grant, guest, incarnation, key, name, node,
+            public, user, vm,
         },
     };
 
@@ -754,6 +758,62 @@ mod tests {
         let overdue: Vec<_> = book.overdue(later).map(|lease| lease.child).collect();
         assert_eq!(overdue, [vm(3)]);
         assert_eq!(book.usage(&name("agents")).vms, 2);
+    }
+
+    #[test]
+    fn a_demand_from_a_newer_version_does_not_verify() {
+        /// A lease whose demand is whatever JSON somebody wrote.
+        #[derive(Debug, Serialize, Deserialize)]
+        struct Newer {
+            fleet: FleetId,
+            id: LeaseId,
+            grant: Name,
+            child: VmId,
+            chain: OwnerChain,
+            project: Name,
+            privileges: PrivilegeSet,
+            demand: Vec<u8>,
+            nodes: Vec<NodeId>,
+            not_after: UnixMillis,
+        }
+        impl SignedPayload for Newer {
+            const DOMAIN: &'static str = Lease::DOMAIN;
+            const MAX_LEN: usize = Lease::MAX_LEN;
+        }
+        let (world, mut book) = (World::new(), LeaseBook::default());
+        let lease = try_reserve(&mut book, &world, &guest(&[(1, 1)]), &demand(), 2).unwrap();
+        let read = |wanted: serde_json::Value| {
+            let lease = lease.clone();
+            let newer = Newer {
+                fleet: lease.fleet,
+                id: lease.id,
+                grant: lease.grant,
+                child: lease.child,
+                chain: lease.chain,
+                project: lease.project,
+                privileges: lease.privileges,
+                demand: wanted.to_string().into_bytes(),
+                nodes: lease.nodes,
+                not_after: lease.not_after,
+            };
+            let signed = Signed::sign(&newer, &key(1)).unwrap();
+            let signed = Signed::<Lease>::from_token(&signed.to_token()).unwrap();
+            signed.verify(&public(1)).map(Verified::into_inner)
+        };
+        let mut wanted = serde_json::to_value(demand()).unwrap();
+        assert_eq!(read(wanted.clone()), Ok(lease.clone()));
+        wanted["gpus"] = 1.into();
+        assert_eq!(read(wanted), Err(VerifyError::Undecodable));
+        assert_eq!(read(serde_json::Value::Null), Err(VerifyError::Undecodable));
+    }
+
+    #[test]
+    fn a_stored_lease_can_be_read_by_people() {
+        let (world, mut book) = (World::new(), LeaseBook::default());
+        let lease = try_reserve(&mut book, &world, &guest(&[(1, 1)]), &demand(), 2).unwrap();
+        let row = serde_json::to_value(&lease).unwrap();
+        assert_eq!(row["demand"], serde_json::to_value(demand()).unwrap());
+        assert_eq!(serde_json::from_value::<Lease>(row).unwrap(), lease);
     }
 
     #[test]
