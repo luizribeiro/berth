@@ -1,6 +1,7 @@
 //! Replies of the API. They are JSON and not types, so a change of the API that the program does
 //! not follow makes a test fail.
 
+use berth_auth::{Signer, SoftwareKey};
 use serde_json::{Value, json};
 
 use crate::server::{Answer, Seen, ok, status};
@@ -9,6 +10,11 @@ pub const VM: &str = "018bcfe5-6800-7000-8000-000000000001";
 pub const OPERATION: &str = "018bcfe5-6800-7000-8000-000000000002";
 pub const NODE: &str = "n_aaaaaaaaaaaaaaaaaaaaaaaaaa";
 pub const DIGEST: &str = "0000000000000000000000000000000000000000000000000000000000000000";
+
+fn public_key(seed: u8) -> String {
+    let key = SoftwareKey::from_secret(&[seed; 32]).unwrap();
+    key.public().to_string()
+}
 
 fn resource(kind: &str, name: &str, spec: Value, status: Value) -> Value {
     json!({
@@ -144,6 +150,21 @@ fn object(kind: &str) -> Option<Value> {
             "ana-lab",
             json!({ "path": "/projects/lab", "subject": { "user": "ana" }, "role": "starter" }),
             none,
+        ),
+        "token" => resource(
+            kind,
+            "ci",
+            json!({
+                "owner": "ana", "publicKey": public_key(1),
+                "roles": [{ "path": "/", "role": "viewer" }],
+            }),
+            json!({ "id": "t_aaaaaaaaaaaaaaaaaaaaaaaaaa", "revoked": false }),
+        ),
+        "device" => resource(
+            kind,
+            "laptop",
+            json!({ "user": "ana", "publicKey": public_key(2) }),
+            json!({ "id": "d_aaaaaaaaaaaaaaaaaaaaaaaaaa", "revoked": false }),
         ),
         "grant" => resource(
             kind,

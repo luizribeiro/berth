@@ -1,5 +1,7 @@
 //! Projects, users, groups, roles, ACL entries, API tokens and devices.
 
+mod credential;
+
 use berth_api::{
     AclEntry, EffectiveQuery, Group, ListQuery, NamePath, NoBody, NoPath, NoQuery, NoStatus,
     Project, PutRequest, Resource, Role, RoleStatus, User, ops,
@@ -36,6 +38,12 @@ pub enum Command {
     /// Who has which role where.
     #[command(subcommand)]
     Acl(Objects<AclOptions>),
+    /// Keys for automation.
+    #[command(subcommand)]
+    Token(credential::TokenCommand),
+    /// The devices that users log in from.
+    #[command(subcommand)]
+    Device(credential::DeviceCommand),
     /// Show what you, a user or a token may do.
     Effective {
         /// Where: /, /projects/NAME, /pools/NAME, /nodes/NAME, /vms/ID and so on.
@@ -122,6 +130,8 @@ pub async fn run(app: &App, command: Command) -> anyhow::Result<()> {
         Command::Group(command) => objects(app, &GROUPS, command).await,
         Command::Role(command) => objects(app, &ROLES, command).await,
         Command::Acl(command) => objects(app, &ACL, command).await,
+        Command::Token(command) => credential::token(app, command).await,
+        Command::Device(command) => credential::device(app, command).await,
         Command::Effective { path, user, token } => {
             let query = EffectiveQuery {
                 path: Some(path),

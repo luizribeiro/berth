@@ -79,6 +79,8 @@ async fn only_what_exists_can_be_changed() {
     let node = Node::start(|_| problem(ProblemCode::NotFound));
     for args in [
         &["grant", "bind", "lab", "web"][..],
+        &["access", "token", "set", "ci", "--role", "/=viewer"],
+        &["access", "device", "set", "laptop", "--ceiling", "viewer"],
         &["node", "set", "cellar", "--pool", "fast"],
         &["context", "use", "nobody"],
         &["context", "show", "nobody"],

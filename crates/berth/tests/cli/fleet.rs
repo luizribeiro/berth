@@ -7,7 +7,9 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use berth_api::{ClaimFleet, CreateInvite, Fleet, Invite, InviteState, InviteSummary, RosterPage};
+use berth_api::{
+    ClaimFleet, CreateInvite, Fleet, Invite, InviteState, InviteSummary, ProblemCode, RosterPage,
+};
 use berth_auth::{PolicyObject, PolicySpec, PublicKey, Signed, Signer, SoftwareKey, UserSpec};
 use berth_fleet_core::{
     Assurance, ChainStore, Genesis, InviteToken, KeyEvidence, KeyGrant, KeyOwner, NodeRecord,
@@ -19,7 +21,7 @@ use serde_json::{Value, json};
 
 use crate::{
     replies::everything,
-    server::{Answer, Node, Seen, ok, status},
+    server::{Answer, Node, Seen, ok, problem, status},
 };
 
 pub const HOME: u8 = 1;
@@ -183,6 +185,7 @@ impl Home {
                 status(201, &invite)
             }
             "fleet.join" => ok(&self.fleet()),
+            "token.get" | "device.get" => problem(ProblemCode::NotFound),
             _ => everything(seen),
         }
     }
@@ -286,6 +289,103 @@ async fn an_invite_names_the_home_and_is_signed() {
         .unwrap();
     let error = node.fails(&["fleet", "invite", "node"], 2).await;
     assert!(error.contains("--authority-key"), "{error}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_key_is_approved_before_it_is_sent() {
+    let home = Home::new(None);
+    let node = home.start();
+    node.ok(INIT).await;
+    let file = node.path("ci.pem");
+    let args = [
+        "access",
+        "token",
+        "create",
+        "ci",
+        "--key-file",
+        file.to_str().unwrap(),
+    ];
+    let args = [&args[..], &["--owner", "ana", "--role", "/=viewer"]].concat();
+    node.json(&args).await;
+    let mode = fs::metadata(&file).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o600);
+    let sent = node.last("token.put").json();
+    let binding: Signed<berth_fleet_core::KeyBinding> =
+        serde_json::from_value(sent["binding"].clone()).unwrap();
+    let authority = home.fleet().authorities[0].key;
+    let binding = binding.verify(&authority).unwrap().into_inner();
+    assert_eq!(binding.grant.owner, KeyOwner::Token { user: name("ana") });
+    assert_eq!(sent["spec"]["publicKey"], binding.grant.key.to_string());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_key_that_exists_is_not_replaced() {
+    let home = Home::new(None);
+    let chain = home.clone();
+    let node = Node::start(move |seen| match seen.op.id {
+        "token.get" | "device.get" => everything(seen),
+        _ => chain.answer(seen),
+    });
+    node.ok(INIT).await;
+    let file = node.path("new.pem");
+    let key = file.to_str().unwrap();
+    let public = self::key(77).public().to_string();
+    let token = ["access", "token", "create", "ci", "--key-file", key];
+    let device = [
+        "access",
+        "device",
+        "create",
+        "laptop",
+        "--public-key",
+        &public,
+    ];
+    for args in [
+        &[&token[..], &["--owner", "ana", "--role", "/=viewer"]].concat(),
+        &[&device[..], &["--user", "ana"]].concat(),
+    ] {
+        let error = node.fails(args, 1).await;
+        assert!(error.contains("there already is a"), "{error}");
+    }
+    assert!(!file.exists());
+    let puts = node.seen().into_iter();
+    let puts = puts.filter(|seen| ["token.put", "device.put"].contains(&seen.op.id));
+    assert_eq!(puts.count(), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_context_of_a_token_does_not_replace_another() {
+    let node = Home::new(None).start();
+    node.ok(INIT).await;
+    let context = node.path("config/berth/contexts/home.toml");
+    let before = fs::read(&context).unwrap();
+    let file = node.path("ci.pem");
+    let args = ["access", "token", "create", "ci", "--owner", "ana"];
+    let key = ["--key-file", file.to_str().unwrap()];
+    let args = [&args[..], &key, &["--save-context", "home"]].concat();
+    let error = node.fails(&args, 2).await;
+    assert!(error.contains("choose another --save-context"), "{error}");
+    assert_eq!(fs::read(&context).unwrap(), before);
+    assert!(!file.exists());
+    assert!(node.seen().iter().all(|seen| seen.op.id != "token.put"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_dry_run_leaves_no_key_behind() {
+    let node = Home::new(None).start();
+    node.ok(INIT).await;
+    let file = node.path("ci.pem");
+    let args = ["access", "token", "create", "ci", "--owner", "ana"];
+    let key = ["--role", "/=viewer", "--key-file", file.to_str().unwrap()];
+    let args = [&args[..], &key].concat();
+    node.ok(&[&args[..], &["--dry-run"]].concat()).await;
+    assert_eq!(node.last("token.put").query("dryRun"), Some("true"));
+    assert!(!file.exists());
+    // One that is there already is what a real run would use.
+    node.ok(&args).await;
+    let real = node.last("token.put").json();
+    node.ok(&[&args[..], &["--dry-run"]].concat()).await;
+    let preview = node.last("token.put").json();
+    assert_eq!(real["spec"]["publicKey"], preview["spec"]["publicKey"]);
 }
 
 #[tokio::test(flavor = "multi_thread")]

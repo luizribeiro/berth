@@ -80,6 +80,17 @@ fn commands(node: &Node) -> Vec<(Vec<String>, &'static str)> {
         ("access acl show ana-lab", "acl.get"),
         ("access acl set ana-lab --role viewer", "acl.put"),
         ("access acl delete ana-lab", "acl.delete"),
+        ("access token list", "token.list"),
+        ("access token show ci", "token.get"),
+        (
+            "access token set ci --role /projects/lab=viewer",
+            "token.put",
+        ),
+        ("access token delete ci", "token.delete"),
+        ("access device list", "device.list"),
+        ("access device show laptop", "device.get"),
+        ("access device set laptop --ceiling viewer", "device.put"),
+        ("access device delete laptop", "device.delete"),
         (
             "access effective /projects/lab --user ana",
             "access.effective",
