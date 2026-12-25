@@ -9,7 +9,7 @@ use std::{
 use berth_privd_proto::{HostMode, RenderedLaunch};
 use berth_types::Millis;
 
-use crate::{Bundle, HostError, Paths, UnitKind, error::Context};
+use crate::{Bundle, HostError, Paths, UnitKind, error::Context, files};
 
 /// The accounts of berthd and of the relay in system mode. Their groups have the same names.
 const DAEMON: &str = "berth";
@@ -41,6 +41,10 @@ impl Programs {
             .parent()
             .ok_or_else(|| HostError::Invalid("the running program has no directory".into()))?;
         Ok(Self::new(directory.to_owned()))
+    }
+
+    pub fn directory(&self) -> &Path {
+        &self.directory
     }
 
     pub fn path(&self, name: &str) -> PathBuf {
@@ -76,6 +80,42 @@ const VMS_SLICE: &str = "berth-vms.slice";
 
 pub fn relay_unit(paths: &Paths) -> String {
     format!("{}-relay.service", paths.unit_prefix())
+}
+
+/// Writes the units of a user, and says whether that changed any. System mode has them from its
+/// package.
+pub fn install_units(paths: &Paths, units: &[(String, String)]) -> Result<bool, HostError> {
+    let directory = paths.units();
+    std::fs::create_dir_all(directory).context("creating", directory.display())?;
+    let mut changed = false;
+    for (name, text) in units {
+        changed |= files::write_if_changed(&directory.join(name), text.as_bytes(), 0o600)?;
+    }
+    Ok(changed)
+}
+
+/// Undoes [`install_units`] and removes the drop-ins of single VMs.
+pub fn remove_units(paths: &Paths) -> Result<(), HostError> {
+    remove_vm_units(paths)?;
+    files::remove_file(&paths.units().join(daemon_unit(paths)))?;
+    Ok(())
+}
+
+/// Everything but the unit of berthd.
+pub(crate) fn remove_vm_units(paths: &Paths) -> Result<(), HostError> {
+    let directory = paths.units();
+    let kinds = UnitKind::ALL.map(|kind| kind.template(paths));
+    for name in kinds.iter().chain([&relay_unit(paths)]) {
+        files::remove_file(&directory.join(name))?;
+    }
+    for name in files::entries::<String>(directory)? {
+        // Not by prefix: `berth-a-` also begins the units of an instance `a-b`.
+        let unit = name.strip_suffix(".d").unwrap_or_default();
+        if UnitKind::parse(paths, unit).is_some() {
+            files::remove_tree(&directory.join(&name))?;
+        }
+    }
+    Ok(())
 }
 
 /// The directories that exist before any request, as a file for systemd-tmpfiles. Only in system

@@ -67,24 +67,48 @@ fn add_gc_root(paths: &Paths, bundle: &Bundle) -> Result<(), HostError> {
             }
             files::link_atomic(bundle.source(), &root)
         }
-        // Only the Nix daemon may write to its own directory of roots.
-        HostMode::User => {
-            let output = Command::new(nix_store())
-                .args(["--option", "builders", "", "--realise"])
-                .arg(bundle.source())
-                .arg("--add-root")
-                .arg(&root)
-                .output()
-                .context("running", "nix-store")?;
-            if output.status.success() {
-                return Ok(());
-            }
-            Err(HostError::Program {
-                program: "nix-store --add-root".into(),
-                detail: String::from_utf8_lossy(&output.stderr).trim().to_owned(),
-            })
+        HostMode::User => add_user_root(bundle.source(), &root),
+    }
+}
+
+/// Only the Nix daemon may write to its own directory of roots, so it is asked to.
+fn add_user_root(target: &Path, root: &Path) -> Result<(), HostError> {
+    let output = Command::new(nix_store())
+        .args(["--option", "builders", "", "--realise"])
+        .arg(target)
+        .arg("--add-root")
+        .arg(root)
+        .output()
+        .context("running", "nix-store")?;
+    if output.status.success() {
+        return Ok(());
+    }
+    Err(HostError::Program {
+        program: "nix-store --add-root".into(),
+        detail: String::from_utf8_lossy(&output.stderr).trim().to_owned(),
+    })
+}
+
+/// Keeps what a user's units run for as long as they are installed. Nothing else would, because
+/// `nix run` leaves no trace. Programs that are not from Nix need no help.
+pub fn keep_programs(paths: &Paths, bundle: &Bundle, programs: &Path) -> Result<(), HostError> {
+    let directory = paths.program_roots();
+    files::make_dir(&directory, 0o700)?;
+    for (name, path) in [("bundle", bundle.source()), ("programs", programs)] {
+        let root = directory.join(name);
+        let Ok(inside) = path.strip_prefix(STORE) else {
+            files::remove_file(&root)?;
+            continue;
+        };
+        let package: PathBuf = Path::new(STORE)
+            .components()
+            .chain(inside.components().take(1))
+            .collect();
+        if root.read_link().ok().as_ref() != Some(&package) {
+            add_user_root(&package, &root)?;
         }
     }
+    Ok(())
 }
 
 /// A user's service manager may have a `PATH` without Nix.

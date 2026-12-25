@@ -1,8 +1,11 @@
 use std::io;
 
 use async_trait::async_trait;
-use berth_hostfx::{Executor, HostError, Paths, Systemctl, prepare_user, storage_roots};
-use berth_privd_proto::{HostRequest, HostResult};
+use berth_hostfx::{
+    Executor, HostError, Paths, Programs, Systemctl, UnitManager, daemon_unit, install_units,
+    keep_programs, prepare_user, render_units, storage_roots,
+};
+use berth_privd_proto::{HostRefusal, HostRequest, HostResult};
 use berth_types::VmId;
 use tokio::net::UnixStream;
 
@@ -15,12 +18,35 @@ pub struct UserEffects {
 
 impl UserEffects {
     pub fn new(executor: Executor<Systemctl>) -> Result<Self, HostError> {
-        prepare_user(executor.paths())?;
+        // Whoever starts berthd in a terminal does not want systemd to start another.
+        let daemon = daemon_unit(executor.paths());
+        install(&executor, &Programs::beside_current()?, |unit| {
+            unit != daemon
+        })?;
         let roots = storage_roots(executor.paths())?;
         Ok(Self {
             local: Local::new(executor.with_storage_roots(roots)),
         })
     }
+}
+
+/// What the VMs of a user need to run without berthd: units, and programs that Nix does not delete.
+/// Says whether that changed a unit.
+pub(crate) fn install<U: UnitManager>(
+    executor: &Executor<U>,
+    programs: &Programs,
+    wanted: impl Fn(&str) -> bool,
+) -> Result<bool, HostError> {
+    let (paths, bundle) = (executor.paths(), executor.bundle());
+    prepare_user(paths)?;
+    keep_programs(paths, bundle, programs.directory())?;
+    let mut units = render_units(paths, bundle, programs)?;
+    units.retain(|(name, _)| wanted(name));
+    let changed = install_units(paths, &units)?;
+    if changed {
+        executor.units().reload()?;
+    }
+    Ok(changed)
 }
 
 #[async_trait]
@@ -35,5 +61,9 @@ impl HostEffects for UserEffects {
 
     fn paths(&self) -> &Paths {
         self.local.executor().paths()
+    }
+
+    async fn release(&self) -> Result<(), HostRefusal> {
+        self.local.release_units().await
     }
 }

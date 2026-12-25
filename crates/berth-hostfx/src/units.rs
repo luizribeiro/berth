@@ -62,6 +62,8 @@ pub trait UnitManager: Send + Sync {
     fn start(&self, unit: &str) -> Result<(), HostError>;
     /// Returns once the unit is up, and fails if it cannot come up.
     fn start_and_wait(&self, unit: &str) -> Result<(), HostError>;
+    /// The same for a unit that may be running from an older file.
+    fn restart_and_wait(&self, unit: &str) -> Result<(), HostError>;
     fn stop(&self, unit: &str) -> Result<(), HostError>;
     /// SIGKILL to every process of the unit.
     fn kill(&self, unit: &str) -> Result<(), HostError>;
@@ -104,6 +106,10 @@ impl UnitManager for Systemctl {
 
     fn start_and_wait(&self, unit: &str) -> Result<(), HostError> {
         self.run(&["start", "--", unit]).map(|_| ())
+    }
+
+    fn restart_and_wait(&self, unit: &str) -> Result<(), HostError> {
+        self.run(&["restart", "--", unit]).map(|_| ())
     }
 
     fn stop(&self, unit: &str) -> Result<(), HostError> {
@@ -223,6 +229,11 @@ impl UnitManager for MemoryUnits {
     }
 
     fn start_and_wait(&self, unit: &str) -> Result<(), HostError> {
+        self.start(unit)
+    }
+
+    fn restart_and_wait(&self, unit: &str) -> Result<(), HostError> {
+        self.stop(unit)?;
         self.start(unit)
     }
 

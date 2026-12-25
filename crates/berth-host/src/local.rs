@@ -26,20 +26,33 @@ impl<U: UnitManager + 'static> Local<U> {
 
     pub async fn call(&self, request: HostRequest) -> HostResult {
         let half = match &request {
-            HostRequest::Core(_) => Arc::clone(&self.core),
-            HostRequest::Storage(_) => Arc::clone(&self.storage),
+            HostRequest::Core(_) => &self.core,
+            HostRequest::Storage(_) => &self.storage,
         };
-        let executor = Arc::clone(&self.executor);
-        tokio::task::spawn_blocking(move || {
+        let reply = self.in_turn(half, |executor| executor.handle(request));
+        reply.await?
+    }
+
+    pub async fn release_units(&self) -> Result<(), HostRefusal> {
+        let released = self.in_turn(&self.core, |executor| executor.release_units());
+        Ok(released.await??)
+    }
+
+    async fn in_turn<T: Send + 'static>(
+        &self,
+        half: &Arc<Mutex<()>>,
+        work: impl FnOnce(&Executor<U>) -> T + Send + 'static,
+    ) -> Result<T, HostRefusal> {
+        let (half, executor) = (Arc::clone(half), Arc::clone(&self.executor));
+        let done = tokio::task::spawn_blocking(move || {
             let _turn = half.lock().unwrap_or_else(PoisonError::into_inner);
-            executor.handle(request)
-        })
-        .await
-        .unwrap_or_else(|error| {
-            Err(HostRefusal::new(
+            work(&executor)
+        });
+        done.await.map_err(|error| {
+            HostRefusal::new(
                 RefusalKind::Internal,
                 format!("the request was not finished: {error}"),
-            ))
+            )
         })
     }
 }

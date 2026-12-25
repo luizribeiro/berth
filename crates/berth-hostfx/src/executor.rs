@@ -10,7 +10,7 @@ use crate::{
     Bundle, Env, HostError, Paths, Systemctl, UnitKind, UnitManager,
     accounts::{self, Ownership, me},
     facts, files, records,
-    render::{drop_in, relay_unit},
+    render::{drop_in, relay_unit, remove_vm_units},
     runtimes, storage,
 };
 
@@ -438,6 +438,17 @@ impl<U: UnitManager> Executor<U> {
             }
         }
         Ok(vms.into_values().collect())
+    }
+
+    /// Takes back what berthd gave a user's systemd, unless something still runs in it or could be
+    /// started. The next berthd gives it again.
+    pub fn release_units(&self) -> Result<(), HostError> {
+        let has_vms = !files::entries::<VmId>(&self.paths.vms())?.is_empty();
+        if has_vms || !self.state_of(&relay_unit(&self.paths))?.is_down() {
+            return Ok(());
+        }
+        remove_vm_units(&self.paths)?;
+        self.units.reload()
     }
 
     fn forget(&self, vm: &VmId) -> HostResult {

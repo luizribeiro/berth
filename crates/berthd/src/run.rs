@@ -121,7 +121,10 @@ pub fn main(args: RunArgs) -> anyhow::Result<()> {
     tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()?
-        .block_on(run(paths, config, backend, host))
+        .block_on(async {
+            run(paths, config, backend, host.clone()).await?;
+            host.release().await.context("cleaning up")
+        })
 }
 
 /// The only choice of how this process changes the host.

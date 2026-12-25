@@ -14,12 +14,12 @@ for dir in "$root"/berth-test-*/; do
   [[ $pid =~ ^[0-9]+$ ]] || continue
   [[ -d /proc/$pid ]] && continue
   echo "removing $name (its test, process $pid, is gone)"
-  systemctl --user kill --signal=KILL "berth-$name-*" 2>/dev/null || true
-  systemctl --user stop "berth-$name-*" 2>/dev/null || true
-  units=("$runtime/systemd/user/berth-$name-"*)
-  if ((${#units[@]})); then
-    rm -rf -- "${units[@]}"
-    systemctl --user daemon-reload
-  fi
+  # `berthd user up` makes the first one.
+  mine=("berthd-$name.service" "berth-$name-*")
+  systemctl --user kill --signal=KILL "${mine[@]}" 2>/dev/null || true
+  systemctl --user stop "${mine[@]}" 2>/dev/null || true
+  rm -rf -- "$runtime/systemd/user/berthd-$name.service" "$runtime/systemd/user/berth-$name-"*
+  systemctl --user daemon-reload
+  systemctl --user reset-failed "${mine[@]}" 2>/dev/null || true
   rm -rf -- "$runtime/berth/$name" "$dir"
 done

@@ -12,7 +12,7 @@ use std::io;
 
 use async_trait::async_trait;
 use berth_hostfx::Paths;
-use berth_privd_proto::{HostMode, HostRequest, HostResult};
+use berth_privd_proto::{HostMode, HostRefusal, HostRequest, HostResult};
 use berth_types::VmId;
 use tokio::net::UnixStream;
 
@@ -26,6 +26,11 @@ pub trait HostEffects: Send + Sync {
     /// Connects to the VM's proxy and checks that it runs as the VM's account.
     async fn connect_ctl(&self, vm: VmId) -> io::Result<UnixStream>;
     fn paths(&self) -> &Paths;
+
+    /// berthd ends. Undoes what only it needed.
+    async fn release(&self) -> Result<(), HostRefusal> {
+        Ok(())
+    }
 
     fn mode(&self) -> HostMode {
         self.paths().mode()

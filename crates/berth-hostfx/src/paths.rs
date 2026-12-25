@@ -259,6 +259,11 @@ impl Paths {
         self.gc_roots.join(runtime.to_string())
     }
 
+    /// Links of the same kind for the programs that the units of a user run.
+    pub fn program_roots(&self) -> PathBuf {
+        self.state.join("programs")
+    }
+
     pub(crate) fn gc_roots(&self) -> &Path {
         &self.gc_roots
     }
