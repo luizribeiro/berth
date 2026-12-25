@@ -1,5 +1,5 @@
 use berth_api::{AppendChange, KeyPath, NoBody, NoPath, NoQuery, RevokeQuery, ops};
-use berth_auth::{NodeRef, Signed, SignerId};
+use berth_auth::{KeyDirectory as _, NodeRef, Signed, SignerId};
 use berth_client::Client;
 use berth_fleet_core::{Removed, Roster, Tombstone};
 use berth_types::{InviteId, NodeId};
@@ -73,6 +73,13 @@ pub async fn revoke(app: &App, options: Revoke) -> anyhow::Result<()> {
     } else {
         ask_home(&client, roster.home(), what).await?;
     }
+    if let Removed::Invite(invite) = what
+        && !roster.invite_is_spent(&invite)
+    {
+        output::note(
+            "nobody has used an invite with this id, and the fleet cannot tell whether there is one",
+        );
+    }
     if app.is_json() {
         output::json(&json!({
             "revoked": id(&what),
@@ -126,10 +133,15 @@ fn id(what: &Removed) -> String {
 /// Never guesses: a name that means two things is refused.
 fn resolve(roster: &Roster, target: &str) -> anyhow::Result<Removed> {
     if let Ok(key) = target.parse::<SignerId>() {
-        return Ok(match key {
-            SignerId::Node(node) => Removed::Node(node),
-            key => Removed::Key(key),
-        });
+        let (is_known, what) = match key {
+            SignerId::Node(node) => (roster.node(&node).is_some(), Removed::Node(node)),
+            key => (roster.key(&key).is_some(), Removed::Key(key)),
+        };
+        // Not all nodes may have heard of an earlier removal.
+        if is_known || roster.buried().contains(&what) {
+            return Ok(what);
+        }
+        return Err(not_found(format!("no node that answers knows {key}")));
     }
     if let Ok(invite) = target.parse::<InviteId>() {
         return Ok(Removed::Invite(invite));

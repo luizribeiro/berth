@@ -19,7 +19,7 @@ use berth_fleet_core::{
     NodeRecord, Origin, Removed, RosterOp,
 };
 use berth_transport_iroh::endpoint_key;
-use berth_types::{Arch, Labels, Name, NodeId, UnixMillis};
+use berth_types::{Arch, InviteId, Labels, Name, NodeId, UnixMillis};
 use serde_json::{Value, json};
 
 use crate::{
@@ -377,6 +377,18 @@ async fn a_lost_device_is_revoked_without_the_home_node() {
     let target = node_id(CELLAR).to_string();
     node.ok(&["fleet", "revoke", &target]).await;
     assert!(home.is_buried(&Removed::Node(node_id(CELLAR))));
+
+    // One letter is wrong, or the id is of another fleet.
+    for unknown in [node_id(99).to_string(), device_id(99).to_string()] {
+        let error = node.fails(&["fleet", "revoke", &unknown], 4).await;
+        assert!(error.contains("no node that answers knows"), "{error}");
+    }
+    let invite = InviteId::new([9; 16]);
+    let output = node.berth(&["fleet", "revoke", &invite.to_string()]).await;
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(output.status.success(), "{stderr}");
+    assert!(stderr.contains("cannot tell whether"), "{stderr}");
+    assert!(home.is_buried(&Removed::Invite(invite)));
 
     // Without the authority key the home node decides, and for keys only.
     let fleet = home.fleet().id;
