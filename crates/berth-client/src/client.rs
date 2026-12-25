@@ -58,6 +58,7 @@ pub struct ConnectOptions {
 pub struct Client {
     shared: Arc<Shared>,
     extras: Extras,
+    options: Arc<ConnectOptions>,
 }
 
 struct Shared {
@@ -65,7 +66,6 @@ struct Shared {
     /// The transport behind `dialer`, if this client made it.
     transport: Option<IrohTransport>,
     route: Route,
-    options: ConnectOptions,
     learned: Mutex<Learned>,
 }
 
@@ -174,9 +174,9 @@ impl Client {
                 dialer,
                 transport,
                 route,
-                options,
                 learned: Mutex::default(),
             }),
+            options: Arc::new(options),
         }
     }
 
@@ -188,7 +188,7 @@ impl Client {
     }
 
     pub fn options(&self) -> &ConnectOptions {
-        &self.shared.options
+        &self.options
     }
 
     /// Whose key signs the requests. `None` on a channel that identifies the caller itself.
@@ -206,6 +206,28 @@ impl Client {
             .map_err(|error| ClientError::Io(std::io::Error::other(error)))?;
         let mut client = self.clone();
         client.extras.if_match = Some(value);
+        Ok(client)
+    }
+
+    /// Asks this node for whatever any node could answer. Shares the connections.
+    pub async fn at(&self, node: &NodeRef) -> Result<Self, ClientError> {
+        if let Route::Channel(_) = self.shared.route {
+            let why = "a socket leads to one node only, so no other can be chosen";
+            return Err(ClientError::Context(why.into()));
+        }
+        let id = match node {
+            NodeRef::Id(id) => *id,
+            NodeRef::Name(name) => {
+                let roster = self.roster().await?;
+                let named = roster.nodes().find(|node| node.name == *name);
+                let missing = || format!("the fleet has no node named {name}");
+                named
+                    .ok_or_else(|| Problem::new(ProblemCode::NotFound, missing()))?
+                    .id
+            }
+        };
+        let mut client = self.clone();
+        Arc::make_mut(&mut client.options).node = Some(id);
         Ok(client)
     }
 
@@ -393,19 +415,23 @@ impl Client {
         Ok(Arc::new(self.chain().await?.roster().clone()))
     }
 
-    /// Like [`Self::roster`], with the signed records behind it.
+    /// Like [`Self::roster`], with the signed records behind it. Asks the node that was chosen, or
+    /// else the first one that answers.
     pub async fn chain(&self) -> Result<ChainStore, ClientError> {
+        let from = match &self.shared.route {
+            Route::Channel(node) => Destination::channel(node.clone()),
+            Route::Fleet { .. } => Destination::node(self.entry().await?),
+        };
+        self.chain_from(from).await
+    }
+
+    async fn chain_from(&self, from: Destination) -> Result<ChainStore, ClientError> {
         let query = RosterQuery::default();
         let mut draft = Draft::new(&ROSTER_GET, &NoPath {}, &query, Content::Empty)?;
         let limit = self.timeout();
         let reply = async {
-            // Any node will do, and the one in the options may be why the roster is needed.
-            let to = match &self.shared.route {
-                Route::Channel(node) => Destination::channel(node.clone()),
-                Route::Fleet { .. } => Destination::node(self.any_node().await?),
-            };
-            let reply = self.exchange(&to, &mut draft).await?;
-            self.collect(&mut draft, to.node.node, reply).await
+            let reply = self.exchange(&from, &mut draft).await?;
+            self.collect(&mut draft, from.node.node, reply).await
         };
         let bytes = timeout(limit, reply)
             .await
@@ -414,10 +440,18 @@ impl Client {
         let fleet = self.context().map(|context| context.fleet);
         let chain = verify_roster(fleet, page)?;
         let roster = chain.roster();
-        if let Some(transport) = &self.shared.transport {
-            transport.set_relays(&roster.relays().cloned().collect::<Vec<_>>());
+        let mut learned = self.learned();
+        // Clones may ask several nodes at once, and the slowest need not know the most.
+        let place = |roster: &Roster| (roster.head().0, roster.head().1);
+        let known = learned.roster.as_ref().map(|known| place(known));
+        let newest = known.is_none_or(|known| known <= place(roster));
+        if newest {
+            if let Some(transport) = &self.shared.transport {
+                transport.set_relays(&roster.relays().cloned().collect::<Vec<_>>());
+            }
+            learned.roster = Some(Arc::new(roster.clone()));
         }
-        self.learned().roster = Some(Arc::new(roster.clone()));
+        drop(learned);
         Ok(chain)
     }
 
@@ -429,7 +463,7 @@ impl Client {
     }
 
     fn timeout(&self) -> Duration {
-        self.shared.options.timeout.unwrap_or(DEFAULT_TIMEOUT)
+        self.options.timeout.unwrap_or(DEFAULT_TIMEOUT)
     }
 
     /// Runs a request until its reply begins.
@@ -544,7 +578,7 @@ impl Client {
             }
             // The home may have moved. A VM does not move, so its host is just down.
             ClientError::Dial(_) if failed.remembered => scope == OpScope::Home,
-            ClientError::Dial(_) => self.shared.options.node.is_none(),
+            ClientError::Dial(_) => self.options.node.is_none(),
             _ => false,
         };
         if !forget {
@@ -565,7 +599,7 @@ impl Client {
 
     /// The node that answers what any node can answer.
     async fn entry(&self) -> Result<NodeAddr, ClientError> {
-        match self.shared.options.node {
+        match self.options.node {
             Some(node) => self.address(node).await,
             None => self.any_node().await,
         }
@@ -607,7 +641,10 @@ impl Client {
         if let Some(address) = nodes.iter().find(|address| address.node == node) {
             return Ok(address.clone());
         }
-        lookup(&*self.roster().await?, node).ok_or(ClientError::UnknownNode(node))
+        // Any node will do, because the one that is wanted cannot be asked yet.
+        let from = Destination::node(self.any_node().await?);
+        let chain = self.chain_from(from).await?;
+        lookup(chain.roster(), node).ok_or(ClientError::UnknownNode(node))
     }
 
     /// One request and its answer. A node that has just restarted refuses proofs from before,

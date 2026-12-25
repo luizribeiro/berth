@@ -2,15 +2,18 @@
 
 use std::collections::BTreeSet;
 
-use berth_api::RosterPage;
-use berth_auth::{Signed, Signer};
-use berth_client::verify_roster;
+use berth_api::{NoBody, NoPath, NoQuery, ProblemCode, RosterPage, ops::WHOAMI_GET};
+use berth_auth::{NodeRef, Signed, Signer};
+use berth_client::{Client, ConnectOptions, verify_roster};
 use berth_fleet_core::{
     Assurance, Genesis, NodeRecord, Origin, RelayRecord, Removed, Roster, RosterOp, Tombstone,
 };
 use berth_types::{Arch, InviteId, Labels, UnixMillis};
 
-use crate::fleet::{name, node, node_key};
+use crate::{
+    fleet::{Fleet, addr, name, node, node_key, ok, problem},
+    objects::code,
+};
 
 /// A fleet of one node named `attic`, whose home node has set `relays` relays since.
 fn page(relays: u8) -> RosterPage {
@@ -59,6 +62,56 @@ fn page(relays: u8) -> RosterPage {
         seq,
         head,
     }
+}
+
+#[tokio::test]
+async fn a_node_can_be_chosen_by_its_name() {
+    let page = page(0);
+    let mut fleet = Fleet::default();
+    fleet.id = verify_roster(None, page.clone())
+        .unwrap()
+        .roster()
+        .fleet_id();
+    fleet.start(1, |_| problem(ProblemCode::NotImplemented));
+    fleet.start(2, move |_| ok(&page));
+    let client = fleet.client([2, 1]);
+    let chosen = client.at(&NodeRef::Name(name("attic"))).await.unwrap();
+    assert_eq!(chosen.options().node, Some(node(1)));
+    assert_eq!(client.options().node, None);
+    let asked = chosen
+        .call(&WHOAMI_GET, NoPath {}, NoQuery {}, NoBody)
+        .await;
+    assert_eq!(code(&asked.unwrap_err()), Some(ProblemCode::NotImplemented));
+    let nodes: Vec<_> = fleet.trace().into_iter().map(|(node, _)| node).collect();
+    assert_eq!(nodes, [node(2), node(1)]);
+
+    let missing = client.at(&NodeRef::Name(name("cellar"))).await;
+    let error = missing.err().unwrap();
+    assert_eq!(code(&error), Some(ProblemCode::NotFound));
+}
+
+#[tokio::test]
+async fn the_roster_comes_from_the_node_that_was_chosen() {
+    let mut fleet = Fleet::default();
+    let (old, new) = (page(0), page(1));
+    let chain = verify_roster(None, new.clone()).unwrap();
+    fleet.id = chain.roster().fleet_id();
+    fleet.start(2, move |_| ok(&old));
+    fleet.start(1, move |_| ok(&new));
+    // Its address is in the roster of the other node only.
+    let client = fleet.client([2]);
+    let chosen = client.at(&NodeRef::Id(node(1))).await.unwrap();
+    let relays = async |client: &Client| client.roster().await.unwrap().relays().count();
+    assert_eq!(relays(&chosen).await, 1);
+    assert_eq!(relays(&client).await, 0);
+}
+
+#[tokio::test]
+async fn a_socket_leads_to_one_node() {
+    let fleet = Fleet::default();
+    let dialer = std::sync::Arc::new(fleet.transport.clone());
+    let client = Client::with_channel(dialer, addr(1), ConnectOptions::default());
+    assert!(client.at(&NodeRef::Id(node(2))).await.is_err());
 }
 
 #[test]

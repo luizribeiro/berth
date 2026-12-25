@@ -36,7 +36,10 @@ pub fn now() -> UnixMillis {
 }
 
 /// Knows one device of the user `ana`.
-struct Directory(berth_auth::PublicKey);
+struct Directory {
+    fleet: FleetId,
+    device: berth_auth::PublicKey,
+}
 
 impl KeyDirectory for Directory {
     fn home(&self) -> NodeId {
@@ -44,13 +47,13 @@ impl KeyDirectory for Directory {
     }
 
     fn fleet(&self) -> FleetId {
-        FLEET
+        self.fleet
     }
 
     fn key(&self, id: &SignerId) -> Option<KeyRecord> {
-        let device = DeviceId::from_digest(&self.0.digest());
+        let device = DeviceId::from_digest(&self.device.digest());
         (*id == SignerId::Device(device)).then(|| KeyRecord {
-            key: self.0,
+            key: self.device,
             owner: Some(name("ana")),
             name: name("laptop"),
             revoked: false,
@@ -116,6 +119,7 @@ pub fn refuse(problem: Problem) -> Answer {
 type Script = Box<dyn FnMut(&Seen) -> Answer + Send>;
 
 struct NodeState {
+    fleet: FleetId,
     id: NodeId,
     device: berth_auth::PublicKey,
     started: UnixMillis,
@@ -125,6 +129,7 @@ struct NodeState {
 }
 
 pub struct Fleet {
+    pub id: FleetId,
     pub transport: MemoryTransport,
     pub device: Arc<SoftwareKey>,
     log: Arc<Mutex<Vec<Seen>>>,
@@ -150,6 +155,7 @@ pub fn addr(n: u8) -> NodeAddr {
 impl Default for Fleet {
     fn default() -> Self {
         Self {
+            id: FLEET,
             transport: MemoryTransport::default(),
             device: Arc::new(SoftwareKey::from_secret(&[200; 32]).unwrap()),
             log: Arc::default(),
@@ -171,6 +177,7 @@ impl Fleet {
         script: impl FnMut(&Seen) -> Answer + Send + 'static,
     ) {
         let state = Arc::new(NodeState {
+            fleet: self.id,
             id: node(n),
             device: self.device.public(),
             started,
@@ -199,7 +206,7 @@ impl Fleet {
     pub fn context(&self, nodes: impl IntoIterator<Item = u8>) -> Context {
         Context {
             name: name("test"),
-            fleet: FLEET,
+            fleet: self.id,
             signer: KeyRef {
                 kind: KeyKind::Device,
                 file: Path::new("/nonexistent").to_owned(),
@@ -222,7 +229,7 @@ impl Fleet {
     ) -> Client {
         Client::with_dialer(
             Arc::new(self.transport.clone()),
-            RequestSigner::device(FLEET, self.device.clone()),
+            RequestSigner::device(self.id, self.device.clone()),
             self.context(nodes),
             options,
         )
@@ -273,7 +280,10 @@ async fn handle(
             body,
             delivered_by: None,
         };
-        let keys = Directory(state.device);
+        let keys = Directory {
+            fleet: state.fleet,
+            device: state.device,
+        };
         let context = VerifyContext {
             me: state.id,
             keys: &keys,
