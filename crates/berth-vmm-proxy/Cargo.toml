@@ -3,6 +3,7 @@ name = "berth-vmm-proxy"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 publish.workspace = true
 description = "Speaks to one VMM as its VM's account and hands berthd typed frames"
 

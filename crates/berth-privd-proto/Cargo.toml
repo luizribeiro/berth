@@ -3,6 +3,7 @@ name = "berth-privd-proto"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 publish.workspace = true
 description = "Typed host effects: what berthd may ask the privileged side to do"
 

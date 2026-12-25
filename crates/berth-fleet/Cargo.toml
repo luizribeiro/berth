@@ -3,6 +3,7 @@ name = "berth-fleet"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 publish.workspace = true
 description = "Roster replication, invites, placement and requests between nodes"
 

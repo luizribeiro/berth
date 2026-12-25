@@ -3,6 +3,7 @@ name = "berth-privd"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 publish.workspace = true
 description = "The privileged half of berth: carries out checked host requests as root"
 

@@ -3,6 +3,7 @@ name = "berthd"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 publish.workspace = true
 description = "The berth daemon: one API for VMs, storage, access and the fleet"
 

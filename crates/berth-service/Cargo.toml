@@ -3,6 +3,7 @@ name = "berth-service"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 publish.workspace = true
 description = "The traits berthd's services implement, and what they are built from"
 

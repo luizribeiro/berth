@@ -3,6 +3,7 @@ name = "berth-translate"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 publish.workspace = true
 description = "Sans-IO translation between the berth protocol and a VMM's own"
 

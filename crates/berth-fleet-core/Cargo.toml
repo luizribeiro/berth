@@ -3,6 +3,7 @@ name = "berth-fleet-core"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 publish.workspace = true
 description = "The signed roster and the placement protocol, without I/O"
 
