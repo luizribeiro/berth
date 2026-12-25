@@ -1,5 +1,5 @@
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     io,
     sync::{Mutex, MutexGuard, PoisonError},
     time::{SystemTime, UNIX_EPOCH},
@@ -38,6 +38,7 @@ struct State {
     requests: Vec<HostRequest>,
     refusals: Vec<(Matcher, HostRefusal)>,
     starts: BTreeMap<VmId, u64>,
+    deaf: BTreeSet<VmId>,
 }
 
 type Matcher = Box<dyn Fn(&HostRequest) -> bool + Send>;
@@ -80,6 +81,11 @@ impl FakeEffects {
     /// The other end of each [`HostEffects::connect_ctl`], for whoever plays the VM's proxy.
     pub async fn accept_ctl(&self) -> Option<(VmId, UnixStream)> {
         self.accepted.lock().await.recv().await
+    }
+
+    /// The guest of this VM does not shut down when it is asked to.
+    pub fn ignore_the_power_button(&self, vm: VmId) {
+        self.state().deaf.insert(vm);
     }
 
     /// The VMM ends by itself. Any other status than 0 is a failure.
@@ -140,6 +146,7 @@ impl FakeEffects {
             UnitVerb::Stop { graceful } if was_running => {
                 let step = match graceful {
                     Millis(0) => StopStep::Quit,
+                    _ if self.state().deaf.contains(vm) => StopStep::GaveUp,
                     _ => StopStep::Asked,
                 };
                 self.record_exit(vm, Some(0), None, Some(step))

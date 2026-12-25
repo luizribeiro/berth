@@ -109,9 +109,10 @@ mod tests {
                 note.note(*step).unwrap();
             }
         };
-        let climbed = [StopStep::Asked, StopStep::Quit, StopStep::Kill];
+        let climbed = [StopStep::Asked, StopStep::GaveUp, StopStep::Kill];
+        assert_eq!(end(&|| stop(&[StopStep::Quit])), Some(StopStep::Quit));
         assert_eq!(end(&|| stop(&climbed[..1])), Some(StopStep::Asked));
-        assert_eq!(end(&|| stop(&climbed[..2])), Some(StopStep::Quit));
+        assert_eq!(end(&|| stop(&climbed[..2])), Some(StopStep::GaveUp));
         assert_eq!(end(&|| stop(&climbed)), Some(StopStep::Kill));
         assert_eq!(end(&|| ()), None, "the last one was for another run");
         let forged = || {

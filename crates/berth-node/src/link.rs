@@ -571,6 +571,13 @@ async fn follow(
 fn explain(cause: &StopCause, step: Option<StopStep>, requested: bool) -> (StopReason, String) {
     let requested = requested || step.is_some();
     let (reason, detail) = match cause {
+        StopCause::Indistinguishable(_) | StopCause::HostRequested { .. }
+            if step == Some(StopStep::GaveUp) =>
+        {
+            let detail =
+                "the guest did not shut down when it was asked to, so the VMM was told to quit";
+            (StopReason::Forced, detail.into())
+        }
         StopCause::Indistinguishable(_)
             if matches!(step, Some(StopStep::Quit | StopStep::Kill)) =>
         {

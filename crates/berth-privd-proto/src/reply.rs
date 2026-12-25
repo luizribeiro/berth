@@ -102,6 +102,8 @@ pub enum StopStep {
     Asked,
     /// The VMM was told to quit, whatever the guest was doing.
     Quit,
+    /// The same, because the guest was asked and did not end in time.
+    GaveUp,
     Kill,
 }
 

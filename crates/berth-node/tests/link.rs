@@ -908,6 +908,20 @@ async fn a_power_cut_is_never_called_a_clean_stop() {
     }
 }
 
+#[tokio::test]
+async fn a_guest_that_does_not_shut_down_is_named_as_the_reason() {
+    let world = World::new();
+    let node = world.boot().await;
+    let vm = id(&node.create("web", json!({})).await);
+    world.host.fake.ignore_the_power_button(vm);
+    node.power(vm, PowerVerb::Start).await;
+    let stopped = node.power(vm, PowerVerb::Stop).await;
+    let stop = stopped.status.last_stop.unwrap();
+    assert_eq!(stop.reason, StopReason::Forced);
+    let detail = "the guest did not shut down when it was asked to";
+    assert!(stop.detail.starts_with(detail), "{}", stop.detail);
+}
+
 /// Lets the proxy answer the next request for a stream.
 async fn answer_stream(world: &World, proxy: &mut Proxy, expected: &StreamKind) -> UnixStream {
     let ToBackend::Cmd {

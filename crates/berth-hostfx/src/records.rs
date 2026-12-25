@@ -121,6 +121,7 @@ fn name_of(step: StopStep) -> &'static str {
     match step {
         StopStep::Asked => "asked",
         StopStep::Quit => "quit",
+        StopStep::GaveUp => "gaveup",
         StopStep::Kill => "kill",
     }
 }
@@ -133,7 +134,12 @@ pub fn take_stop_note(paths: &Paths, vm: &VmId) -> Option<StopStep> {
     let read = File::open(&path).and_then(|file| file.take(MAX_STEP).read_to_string(&mut text));
     let _ = files::remove_file(&path);
     read.ok()?;
-    let steps = [StopStep::Asked, StopStep::Quit, StopStep::Kill];
+    let steps = [
+        StopStep::Asked,
+        StopStep::Quit,
+        StopStep::GaveUp,
+        StopStep::Kill,
+    ];
     steps.into_iter().find(|step| name_of(*step) == text)
 }
 

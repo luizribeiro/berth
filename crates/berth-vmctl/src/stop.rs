@@ -133,11 +133,13 @@ fn climb(mut ladder: StopLadder, vmm: &mut dyn Vmm) {
     let mut inputs = VecDeque::from([SagaIn::Begin]);
     let mut wake = Millis(u64::MAX);
     let mut noted = None;
+    let mut was_hurried = false;
     while !vmm.is_gone() {
         let rung = ladder.rung();
         let effects = if let Some(input) = inputs.pop_front() {
             ladder.step(now(), input)
         } else if let Some(graceful) = vmm.hurried() {
+            was_hurried = true;
             ladder.hurry(now(), graceful)
         } else if let Some(input) = vmm.wait(wake.saturating_sub(now()).min(GLANCE)) {
             ladder.step(now(), input)
@@ -147,7 +149,12 @@ fn climb(mut ladder: StopLadder, vmm: &mut dyn Vmm) {
         } else {
             continue;
         };
-        let step = Some(step_of(ladder.rung()));
+        let step = match (step_of(ladder.rung()), noted) {
+            (StopStep::Quit, Some(StopStep::Asked | StopStep::GaveUp)) if !was_hurried => {
+                Some(StopStep::GaveUp)
+            }
+            (step, _) => Some(step),
+        };
         if noted != step && !effects.is_empty() {
             step.into_iter().for_each(|step| vmm.note(step));
             noted = step;
@@ -300,11 +307,11 @@ mod tests {
         assert!(guest.killed.get());
         assert_eq!(guest.heard.first(), Some(&AGENT));
         assert_eq!(guest.heard.last(), Some(&QUIT));
-        let all = [StopStep::Asked, StopStep::Quit, StopStep::Kill];
+        let all = [StopStep::Asked, StopStep::GaveUp, StopStep::Kill];
         assert_eq!(guest.noted, all);
         assert!(took >= Duration::from_millis(150));
         let (guest, _) = stop(None, 0);
         assert_eq!((guest.heard, guest.killed.get()), (vec![QUIT], true));
-        assert_eq!(guest.noted, all[1..]);
+        assert_eq!(guest.noted, [StopStep::Quit, StopStep::Kill]);
     }
 }
