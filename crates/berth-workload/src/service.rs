@@ -9,7 +9,7 @@ use berth_api::{
     AuditRecord, Event, EventAction, Kind, LeaseReply, LeaseRequest, Operation, PeerKind, Problem,
     ProblemCode, Quota, SelfInfo, SelfMetadata, SettleRequest, UnleaseRequest, Verdict,
 };
-use berth_auth::{Demand, Lease, Permit, Principal, ScopePath, Signed, WorkloadId};
+use berth_auth::{Demand, Lease, Permit, Principal, ScopePath, Signed, Usage, WorkloadId};
 use berth_fleet_core::VmRecord;
 use berth_service::{Clock, GuestRefusals, NodeIdentity, WorkloadService};
 use berth_store::{Expect, NewEvent, Record, Store, StoreError};
@@ -451,6 +451,15 @@ impl WorkloadService for Workload {
             tracing::warn!(%vm, %problem, "the home node did not take the end of a VM");
         }
         Ok(())
+    }
+
+    async fn usage(&self, grant: &Name) -> Result<Option<Usage>, Problem> {
+        let roster = self.around.roster()?;
+        if roster.home() != self.node.id {
+            return Ok(None);
+        }
+        let usage = self.ledger.usage(&roster, self.clock.now(), grant).await?;
+        Ok(Some(usage))
     }
 
     async fn grant_lease(

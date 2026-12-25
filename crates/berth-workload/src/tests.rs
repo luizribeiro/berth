@@ -3,7 +3,7 @@ use std::{sync::atomic::Ordering, time::Duration};
 use berth_api::{LeaseRequest, PeerKind, ProblemCode, SettleRequest, Verdict};
 use berth_auth::{
     Ceilings, DelegateSpec, Demand, DenyCode, GUEST_GRANTABLE, LEASE_LIFETIME, Lease, PolicySpec,
-    Principal, Privilege, Signed, Signer as _, WorkloadId,
+    Principal, Privilege, Signed, Signer as _, Usage, WorkloadId,
 };
 use berth_fleet_core::RosterOp;
 use berth_service::{Clock as _, GuestRefusals, WorkloadService as _};
@@ -380,6 +380,19 @@ mod leases {
         assert_eq!(lab.used(&lab.home).await, 1);
         lab.cellar.delete(read.child).await;
         assert_eq!(lab.used(&lab.home).await, 0);
+    }
+
+    #[tokio::test]
+    async fn only_the_home_node_says_what_a_grant_has_given_out() {
+        let lab = Lab::new();
+        lab.child_on(&lab.cellar).await;
+        let (agents, other) = (name("agents"), name("other"));
+        let usage = lab.home.workload.usage(&agents).await.unwrap().unwrap();
+        let child = demand(&[CELLAR]);
+        assert_eq!((usage.vms, usage.memory), (1, child.memory));
+        let unused = lab.home.workload.usage(&other).await.unwrap();
+        assert_eq!(unused, Some(Usage::default()));
+        assert_eq!(lab.attic.workload.usage(&agents).await.unwrap(), None);
     }
 
     #[tokio::test]

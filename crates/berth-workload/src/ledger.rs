@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use berth_api::{GrantQuota, Problem, ProblemCode};
 use berth_auth::{
     Denied, GrantEntry, LEASE_LIFETIME, Lease, LeaseAsk, LeaseBook, LeaseEntry, OwnerChain, Signed,
-    Target, WorkloadId, grant_of,
+    Target, Usage, WorkloadId, grant_of,
 };
 use berth_fleet_core::{Roster, VmRecord};
 use berth_store::{Expect, Record, Store, StoreError, Tx};
@@ -423,6 +423,16 @@ impl Ledger {
             Ok(())
         };
         self.save(&mut state, write).await
+    }
+
+    /// What all VMs that were created under a grant hold.
+    pub async fn usage(
+        &self,
+        roster: &Roster,
+        now: UnixMillis,
+        grant: &Name,
+    ) -> Result<Usage, Problem> {
+        Ok(self.open(roster, now).await?.book.usage(grant))
     }
 
     /// The grants under which a guest may create VMs, and what is left of them.
