@@ -104,6 +104,7 @@ pub fn mint(
 ) -> GuestIdentity {
     let disks: Vec<_> = spec.disks.keys().map(DeviceSlot::disk).collect();
     let nics: Vec<_> = spec.nics().keys().map(DeviceSlot::nic).collect();
+    let (root, others): (Vec<_>, Vec<_>) = disks.iter().cloned().partition(DeviceSlot::is_root);
 
     let macs = spec
         .nics()
@@ -131,7 +132,7 @@ pub fn mint(
         vmgenid: existing.map_or_else(|| random_uuid(rng), |identity| identity.vmgenid),
         macs,
         disk_serials,
-        ports: assign_ports(existing, disks.into_iter().chain(nics)),
+        ports: assign_ports(existing, root.into_iter().chain(others).chain(nics)),
     }
 }
 
@@ -185,6 +186,16 @@ mod tests {
 
     fn rng(seed: u64) -> StdRng {
         StdRng::seed_from_u64(seed)
+    }
+
+    #[test]
+    fn a_guest_finds_its_root_disk_first() {
+        let identity = mint(None, &spec(&["data", "root"], &["lan"]), &mut rng(1));
+        let ports: BTreeMap<_, _> = (identity.ports.iter())
+            .map(|(slot, port)| (*port, slot.to_string()))
+            .collect();
+        let slots: Vec<_> = ports.into_values().collect();
+        assert_eq!(slots, ["disk-root", "disk-data", "nic-lan"]);
     }
 
     #[test]

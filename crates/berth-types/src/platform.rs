@@ -98,6 +98,11 @@ impl DeviceSlot {
         Self(format!("disk-{disk}"))
     }
 
+    /// Whether it is the disk that holds the operating system.
+    pub fn is_root(&self) -> bool {
+        *self == Self::disk(&Name::root_disk())
+    }
+
     /// The slot of a network interface, by its name in the spec.
     pub fn nic(nic: &Name) -> Self {
         Self(format!("nic-{nic}"))

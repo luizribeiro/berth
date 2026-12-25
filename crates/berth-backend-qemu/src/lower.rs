@@ -294,9 +294,12 @@ fn own_port(device: &str) -> usize {
     position.unwrap_or_else(|| panic!("{device} has no port"))
 }
 
-/// By boot order first, and then as in the spec.
+/// By boot order first, then the root disk, and then as in the spec.
 fn boot_index(spec: &ResolvedVmSpec, disk: &ResolvedDisk) -> usize {
-    let rank = |disk: &ResolvedDisk| disk.boot_order.map_or(u16::MAX, u16::from);
+    let rank = |disk: &ResolvedDisk| {
+        let order = disk.boot_order.map_or(u16::MAX, u16::from);
+        (order, !disk.slot.is_root())
+    };
     let before = |index: usize, other: &ResolvedDisk| {
         let position = spec.disks.iter().position(|known| known.slot == disk.slot);
         (rank(other), Some(index)) < (rank(disk), position)

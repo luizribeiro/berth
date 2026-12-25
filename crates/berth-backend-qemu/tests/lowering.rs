@@ -102,6 +102,11 @@ golden! {
         spec.disks[2].boot_order = Some(1);
         spec
     },
+    golden_root_disk_boots_first: {
+        let mut spec = with_disk(with_disk(with_disk(bare(), "data", None), "iso", None), "root", QCOW2);
+        spec.disks[1].boot_order = Some(1);
+        spec
+    },
     golden_nic: with_nic(bare(), &[]),
     golden_forwards: with_nic(
         with_disk(bare(), "root", QCOW2),
