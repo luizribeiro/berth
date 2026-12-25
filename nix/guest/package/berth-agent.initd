@@ -1,0 +1,14 @@
+#!/sbin/openrc-run
+description="berth guest agent"
+command=/usr/bin/berth-agent
+supervisor=supervise-daemon
+respawn_delay=1
+respawn_max=0
+error_logger="logger -t berth-agent -p daemon.err"
+extra_started_commands="reload"
+
+reload() {
+	ebegin "Letting a new $RC_SVCNAME take over once nobody uses this one"
+	supervise-daemon "$RC_SVCNAME" --signal HUP
+	eend $?
+}

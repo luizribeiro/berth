@@ -183,6 +183,20 @@ pub mod tests {
     }
 
     #[test]
+    fn the_examples_in_the_packages_file_are_valid() {
+        let file = include_str!("../agent.toml");
+        toml::from_str::<Text>(file).unwrap();
+        let examples: Vec<_> = (file.lines())
+            .filter_map(|line| line.strip_prefix('#'))
+            .filter(|line| line.starts_with(|c: char| c == '[' || c.is_alphanumeric()))
+            .collect();
+        let (_directory, rules) = rules(&examples.join("\n"));
+        for result in all(&rules) {
+            assert!(refusal(result).contains("does not allow"));
+        }
+    }
+
+    #[test]
     fn users_and_ports_can_be_listed() {
         let (_directory, rules) = rules("[exec]\nusers = ['deploy']\n[connect]\nports = [8080]\n");
         rules.exec("deploy").unwrap();

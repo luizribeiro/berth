@@ -1,0 +1,18 @@
+[Unit]
+Description=berth guest agent
+Documentation=https://github.com/luizribeiro/berth
+ConditionVirtualization=vm
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=/usr/bin/berth-agent
+# The program that is installed now takes over once nobody uses this one.
+ExecReload=/bin/sh -c 'kill -HUP "$MAINPID"'
+Restart=always
+RestartSec=1
+# The host's commands run in this unit; one that eats all memory must not end the agent.
+OOMPolicy=continue
+TasksMax=infinity
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,46 @@
+# The guest agent for distributions other than NixOS, which has a module.
+{
+  perSystem =
+    {
+      lib,
+      pkgs,
+      config,
+      ...
+    }:
+    let
+      inherit (pkgs.stdenv.hostPlatform) isLinux linuxArch;
+      crossCompilers = {
+        x86_64 = pkgs.pkgsCross.musl64.stdenv.cc;
+        aarch64 = pkgs.pkgsCross.aarch64-multiplatform-musl.stdenv.cc;
+      };
+      agentFor =
+        arch:
+        if arch == linuxArch then
+          config.packages.berth-agent
+        else
+          config.packages.berth-agent.override (native: {
+            env =
+              let
+                target = "${arch}-unknown-linux-musl";
+                inTarget = lib.replaceStrings [ "-" ] [ "_" ] target;
+                compiler = lib.getExe' crossCompilers.${arch} "${target}-cc";
+              in
+              native.env
+              // {
+                CARGO_BUILD_TARGET = target;
+                "CC_${inTarget}" = compiler;
+                "CARGO_TARGET_${lib.toUpper inTarget}_LINKER" = compiler;
+              };
+          });
+      packagesFor =
+        arch:
+        pkgs.callPackage ./guest/package {
+          agent = agentFor arch;
+          inherit arch version;
+        };
+      inherit (config.packages.berth-agent) version;
+    in
+    {
+      packages = lib.optionalAttrs isLinux { guest-agent-packages = packagesFor linuxArch; };
+    };
+}
