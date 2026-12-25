@@ -17,17 +17,17 @@ use berth_api::{
     RosterQuery, RosterSync, VmCreated,
 };
 use berth_auth::{
-    NodeRef, Nodes, Permit, PolicyObject, PolicySpec, Principal, Signed, Signer, SoftwareKey,
-    Target, VerifyContext,
+    NodeRef, Nodes, Permit, PolicyKind, PolicyObject, PolicySpec, Principal, Signed, Signer,
+    SoftwareKey, Target, VerifyContext,
 };
 use berth_fleet_core::{
     Assurance, CallerEvidence, ChainStore, CommitReply, Decision, EvidenceUse, Genesis,
-    InviteAccept, InviteGrant, InviteKind, KeyBinding, KeyEvidence, KeyGrant, NodeRecord, Origin,
-    QuoteReply, QuoteRequest, ReserveReply, ReserveRequest, Roster, RosterOp, ScoredNode, VmRecord,
-    verify_evidence,
+    InviteAccept, InviteGrant, InviteKind, KeyBinding, KeyEvidence, KeyGrant, KeyOwner, NodeRecord,
+    Origin, QuoteReply, QuoteRequest, ReserveReply, ReserveRequest, Roster, RosterOp, ScoredNode,
+    VmRecord, verify_evidence,
 };
 use berth_types::{
-    Arch, Blake3, Bytes64, InviteId, Labels, Name, NodeId, Sha256, UnixMillis, VmRef,
+    Arch, Blake3, Bytes64, InviteId, Labels, Name, NodeId, Sha256, UniqueName, UnixMillis, VmRef,
 };
 use tokio::sync::watch;
 
@@ -163,6 +163,36 @@ impl TestFleet {
         let object = PolicyObject::new(named(name), Labels::default(), manager.map(named), spec);
         let object = object.expect("the object can be written");
         self.apply(RosterOp::PutPolicy(Box::new(object)));
+    }
+
+    /// Whoever or whatever has the name now.
+    pub fn unique(&self, kind: PolicyKind, name: &str) -> UniqueName {
+        let name = name.parse().expect("a valid name");
+        let found = self.roster().policy().unique(kind, &name);
+        found.expect("nothing has the name")
+    }
+
+    /// The key `n` as a device of a user, to be approved.
+    pub fn device(&self, user: &str, name: &str, n: u8) -> KeyGrant {
+        KeyGrant {
+            name: name.parse().expect("a valid name"),
+            key: key(n).public(),
+            owner: KeyOwner::Device {
+                user: self.unique(PolicyKind::User, user),
+            },
+            assurance: Assurance::Software,
+            roles_ceiling: None,
+            not_after: None,
+        }
+    }
+
+    pub fn token(&self, user: &str, name: &str, n: u8) -> KeyGrant {
+        KeyGrant {
+            owner: KeyOwner::Token {
+                user: self.unique(PolicyKind::User, user),
+            },
+            ..self.device(user, name, n)
+        }
     }
 
     /// Lets the authority approve a key.

@@ -93,11 +93,11 @@ pub async fn login(app: &App, options: Login) -> anyhow::Result<()> {
             return Err(error).context("the invite was not accepted");
         }
     };
-    keys::check_member(&roster, &key, user)?;
+    keys::check_member(&roster, &key, &user.name)?;
     let context = keys::context(
         options.name,
         grant.fleet,
-        user.clone(),
+        user.name.clone(),
         KeyKind::Device,
         file,
     );

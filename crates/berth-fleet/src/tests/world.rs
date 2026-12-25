@@ -16,9 +16,9 @@ use berth_api::{
     PROOF_HEADER, Payload, PlanRequest, Problem, ProblemCode, RosterPage, VmCreated, find,
 };
 use berth_auth::{
-    AccessRequest, BodyDigest, ChannelPrincipal, NodeRef, ObservedBody, Permit, Principal,
-    ReplayCache, RequestProof, RequestTarget, RequestView, Signed, Signer as _, SoftwareKey,
-    Target, UserVia, VerifyContext, authorize, covered_headers, verify_request,
+    AccessRequest, BodyDigest, ChannelPrincipal, NodeRef, ObservedBody, Permit, PolicyKind,
+    Principal, ReplayCache, RequestProof, RequestTarget, RequestView, Signed, Signer as _,
+    SoftwareKey, Target, UserVia, VerifyContext, authorize, covered_headers, verify_request,
 };
 use berth_client::{ProofScope, RequestSigner};
 use berth_fleet_core::{
@@ -648,6 +648,16 @@ impl World {
             relays: Vec::new(),
         };
         (grant, token)
+    }
+
+    /// What an invite for a device of the user says, who has the name now.
+    pub fn a_device_of(&self, user: &str) -> InviteKind {
+        let roster = self.nodes[0].roster();
+        let user = roster.policy().unique(PolicyKind::User, &name(user));
+        InviteKind::Device {
+            user: user.unwrap(),
+            roles_ceiling: None,
+        }
     }
 
     pub fn node_invite(&self) -> (Signed<InviteGrant>, InviteToken) {

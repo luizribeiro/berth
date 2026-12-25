@@ -152,7 +152,8 @@ pub struct PutKey<S> {
     #[serde(default)]
     pub labels: Labels,
     pub spec: S,
-    /// Signed by an authority. Not needed while the home node's own key is one.
+    /// Signed by an authority, for the user who has the name now and not for a later one. Not needed
+    /// while the home node's own key is an authority.
     #[serde(default)]
     pub binding: Option<Signed<KeyBinding>>,
 }

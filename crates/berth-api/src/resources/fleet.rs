@@ -164,6 +164,8 @@ berth_types::keyed_enum!(InviteState {
     Used => "used",
     Revoked => "revoked",
     Expired => "expired",
+    /// The user or the role that it names was deleted.
+    Void => "void",
     Unknown => "unknown",
 } else Unknown);
 

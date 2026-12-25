@@ -4,14 +4,14 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context as _, bail};
-use berth_auth::{Signer, SoftwareKey};
+use berth_auth::{PolicyKind, Signer, SoftwareKey};
 use berth_client::{
     Client, ClientError, Context, ContextStore, KeyKind, KeyRef, load_key, save_key,
 };
 use berth_fleet_core::{Assurance, Roster};
-use berth_types::{DeviceId, FleetId, Name};
+use berth_types::{DeviceId, FleetId, Name, UniqueName};
 
-use crate::exit::usage;
+use crate::exit::{not_found, usage};
 
 /// A context that knows the key and not the fleet's nodes yet.
 pub fn context(name: Name, fleet: FleetId, user: Name, kind: KeyKind, file: PathBuf) -> Context {
@@ -139,6 +139,17 @@ impl AuthorityOption {
             )),
         }
     }
+}
+
+/// The user or role that has the name now. What is signed names it so that no later one of that
+/// name is meant.
+pub fn named(roster: &Roster, kind: PolicyKind, name: &Name) -> anyhow::Result<UniqueName> {
+    let found = roster.policy().unique(kind, name);
+    found.ok_or_else(|| {
+        not_found(format!(
+            "there is no {kind} {name} yet; create it with `berth access {kind} set {name}`"
+        ))
+    })
 }
 
 pub fn protection(assurance: Assurance) -> &'static str {

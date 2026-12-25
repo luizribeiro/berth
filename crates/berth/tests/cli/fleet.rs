@@ -15,14 +15,15 @@ use berth_api::{
     InviteSummary, Problem, ProblemCode, RosterHead, RosterPage,
 };
 use berth_auth::{
-    PolicyObject, PolicySpec, PublicKey, Signed, Signer, SignerId, SoftwareKey, UserSpec,
+    PolicyKind, PolicyObject, PolicySpec, PublicKey, Signed, Signer, SignerId, SoftwareKey,
+    UserSpec,
 };
 use berth_fleet_core::{
     Assurance, ChainStore, Genesis, InviteKind, InviteToken, KeyEvidence, KeyGrant, KeyOwner,
     NodeRecord, Origin, Removed, RosterOp, follow,
 };
 use berth_transport_iroh::endpoint_key;
-use berth_types::{Arch, InviteId, Labels, Name, NodeId, UnixMillis};
+use berth_types::{Arch, InviteId, Labels, Name, NodeId, UniqueName, UnixMillis};
 use serde_json::{Value, json};
 
 use crate::{
@@ -107,12 +108,20 @@ impl Home {
         self.push(RosterOp::PutPolicy(Box::new(object)));
     }
 
+    pub fn unique(&self, user: &Name) -> UniqueName {
+        let chain = self.chain.lock().unwrap();
+        let user = chain.roster().policy().unique(PolicyKind::User, user);
+        user.unwrap()
+    }
+
     fn add_device(&self, user: &Name, device: Name, key: PublicKey) {
         self.push(RosterOp::AddKey {
             key: KeyGrant {
                 name: device,
                 key,
-                owner: KeyOwner::Device { user: user.clone() },
+                owner: KeyOwner::Device {
+                    user: self.unique(user),
+                },
                 assurance: Assurance::Software,
                 roles_ceiling: None,
                 not_after: None,
@@ -358,6 +367,18 @@ async fn an_invite_names_the_home_and_is_signed() {
     let sent = node.last("invite.create").json();
     assert_eq!(sent.as_object().unwrap().len(), 1);
 
+    let ana = home.unique(&name("ana"));
+    assert!(matches!(grant.kind, InviteKind::Device { user, .. } if user == ana));
+
+    // Whoever comes to have the name later must not be the one who was invited.
+    let error = node
+        .fails(&["fleet", "invite", "device", "--user", "ben"], 4)
+        .await;
+    assert!(error.contains("no user ben yet"), "{error}");
+    let ceiling = ["--ceiling", "auditor"];
+    let error = node.fails(&[&args[..], &ceiling].concat(), 4).await;
+    assert!(error.contains("no role auditor yet"), "{error}");
+
     // A node that lands in a fleet can run any VM, so only an authority invites one.
     fs::remove_file(node.path(&format!("config/berth/keys/authority-{}.pem", grant.fleet)))
         .unwrap();
@@ -426,7 +447,9 @@ async fn whoever_a_stolen_device_let_in_is_named() {
     let grant = KeyGrant {
         name: name("tablet"),
         key: key(60).public(),
-        owner: KeyOwner::Device { user: name("ana") },
+        owner: KeyOwner::Device {
+            user: home.unique(&name("ana")),
+        },
         assurance: Assurance::Software,
         roles_ceiling: None,
         not_after: None,
@@ -624,8 +647,17 @@ async fn a_key_is_approved_before_it_is_sent() {
         serde_json::from_value(sent["binding"].clone()).unwrap();
     let authority = home.fleet().authorities[0].key;
     let binding = binding.verify(&authority).unwrap().into_inner();
-    assert_eq!(binding.grant.owner, KeyOwner::Token { user: name("ana") });
+    let user = home.unique(&name("ana"));
+    assert_eq!(binding.grant.owner, KeyOwner::Token { user });
     assert_eq!(sent["spec"]["publicKey"], binding.grant.key.to_string());
+
+    let args = ["access", "device", "create", "tablet", "--user", "ben"];
+    let key = binding.grant.key.to_string();
+    let args = [&args[..], &["--public-key", &key]].concat();
+    for print in [&[][..], &["--print-binding"]] {
+        let error = node.fails(&[&args[..], print].concat(), 4).await;
+        assert!(error.contains("no user ben yet"), "{error}");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

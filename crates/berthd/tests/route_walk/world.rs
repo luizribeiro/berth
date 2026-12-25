@@ -12,11 +12,11 @@ use berth_api::{
     VmCreated, ops,
 };
 use berth_auth::{
-    AclSpec, BodyDigest, BuiltinRole, ChannelPrincipal, PolicySpec, Privilege, ProjectSpec,
-    RequestProof, RequestTarget, RoleSpec, Signed, Signer as _, SignerId, SoftwareKey, Subject,
-    TokenRole, TokenSpec, UserSpec, WorkloadId, headers_digest,
+    AclSpec, BodyDigest, BuiltinRole, ChannelPrincipal, PolicyKind, PolicySpec, Privilege,
+    ProjectSpec, RequestProof, RequestTarget, RoleSpec, Signed, Signer as _, SignerId, SoftwareKey,
+    Subject, TokenRole, TokenSpec, UserSpec, WorkloadId, headers_digest,
 };
-use berth_fleet_core::{Admitted, Assurance, InviteGrant, InviteKind, KeyGrant, KeyOwner};
+use berth_fleet_core::{Admitted, InviteGrant, InviteKind, KeyGrant};
 use berth_host::FakeEffects;
 use berth_hostfx::Paths;
 use berth_privd_proto::HostMode;
@@ -179,17 +179,6 @@ pub fn user(user: &str) -> Subject {
     Subject::User(name(user))
 }
 
-fn device(user: &str, called: &str, n: u8) -> KeyGrant {
-    KeyGrant {
-        name: name(called),
-        key: key(n).public(),
-        owner: KeyOwner::Device { user: name(user) },
-        assurance: Assurance::Software,
-        roles_ceiling: None,
-        not_after: None,
-    }
-}
-
 fn host(root: &TempDir) -> Arc<FakeEffects> {
     let home = root.path().to_str().unwrap().to_owned();
     let env = ["HOME", "XDG_RUNTIME_DIR"].map(|name| (name.to_owned(), home.clone()));
@@ -336,7 +325,7 @@ impl World {
                 spec.local_uids.insert(name("home"), uid);
             }
             fleet.put(called, &PolicySpec::User(spec));
-            fleet.add_key(device(called, device_name, n));
+            fleet.add_key(fleet.device(called, device_name, n));
         }
         fleet.put("alice", &acl("/", user("alice"), "admin"));
         fleet.put("vera", &acl("/", user("vera"), "viewer"));
@@ -350,15 +339,10 @@ impl World {
         fleet.put("keyless", &PolicySpec::Role(role));
         fleet.put("kay", &acl("/", user("kay"), "keyless"));
         fleet.add_key(KeyGrant {
-            roles_ceiling: Some(name("viewer")),
-            ..device("alice", "alice-phone", PHONE)
+            roles_ceiling: Some(fleet.unique(PolicyKind::Role, "viewer")),
+            ..fleet.device("alice", "alice-phone", PHONE)
         });
-        fleet.add_key(KeyGrant {
-            owner: KeyOwner::Token {
-                user: name("alice"),
-            },
-            ..device("alice", "ci", CI)
-        });
+        fleet.add_key(fleet.token("alice", "ci", CI));
         fleet.put(
             "ci",
             &PolicySpec::Token(TokenSpec {
@@ -372,7 +356,7 @@ impl World {
                 expires_at: None,
             }),
         );
-        let lost = device("alice", "lost", LOST);
+        let lost = fleet.device("alice", "lost", LOST);
         let id = lost.id();
         fleet.add_key(lost);
         fleet.apply(berth_fleet_core::RosterOp::RevokeKey { id });
@@ -665,7 +649,7 @@ impl World {
                     fleet: self.fleet.roster().fleet_id(),
                     id: InviteGrant::id_of(&once),
                     kind: InviteKind::Device {
-                        user: name("alice"),
+                        user: self.fleet.unique(PolicyKind::User, "alice"),
                         roles_ceiling: None,
                     },
                     key: once,

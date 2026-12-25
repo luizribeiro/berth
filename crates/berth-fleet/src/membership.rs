@@ -13,8 +13,8 @@ use berth_api::{
     ops::ROSTER_APPEND,
 };
 use berth_auth::{
-    AclSpec, ObjectRef, PolicyObject, PolicySpec, PublicKey, ScopePath, Signed, SignerId, Subject,
-    Target, TargetKind, UserSpec,
+    AclSpec, ObjectRef, PolicyKind, PolicyObject, PolicySpec, PublicKey, ScopePath, Signed,
+    SignerId, Subject, Target, TargetKind, UserSpec,
 };
 use berth_fleet_core::{
     Assurance, ChainStore, Change, InviteAccept, InviteGrant, InviteKind, KeyEvidence, KeyGrant,
@@ -86,17 +86,12 @@ impl Owner {
         devices && (roster.authorities()).contains_key(&self.authority.public_key)
     }
 
-    fn ops(self, roster: &Roster) -> Result<Vec<RosterOp>, Problem> {
+    /// What makes the user an administrator.
+    fn ops(&self, roster: &Roster) -> Result<Vec<RosterOp>, Problem> {
         let put = |name: Name, spec: PolicySpec| {
             PolicyObject::new(name, Labels::default(), None, &spec)
                 .map(|object| RosterOp::PutPolicy(Box::new(object)))
                 .map_err(|error| roster_problem(error.into()))
-        };
-        let name = |text: String| {
-            (text.parse::<Name>()).map_err(|error| {
-                let detail = format!("{text} is not a good name: {error}");
-                Problem::new(ProblemCode::Unprocessable, detail)
-            })
         };
         let mut ops = Vec::new();
         // Several users may have one authority in common.
@@ -116,26 +111,32 @@ impl Owner {
         let admin = AclSpec {
             path: ScopePath::Root,
             subject: Subject::User(self.user.clone()),
-            role: name("admin".to_owned())?,
+            role: name("admin")?,
             propagate: true,
         };
         ops.push(put(
-            name(format!("{}-admin", self.user))?,
+            name(&format!("{}-admin", self.user))?,
             PolicySpec::Acl(admin),
         )?);
+        Ok(ops)
+    }
+
+    /// Adds the devices of the user, who is in the roster by now.
+    fn keys(self, roster: &Roster) -> Result<Vec<RosterOp>, Problem> {
+        let user = (roster.policy().unique(PolicyKind::User, &self.user))
+            .ok_or_else(|| internal("the new user is not in the roster"))?;
+        let mut ops = Vec::new();
         for device in self.devices {
             // The names of devices are those of the whole fleet, and every user may have a laptop.
             let is_taken = roster.policy().devices.contains_key(&device.name);
             let key = KeyGrant {
                 name: if is_taken {
-                    name(format!("{}-{}", self.user, device.name))?
+                    name(&format!("{}-{}", self.user, device.name))?
                 } else {
                     device.name
                 },
                 key: device.public_key,
-                owner: KeyOwner::Device {
-                    user: self.user.clone(),
-                },
+                owner: KeyOwner::Device { user: user.clone() },
                 assurance: device.assurance,
                 roles_ceiling: None,
                 not_after: None,
@@ -145,6 +146,13 @@ impl Owner {
         }
         Ok(ops)
     }
+}
+
+fn name(text: &str) -> Result<Name, Problem> {
+    text.parse().map_err(|error| {
+        let detail = format!("{text} is not a good name: {error}");
+        Problem::new(ProblemCode::Unprocessable, detail)
+    })
 }
 
 /// A device speaks for one user. The chain would give it to the last one that names it.
@@ -231,6 +239,9 @@ impl FleetNode {
             }
             for owner in wanted {
                 for op in owner.ops(draft.chain.roster())? {
+                    node.sign_change(&mut draft.chain, op, origin.clone())?;
+                }
+                for op in owner.keys(draft.chain.roster())? {
                     node.sign_change(&mut draft.chain, op, origin.clone())?;
                 }
             }
@@ -552,6 +563,8 @@ fn describe_invite(roster: &Roster, grant: &InviteGrant, now: UnixMillis) -> Inv
         InviteState::Revoked
     } else if grant.not_after <= now {
         InviteState::Expired
+    } else if roster.invite_is_void(grant) {
+        InviteState::Void
     } else {
         InviteState::Open
     };
@@ -569,8 +582,8 @@ fn describe_invite(roster: &Roster, grant: &InviteGrant, now: UnixMillis) -> Inv
             user,
             roles_ceiling,
         } => InviteSummary::Device {
-            user,
-            roles_ceiling,
+            user: user.name,
+            roles_ceiling: roles_ceiling.map(|role| role.name),
         },
     };
     Invite {

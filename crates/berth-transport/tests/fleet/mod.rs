@@ -6,14 +6,16 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use berth_auth::{PolicyObject, PolicySpec, Signed, Signer as _, SignerId, SoftwareKey, UserSpec};
+use berth_auth::{
+    PolicyKind, PolicyObject, PolicySpec, Signed, Signer as _, SignerId, SoftwareKey, UserSpec,
+};
 use berth_fleet_core::{
     Assurance, ChainStore, Genesis, HelloAudience, HelloSigner, InviteGrant, InviteKind,
     KeyBinding, KeyEvidence, KeyGrant, KeyOwner, NodeAddr, NodeRecord, Origin, PeerHello,
     RelayRecord, Removed, Roster, RosterOp, Tombstone,
 };
 use berth_transport::{HelloSource, RosterAdmission};
-use berth_types::{Arch, DeviceId, FleetId, Labels, Millis, Name, NodeId, UnixMillis};
+use berth_types::{Arch, DeviceId, FleetId, Labels, Millis, Name, NodeId, UniqueName, UnixMillis};
 
 /// Has the only authority. It is on no node.
 const ROOT: u8 = 10;
@@ -166,14 +168,18 @@ impl Fleet {
         self.push(RosterOp::AddNode { record, evidence });
     }
 
+    pub fn alice(&self) -> UniqueName {
+        let roster = self.roster();
+        let alice = roster.policy().unique(PolicyKind::User, &name("alice"));
+        alice.unwrap()
+    }
+
     /// A device of alice.
     pub fn add_device(&self, n: u8) {
         let grant = KeyGrant {
             name: name(&format!("device-{n}")),
             key: key(n).public(),
-            owner: KeyOwner::Device {
-                user: name("alice"),
-            },
+            owner: KeyOwner::Device { user: self.alice() },
             assurance: Assurance::Software,
             roles_ceiling: None,
             not_after: None,
@@ -210,7 +216,7 @@ impl Fleet {
     /// Introduces an endpoint with an invite for another device of alice.
     pub fn invited(&self, once: u8, lifetime: Millis) -> Hello {
         let kind = InviteKind::Device {
-            user: name("alice"),
+            user: self.alice(),
             roles_ceiling: None,
         };
         let invite = self.invite(once, kind, ROOT, lifetime);

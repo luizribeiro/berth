@@ -5,7 +5,9 @@ use berth_auth::{
     PolicySpec, ProjectSpec, PublicKey, Signed, SignerId, TokenSpec, VerifyError, lenient::Read,
 };
 use berth_spec::drop_unusable;
-use berth_types::{Blake3, Epoch, FleetId, InviteId, Labels, Name, NodeId, ObjectId, UnixMillis};
+use berth_types::{
+    Blake3, Epoch, FleetId, InviteId, Labels, Name, NodeId, ObjectId, UniqueName, UnixMillis,
+};
 
 use crate::{
     Assurance, Change, Genesis, InviteGrant, InviteKind, KeyEvidence, KeyGrant, KeyOwner,
@@ -61,6 +63,11 @@ pub(crate) struct State {
 struct Signer {
     authority: bool,
     home: bool,
+}
+
+/// Whether it is the object that has the name now, which the caller has made sure of.
+fn is_named(what: Option<&UniqueName>, name: &Name) -> bool {
+    what.is_some_and(|what| what.name == *name)
 }
 
 fn exists(what: &impl ToString) -> RosterError {
@@ -467,13 +474,9 @@ impl State {
         at: UnixMillis,
     ) -> Result<(), RosterError> {
         let user = key.owner.user();
-        if !self.policy.users.contains_key(user) {
-            let unread = self.policy.contains(PolicyKind::User, user);
-            return Err(if unread {
-                RosterError::Outdated
-            } else {
-                unknown(user)
-            });
+        self.find_named(user, key.roles_ceiling.as_ref())?;
+        if !self.policy.users.contains_key(&user.name) {
+            return Err(RosterError::Outdated);
         }
         let is_token = matches!(key.owner, KeyOwner::Token { .. });
         if is_token && key.roles_ceiling.is_some() {
@@ -493,7 +496,9 @@ impl State {
                 if binding.not_after.is_some_and(|end| end < at) {
                     return Err(RosterError::BadEvidence("the approval has expired"));
                 }
-                if binding.grant != *key {
+                let approved = &binding.grant;
+                self.find_named(approved.owner.user(), approved.roles_ceiling.as_ref())?;
+                if approved != key {
                     return Err(RosterError::BadEvidence("the approval is for another key"));
                 }
                 binder
@@ -567,12 +572,12 @@ impl State {
             }
             None => {}
         }
-        let user = key.owner.user().clone();
+        let user = key.owner.user().name.clone();
         let spec = match key.owner {
             KeyOwner::Device { .. } => PolicySpec::Device(DeviceSpec {
                 user,
                 public_key: key.key,
-                roles_ceiling: key.roles_ceiling.clone(),
+                roles_ceiling: key.roles_ceiling.as_ref().map(|role| role.name.clone()),
                 expires_at: key.not_after,
             }),
             KeyOwner::Token { .. } => PolicySpec::Token(TokenSpec {
@@ -607,7 +612,7 @@ impl State {
         let device = self.device_of(by, key.owner.user(), at)?;
         let ceiling_fits = match (&device.roles_ceiling, &key.owner) {
             (None, _) => true,
-            (Some(own), KeyOwner::Device { .. }) => key.roles_ceiling.as_ref() == Some(own),
+            (Some(own), KeyOwner::Device { .. }) => is_named(key.roles_ceiling.as_ref(), own),
             (Some(_), KeyOwner::Token { .. }) => false,
         };
         let ends_first = match (device.expires_at, key.not_after) {
@@ -626,15 +631,16 @@ impl State {
     fn device_of(
         &self,
         key: &PublicKey,
-        user: &Name,
+        user: &UniqueName,
         at: UnixMillis,
     ) -> Result<&DeviceSpec, RosterError> {
-        let user_is_active = (self.policy.users.get(user)).is_some_and(|user| !user.spec.disabled);
+        let user_is_active = self.policy.has(PolicyKind::User, user)
+            && (self.policy.users.get(&user.name)).is_some_and(|user| !user.spec.disabled);
         let (name, device) = (self.policy.devices.iter())
             .filter(|(_, device)| user_is_active && !device.revoked)
             .find(|(_, device)| {
                 device.spec.public_key == *key
-                    && device.spec.user == *user
+                    && device.spec.user == user.name
                     && device.spec.expires_at.is_none_or(|end| end > at)
             })
             .ok_or(RosterError::BadEvidence(
@@ -678,7 +684,9 @@ impl State {
                 return Err(RosterError::BadEvidence("only an authority invites nodes"));
             };
             let device = self.device_of(invite.claimed_key(), user, at)?;
-            if device.roles_ceiling.is_some() && device.roles_ceiling != *roles_ceiling {
+            let fits = (device.roles_ceiling.as_ref())
+                .is_none_or(|own| is_named(roles_ceiling.as_ref(), own));
+            if !fits {
                 return Err(RosterError::BadEvidence(
                     "a device cannot approve a key that is stronger than itself",
                 ));
@@ -693,7 +701,24 @@ impl State {
         if grant.not_after <= at {
             return Err(RosterError::InviteSpent);
         }
+        if let InviteKind::Device {
+            user,
+            roles_ceiling,
+        } = &grant.kind
+        {
+            self.find_named(user, roles_ceiling.as_ref())?;
+        }
         Ok(grant)
+    }
+
+    /// Whoever approved a key meant one user and one role, and not the next ones of those names.
+    pub fn find_named(
+        &self,
+        user: &UniqueName,
+        ceiling: Option<&UniqueName>,
+    ) -> Result<(), PolicyError> {
+        self.policy.find(PolicyKind::User, user)?;
+        ceiling.map_or(Ok(()), |role| self.policy.find(PolicyKind::Role, role))
     }
 
     fn remove_node(&mut self, node: &NodeId) -> bool {
@@ -816,8 +841,8 @@ mod tests {
         InviteAccept, KeyBinding, Origin, Roster,
         testing::{
             ALICE, ATTIC, BOB, CELLAR, CI, HOME, LATER, Lab, NOBODY, NOW, ROOT, accept_node,
-            add_key, device, device_spec, invite, name, newer, node, node_invite, public, put,
-            put_user, record, sign, token, token_spec,
+            add_key, device, device_of, device_spec, invite, name, newer, node, node_invite,
+            public, put, put_user, record, role, sign, token, token_of, token_spec, user,
         },
     };
 
@@ -907,7 +932,7 @@ mod tests {
         lab.push(HOME, put_user("carol"));
         assert_eq!(id(&lab, PolicyKind::User, "carol"), first);
 
-        let carols = device("carol", "phone", 30);
+        let carols = device_of(lab.user("carol"), "phone", 30);
         let op = add_key(&carols, lab.binding(ROOT, &carols));
         lab.push(HOME, op);
         assert_eq!(id(&lab, PolicyKind::Device, "phone"), head(&lab));
@@ -1090,7 +1115,7 @@ mod tests {
             }),
             ("a device's invite", |g, _, _| {
                 g.kind = InviteKind::Device {
-                    user: name("alice"),
+                    user: user("alice"),
                     roles_ceiling: None,
                 };
             }),
@@ -1193,18 +1218,18 @@ mod tests {
             ("another name", |b| b.grant.name = name("other")),
             ("another key", |b| b.grant.key = public(NOBODY)),
             ("another user", |b| {
-                b.grant.owner = KeyOwner::Device { user: name("bob") };
+                b.grant.owner = KeyOwner::Device { user: user("bob") };
             }),
             ("another kind", |b| {
                 b.grant.owner = KeyOwner::Token {
-                    user: name("alice"),
+                    user: user("alice"),
                 };
             }),
             ("another assurance", |b| {
                 b.grant.assurance = Assurance::Software;
             }),
             ("a ceiling", |b| {
-                b.grant.roles_ceiling = Some(name("viewer"))
+                b.grant.roles_ceiling = Some(role("viewer"))
             }),
             ("an end", |b| b.grant.not_after = Some(LATER)),
         ];
@@ -1244,7 +1269,7 @@ mod tests {
         }
 
         let limited = KeyGrant {
-            roles_ceiling: Some(name("viewer")),
+            roles_ceiling: Some(role("viewer")),
             ..token("alice", "robot", 31)
         };
         let op = add_key(&limited, lab.binding(ROOT, &limited));
@@ -1284,7 +1309,7 @@ mod tests {
     fn a_device_cannot_approve_more_than_it_has() {
         let mut lab = Lab::new();
         let tablet = KeyGrant {
-            roles_ceiling: Some(name("viewer")),
+            roles_ceiling: Some(role("viewer")),
             not_after: Some(LATER),
             ..device("alice", "alice-tablet", 30)
         };
@@ -1308,7 +1333,7 @@ mod tests {
             (
                 "another ceiling",
                 KeyGrant {
-                    roles_ceiling: Some(name("operator")),
+                    roles_ceiling: Some(role("operator")),
                     ..same.clone()
                 },
                 false,
@@ -1370,8 +1395,8 @@ mod tests {
     fn a_user_invites_a_device_of_their_own() {
         let lab = Lab::new();
         let phone = device("alice", "alice-phone", 30);
-        let kind = |user: &str| InviteKind::Device {
-            user: name(user),
+        let kind = |of: &str| InviteKind::Device {
+            user: user(of),
             roles_ceiling: None,
         };
         let accept = InviteAccept {
@@ -1416,6 +1441,111 @@ mod tests {
         used.push(HOME, with(&phone));
         let second = with(&device("alice", "alice-watch", 31));
         assert_eq!(used.try_push(HOME, second), Err(RosterError::InviteSpent));
+    }
+
+    /// Everything that somebody can have signed for a phone and a token of carol, with the changes
+    /// that would use it.
+    fn signed_for(lab: &Lab, carol: &UniqueName, ceiling: Option<UniqueName>) -> Vec<RosterOp> {
+        let phone = KeyGrant {
+            roles_ceiling: ceiling.clone(),
+            ..device_of(carol.clone(), "phone", 30)
+        };
+        let robot = token_of(carol.clone(), "robot", 31);
+        let kind = InviteKind::Device {
+            user: carol.clone(),
+            roles_ceiling: ceiling,
+        };
+        let accept = InviteAccept {
+            transport_key: None,
+            arch: None,
+            name: phone.name.clone(),
+            sign_key: phone.key,
+            invite: InviteGrant::id_of(&public(42)),
+        };
+        let invited = KeyEvidence::Invite {
+            invite: sign(ROOT, &invite(lab.fleet(), 42, kind)),
+            accept: sign(42, &accept),
+        };
+        vec![
+            add_key(&phone, invited),
+            add_key(&phone, lab.binding(ROOT, &phone)),
+            add_key(&robot, lab.binding(ROOT, &robot)),
+        ]
+    }
+
+    #[test]
+    fn what_was_signed_for_a_user_is_not_for_the_next_one_of_that_name() {
+        let mut lab = Lab::new();
+        let delete = |kind, called| RosterOp::DeletePolicy {
+            kind,
+            name: name(called),
+        };
+        lab.push(HOME, put_user("carol"));
+        let first = lab.user("carol");
+        let old = signed_for(&lab, &first, None);
+        for op in &old {
+            assert_eq!(lab.clone().try_push(HOME, op.clone()), Ok(()));
+        }
+        lab.push(HOME, delete(PolicyKind::User, "carol"));
+        let gone = PolicyError::Unknown {
+            kind: "user",
+            name: name("carol"),
+        };
+        for op in &old {
+            let result = lab.clone().try_push(HOME, op.clone());
+            assert_eq!(result, Err(gone.clone().into()));
+        }
+
+        lab.push(HOME, put_user("carol"));
+        let replaced = PolicyError::Replaced {
+            kind: "user",
+            name: name("carol"),
+        };
+        for op in &old {
+            let result = lab.clone().try_push(HOME, op.clone());
+            assert_eq!(result, Err(replaced.clone().into()));
+        }
+        // Whoever says that it is for the new one breaks the signature.
+        let new = signed_for(&lab, &lab.user("carol"), None);
+        for (old, new) in old.iter().zip(&new) {
+            let (RosterOp::AddKey { evidence, .. }, RosterOp::AddKey { key, .. }) = (old, new)
+            else {
+                unreachable!()
+            };
+            let result = lab.clone().try_push(HOME, add_key(key, evidence.clone()));
+            assert!(result.is_err(), "{result:?}");
+            assert_eq!(lab.clone().try_push(HOME, new.clone()), Ok(()));
+        }
+    }
+
+    #[test]
+    fn a_ceiling_is_one_role_and_not_the_next_one_of_that_name() {
+        let mut lab = Lab::new();
+        let kind = PolicyKind::Role;
+        lab.push(HOME, a_role());
+        let reader = lab.role("reader");
+        let old = signed_for(&lab, &lab.user("alice"), Some(reader));
+        lab.clone().push(HOME, old[0].clone());
+        let name = name("reader");
+        lab.push(HOME, RosterOp::DeletePolicy { kind, name });
+        let wide = RoleSpec {
+            privileges: [berth_auth::Privilege::AccessModify].into(),
+            ..RoleSpec::default()
+        };
+        lab.push(HOME, put("reader", &PolicySpec::Role(wide)));
+        for op in &old[..2] {
+            let result = lab.clone().try_push(HOME, op.clone());
+            assert!(
+                matches!(
+                    result,
+                    Err(RosterError::Policy(PolicyError::Replaced {
+                        kind: "role",
+                        ..
+                    }))
+                ),
+                "{result:?}"
+            );
+        }
     }
 
     #[test]
@@ -1481,7 +1611,7 @@ mod tests {
     fn only_an_authority_approves_a_known_key_again() {
         let mut lab = Lab::new();
         let limited = KeyGrant {
-            roles_ceiling: Some(name("viewer")),
+            roles_ceiling: Some(role("viewer")),
             ..device("alice", "alice-laptop", ALICE)
         };
         let by_itself = add_key(&limited, lab.binding(ALICE, &limited));
@@ -1571,7 +1701,6 @@ mod tests {
                 node: Some(node(NOBODY)),
                 disabled: false,
             }),
-            add_key(&carol, lab.binding(ROOT, &carol)),
         ];
         for (by, op) in by_root.chain(ops.into_iter().map(|op| (HOME, op))) {
             let result = lab.clone().try_push(by, op.clone());
@@ -1580,10 +1709,18 @@ mod tests {
                 "{op:?}: {result:?}"
             );
         }
-        let result = lab
-            .roster()
-            .check(&put("x", &PolicySpec::Acl(stranger)), NOW);
-        assert!(matches!(result, Err(RosterError::Policy(_))), "{result:?}");
+        let of_stranger = [
+            put("x", &PolicySpec::Acl(stranger)),
+            add_key(&carol, lab.binding(ROOT, &carol)),
+        ];
+        for op in of_stranger {
+            let result = lab.roster().check(&op, NOW);
+            let unknown = Err(RosterError::Policy(PolicyError::Unknown {
+                kind: "user",
+                name: name("carol"),
+            }));
+            assert_eq!(result, unknown);
+        }
     }
 
     #[test]

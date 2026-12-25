@@ -7,7 +7,7 @@ use berth_auth::{
 use berth_types::{Blake3, Epoch, FleetId, InviteId, Name, NodeId, UnixMillis};
 
 use crate::{
-    Assurance, Authority, Change, Genesis, HelloAudience, HelloSigner, InviteGrant,
+    Assurance, Authority, Change, Genesis, HelloAudience, HelloSigner, InviteGrant, InviteKind,
     MAX_HELLO_LIFETIME, NodeRecord, Origin, PassiveObject, PeerHello, RelayRecord, Removed,
     RosterOp, Tombstone,
     state::{Spent, State, outdated},
@@ -286,6 +286,18 @@ impl Roster {
         self.view.invites.contains_key(id)
     }
 
+    /// Whether the user or the role that an invite names was deleted. A later one of the same name
+    /// is another.
+    pub fn invite_is_void(&self, grant: &InviteGrant) -> bool {
+        match &grant.kind {
+            InviteKind::Node { .. } => false,
+            InviteKind::Device {
+                user,
+                roles_ceiling,
+            } => (self.view.find_named(user, roles_ceiling.as_ref())).is_err(),
+        }
+    }
+
     /// Whoever joined with the invite, even if it was removed since.
     pub fn joined_with(&self, id: &InviteId) -> Option<SignerId> {
         match self.view.invites.get(id) {
@@ -436,7 +448,7 @@ mod tests {
         InviteGrant, InviteKind, KeyGrant,
         testing::{
             ALICE, ATTIC, BOB, CELLAR, CI, HOME, LATER, Lab, NOBODY, NOW, ROOT, add_key, device,
-            invite, name, node, node_invite, public, put, put_user, record, sign,
+            invite, name, node, node_invite, public, put, put_user, record, role, sign, user,
         },
     };
 
@@ -759,7 +771,7 @@ mod tests {
             );
         }
         let for_alice = InviteKind::Device {
-            user: name("alice"),
+            user: user("alice"),
             roles_ceiling: None,
         };
         let for_alice = invite(lab.fleet(), 42, for_alice);
@@ -768,7 +780,7 @@ mod tests {
 
         let mut limited = lab.clone();
         let laptop = KeyGrant {
-            roles_ceiling: Some(name("viewer")),
+            roles_ceiling: Some(role("viewer")),
             ..device("alice", "alice-laptop", ALICE)
         };
         limited.push(HOME, add_key(&laptop, lab.binding(ROOT, &laptop)));

@@ -3,13 +3,16 @@
 use std::sync::atomic::Ordering;
 
 use berth_api::{InviteState, Method, Problem, ProblemCode, RosterPage};
-use berth_auth::{RequestTarget, Signed, SignerId, Target};
-use berth_fleet_core::{InviteAccept, InviteKind, Origin};
+use berth_auth::{PolicyKind, RequestTarget, Signed, SignerId, Target};
+use berth_fleet_core::{InviteAccept, InviteToken, Origin, RosterOp};
 use berth_service::{NodeConfig, WriteOptions};
 use berth_types::{DeviceId, InviteId, Millis};
 use proptest::prelude::*;
 
-use super::world::{DEVICE, World, eventually, key, name};
+use super::{
+    rosters::{put_user, submit},
+    world::{DEVICE, World, eventually, key, name},
+};
 use crate::{
     join::parse_token,
     membership::origin,
@@ -165,38 +168,73 @@ async fn an_invite_needs_an_authority() {
     assert_eq!(refused.unwrap_err().status, 403);
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn a_device_joins_with_an_invite() {
-    let world = World::fleet(&["berth-1"]).await;
-    let kind = InviteKind::Device {
-        user: name("alice"),
-        roles_ceiling: None,
-    };
-    let (grant, token) = world.invite(kind, HOUR);
-    let id = grant.peek_unverified().unwrap().id;
-    world.announce(grant.clone()).await.unwrap();
-    let target = world.nodes[0].fleet.fleet.invite_target(id).await.unwrap();
-    assert_eq!(target.kind, berth_auth::TargetKind::Key);
-    let phone = berth_auth::Signer::public(&key(150));
+const PHONE: u8 = 150;
+
+/// Uses an invite for a device.
+async fn bring_phone(world: &World, token: &InviteToken) -> Result<RosterPage, Problem> {
     let accept = InviteAccept {
-        invite: id,
+        invite: token.grant.peek_unverified().unwrap().id,
         name: name("phone"),
-        sign_key: phone,
+        sign_key: berth_auth::Signer::public(&key(PHONE)),
         transport_key: None,
         arch: None,
     };
     let once = berth_auth::SoftwareKey::from_secret(token.secret.expose()).unwrap();
     let accept = berth_api::AcceptInvite {
-        invite: grant,
+        invite: token.grant.clone(),
         accept: Signed::sign(&accept, &once).unwrap(),
         addrs: Vec::new(),
     };
-    (world.nodes[0].fleet.fleet.accept(accept)).await.unwrap();
+    world.nodes[0].fleet.fleet.accept(accept).await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_device_joins_with_an_invite() {
+    let world = World::fleet(&["berth-1"]).await;
+    let (grant, token) = world.invite(world.a_device_of("alice"), HOUR);
+    let id = grant.peek_unverified().unwrap().id;
+    world.announce(grant.clone()).await.unwrap();
+    let target = world.nodes[0].fleet.fleet.invite_target(id).await.unwrap();
+    assert_eq!(target.kind, berth_auth::TargetKind::Key);
+    bring_phone(&world, &token).await.unwrap();
+    let phone = berth_auth::Signer::public(&key(PHONE));
     let phone = SignerId::Device(DeviceId::from_digest(&phone.digest()));
     let key = berth_auth::KeyDirectory::key(&*world.nodes[0].roster(), &phone);
     assert_eq!(key.unwrap().owner, Some(name("alice")));
     let refused = world.join_with(0, &token).await.unwrap_err();
     assert!(refused.detail.contains("other") || refused.detail.contains("device"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_invite_is_not_for_the_next_user_of_that_name() {
+    let world = World::fleet(&["berth-1"]).await;
+    let home = &world.nodes[0];
+    submit(home, put_user("bob")).await.unwrap();
+    let (grant, token) = world.invite(world.a_device_of("bob"), HOUR);
+    let id = grant.peek_unverified().unwrap().id;
+    world.announce(grant).await.unwrap();
+    assert_eq!(state_of(&world, id).await, InviteState::Open);
+
+    let delete = RosterOp::DeletePolicy {
+        kind: PolicyKind::User,
+        name: name("bob"),
+    };
+    submit(home, delete).await.unwrap();
+    assert_eq!(state_of(&world, id).await, InviteState::Void);
+    submit(home, put_user("bob")).await.unwrap();
+    assert_eq!(state_of(&world, id).await, InviteState::Void);
+    let refused = bring_phone(&world, &token).await.unwrap_err();
+    assert_eq!(refused.status, 422);
+    assert!(
+        refused.detail.contains("the user bob was deleted"),
+        "{refused:?}"
+    );
+
+    let (grant, token) = world.invite(world.a_device_of("bob"), HOUR);
+    let id = grant.peek_unverified().unwrap().id;
+    world.announce(grant).await.unwrap();
+    bring_phone(&world, &token).await.unwrap();
+    assert_eq!(state_of(&world, id).await, InviteState::Used);
 }
 
 #[tokio::test(flavor = "multi_thread")]

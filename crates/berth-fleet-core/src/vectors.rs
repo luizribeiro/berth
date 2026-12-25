@@ -5,8 +5,8 @@ use std::fmt::{Debug, Write as _};
 
 use berth_auth::{Creator, OwnerChain, PolicyKind, Principal, Signed, SignedPayload, SignerId};
 use berth_types::{
-    Arch, Blake3, DeviceId, Epoch, FleetId, InviteId, Labels, Millis, ReservationId, TokenId,
-    UnixMillis,
+    Arch, Blake3, DeviceId, Epoch, FleetId, InviteId, Labels, Millis, ObjectId, ReservationId,
+    TokenId, UniqueName, UnixMillis,
 };
 use data_encoding::HEXLOWER;
 
@@ -15,12 +15,19 @@ use crate::{
     KeyBinding, KeyEvidence, KeyGrant, NodeAdvert, NodeRecord, Origin, PassiveObject, PeerHello,
     RelayRecord, Removed, Reservation, RosterOp, Tombstone, VmRecord,
     testing::{
-        ALICE, ATTIC, CI, HOME, LATER, NOW, ROOT, accept_node, add_key, device, invite, name, node,
-        node_invite, public, put_user, record, sign, token, vm, vm_record,
+        ALICE, ATTIC, CI, HOME, LATER, NOW, ROOT, accept_node, add_key, device_of, invite, name,
+        node, node_invite, public, put_user, record, sign, token_of, vm, vm_record,
     },
 };
 
 const FLEET: FleetId = FleetId::new([7; 16]);
+
+fn unique(called: &str, id: u8) -> UniqueName {
+    UniqueName {
+        name: name(called),
+        id: ObjectId::new([id; 16]),
+    }
+}
 
 /// Fails unless the payload survives the way through bytes and text.
 fn vector<T: SignedPayload + Debug + PartialEq>(out: &mut String, title: &str, payload: &T) {
@@ -59,9 +66,9 @@ fn labels() -> Labels {
 
 fn full_grant() -> KeyGrant {
     KeyGrant {
-        roles_ceiling: Some(name("viewer")),
+        roles_ceiling: Some(unique("viewer", 0)),
         not_after: Some(LATER),
-        ..device("alice", "alice-laptop", ALICE)
+        ..device_of(unique("alice", 8), "alice-laptop", ALICE)
     }
 }
 
@@ -123,7 +130,7 @@ fn changes() {
     let key = public(ALICE);
     let device_id = SignerId::Device(DeviceId::from_digest(&key.digest()));
     let bound = |grant: &KeyGrant| KeyEvidence::Binding(sign(ROOT, &binding(grant.clone(), None)));
-    let plain_token = token("alice", "ci", CI);
+    let plain_token = token_of(unique("alice", 8), "ci", CI);
     let ops = [
         RosterOp::AddAuthority {
             key,
@@ -228,7 +235,7 @@ fn tombstones() {
 #[test]
 fn invites() {
     let device_kind = |roles_ceiling| InviteKind::Device {
-        user: name("alice"),
+        user: unique("alice", 8),
         roles_ceiling,
     };
     let mut out = String::new();
@@ -238,7 +245,7 @@ fn invites() {
         "plain node",
         &node_invite(FLEET, 40, &empty_record()),
     );
-    let limited: InviteGrant = invite(FLEET, 41, device_kind(Some(name("viewer"))));
+    let limited: InviteGrant = invite(FLEET, 41, device_kind(Some(unique("viewer", 0))));
     vector(&mut out, "device", &limited);
     vector(
         &mut out,
@@ -261,7 +268,11 @@ fn invites() {
 fn key_bindings() {
     let mut out = String::new();
     vector(&mut out, "full", &binding(full_grant(), Some(LATER)));
-    vector(&mut out, "empty", &binding(token("alice", "ci", CI), None));
+    vector(
+        &mut out,
+        "empty",
+        &binding(token_of(unique("alice", 8), "ci", CI), None),
+    );
     insta::assert_snapshot!(out);
 }
 

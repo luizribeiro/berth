@@ -11,7 +11,7 @@ use berth_auth::{Signed, Signer, SoftwareKey};
 use berth_converge::{ApplyError, ApplyOptions, Outcome, Report, run};
 use berth_fleet_core::{Assurance, KeyBinding, KeyGrant, KeyOwner, Removed, Tombstone};
 use berth_spec::{Asker, resolve};
-use berth_types::{DeviceId, FleetId, Sha256, UnixMillis};
+use berth_types::{DeviceId, FleetId, ObjectId, Sha256, UniqueName, UnixMillis};
 use node::{Node, failed, id};
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -479,7 +479,10 @@ async fn an_approval_goes_with_the_key_that_it_is_for() {
         };
         json!(Signed::sign(&binding, &key(1)).unwrap())
     };
-    let user = node::name("ana");
+    let user = UniqueName {
+        name: node::name("ana"),
+        id: ObjectId::new([1; 16]),
+    };
     let token = binding(7, "bot", KeyOwner::Token { user: user.clone() });
     let device = binding(8, "laptop", KeyOwner::Device { user });
     let mut manifest = everything();

@@ -106,9 +106,17 @@ pub fn object(policy: &Policy, kind: PolicyKind, name: &Name) -> Option<NamedPol
     objects.find(|object| object.name == *name)
 }
 
-/// The key of a token or a device, as an authority or the owner has to approve it.
-fn key_of(name: &Name, spec: &PolicySpec, assurance: Assurance) -> Option<KeyGrant> {
+/// The key of a token or a device, as an authority or the owner has to approve it. `None` also if
+/// its user or role does not exist.
+fn key_of(
+    policy: &Policy,
+    name: &Name,
+    spec: &PolicySpec,
+    assurance: Assurance,
+) -> Option<KeyGrant> {
     let name = name.clone();
+    let user = |name| policy.unique(PolicyKind::User, name);
+    let role = |name| policy.unique(PolicyKind::Role, name);
     match spec {
         PolicySpec::Token(TokenSpec {
             owner,
@@ -118,24 +126,25 @@ fn key_of(name: &Name, spec: &PolicySpec, assurance: Assurance) -> Option<KeyGra
         }) => Some(KeyGrant {
             name,
             key: *public_key,
-            owner: KeyOwner::Token {
-                user: owner.clone(),
-            },
+            owner: KeyOwner::Token { user: user(owner)? },
             assurance,
             roles_ceiling: None,
             not_after: *expires_at,
         }),
         PolicySpec::Device(DeviceSpec {
-            user,
+            user: owner,
             public_key,
             roles_ceiling,
             expires_at,
         }) => Some(KeyGrant {
             name,
             key: *public_key,
-            owner: KeyOwner::Device { user: user.clone() },
+            owner: KeyOwner::Device { user: user(owner)? },
             assurance,
-            roles_ceiling: roles_ceiling.clone(),
+            roles_ceiling: match roles_ceiling {
+                Some(ceiling) => Some(role(ceiling)?),
+                None => None,
+            },
             not_after: *expires_at,
         }),
         _ => None,
@@ -457,8 +466,8 @@ impl Access {
             Some(binding) => binding.peek_unverified()?.grant.assurance,
             None => Assurance::Software,
         };
-        let key = key_of(&wanted.name, &wanted.spec, approved);
-        let key = key.ok_or_else(|| internal("only tokens and devices have keys"))?;
+        let key = key_of(roster.policy(), &wanted.name, &wanted.spec, approved);
+        let key = key.ok_or_else(|| internal("the key is of nobody"))?;
         let home = roster.node(&roster.home()).map(|home| home.sign_key);
         let evidence = match binding {
             Some(binding) => KeyEvidence::Binding(binding),
@@ -623,7 +632,7 @@ mod tests {
     use berth_types::{Millis, TokenId};
 
     use super::*;
-    use crate::testing::{Setup, acl, device, name, on_device, setup, user, user_with_account};
+    use crate::testing::{Setup, acl, name, on_device, setup, user, user_with_account};
 
     fn role(privileges: &[Privilege]) -> PolicySpec {
         PolicySpec::Role(RoleSpec {
@@ -647,7 +656,7 @@ mod tests {
 
     fn device_spec(grant: &KeyGrant) -> PolicySpec {
         PolicySpec::Device(DeviceSpec {
-            user: grant.owner.user().clone(),
+            user: grant.owner.user().name.clone(),
             public_key: grant.key,
             roles_ceiling: None,
             expires_at: None,
@@ -910,7 +919,7 @@ mod tests {
                 refused.detail
             );
         }
-        let device = device("alice", "mine", 31);
+        let device = setup.fleet.device("alice", "mine", 31);
         let permit = setup.permit(&mallory, PolicyVerb::Put, PolicyKind::Device, "mine");
         let permit = permit.await.unwrap();
         let approved = Some(setup.fleet.approve(&device));
@@ -949,7 +958,7 @@ mod tests {
         };
         setup.fleet.put("carol", &PolicySpec::User(disabled));
         setup.fleet.put("crew", &members(&[]));
-        let phone = device("carol", "phone", 31);
+        let phone = setup.fleet.device("carol", "phone", 31);
         let root = setup.root();
         for (called, spec, to) in [
             (
@@ -1017,13 +1026,12 @@ mod tests {
         setup.fleet.put("bob", &acl("/", user("bob"), "keys"));
         let tablet = KeyGrant {
             not_after: Some(soon),
-            ..device("alice", "tablet", 31)
+            ..setup.fleet.device("alice", "tablet", 31)
         };
         setup.fleet.add_key(tablet);
         let ci = KeyGrant {
-            owner: KeyOwner::Token { user: name("bob") },
             not_after: Some(soon),
-            ..device("bob", "ci", 32)
+            ..setup.fleet.token("bob", "ci", 32)
         };
         setup.fleet.add_key(ci);
         let device = |expires_at| {
@@ -1098,7 +1106,7 @@ mod tests {
         let soon = setup.access.deps.clock.now().after(Millis(3_600_000));
         let laptop = KeyGrant {
             not_after: Some(soon),
-            ..device("carol", "laptop", 23)
+            ..setup.fleet.device("carol", "laptop", 23)
         };
         setup.fleet.add_key(laptop);
         let carol = on_device("carol", 23);
@@ -1120,7 +1128,7 @@ mod tests {
         // An earlier end than now is no way to give somebody else a later one.
         let tablet = KeyGrant {
             not_after: Some(soon.after(Millis(3_600_000))),
-            ..device("eve", "tablet", 25)
+            ..setup.fleet.device("eve", "tablet", 25)
         };
         let forever = device_spec(&tablet);
         setup.fleet.add_key(tablet);
@@ -1156,7 +1164,7 @@ mod tests {
         for (called, n) in [("phone", 31), ("tablet", 32)] {
             let binding = KeyBinding {
                 fleet: setup.roster().fleet_id(),
-                grant: device("carol", called, n),
+                grant: setup.fleet.device("carol", called, n),
                 not_after: None,
             };
             let forged = Signed::sign(&binding, &key(99)).unwrap();
@@ -1180,12 +1188,7 @@ mod tests {
         let setup = setup().await;
         setup.fleet.trust_home();
         setup.add_user("alice", 20, "/", "admin");
-        setup.fleet.add_key(KeyGrant {
-            owner: KeyOwner::Token {
-                user: name("alice"),
-            },
-            ..device("alice", "ci", 30)
-        });
+        (setup.fleet).add_key(setup.fleet.token("alice", "ci", 30));
         let keys = [Privilege::KeyRead, Privilege::KeyManage];
         setup.fleet.put("porter", &role(&keys));
         let porter = setup.add_user("porter", 21, "/", "porter");
@@ -1199,7 +1202,7 @@ mod tests {
         for (called, spec) in [
             (
                 "alice-laptop",
-                device_spec(&device("alice", "alice-laptop", 31)),
+                device_spec(&setup.fleet.device("alice", "alice-laptop", 31)),
             ),
             ("ci", token("alice", 32, "admin")),
         ] {
@@ -1278,7 +1281,13 @@ mod tests {
         let refused = setup.put(&root, "ci", spec.clone(), options()).await;
         assert_eq!(code(refused), ProblemCode::Unprocessable);
 
-        let grant = key_of(&name("ci"), &spec, Assurance::Software).unwrap();
+        let grant = key_of(
+            setup.roster().policy(),
+            &name("ci"),
+            &spec,
+            Assurance::Software,
+        )
+        .unwrap();
         let approved = Some(setup.fleet.approve(&grant));
         let labels =
             serde_json::from_value::<Labels>(serde_json::json!({ "for": "tests" })).unwrap();
@@ -1330,6 +1339,32 @@ mod tests {
         let permit = setup.permit_for(&root, "key.revoke", Privilege::KeyManage, &target);
         let unknown = setup.access.revoke_key(&permit.unwrap(), false).await;
         assert_eq!(code(unknown), ProblemCode::NotFound);
+    }
+
+    #[tokio::test]
+    async fn an_approval_is_not_for_the_next_user_of_that_name() {
+        let setup = setup().await;
+        let root = setup.root();
+        let bob = PolicySpec::User(UserSpec::default());
+        setup.fleet.put("bob", &bob);
+        let approve = |setup: &Setup| setup.fleet.approve(&setup.fleet.token("bob", "ci", 30));
+        let old = approve(&setup);
+        setup.delete(&root, PolicyKind::User, "bob").await.unwrap();
+        setup.fleet.put("bob", &bob);
+
+        let put = async |binding| {
+            let permit = setup.permit(&root, PolicyVerb::Put, PolicyKind::Token, "ci");
+            let (permit, labels) = (permit.await.unwrap(), Labels::default());
+            let spec = token("bob", 30, "viewer");
+            (setup
+                .access
+                .put(&permit, labels, spec, Some(binding), options()))
+            .await
+        };
+        let refused = put(old).await.map(drop).unwrap_err();
+        assert_eq!(refused.code, ProblemCode::Unprocessable);
+        assert!(refused.detail.contains("was deleted"), "{refused:?}");
+        assert!(put(approve(&setup)).await.unwrap().changed);
     }
 
     #[tokio::test]

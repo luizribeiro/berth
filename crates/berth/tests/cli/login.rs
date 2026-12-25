@@ -151,7 +151,9 @@ async fn a_device_does_not_remove_itself_with_the_one_that_let_it_in() {
     let grant = KeyGrant {
         name: name("evil"),
         key: key(60).public(),
-        owner: KeyOwner::Device { user: name("ana") },
+        owner: KeyOwner::Device {
+            user: home.unique(&name("ana")),
+        },
         assurance: Assurance::Software,
         roles_ceiling: None,
         not_after: None,

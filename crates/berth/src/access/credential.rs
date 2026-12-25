@@ -8,7 +8,8 @@ use std::{
 use anyhow::Context as _;
 use berth_api::{Device, DeviceStatus, ListQuery, NamePath, PutKey, Token, TokenStatus, ops};
 use berth_auth::{
-    DeviceSpec, PublicKey, ScopePath, Signed, Signer as _, SoftwareKey, TokenRole, TokenSpec,
+    DeviceSpec, PolicyKind, PublicKey, ScopePath, Signed, Signer as _, SoftwareKey, TokenRole,
+    TokenSpec,
 };
 use berth_client::{Client, KeyKind};
 use berth_fleet_core::{Assurance, KeyBinding, KeyGrant, KeyOwner, Roster};
@@ -141,7 +142,8 @@ pub struct NewKey {
     expires: Option<Duration>,
     #[command(flatten)]
     authority: AuthorityOption,
-    /// Print the signed approval for a Nix configuration, and change nothing in the fleet.
+    /// Print the signed approval for a Nix configuration, and change nothing in the fleet. The user
+    /// has to exist: whoever has the same name later needs another approval.
     #[arg(long, conflicts_with = "dry_run")]
     print_binding: bool,
 }
@@ -170,9 +172,10 @@ impl NewKey {
         client: &Client,
         roster: &Roster,
         (name, key, owner): (Name, PublicKey, KeyOwner),
-        ceiling: Option<Name>,
+        ceiling: Option<&Name>,
     ) -> anyhow::Result<Signed<KeyBinding>> {
         let approver = self.authority.approver(&app.contexts, client, roster)?;
+        let ceiling = ceiling.map(|role| keys::named(roster, PolicyKind::Role, role));
         let binding = KeyBinding {
             fleet: roster.fleet_id(),
             grant: KeyGrant {
@@ -180,7 +183,7 @@ impl NewKey {
                 key,
                 owner,
                 assurance: self.assurance.into(),
-                roles_ceiling: ceiling,
+                roles_ceiling: ceiling.transpose()?,
                 not_after: self.expires.map(parse::later),
             },
             not_after: None,
@@ -240,7 +243,7 @@ pub async fn token(app: &App, command: TokenCommand) -> anyhow::Result<()> {
                 (None, Some(file)) => keys::make_or_load(file)?.0.public(),
                 (None, None) => return Err(usage("a token needs --key-file")),
             };
-            let user = owner.clone();
+            let user = keys::named(&roster, PolicyKind::User, &owner)?;
             let named = (name, public, KeyOwner::Token { user });
             let binding = key.approve(app, &client, &roster, named, None)?;
             if key.print_binding {
@@ -323,9 +326,11 @@ pub async fn device(app: &App, command: DeviceCommand) -> anyhow::Result<()> {
             }
             let roster = client.roster().await?;
             let user = user.map_or_else(|| myself(&client), Ok)?;
-            let owner = KeyOwner::Device { user: user.clone() };
+            let owner = KeyOwner::Device {
+                user: keys::named(&roster, PolicyKind::User, &user)?,
+            };
             let named = (name, public, owner);
-            let binding = key.approve(app, &client, &roster, named, ceiling.clone())?;
+            let binding = key.approve(app, &client, &roster, named, ceiling.as_ref())?;
             if key.print_binding {
                 return output::json(&binding);
             }

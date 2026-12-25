@@ -12,7 +12,7 @@ use berth_auth::{
     AccessRequest, AclSpec, GuestExposure, Permit, PolicyKind, PolicySpec, Principal, Privilege,
     Signer as _, Subject, Target, UserSpec, UserVia, authorize,
 };
-use berth_fleet_core::{Assurance, KeyGrant, KeyOwner, Roster};
+use berth_fleet_core::Roster;
 use berth_host::FakeEffects;
 use berth_hostfx::Paths;
 use berth_privd_proto::HostMode;
@@ -99,17 +99,6 @@ pub fn acl(path: &str, subject: Subject, role: &str) -> PolicySpec {
 
 pub fn user(user: &str) -> Subject {
     Subject::User(name(user))
-}
-
-pub fn device(of: &str, called: &str, n: u8) -> KeyGrant {
-    KeyGrant {
-        name: name(called),
-        key: key(n).public(),
-        owner: KeyOwner::Device { user: name(of) },
-        assurance: Assurance::Software,
-        roles_ceiling: None,
-        not_after: None,
-    }
 }
 
 /// Whoever has the device with the key `n`.
@@ -253,7 +242,7 @@ impl Setup {
         self.fleet
             .put(called, &PolicySpec::User(UserSpec::default()));
         self.fleet
-            .add_key(device(called, &format!("{called}-laptop"), n));
+            .add_key(self.fleet.device(called, &format!("{called}-laptop"), n));
         let entry = acl(path, user(called), role);
         self.fleet.put(&format!("{called}-{role}"), &entry);
         on_device(called, n)

@@ -1,7 +1,7 @@
 use std::{collections::BTreeSet, fmt, str::FromStr};
 
 use berth_auth::{PublicKey, Signed, SignedPayload};
-use berth_types::{Arch, FleetId, InviteId, Labels, Name, ParseError, UnixMillis};
+use berth_types::{Arch, FleetId, InviteId, Labels, Name, ParseError, UniqueName, UnixMillis};
 use data_encoding::BASE64URL_NOPAD;
 use serde::{Deserialize, Serialize};
 use zeroize::{Zeroize, Zeroizing};
@@ -26,7 +26,7 @@ impl InviteGrant {
 }
 
 impl SignedPayload for InviteGrant {
-    const DOMAIN: &'static str = "berth/invite/v1";
+    const DOMAIN: &'static str = "berth/invite/v2";
     const MAX_LEN: usize = 8 << 10;
 }
 
@@ -38,8 +38,8 @@ pub enum InviteKind {
         explicit_only: bool,
     },
     Device {
-        user: Name,
-        roles_ceiling: Option<Name>,
+        user: UniqueName,
+        roles_ceiling: Option<UniqueName>,
     },
 }
 

@@ -2,7 +2,8 @@ use std::{collections::BTreeSet, fmt};
 
 use berth_auth::{PolicyKind, PolicyObject, Principal, PublicKey, Signed, SignedPayload, SignerId};
 use berth_types::{
-    Blake3, DeviceId, Epoch, FleetId, InviteId, Labels, Name, NodeId, TokenId, UnixMillis,
+    Blake3, DeviceId, Epoch, FleetId, InviteId, Labels, Name, NodeId, TokenId, UniqueName,
+    UnixMillis,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -47,7 +48,7 @@ pub struct Change {
 }
 
 impl SignedPayload for Change {
-    const DOMAIN: &'static str = "berth/change/v1";
+    const DOMAIN: &'static str = "berth/change/v2";
     const MAX_LEN: usize = 256 << 10;
 }
 
@@ -221,18 +222,18 @@ pub struct KeyGrant {
     pub owner: KeyOwner,
     pub assurance: Assurance,
     /// Only for a device. What a token may do is in its own roles.
-    pub roles_ceiling: Option<Name>,
+    pub roles_ceiling: Option<UniqueName>,
     pub not_after: Option<UnixMillis>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum KeyOwner {
-    Device { user: Name },
-    Token { user: Name },
+    Device { user: UniqueName },
+    Token { user: UniqueName },
 }
 
 impl KeyOwner {
-    pub fn user(&self) -> &Name {
+    pub fn user(&self) -> &UniqueName {
         match self {
             Self::Device { user } | Self::Token { user } => user,
         }
@@ -260,6 +261,6 @@ pub struct KeyBinding {
 }
 
 impl SignedPayload for KeyBinding {
-    const DOMAIN: &'static str = "berth/key-binding/v1";
+    const DOMAIN: &'static str = "berth/key-binding/v2";
     const MAX_LEN: usize = 4 << 10;
 }

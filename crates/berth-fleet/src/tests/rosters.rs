@@ -20,7 +20,7 @@ use tokio::time::sleep;
 use super::world::{AUTHORITY, DEVICE, TestNode, World, eventually, key, name};
 use crate::records::TombstoneRecord;
 
-fn put_user(called: &str) -> RosterOp {
+pub fn put_user(called: &str) -> RosterOp {
     let spec = PolicySpec::User(UserSpec::default());
     let user = PolicyObject::new(name(called), Labels::default(), None, &spec).unwrap();
     RosterOp::PutPolicy(Box::new(user))

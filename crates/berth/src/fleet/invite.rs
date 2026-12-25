@@ -2,9 +2,9 @@ use std::time::Duration;
 
 use anyhow::{Context as _, bail};
 use berth_api::{CreateInvite, Invite, InvitePath, InviteSummary, NoBody, NoPath, NoQuery, ops};
-use berth_auth::{Signed, Signer as _, SoftwareKey};
-use berth_client::node_address;
-use berth_fleet_core::{InviteGrant, InviteKind, InviteToken, SecretBytes};
+use berth_auth::{PolicyKind, Signed, Signer as _, SoftwareKey};
+use berth_client::{Client, node_address};
+use berth_fleet_core::{InviteGrant, InviteKind, InviteToken, Roster, SecretBytes};
 use berth_types::{InviteId, Name};
 use serde_json::json;
 
@@ -12,7 +12,7 @@ use super::can_be_reached;
 use crate::{
     app::App,
     exit::usage,
-    keys::AuthorityOption,
+    keys::{self, AuthorityOption},
     object::deleted,
     output::{self, Row},
     parse::{self, LabelOptions},
@@ -91,7 +91,9 @@ pub async fn run(app: &App, command: Command) -> anyhow::Result<()> {
                 pools: pool.into_iter().collect(),
                 explicit_only,
             };
-            invite(app, kind, &options).await
+            let client = app.client().await?;
+            let roster = client.roster().await?;
+            invite(app, &client, &roster, kind, &options).await
         }
         Command::Device {
             user,
@@ -100,11 +102,14 @@ pub async fn run(app: &App, command: Command) -> anyhow::Result<()> {
         } => {
             let client = app.client().await?;
             let me = client.context().map(|context| context.user.clone());
+            let user = (user.or(me)).ok_or_else(|| usage("say with --user whose device it is"))?;
+            let roster = client.roster().await?;
+            let role = |name| keys::named(&roster, PolicyKind::Role, &name);
             let kind = InviteKind::Device {
-                user: (user.or(me)).ok_or_else(|| usage("say with --user whose device it is"))?,
-                roles_ceiling: ceiling,
+                user: keys::named(&roster, PolicyKind::User, &user)?,
+                roles_ceiling: ceiling.map(role).transpose()?,
             };
-            invite(app, kind, &options).await
+            invite(app, &client, &roster, kind, &options).await
         }
         Command::List => {
             let client = app.client().await?;
@@ -120,18 +125,22 @@ pub async fn run(app: &App, command: Command) -> anyhow::Result<()> {
     }
 }
 
-async fn invite(app: &App, kind: InviteKind, options: &Options) -> anyhow::Result<()> {
-    let client = app.client().await?;
-    let roster = client.roster().await?;
-    if !can_be_reached(&roster) {
+async fn invite(
+    app: &App,
+    client: &Client,
+    roster: &Roster,
+    kind: InviteKind,
+    options: &Options,
+) -> anyhow::Result<()> {
+    if !can_be_reached(roster) {
         bail!("nobody could use an invite: the home node has no address and the fleet no relay");
     }
     let is_node = matches!(kind, InviteKind::Node { .. });
     let approver = if is_node {
         // Only an authority may let a node in, and this says so before anything is signed.
-        options.authority.load(&app.contexts, &roster)?
+        options.authority.load(&app.contexts, roster)?
     } else {
-        (options.authority).approver(&app.contexts, &client, &roster)?
+        (options.authority).approver(&app.contexts, client, roster)?
     };
     let one_time = SoftwareKey::generate(&mut rand::rng());
     let grant = InviteGrant {
@@ -145,7 +154,7 @@ async fn invite(app: &App, kind: InviteKind, options: &Options) -> anyhow::Resul
     let home = roster
         .node(&roster.home())
         .context("the home node is gone")?;
-    let home = node_address(&roster, home);
+    let home = node_address(roster, home);
     let token = InviteToken {
         grant: grant.clone(),
         secret: SecretBytes::new(one_time.to_secret().to_vec()),

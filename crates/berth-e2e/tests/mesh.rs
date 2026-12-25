@@ -32,7 +32,7 @@ use tokio::{
 #[path = "../../berth-transport/tests/fleet/mod.rs"]
 mod fleet;
 
-use fleet::{Fleet, HOUR, addr, device, key, name};
+use fleet::{Fleet, HOUR, addr, device, key};
 
 const HOME: u8 = 1;
 const ATTIC: u8 = 2;
@@ -285,7 +285,7 @@ async fn the_relay_lets_in_only_the_fleet() {
     is_refused.expect("the relay does not follow the fleet");
 
     let kind = InviteKind::Device {
-        user: name("alice"),
+        user: fleet.alice(),
         roles_ceiling: None,
     };
     let forged = fleet.invite(52, kind, NOBODY, HOUR);

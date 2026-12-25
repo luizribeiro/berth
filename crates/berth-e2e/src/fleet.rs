@@ -9,14 +9,15 @@ use berth_api::{
     NodeSettings, PutKey, PutQuery, PutRequest, RelayServerSpec, RelaySpec, RelayTls, ops,
 };
 use berth_auth::{
-    AclSpec, DeviceSpec, NodeRef, Signed, Signer, SoftwareKey, Subject, TokenSpec, UserSpec,
+    AclSpec, DeviceSpec, NodeRef, PolicyKind, Signed, Signer, SoftwareKey, Subject, TokenSpec,
+    UserSpec,
 };
 use berth_client::{Client, ConnectOptions, Context, KeyKind, KeyRef, save_key};
 use berth_fleet_core::{
     Assurance, InviteGrant, InviteKind, InviteToken, KeyBinding, KeyGrant, KeyOwner, NodeAddr,
     Roster, SecretBytes,
 };
-use berth_types::{Labels, Millis, Name, NodeId, UnixMillis};
+use berth_types::{Labels, Millis, Name, NodeId, UniqueName, UnixMillis};
 use tempfile::TempDir;
 
 use crate::{ClientEnv, Instance};
@@ -36,6 +37,12 @@ fn put<S>(spec: S) -> PutRequest<S> {
         labels: Labels::default(),
         spec,
     }
+}
+
+/// Whoever or whatever has the name now.
+fn unique(roster: &Roster, kind: PolicyKind, name: &Name) -> anyhow::Result<UniqueName> {
+    let found = roster.policy().unique(kind, name);
+    found.with_context(|| format!("the fleet has no {kind} {name}"))
 }
 
 fn generate() -> SoftwareKey {
@@ -214,9 +221,13 @@ impl Instance {
         let grant = KeyGrant {
             name: name.clone(),
             key: spec.public_key,
-            owner: KeyOwner::Device { user: user.clone() },
+            owner: KeyOwner::Device {
+                user: unique(&roster, PolicyKind::User, &user)?,
+            },
             assurance: Assurance::Software,
-            roles_ceiling: spec.roles_ceiling.clone(),
+            roles_ceiling: (spec.roles_ceiling.as_ref())
+                .map(|role| unique(&roster, PolicyKind::Role, role))
+                .transpose()?,
             not_after: None,
         };
         let request = PutKey {
@@ -245,7 +256,9 @@ impl Instance {
         let grant = KeyGrant {
             name: name.clone(),
             key: spec.public_key,
-            owner: KeyOwner::Token { user: user.clone() },
+            owner: KeyOwner::Token {
+                user: unique(&roster, PolicyKind::User, &user)?,
+            },
             assurance: Assurance::Software,
             roles_ceiling: None,
             not_after: spec.expires_at,
@@ -316,8 +329,9 @@ impl Instance {
     /// A user on another machine, invited with this role.
     pub async fn invite_client(&self, user: &str, role: &str) -> anyhow::Result<ClientEnv> {
         self.add_user(user, Some(role)).await?;
+        let roster = self.client().await?.roster().await?;
         let invite = self.invite(InviteKind::Device {
-            user: user.parse()?,
+            user: unique(&roster, PolicyKind::User, &user.parse()?)?,
             roles_ceiling: None,
         });
         let invite = invite.await?;

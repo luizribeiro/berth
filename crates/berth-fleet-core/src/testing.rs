@@ -3,12 +3,13 @@
 use std::{collections::BTreeMap, sync::OnceLock};
 
 use berth_auth::{
-    Creator, DeviceSpec, OwnerChain, PolicyObject, PolicySpec, PublicKey, Signed, SignedPayload,
-    Signer as _, SoftwareKey, Subject, TokenSpec, UserSpec,
+    Creator, DeviceSpec, OwnerChain, PolicyKind, PolicyObject, PolicySpec, PublicKey, Signed,
+    SignedPayload, Signer as _, SoftwareKey, Subject, TokenSpec, UserSpec,
 };
 use berth_caps::{Cap, Limits, Offer};
 use berth_types::{
-    Arch, Blake3, Epoch, FleetId, GiB, Labels, MiB, Name, NodeId, ReservationId, UnixMillis, VmId,
+    Arch, Blake3, Epoch, FleetId, GiB, Labels, MiB, Name, NodeId, ObjectId, ReservationId,
+    UniqueName, UnixMillis, VmId,
 };
 use serde::{Deserialize, Serialize};
 
@@ -144,11 +145,30 @@ pub fn record(n: u8, called: &str) -> NodeRecord {
     }
 }
 
+/// A user of the [`Lab`], or somebody whom no fleet has.
+pub fn user(called: &str) -> UniqueName {
+    let name = name(called);
+    let known = Lab::new().roster().policy().unique(PolicyKind::User, &name);
+    known.unwrap_or(UniqueName {
+        name,
+        id: ObjectId::DRAFT,
+    })
+}
+
+/// A role that every fleet has.
+pub fn role(called: &str) -> UniqueName {
+    Lab::new().role(called)
+}
+
 pub fn device(user: &str, called: &str, n: u8) -> KeyGrant {
+    device_of(self::user(user), called, n)
+}
+
+pub fn device_of(user: UniqueName, called: &str, n: u8) -> KeyGrant {
     KeyGrant {
         name: name(called),
         key: public(n),
-        owner: KeyOwner::Device { user: name(user) },
+        owner: KeyOwner::Device { user },
         assurance: Assurance::Hardware,
         roles_ceiling: None,
         not_after: None,
@@ -156,10 +176,14 @@ pub fn device(user: &str, called: &str, n: u8) -> KeyGrant {
 }
 
 pub fn token(user: &str, called: &str, n: u8) -> KeyGrant {
+    token_of(self::user(user), called, n)
+}
+
+pub fn token_of(user: UniqueName, called: &str, n: u8) -> KeyGrant {
     KeyGrant {
-        owner: KeyOwner::Token { user: name(user) },
+        owner: KeyOwner::Token { user: user.clone() },
         assurance: Assurance::Software,
-        ..device(user, called, n)
+        ..device_of(user, called, n)
     }
 }
 
@@ -181,16 +205,16 @@ pub fn put_user(called: &str) -> RosterOp {
 
 pub fn device_spec(grant: &KeyGrant) -> DeviceSpec {
     DeviceSpec {
-        user: grant.owner.user().clone(),
+        user: grant.owner.user().name.clone(),
         public_key: grant.key,
-        roles_ceiling: grant.roles_ceiling.clone(),
+        roles_ceiling: grant.roles_ceiling.as_ref().map(|role| role.name.clone()),
         expires_at: grant.not_after,
     }
 }
 
 pub fn token_spec(grant: &KeyGrant) -> TokenSpec {
     TokenSpec {
-        owner: grant.owner.user().clone(),
+        owner: grant.owner.user().name.clone(),
         public_key: grant.key,
         roles: Vec::new(),
         expires_at: grant.not_after,
@@ -270,9 +294,9 @@ impl Lab {
         lab.push(HOME, put_user("alice"));
         lab.push(HOME, put_user("bob"));
         for grant in [
-            device("alice", "alice-laptop", ALICE),
-            device("bob", "bob-laptop", BOB),
-            token("alice", "ci", CI),
+            device_of(lab.user("alice"), "alice-laptop", ALICE),
+            device_of(lab.user("bob"), "bob-laptop", BOB),
+            token_of(lab.user("alice"), "ci", CI),
         ] {
             let op = add_key(&grant, lab.binding(ROOT, &grant));
             lab.push(HOME, op);
@@ -286,6 +310,19 @@ impl Lab {
 
     pub fn fleet(&self) -> FleetId {
         self.roster().fleet_id()
+    }
+
+    fn unique(&self, kind: PolicyKind, called: &str) -> UniqueName {
+        self.roster().policy().unique(kind, &name(called)).unwrap()
+    }
+
+    /// Whoever has the name now.
+    pub fn user(&self, called: &str) -> UniqueName {
+        self.unique(PolicyKind::User, called)
+    }
+
+    pub fn role(&self, called: &str) -> UniqueName {
+        self.unique(PolicyKind::Role, called)
     }
 
     /// Adds a node that accepted an invite of the authority.
