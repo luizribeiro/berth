@@ -114,7 +114,7 @@ impl UnitManager for Systemctl {
     }
 
     fn states(&self, pattern: &str) -> Result<Vec<RawUnit>, HostError> {
-        let properties = "--property=Id,ActiveState,InvocationID";
+        let properties = "--property=Id,ActiveState,Job,InvocationID";
         self.run(&["show", properties, "--", pattern])
             .map(|output| parse_show(&output))
     }
@@ -133,11 +133,16 @@ fn parse_show(output: &str) -> Vec<RawUnit> {
                 .lines()
                 .filter_map(|line| line.split_once('='))
                 .collect();
+            let waits = fields
+                .get("Job")
+                .is_some_and(|job| !matches!(*job, "" | "0"));
             let active = match *fields.get("ActiveState")? {
                 "active" | "reloading" | "refreshing" => ActiveState::Active,
                 "activating" => ActiveState::Activating,
                 // Maintenance runs while the unit is stopped and must finish first.
                 "deactivating" | "maintenance" => ActiveState::Deactivating,
+                // systemd calls it down until everything that it is ordered after has started.
+                _ if waits => ActiveState::Activating,
                 "failed" => ActiveState::Failed,
                 _ => ActiveState::Inactive,
             };
@@ -275,8 +280,8 @@ mod tests {
 
     #[test]
     fn systemctl_output_is_read_by_block() {
-        let output = "Id=berth-vm@a.service\nActiveState=active\nInvocationID=0123\n\n\
-                      InvocationID=\nActiveState=failed\nId=berth-net@a.service\n";
+        let output = "Id=berth-vm@a.service\nActiveState=active\nJob=\nInvocationID=0123\n\n\
+                      InvocationID=\nJob=\nActiveState=failed\nId=berth-net@a.service\n";
         assert_eq!(
             parse_show(output),
             [
@@ -293,5 +298,20 @@ mod tests {
             ]
         );
         assert_eq!(parse_show("\n"), []);
+    }
+
+    #[test]
+    fn a_unit_that_waits_for_its_start_is_not_down() {
+        for (state, job, expected) in [
+            ("inactive", "", ActiveState::Inactive),
+            ("inactive", "0", ActiveState::Inactive),
+            ("inactive", "71", ActiveState::Activating),
+            ("failed", "71", ActiveState::Activating),
+            ("deactivating", "71", ActiveState::Deactivating),
+            ("active", "71", ActiveState::Active),
+        ] {
+            let units = parse_show(&format!("Id=a.service\nActiveState={state}\nJob={job}\n"));
+            assert_eq!(units[0].active, expected, "{state} {job}");
+        }
     }
 }
