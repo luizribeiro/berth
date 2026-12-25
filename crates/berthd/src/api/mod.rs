@@ -10,6 +10,7 @@ mod events;
 mod fleet;
 mod floor;
 mod guests;
+mod manifest;
 mod meta;
 mod nodes;
 mod remote;
@@ -41,6 +42,7 @@ use authenticate::Caller;
 use budget::Budget;
 use call::Call;
 use floor::Floor;
+use manifest::ManifestFile;
 use routes::Routes;
 
 pub use budget::Spender;
@@ -55,6 +57,7 @@ pub struct Api {
     floor: Floor,
     replay: Mutex<ReplayCache>,
     budget: Arc<Budget>,
+    manifest: ManifestFile,
 }
 
 fn handlers() -> Routes {
@@ -79,6 +82,7 @@ impl Api {
             floor: Floor::load(deps.clone()).await?,
             replay: Mutex::default(),
             budget: Arc::default(),
+            manifest: ManifestFile::new(&deps),
             routes: handlers(),
             deps,
         })

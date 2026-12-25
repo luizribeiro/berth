@@ -1,0 +1,754 @@
+//! The converger can only read. What it writes is allowed because root wrote the same into the
+//! manifest of this node, and then it is root who acts.
+
+use std::{
+    collections::BTreeMap,
+    fs::{self, File},
+    io::{self, Read},
+    os::unix::fs::MetadataExt,
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex, PoisonError},
+};
+
+use berth_api::{
+    CreateVm, Declaration, DeleteQuery, DeleteVmQuery, ImagePath, ImageSpec, ImportQuery, KeyPath,
+    Kind, Manifest, ManifestImageSource, Method, NamePath, NodePath, OnRemove, OpSpec, PlanRequest,
+    PoolPath, PowerQuery, Problem, ProblemCode, PutKey, PutQuery, PutRequest, RestartPolicy,
+    VmPath, VolumePath, ops,
+};
+use berth_auth::{NodeRef, PolicyKind, Principal};
+use berth_privd_proto::HostMode;
+use berth_service::Deps;
+use berth_spec::ImageRef;
+use berth_store::{Expect, Record, Store, StoreError, Tx};
+use berth_transport::PeerIdentity;
+use berth_types::{Name, Sha256, VmRef, VolumeRef};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use sha2::Digest;
+
+use super::{call::Call, routes::parse};
+
+/// Changes whenever the content of a file may have changed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct Stamp {
+    device: u64,
+    inode: u64,
+    size: u64,
+    modified: (i64, i64),
+    changed: (i64, i64),
+}
+
+impl Stamp {
+    fn of(metadata: &fs::Metadata) -> Self {
+        Self {
+            device: metadata.dev(),
+            inode: metadata.ino(),
+            size: metadata.size(),
+            modified: (metadata.mtime(), metadata.mtime_nsec()),
+            changed: (metadata.ctime(), metadata.ctime_nsec()),
+        }
+    }
+}
+
+#[derive(Default)]
+struct Known {
+    manifest: Option<(Stamp, Arc<Manifest>)>,
+    /// The last manifest from which the store has what must outlive it.
+    remembered: Option<Stamp>,
+    digests: BTreeMap<Stamp, Sha256>,
+}
+
+#[derive(Clone)]
+pub struct ManifestFile {
+    path: Option<PathBuf>,
+    /// Whose files are believed, besides those of root.
+    owner: u32,
+    known: Arc<Mutex<Known>>,
+}
+
+fn untrusted(path: &Path, why: &str) -> io::Error {
+    let detail = format!("{} {why}", path.display());
+    io::Error::new(io::ErrorKind::PermissionDenied, detail)
+}
+
+const GROUP_OR_OTHERS_WRITE: u32 = 0o022;
+const STICKY: u32 = 0o1000;
+
+/// Opens a file that nobody but root and `owner` could have written or put there.
+fn open(path: &Path, owner: u32) -> io::Result<(File, Stamp)> {
+    let real = path.canonicalize()?;
+    for directory in real.ancestors().skip(1).chain(path.ancestors().skip(1)) {
+        if directory.as_os_str().is_empty() {
+            continue;
+        }
+        let metadata = fs::metadata(directory)?;
+        let shared = metadata.mode() & GROUP_OR_OTHERS_WRITE != 0;
+        if ![0, owner].contains(&metadata.uid()) || (shared && metadata.mode() & STICKY == 0) {
+            return Err(untrusted(directory, "can be changed by others than root"));
+        }
+    }
+    let file = File::open(&real)?;
+    let metadata = file.metadata()?;
+    if !metadata.is_file() {
+        return Err(untrusted(&real, "is not a file"));
+    }
+    let trusted = [0, owner].contains(&metadata.uid());
+    if !trusted || metadata.mode() & GROUP_OR_OTHERS_WRITE != 0 {
+        return Err(untrusted(&real, "can be changed by others than root"));
+    }
+    Ok((file, Stamp::of(&metadata)))
+}
+
+impl ManifestFile {
+    pub fn new(deps: &Deps) -> Self {
+        let owner = match deps.host.mode() {
+            HostMode::User => rustix::process::geteuid().as_raw(),
+            HostMode::System => 0,
+        };
+        Self::at(deps.config.manifest.clone(), owner)
+    }
+
+    fn at(path: Option<PathBuf>, owner: u32) -> Self {
+        Self {
+            path,
+            owner,
+            known: Arc::default(),
+        }
+    }
+
+    fn with_known<T>(&self, look: impl FnOnce(&mut Known) -> T) -> T {
+        look(&mut self.known.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    fn load(&self, path: &Path) -> io::Result<(Stamp, Arc<Manifest>)> {
+        let (file, stamp) = open(path, self.owner)?;
+        let known = self.with_known(|known| known.manifest.clone());
+        if let Some(known) = known.filter(|(known, _)| *known == stamp) {
+            return Ok(known);
+        }
+        let mut text = Vec::new();
+        file.take(Manifest::MAX_LEN as u64 + 1)
+            .read_to_end(&mut text)?;
+        if text.len() > Manifest::MAX_LEN {
+            return Err(io::ErrorKind::FileTooLarge.into());
+        }
+        let manifest: Manifest = serde_json::from_slice(&text)?;
+        if manifest.version != Manifest::VERSION {
+            return Err(untrusted(path, "is for another version of berth"));
+        }
+        let manifest = Arc::new(manifest);
+        self.with_known(|known| known.manifest = Some((stamp, manifest.clone())));
+        Ok((stamp, manifest))
+    }
+
+    fn hash(&self, path: &Path) -> io::Result<Sha256> {
+        let (mut file, stamp) = open(path, self.owner)?;
+        if let Some(digest) = self.with_known(|known| known.digests.get(&stamp).copied()) {
+            return Ok(digest);
+        }
+        let mut hasher = sha2::Sha256::new();
+        let mut buffer = vec![0; 1 << 20];
+        loop {
+            let read = file.read(&mut buffer)?;
+            if read == 0 {
+                break;
+            }
+            hasher.update(&buffer[..read]);
+        }
+        let digest = Sha256::new(hasher.finalize().into());
+        // Somebody may have written to it in the meantime.
+        if Stamp::of(&file.metadata()?) == stamp {
+            self.with_known(|known| known.digests.insert(stamp, digest));
+        }
+        Ok(digest)
+    }
+
+    /// Reads files somewhere else than on a thread that serves requests.
+    async fn aside<T: Send + 'static>(
+        &self,
+        read: impl FnOnce(&Self) -> io::Result<T> + Send + 'static,
+    ) -> io::Result<T> {
+        let file = self.clone();
+        tokio::task::spawn_blocking(move || read(&file))
+            .await
+            .map_err(io::Error::other)?
+    }
+
+    /// `None` if this node has no manifest, or none that can be believed.
+    async fn read(&self, store: &Store) -> Option<Arc<Manifest>> {
+        let path = self.path.clone()?;
+        let (stamp, manifest) = match self.aside(move |file| file.load(&path)).await {
+            Ok(loaded) => loaded,
+            Err(error) => {
+                tracing::warn!(%error, "the manifest is ignored, so its service can only read");
+                return None;
+            }
+        };
+        if self.with_known(|known| known.remembered != Some(stamp)) {
+            let new = manifest.clone();
+            match store.write(move |tx| remember(tx, &new)).await {
+                Ok(()) => self.with_known(|known| known.remembered = Some(stamp)),
+                // It is tried again, and until then no data can be deleted.
+                Err(error) => tracing::warn!(%error, "cannot remember which data may go"),
+            }
+        }
+        Some(manifest)
+    }
+
+    async fn has_digest(&self, path: &str, digest: Sha256) -> bool {
+        let path = PathBuf::from(path);
+        match self.aside(move |file| file.hash(&path)).await {
+            Ok(found) => found == digest,
+            Err(error) => {
+                tracing::warn!(%error, "an image of the manifest cannot be compared");
+                false
+            }
+        }
+    }
+}
+
+/// The kind of object that an operation is about, and what it does to it.
+fn kind_and_verb(op: &str) -> Option<(Kind, &str)> {
+    let (kind, verb) = op.rsplit_once('.')?;
+    let kind = match kind {
+        "project" => Kind::Project,
+        "user" => Kind::User,
+        "group" => Kind::Group,
+        "role" => Kind::Role,
+        "acl" => Kind::AclEntry,
+        "token" => Kind::Token,
+        "device" => Kind::Device,
+        "grant" => Kind::Grant,
+        "relay" => Kind::Relay,
+        "node" => Kind::Node,
+        "node.settings" => Kind::NodeSettings,
+        "storage" => Kind::StoragePool,
+        "image" => Kind::Image,
+        "volume" => Kind::Volume,
+        "vm" => Kind::Vm,
+        _ => return None,
+    };
+    Some((kind, verb))
+}
+
+const fn policy_kind(kind: Kind) -> Option<PolicyKind> {
+    Some(match kind {
+        Kind::Project => PolicyKind::Project,
+        Kind::User => PolicyKind::User,
+        Kind::Group => PolicyKind::Group,
+        Kind::Role => PolicyKind::Role,
+        Kind::AclEntry => PolicyKind::Acl,
+        Kind::Token => PolicyKind::Token,
+        Kind::Device => PolicyKind::Device,
+        Kind::Grant => PolicyKind::Grant,
+        _ => return None,
+    })
+}
+
+/// Whether the manifest lets its writer take over an object that nobody manages.
+fn may_adopt(manifest: &Manifest, kind: Kind, name: &Name) -> bool {
+    match kind {
+        // They exist before anybody can declare them.
+        Kind::Device | Kind::Node | Kind::NodeSettings => true,
+        Kind::Project => manifest.projects.get(name).is_some_and(|entry| entry.adopt),
+        Kind::User => manifest.users.get(name).is_some_and(|entry| entry.adopt),
+        Kind::Group => manifest.groups.get(name).is_some_and(|entry| entry.adopt),
+        Kind::Role => manifest.roles.get(name).is_some_and(|entry| entry.adopt),
+        Kind::AclEntry => manifest.acl.get(name).is_some_and(|entry| entry.adopt),
+        Kind::Token => manifest.tokens.get(name).is_some_and(|entry| entry.adopt),
+        Kind::Grant => manifest.grants.get(name).is_some_and(|entry| entry.adopt),
+        Kind::Relay => manifest.relays.get(name).is_some_and(|entry| entry.adopt),
+        Kind::StoragePool => (manifest.storage_pools.get(name)).is_some_and(|entry| entry.adopt),
+        Kind::Image => manifest.images.get(name).is_some_and(|entry| entry.adopt),
+        Kind::Volume => manifest.volumes.get(name).is_some_and(|entry| entry.adopt),
+        Kind::Vm | Kind::Invite | Kind::Unknown => false,
+    }
+}
+
+/// The digests of images are not compared: they come from the plan, and the node that runs the VM
+/// refuses one that its name does not mean.
+fn declares_create(manifest: &Manifest, create: &CreateVm) -> bool {
+    manifest.vms.get(&create.name).is_some_and(|entry| {
+        let same = (&entry.project, &entry.labels, &entry.spec);
+        create.id.is_none() && same == (&create.project, &create.labels, &create.spec)
+    })
+}
+
+/// A VM whose data goes with its entry. Once the entry is gone, the manifest cannot say it any more.
+#[derive(Serialize, Deserialize)]
+struct Disposable {
+    project: Name,
+    name: Name,
+}
+
+fn disposable(project: &Name, name: &Name) -> Disposable {
+    Disposable {
+        project: project.clone(),
+        name: name.clone(),
+    }
+}
+
+impl Record for Disposable {
+    const KIND: &'static str = "disposableVm";
+    const SCHEMA: u16 = 1;
+
+    fn key(&self) -> String {
+        format!("{}/{}", self.project, self.name)
+    }
+}
+
+/// Remembers which of the VMs have data that may be deleted.
+fn remember(tx: &mut Tx<'_>, manifest: &Manifest) -> Result<(), StoreError> {
+    for (name, vm) in &manifest.vms {
+        let vm_data = disposable(&vm.project, name);
+        let key = vm_data.key();
+        let known = tx.get::<Disposable>(&key)?.is_some();
+        match (vm.on_remove == OnRemove::DeleteData, known) {
+            (true, false) => drop(tx.put(&vm_data, Expect::Any)?),
+            (false, true) => tx.delete::<Disposable>(&key, Expect::Any)?,
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+/// One write, as the manifest has to name it.
+struct Object {
+    kind: Kind,
+    name: Name,
+    project: Option<Name>,
+}
+
+impl Call {
+    /// Lets the service act as root for what the manifest says. Everything else it asks as itself.
+    pub(super) async fn apply_manifest(&mut self) -> Result<(), Problem> {
+        let Some(caller) = &self.caller else {
+            return Ok(());
+        };
+        let (Principal::Service { name, node }, None) = (&caller.principal, &caller.proof) else {
+            return Ok(());
+        };
+        let PeerIdentity::Unix { uid, .. } = caller.peer else {
+            return Ok(());
+        };
+        let (service, node) = (name.clone(), *node);
+        if node != self.me() {
+            return Ok(());
+        }
+        // Also for a read, which may be all that follows from an entry that keeps its data now.
+        let manifest = self.api.manifest.read(&self.deps().store).await;
+        let Some(manifest) = manifest.filter(|_| self.spec.method != Method::Get) else {
+            return Ok(());
+        };
+        if self.is_declared(&manifest, &service).await?
+            && let Some(caller) = &mut self.caller
+        {
+            caller.principal = Principal::LocalAdmin {
+                node,
+                uid,
+                manifest: Some(service),
+            };
+        }
+        Ok(())
+    }
+
+    async fn is_declared(&self, manifest: &Manifest, service: &Name) -> Result<bool, Problem> {
+        let is = |op: &OpSpec| op.id == self.spec.id;
+        if is(ops::PLACEMENT_PLAN.spec) {
+            let plan: PlanRequest = parse(&self.body)?;
+            let mut vms = manifest.vms.values();
+            return Ok(vms.any(|vm| vm.project == plan.project && vm.spec == plan.spec));
+        }
+        if is(ops::KEY_REVOKE.spec) {
+            let path: KeyPath = self.path()?;
+            return Ok(manifest.revoked_keys.contains(&path.key));
+        }
+        if self.manager()?.as_ref() != Some(service) {
+            return Ok(false);
+        }
+        if is(ops::VM_CREATE.spec) {
+            return Ok(declares_create(manifest, &parse(&self.body)?));
+        }
+        if is(ops::VM_RESTART.spec) {
+            return self.is_declared_restart(manifest, service).await;
+        }
+        if is(ops::IMAGE_IMPORT.spec) {
+            return self.is_declared_upload(manifest).await;
+        }
+        match kind_and_verb(self.spec.id) {
+            Some((kind, "put")) => self.is_declared_write(manifest, kind, service).await,
+            Some((kind, "delete")) => self.is_declared_removal(manifest, kind, service).await,
+            _ => Ok(false),
+        }
+    }
+
+    async fn is_declared_restart(
+        &self,
+        manifest: &Manifest,
+        service: &Name,
+    ) -> Result<bool, Problem> {
+        let query: PowerQuery = self.query()?;
+        let object = self.object(Kind::Vm)?;
+        let entry = object.as_ref().and_then(|object| {
+            let entry = manifest.vms.get(&object.name)?;
+            (Some(&entry.project) == object.project.as_ref()).then_some(entry)
+        });
+        let applies = entry.is_some_and(|entry| entry.restart == RestartPolicy::Apply);
+        Ok(!query.force && applies && self.is_managed(&object, service).await?)
+    }
+
+    async fn is_declared_write(
+        &self,
+        manifest: &Manifest,
+        kind: Kind,
+        service: &Name,
+    ) -> Result<bool, Problem> {
+        let query: PutQuery = self.query()?;
+        let object = self.object(kind)?;
+        let Some(named) = &object else {
+            return Ok(false);
+        };
+        if query.force || (query.adopt && !may_adopt(manifest, kind, &named.name)) {
+            return Ok(false);
+        }
+        if query.release {
+            return self.is_leftover(manifest, &object, service).await;
+        }
+        self.is_declared_put(manifest, named).await
+    }
+
+    async fn is_declared_removal(
+        &self,
+        manifest: &Manifest,
+        kind: Kind,
+        service: &Name,
+    ) -> Result<bool, Problem> {
+        let object = self.object(kind)?;
+        let is_allowed = if kind == Kind::Vm {
+            let query: DeleteVmQuery = self.query()?;
+            let keeps = query.keep_volumes || self.may_lose_data(&object).await?;
+            keeps && !query.force && !query.override_manager
+        } else {
+            !self.query::<DeleteQuery>()?.force
+        };
+        Ok(is_allowed && self.is_leftover(manifest, &object, service).await?)
+    }
+
+    /// Whether the last entry of a VM said that its disks go with it.
+    async fn may_lose_data(&self, vm: &Option<Object>) -> Result<bool, Problem> {
+        let Some(Object {
+            name,
+            project: Some(project),
+            ..
+        }) = vm
+        else {
+            return Ok(false);
+        };
+        let key = disposable(project, name).key();
+        let store = &self.deps().store;
+        let known = store.read(move |tx| tx.get::<Disposable>(&key)).await?;
+        Ok(known.is_some())
+    }
+
+    /// What the path names. `None` for an object that only its id names, which no manifest does.
+    fn object(&self, kind: Kind) -> Result<Option<Object>, Problem> {
+        let name = match kind {
+            Kind::Vm => match self.path::<VmPath>()?.vm {
+                VmRef::Name(name) => name,
+                VmRef::Id(_) => return Ok(None),
+            },
+            Kind::Volume => match self.path::<VolumePath>()?.volume {
+                VolumeRef::Name(name) => name,
+                VolumeRef::Id(_) => return Ok(None),
+            },
+            Kind::Image => self.path::<ImagePath>()?.image,
+            Kind::StoragePool => self.path::<PoolPath>()?.pool,
+            Kind::Node | Kind::NodeSettings => {
+                let node = self.path::<NodePath>()?.node;
+                let roster = self.roster()?;
+                let mut nodes = roster.facts().values();
+                let known = nodes.find(|facts| match &node {
+                    NodeRef::Id(id) => facts.id == *id,
+                    NodeRef::Name(name) => facts.name == *name,
+                });
+                match known {
+                    Some(facts) if kind == Kind::Node || facts.id == self.me() => {
+                        facts.name.clone()
+                    }
+                    _ => return Ok(None),
+                }
+            }
+            _ => self.path::<NamePath>()?.name,
+        };
+        let has_project = matches!(kind, Kind::Vm | Kind::Volume);
+        Ok(Some(Object {
+            kind,
+            name,
+            project: has_project.then(|| self.project()).transpose()?,
+        }))
+    }
+
+    async fn is_declared_put(&self, manifest: &Manifest, object: &Object) -> Result<bool, Problem> {
+        fn says<S: Serialize + DeserializeOwned>(
+            manifest: &Manifest,
+            object: &Object,
+            body: &[u8],
+        ) -> Result<Answer, Problem>
+        where
+            PutRequest<S>: berth_api::Payload,
+        {
+            let put: PutRequest<S> = parse(body)?;
+            let project = object.project.as_ref();
+            Ok(
+                match manifest.declares(object.kind, project, &object.name, &put) {
+                    Declaration::No => Answer::No,
+                    Declaration::Yes => Answer::Yes,
+                    Declaration::IfFile(path) => Answer::IfFile(path.to_owned()),
+                },
+            )
+        }
+        fn says_key<S: Serialize + DeserializeOwned>(
+            manifest: &Manifest,
+            object: &Object,
+            body: &[u8],
+        ) -> Result<Answer, Problem>
+        where
+            PutKey<S>: berth_api::Payload,
+        {
+            let PutKey { labels, spec, .. } = parse::<PutKey<S>>(body)?;
+            let put = PutRequest { labels, spec };
+            Ok(
+                match manifest.declares(object.kind, None, &object.name, &put) {
+                    Declaration::Yes => Answer::Yes,
+                    Declaration::No | Declaration::IfFile(_) => Answer::No,
+                },
+            )
+        }
+        let body = &self.body[..];
+        let answer = match object.kind {
+            Kind::Project => says::<berth_auth::ProjectSpec>(manifest, object, body),
+            Kind::User => says::<berth_auth::UserSpec>(manifest, object, body),
+            Kind::Group => says::<berth_auth::GroupSpec>(manifest, object, body),
+            Kind::Role => says::<berth_auth::RoleSpec>(manifest, object, body),
+            Kind::AclEntry => says::<berth_auth::AclSpec>(manifest, object, body),
+            Kind::Grant => says::<berth_auth::GrantSpec>(manifest, object, body),
+            Kind::Token => says_key::<berth_auth::TokenSpec>(manifest, object, body),
+            Kind::Device => says_key::<berth_auth::DeviceSpec>(manifest, object, body),
+            Kind::Relay => says::<berth_api::RelaySpec>(manifest, object, body),
+            Kind::Node => says::<berth_api::NodeSpec>(manifest, object, body),
+            Kind::NodeSettings => says::<berth_api::NodeSettings>(manifest, object, body),
+            Kind::StoragePool => says::<berth_api::StoragePoolSpec>(manifest, object, body),
+            Kind::Image => says::<ImageSpec>(manifest, object, body),
+            Kind::Volume => says::<berth_api::VolumeSpec>(manifest, object, body),
+            Kind::Vm => says::<berth_spec::VmSpec>(manifest, object, body),
+            Kind::Invite | Kind::Unknown => Ok(Answer::No),
+        }?;
+        match answer {
+            Answer::No => Ok(false),
+            Answer::Yes => Ok(true),
+            Answer::IfFile(path) => {
+                let put: PutRequest<ImageSpec> = parse(body)?;
+                let digest = put.spec.sha256;
+                Ok(self.api.manifest.has_digest(&path, digest).await)
+            }
+        }
+    }
+
+    /// An upload says the same as a PUT, except for the labels. Those follow with a PUT.
+    async fn is_declared_upload(&self, manifest: &Manifest) -> Result<bool, Problem> {
+        let query: ImportQuery = self.query()?;
+        let name = self.path::<ImagePath>()?.image;
+        let (Some(entry), Some(sha256), Some(format)) =
+            (manifest.images.get(&name), query.sha256, query.format)
+        else {
+            return Ok(false);
+        };
+        let ManifestImageSource::File(path) = &entry.source else {
+            return Ok(false);
+        };
+        let same = entry.format == format
+            && entry.arch == query.arch
+            && entry.storage == query.storage.unwrap_or_else(Name::default_storage)
+            && entry.sha256.is_none_or(|declared| declared == sha256);
+        if !same || query.force || (query.adopt && !entry.adopt) {
+            return Ok(false);
+        }
+        Ok(self.api.manifest.has_digest(path, sha256).await)
+    }
+
+    /// Whether the service made the object and the manifest has dropped it since.
+    async fn is_leftover(
+        &self,
+        manifest: &Manifest,
+        object: &Option<Object>,
+        service: &Name,
+    ) -> Result<bool, Problem> {
+        let Some(named) = object else {
+            return Ok(false);
+        };
+        let declared = manifest.names(named.kind, named.project.as_ref(), &named.name);
+        Ok(!declared && self.is_managed(object, service).await?)
+    }
+
+    async fn is_managed(&self, object: &Option<Object>, service: &Name) -> Result<bool, Problem> {
+        let Some(Object {
+            kind,
+            name,
+            project,
+        }) = object
+        else {
+            return Ok(false);
+        };
+        let late = &self.deps().late;
+        let project = project.clone().unwrap_or_else(Name::default_project);
+        let target = match kind {
+            Kind::Vm => {
+                let target = late
+                    .vms()?
+                    .target(&VmRef::Name(name.clone()), &project)
+                    .await;
+                if target.is_err() {
+                    let placement = late.placement()?;
+                    let managed = placement.managed(service, &project, name).await;
+                    return Ok(managed.is_ok());
+                }
+                target
+            }
+            Kind::Volume => {
+                let volume = VolumeRef::Name(name.clone());
+                late.storage()?.volume_target(&volume, &project).await
+            }
+            Kind::Image => {
+                let image = ImageRef::Name(name.clone());
+                late.storage()?.image_target(&image).await
+            }
+            Kind::StoragePool => late.storage()?.pool_target(name).await,
+            Kind::Relay => self.relay_and_manager(name).await,
+            Kind::Node => self.node_and_manager(&NodeRef::Name(name.clone())).await,
+            kind => match policy_kind(*kind) {
+                Some(kind) => late.access()?.target(kind, name).await,
+                None => return Ok(false),
+            },
+        };
+        match target {
+            Ok(target) => Ok(target.managed_by.as_ref() == Some(service)),
+            Err(problem) if problem.code == ProblemCode::NotFound => Ok(false),
+            Err(problem) => Err(problem),
+        }
+    }
+}
+
+enum Answer {
+    No,
+    Yes,
+    IfFile(String),
+}
+
+#[cfg(test)]
+mod tests {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    use berth_api::OPS;
+
+    use super::*;
+
+    fn directory() -> tempfile::TempDir {
+        tempfile::Builder::new()
+            .prefix("berth-test-")
+            .tempdir()
+            .unwrap()
+    }
+
+    fn allow(path: &Path, mode: u32) {
+        fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+    }
+
+    fn me() -> u32 {
+        rustix::process::geteuid().as_raw()
+    }
+
+    #[test]
+    fn a_manifest_that_others_can_change_is_ignored() {
+        let root = directory();
+        let path = root.path().join("manifest.json");
+        fs::write(
+            &path,
+            r#"{ "version": 1, "projects": { "lab": { "spec": {} } } }"#,
+        )
+        .unwrap();
+        let load = || ManifestFile::at(Some(path.clone()), me()).load(&path);
+        assert_eq!(load().unwrap().1.projects.len(), 1);
+
+        allow(&path, 0o664);
+        assert!(load().is_err());
+        allow(&path, 0o644);
+        allow(root.path(), 0o777);
+        assert!(load().is_err());
+        // Others can add files here, but not replace those of somebody else.
+        allow(root.path(), 0o1777);
+        assert!(load().is_ok());
+        allow(root.path(), 0o700);
+        // Somebody who is neither root nor the owner.
+        assert!(ManifestFile::at(None, me() + 1).load(&path).is_err());
+    }
+
+    #[test]
+    fn a_link_counts_as_the_file_and_the_place_that_it_leads_to() {
+        let (root, open_to_all) = (directory(), directory());
+        let target = open_to_all.path().join("manifest.json");
+        fs::write(&target, r#"{ "version": 1 }"#).unwrap();
+        let link = root.path().join("manifest.json");
+        symlink(&target, &link).unwrap();
+        let load = || ManifestFile::at(None, me()).load(&link);
+        assert!(load().is_ok());
+        allow(open_to_all.path(), 0o777);
+        assert!(load().is_err());
+    }
+
+    #[test]
+    fn a_new_manifest_replaces_the_one_that_is_known() {
+        let root = directory();
+        let path = root.path().join("manifest.json");
+        let file = ManifestFile::at(None, me());
+        for count in 1..4 {
+            let projects: BTreeMap<_, _> = (0..count)
+                .map(|n| (format!("p{n}"), serde_json::json!({ "spec": {} })))
+                .collect();
+            let text = serde_json::json!({ "version": 1, "projects": projects });
+            let next = root.path().join("next");
+            fs::write(&next, text.to_string()).unwrap();
+            fs::rename(&next, &path).unwrap();
+            assert_eq!(file.load(&path).unwrap().1.projects.len(), count);
+        }
+        fs::write(&path, r#"{ "version": 2 }"#).unwrap();
+        assert!(file.load(&path).is_err());
+    }
+
+    #[test]
+    fn a_digest_is_that_of_the_content() {
+        let root = directory();
+        let path = root.path().join("disk");
+        let file = ManifestFile::at(None, me());
+        for content in ["one", "another"] {
+            fs::write(&path, content).unwrap();
+            assert_eq!(file.hash(&path).unwrap(), Sha256::of(content.as_bytes()));
+            assert_eq!(file.hash(&path).unwrap(), Sha256::of(content.as_bytes()));
+        }
+    }
+
+    #[test]
+    fn every_kind_that_can_be_put_is_known() {
+        for spec in OPS {
+            if spec.id.ends_with(".put") {
+                assert!(kind_and_verb(spec.id).is_some(), "{}", spec.id);
+            }
+        }
+        for op in ["vm.exec", "fleet.claim", "access.effective"] {
+            let known = kind_and_verb(op);
+            assert!(
+                !matches!(known, Some((_, "put" | "delete" | "create"))),
+                "{op}"
+            );
+        }
+    }
+}

@@ -5,6 +5,7 @@
 mod fakes;
 mod images;
 mod limits;
+mod manifest;
 mod permits;
 mod silence;
 mod streams;

@@ -78,6 +78,7 @@ impl Routes {
     async fn answer(&self, mut call: Call) -> Result<Reply, Problem> {
         call.check_kind().await?;
         call.check_conditions()?;
+        call.apply_manifest().await?;
         match call.place().await? {
             Place::Here(target) => call.found = target.map(|target| *target),
             Place::Node(node) => return call.pass_on(node).await,

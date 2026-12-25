@@ -116,7 +116,11 @@ pub struct Echo {
     pub vms: Arc<dyn VmService>,
     /// Streams that the guest has open.
     pub open: watch::Sender<usize>,
+    pub managers: Managers,
 }
+
+/// Who manages which VM, for a test that decides about it.
+pub type Managers = Arc<Mutex<BTreeMap<VmId, Name>>>;
 
 /// In the user data of every VM, as whoever may see it reads it.
 pub const SECRET: &str = "password: secret";
@@ -135,7 +139,12 @@ impl VmService for Echo {
     }
 
     async fn target(&self, vm: &VmRef, project: &Name) -> Result<Target, Problem> {
-        self.vms.target(vm, project).await
+        let mut target = self.vms.target(vm, project).await?;
+        let managers = self.managers.lock().unwrap();
+        if let Some(manager) = target.vm.and_then(|vm| managers.get(&vm)) {
+            target.managed_by = Some(manager.clone());
+        }
+        Ok(target)
     }
 
     async fn get(&self, permit: &Permit) -> Result<Vm, Problem> {

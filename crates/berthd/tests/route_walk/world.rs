@@ -38,7 +38,7 @@ use serde_json::{Value, json};
 use tempfile::TempDir;
 use tokio::sync::watch;
 
-use crate::fakes::{Echo, OneGuest};
+use crate::fakes::{Echo, Managers, OneGuest};
 
 pub const ATTIC: u8 = 2;
 const ALICE: u8 = 20;
@@ -63,6 +63,7 @@ pub struct World {
     pub attic: NodeId,
     /// Streams that a guest has open.
     pub streams: watch::Sender<usize>,
+    pub managers: Managers,
 }
 
 pub fn name(name: &str) -> Name {
@@ -252,9 +253,11 @@ impl World {
             .await
             .unwrap();
         let streams = watch::Sender::new(0);
+        let managers = Managers::default();
         services.vms = Arc::new(Echo {
             vms: services.vms,
             open: streams.clone(),
+            managers: managers.clone(),
         });
         services.fleet = fleet.clone();
         services.placement = Arc::new(TestPlacement(deps.clone()));
@@ -272,6 +275,7 @@ impl World {
             api: Mutex::new(api),
             attic,
             streams,
+            managers,
         };
         world.populate();
         world

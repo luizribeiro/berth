@@ -96,7 +96,6 @@ pub fn main(args: RunArgs) -> anyhow::Result<()> {
 fn check_config(config: &NodeConfig) -> anyhow::Result<()> {
     let unsupported = [
         (config.listen.iroh.is_some(), "listen.iroh"),
-        (config.manifest.is_some(), "manifest"),
         (!config.fleet.admins.is_empty(), "fleet.admins"),
         (
             config.fleet.join_token_file.is_some(),
@@ -175,7 +174,6 @@ mod tests {
         assert!(check_config(&NodeConfig::default()).is_ok());
         for text in [
             "listen = { iroh = \"127.0.0.1:0\" }",
-            "manifest = \"/etc/berth/manifest.json\"",
             "fleet = { joinTokenFile = \"/run/token\" }",
         ] {
             assert!(check_config(&NodeConfig::parse(text).unwrap()).is_err());

@@ -1,0 +1,256 @@
+//! The converger can read. What it writes is allowed only because root wrote the same down.
+
+use std::{fs, os::unix::fs::PermissionsExt, path::Path};
+
+use berth_api::{MANAGER_HEADER, OPS, Verdict, VmCreated};
+use berth_auth::Principal;
+use berth_service::NodeConfig;
+use http::StatusCode;
+use serde_json::{Value, json};
+
+use crate::world::{
+    Answer, World, acl, converger, directory, is_unwritten, request, root, stranger, user,
+};
+
+fn declare(path: &Path, manifest: &Value) {
+    let next = path.with_extension("next");
+    fs::write(&next, manifest.to_string()).unwrap();
+    fs::set_permissions(&next, fs::Permissions::from_mode(0o644)).unwrap();
+    fs::rename(next, path).unwrap();
+}
+
+struct Converger {
+    world: World,
+    file: std::path::PathBuf,
+    _directory: tempfile::TempDir,
+}
+
+impl Converger {
+    async fn new(manifest: &Value) -> Self {
+        let directory = directory();
+        let file = directory.path().join("manifest.json");
+        declare(&file, manifest);
+        let config = NodeConfig {
+            manifest: Some(file.clone()),
+            ..NodeConfig::default()
+        };
+        Self {
+            world: World::with(config).await,
+            file,
+            _directory: directory,
+        }
+    }
+
+    async fn ask(&self, method: &str, path: &str, body: &Value) -> Answer {
+        self.ask_as(Some("nix"), method, path, body).await
+    }
+
+    async fn ask_as(
+        &self,
+        manager: Option<&str>,
+        method: &str,
+        path: &str,
+        body: &Value,
+    ) -> Answer {
+        let mut request = request(method, path, body);
+        if let Some(manager) = manager {
+            let headers = request.headers_mut();
+            headers.insert(MANAGER_HEADER, manager.parse().unwrap());
+        }
+        self.world.send(converger(), request).await
+    }
+}
+
+const SHOP: &str = "/v1/access/projects/shop";
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_converger_writes_exactly_what_root_declared() {
+    let shop = json!({ "description": "the shop" });
+    let nix = Converger::new(&json!({
+        "version": 1,
+        "projects": { "shop": { "spec": shop } },
+    }))
+    .await;
+    let put = |spec: &Value| json!({ "spec": spec });
+    // Nothing but what the file says, under the name that it uses.
+    let other = json!({ "description": "another shop" });
+    let admin = json!({ "path": "/", "subject": { "user": "vera" }, "role": "admin" });
+    for (manager, method, path, body) in [
+        (Some("nix"), "PUT", SHOP, put(&other)),
+        (Some("nix"), "PUT", "/v1/access/projects/shop2", put(&shop)),
+        (
+            Some("nix"),
+            "PUT",
+            "/v1/access/groups/shop",
+            put(&json!({})),
+        ),
+        (Some("nix"), "PUT", "/v1/access/acl/me", put(&admin)),
+        (
+            Some("nix"),
+            "PUT",
+            "/v1/access/projects/shop?force=true",
+            put(&shop),
+        ),
+        (
+            Some("nix"),
+            "PUT",
+            "/v1/access/projects/shop?adopt=true",
+            put(&shop),
+        ),
+        (
+            Some("nix"),
+            "DELETE",
+            "/v1/access/projects/yard",
+            Value::Null,
+        ),
+        (Some("nix"), "DELETE", "/v1/access/acl/alice", Value::Null),
+        (Some("tofu"), "PUT", SHOP, put(&shop)),
+        (None, "PUT", SHOP, put(&shop)),
+    ] {
+        let answer = nix.ask_as(manager, method, path, &body).await;
+        let what = format!("{method} {path} {body}: {}", answer.body);
+        assert_eq!(answer.status, StatusCode::FORBIDDEN, "{what}");
+    }
+    // Nobody else gets the rights of the file.
+    let request = request("PUT", SHOP, &put(&shop));
+    let answer = nix.world.send(stranger(), request).await;
+    assert_eq!(answer.status, StatusCode::FORBIDDEN);
+
+    let made = nix.ask("PUT", SHOP, &put(&shop)).await;
+    assert_eq!(made.status, StatusCode::OK, "{}", made.body);
+    assert_eq!(made.body["object"]["metadata"]["managedBy"], "nix");
+    let again = nix.ask("PUT", SHOP, &put(&shop)).await;
+    assert_eq!(again.body["changed"], false);
+    // It is still declared.
+    let kept = nix.ask("DELETE", SHOP, &Value::Null).await;
+    assert_eq!(kept.status, StatusCode::FORBIDDEN);
+
+    declare(&nix.file, &json!({ "version": 1 }));
+    // Whoever made it is asked, not whatever has its name.
+    nix.world
+        .fleet
+        .put("vera-yard", &acl("/projects/yard", user("vera"), "viewer"));
+    let foreign = nix
+        .ask("DELETE", "/v1/access/acl/vera-yard", &Value::Null)
+        .await;
+    assert_eq!(foreign.status, StatusCode::FORBIDDEN, "{}", foreign.body);
+    let gone = nix.ask("DELETE", SHOP, &Value::Null).await;
+    assert_eq!(gone.status, StatusCode::NO_CONTENT, "{}", gone.body);
+
+    // The log says that it was root, and through which file.
+    let log = nix.world.audit().await;
+    let allowed = log.iter().filter(|record| {
+        record.op == "project.put" && matches!(record.verdict, Verdict::Allow { .. })
+    });
+    let mut count = 0;
+    for record in allowed {
+        count += 1;
+        let Some(Principal::LocalAdmin { manifest, .. }) = &record.principal else {
+            panic!("{record:?}");
+        };
+        assert_eq!(manifest.as_ref().unwrap().as_str(), "nix");
+    }
+    assert!(count > 0);
+}
+
+/// What others can write to is not what root says.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_manifest_that_others_can_change_gives_nothing() {
+    let nix = Converger::new(&json!({
+        "version": 1,
+        "projects": { "shop": { "spec": {} } },
+    }))
+    .await;
+    let put = json!({ "spec": {} });
+    fs::set_permissions(&nix.file, fs::Permissions::from_mode(0o666)).unwrap();
+    let refused = nix.ask("PUT", SHOP, &put).await;
+    assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.body);
+    fs::remove_file(&nix.file).unwrap();
+    let refused = nix.ask("PUT", SHOP, &put).await;
+    assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.body);
+}
+
+/// Without a manifest the service is a viewer, whichever operation it tries.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_converger_alone_changes_nothing() {
+    let nix = Converger::new(&json!({ "version": 1 })).await;
+    let web = nix.world.vm("web").await;
+    for spec in OPS
+        .iter()
+        .filter(|spec| spec.method != berth_api::Method::Get)
+    {
+        if matches!(
+            spec.auth,
+            berth_api::AuthKind::Invite | berth_api::AuthKind::Authority
+        ) {
+            continue;
+        }
+        let mut request = nix.world.call(spec, &web);
+        let headers = request.headers_mut();
+        headers.insert(MANAGER_HEADER, "nix".parse().unwrap());
+        let answer = nix.world.send(converger(), request).await;
+        assert!(
+            answer.status == StatusCode::FORBIDDEN || is_unwritten(&answer),
+            "{} {}",
+            spec.id,
+            answer.body
+        );
+    }
+    let read = nix.world.send(
+        root(),
+        request("GET", "/v1/vms/web?project=lab", &Value::Null),
+    );
+    assert_eq!(read.await.status, StatusCode::OK);
+}
+
+/// Once an entry is gone, the file cannot say what should happen to its data, so berthd remembers.
+#[tokio::test(flavor = "multi_thread")]
+async fn data_goes_only_with_an_entry_that_said_so() {
+    let spec = json!({ "memory": { "mib": 128 } });
+    let vm = |on_remove: &str| json!({ "project": "lab", "spec": spec, "onRemove": on_remove });
+    let nix = Converger::new(&json!({
+        "version": 1,
+        "vms": {
+            "spare": vm("deleteData"),
+            "dear": vm("keepData"),
+            "changed": vm("deleteData"),
+        },
+    }))
+    .await;
+    for name in ["spare", "dear", "changed"] {
+        let body = json!({ "name": name, "project": "lab", "spec": spec });
+        let made = nix.ask("POST", "/v1/vms", &body).await;
+        assert_eq!(made.status, StatusCode::ACCEPTED, "{}", made.body);
+        let made: VmCreated = serde_json::from_value(made.body).unwrap();
+        let vm = made.vm.metadata.id.parse().unwrap();
+        (nix.world.managers.lock().unwrap()).insert(vm, "nix".parse().unwrap());
+        nix.world.idle(&made.vm).await;
+    }
+    let delete = async |name: &str, keeps: bool| {
+        let path = format!("/v1/vms/{name}?project=lab&keepVolumes={keeps}");
+        let answer = nix.ask("DELETE", &path, &Value::Null).await;
+        // Whatever is allowed may still be unwritten.
+        let is_allowed = answer.status == StatusCode::ACCEPTED || is_unwritten(&answer);
+        assert!(is_allowed || answer.status == StatusCode::FORBIDDEN);
+        is_allowed
+    };
+    assert!(!delete("spare", false).await);
+    declare(
+        &nix.file,
+        &json!({ "version": 1, "vms": { "changed": vm("keepData") } }),
+    );
+    // Nothing follows from the change, so the service only looks.
+    let read = nix.ask("GET", "/v1/vms", &Value::Null).await;
+    assert_eq!(read.status, StatusCode::OK);
+    declare(&nix.file, &json!({ "version": 1 }));
+    nix.world.restart().await;
+    for (name, keeps, expected) in [
+        ("dear", false, false),
+        ("changed", false, false),
+        ("spare", false, true),
+        ("dear", true, true),
+        ("changed", true, true),
+    ] {
+        assert_eq!(delete(name, keeps).await, expected, "{name} {keeps}");
+    }
+}
