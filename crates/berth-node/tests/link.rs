@@ -4,12 +4,12 @@
 mod common;
 
 use berth_api::{AgentState, OpState, ProblemCode, StopReason, StreamChannel};
-use berth_service::{PowerOptions, PowerVerb, StreamFrame, StreamRequest};
+use berth_service::{PowerOptions, PowerVerb, StreamFrame, StreamRequest, WriteOptions};
 use berth_spec::VmPhase;
 use berth_types::{Millis, VmId};
 use berth_vmm_proto::{
-    Ack, AgentEvent, ExecDecoder, FromBackend, GuestRefusal, GuestRefused, StopCause, StopMode,
-    StreamEnd, StreamKind, ToBackend, VmmCommand, VmmEvent, encode_exec,
+    Ack, AgentCommand, AgentEvent, ExecDecoder, FromBackend, GuestRefusal, GuestRefused, StopCause,
+    StopMode, StreamEnd, StreamKind, ToBackend, VmmCommand, VmmEvent, encode_exec,
 };
 use serde_json::json;
 use tokio::{
@@ -85,6 +85,93 @@ async fn a_guest_is_served_as_the_run_that_its_proxy_belongs_to() {
         (agent.state, agent.version.as_deref()),
         (AgentState::Ready, Some("1.0"))
     );
+}
+
+#[tokio::test]
+async fn an_agent_hears_the_keys_that_the_vm_was_started_with() {
+    let world = World::new();
+    let node = world.boot().await;
+    let with_key = |key: &str| {
+        json!({
+            "runStrategy": "manual",
+            "cloudInit": { "user": "alice", "sshAuthorizedKeys": [key] },
+        })
+    };
+    let vm = id(&node.create("web", with_key("ssh-ed25519 OLD")).await);
+    let heard = async |proxy: &mut Proxy| {
+        let ready = AgentEvent::ready("1.0", "boot");
+        proxy.tell(VmmEvent::Agent(ready)).await;
+        let ToBackend::Cmd { id, cmd, .. } = proxy.next().await else {
+            panic!("not a command");
+        };
+        let VmmCommand::Agent(AgentCommand::SetMetadata(metadata)) = cmd else {
+            panic!("{cmd:?}");
+        };
+        let result = Ok(Ack::Done);
+        proxy.send(&FromBackend::Ack { id, result }).await;
+        assert_eq!((metadata.vm, metadata.name.as_str()), (vm, "web"));
+        assert_eq!(metadata.user.unwrap().as_str(), "alice");
+        assert_eq!(metadata.hostname, None);
+        metadata.ssh_authorized_keys
+    };
+    start(&node, vm).await;
+    let mut proxy = connected(&world, vm).await;
+    assert_eq!(heard(&mut proxy).await, ["ssh-ed25519 OLD"]);
+
+    let change = with_key("ssh-ed25519 NEW");
+    let changed = node.patch(vm, change, WriteOptions::default()).await;
+    let pending = changed.unwrap().object.status.pending_restart;
+    assert_eq!(pending, ["cloudInit.sshAuthorizedKeys"]);
+    // The agent was restarted, and the guest was not.
+    assert_eq!(heard(&mut proxy).await, ["ssh-ed25519 OLD"]);
+
+    drop(proxy);
+    node.power(vm, PowerVerb::Stop).await;
+    start(&node, vm).await;
+    let mut proxy = connected(&world, vm).await;
+    assert_eq!(heard(&mut proxy).await, ["ssh-ed25519 NEW"]);
+}
+
+#[tokio::test]
+async fn an_agent_that_is_ready_again_and_again_takes_one_command() {
+    let world = World::new();
+    let node = world.boot().await;
+    let (vm, mut proxy) = linked(&world, &node).await;
+    let ready = || VmmEvent::Agent(AgentEvent::ready("1.0", "boot"));
+    let introduction = async |proxy: &mut Proxy| match proxy.next().await {
+        ToBackend::Cmd {
+            id,
+            cmd: VmmCommand::Agent(AgentCommand::SetMetadata(_)),
+            ..
+        } => id,
+        other => panic!("{other:?}"),
+    };
+    proxy.tell(ready()).await;
+    let first = introduction(&mut proxy).await;
+    for _ in 0..200 {
+        proxy.tell(ready()).await;
+    }
+    // The node reads in order, so it knows the others once it knows this.
+    let refused = GuestRefused::new(GuestRefusal::OverBudget, "GET", "/v1/vms", 1);
+    proxy.send(&FromBackend::GuestRefused(refused)).await;
+    node.eventually("the refusal is known", async || {
+        world.workload.refused.lock().unwrap().pop()
+    })
+    .await;
+
+    let permit = node.on("vm.reset", vm).await;
+    let options = PowerOptions::default();
+    let reset = node.vms.power(&permit, PowerVerb::Reset, options).await;
+    reset.unwrap();
+    let ToBackend::Cmd { cmd, .. } = proxy.next().await else {
+        panic!("not a command");
+    };
+    assert_eq!(cmd, VmmCommand::Reset);
+
+    // One more tells the agent that came last.
+    let (id, result) = (first, Ok(Ack::Done));
+    proxy.send(&FromBackend::Ack { id, result }).await;
+    introduction(&mut proxy).await;
 }
 
 #[tokio::test]

@@ -14,12 +14,16 @@ use berth_privd_proto::{ExitRecord, UnitState};
 use berth_service::{Backend, GuestRefusals};
 use berth_types::{Incarnation, Millis, UnixMillis, VmId};
 use berth_vmm_proto::{
-    Ack, AgentEvent, BackendError, ClientRole, EndpointHello, ExitInfo, GuestBudget, GuestPolicy,
-    Hint, RunState, StopCause, StopMode, VmmCommand, VmmEvent,
+    Ack, AgentCommand, AgentEvent, BackendError, ClientRole, EndpointHello, ExitInfo, GuestBudget,
+    GuestPolicy, Hint, RunState, StopCause, StopMode, VmmCommand, VmmEvent,
 };
-use tokio::{sync::watch, task::JoinSet, time::sleep};
+use tokio::{
+    sync::{Notify, watch},
+    task::JoinSet,
+    time::sleep,
+};
 
-use crate::Node;
+use crate::{Node, definition::metadata};
 
 /// For a proxy to answer at all. One that runs does so at once.
 const PATIENCE: Duration = Duration::from_secs(2);
@@ -126,8 +130,8 @@ impl Node {
                 greets.store(true, Ordering::Release);
                 let may_ask = node.upgrade().is_some_and(|node| node.guests_may_ask());
                 allow(&client, run, may_ask).await;
-                sender.send_replace(Some(client));
-                follow(&node, vm, run, events).await;
+                sender.send_replace(Some(client.clone()));
+                follow(&node, vm, run, &client, events).await;
             }
             // The unit runs something else by now.
             if let Some(node) = node.upgrade() {
@@ -265,9 +269,48 @@ async fn allow(client: &CtlClient, run: Incarnation, self_enabled: bool) {
     client.set_guest_policy(policy).await;
 }
 
+/// Tells the agent of a guest who may log in, and what the guest is called, whenever it is ready.
+/// A proxy can say that as often as it likes, and still has one command to answer and one line in
+/// the log.
+async fn introduce(node: Weak<Node>, vm: VmId, client: CtlClient, ready: Arc<Notify>) {
+    let mut has_failed = false;
+    loop {
+        ready.notified().await;
+        let row = match node.upgrade() {
+            Some(node) => node.row(vm).await,
+            None => return,
+        };
+        let answer = match row {
+            Ok(row) => {
+                let row = row.record;
+                // A change that waits for the next start is not for this run.
+                let spec = (row.running.as_ref()).map_or(row.spec(), |running| &running.spec);
+                let metadata = AgentCommand::SetMetadata(metadata(&row, spec));
+                let command = VmmCommand::Agent(metadata);
+                client.command(command, ANSWER).await.map(drop)
+            }
+            Err(problem) => Err(BackendError::bug(problem.to_string())),
+        };
+        if let Err(error) = answer
+            && !std::mem::replace(&mut has_failed, true)
+        {
+            tracing::warn!(%vm, %error, "cannot tell a guest its SSH keys and its name");
+        }
+    }
+}
+
 /// Ends when the proxy serves another run.
-async fn follow(this: &Weak<Node>, vm: VmId, run: Incarnation, mut events: CtlEvents) {
+async fn follow(
+    this: &Weak<Node>,
+    vm: VmId,
+    run: Incarnation,
+    client: &CtlClient,
+    mut events: CtlEvents,
+) {
     let mut guests = JoinSet::new();
+    let ready = Arc::new(Notify::new());
+    let introduction = introduce(Weak::clone(this), vm, client.clone(), Arc::clone(&ready));
+    guests.spawn(introduction);
     while let Some(event) = events.next().await {
         while guests.try_join_next().is_some() {}
         let Some(node) = this.upgrade() else { return };
@@ -280,7 +323,13 @@ async fn follow(this: &Weak<Node>, vm: VmId, run: Incarnation, mut events: CtlEv
                 // It may be the end of the VM, which a look at the unit tells.
                 node.changed.notify_one();
             }
-            CtlEvent::Event(event) => node.note_link(vm, run, |link| link.note(event)),
+            CtlEvent::Event(event) => {
+                // An agent says it anew when it was restarted, and the proxy when berthd was.
+                if matches!(event, VmmEvent::Agent(AgentEvent::Ready { .. })) {
+                    ready.notify_one();
+                }
+                node.note_link(vm, run, |link| link.note(event));
+            }
             CtlEvent::Guest(connection) => match node.deps.late.workload() {
                 Ok(workload) => {
                     guests.spawn(async move {
