@@ -1,8 +1,9 @@
 use std::sync::Arc;
 
 use berth_api::{
-    Condition, DesiredPower, EventAction, ForwardStatus, Kind, Metadata, MissingCapability,
-    NodeSummary, OpKind, OwnerInfo, Problem, StopReason, StopRecord, Vm, VmStatus,
+    Condition, DesiredPower, DiskStatus, EventAction, ForwardStatus, Kind, Metadata,
+    MissingCapability, NodeSummary, OpKind, OwnerInfo, Problem, StopReason, StopRecord, Vm,
+    VmStatus,
 };
 use berth_caps::Cap;
 use berth_node_core::starts_again;
@@ -10,7 +11,7 @@ use berth_ops::host_problem;
 use berth_privd_proto::{ActiveState, CoreRequest, ExitRecord, HostReply, RefusalKind, UnitState};
 use berth_spec::{RunStrategy, VmPhase};
 use berth_store::{Expect, Versioned};
-use berth_types::{Incarnation, VmId};
+use berth_types::{DeviceSlot, Incarnation, VmId};
 
 use crate::{
     Node,
@@ -165,6 +166,18 @@ impl Node {
             incarnation: running.and_then(|unit| unit.incarnation),
             last_stop,
             agent,
+            disks: (row.spec().disks.keys())
+                .filter_map(|name| {
+                    let serial = definition
+                        .identity
+                        .disk_serials
+                        .get(&DeviceSlot::disk(name))?;
+                    Some(DiskStatus {
+                        name: name.clone(),
+                        serial: serial.clone(),
+                    })
+                })
+                .collect(),
             forwards: forwards
                 .map(|((nic, name, forward), host)| ForwardStatus {
                     nic: nic.clone(),

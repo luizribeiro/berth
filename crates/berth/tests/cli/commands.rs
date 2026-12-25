@@ -454,6 +454,8 @@ async fn a_vm_says_how_its_agent_is() {
     };
     let none: [&str; 0] = [];
     let agent = |state| json!({ "state": state, "version": null, "addresses": none });
+    let disk = "root: from image debian-13, 20 GiB, serial 0a1b2c3d4e5f6071";
+    assert!(shows(agent("absent")).await.contains(disk));
     assert!(shows(agent("absent")).await.contains("none has answered"));
     let mut ready = agent("ready");
     ready["version"] = "0.1.0".into();

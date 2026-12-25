@@ -39,6 +39,7 @@ impl Vm {
                 state: AgentState::Unknown,
                 ..AgentStatus::default()
             },
+            disks: Vec::new(),
             forwards: Vec::new(),
             pending_restart: Vec::new(),
             expires_at: None,
@@ -86,6 +87,8 @@ pub struct VmStatus {
     pub incarnation: Option<Incarnation>,
     pub last_stop: Option<StopRecord>,
     pub agent: AgentStatus,
+    #[serde(default)]
+    pub disks: Vec<DiskStatus>,
     pub forwards: Vec<ForwardStatus>,
     /// Fields whose new value applies at the next restart.
     pub pending_restart: Vec<String>,
@@ -168,6 +171,14 @@ berth_types::keyed_enum!(
         Unknown => "unknown",
     } else Unknown
 );
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct DiskStatus {
+    pub name: Name,
+    /// The guest sees it too, and it never changes. The names of the disks in a guest may.
+    pub serial: String,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]

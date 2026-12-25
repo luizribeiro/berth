@@ -331,7 +331,10 @@ fn lines(vm: &Vm) -> Vec<(&'static str, String)> {
         creator.and_then(|owner| owner.chain.last().map(|vm| format!("VM {vm}"))),
     );
     for (name, disk) in &spec.disks {
-        add("disk", Some(describe_disk(name, disk)));
+        let serial = status.disks.iter().find(|disk| disk.name == *name);
+        let serial = serial.map(|disk| format!(", serial {}", disk.serial));
+        let disk = describe_disk(name, disk) + &serial.unwrap_or_default();
+        add("disk", Some(disk));
     }
     for (name, nic) in spec.nics.iter().flatten() {
         add("network", Some(format!("{} ({name})", nic.network)));

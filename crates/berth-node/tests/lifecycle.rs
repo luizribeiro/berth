@@ -9,8 +9,8 @@ use std::{
 };
 
 use berth_api::{
-    Applied, CloneVm, DesiredPower, EventAction, EventQuery, LocateRequest, OpKind, OpState,
-    Operation, PatchVm, Problem, ProblemCode, PutVm, StopReason, Vm,
+    Applied, CloneVm, DesiredPower, DiskStatus, EventAction, EventQuery, LocateRequest, OpKind,
+    OpState, Operation, PatchVm, Problem, ProblemCode, PutVm, StopReason, Vm,
 };
 use berth_auth::{Principal, Privilege, Target, WorkloadId};
 use berth_fleet_core::ReserveReply;
@@ -23,7 +23,7 @@ use berth_service::{
     Clock as _, DeleteOptions, PowerOptions, PowerVerb, StreamRequest, WriteOptions,
 };
 use berth_spec::{CompleteSpec, VmPhase, VmSpec, merge, spec_hash};
-use berth_types::{Blake3, Labels, MiB, Millis, VmId, VmRef};
+use berth_types::{Blake3, DeviceSlot, Labels, MiB, Millis, VmId, VmRef};
 use serde_json::{Value, json};
 
 use common::{Node, World, create, id, is_look, name};
@@ -671,6 +671,30 @@ async fn a_clone_has_the_disks_and_nothing_that_identifies_the_guest() {
         VmPhase::Running,
         "it needs nothing of the source"
     );
+}
+
+#[tokio::test]
+async fn the_disks_of_a_vm_say_what_the_guest_knows_them_by() {
+    let world = World::new();
+    let node = world.boot().await;
+    let disks = json!({
+        "root": { "source": "blank", "size": 1 },
+        "data": { "source": "blank", "size": 1 },
+    });
+    let vm = node.create("web", json!({ "disks": disks })).await;
+    let launch = format!("{:?}", launches(&world).last().unwrap().vmm);
+    let names: Vec<_> = (vm.status.disks.iter())
+        .map(|disk| disk.name.as_str())
+        .collect();
+    assert_eq!(names, ["data", "root"]);
+    for DiskStatus { name, serial } in &vm.status.disks {
+        let slot = format!("{},", DeviceSlot::disk(name));
+        let device = launch.split("device=").find(|text| text.starts_with(&slot));
+        assert!(
+            device.unwrap().contains(&format!("serial={serial}\"")),
+            "{launch}"
+        );
+    }
 }
 
 fn launches(world: &World) -> Vec<RenderedLaunch> {
