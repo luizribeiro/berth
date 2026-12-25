@@ -82,7 +82,7 @@ async fn waiting_asks_the_host_until_the_operation_has_finished() {
     let limit = Duration::from_secs(20);
     let mut states = Vec::new();
     let finished = client.wait_with(&started, limit, |operation| {
-        states.push(operation.state);
+        states.push(operation.unwrap().state);
     });
     assert_eq!(finished.await.unwrap().state, OpState::Failed);
     let running = OpState::Running;
@@ -94,6 +94,22 @@ async fn waiting_asks_the_host_until_the_operation_has_finished() {
             .iter()
             .all(|(node_id, path)| { *node_id == node(2) && path.starts_with("/v1/operations/") })
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn whoever_waits_hears_that_the_node_is_silent() {
+    let fleet = Fleet::default();
+    let running = operation(1, vm_id(1), node(2), OpState::Running);
+    let done = operation(1, vm_id(1), node(2), OpState::Succeeded);
+    let answers = (0..6).map(|_| Answer::HangUp).chain([ok(&done)]);
+    fleet.start_with(2, answers.collect::<Vec<_>>());
+    let client = fleet.client([1, 2]);
+    let mut silent = 0;
+    let finished = client.wait_with(&running, Duration::from_secs(60), |state| {
+        silent += u32::from(state.is_err());
+    });
+    assert_eq!(finished.await.unwrap().state, OpState::Succeeded);
+    assert_eq!(silent, 2);
 }
 
 #[tokio::test]

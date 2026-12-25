@@ -130,7 +130,17 @@ impl App {
         let limit = self.patience(more.max(left_for_guest(operation, wall_clock())));
         let mut progress = Progress::new();
         let mut said = false;
+        let mut warned = false;
         let done = client.wait_with(operation, limit, |operation| {
+            let operation = match operation {
+                Ok(operation) => operation,
+                Err(error) => {
+                    if !std::mem::replace(&mut warned, true) {
+                        output::warn(format!("still waiting, but the node is silent: {error}"));
+                    }
+                    return;
+                }
+            };
             let running = |step: &&berth_api::Step| step.state == OpState::Running;
             let Some(step) = operation.steps.iter().find(running) else {
                 return;

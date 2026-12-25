@@ -40,6 +40,8 @@ const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
 const STAGGER: Duration = Duration::from_millis(250);
 /// A reply that is larger is not read to the end.
 const MAX_REPLY: usize = 64 << 20;
+/// Whoever waits hears that a node is silent after this many questions, one a second.
+const PATIENCE: u32 = 5;
 
 #[derive(Clone, Debug, Default)]
 pub struct ConnectOptions {
@@ -437,19 +439,21 @@ impl Client {
         self.wait_with(operation, limit, |_| {}).await
     }
 
-    /// Like [`Self::wait`], and shows every state of the operation on the way.
+    /// Like [`Self::wait`], and shows every state of the operation on the way, or the error if the
+    /// node has not answered for a while.
     pub async fn wait_with(
         &self,
         operation: &Operation,
         limit: Duration,
-        mut seen: impl FnMut(&Operation),
+        mut seen: impl FnMut(Result<&Operation, &ClientError>),
     ) -> Result<Operation, ClientError> {
         let deadline = Instant::now() + limit;
         let mut pause = Duration::from_millis(50);
         let mut latest = operation.clone();
         let hosted = Hosted::Operation(operation.id);
         self.learned().remember(hosted, operation.node);
-        seen(&latest);
+        seen(Ok(&latest));
+        let mut unanswered = 0;
         while !matches!(latest.state, OpState::Succeeded | OpState::Failed) {
             sleep_until(deadline.min(Instant::now() + pause)).await;
             pause = (pause * 2).min(Duration::from_secs(1));
@@ -464,10 +468,15 @@ impl Client {
                 Err(_) => return Err(ClientError::Timeout),
                 Ok(Ok(operation)) => {
                     latest = operation;
-                    seen(&latest);
+                    unanswered = 0;
+                    seen(Ok(&latest));
                 }
                 Ok(Err(error)) if error.is_transient() => {
                     tracing::debug!(%error, "asking again for an operation");
+                    unanswered += 1;
+                    if unanswered >= PATIENCE {
+                        seen(Err(&error));
+                    }
                 }
                 Ok(Err(error)) => return Err(error),
             }
