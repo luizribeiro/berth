@@ -48,10 +48,8 @@ pub fn made_up_name(prefix: &str) -> anyhow::Result<Name> {
 }
 
 pub async fn create(app: &App, options: Create) -> anyhow::Result<()> {
-    let name = match options.positional.or(options.name) {
-        Some(name) => name,
-        None => made_up_name("vm")?,
-    };
+    let given = options.positional.or(options.name);
+    let name = given.clone().map_or_else(|| made_up_name("vm"), Ok)?;
     let mut spec = options.spec.spec(options.image)?;
     options.end.add_to(&mut spec);
     let body = CreateVm {
@@ -63,18 +61,24 @@ pub async fn create(app: &App, options: Create) -> anyhow::Result<()> {
         // The client fills them in from the plan that it makes before it signs the request.
         pins: [].into(),
     };
-    send(app, body, options.dry_run, !options.no_wait).await
+    send(app, given, body, options.dry_run, !options.no_wait).await
 }
 
-/// Creates the VM, or only shows where it would run.
-pub async fn send(app: &App, body: CreateVm, dry_run: bool, wait: bool) -> anyhow::Result<()> {
+/// Creates the VM, or only shows where it would run. `given` is the name that the person chose.
+pub async fn send(
+    app: &App,
+    given: Option<Name>,
+    body: CreateVm,
+    dry_run: bool,
+    wait: bool,
+) -> anyhow::Result<()> {
     let client = app.client().await?;
     if dry_run {
         let request = PlanRequest {
             project: body.project,
             spec: body.spec,
         };
-        return plan(app, &client, request).await;
+        return plan(app, &client, given, request).await;
     }
     let created = client.call(&ops::VM_CREATE, NoPath {}, NoQuery {}, body);
     created_vm(app, &client, created.await?, wait).await
@@ -152,7 +156,25 @@ fn offers(plan: &PlanReply) -> Vec<Offer> {
     chosen.chain(rejected).collect()
 }
 
-pub async fn plan(app: &App, client: &Client, request: PlanRequest) -> anyhow::Result<()> {
+async fn plan(
+    app: &App,
+    client: &Client,
+    given: Option<Name>,
+    request: PlanRequest,
+) -> anyhow::Result<()> {
+    if let Some(name) = given {
+        let path = VmPath {
+            vm: VmRef::Name(name.clone()),
+        };
+        let project = &request.project;
+        // Whoever may create VMs need not be allowed to see them, so a refusal says nothing.
+        if super::get(client, path, Some(project.clone()))
+            .await
+            .is_ok()
+        {
+            anyhow::bail!("there already is a VM {name} in the project {project}");
+        }
+    }
     let plan = client.call(&ops::PLACEMENT_PLAN, NoPath {}, NoQuery {}, request);
     let plan = plan.await?;
     if app.is_json() {

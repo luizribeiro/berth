@@ -226,7 +226,19 @@ async fn a_new_vm_is_planned_and_gets_what_the_options_say() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_dry_run_shows_the_decision_and_creates_nothing() {
-    let node = Node::start(everything);
+    let args = ["vm", "create", "web", "--image", "debian-13", "--dry-run"];
+    let taken = Node::start(everything).fails(&args, 1).await;
+    let said = "there already is a VM web in the project default";
+    assert!(taken.contains(said), "{taken}");
+
+    let args = ["sandbox", "run", "debian-13", "--name", "web", "--dry-run"];
+    let taken = Node::start(everything).fails(&args, 1).await;
+    assert!(taken.contains(said), "{taken}");
+
+    let node = Node::start(|seen| match seen.op.id {
+        "vm.get" => problem(ProblemCode::NotFound),
+        _ => everything(seen),
+    });
     let args = ["vm", "create", "web", "--image", "debian-13", "--dry-run"];
     let table = node.ok(&args).await;
     for shown in [

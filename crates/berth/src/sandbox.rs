@@ -53,9 +53,8 @@ fn short_lived(spec: &mut VmSpec, delete_after: Option<Duration>) {
 
 pub async fn run(app: &App, command: Command) -> anyhow::Result<()> {
     let Command::Run(options) = command;
-    let name = options
-        .name
-        .map_or_else(|| vm::made_up_name("sandbox"), Ok)?;
+    let given = options.name;
+    let name = (given.clone()).map_or_else(|| vm::made_up_name("sandbox"), Ok)?;
     let mut spec = options.spec.spec(Some(options.image))?;
     short_lived(&mut spec, options.delete_after);
     let body = CreateVm {
@@ -67,7 +66,7 @@ pub async fn run(app: &App, command: Command) -> anyhow::Result<()> {
         // The client fills them in from the plan that it makes before it signs the request.
         pins: [].into(),
     };
-    vm::send(app, body, options.dry_run, !options.no_wait).await
+    vm::send(app, given, body, options.dry_run, !options.no_wait).await
 }
 
 #[cfg(test)]
