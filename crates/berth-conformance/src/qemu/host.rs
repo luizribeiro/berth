@@ -161,8 +161,10 @@ impl Host {
         match format {
             ImageFormat::Raw => fs::copy(&raw, &target).map(|_| ())?,
             ImageFormat::Qcow2 => {
+                // berth takes such images, and QEMU reads them only if it was built with zstd.
                 let status = Command::new("qemu-img")
                     .args(["convert", "-f", "raw", "-O", "qcow2"])
+                    .args(["-c", "-o", "compression_type=zstd"])
                     .args([&raw, &target])
                     .status()?;
                 ensure!(status.success(), "qemu-img failed");

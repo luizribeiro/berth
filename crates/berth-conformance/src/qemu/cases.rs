@@ -1,6 +1,7 @@
 //! Cases about files, processes and accounts that only this backend has.
 
 use std::{
+    collections::BTreeSet,
     fs,
     os::unix::fs::MetadataExt,
     process::Command,
@@ -8,19 +9,21 @@ use std::{
 };
 
 use anyhow::{Context, bail, ensure};
+use berth_backend_qemu::parts;
 use berth_caps::Cap;
 use berth_hostfx::vm_uid;
-use berth_lower::SocketFile;
+use berth_lower::{Arg, SocketFile};
 use berth_spec::CpuModel;
 use berth_translate::EndpointIn;
-use berth_types::{DeviceSlot, Millis};
+use berth_types::{DeviceSlot, ImageFormat, Millis};
 use berth_vmm_proto::{
     Ack, AgentEvent, Hint, PauseReason, RunClass, RunState, StopMode, VmmCommand, VmmEvent,
 };
+use serde_json::Value;
 
 use super::{QemuBench, host::Host};
 use crate::{
-    bench::{Bench, Shape, Vm},
+    bench::{Bench, Disk, Shape, Vm, World},
     cases::{ANSWER, Case, QUIET, boots_become, observed, quits, running},
     guest,
     namespace::namespace,
@@ -42,6 +45,7 @@ pub fn catalogue() -> Vec<Case> {
         };
     }
     add![
+        vmm_has_every_part_that_berth_asks_for [SerialConsole],
         launcher_refuses_a_crafted_overlay [],
         vm_never_runs_with_less_than_its_launch_file_says [],
         full_pool_pauses_the_guest [SerialConsole, Pause],
@@ -55,6 +59,38 @@ pub fn catalogue() -> Vec<Case> {
 
 /// `EX_CONFIG`, with which the launcher says that starting again would not help.
 const REFUSED: Option<i32> = Some(78);
+
+/// QEMU is built with hardly anything else, so what it lacks shows only when a VM asks for it.
+fn vmm_has_every_part_that_berth_asks_for() -> anyhow::Result<()> {
+    let qcow2 = Disk::Guest(ImageFormat::Qcow2);
+    let shape = Shape::new(&[qcow2, Disk::Blank, Disk::ReadOnly]).with_nic();
+    let mut bench = QemuBench::new(&shape)?;
+    let args = &bench.plan.native.args;
+    let asked = args.windows(2).filter_map(|pair| {
+        let [Arg::Lit(flag), Arg::Lit(value)] = pair else {
+            return None;
+        };
+        let kind = match &**flag {
+            "-device" => "driver",
+            "-object" => "qom-type",
+            _ => return None,
+        };
+        let value: Value = serde_json::from_str(value).ok()?;
+        Some(value[kind].as_str()?.to_owned())
+    });
+    let asked: BTreeSet<_> = asked.collect();
+    let known: BTreeSet<_> = parts().map(str::to_owned).collect();
+    ensure!(
+        asked == known,
+        "this case asks for {asked:?}, and berth can ask for {known:?}"
+    );
+    let mut vm = Vm::boot(&mut bench)?;
+    vm.boots()?;
+    // Without a file for a device, QEMU goes on without that device.
+    let output = vm.campaign.vmm().output();
+    ensure!(!output.contains("Failed to open"), "{output}");
+    vm.finish()
+}
 
 /// A guest cannot write its overlay's header, but whoever can write the pool could name any file of
 /// the host as the base.

@@ -16,6 +16,7 @@ use uuid::Uuid;
 
 use crate::lower::{ENFORCE, FIXED, MACHINE_OPTIONS};
 
+const PORT: &str = "pcie-root-port";
 /// On the root bus or without a bus.
 const PLATFORM_DEVICES: [&str; 2] = ["isa-serial", "vmgenid"];
 const PCI_DEVICES: [&str; 5] = [
@@ -31,6 +32,15 @@ const SWITCHES: [&str; 3] = ["-S", "-no-user-config", "-nodefaults"];
 const HOST_OPTIONS: [&str; 6] = [
     "-accel", "-add-fd", "-chardev", "-display", "-name", "-sandbox",
 ];
+
+/// Every kind of device and object that this backend can ask QEMU for.
+pub fn parts() -> impl Iterator<Item = &'static str> {
+    [PORT]
+        .into_iter()
+        .chain(PLATFORM_DEVICES)
+        .chain(PCI_DEVICES)
+        .chain(OBJECTS)
+}
 
 fn error(what: impl Into<String>) -> ReadError {
     ReadError(what.into())
@@ -247,13 +257,13 @@ impl Devices {
     fn read(seen: &Seen) -> Result<Self, ReadError> {
         let mut found = Self::default();
         for device in &seen.devices {
-            if field(device, "driver")? == "pcie-root-port" {
+            if field(device, "driver")? == PORT {
                 found.port(device)?;
             }
         }
         for device in &seen.devices {
             match field(device, "driver")? {
-                "pcie-root-port" => {}
+                PORT => {}
                 "vmgenid" => found.vmgenid = Some(parse("vmgenid", field(device, "guid")?)?),
                 driver if PLATFORM_DEVICES.contains(&driver) => {}
                 driver if PCI_DEVICES.contains(&driver) => found.endpoint(seen, driver, device)?,
@@ -274,7 +284,7 @@ impl Devices {
                 device,
                 function,
             },
-            model: "pcie-root-port".into(),
+            model: PORT.into(),
             slot: parse("id", id)?,
         });
         Ok(())

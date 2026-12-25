@@ -12,6 +12,7 @@ pub use facts::{QemuFacts, QemuMachine};
 pub use lower::{QemuArgv, QemuLower};
 #[cfg(feature = "endpoint")]
 pub use qmp::{QmpCodec, QmpIn, QmpOut};
+pub use readback::parts;
 #[cfg(feature = "endpoint")]
 pub use rpc::QemuRpc;
 

@@ -118,7 +118,7 @@ let
           pkgs.e2fsprogs
           pkgs.fakeroot
           pkgs.mtools
-          pkgs.qemu_kvm
+          pkgs.qemu-utils
           pkgs.systemd
           pkgs.systemdUkify
         ];
@@ -145,37 +145,34 @@ let
     rm $out/bin/berthd
     makeWrapper $out/bin/.berthd-wrapped $out/bin/berthd
   '';
-  qemu = "qemu-system-${pkgs.stdenv.hostPlatform.qemuArch}";
   nextPrograms = pkgs.runCommand "berth-programs-next" { } ''
-    mkdir --parents $out/bin
-    # The one without the dot only starts this one, by its full path.
-    cp ${pkgs.qemu_kvm}/bin/.${qemu}-wrapped $out/bin/${qemu}
-    ln --symbolic ${pkgs.qemu_kvm}/share $out/share
+    cp --recursive ${berth.packages.berth-qemu-tcg} $out
   '';
 
   # GitHub's machines are VMs themselves. A VM in a VM in one of those takes many minutes to boot
-  # with KVM, and seconds without. VMs with two CPUs get KVM all the same.
+  # with KVM, and seconds without. VMs with two CPUs get KVM all the same, and the QEMU that is
+  # shipped. The other one differs only in that it can do without KVM.
   bundleOf =
-    programs:
+    emulator:
     let
-      emulated = pkgs.writeShellScript qemu ''
+      qemu = pkgs.writeShellScript "qemu" ''
         given=("$@")
         for arg in "''${given[@]}"; do
           shift
           case $arg in
-            cpus=2,*) set -- "''${given[@]}"; break ;;
+            cpus=2,*) exec ${lib.getExe berth.packages.berth-qemu} "''${given[@]}" ;;
             host) arg=max ;;
             kvm,device=*) arg=tcg,tb-size=64 ;;
           esac
           set -- "$@" "$arg"
         done
-        exec ${programs}/bin/${qemu} "$@"
+        exec ${emulator}/bin/${berth.packages.berth-qemu-tcg.meta.mainProgram} "$@"
       '';
     in
     pkgs.runCommand "bundle.toml" { } ''
-      sed 's|^qemu = .*|qemu = "${emulated}"|' ${berth.packages.berth-bundle} > $out
+      sed 's|^qemu = .*|qemu = "${qemu}"|' ${berth.packages.berth-bundle} > $out
     '';
-  bundle = bundleOf pkgs.qemu_kvm;
+  bundle = bundleOf berth.packages.berth-qemu-tcg;
 in
 {
   name = "berth-system-mode";
@@ -220,7 +217,7 @@ in
         };
       };
       systemPackages = [
-        pkgs.qemu_kvm
+        pkgs.qemu-utils
         pkgs.socat
       ];
     };
