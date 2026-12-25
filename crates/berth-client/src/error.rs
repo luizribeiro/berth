@@ -17,6 +17,9 @@ pub enum ClientError {
     Context(String),
     #[error("the node sent a reply that is not valid: {0}")]
     Reply(String),
+    /// The nodes have different changes at the same place, so one of them was made to lie.
+    #[error("node {0} contradicts the others about the roster: {1}")]
+    Disputed(NodeId, String),
     /// The request may or may not have taken effect.
     #[error("no answer to a change; the outcome is unknown")]
     UnknownOutcome,

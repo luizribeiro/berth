@@ -2,6 +2,7 @@
 
 #![allow(clippy::unwrap_used)]
 
+mod everyone;
 mod fleet;
 mod objects;
 mod operations;

@@ -207,6 +207,10 @@ impl Client {
         }
     }
 
+    pub(crate) fn seen(&self) -> Option<(Epoch, u64)> {
+        self.seen
+    }
+
     /// Whose key signs the requests. `None` on a channel that identifies the caller itself.
     pub fn signer(&self) -> Option<SignerId> {
         match &self.shared.route {
