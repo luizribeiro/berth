@@ -175,6 +175,8 @@
         "boot.direct-kernel",
         "console.serial",
         "abi.mac",
+        "net.reach-internet",
+        "net.reach-lan",
         "abi.disk-serial",
         "abi.smbios",
         "identity.vmgenid",
@@ -253,6 +255,11 @@
           "description": "Whether a child may live without a time to live.",
           "type": "boolean",
           "default": false
+        },
+        "reach": {
+          "description": "How far a child may get over its networks.",
+          "$ref": "#/$defs/Reach",
+          "default": "internet"
         },
         "storage": {
           "type": "array",
@@ -392,6 +399,7 @@
             "networks": [],
             "nodes": "host",
             "persistent": false,
+            "reach": "internet",
             "storage": [],
             "totalDisk": 0,
             "totalMemory": 0,
@@ -568,6 +576,17 @@
         "network": {
           "$ref": "#/$defs/NetworkName",
           "default": "user"
+        },
+        "reach": {
+          "description": "Where the guest gets. `internet` for a VM that is deleted at its end, else `lan`. `all` includes\nthe host itself and takes the right `network.expose`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Reach"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false
@@ -825,6 +844,14 @@
       "enum": [
         "tcp",
         "udp"
+      ]
+    },
+    "Reach": {
+      "type": "string",
+      "enum": [
+        "internet",
+        "lan",
+        "all"
       ]
     },
     "RunStrategy": {

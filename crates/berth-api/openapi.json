@@ -840,6 +840,8 @@
           "boot.direct-kernel",
           "console.serial",
           "abi.mac",
+          "net.reach-internet",
+          "net.reach-lan",
           "abi.disk-serial",
           "abi.smbios",
           "identity.vmgenid",
@@ -978,6 +980,11 @@
             "default": false,
             "description": "Whether a child may live without a time to live.",
             "type": "boolean"
+          },
+          "reach": {
+            "$ref": "#/components/schemas/Reach",
+            "default": "internet",
+            "description": "How far a child may get over its networks."
           },
           "storage": {
             "default": [],
@@ -1407,6 +1414,7 @@
               "networks": [],
               "nodes": "host",
               "persistent": false,
+              "reach": "internet",
               "storage": [],
               "totalDisk": 0,
               "totalMemory": 0,
@@ -1489,6 +1497,10 @@
               "$ref": "#/components/schemas/NodeId"
             },
             "type": "array"
+          },
+          "reach": {
+            "$ref": "#/components/schemas/Reach",
+            "description": "The furthest that the guest gets over any of its networks."
           },
           "storage": {
             "items": {
@@ -2100,6 +2112,7 @@
               "networks": [],
               "nodes": "host",
               "persistent": false,
+              "reach": "internet",
               "storage": [],
               "totalDisk": 0,
               "totalMemory": 0,
@@ -3036,6 +3049,17 @@
           "network": {
             "$ref": "#/components/schemas/NetworkName",
             "default": "user"
+          },
+          "reach": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Reach"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where the guest gets. `internet` for a VM that is deleted at its end, else `lan`. `all` includes\nthe host itself and takes the right `network.expose`."
           }
         },
         "type": "object"
@@ -3234,8 +3258,12 @@
             "$ref": "#/components/schemas/Capacity"
           },
           "guestReach": {
-            "description": "What a guest on the `user` network can reach.",
-            "type": "string"
+            "description": "What the `reach` of a network interface can be here. The node keeps a guest from the rest.",
+            "items": {
+              "$ref": "#/components/schemas/Reach"
+            },
+            "type": "array",
+            "uniqueItems": true
           },
           "home": {
             "type": "boolean"
@@ -4724,6 +4752,14 @@
           "evidence"
         ],
         "type": "object"
+      },
+      "Reach": {
+        "enum": [
+          "internet",
+          "lan",
+          "all"
+        ],
+        "type": "string"
       },
       "Refusal": {
         "properties": {

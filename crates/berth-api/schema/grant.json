@@ -24,6 +24,7 @@
         "networks": [],
         "nodes": "host",
         "persistent": false,
+        "reach": "internet",
         "storage": [],
         "totalDisk": 0,
         "totalMemory": 0,
@@ -123,6 +124,11 @@
           "description": "Whether a child may live without a time to live.",
           "type": "boolean",
           "default": false
+        },
+        "reach": {
+          "description": "How far a child may get over its networks.",
+          "$ref": "#/$defs/Reach",
+          "default": "internet"
         },
         "storage": {
           "type": "array",
@@ -261,6 +267,14 @@
         "self.write",
         "self.delete",
         "node.rpc"
+      ]
+    },
+    "Reach": {
+      "type": "string",
+      "enum": [
+        "internet",
+        "lan",
+        "all"
       ]
     },
     "UnixMillis": {

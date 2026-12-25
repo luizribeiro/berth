@@ -93,6 +93,8 @@ let
       "boot.direct-kernel"
       "console.serial"
       "abi.mac"
+      "net.reach-internet"
+      "net.reach-lan"
       "abi.disk-serial"
       "abi.smbios"
       "identity.vmgenid"
@@ -167,6 +169,11 @@ let
           type = bool;
           default = false;
           description = "Whether a child may live without a time to live.";
+        };
+        reach = mkOption {
+          type = types.Reach;
+          default = "internet";
+          description = "How far a child may get over its networks.";
         };
         storage = mkOption {
           type = listOf types.Name;
@@ -679,6 +686,11 @@ let
           type = types.NetworkName;
           default = "user";
         };
+        reach = mkOption {
+          type = nullOr types.Reach;
+          default = null;
+          description = "Where the guest gets. `internet` for a VM that is deleted at its end, else `lan`. `all` includes\nthe host itself and takes the right `network.expose`.";
+        };
       };
     };
     NodeCeiling = variants {
@@ -892,6 +904,11 @@ let
       "udp"
     ];
     PublicKey = strMatching "^[A-Za-z0-9_-]{44}$";
+    Reach = enum [
+      "internet"
+      "lan"
+      "all"
+    ];
     RelayLimits = submodule {
       options = {
         bytesPerSecond = mkOption {
