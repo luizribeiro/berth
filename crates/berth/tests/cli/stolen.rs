@@ -7,7 +7,7 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-use berth_api::{RosterHead, RosterPage};
+use berth_api::{AppendChange, RosterHead, RosterPage};
 use berth_fleet_core::{ChainStore, KeyEvidence, Roster, RosterOp};
 use berth_transport::{NoHello, RosterAdmission};
 use berth_transport_iroh::{IrohConfig, IrohTransport, PathPolicy};
@@ -60,11 +60,19 @@ impl Thief {
             match (page, seen.op.id) {
                 (None, _) => honest.answer(seen),
                 (Some(page), "roster.get") => ok(&page),
-                (Some(page), "roster.append") => ok(&RosterHead {
-                    epoch: page.epoch,
-                    seq: page.seq,
-                    head: page.head,
-                }),
+                (Some(page), "roster.append") => {
+                    let mut head = RosterHead {
+                        epoch: page.epoch,
+                        seq: page.seq,
+                        head: page.head,
+                    };
+                    let record: AppendChange = serde_json::from_slice(&seen.body).unwrap();
+                    if let AppendChange::Change(change) = record {
+                        head.seq += 1;
+                        head.head = change.digest();
+                    }
+                    ok(&head)
+                }
                 (Some(_), "key.revoke") => {
                     let key = seen.path.split('/').nth_back(1);
                     ok(&json!({ "changed": true, "object": { "key": key } }))
@@ -150,7 +158,7 @@ async fn it_cannot_keep_its_removal_to_itself() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn its_word_is_not_enough_for_a_removal() {
+async fn its_word_is_not_enough_if_others_refuse() {
     let (home, node, _) = listening().await;
     let thief = Thief::join(&home).await;
     let done = node.json(INIT).await;
@@ -158,10 +166,17 @@ async fn its_word_is_not_enough_for_a_removal() {
     let laptop = laptop(&node).await;
     thief.steal(&home);
     home.refuses.store(true, Relaxed);
-    let revoke = ["fleet", "revoke", "phone", "--authority-key", key];
-    let revoke = [&["--context", "home"], &revoke[..]].concat();
-    let output = laptop.berth(&revoke).await;
-    assert_eq!(output.status.code(), Some(1));
-    let stdout = String::from_utf8(output.stdout).unwrap();
-    assert!(stdout.starts_with("only 1 of 2 nodes"), "{stdout}");
+    let spare = laptop.path("spare.pem");
+    let spare = spare.to_str().unwrap();
+    let removal = ["revoke", "phone"];
+    let addition = ["authority", "add", "spare", "--key-file", spare];
+    for change in [&removal[..], &addition] {
+        let change = [&["--context", "home", "fleet"], change].concat();
+        let output = laptop
+            .berth(&[&change[..], &["--authority-key", key]].concat())
+            .await;
+        assert_eq!(output.status.code(), Some(1), "{change:?}");
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        assert!(stdout.starts_with("only 1 of 2 nodes"), "{stdout}");
+    }
 }

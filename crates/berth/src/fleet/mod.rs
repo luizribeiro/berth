@@ -13,7 +13,7 @@ use berth_api::{
 };
 use berth_auth::{Signed, SoftwareKey};
 use berth_client::{Client, ClientError, Survey, Told};
-use berth_fleet_core::{ChainStore, InviteToken, Origin, Roster, RosterOp};
+use berth_fleet_core::{ChainStore, Change, InviteToken, Origin, Roster, RosterOp};
 use berth_types::{Name, NodeId, UnixMillis};
 use serde::Serialize;
 
@@ -235,7 +235,7 @@ fn next_change(
     chain: &ChainStore,
     authority: &SoftwareKey,
     op: RosterOp,
-) -> anyhow::Result<AppendChange> {
+) -> anyhow::Result<Signed<Change>> {
     // A clock that is behind must not date the change before the one that it follows.
     let last = chain.changes().last();
     let last = last.map(Signed::peek_unverified).transpose()?;
@@ -243,7 +243,7 @@ fn next_change(
     let change = chain.roster().next(op, at, Origin::Authority);
     let change = Signed::sign(&change, authority)?;
     chain.clone().append(change.clone())?;
-    Ok(AppendChange::Change(change))
+    Ok(change)
 }
 
 /// The roster by the word of every node, because the one that answers first can be the stolen one.
@@ -308,18 +308,31 @@ fn refusals(survey: &Survey, told: &Told) -> Vec<Refusal> {
     refused
 }
 
-/// Adds a change as an authority. Signs it again when another change was faster.
+/// What a change by an authority came to.
+struct Decided {
+    head: RosterHead,
+    accepted: Vec<NodeId>,
+    unreachable: Vec<UnreachableNode>,
+    refused: Vec<Refusal>,
+}
+
+/// Adds a change as an authority, by the word of every node and at every node, because the one that
+/// answers first can be the stolen one. Signs it again when another change was faster.
 async fn decide(
     client: &Client,
     authority: &SoftwareKey,
     op: &RosterOp,
-) -> anyhow::Result<RosterHead> {
+) -> anyhow::Result<Decided> {
     const ATTEMPTS: usize = 3;
     let mut attempt = 1;
     loop {
-        let chain = client.chain().await?;
-        let change = next_change(&chain, authority, op.clone())?;
-        match client.append(&change).await {
+        let survey = client.survey().await?;
+        let change = next_change(&survey.chain, authority, op.clone())?;
+        let head = head_with(&change)?;
+        match client
+            .tell(&survey, None, &[AppendChange::Change(change)])
+            .await
+        {
             Err(ClientError::Api(problem))
                 if attempt < ATTEMPTS
                     && matches!(
@@ -329,9 +342,30 @@ async fn decide(
             {
                 attempt += 1;
             }
-            appended => return Ok(appended?),
+            told => {
+                let told = told?;
+                let refused = refusals(&survey, &told);
+                let unreachable = silent(&survey);
+                output::unreachable(&unreachable);
+                return Ok(Decided {
+                    head,
+                    accepted: told.accepted,
+                    unreachable,
+                    refused,
+                });
+            }
         }
     }
+}
+
+/// Where the roster is once it has this change.
+fn head_with(change: &Signed<Change>) -> anyhow::Result<RosterHead> {
+    let content = change.peek_unverified()?;
+    Ok(RosterHead {
+        epoch: content.epoch,
+        seq: content.seq,
+        head: change.digest(),
+    })
 }
 
 /// Whether anybody could reach the home node with only what the roster says.

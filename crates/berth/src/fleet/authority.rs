@@ -1,18 +1,18 @@
 use std::path::PathBuf;
 
 use anyhow::bail;
-use berth_api::RosterHead;
+use berth_api::AppendChange;
 use berth_auth::{PublicKey, Signer as _, SoftwareKey};
 use berth_client::Client;
 use berth_fleet_core::{Assurance, ChainStore, RosterOp};
 use berth_types::Name;
 use serde_json::json;
 
-use super::{decide, next_change};
+use super::{Decided, decide, next_change, survey};
 use crate::{
     access::Protection,
     app::App,
-    exit::{not_found, usage},
+    exit::{failed, not_found, usage},
     keys::{self, AuthorityOption},
     output,
 };
@@ -67,7 +67,7 @@ pub async fn run(app: &App, command: Command) -> anyhow::Result<()> {
 }
 
 async fn add(app: &App, client: &Client, options: Add) -> anyhow::Result<()> {
-    let chain = client.chain().await?;
+    let chain = survey(client).await?.chain;
     let signer = options
         .signing
         .authority
@@ -87,20 +87,20 @@ async fn add(app: &App, client: &Client, options: Add) -> anyhow::Result<()> {
         assurance: options.assurance.into(),
     };
     if options.signing.print {
-        return output::json(&next_change(&chain, &signer, op)?);
+        let change = next_change(&chain, &signer, op)?;
+        return output::json(&AppendChange::Change(change));
     }
-    let head = decide(client, &signer, &op).await?;
-    print(app, "added", &options.name, key, head)?;
+    let decided = decide(client, &signer, &op).await?;
     if Assurance::from(options.assurance) == Assurance::Software
         && let Some(file) = options.key_file
     {
         output::note(format!("move the new key offline now: {}", file.display()));
     }
-    Ok(())
+    print(app, "added", &options.name, key, &decided)
 }
 
 async fn remove(app: &App, client: &Client, options: Remove) -> anyhow::Result<()> {
-    let chain = client.chain().await?;
+    let chain = survey(client).await?.chain;
     let known = chain.roster().authorities();
     let found = known.iter().find(|(key, authority)| {
         authority.name.as_str() == options.authority || key.to_string() == options.authority
@@ -116,11 +116,12 @@ async fn remove(app: &App, client: &Client, options: Remove) -> anyhow::Result<(
         .load(&app.contexts, chain.roster())?;
     let op = RosterOp::RemoveAuthority { key };
     if options.signing.print {
-        return output::json(&next_change(&chain, &signer, op)?);
+        let change = next_change(&chain, &signer, op)?;
+        return output::json(&AppendChange::Change(change));
     }
     keep_removals(client, &chain, &signer).await?;
-    let head = decide(client, &signer, &op).await?;
-    print(app, "removed", &name, key, head)
+    let decided = decide(client, &signer, &op).await?;
+    print(app, "removed", &name, key, &decided)
 }
 
 /// Takes into the chain what was removed next to it. A node that hears of a removal only after its
@@ -141,11 +142,30 @@ fn print(
     done: &str,
     name: &Name,
     key: PublicKey,
-    head: RosterHead,
+    decided: &Decided,
 ) -> anyhow::Result<()> {
+    let (accepted, refused) = (&decided.accepted, &decided.refused);
     if app.is_json() {
         let authority = json!({ "name": name, "key": key });
-        return output::json(&json!({ done: authority, "head": head }));
+        output::json(&json!({
+            done: authority,
+            "head": decided.head,
+            "accepted": accepted,
+            "unreachable": decided.unreachable,
+            "refused": refused,
+        }))?;
+    } else if refused.is_empty() {
+        output::line(format!("{done} the authority {name} ({key})"))?;
+    } else {
+        output::line(format!(
+            "only {} of {} nodes that answer {done} the authority {name} ({key})",
+            accepted.len(),
+            accepted.len() + refused.len(),
+        ))?;
     }
-    output::line(format!("{done} the authority {name} ({key})"))
+    // The one that took it can be the stolen one, which keeps it to itself.
+    if !refused.is_empty() {
+        return Err(failed());
+    }
+    Ok(())
 }

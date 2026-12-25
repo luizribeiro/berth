@@ -202,6 +202,51 @@ async fn a_lost_device_is_refused_by_every_node() {
     }
 }
 
+/// From the first command of a new fleet on, with what `berth fleet init` leaves on the device.
+#[tokio::test]
+#[ignore = "e2e"]
+async fn every_node_hears_who_decides_for_the_fleet() {
+    let options = |called: &str| InstanceOptions {
+        fake: true,
+        listen: true,
+        relay: false,
+        node_name: Some(called.into()),
+    };
+    let home = Instance::start(options("home")).await.unwrap();
+    let mut attic = Instance::start(options("attic")).await.unwrap();
+    let ok = async |at: &Instance, args: &[&str]| success(args, at.berth(args).await.unwrap());
+    let init = ["fleet", "init", "--user", "alice", "--device", "desk"];
+    ok(&home, &init).await;
+    let desk = async |args: &[&str]| {
+        let args = [&["--context", "home", "--output", "json"], args].concat();
+        serde_json::from_str::<serde_json::Value>(&ok(&home, &args).await).unwrap()
+    };
+    let invite = desk(&["fleet", "invite", "node"]).await;
+    let token = invite["token"].as_str().unwrap();
+    ok(&attic, &["fleet", "join", token]).await;
+    let authorities = async |node: &str| {
+        let fleet = desk(&["--via", node, "fleet", "status"]).await;
+        fleet["authorities"].as_array().unwrap().len()
+    };
+
+    let spare = home.state_dir().join("spare.pem");
+    let spare = spare.to_str().unwrap();
+    let add = ["fleet", "authority", "add", "spare", "--key-file", spare];
+    let added = desk(&add).await;
+    assert_eq!(added["refused"], serde_json::json!([]), "{added}");
+    assert_eq!(added["unreachable"], serde_json::json!([]), "{added}");
+    for node in ["home", "attic"] {
+        assert_eq!(authorities(node).await, 2, "{node}");
+    }
+
+    // Whoever takes a power away has to know which node may not have heard of it.
+    attic.stop_daemon().await.unwrap();
+    let remove = ["fleet", "authority", "remove", "spare"];
+    let removed = desk(&remove).await;
+    assert_eq!(removed["unreachable"][0]["name"], "attic", "{removed}");
+    assert_eq!(authorities("home").await, 1);
+}
+
 #[tokio::test]
 #[ignore = "e2e"]
 async fn a_request_for_one_node_is_worth_nothing_at_another() {
