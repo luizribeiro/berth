@@ -257,6 +257,27 @@ async fn nodes_that_dial_each_other_at_once_both_get_through() {
 }
 
 #[tokio::test]
+async fn a_node_without_an_address_takes_no_direct_connection() {
+    let fleet = new_fleet();
+    let closed = IrohConfig {
+        bind: None,
+        ..config(HOME)
+    };
+    let home = IrohTransport::bind(closed, Arc::new(NoHello), Some(fleet.admission()))
+        .await
+        .unwrap();
+    let mut to = addr(HOME, transport_key(HOME), &[]);
+    let ports = home.bound().await;
+    let port = ports.iter().find(|address| address.is_ipv4()).unwrap();
+    to.direct = vec![([127, 0, 0, 1], port.port()).into()];
+    let attic = start(&fleet, ATTIC).await;
+    let dialed = timeout(Duration::from_secs(1), dial(&attic.transport, &to)).await;
+    assert!(dialed.is_err(), "it got an answer");
+    // It can still dial out.
+    dial(&home, &attic.addr).await.unwrap();
+}
+
+#[tokio::test]
 async fn the_listener_says_who_opened_a_stream() {
     let fleet = new_fleet();
     let home = IrohTransport::bind(config(HOME), Arc::new(NoHello), Some(fleet.admission()))

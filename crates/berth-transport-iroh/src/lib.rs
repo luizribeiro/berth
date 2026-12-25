@@ -35,7 +35,8 @@ pub struct IrohConfig {
     pub key: SecretKey,
     pub relays: Vec<RelayRecord>,
     pub paths: PathPolicy,
-    /// All interfaces and a free port when absent. An endpoint that accepts connections warns then.
+    /// All interfaces and a free port when absent. Connections then have to come through a relay,
+    /// because nobody chose to open that port.
     pub bind: Option<SocketAddr>,
 }
 
@@ -68,7 +69,7 @@ impl IrohTransport {
         hello: Arc<dyn HelloSource>,
         admit: Option<Arc<dyn PeerAdmission>>,
     ) -> Result<Self, DialError> {
-        let is_open = config.bind.is_none();
+        let only_relayed = config.bind.is_none();
         let settings = Settings {
             key: config.key,
             paths: config.paths,
@@ -93,14 +94,7 @@ impl IrohTransport {
             async move { pool.close_idle().await }
         });
         if let Some(host) = host {
-            let addresses = endpoint.bound_sockets();
-            if is_open && !addresses.is_empty() {
-                tracing::warn!(
-                    ?addresses,
-                    "no address to listen on is configured, so peers may connect on all of them"
-                );
-            }
-            tasks.spawn(listen::run(endpoint, host));
+            tasks.spawn(listen::run(endpoint, only_relayed, host));
         }
         Ok(Self {
             links,

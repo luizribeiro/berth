@@ -1,14 +1,24 @@
 //! A relay on 127.0.0.1 that follows the files berthd writes for it.
 #![allow(clippy::unwrap_used)]
 
-use std::{net::SocketAddr, path::Path, sync::Arc, time::Duration};
+use std::{
+    net::{Ipv4Addr, SocketAddr},
+    path::Path,
+    sync::Arc,
+    time::Duration,
+};
 
 use berth_api::{RelayLimits, RelayServerSpec, RelayTls};
 use berth_fleet_core::{RelayRecord, Removed};
 use berth_transport::{
-    Connection, DialError, Incoming, NoHello, PathInfo, refusals_log, write_relay_files,
+    Connection, DialError, Incoming, NoHello, PathInfo, is_not_a_member, refusals_log,
+    write_relay_files,
 };
-use berth_transport_iroh::{IrohConfig, IrohTransport, PathPolicy, endpoint_key};
+use berth_transport_iroh::{
+    IrohConfig, IrohTransport,
+    PathPolicy::{self, RelayOnly},
+    endpoint_key,
+};
 use rustls::pki_types::{CertificateDer, ServerName};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -24,6 +34,7 @@ mod fleet;
 use fleet::{Fleet, addr, device, relay};
 
 const HOME: u8 = 1;
+const ATTIC: u8 = 2;
 const LAPTOP: u8 = 20;
 const DESKTOP: u8 = 21;
 
@@ -76,12 +87,23 @@ impl Running {
     }
 }
 
-async fn node(fleet: &Fleet, relays: &[RelayRecord]) -> IrohTransport {
+/// Home, which sends back whatever it gets.
+async fn node(fleet: &Fleet, relays: &[RelayRecord], paths: PathPolicy) -> IrohTransport {
+    start(fleet, HOME, relays, paths, None).await
+}
+
+async fn start(
+    fleet: &Fleet,
+    n: u8,
+    relays: &[RelayRecord],
+    paths: PathPolicy,
+    bind: Option<SocketAddr>,
+) -> IrohTransport {
     let config = IrohConfig {
-        key: [HOME; 32].into(),
+        key: [n; 32].into(),
         relays: relays.to_vec(),
-        paths: PathPolicy::RelayOnly,
-        bind: None,
+        paths,
+        bind,
     };
     let node = IrohTransport::bind(config, Arc::new(NoHello), Some(fleet.admission()))
         .await
@@ -98,12 +120,12 @@ async fn node(fleet: &Fleet, relays: &[RelayRecord]) -> IrohTransport {
     node
 }
 
-/// The endpoint of device `n`, which uses nothing but relays.
-async fn client(fleet: &Fleet, n: u8, relays: &[RelayRecord]) -> IrohTransport {
+/// The endpoint of device `n`.
+async fn client(fleet: &Fleet, n: u8, relays: &[RelayRecord], paths: PathPolicy) -> IrohTransport {
     let config = IrohConfig {
         key: [100 + n; 32].into(),
         relays: relays.to_vec(),
-        paths: PathPolicy::RelayOnly,
+        paths,
         bind: None,
     };
     IrohTransport::bind(config, Arc::new(fleet.device(n)), None)
@@ -131,7 +153,7 @@ async fn relay_refuses(fleet: &Fleet, relays: &[RelayRecord]) -> bool {
         // Two endpoints with one key would displace each other.
         key: [200; 32].into(),
         relays: relays.to_vec(),
-        paths: PathPolicy::RelayOnly,
+        paths: RelayOnly,
         bind: None,
     };
     let laptop = IrohTransport::bind(config, Arc::new(fleet.device(LAPTOP)), None)
@@ -158,9 +180,9 @@ async fn the_relay_follows_the_fleet() {
     let relays = [relay("rack", &spec.url)];
     write_relay_files(directory.path(), &spec, &fleet.chain()).unwrap();
     let running = Running::start(directory.path()).await;
-    let _home = node(&fleet, &relays).await;
+    let _home = node(&fleet, &relays, RelayOnly).await;
 
-    let laptop = client(&fleet, LAPTOP, &relays).await;
+    let laptop = client(&fleet, LAPTOP, &relays, RelayOnly).await;
     let connection = dial(&laptop, &relays).await.unwrap();
     echo(&*connection).await.unwrap();
     let url = format!("{}/", spec.url);
@@ -177,10 +199,73 @@ async fn the_relay_follows_the_fleet() {
     let log = std::fs::read_to_string(refusals_log(directory.path())).unwrap();
     assert!(!log.is_empty());
 
-    let desktop = client(&fleet, DESKTOP, &relays).await;
+    let desktop = client(&fleet, DESKTOP, &relays, RelayOnly).await;
     echo(&*dial(&desktop, &relays).await.unwrap())
         .await
         .unwrap();
+    running.stop().await;
+}
+
+/// Otherwise a node that only has a relay cannot leave a fleet that removed it while it was off.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_removed_node_hears_that_from_the_relay() {
+    let fleet = new_fleet();
+    let directory = tempfile::tempdir().unwrap();
+    let spec = plain(free_address());
+    let relays = [relay("rack", &spec.url)];
+    fleet.add_node(ATTIC, endpoint_key(&[ATTIC; 32]), 60);
+    fleet.bury(Removed::Node(fleet::node(ATTIC)));
+    write_relay_files(directory.path(), &spec, &fleet.chain()).unwrap();
+    let running = Running::start(directory.path()).await;
+    let _home = node(&fleet, &relays, RelayOnly).await;
+    let attic = start(&fleet, ATTIC, &relays, RelayOnly, None).await;
+    let Err(DialError::NotAdmitted(reason)) = dial(&attic, &relays).await else {
+        panic!("a removed node has to hear that it is removed");
+    };
+    assert!(reason.contains(&relays[0].url), "{reason}");
+    assert!(is_not_a_member(&reason), "{reason}");
+    running.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_node_without_an_address_is_reached_through_its_relay() {
+    let fleet = new_fleet();
+    let directory = tempfile::tempdir().unwrap();
+    let spec = plain(free_address());
+    let relays = [relay("rack", &spec.url)];
+    write_relay_files(directory.path(), &spec, &fleet.chain()).unwrap();
+    let running = Running::start(directory.path()).await;
+    let home = node(&fleet, &relays, PathPolicy::Any).await;
+
+    // Whoever knows a port of the node tries that one and the relay at the same time.
+    let ports = home.bound().await;
+    let port = ports.iter().find(|address| address.is_ipv4()).unwrap();
+    let mut to = addr(HOME, endpoint_key(&[HOME; 32]), &relays);
+    to.direct = vec![(Ipv4Addr::LOCALHOST, port.port()).into()];
+    let laptop = client(&fleet, LAPTOP, &relays, PathPolicy::Any).await;
+    let connection = laptop.dialer().dial(&to).await.unwrap();
+    echo(&*connection).await.unwrap();
+    running.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn nodes_that_found_a_direct_path_reach_each_other_both_ways() {
+    let fleet = new_fleet();
+    fleet.add_node(ATTIC, endpoint_key(&[ATTIC; 32]), 40);
+    let directory = tempfile::tempdir().unwrap();
+    let spec = plain(free_address());
+    let relays = [relay("rack", &spec.url)];
+    write_relay_files(directory.path(), &spec, &fleet.chain()).unwrap();
+    let running = Running::start(directory.path()).await;
+    let bind = Some((Ipv4Addr::UNSPECIFIED, 0).into());
+    let home = start(&fleet, HOME, &relays, PathPolicy::Any, bind).await;
+    let attic = start(&fleet, ATTIC, &relays, PathPolicy::Any, None).await;
+
+    let to_home = dial(&attic, &relays).await.unwrap();
+    until(async || to_home.path() == PathInfo::Direct).await;
+    let to = addr(ATTIC, endpoint_key(&[ATTIC; 32]), &relays);
+    let to_attic = home.dialer().dial(&to).await.unwrap();
+    echo(&*to_attic).await.unwrap();
     running.stop().await;
 }
 

@@ -10,7 +10,7 @@ use berth_transport::{Incoming, Listener, PeerAdmission, PeerIdentity, Visit};
 use berth_types::NodeId;
 use iroh::{
     Endpoint,
-    endpoint::{Connection, WeakConnectionHandle},
+    endpoint::{Connection, IncomingAddr, WeakConnectionHandle},
 };
 use tokio::{
     sync::{Semaphore, mpsc, watch},
@@ -59,7 +59,7 @@ impl Listener for Door {
 }
 
 /// Accepts connections until the endpoint closes.
-pub(crate) async fn run(endpoint: Endpoint, host: Arc<Host>) {
+pub(crate) async fn run(endpoint: Endpoint, only_relayed: bool, host: Arc<Host>) {
     let strangers = Arc::new(Semaphore::new(STRANGERS));
     let mut connections = JoinSet::new();
     loop {
@@ -68,6 +68,11 @@ pub(crate) async fn run(endpoint: Endpoint, host: Arc<Host>) {
             Some(_) = connections.join_next() => continue,
         };
         let Some(incoming) = incoming else { break };
+        if only_relayed && !matches!(incoming.remote_addr(), IncomingAddr::Relay { .. }) {
+            // A refusal would end the attempt, which goes on through the relay.
+            incoming.ignore();
+            continue;
+        }
         if strangers.available_permits() < STRANGERS - CROWDED && !incoming.remote_addr_validated()
         {
             // Fails only for an address that is validated.
