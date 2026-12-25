@@ -3,7 +3,7 @@
 use berth_api::{Problem, ProblemCode};
 use berth_privd_proto::MAX_SEED;
 use berth_spec::CloudInitSpec;
-use berth_types::GuestMetadata;
+use berth_types::{GuestMetadata, Name};
 use serde::Serialize;
 
 use crate::iso;
@@ -31,6 +31,7 @@ struct User<'a> {
     shell: &'a str,
     sudo: &'a str,
     lock_passwd: bool,
+    hashed_passwd: &'a str,
     ssh_authorized_keys: &'a [String],
 }
 
@@ -90,9 +91,11 @@ fn cloud_config(metadata: &GuestMetadata, spec: &CloudInitSpec) -> Result<String
     let users: Vec<User> = user
         .map(|user| User {
             name: user.as_str(),
-            shell: "/bin/bash",
+            shell: "",
             sudo: "ALL=(ALL) NOPASSWD:ALL",
-            lock_passwd: true,
+            // No password fits, and a locked account would refuse keys as well on Alpine.
+            lock_passwd: false,
+            hashed_passwd: "*",
             ssh_authorized_keys: keys,
         })
         .into_iter()
@@ -101,7 +104,36 @@ fn cloud_config(metadata: &GuestMetadata, spec: &CloudInitSpec) -> Result<String
         ssh_authorized_keys: if users.is_empty() { keys } else { &[] },
         users: &users,
     })?;
-    Ok(format!("#cloud-config\n{config}\n"))
+    let Some(user) = user else {
+        return Ok(format!("#cloud-config\n{config}\n"));
+    };
+    // In a text a quotation mark has a backslash before it, so this is the user's.
+    let config = plain(&config).replacen(r#""shell":"""#, &of_distro(user), 1);
+    Ok(format!("## template: jinja\n#cloud-config\n{config}\n"))
+}
+
+/// Alpine has no other shell, and doas in place of sudo. What `useradd` takes by itself is less than
+/// bash everywhere else.
+fn of_distro(user: &Name) -> String {
+    let alpine = format!(r#""shell":"/bin/ash","doas":["permit nopass {user}"]"#);
+    format!(
+        r#"{{% if v1.distro == 'alpine' %}}{alpine}{{% else %}}"shell":"/bin/bash"{{% endif %}}"#
+    )
+}
+
+/// The same JSON, without anything that a template could begin with.
+fn plain(json: &str) -> String {
+    let mut text = String::with_capacity(json.len());
+    let mut rest = json.chars().peekable();
+    while let Some(c) = rest.next() {
+        // Outside of strings a brace never comes before one of these.
+        if c == '{' && matches!(rest.peek(), Some('{' | '%' | '#')) {
+            text.push_str("\\u007b");
+        } else {
+            text.push(c);
+        }
+    }
+    text
 }
 
 #[cfg(test)]
@@ -140,6 +172,38 @@ mod tests {
         };
         let (meta_data, user_data) = files(&spec);
         insta::assert_snapshot!(format!("{meta_data}\n---\n{user_data}"));
+    }
+
+    #[test]
+    fn a_key_is_no_part_of_the_template() {
+        let key = "ssh-ed25519 AAAA {{{%{# \"shell\":\"\" #}%}}} x";
+        let spec = CloudInitSpec {
+            user: Some("luca".parse().unwrap()),
+            ssh_authorized_keys: vec![key.into()],
+            ..CloudInitSpec::default()
+        };
+        let text = cloud_config(&metadata(), &spec).unwrap();
+        let config = text.strip_prefix("## template: jinja\n#cloud-config\n");
+        let (before, config) = config.unwrap().split_once("{% if ").unwrap();
+        let (condition, config) = config.split_once(" %}").unwrap();
+        assert_eq!(condition, "v1.distro == 'alpine'");
+        let (alpine, config) = config.split_once("{% else %}").unwrap();
+        let (others, after) = config.split_once("{% endif %}").unwrap();
+        let rule = serde_json::json!(["permit nopass luca"]);
+        for (part, shell, doas) in [
+            (alpine, "/bin/ash", rule),
+            (others, "/bin/bash", serde_json::Value::Null),
+        ] {
+            let config = format!("{before}{part}{after}");
+            for begins in ["{{", "{%", "{#"] {
+                assert!(!config.contains(begins), "{config}");
+            }
+            let config: serde_json::Value = serde_json::from_str(&config).unwrap();
+            let user = &config["users"][0];
+            assert_eq!(user["ssh_authorized_keys"], serde_json::json!([key]));
+            assert_eq!(user["shell"], shell);
+            assert_eq!(user["doas"], doas);
+        }
     }
 
     #[test]

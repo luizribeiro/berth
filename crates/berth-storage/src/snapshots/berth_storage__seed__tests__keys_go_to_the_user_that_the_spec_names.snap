@@ -4,5 +4,6 @@ expression: "format!(\"{meta_data}\\n---\\n{user_data}\")"
 ---
 {"instance-id":"018bcfe5-6800-7707-8707-070707070707","local-hostname":"db.example.net"}
 ---
+## template: jinja
 #cloud-config
-{"users":[{"name":"luca","shell":"/bin/bash","sudo":"ALL=(ALL) NOPASSWD:ALL","lock_passwd":true,"ssh_authorized_keys":["ssh-ed25519 AAAA somebody's \"key\": # {x}"]}]}
+{"users":[{"name":"luca",{% if v1.distro == 'alpine' %}"shell":"/bin/ash","doas":["permit nopass luca"]{% else %}"shell":"/bin/bash"{% endif %},"sudo":"ALL=(ALL) NOPASSWD:ALL","lock_passwd":false,"hashed_passwd":"*","ssh_authorized_keys":["ssh-ed25519 AAAA somebody's \"key\": # {x}"]}]}
