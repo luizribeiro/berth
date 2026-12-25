@@ -8,7 +8,7 @@ use berth_types::{Blake3, Epoch, FleetId, InviteId, Name, NodeId, UnixMillis};
 
 use crate::{
     Assurance, Authority, Change, Genesis, HelloAudience, HelloSigner, MAX_HELLO_LIFETIME,
-    NodeRecord, Origin, PeerHello, RelayRecord, Removed, RosterOp, Tombstone,
+    NodeRecord, Origin, PassiveObject, PeerHello, RelayRecord, Removed, RosterOp, Tombstone,
     state::{Spent, State, outdated},
 };
 
@@ -149,10 +149,14 @@ impl Roster {
         if gives && self.view.policy.unknown().next().is_some() {
             return Err(RosterError::Outdated);
         }
-        if let RosterOp::PutPolicy(object) = op {
-            // What is unknown is only taken over from others.
-            let spec = object.spec()?;
-            (self.chain.policy).check(&object.name, &spec, &self.chain.facts)?;
+        // What is unknown is only taken over from others.
+        match op {
+            RosterOp::PutPolicy(object) => {
+                let spec = object.spec()?;
+                (self.chain.policy).check(&object.name, &spec, &self.chain.facts)?;
+            }
+            RosterOp::PutPassive(_) => return Err(RosterError::Outdated),
+            _ => {}
         }
         match op {
             RosterOp::AddNode { .. } | RosterOp::AddKey { .. } => {
@@ -213,6 +217,11 @@ impl Roster {
 
     pub fn node(&self, id: &NodeId) -> Option<&NodeRecord> {
         self.view.nodes.get(id)
+    }
+
+    /// Objects of kinds that only a newer version knows. None of them is about rights.
+    pub fn unread(&self) -> impl Iterator<Item = &PassiveObject> {
+        self.view.passive.values()
     }
 
     pub fn relays(&self) -> impl Iterator<Item = &RelayRecord> {

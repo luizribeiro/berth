@@ -12,8 +12,8 @@ use data_encoding::HEXLOWER;
 
 use crate::{
     Assurance, Capacity, Change, Genesis, HelloAudience, HelloSigner, InviteAccept, InviteGrant,
-    InviteKind, KeyBinding, KeyEvidence, KeyGrant, NodeAdvert, NodeRecord, Origin, PeerHello,
-    RelayRecord, Removed, Reservation, RosterOp, Tombstone, VmRecord,
+    InviteKind, KeyBinding, KeyEvidence, KeyGrant, NodeAdvert, NodeRecord, Origin, PassiveObject,
+    PeerHello, RelayRecord, Removed, Reservation, RosterOp, Tombstone, VmRecord,
     testing::{
         ALICE, ATTIC, CI, HOME, LATER, NOW, ROOT, accept_node, add_key, device, invite, name, node,
         node_invite, public, put_user, record, sign, token, vm, vm_record,
@@ -163,6 +163,17 @@ fn changes() {
         RosterOp::DeletePolicy {
             kind: PolicyKind::User,
             name: name("alice"),
+        },
+        RosterOp::PutPassive(Box::new(PassiveObject {
+            kind: name("template"),
+            name: name("web"),
+            labels: labels(),
+            managed_by: Some(name("nix")),
+            spec_json: b"{}".to_vec(),
+        })),
+        RosterOp::DropPassive {
+            kind: name("template"),
+            name: name("web"),
         },
     ];
     let mut out = String::new();

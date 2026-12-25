@@ -8,7 +8,7 @@ use berth_types::{Blake3, Epoch, FleetId, InviteId, Labels, Name, NodeId, UnixMi
 
 use crate::{
     Assurance, Change, Genesis, InviteGrant, InviteKind, KeyEvidence, KeyGrant, KeyOwner,
-    NodeRecord, RelayRecord, Removed, RosterError, RosterOp, Tombstone,
+    NodeRecord, PassiveObject, RelayRecord, Removed, RosterError, RosterOp, Tombstone,
 };
 
 const DEFAULT_PROJECT: &str = "default";
@@ -51,6 +51,8 @@ pub(crate) struct State {
     /// Revoked keys whose name went to another key. An old approval must not bring them back.
     pub replaced: BTreeSet<SignerId>,
     pub policy: Policy,
+    /// By kind and name. This version reads none of them.
+    pub passive: BTreeMap<(Name, Name), PassiveObject>,
 }
 
 /// Who signed a change, as far as the rules care. A home node can be an authority as well.
@@ -118,6 +120,7 @@ impl State {
             invites: BTreeMap::new(),
             replaced: BTreeSet::new(),
             policy,
+            passive: BTreeMap::new(),
         })
     }
 
@@ -208,7 +211,9 @@ impl State {
             | RosterOp::SetRelay(_)
             | RosterOp::DropRelay { .. }
             | RosterOp::PutPolicy(_)
-            | RosterOp::DeletePolicy { .. } => by.home,
+            | RosterOp::DeletePolicy { .. }
+            | RosterOp::PutPassive(_)
+            | RosterOp::DropPassive { .. } => by.home,
         };
         if !allowed {
             return Err(RosterError::NotAllowed);
@@ -309,6 +314,22 @@ impl State {
                 }
                 self.policy.check_delete(kind, &name)?;
                 self.policy.delete(kind, &name);
+            }
+            RosterOp::PutPassive(object) => {
+                if object.is_a_right() {
+                    return Err(RosterError::Policy(PolicyError::Invalid {
+                        field: "kind",
+                        reason: "it is about rights, which nobody may skip",
+                    }));
+                }
+                let key = (object.kind.clone(), object.name.clone());
+                self.passive.insert(key, *object);
+            }
+            RosterOp::DropPassive { kind, name } => {
+                let key = (kind, name);
+                if self.passive.remove(&key).is_none() {
+                    return Err(unknown(&format_args!("{} {}", key.0, key.1)));
+                }
             }
         }
         Ok(())
@@ -1567,6 +1588,73 @@ mod tests {
             spec_json: spec_json.into(),
             resolved_json: Vec::new(),
         }))
+    }
+
+    fn passive(kind: &str, called: &str, spec_json: &[u8]) -> RosterOp {
+        RosterOp::PutPassive(Box::new(PassiveObject {
+            kind: name(kind),
+            name: name(called),
+            labels: Labels::default(),
+            managed_by: None,
+            spec_json: spec_json.into(),
+        }))
+    }
+
+    #[test]
+    fn an_object_without_rights_does_not_hide_what_comes_after_it() {
+        let mut lab = Lab::new();
+        let user = PolicySpec::User(UserSpec::default());
+        lab.push(HOME, put("alice", &user));
+        let grant = device("alice", "alice-phone", 30);
+        let binding = lab.binding(ROOT, &grant);
+        lab.push(HOME, add_key(&grant, binding));
+        let alice = device_id(30);
+        let phone = name("alice-phone");
+        assert!(!lab.roster().policy().devices[&phone].revoked);
+
+        let before = lab.roster().policy().clone();
+        for spec in [&b"{}"[..], br#"{"later":1}"#, b"\xff not JSON"] {
+            lab.push(HOME, passive("template", "web", spec));
+        }
+        lab.push(HOME, passive("theme", "web", b"{}"));
+        assert_eq!(*lab.roster().policy(), before);
+        let kinds: Vec<_> = lab.roster().unread().map(|o| o.kind.as_str()).collect();
+        assert_eq!(kinds, ["template", "theme"]);
+
+        lab.push(HOME, RosterOp::RevokeKey { id: alice });
+        assert!(lab.roster().policy().devices[&phone].revoked);
+        let gone = || RosterOp::DropPassive {
+            kind: name("theme"),
+            name: name("web"),
+        };
+        lab.push(HOME, gone());
+        assert_eq!(lab.roster().unread().count(), 1);
+        assert_eq!(
+            lab.0.append(sign(HOME, &lab.change(gone()))),
+            Err(RosterError::Unknown("theme web".into()))
+        );
+    }
+
+    #[test]
+    fn nobody_can_hide_a_right_among_the_objects_without() {
+        for kind in PolicyKind::ALL {
+            let mut lab = Lab::new();
+            let change = lab.change(passive(kind.key(), "web", b"{}"));
+            let result = lab.0.append(sign(HOME, &change));
+            assert!(matches!(result, Err(RosterError::Policy(_))), "{kind}");
+        }
+        let mut lab = Lab::new();
+        let change = lab.change(passive("template", "web", b"{}"));
+        // An authority that is not the home cannot, and neither can a home that would not know
+        // what it signs.
+        assert_eq!(
+            lab.0.append(sign(ROOT, &change)),
+            Err(RosterError::NotAllowed)
+        );
+        assert_eq!(
+            lab.roster().check(&change.op, NOW),
+            Err(RosterError::Outdated)
+        );
     }
 
     #[test]

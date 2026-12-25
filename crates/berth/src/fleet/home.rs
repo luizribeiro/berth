@@ -275,5 +275,7 @@ fn describe(op: &RosterOp) -> String {
         RosterOp::DropRelay { name } => format!("remove the relay {name}"),
         RosterOp::PutPolicy(object) => format!("set the {} {}", object.kind, object.name),
         RosterOp::DeletePolicy { kind, name } => format!("delete the {kind} {name}"),
+        RosterOp::PutPassive(object) => format!("set the {} {}", object.kind, object.name),
+        RosterOp::DropPassive { kind, name } => format!("delete the {kind} {name}"),
     }
 }

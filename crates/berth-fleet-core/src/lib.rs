@@ -18,8 +18,8 @@ mod vectors;
 
 pub use chain::{ChainStore, Followed, follow};
 pub use change::{
-    Assurance, Change, Genesis, KeyBinding, KeyEvidence, KeyGrant, KeyOwner, Origin, Removed,
-    RosterOp, Tombstone,
+    Assurance, Change, Genesis, KeyBinding, KeyEvidence, KeyGrant, KeyOwner, Origin, PassiveObject,
+    Removed, RosterOp, Tombstone,
 };
 pub use coordinator::{
     CommitReply, Coordinator, CoordinatorIn, CoordinatorOut, Lost, MAX_ALTERNATES, OutcomeReply,

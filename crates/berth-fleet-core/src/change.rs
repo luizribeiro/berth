@@ -131,6 +131,31 @@ pub enum RosterOp {
         kind: PolicyKind,
         name: Name,
     },
+    PutPassive(Box<PassiveObject>),
+    DropPassive {
+        kind: Name,
+        name: Name,
+    },
+}
+
+/// An object that gives and takes no rights. A version that does not know the kind goes on without
+/// it, so a kind may only be added here if missing it never lets anybody do more. Everything else
+/// is a [`PolicyKind`], and a version that does not know that one stops.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PassiveObject {
+    pub kind: Name,
+    pub name: Name,
+    pub labels: Labels,
+    pub managed_by: Option<Name>,
+    /// Exact JSON bytes, for the same reason as in [`PolicyObject`].
+    pub spec_json: Vec<u8>,
+}
+
+impl PassiveObject {
+    /// A right in this form would be skipped by whoever has to enforce it.
+    pub(crate) fn is_a_right(&self) -> bool {
+        self.kind.as_str().parse::<PolicyKind>().is_ok()
+    }
 }
 
 impl RosterOp {
