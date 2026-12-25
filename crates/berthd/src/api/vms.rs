@@ -115,6 +115,13 @@ async fn delete(
     query: DeleteVmQuery,
     _: NoBody,
 ) -> Result<Operation, Problem> {
+    if query.keep_volumes && call.guest()?.is_some() {
+        let vm = call.found()?;
+        call.screen(vm).await?;
+        let detail = "the disks of a VM that a guest made go with it, or no grant would count them";
+        let denied = Denied::new(DenyCode::GuestNever, detail);
+        return Err(call.deny(vm, denied).await?);
+    }
     let permit = call.permit_found().await?;
     let options = DeleteOptions {
         power_off: query.force,

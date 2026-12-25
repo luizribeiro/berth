@@ -89,6 +89,26 @@ async fn a_guest_creates_vms_until_its_grant_is_used_up() {
     }
 }
 
+/// It would belong to the project and count against no grant, so a guest could fill the pool one VM
+/// after the other.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_guest_cannot_leave_disks_behind() {
+    let world = World::with_ledger().await;
+    let guest = granted(&world).await;
+    let first = created(&world, guest, "first").await;
+    let path = format!("/v1/vms/{}?force=true&keepVolumes=true", first.metadata.id);
+    let refused = world.send(guest, request("DELETE", &path, &Value::Null));
+    assert_eq!(refused.await.status, StatusCode::FORBIDDEN);
+    let last = refusals(&world).await.pop();
+    assert_eq!(last, Some(("vm.delete".to_owned(), DenyCode::GuestNever)));
+    let records = world.audit().await.into_iter();
+    let deletions = records.filter(|record| record.op == "vm.delete");
+    assert_eq!(deletions.count(), 1, "nothing says that it was allowed");
+    // Whoever is no guest answers for the space.
+    let deleted = world.send(root(), request("DELETE", &path, &Value::Null));
+    assert!(deleted.await.status.is_success());
+}
+
 /// How full the nodes are is not for everybody who may talk to berth.
 #[tokio::test(flavor = "multi_thread")]
 async fn no_node_is_asked_about_a_vm_that_a_grant_has_no_room_for() {
