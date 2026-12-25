@@ -2,13 +2,15 @@
 
 use std::{
     collections::BTreeSet,
-    fs::File,
-    io::ErrorKind,
+    fs::{File, Metadata},
+    io::{self, ErrorKind},
+    ops::RangeInclusive,
     os::{
         fd::AsFd,
         unix::fs::{MetadataExt, PermissionsExt},
     },
     path::Path,
+    sync::Arc,
 };
 
 use berth_privd_proto::HostMode;
@@ -20,8 +22,7 @@ use rustix::{
 
 use crate::{HostError, Paths, error::Context, files};
 
-pub(crate) const FIRST_UID: u32 = 900_000;
-pub(crate) const LAST_UID: u32 = 965_535;
+const VM_UIDS: RangeInclusive<u32> = 900_000..=965_535;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Owner {
@@ -29,11 +30,34 @@ pub(crate) struct Owner {
     pub gid: u32,
 }
 
+/// The part that only root can do.
+pub(crate) trait Chown: Send + Sync {
+    fn set(&self, file: &File, owner: Owner) -> io::Result<()>;
+    fn get(&self, metadata: &Metadata) -> Owner;
+}
+
+struct Kernel;
+
+impl Chown for Kernel {
+    fn set(&self, file: &File, owner: Owner) -> io::Result<()> {
+        let (uid, gid) = (Uid::from_raw(owner.uid), Gid::from_raw(owner.gid));
+        rustix::fs::fchown(file.as_fd(), Some(uid), Some(gid)).map_err(Into::into)
+    }
+
+    fn get(&self, metadata: &Metadata) -> Owner {
+        Owner {
+            uid: metadata.uid(),
+            gid: metadata.gid(),
+        }
+    }
+}
+
 /// Gives files away in system mode. In user mode everything already belongs to the user.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(crate) struct Ownership {
     mode: HostMode,
-    chown: fn(&File, Owner) -> std::io::Result<()>,
+    owners: Arc<dyn Chown>,
+    pub vm_uids: RangeInclusive<u32>,
     allowed_bits: u32,
 }
 
@@ -41,10 +65,8 @@ impl Ownership {
     pub fn new(mode: HostMode) -> Self {
         Self {
             mode,
-            chown: |file, owner| {
-                let (uid, gid) = (Uid::from_raw(owner.uid), Gid::from_raw(owner.gid));
-                rustix::fs::fchown(file.as_fd(), Some(uid), Some(gid)).map_err(Into::into)
-            },
+            owners: Arc::new(Kernel),
+            vm_uids: VM_UIDS,
             allowed_bits: 0o7777,
         }
     }
@@ -52,11 +74,11 @@ impl Ownership {
     /// Tests of system mode run without the privilege to change owners, and the Nix sandbox also
     /// refuses the setgid bit.
     #[cfg(test)]
-    pub fn pretend(mode: HostMode) -> Self {
+    pub fn pretend(mode: HostMode, owners: Arc<dyn Chown>) -> Self {
         Self {
-            mode,
-            chown: |_, _| Ok(()),
+            owners,
             allowed_bits: 0o777,
+            ..Self::new(mode)
         }
     }
 
@@ -64,7 +86,9 @@ impl Ownership {
         if self.mode == HostMode::User {
             return Ok(());
         }
-        (self.chown)(file, owner).context("changing the owner of", name.display())
+        self.owners
+            .set(file, owner)
+            .context("changing the owner of", name.display())
     }
 
     /// Creates a directory if needed. In user mode only the user may enter.
@@ -78,8 +102,7 @@ impl Ownership {
         let current = directory.metadata().context("reading", path.display())?;
         // A change of owner drops the setgid bit for a moment, in which a file created by a process
         // that is already running would get the wrong group. So nothing that is right is touched.
-        let to_give = self.mode == HostMode::System
-            && (current.uid(), current.gid()) != (owner.uid, owner.gid);
+        let to_give = self.mode == HostMode::System && self.owners.get(&current) != owner;
         if to_give {
             self.give(&directory, owner, path)?;
         }
@@ -166,7 +189,7 @@ pub(crate) fn allocate(
     }
     let uid = match paths.mode() {
         HostMode::User => me().uid,
-        HostMode::System => match free_uid(paths)? {
+        HostMode::System => match free_uid(paths, ownership)? {
             Some(uid) => uid,
             None => return Ok(None),
         },
@@ -181,7 +204,7 @@ pub(crate) fn allocate(
 
 /// A number is taken while a VM or any volume carries it, so a new VM never finds itself the owner
 /// of an old one's disk.
-fn free_uid(paths: &Paths) -> Result<Option<u32>, HostError> {
+fn free_uid(paths: &Paths, ownership: &Ownership) -> Result<Option<u32>, HostError> {
     let mut taken = BTreeSet::new();
     for vm in files::entries::<VmId>(&paths.vms())? {
         taken.extend(vm_uid(paths, &vm)?);
@@ -190,10 +213,10 @@ fn free_uid(paths: &Paths) -> Result<Option<u32>, HostError> {
         for volume in files::entries::<VolumeId>(&paths.volumes(&pool))? {
             let path = paths.volume(&pool, &volume);
             let metadata = path.symlink_metadata().context("reading", path.display())?;
-            taken.insert(metadata.uid());
+            taken.insert(ownership.owners.get(&metadata).uid);
         }
     }
-    Ok((FIRST_UID..=LAST_UID).find(|uid| !taken.contains(uid)))
+    Ok(ownership.vm_uids.clone().find(|uid| !taken.contains(uid)))
 }
 
 /// The directories that must exist before the first request. In system mode only root could make

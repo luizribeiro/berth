@@ -3,8 +3,10 @@
 
 use std::{
     collections::BTreeMap,
-    os::unix::fs::{PermissionsExt, symlink},
+    fs::{File, Metadata},
+    os::unix::fs::{MetadataExt, PermissionsExt, symlink},
     path::{Path, PathBuf},
+    sync::{Arc, Mutex},
 };
 
 use berth_privd_proto::{
@@ -21,11 +23,30 @@ use tempfile::TempDir;
 
 use crate::{
     Bundle, Executor, MemoryUnits, Paths, Programs, StartRecord, UnitKind, accounts,
-    accounts::Ownership, read_launch, read_stop_request, render_units, runtime, write_exit,
-    write_start,
+    accounts::{Chown, Owner, Ownership},
+    read_launch, read_stop_request, render_units, runtime, write_exit, write_start,
 };
 
 const IMAGE: &[u8] = b"pretend this is a disk image";
+
+/// Remembers owners by inode, because only root can change them.
+#[derive(Default)]
+struct Owners(Mutex<BTreeMap<u64, Owner>>);
+
+impl Chown for Owners {
+    fn set(&self, file: &File, owner: Owner) -> std::io::Result<()> {
+        self.0.lock().unwrap().insert(file.metadata()?.ino(), owner);
+        Ok(())
+    }
+
+    fn get(&self, metadata: &Metadata) -> Owner {
+        let owners = self.0.lock().unwrap();
+        owners.get(&metadata.ino()).copied().unwrap_or(Owner {
+            uid: metadata.uid(),
+            gid: metadata.gid(),
+        })
+    }
+}
 
 struct Host {
     root: TempDir,
@@ -43,7 +64,7 @@ fn paths(mode: HostMode, root: &Path) -> Paths {
 fn executor(mode: HostMode, root: &Path, bundle: Bundle) -> Executor<MemoryUnits> {
     let mut executor = Executor::new(paths(mode, root), bundle, MemoryUnits::default())
         .with_storage_roots(vec![root.join("srv")]);
-    executor.ownership = Ownership::pretend(mode);
+    executor.ownership = Ownership::pretend(mode, Arc::new(Owners::default()));
     executor
 }
 
@@ -568,7 +589,7 @@ fn an_interrupted_volume_is_made_again() {
 
 #[test]
 fn copies_keep_their_holes() {
-    use std::os::unix::fs::{FileExt, MetadataExt};
+    use std::os::unix::fs::FileExt;
     let host = Host::new(HostMode::User);
     host.define(1);
     host.ok(VolumeOp::CreateBlank {
@@ -766,6 +787,33 @@ fn every_vm_gets_an_account_of_its_own() {
         user.ok(CoreRequest::AllocateUid { vm: vm(1) }),
         HostReply::Uid(own)
     );
+}
+
+#[test]
+fn an_account_is_taken_as_long_as_a_volume_carries_it() {
+    let mut host = Host::new(HostMode::System);
+    host.executor.ownership.vm_uids = 900_000..=900_002;
+    host.define(1);
+    for n in [2, 3] {
+        host.ok(CoreRequest::AllocateUid { vm: vm(n) });
+    }
+    let allocate = CoreRequest::AllocateUid { vm: vm(4) };
+    assert_eq!(host.refused(allocate.clone()), RefusalKind::NoSpace);
+    host.call(CoreRequest::Forget { vm: vm(2) }).unwrap();
+
+    // Without their records nobody knows whose volumes these are.
+    let volumes = [1, 101, 201].map(|n| host.paths().volume(&pool(), &id(n)));
+    for volume in &volumes {
+        std::fs::remove_file(volume.with_extension("toml")).unwrap();
+    }
+    host.call(CoreRequest::Forget { vm: vm(1) }).unwrap();
+    assert_eq!(host.ok(allocate), HostReply::Uid(900_001));
+    let allocate = CoreRequest::AllocateUid { vm: vm(5) };
+    assert_eq!(host.refused(allocate.clone()), RefusalKind::NoSpace);
+    for volume in &volumes {
+        std::fs::remove_file(volume).unwrap();
+    }
+    assert_eq!(host.ok(allocate), HostReply::Uid(900_000));
 }
 
 #[test]
