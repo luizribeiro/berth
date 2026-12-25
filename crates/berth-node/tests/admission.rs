@@ -24,8 +24,8 @@ use berth_service::{
 use berth_spec::{CompleteSpec, VmPhase};
 use berth_store::Tx;
 use berth_types::{
-    Bytes64, GiB, Incarnation, Labels, LeaseId, MiB, Millis, Name, SettingOrigin, UnixMillis, VmId,
-    VmRef,
+    Bytes64, GiB, Incarnation, Labels, LeaseId, MiB, Millis, Name, ObjectId, SettingOrigin,
+    UnixMillis, VmId, VmRef,
 };
 use serde_json::json;
 
@@ -763,7 +763,7 @@ fn with_grant(policy: &Policy, holder: VmId, node: berth_types::NodeId) -> Polic
         resolved,
     };
     let object = PolicyObject::new(name("agents"), Labels::default(), None, &grant).unwrap();
-    policy.put(&object, grant, UnixMillis(1));
+    policy.put(&object, grant, ObjectId::DRAFT, UnixMillis(1));
     policy
 }
 

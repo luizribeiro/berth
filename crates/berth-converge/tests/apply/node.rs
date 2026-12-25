@@ -19,7 +19,7 @@ use berth_client::{Client, ConnectOptions, Context, KeyKind, KeyRef, RequestSign
 use berth_fleet_core::NodeAddr;
 use berth_spec::VmSpec;
 use berth_transport::{MemoryTransport, ServerLimits, serve};
-use berth_types::{FleetId, Labels, Name, NodeId, Sha256, UnixMillis, VmId};
+use berth_types::{FleetId, Labels, Name, NodeId, ObjectId, Sha256, UnixMillis, VmId};
 use bytes::Bytes;
 use http::{Method, Request, Response, StatusCode};
 use http_body_util::{BodyExt, Full};
@@ -578,7 +578,7 @@ impl State {
         for (at, stored) in &self.objects {
             if split(at).0.starts_with("/v1/access/") {
                 let (object, spec) = self.policy(split(at).0, stored)?;
-                policy.put(&object, spec, UnixMillis(0));
+                policy.put(&object, spec, ObjectId::DRAFT, UnixMillis(0));
                 let revoked = stored["status"]["revoked"] == true;
                 if let Some(device) = policy.devices.get_mut(&object.name) {
                     device.revoked |= revoked && object.kind == PolicyKind::Device;

@@ -3,8 +3,8 @@
 use std::{collections::BTreeSet, sync::OnceLock};
 
 use berth_types::{
-    DeviceId, FleetId, GiB, Incarnation, Labels, MiB, Name, NodeId, Reach, Sha256, TokenId,
-    UnixMillis, VmId,
+    Blake3, DeviceId, FleetId, GiB, Incarnation, Labels, MiB, Name, NodeId, ObjectId, Reach,
+    Sha256, TokenId, UnixMillis, VmId,
 };
 use proptest::prelude::*;
 
@@ -169,6 +169,8 @@ pub struct World {
     pub policy: Policy,
     pub nodes: Nodes,
     pub me: NodeId,
+    /// How often something was put.
+    pub changes: u64,
 }
 
 impl World {
@@ -192,6 +194,7 @@ impl World {
             policy: Policy::default(),
             nodes: nodes.collect(),
             me: node(1),
+            changes: 0,
         };
         for project in ["default", "lab"] {
             world.put(project, PolicySpec::Project(Default::default()));
@@ -249,8 +252,15 @@ impl World {
     pub fn try_put(&mut self, called: &str, spec: PolicySpec) -> Result<(), PolicyError> {
         self.policy.check(&name(called), &spec, &self.nodes)?;
         let object = PolicyObject::new(name(called), Labels::default(), None, &spec)?;
-        self.policy.put(&object, spec, NOW);
+        let id = self.next_id();
+        self.policy.put(&object, spec, id, NOW);
         Ok(())
+    }
+
+    /// Of the change that comes next.
+    pub fn next_id(&mut self) -> ObjectId {
+        self.changes += 1;
+        ObjectId::from_digest(&Blake3::of(&self.changes.to_le_bytes()))
     }
 
     pub fn put(&mut self, called: &str, spec: PolicySpec) {

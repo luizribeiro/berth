@@ -18,8 +18,8 @@ pub use error::ParseError;
 pub use exec::{ExecRequest, PtySize, StreamChannel, StreamControl};
 pub use guest::{AgentHello, GuestMetadata, GuestReport, NicReport};
 pub use ids::{
-    DeviceId, FleetId, Incarnation, InviteId, LeaseId, NodeId, OperationId, ReservationId, TokenId,
-    VmId, VmRef, VolumeId, VolumeRef,
+    DeviceId, FleetId, Incarnation, InviteId, LeaseId, NodeId, ObjectId, OperationId,
+    ReservationId, TokenId, UniqueName, VmId, VmRef, VolumeId, VolumeRef,
 };
 pub use names::{DEFAULT_PROJECT, InstanceName, LabelKey, LabelValue, Labels, Name, NetworkName};
 pub use net::{Mac, PciAddr, Protocol};

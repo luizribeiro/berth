@@ -45,7 +45,8 @@ fn object(kind: PolicyKind, called: &str, spec: &Value) -> PolicyObject {
 
 fn put(world: &mut World, kind: PolicyKind, called: &str, spec: &Value) {
     let object = object(kind, called, spec);
-    world.policy.put_read(&object, object.read(), NOW);
+    let id = world.next_id();
+    world.policy.put_read(&object, object.read(), id, NOW);
 }
 
 /// The object as the home node would sign it.
@@ -180,7 +181,8 @@ fn something_unknown_never_gives_anybody_more() {
             places += 1;
             let mut world = before.clone();
             assert!(object.spec().is_err(), "a caller must not send {object:?}");
-            world.policy.put_read(&object, object.read(), NOW);
+            let id = world.next_id();
+            world.policy.put_read(&object, object.read(), id, NOW);
             let can = allowed(&world);
             assert!(is_subset(&can, &could), "{kind} {called}");
             if could.len() == can.len() {
@@ -195,7 +197,8 @@ fn something_unknown_never_gives_anybody_more() {
             );
 
             // The next version of the object that is known in full brings everything back.
-            world.policy.put(&whole, whole.spec().unwrap(), NOW);
+            let id = world.next_id();
+            world.policy.put(&whole, whole.spec().unwrap(), id, NOW);
             assert_eq!(allowed(&world), could, "{kind} {called}");
             assert_eq!(world.policy.unknown().count(), 0);
         };
@@ -408,6 +411,7 @@ fn a_grant_with_an_unknown_ceiling_creates_nothing() {
         spec_json: spec.to_string().into_bytes(),
         ..whole
     };
-    world.policy.put_read(&newer, newer.read(), NOW);
+    let id = world.next_id();
+    world.policy.put_read(&newer, newer.read(), id, NOW);
     assert_eq!(ask(&world), DenyCode::NoGrant);
 }

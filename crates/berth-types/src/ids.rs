@@ -77,6 +77,33 @@ key_id!(DeviceId, "DeviceId", "d_", "^d_[a-z2-7]{26}$");
 key_id!(TokenId, "TokenId", "t_", "^t_[a-z2-7]{26}$");
 key_id!(FleetId, "FleetId", "f_", "^f_[a-z2-7]{26}$");
 key_id!(InviteId, "InviteId", "i_", "^i_[a-z2-7]{26}$");
+key_id!(ObjectId, "ObjectId", "o_", "^o_[a-z2-7]{26}$");
+
+impl ObjectId {
+    /// Of what comes with berth and nobody can delete, such as the built-in roles.
+    pub const BUILTIN: Self = Self::new([0; 16]);
+    /// Of an object while somebody tries out what the change that makes it would do.
+    pub const DRAFT: Self = Self::new([0xff; 16]);
+}
+
+/// A name, and which one it means of all the objects that ever have it.
+///
+/// Names are free again once their object is deleted. Whatever is signed or stored where that can
+/// be missed names an object like this, so that the next one of the same name gets nothing from it.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct UniqueName {
+    pub name: Name,
+    /// From the digest of the change that made the object.
+    pub id: ObjectId,
+}
+
+impl fmt::Display for UniqueName {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.name.fmt(f)
+    }
+}
 
 macro_rules! uuid_id {
     ($(#[$doc:meta])* $name:ident) => {

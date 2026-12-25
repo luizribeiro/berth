@@ -13,7 +13,7 @@ use berth_fleet_core::{
     Assurance, KeyBinding, KeyEvidence, KeyGrant, KeyOwner, Origin, Roster, RosterOp,
 };
 use berth_service::{About as _, NamedPolicy, PolicyVerb, WriteOptions, policy_op};
-use berth_types::{Generation, Labels, Name, UnixMillis, VmId};
+use berth_types::{Generation, Labels, Name, ObjectId, UnixMillis, VmId};
 use tokio::sync::MutexGuard;
 
 use crate::{Access, grants::Meaning, internal, invalid, projects::Cleared};
@@ -429,7 +429,7 @@ impl Access {
         let key = self.new_key(&roster, &wanted, binding)?;
         if options.dry_run {
             let mut policy = roster.policy().clone();
-            policy.put(&object, wanted.spec, self.deps.clock.now());
+            policy.put(&object, wanted.spec, ObjectId::DRAFT, self.deps.clock.now());
             return after(&policy, kind, name);
         }
         if let Some(op) = key {
@@ -743,7 +743,7 @@ mod tests {
                 spec_json: spec.into(),
                 resolved_json: Vec::new(),
             };
-            policy.put_read(&newer, newer.read(), UnixMillis(1));
+            policy.put_read(&newer, newer.read(), ObjectId::DRAFT, UnixMillis(1));
         }
         let partial = |called| {
             let group = object(&policy, PolicyKind::Group, &name(called));

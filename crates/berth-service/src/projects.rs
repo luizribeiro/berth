@@ -174,7 +174,7 @@ pub fn unknown(name: &Name) -> Problem {
 mod tests {
     use berth_auth::{PolicyKind, PolicyObject, PolicySpec, ProjectSpec};
     use berth_store::Store;
-    use berth_types::Labels;
+    use berth_types::{Blake3, Labels, ObjectId};
 
     use super::*;
     use ProjectStep::{Close, Look, Open};
@@ -186,7 +186,8 @@ mod tests {
     fn put_lab(policy: &mut Policy, at: u64) {
         let spec = PolicySpec::Project(ProjectSpec::default());
         let object = PolicyObject::new(lab(), Labels::default(), None, &spec).unwrap();
-        policy.put(&object, spec, UnixMillis(at));
+        let id = ObjectId::from_digest(&Blake3::of(&at.to_le_bytes()));
+        policy.put(&object, spec, id, UnixMillis(at));
     }
 
     async fn check(store: &Store, policy: &Policy, now: u64) -> Option<ProblemCode> {

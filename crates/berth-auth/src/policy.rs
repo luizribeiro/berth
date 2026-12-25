@@ -1,8 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use berth_types::{
-    DeviceId, Generation, Labels, Name, NodeId, Sha256, TokenId, UnixMillis, VmDefaults, VmId,
-    VmRef,
+    DeviceId, Generation, Labels, Name, NodeId, ObjectId, Sha256, TokenId, UniqueName, UnixMillis,
+    VmDefaults, VmId, VmRef,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -190,6 +190,9 @@ pub struct Policy {
     /// Paths that this version does not know, of the objects that have any. An object that only
     /// has a name here could not be read at all.
     pub unknown: BTreeMap<PolicyKind, BTreeMap<Name, BTreeSet<String>>>,
+    /// Which object has a name now. Also has the objects that could not be read, so that versions
+    /// which know more or less agree about it.
+    ids: BTreeMap<PolicyKind, BTreeMap<Name, ObjectId>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -267,6 +270,9 @@ pub enum PolicyError {
     BuiltinRole(Name),
     #[error("there is no {kind} named {name}")]
     Unknown { kind: &'static str, name: Name },
+    /// The object that was meant is gone. A new one must not get what was meant for it.
+    #[error("the {kind} {name} was deleted, and the one of that name now is another")]
+    Replaced { kind: &'static str, name: Name },
     #[error("{field}: {reason}")]
     Invalid {
         field: &'static str,
@@ -659,21 +665,58 @@ impl Policy {
         Ok(())
     }
 
+    /// The object that has the name now, so that no later one of the same name is meant.
+    pub fn unique(&self, kind: PolicyKind, name: &Name) -> Option<UniqueName> {
+        let id = if kind == PolicyKind::Role && BuiltinRole::named(name).is_some() {
+            ObjectId::BUILTIN
+        } else {
+            *self.ids.get(&kind)?.get(name)?
+        };
+        let name = name.clone();
+        Some(UniqueName { name, id })
+    }
+
+    /// Whether the very object that is meant is still there.
+    pub fn has(&self, kind: PolicyKind, what: &UniqueName) -> bool {
+        self.unique(kind, &what.name).as_ref() == Some(what)
+    }
+
+    /// Like [`Policy::has`], and says what is wrong.
+    pub fn find(&self, kind: PolicyKind, what: &UniqueName) -> Result<(), PolicyError> {
+        match self.unique(kind, &what.name) {
+            Some(now) if now == *what => Ok(()),
+            Some(_) => Err(PolicyError::Replaced {
+                kind: kind.key(),
+                name: what.name.clone(),
+            }),
+            None => Err(PolicyError::unknown(kind.key(), &what.name)),
+        }
+    }
+
     /// Stores what could be read of an object that a newer version wrote. An entry that it would
     /// replace stays when nothing could be read, and gives nothing from then on.
+    ///
+    /// If the object is new, `id` is that of the change that makes it.
     pub fn put_read(
         &mut self,
         object: &PolicyObject,
         read: Read<Option<PolicySpec>>,
+        id: ObjectId,
         at: UnixMillis,
     ) {
         if let Some(spec) = read.value {
-            self.put(object, spec, at);
+            self.put(object, spec, id, at);
         }
         if !read.unknown.is_empty() {
+            self.remember(object.kind, &object.name, id);
             let names = self.unknown.entry(object.kind).or_default();
             names.insert(object.name.clone(), read.unknown);
         }
+    }
+
+    fn remember(&mut self, kind: PolicyKind, name: &Name, id: ObjectId) {
+        let ids = self.ids.entry(kind).or_default();
+        ids.entry(name.clone()).or_insert(id);
     }
 
     fn forget_unknown(&mut self, kind: PolicyKind, name: &Name) {
@@ -699,8 +742,19 @@ impl Policy {
         }
     }
 
-    /// Stores an object that [`Policy::check`] accepts.
-    pub fn put(&mut self, object: &PolicyObject, spec: PolicySpec, at: UnixMillis) {
+    /// Drops the ids of objects that are gone.
+    fn forget_ids(&mut self) {
+        let mut ids = std::mem::take(&mut self.ids);
+        for (kind, names) in &mut ids {
+            names.retain(|name, _| self.contains(*kind, name));
+        }
+        ids.retain(|_, names| !names.is_empty());
+        self.ids = ids;
+    }
+
+    /// Stores an object that [`Policy::check`] accepts. If it is new, `id` is that of the change
+    /// that makes it.
+    pub fn put(&mut self, object: &PolicyObject, spec: PolicySpec, id: ObjectId, at: UnixMillis) {
         if self.contains(object.kind, &object.name) && self.introduces_key(&object.name, &spec) {
             // The new key must not get what was given to the one that had the name before.
             self.delete(object.kind, &object.name);
@@ -709,8 +763,12 @@ impl Policy {
                 PolicyKind::Device => drop(self.devices.remove(&object.name)),
                 _ => {}
             }
+            if let Some(ids) = self.ids.get_mut(&object.kind) {
+                ids.remove(&object.name);
+            }
         }
         self.forget_unknown(object.kind, &object.name);
+        self.remember(object.kind, &object.name, id);
         match spec {
             PolicySpec::Project(spec) => put(&mut self.projects, object, spec, at),
             PolicySpec::User(spec) => put(&mut self.users, object, spec, at),
@@ -753,6 +811,7 @@ impl Policy {
         if !matches!(kind, PolicyKind::Token | PolicyKind::Device) {
             self.forget_unknown(kind, name);
         }
+        self.forget_ids();
     }
 
     fn delete_entries(&mut self, kind: PolicyKind, name: &Name) {
@@ -826,6 +885,7 @@ impl Policy {
     /// machine, and the machine itself may join again. Neither must inherit any of it.
     pub fn forget_node(&mut self, id: NodeId, name: &Name) {
         self.dropping(|policy| policy.forget_node_in_entries(id, name));
+        self.forget_ids();
     }
 
     fn forget_node_in_entries(&mut self, id: NodeId, name: &Name) {
@@ -1173,6 +1233,73 @@ mod tests {
                 .contains(&name("x"));
             assert_eq!(still_member, *kind != PolicyKind::User);
         }
+    }
+
+    #[test]
+    fn a_later_object_of_the_same_name_is_another_one() {
+        for kind in PolicyKind::ALL {
+            let mut world = World::new();
+            world.role("x", &[Privilege::VmRead]);
+            world.put("x", PolicySpec::Project(ProjectSpec::default()));
+            world.put("x", PolicySpec::User(UserSpec::default()));
+            world.put("x", PolicySpec::Group(GroupSpec::default()));
+            world.allow("x", "/projects/x", user("x"), "viewer");
+            let key = |n| DeviceSpec {
+                user: name("x"),
+                public_key: public(n),
+                roles_ceiling: None,
+                expires_at: None,
+            };
+            world.put("x", PolicySpec::Device(key(9)));
+            let token = |n| TokenSpec {
+                owner: name("x"),
+                public_key: public(n),
+                roles: Vec::new(),
+                expires_at: None,
+            };
+            world.put("x", PolicySpec::Token(token(10)));
+            world.put("x", grant(Creator::Subject(user("alice"))));
+            let spec = |policy: &Policy| match kind {
+                PolicyKind::Project => PolicySpec::Project(ProjectSpec::default()),
+                PolicyKind::User => PolicySpec::User(UserSpec::default()),
+                PolicyKind::Group => PolicySpec::Group(GroupSpec::default()),
+                PolicyKind::Role => PolicySpec::Role(RoleSpec::default()),
+                PolicyKind::Acl => acl("/projects/lab", user("bob"), "viewer", true),
+                PolicyKind::Token => {
+                    let same = policy.token(&token(10).id()).is_some();
+                    PolicySpec::Token(token(if same { 11 } else { 10 }))
+                }
+                PolicyKind::Device => {
+                    let same = policy.device(&key(9).id()).is_some();
+                    PolicySpec::Device(key(if same { 11 } else { 9 }))
+                }
+                PolicyKind::Grant => grant(Creator::Subject(user("alice"))),
+            };
+            let first = world.policy.unique(*kind, &name("x")).unwrap();
+            if !matches!(kind, PolicyKind::Token | PolicyKind::Device) {
+                world.put("x", spec(&world.policy));
+                assert!(world.policy.has(*kind, &first), "{kind}: a change");
+                world.policy.delete(*kind, &name("x"));
+                let gone = world.policy.find(*kind, &first);
+                assert!(unknown(kind.key())(&gone.unwrap_err()), "{kind}");
+            }
+            world.put("x", spec(&world.policy));
+            let error = world.policy.find(*kind, &first).unwrap_err();
+            assert!(matches!(error, PolicyError::Replaced { .. }), "{kind}");
+            let second = world.policy.unique(*kind, &name("x")).unwrap();
+            assert!(world.policy.has(*kind, &second));
+            assert_ne!(first, second);
+        }
+    }
+
+    #[test]
+    fn a_built_in_role_is_always_the_same_one() {
+        let admin = Policy::default().unique(PolicyKind::Role, &name("admin"));
+        assert_eq!(
+            admin,
+            World::new().policy.unique(PolicyKind::Role, &name("admin"))
+        );
+        assert_eq!(admin.unwrap().id, ObjectId::BUILTIN);
     }
 
     #[test]

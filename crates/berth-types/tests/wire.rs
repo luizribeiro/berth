@@ -1,7 +1,7 @@
 use berth_types::{
     Arch, Autostart, Blake3, Bytes64, DeviceSlot, FleetId, GiB, GuestMetadata, InstanceName,
-    LabelKey, LabelValue, Labels, Mac, MiB, Millis, Name, NodeId, ParseError, RuntimeId, SemVer,
-    Sha256, UnixMillis, VmId, VmRef,
+    LabelKey, LabelValue, Labels, Mac, MiB, Millis, Name, NodeId, ObjectId, ParseError, RuntimeId,
+    SemVer, Sha256, UniqueName, UnixMillis, VmId, VmRef,
 };
 use proptest::prelude::*;
 use serde::{Serialize, de::DeserializeOwned};
@@ -26,6 +26,12 @@ fn vm_id() -> VmId {
 #[test]
 fn values_have_one_json_form_and_survive_postcard() {
     round_trips(&vm_id(), &format!("\"{}\"", vm_id()));
+    let id = ObjectId::new([1; 16]);
+    let ops = UniqueName {
+        name: "ops".parse().unwrap(),
+        id,
+    };
+    round_trips(&ops, &format!("{{\"name\":\"ops\",\"id\":\"{id}\"}}"));
     round_trips(&NodeId::new([0; 16]), "\"n_aaaaaaaaaaaaaaaaaaaaaaaaaa\"");
     round_trips(
         &Sha256::of(b""),

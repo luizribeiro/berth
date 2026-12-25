@@ -27,7 +27,7 @@ use berth_service::{
     WriteOptions,
 };
 use berth_store::Store;
-use berth_types::{FleetId, Labels, Millis, Name, NodeId, Sha256, UnixMillis, VmId};
+use berth_types::{FleetId, Labels, Millis, Name, NodeId, ObjectId, Sha256, UnixMillis, VmId};
 use serde_json::json;
 
 use crate::{
@@ -237,7 +237,7 @@ impl Fixture {
         let world = TestWorld::default();
         let lab = PolicySpec::Project(ProjectSpec::default());
         let object = PolicyObject::new(name("lab"), Labels::default(), None, &lab).unwrap();
-        lock(&world.policy).put(&object, lab, UnixMillis(NOW));
+        lock(&world.policy).put(&object, lab, ObjectId::DRAFT, UnixMillis(NOW));
         let store = Store::in_memory().unwrap();
         let server = Server::start().await;
         let service = service(&host, &clock, &world, &store, &server);

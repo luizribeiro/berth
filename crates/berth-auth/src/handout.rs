@@ -8,7 +8,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use berth_types::{DeviceId, Name, NodeId, Reach, TokenId, UnixMillis, VmId, VolumeRef};
+use berth_types::{DeviceId, Name, NodeId, ObjectId, Reach, TokenId, UnixMillis, VmId, VolumeRef};
 
 use crate::{
     Approval, AuthContext, BuiltinRole, Creator, Denied, DenyCode, GrantResolved, GrantSpec,
@@ -159,7 +159,7 @@ pub fn check_policy_change(
                 check_grant(cx, by, &rights, &object.name, spec, resolved, projects)?;
             }
             let at = later(&spec);
-            policy.put(object, spec, cx.now);
+            policy.put(object, spec, ObjectId::DRAFT, cx.now);
             (projects, at, *approval)
         }
         PolicyChange::Delete { kind, name } => {
@@ -795,7 +795,8 @@ mod tests {
     /// Puts an entry past [`Policy::check`], which lets nobody say anything about a node to come.
     fn wait_for_den(world: &mut World, entry: &PolicySpec) {
         let object = PolicyObject::new(name("den"), Labels::default(), None, entry).unwrap();
-        world.policy.put(&object, entry.clone(), NOW);
+        let id = world.next_id();
+        world.policy.put(&object, entry.clone(), id, NOW);
     }
 
     fn user_spec(change: impl FnOnce(&mut UserSpec)) -> PolicySpec {

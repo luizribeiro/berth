@@ -5,7 +5,7 @@ use berth_auth::{
     PolicySpec, ProjectSpec, PublicKey, Signed, SignerId, TokenSpec, VerifyError, lenient::Read,
 };
 use berth_spec::drop_unusable;
-use berth_types::{Blake3, Epoch, FleetId, InviteId, Labels, Name, NodeId, UnixMillis};
+use berth_types::{Blake3, Epoch, FleetId, InviteId, Labels, Name, NodeId, ObjectId, UnixMillis};
 
 use crate::{
     Assurance, Change, Genesis, InviteGrant, InviteKind, KeyEvidence, KeyGrant, KeyOwner,
@@ -97,7 +97,12 @@ impl State {
         if let Ok(name) = DEFAULT_PROJECT.parse::<Name>() {
             let spec = PolicySpec::Project(ProjectSpec::default());
             let object = PolicyObject::new(name, Labels::default(), None, &spec)?;
-            policy.put(&object, spec, genesis.created);
+            policy.put(
+                &object,
+                spec,
+                ObjectId::from_digest(&digest),
+                genesis.created,
+            );
         }
         let home = genesis.home;
         let root = Authority {
@@ -174,10 +179,11 @@ impl State {
                 got: change.epoch,
             });
         }
-        self.perform(change.op, signer, change.at)?;
+        let digest = signed.digest();
+        self.perform(change.op, signer, ObjectId::from_digest(&digest), change.at)?;
         self.epoch = change.epoch;
         self.seq = change.seq;
-        self.head = signed.digest();
+        self.head = digest;
         if opens {
             self.opening = self.head;
         }
@@ -195,10 +201,17 @@ impl State {
             authority: self.authorities.contains_key(key),
             home: true,
         };
-        self.perform(op, home, at)
+        self.perform(op, home, ObjectId::DRAFT, at)
     }
 
-    fn perform(&mut self, op: RosterOp, by: Signer, at: UnixMillis) -> Result<(), RosterError> {
+    /// `object_id` is that of whatever the operation makes.
+    fn perform(
+        &mut self,
+        op: RosterOp,
+        by: Signer,
+        object_id: ObjectId,
+        at: UnixMillis,
+    ) -> Result<(), RosterError> {
         let allowed = match &op {
             RosterOp::AddAuthority { .. }
             | RosterOp::RemoveAuthority { .. }
@@ -253,7 +266,9 @@ impl State {
                 self.home = node;
             }
             RosterOp::AddNode { record, evidence } => self.add_node(record, &evidence, by, at)?,
-            RosterOp::AddKey { key, evidence } => self.add_key(&key, &evidence, by, at)?,
+            RosterOp::AddKey { key, evidence } => {
+                self.add_key(&key, &evidence, by, object_id, at)?;
+            }
             RosterOp::RemoveNode { node } => {
                 if node == self.home {
                     return Err(RosterError::HomeStays);
@@ -304,7 +319,7 @@ impl State {
             RosterOp::DropRelay { name } => {
                 self.relays.remove(&name).ok_or_else(|| unknown(&name))?;
             }
-            RosterOp::PutPolicy(object) => self.put_policy(&object, at)?,
+            RosterOp::PutPolicy(object) => self.put_policy(&object, object_id, at)?,
             RosterOp::DeletePolicy { kind, name } => {
                 // Whoever drops the change has to see which key it was about.
                 if matches!(kind, PolicyKind::Device | PolicyKind::Token) {
@@ -336,7 +351,12 @@ impl State {
         Ok(())
     }
 
-    fn put_policy(&mut self, object: &PolicyObject, at: UnixMillis) -> Result<(), RosterError> {
+    fn put_policy(
+        &mut self,
+        object: &PolicyObject,
+        object_id: ObjectId,
+        at: UnixMillis,
+    ) -> Result<(), RosterError> {
         let mut read = object.read();
         if let Some(PolicySpec::Project(project)) = &mut read.value {
             // A newer version may allow more.
@@ -362,7 +382,7 @@ impl State {
             if matches!(object.kind, PolicyKind::Device | PolicyKind::Token) {
                 return Err(RosterError::Outdated);
             }
-            self.policy.put_read(object, read, at);
+            self.policy.put_read(object, read, object_id, at);
             return Ok(());
         };
         // The approval of a key was about one user.
@@ -380,7 +400,7 @@ impl State {
                 "a key needs an approval of its own",
             ));
         }
-        self.policy.put_read(object, read, at);
+        self.policy.put_read(object, read, object_id, at);
         Ok(())
     }
 
@@ -443,6 +463,7 @@ impl State {
         key: &KeyGrant,
         evidence: &KeyEvidence,
         by: Signer,
+        object_id: ObjectId,
         at: UnixMillis,
     ) -> Result<(), RosterError> {
         let user = key.owner.user();
@@ -497,7 +518,7 @@ impl State {
                 approver
             }
         };
-        self.put_key(key, by_authority, at)
+        self.put_key(key, by_authority, object_id, at)
     }
 
     /// Adds the policy object of an approved key. An authority may approve a known key again, to
@@ -506,6 +527,7 @@ impl State {
         &mut self,
         key: &KeyGrant,
         by_authority: bool,
+        object_id: ObjectId,
         at: UnixMillis,
     ) -> Result<(), RosterError> {
         let id = key.id();
@@ -566,7 +588,7 @@ impl State {
             value: Some(spec),
             unknown: unread,
         };
-        self.policy.put_read(&object, read, at);
+        self.policy.put_read(&object, read, object_id, at);
         self.assurance.insert(id, key.assurance);
         Ok(())
     }
@@ -795,7 +817,7 @@ mod tests {
         testing::{
             ALICE, ATTIC, BOB, CELLAR, CI, HOME, LATER, Lab, NOBODY, NOW, ROOT, accept_node,
             add_key, device, device_spec, invite, name, newer, node, node_invite, public, put,
-            record, sign, token, token_spec,
+            put_user, record, sign, token, token_spec,
         },
     };
 
@@ -863,6 +885,56 @@ mod tests {
         genesis.home.id = node(ATTIC);
         let error = Roster::genesis(&sign(ROOT, &genesis)).unwrap_err();
         assert_eq!(error, RosterError::Unknown(node(ATTIC).to_string()));
+    }
+
+    #[test]
+    fn an_object_has_the_id_of_the_change_that_made_it() {
+        let mut lab = Lab::new();
+        let id = |lab: &Lab, kind, called| {
+            let unique = lab.roster().policy().unique(kind, &name(called));
+            unique.map(|unique| unique.id)
+        };
+        let head = |lab: &Lab| Some(ObjectId::from_digest(&lab.roster().head().2));
+        let genesis = ObjectId::from_digest(&lab.0.genesis().digest());
+        assert_eq!(
+            id(&lab, PolicyKind::Project, DEFAULT_PROJECT),
+            Some(genesis)
+        );
+
+        lab.push(HOME, put_user("carol"));
+        let first = head(&lab);
+        assert_eq!(id(&lab, PolicyKind::User, "carol"), first);
+        lab.push(HOME, put_user("carol"));
+        assert_eq!(id(&lab, PolicyKind::User, "carol"), first);
+
+        let carols = device("carol", "phone", 30);
+        let op = add_key(&carols, lab.binding(ROOT, &carols));
+        lab.push(HOME, op);
+        assert_eq!(id(&lab, PolicyKind::Device, "phone"), head(&lab));
+
+        let (kind, carol) = (PolicyKind::User, name("carol"));
+        lab.push(HOME, RosterOp::DeletePolicy { kind, name: carol });
+        assert_eq!(id(&lab, kind, "carol"), None);
+        lab.push(HOME, put_user("carol"));
+        assert_eq!(id(&lab, kind, "carol"), head(&lab));
+        assert_ne!(id(&lab, kind, "carol"), first);
+    }
+
+    #[test]
+    fn a_version_that_cannot_read_an_object_agrees_about_its_id() {
+        let mut lab = Lab::new();
+        lab.push(
+            HOME,
+            raw(PolicyKind::User, "carol", r#"{"disabled":"later"}"#),
+        );
+        let made = ObjectId::from_digest(&lab.roster().head().2);
+        assert!(!lab.roster().policy().users.contains_key(&name("carol")));
+        lab.push(HOME, put_user("carol"));
+        let carol = lab
+            .roster()
+            .policy()
+            .unique(PolicyKind::User, &name("carol"));
+        assert_eq!(carol.unwrap().id, made);
     }
 
     #[test]
