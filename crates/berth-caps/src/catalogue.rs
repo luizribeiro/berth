@@ -112,9 +112,13 @@ caps! {
     ReadoptAfterControllerCrash => "lifecycle.readopt" [],
         "A new controller can take over a running VMM.",
         lacks "loses its VMs when berth restarts", instead None;
-    GuestPanicEvent => "stop.cause.panic" [], "A guest panic is reported as such.",
+    GuestShutdownEvent => "stop.cause.guest" [], "A shutdown by the guest is reported as such.",
+        lacks "cannot tell whether a guest shut itself down",
+        instead Some("choose another runStrategy than rerunOnFailure");
+    GuestPanicEvent => "stop.cause.panic" [GuestShutdownEvent],
+        "A guest panic is reported as such.",
         lacks "cannot tell a crash of a guest from a shutdown",
-        instead Some("set runStrategy to manual, or to always for a VM that is no sandbox");
+        instead Some("only the runStrategy always starts the VM again after one");
 }
 
 #[cfg(test)]

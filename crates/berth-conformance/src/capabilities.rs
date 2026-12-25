@@ -13,7 +13,7 @@ use crate::{
 };
 
 /// Nothing in a VM needs these. Only an owner who insists on them asks.
-const NEVER_NEEDED: [Cap; 1] = [Cap::DirectKernel];
+const NEVER_NEEDED: [Cap; 2] = [Cap::DirectKernel, Cap::GuestPanicEvent];
 
 pub fn is_proven_or_refused<B: Bench>(cap: Cap, cases: &[Case]) -> anyhow::Result<Completion> {
     let offer = offer::<B>()?;
@@ -54,7 +54,7 @@ pub fn is_refused<B: Bench>(cap: Cap) -> anyhow::Result<Completion> {
         run_strategy: Some(RunStrategy::RerunOnFailure),
         ..VmSpec::default()
     });
-    if names(&offer.refuse(&run.needs()), cap) && cap == Cap::GuestPanicEvent {
+    if names(&offer.refuse(&run.needs()), cap) && cap == Cap::GuestShutdownEvent {
         return Ok(Completion::Completed);
     }
 

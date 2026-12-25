@@ -29,7 +29,7 @@ pub mod built_in {
     pub const VCPUS: u16 = 2;
     pub const CPU_MODEL: CpuModel = CpuModel::Host;
     pub const MEMORY: MiB = MiB(2048);
-    pub const RUN_STRATEGY: RunStrategy = RunStrategy::Always;
+    pub const RUN_STRATEGY: RunStrategy = RunStrategy::RerunOnFailure;
     pub const GRACEFUL_TIMEOUT_SECONDS: u32 = 90;
     pub const AUTOSTART: bool = false;
     pub const ON_EXPIRE: OnExpire = OnExpire::Stop;

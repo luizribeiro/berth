@@ -103,7 +103,9 @@ impl CompleteSpec {
             add_nic(&mut needs, name.as_str());
         }
         match self.run_strategy() {
-            RunStrategy::RerunOnFailure => needs.ask(Cap::GuestPanicEvent, "runStrategy"),
+            // Without `GuestPanicEvent` a VM that crashed stays off, and its status says so. Without
+            // this one, a VM would start again that its user shut down.
+            RunStrategy::RerunOnFailure => needs.ask(Cap::GuestShutdownEvent, "runStrategy"),
             RunStrategy::Always | RunStrategy::Manual | RunStrategy::Halted => {}
         }
         if delegate.is_some() {
@@ -272,7 +274,7 @@ mod tests {
 
     #[test]
     fn each_field_asks_for_its_own_capability() {
-        let bare = json!({ "nics": {} });
+        let bare = json!({ "nics": {}, "runStrategy": "always" });
         let plain = needs(bare.clone());
         let base: BTreeSet<_> = plain.caps.keys().copied().collect();
         assert_eq!((plain.arch, plain.cpu_model), (None, None));
@@ -290,7 +292,7 @@ mod tests {
             ),
             (
                 json!({ "runStrategy": "rerunOnFailure" }),
-                Cap::GuestPanicEvent,
+                Cap::GuestShutdownEvent,
                 "runStrategy",
             ),
             (

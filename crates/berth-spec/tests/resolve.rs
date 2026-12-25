@@ -55,7 +55,7 @@ fn a_vm_of_which_nobody_says_anything_gets_the_documented_values() {
     let vm = resolve(&VmSpec::default(), &[]).unwrap();
     assert_eq!((vm.spec.vcpus(), vm.spec.memory()), (2, MiB(2048)));
     assert_eq!(vm.spec.graceful_timeout_seconds(), 90);
-    assert_eq!(vm.spec.run_strategy(), RunStrategy::Always);
+    assert_eq!(vm.spec.run_strategy(), RunStrategy::RerunOnFailure);
     let nics = serde_json::to_value(vm.spec.nics()).unwrap();
     assert_eq!(
         nics,

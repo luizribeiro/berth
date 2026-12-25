@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use berth_api::CreateVm;
-use berth_spec::{ImageRef, RunStrategy, VmSpec};
+use berth_spec::{ImageRef, VmSpec};
 use berth_types::{Name, OnExpire};
 
 use crate::{
@@ -47,8 +47,6 @@ fn short_lived(spec: &mut VmSpec, delete_after: Option<Duration>) {
     spec.ttl_seconds = delete_after
         .map(|after| after.as_secs())
         .or(spec.ttl_seconds);
-    // One that shuts itself down is done.
-    (spec.run_strategy).get_or_insert(RunStrategy::RerunOnFailure);
     // Nothing on its disks is worth a long wait.
     (spec.stop.graceful_timeout_seconds).get_or_insert(10);
 }
@@ -86,7 +84,6 @@ mod tests {
 
         let mut own = VmSpec {
             ttl_seconds: Some(60),
-            run_strategy: Some(RunStrategy::Manual),
             ..VmSpec::default()
         };
         own.stop.graceful_timeout_seconds = Some(90);

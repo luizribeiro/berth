@@ -102,7 +102,7 @@ impl NativePlan for QemuArgv {
 
 /// Only what this file does and a conformance case has shown. A capability that is not here is
 /// refused, which costs its user a sentence.
-const CAPS: [Cap; 16] = [
+const CAPS: [Cap; 17] = [
     Cap::BootUefi,
     Cap::PersistentNvram,
     Cap::SerialConsole,
@@ -118,6 +118,7 @@ const CAPS: [Cap; 16] = [
     Cap::Reset,
     Cap::VsockChannel,
     Cap::ReadoptAfterControllerCrash,
+    Cap::GuestShutdownEvent,
     Cap::GuestPanicEvent,
 ];
 

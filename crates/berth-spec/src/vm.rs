@@ -24,6 +24,7 @@ pub struct VmSpec {
     pub nics: Option<BTreeMap<Name, NicSpec>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cloud_init: Option<CloudInitSpec>,
+    /// `rerunOnFailure` when absent.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub run_strategy: Option<RunStrategy>,
     pub stop: StopSpec,
@@ -264,7 +265,7 @@ pub struct CloudInitSpec {
 pub enum RunStrategy {
     /// Started again whenever it stops.
     Always,
-    /// Started again only when it fails.
+    /// Started again only when it fails, and left off when its user shuts it down.
     RerunOnFailure,
     /// Started and stopped only on request.
     Manual,

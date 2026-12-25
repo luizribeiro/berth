@@ -4,9 +4,10 @@ use berth_api::{
     Condition, DesiredPower, EventAction, ForwardStatus, Kind, Metadata, MissingCapability,
     NodeSummary, OpKind, OwnerInfo, Problem, StopReason, StopRecord, Vm, VmStatus,
 };
+use berth_caps::Cap;
 use berth_ops::host_problem;
 use berth_privd_proto::{ActiveState, CoreRequest, ExitRecord, HostReply, RefusalKind, UnitState};
-use berth_spec::VmPhase;
+use berth_spec::{RunStrategy, VmPhase};
 use berth_store::{Expect, Versioned};
 use berth_types::{Incarnation, VmId};
 
@@ -82,6 +83,17 @@ impl Node {
         let expires_at = row.expires_at();
         let (agent, mut from_link) = self.link_status(row.id, running);
         conditions.append(&mut from_link);
+        if let Some(unit) = running
+            && row.spec().run_strategy() == RunStrategy::RerunOnFailure
+            && let Err(problem) = self.check_cap(unit, Cap::GuestPanicEvent)
+        {
+            conditions.push(Condition {
+                kind: "rerunOnFailure".into(),
+                ok: false,
+                message: problem.detail,
+                since: row.created_at,
+            });
+        }
         let last_stop = stop.unwrap_or_else(|problem| {
             conditions.push(Condition {
                 kind: "lastStop".into(),

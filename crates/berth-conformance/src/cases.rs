@@ -96,7 +96,7 @@ catalogue![
     quit_ends_a_paused_vm [Pause],
     quit_ends_a_vm_that_never_ran [],
     killed_vmm_is_reported [],
-    guest_poweroff_is_reported [SerialConsole],
+    guest_poweroff_is_reported [SerialConsole, GuestShutdownEvent] shows [GuestShutdownEvent],
     guest_crash_is_reported [SerialConsole, GuestPanicEvent] shows [GuestPanicEvent],
     console_works_both_ways [SerialConsole] shows [SerialConsole],
     controller_comes_back [SerialConsole] shows [ReadoptAfterControllerCrash],

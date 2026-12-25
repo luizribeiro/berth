@@ -70,13 +70,14 @@ fn a_named_cpu() -> Value {
 
 #[tokio::test]
 async fn what_a_spec_asks_for_in_vain_is_refused_before_anything_is_made() {
-    let caps = [Cap::CpuModels, Cap::BootOrder, Cap::GuestPanicEvent];
+    let caps = [Cap::CpuModels, Cap::BootOrder, Cap::GuestShutdownEvent];
     let (world, node) = world_without(caps).await;
     let ordered = json!({ "disks": { "a": { "source": "blank", "size": 1, "bootOrder": 1 } } });
+    let always = json!({ "runStrategy": "always" });
     for (spec, field) in [
         (a_named_cpu(), "cpu.model"),
         (ordered, "disks.a.bootOrder"),
-        (json!({ "runStrategy": "rerunOnFailure" }), "runStrategy"),
+        (json!({}), "runStrategy"),
         (
             json!({ "placement": { "require": { "capabilities": ["cpu.models"] } } }),
             "placement.require.capabilities",
@@ -86,6 +87,10 @@ async fn what_a_spec_asks_for_in_vain_is_refused_before_anything_is_made() {
             "placement.require.capabilities",
         ),
     ] {
+        let mut spec = spec;
+        if field != "runStrategy" {
+            berth_spec::merge(&mut spec, always.clone());
+        }
         let reply = node.reserve(node.new_id(), &create("web", spec)).await;
         let ReserveReply::Refuse(refusal) = reply.unwrap() else {
             panic!("{field} was not refused");
@@ -118,6 +123,20 @@ async fn a_node_leaves_what_it_does_not_know_to_others() {
             panic!("it was not refused");
         };
         assert_eq!(refusal.class, RefusalClass::Unsupported, "{refusal}");
+    }
+}
+
+#[tokio::test]
+async fn a_vm_that_stays_off_after_a_crash_says_so() {
+    let (_world, node) = world_without([Cap::GuestPanicEvent]).await;
+    for (name, spec, says) in [
+        ("web", json!({}), true),
+        ("db", json!({ "runStrategy": "always" }), false),
+    ] {
+        let vm = id(&node.create(name, spec).await);
+        let conditions = node.vm(vm).await.status.conditions;
+        let about = |condition: &Condition| condition.message.contains("a crash of a guest");
+        assert_eq!(conditions.iter().any(about), says, "{conditions:?}");
     }
 }
 
@@ -229,7 +248,7 @@ async fn a_host_that_lost_something_says_so_before_a_start() {
     node.try_power(vm, PowerVerb::Stop, false).await.unwrap();
     drop(node);
 
-    world.host.lack([Cap::CpuModels, Cap::GuestPanicEvent]);
+    world.host.lack([Cap::CpuModels, Cap::GuestShutdownEvent]);
     let node = world.boot().await;
     let refused = node.try_power(vm, PowerVerb::Start, false).await;
     let refused = refused.unwrap_err();
@@ -400,11 +419,12 @@ fn last_launch(world: &World, vm: VmId) -> String {
 #[tokio::test]
 async fn what_only_a_newer_vmm_can_do_waits_for_a_restart() {
     let world = World::new();
-    world.host.lack([Cap::GuestPanicEvent]);
+    let causes = [Cap::GuestShutdownEvent, Cap::GuestPanicEvent];
+    world.host.lack(causes);
     let node = world.boot().await;
-    let vm = id(&node.create("web", json!({})).await);
+    let vm = id(&node.create("web", json!({ "runStrategy": "always" })).await);
     let all: CapSet = Cap::ALL.iter().copied().collect();
-    let without = &all - &[Cap::GuestPanicEvent].into();
+    let without = &all - &causes.into();
     let before = Proxy::with_caps(&world, vm, without.clone()).await;
     drop((node, before));
     world.host.lack([]);
