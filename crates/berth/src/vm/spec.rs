@@ -62,6 +62,9 @@ pub struct SpecOptions {
     /// What happens when the VM stops by itself.
     #[arg(long, value_enum)]
     run_strategy: Option<RunStrategyOption>,
+    /// How long the guest may take to shut down before its power is pulled, such as 5m. At most 1h.
+    #[arg(long, value_name = "TIME", value_parser = parse::duration)]
+    stop_timeout: Option<Duration>,
     /// Whether the VM is protected from being deleted. One that stays is, unless you say `off`.
     #[arg(long, value_enum)]
     protected: Option<Switch>,
@@ -268,6 +271,9 @@ impl SpecOptions {
         spec.cpu.model = self.cpu.cpu_type.or(spec.cpu.model);
         spec.memory.mib = self.memory.or(spec.memory.mib);
         spec.run_strategy = self.run_strategy.map(Into::into).or(spec.run_strategy);
+        if let Some(time) = self.stop_timeout {
+            spec.stop.graceful_timeout_seconds = Some(time.as_secs().try_into()?);
+        }
         let protected = self.protected.map(|switch| switch == Switch::On);
         spec.protected = protected.or(spec.protected);
         let has_image = image.is_some();

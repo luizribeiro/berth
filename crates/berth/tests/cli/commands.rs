@@ -203,6 +203,8 @@ async fn a_new_vm_gets_what_the_options_say() {
         "lab",
         "--delete-after",
         "2h",
+        "--stop-timeout",
+        "5m",
         "--require",
         "disk=nvme",
         "--pool",
@@ -221,6 +223,7 @@ async fn a_new_vm_gets_what_the_options_say() {
     assert_eq!(spec["cpu"]["vcpus"], 4);
     assert_eq!(spec["memory"]["mib"], 4096);
     assert_eq!(spec["ttlSeconds"], 7200);
+    assert_eq!(spec["stop"]["gracefulTimeoutSeconds"], 300);
     assert_eq!(spec["onExpire"], "delete");
     assert_eq!(spec["disks"]["root"]["size"], 20);
     assert_eq!(spec["placement"]["target"], json!({ "pool": "fast" }));

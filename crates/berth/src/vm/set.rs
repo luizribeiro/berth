@@ -37,6 +37,10 @@ pub struct Set {
     /// What happens when the VM stops by itself.
     #[arg(long, value_enum)]
     run_strategy: Option<RunStrategyOption>,
+    /// How long the guest may take to shut down before its power is pulled, such as 5m. At most 1h.
+    /// Counts from the next stop on.
+    #[arg(long, value_name = "TIME", value_parser = parse::duration)]
+    stop_timeout: Option<Duration>,
     /// Whether the VM is protected from being deleted.
     #[arg(long, value_enum)]
     protected: Option<Switch>,
@@ -81,6 +85,13 @@ impl Set {
         if let Some(strategy) = self.run_strategy {
             let strategy = berth_spec::RunStrategy::from(strategy);
             field(spec, &["runStrategy"], serde_json::to_value(strategy)?)?;
+        }
+        if let Some(time) = self.stop_timeout {
+            field(
+                spec,
+                &["stop", "gracefulTimeoutSeconds"],
+                time.as_secs().into(),
+            )?;
         }
         if self.keep {
             field(spec, &["onExpire"], serde_json::to_value(OnExpire::Stop)?)?;
@@ -247,12 +258,20 @@ mod tests {
     #[test]
     fn a_patch_holds_only_what_was_asked_for() {
         assert_eq!(patch(&[]).unwrap(), json!({}));
-        let args = ["--memory", "4G", "--protected", "off"];
+        let args = [
+            "--memory",
+            "4G",
+            "--protected",
+            "off",
+            "--stop-timeout",
+            "10m",
+        ];
         assert_eq!(
             patch(&args).unwrap(),
             json!({
                 "memory": { "mib": 4096 },
                 "protected": false,
+                "stop": { "gracefulTimeoutSeconds": 600 },
             })
         );
     }
