@@ -258,3 +258,29 @@ async fn a_reader_that_leaves_early_is_no_failure() {
     assert!(output.status.success(), "{stderr}");
     assert!(!stderr.contains("panicked"), "{stderr}");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn whoever_may_not_delete_a_protected_vm_learns_what_to_type() {
+    for (protected, args, hint) in [
+        (true, &["vm", "delete", "web"][..], Some("vm set web")),
+        (
+            true,
+            &["vm", "delete", "web", "--project", "lab"],
+            Some("vm set web --project lab"),
+        ),
+        (false, &["vm", "delete", "web"], None),
+    ] {
+        let node = Node::start(move |seen| {
+            if seen.op.id == "vm.delete" {
+                return problem(ProblemCode::Conflict);
+            }
+            let mut vm = vm();
+            vm["spec"]["protected"] = protected.into();
+            ok(&vm)
+        });
+        let error = node.fails(args, 1).await;
+        let expected = hint.map(|set| format!("hint: `berth {set} --protected off`"));
+        assert_eq!(error.contains("hint: "), protected, "{error}");
+        assert!(expected.is_none_or(|hint| error.contains(&hint)), "{error}");
+    }
+}

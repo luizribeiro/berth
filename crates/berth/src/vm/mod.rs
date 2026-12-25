@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 
 use berth_api::{
     AgentState, AgentStatus, CloneVm, DeleteVmQuery, ListQuery, NoBody, NoPath, Op, Operation,
-    PowerQuery, ProjectQuery, Vm, VmPath, ops,
+    PowerQuery, ProblemCode, ProjectQuery, Vm, VmPath, ops,
 };
 use berth_client::{Client, ClientError};
 use berth_spec::VmSpec;
@@ -62,6 +62,9 @@ pub enum Command {
         no_wait: bool,
     },
     /// Stop a VM and delete it with its disks.
+    ///
+    /// A protected VM is not deleted, also not with --force, until `berth vm set <VM> --protected
+    /// off` has taken the protection away.
     Delete {
         #[command(flatten)]
         which: Which,
@@ -259,7 +262,18 @@ async fn delete(
 ) -> anyhow::Result<()> {
     let client = app.client().await?;
     let operation = client.call(&ops::VM_DELETE, which.path(), query, NoBody);
-    let mut operation = operation.await?;
+    let mut operation = match operation.await {
+        Err(ClientError::Api(problem)) if problem.code == ProblemCode::Conflict => {
+            let is_protected = |vm: Vm| vm.spec.protected == Some(true);
+            let problem = if which.get(&client).await.is_ok_and(is_protected) {
+                problem.with_hint(unprotect(which))
+            } else {
+                *problem
+            };
+            return Err(ClientError::from(problem).into());
+        }
+        operation => operation?,
+    };
     if !no_wait {
         operation = app.finish_operation(&client, &operation).await?;
         if let Some(vm) = &operation.vm {
@@ -270,6 +284,16 @@ async fn delete(
         return print_operation(app, &operation);
     }
     output::line(format!("deleted {}", which.vm))
+}
+
+fn unprotect(which: &Which) -> String {
+    let project = which.project.as_ref();
+    let project = project.map(|project| format!(" --project {project}"));
+    let project = project.unwrap_or_default();
+    format!(
+        "`berth vm set {}{project} --protected off` lets you delete it",
+        which.vm
+    )
 }
 
 pub async fn get(client: &Client, path: VmPath, project: Option<Name>) -> Result<Vm, ClientError> {
