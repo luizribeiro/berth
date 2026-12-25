@@ -39,7 +39,7 @@ pub use vm::{
 pub use workload::{GuestRefusals, WorkloadService};
 
 use berth_api::{Problem, ProblemCode};
-use berth_auth::{RequestProof, Signed};
+use berth_auth::{Permit, RequestProof, Signed};
 use berth_types::Name;
 
 /// Conditions that every write shares.
@@ -47,8 +47,10 @@ use berth_types::Name;
 pub struct WriteOptions {
     /// Work out the result without storing it.
     pub dry_run: bool,
-    /// Take the object over from another manager.
+    /// Take the object over from another manager. Has no effect without [`Self::permitted_by`].
     pub force: bool,
+    /// The manager that the caller was allowed to override.
+    pub permitted: Option<Name>,
     /// Take the object over if it has no manager.
     pub adopt: bool,
     /// Only remove the manager.
@@ -73,11 +75,23 @@ impl WriteOptions {
         }
     }
 
+    /// The permit is about the manager that its target names, and another one can have taken the
+    /// object since.
+    #[must_use]
+    pub fn permitted_by(self, permit: &Permit) -> Self {
+        Self {
+            permitted: permit.target().managed_by.clone(),
+            ..self
+        }
+    }
+
+    /// Whether the caller takes an object from this manager.
+    pub fn overrides(&self, manager: &Name) -> bool {
+        self.force && self.permitted.as_ref() == Some(manager)
+    }
+
     /// Who manages an object after the write. `current` is absent for a new object, and holds the
     /// manager of one that exists.
-    ///
-    /// Authorization has checked already that the caller may override another manager. This only asks
-    /// whether it wants to.
     pub fn manager_after(&self, current: Option<Option<&Name>>) -> Result<Option<Name>, Problem> {
         let Some(current) = current else {
             return if self.release {
@@ -90,7 +104,9 @@ impl WriteOptions {
             };
         };
         match (current, &self.manager) {
-            (Some(current), manager) if manager.as_ref() != Some(current) && !self.force => {
+            (Some(current), manager)
+                if manager.as_ref() != Some(current) && !self.overrides(current) =>
+            {
                 let detail = format!("{current} manages this object");
                 Err(Problem::new(ProblemCode::ManagedByOther, detail).with_hint("force=true"))
             }
@@ -116,6 +132,7 @@ mod tests {
         let by = |manager: Option<&Name>, flags: &str| WriteOptions {
             manager: manager.cloned(),
             force: flags.contains("force"),
+            permitted: flags.contains("force").then(|| name("nix")),
             adopt: flags.contains("adopt"),
             release: flags.contains("release"),
             ..WriteOptions::default()
@@ -151,6 +168,11 @@ mod tests {
             (managed, by(None, "force"), Ok(Some(&nix))),
             (managed, by(None, "force release"), Ok(None)),
             (managed, by(Some(&tofu), "force"), Ok(Some(&tofu))),
+            (
+                Some(Some(&tofu)),
+                by(None, "force"),
+                Err(ProblemCode::ManagedByOther),
+            ),
         ] {
             let result = options
                 .manager_after(current)

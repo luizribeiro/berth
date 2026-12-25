@@ -88,6 +88,7 @@ impl Node {
         if write.dry_run {
             return Err(Problem::not_implemented("a dry run of a deletion"));
         }
+        let write = write.permitted_by(permit);
         let vm = permit.vm_id()?;
         let expected = write.if_match.as_deref().map(version).transpose()?;
         let begun: Begun = self

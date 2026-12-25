@@ -18,7 +18,7 @@ use berth_spec::VmPhase;
 use berth_types::{Millis, OperationId, VmId};
 use serde_json::{Value, json};
 
-use common::{Cut, Node, World, berthd, create, id};
+use common::{Cut, Node, World, berthd, create, id, name};
 
 /// Kills berthd before and after every call that `act` makes, and starts it again. Returns how
 /// often.
@@ -326,6 +326,13 @@ async fn a_vm_ends_when_its_time_is_up() {
     let node = world.boot().await;
     let vm = id(&node.create("web", json!({ "ttlSeconds": 3600 })).await);
     let other = id(&node.create("other", json!({ "ttlSeconds": 7200 })).await);
+    // A manager does not keep it from ending.
+    let adopt = WriteOptions {
+        manager: Some(name("nix")),
+        adopt: true,
+        ..WriteOptions::default()
+    };
+    node.patch(vm, json!({}), adopt).await.unwrap();
     world.clock.pass(Millis(3_601_000));
     node.eventually("the VM is gone", async || {
         let all = node.vms.list(&node.admin()).await.unwrap();

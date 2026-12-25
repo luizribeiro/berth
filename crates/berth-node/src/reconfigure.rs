@@ -33,7 +33,9 @@ pub fn version(resource_version: &str) -> Result<Version, Problem> {
 /// Whether the caller may change a VM that somebody else looks after.
 pub fn check_manager(row: &VmRow, options: &WriteOptions) -> Result<(), Problem> {
     match (&row.manager, &options.manager) {
-        (Some(manager), caller) if caller.as_ref() != Some(manager) && !options.force => {
+        (Some(manager), caller)
+            if caller.as_ref() != Some(manager) && !options.overrides(manager) =>
+        {
             let detail = format!("{manager} manages this VM");
             Err(Problem::new(ProblemCode::ManagedByOther, detail))
         }
@@ -155,6 +157,7 @@ impl Node {
         change: impl FnOnce(&VmSpec) -> Result<VmSpec, Problem> + Send,
         options: WriteOptions,
     ) -> Result<Applied<Vm>, Problem> {
+        let options = options.permitted_by(permit);
         let vm = permit.vm_id()?;
         let stored = self.row(vm).await?;
         if let Some(expected) = &options.if_match

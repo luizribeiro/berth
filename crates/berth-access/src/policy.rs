@@ -706,6 +706,8 @@ mod tests {
             ..options()
         };
         let put = |text: &str, options| setup.put(&root, "lab", project(text), options);
+        let before = setup.permit(&root, PolicyVerb::Put, PolicyKind::Project, "lab");
+        let before = before.await.unwrap();
         let applied = put("a", by("nix", false)).await.unwrap();
         assert_eq!(applied.object.entry.managed_by, Some(name("nix")));
         for refused in [options(), by("tofu", false)] {
@@ -714,6 +716,10 @@ mod tests {
         }
         let refused = setup.delete(&root, PolicyKind::Project, "lab").await;
         assert_eq!(code(refused), ProblemCode::ManagedByOther);
+        // Whoever asked before it had a manager was not asked whether he may override one.
+        let (labels, late) = (Labels::default(), by("tofu", true));
+        let late = setup.access.put(&before, labels, project("b"), None, late);
+        assert_eq!(code(late.await), ProblemCode::ManagedByOther);
         let applied = put("b", by("tofu", true)).await.unwrap();
         assert_eq!(applied.object.entry.managed_by, Some(name("tofu")));
         // A release leaves everything else as it is.

@@ -210,6 +210,7 @@ impl StorageService for Handle {
         options: WriteOptions,
     ) -> Result<Applied<Image>, Problem> {
         permit.require("image.put")?;
+        let options = options.permitted_by(permit);
         self.0.put_image(permit, image, options).await
     }
 
@@ -221,11 +222,13 @@ impl StorageService for Handle {
         options: WriteOptions,
     ) -> Result<Image, Problem> {
         permit.require("image.import")?;
+        let options = options.permitted_by(permit);
         self.0.import_image(permit, import, bytes, options).await
     }
 
     async fn delete_image(&self, permit: &Permit, options: WriteOptions) -> Result<(), Problem> {
         permit.require("image.delete")?;
+        let options = options.permitted_by(permit);
         self.0.delete_image(permit, options).await
     }
 
@@ -273,11 +276,13 @@ impl StorageService for Handle {
         options: WriteOptions,
     ) -> Result<Applied<Volume>, Problem> {
         permit.require("volume.put")?;
+        let options = options.permitted_by(permit);
         self.0.put_volume(permit, volume, options).await
     }
 
     async fn delete_volume(&self, permit: &Permit, options: WriteOptions) -> Result<(), Problem> {
         permit.require("volume.delete")?;
+        let options = options.permitted_by(permit);
         self.0.delete_volume(permit, options).await
     }
 
@@ -309,11 +314,13 @@ impl StorageService for Handle {
         options: WriteOptions,
     ) -> Result<Applied<StoragePool>, Problem> {
         permit.require("storage.put")?;
+        let options = options.permitted_by(permit);
         self.0.put_pool(permit, pool, options).await
     }
 
     async fn delete_pool(&self, permit: &Permit, options: WriteOptions) -> Result<(), Problem> {
         permit.require("storage.delete")?;
+        let options = options.permitted_by(permit);
         self.0.delete_pool(permit, options).await
     }
 

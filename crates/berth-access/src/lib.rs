@@ -156,11 +156,12 @@ impl AccessService for Access {
         binding: Option<Signed<KeyBinding>>,
         options: WriteOptions,
     ) -> Result<Applied<NamedPolicy>, Problem> {
+        let options = options.permitted_by(permit);
         self.write(permit, labels, spec, binding, options).await
     }
 
     async fn delete(&self, permit: &Permit, options: WriteOptions) -> Result<(), Problem> {
-        self.remove(permit, options).await
+        self.remove(permit, options.permitted_by(permit)).await
     }
 
     async fn revoke_key(

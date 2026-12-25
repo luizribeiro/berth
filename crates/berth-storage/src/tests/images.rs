@@ -842,6 +842,7 @@ async fn writes_keep_to_their_conditions() {
         adopt: true,
         ..as_nix.clone()
     };
+    let before = node.image_permit(0, "image.delete", "debian").await;
     let (changed, adopted) = put(&adopt).await.unwrap();
     assert!(changed);
     assert_eq!(adopted.metadata.managed_by, Some(name("nix")));
@@ -852,6 +853,14 @@ async fn writes_keep_to_their_conditions() {
         put(&WriteOptions::default()).await,
         Err(ProblemCode::ManagedByOther)
     );
+    // Whoever asked before it had a manager was not asked whether he may override one.
+    let force = WriteOptions {
+        force: true,
+        ..WriteOptions::default()
+    };
+    let deleted = node.service.delete_image(&before, force.clone()).await;
+    assert_eq!(deleted.unwrap_err().code, ProblemCode::ManagedByOther);
+    assert!(!put(&force).await.unwrap().0);
     let stale = WriteOptions {
         if_match: Some(first.metadata.resource_version),
         ..as_nix.clone()

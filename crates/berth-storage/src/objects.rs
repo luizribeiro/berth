@@ -64,7 +64,9 @@ fn check_version(current: Option<Version>, options: &WriteOptions) -> Result<(),
 
 fn check_manager(current: &Meta, options: &WriteOptions) -> Result<(), Problem> {
     match (&current.managed_by, &options.manager) {
-        (Some(manager), caller) if caller.as_ref() != Some(manager) && !options.force => {
+        (Some(manager), caller)
+            if caller.as_ref() != Some(manager) && !options.overrides(manager) =>
+        {
             let detail = format!("{manager} manages this object");
             Err(Problem::new(ProblemCode::ManagedByOther, detail))
         }

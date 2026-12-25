@@ -245,6 +245,10 @@ async fn a_write_respects_versions_managers_and_dry_runs() {
         adopt: true,
         ..by(Some("nix"))
     };
+    let before = [
+        node.on("vm.patch", vm).await,
+        node.on("vm.delete", vm).await,
+    ];
     let adopted = node.patch(vm, change.clone(), adopt).await.unwrap().object;
     assert_eq!(adopted.metadata.managed_by, Some(name("nix")));
 
@@ -256,6 +260,28 @@ async fn a_write_respects_versions_managers_and_dry_runs() {
     let permit = node.on("vm.delete", vm).await;
     let deleted = node.vms.delete(&permit, DeleteOptions::default()).await;
     assert_eq!(deleted.unwrap_err().code, ProblemCode::ManagedByOther);
+    // Whoever asked before it had a manager was not asked whether he may override one.
+    let force = WriteOptions {
+        force: true,
+        ..by(None)
+    };
+    let patch = PatchVm {
+        labels: None,
+        spec: Some(other.clone()),
+    };
+    let patched = node
+        .vms
+        .patch(&before[0], patch.clone(), force.clone())
+        .await;
+    assert_eq!(code(patched), ProblemCode::ManagedByOther);
+    let delete = DeleteOptions {
+        write: force.clone(),
+        ..DeleteOptions::default()
+    };
+    let deleted = node.vms.delete(&before[1], delete).await;
+    assert_eq!(deleted.unwrap_err().code, ProblemCode::ManagedByOther);
+    let permit = node.on("vm.patch", vm).await;
+    node.vms.patch(&permit, patch, force).await.unwrap();
     node.patch(vm, other.clone(), by(Some("nix")))
         .await
         .unwrap();
