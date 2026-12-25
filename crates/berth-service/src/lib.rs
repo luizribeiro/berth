@@ -13,6 +13,7 @@ mod fleet;
 mod needs;
 mod placement;
 pub mod projects;
+pub mod settings;
 mod storage;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;

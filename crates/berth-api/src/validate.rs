@@ -11,7 +11,7 @@ use berth_spec::{FieldError, Issues, VmSpec, code};
 use berth_types::{GiB, Labels, Name};
 
 use crate::{
-    CloneVm, CreateVm, ImageSpec, Manifest, ManifestImageSource, NodeSettings, NodeSpec,
+    CloneVm, CreateVm, ImageSpec, Manifest, ManifestImageSource, NodeSettings, NodeSpec, PatchVm,
     PlanRequest, PutKey, PutRequest, RelaySpec, RelayTls, RunSandbox, StoragePoolSpec, VolumeSpec,
     sandbox_to_create,
 };
@@ -118,6 +118,12 @@ validate! {
         let create = sandbox_to_create(run);
         prefixed(issues, "spec", create.spec.validate());
         pins(issues, &create.spec, run.pins.keys());
+    }
+
+    PatchVm: |patch, issues| {
+        if let Some(given) = &patch.labels {
+            labels(issues, given);
+        }
     }
 
     CloneVm: |clone, issues| { labels(issues, &clone.labels); }

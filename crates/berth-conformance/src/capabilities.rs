@@ -3,7 +3,7 @@
 use anyhow::{Context, bail, ensure};
 use berth_caps::{Cap, Need, Rejections};
 use berth_lower::{Lower, LowerInput, props};
-use berth_spec::{CpuModel, RunStrategy, VmSpec};
+use berth_spec::{CompleteSpec, CpuModel, RunStrategy, VmSpec};
 use berth_vmm_proto::{AgentCommand, ErrorKind, StopMode, StreamId, StreamKind, VmmCommand};
 use libtest_mimic::Completion;
 
@@ -42,6 +42,7 @@ pub fn is_refused<B: Bench>(cap: Cap) -> anyhow::Result<Completion> {
     let mut insists = VmSpec::default();
     let require = &mut insists.placement.require;
     require.capabilities.insert(cap.into());
+    let insists = CompleteSpec::built_in(insists);
     ensure!(
         names(&offer.refuse(&insists.needs()), cap),
         "{cap} is missing, and nobody refused a VM that insists on it"
@@ -49,10 +50,10 @@ pub fn is_refused<B: Bench>(cap: Cap) -> anyhow::Result<Completion> {
     if NEVER_NEEDED.contains(&cap) {
         return Ok(Completion::Completed);
     }
-    let run = VmSpec {
-        run_strategy: RunStrategy::RerunOnFailure,
+    let run = CompleteSpec::built_in(VmSpec {
+        run_strategy: Some(RunStrategy::RerunOnFailure),
         ..VmSpec::default()
-    };
+    });
     if names(&offer.refuse(&run.needs()), cap) && cap == Cap::GuestPanicEvent {
         return Ok(Completion::Completed);
     }

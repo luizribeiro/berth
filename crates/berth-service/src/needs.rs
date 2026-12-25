@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use berth_api::{CreateVm, Problem, ProblemCode};
 use berth_auth::{Demand, Nodes, Privilege, ScopePath, Target};
-use berth_spec::{DiskSource, FieldError, ImageRef, PlacementTarget, VmClass, code};
+use berth_spec::{CompleteSpec, DiskSource, FieldError, ImageRef, PlacementTarget, VmClass, code};
 use berth_types::{GiB, Name, NodeId, Sha256, VolumeRef};
 
 /// Everything that decides what a create needs.
@@ -10,6 +10,8 @@ use berth_types::{GiB, Name, NodeId, Sha256, VolumeRef};
 pub struct Ask<'a> {
     /// What the client signed. A sandbox is turned into this first.
     pub create: &'a CreateVm,
+    /// What that means here.
+    pub spec: &'a CompleteSpec,
     /// The node that decides.
     pub me: NodeId,
     pub nodes: &'a Nodes,
@@ -33,8 +35,7 @@ impl Needs {
     /// Fails if an image that the spec names has no pin, or if the size of an image is not known.
     /// That `NotFound` must not reach a caller that may not read the image.
     pub fn of(ask: &Ask<'_>) -> Result<Self, Problem> {
-        let (create, me) = (ask.create, ask.me);
-        let spec = &create.spec;
+        let (create, spec, me) = (ask.create, ask.spec, ask.me);
         let mut uses = Vec::new();
         let mut images = BTreeMap::new();
         let mut storage = BTreeSet::new();
@@ -82,7 +83,11 @@ impl Needs {
             pools.map(|pool| (Privilege::StorageUse, Target::storage(pool, me, ask.nodes))),
         );
 
-        let networks: BTreeSet<_> = spec.nics.values().map(|nic| nic.network.clone()).collect();
+        let networks: BTreeSet<_> = spec
+            .nics()
+            .values()
+            .map(|nic| nic.network.clone())
+            .collect();
         let exposes = spec
             .forwards()
             .any(|(_, _, forward)| !forward.host_address.is_loopback());
@@ -104,8 +109,8 @@ impl Needs {
 
         Ok(Self {
             demand: Demand {
-                vcpus: spec.cpu.vcpus,
-                memory: spec.memory.mib,
+                vcpus: spec.vcpus(),
+                memory: spec.memory(),
                 disk,
                 ttl_seconds: spec.ttl_seconds,
                 images,
@@ -145,6 +150,7 @@ fn unpinned(disk: &Name, image: &Name) -> Problem {
 
 #[cfg(test)]
 mod tests {
+    use berth_spec::CompleteSpec;
     use serde_json::{Value, json};
 
     use super::*;
@@ -157,9 +163,10 @@ mod tests {
             "pins": { "debian": Sha256::of(b"debian") },
         }))
         .unwrap();
-        assert_eq!(berth_spec::validate(&create.spec), Ok(()));
+        let completed = CompleteSpec::built_in(create.spec.clone());
         Needs::of(&Ask {
             create: &create,
+            spec: &completed,
             me: ME,
             nodes: &Nodes::new(),
             candidates: &[ME],

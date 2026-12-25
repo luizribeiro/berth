@@ -9,9 +9,10 @@ use berth_fleet_core::VmRecord;
 use berth_node_core::{Ledger, LedgerState};
 use berth_ops::{Define, OwnVolume, VmOp};
 use berth_privd_proto::UnitState;
-use berth_service::{About, WriteOptions, projects::hear_of_project};
+use berth_service::{About, WriteOptions, projects::hear_of_project, settings};
 use berth_spec::{
-    DiskSource, FieldError, ImageRef, PlacementRequire, PlacementSpec, VmSpec, code, mint, validate,
+    CompleteSpec, Completed, DiskSource, FieldError, ImageRef, PlacementRequire, PlacementSpec,
+    SpecChange, VmSpec, code, mint,
 };
 use berth_store::{Expect, StoreError, Version, Versioned};
 use berth_types::{Blake3, Generation, Labels};
@@ -95,7 +96,10 @@ fn hardware(spec: &VmSpec) -> [(&'static str, Value); 8] {
 }
 
 /// The fields of the hardware that differ, as paths. Each spec comes with what a VM of it has.
-pub fn hardware_changes(from: (&VmSpec, &Granted), to: (&VmSpec, &Granted)) -> Vec<String> {
+pub fn hardware_changes(
+    from: (&CompleteSpec, &Granted),
+    to: (&CompleteSpec, &Granted),
+) -> Vec<String> {
     let mut paths = Vec::new();
     for ((field, from), (_, to)) in hardware(from.0).into_iter().zip(hardware(to.0)) {
         differences(&from, &to, field.to_owned(), &mut paths);
@@ -107,9 +111,9 @@ pub fn hardware_changes(from: (&VmSpec, &Granted), to: (&VmSpec, &Granted)) -> V
 }
 
 /// What the VM has, and could do without if nobody asked for it. Its hardware shows each of these.
-fn extras((spec, has): (&VmSpec, &Granted)) -> CapSet {
+fn extras((spec, has): (&CompleteSpec, &Granted)) -> CapSet {
     let mut spec = spec.clone();
-    spec.placement.require.capabilities.clear();
+    spec.placement_mut().require.capabilities.clear();
     let wishes = spec.needs().wishes.into_keys();
     wishes.filter(|cap| has.caps.contains(cap)).collect()
 }
@@ -135,29 +139,8 @@ fn differences(from: &Value, to: &Value, path: String, paths: &mut Vec<String>) 
     }
 }
 
-/// A JSON merge patch (RFC 7396).
-pub fn merge(target: &mut Value, patch: Value) {
-    let Value::Object(patch) = patch else {
-        *target = patch;
-        return;
-    };
-    if !target.is_object() {
-        *target = Value::Object(serde_json::Map::new());
-    }
-    let Some(target) = target.as_object_mut() else {
-        return;
-    };
-    for (key, value) in patch {
-        if value.is_null() {
-            target.remove(&key);
-        } else {
-            merge(target.entry(key).or_insert(Value::Null), value);
-        }
-    }
-}
-
 /// What cannot change without making another VM of it.
-fn check_fixed(from: &Definition, to: &VmSpec) -> Result<(), Problem> {
+fn check_fixed(from: &Definition, to: &CompleteSpec) -> Result<(), Problem> {
     let old = &from.spec;
     let mut fields = Vec::new();
     let mut fixed = |path: String, same: bool, message: &str| {
@@ -198,7 +181,7 @@ impl Node {
         self: &Arc<Self>,
         permit: &Permit,
         labels: Option<Labels>,
-        change: impl FnOnce(&VmSpec) -> Result<VmSpec, Problem> + Send,
+        change: SpecChange<'_>,
         options: WriteOptions,
     ) -> Result<Applied<Vm>, Problem> {
         let options = options.permitted_by(permit);
@@ -221,13 +204,14 @@ impl Node {
         } else {
             row.manager = options.manager.clone().or(row.manager);
             row.labels = labels.unwrap_or(row.labels);
-            let spec = change(old.spec())?;
-            if !spec.same_credentials(old.spec()) {
+            let completed = settings::changed(&old.definition.completed(), change)?;
+            if !completed.spec.same_credentials(old.spec()) {
                 permit.require_also(Privilege::VmCredentials)?;
             }
-            if spec != *old.spec() {
-                validate(&spec).map_err(Problem::unprocessable)?;
-                self.redefine(&mut row, spec, unit).await?;
+            if completed.spec == *old.spec() {
+                row.definition.origins = completed.origins;
+            } else {
+                self.redefine(&mut row, completed, unit).await?;
             }
         }
         let redefined = row.definition != old.definition;
@@ -318,11 +302,12 @@ impl Node {
     async fn redefine(
         &self,
         row: &mut VmRow,
-        spec: VmSpec,
+        completed: Completed,
         unit: Option<&UnitState>,
     ) -> Result<(), Problem> {
         let old = row.definition.clone();
-        check_fixed(&old, &spec)?;
+        let spec = &completed.spec;
+        check_fixed(&old, spec)?;
         for (name, disk) in &spec.disks {
             if let DiskSource::Image(ImageRef::Name(image)) = &disk.source
                 && !old.disks.contains_key(name)
@@ -338,11 +323,10 @@ impl Node {
             earlier.or_else(|| (unit.generation == old.launch).then(|| RunningAs::of(&old)))
         });
         let expires = spec.ttl_seconds != old.spec.ttl_seconds;
-        let volumes = self
-            .existing_volumes(&spec, &row.project, Some(row.id))
-            .await?;
+        let volumes = self.existing_volumes(spec, &row.project, Some(row.id));
+        let volumes = volumes.await?;
         let pins = old.pins.clone();
-        let mut next = self.define(spec, Some(&old), running.as_ref(), pins, &volumes)?;
+        let mut next = self.define(completed, Some(&old), running.as_ref(), pins, &volumes)?;
         let changes = hardware_changes((&old.spec, &old.has), (&next.spec, &next.has));
         let hardware = !changes.is_empty();
         next.generation = Generation(old.generation.0 + 1);
@@ -509,12 +493,12 @@ impl Node {
 
     /// The same disks with the same content, and nothing that tells one guest from another.
     fn duplicate(&self, original: &Definition) -> Definition {
-        let mut spec = original.spec.for_clone();
+        let Completed { mut spec, origins } = original.completed().for_clone();
         let mut disks = original.disks.clone();
         for (name, row) in &mut disks {
             let from = std::mem::replace(&mut row.volume, self.new_volume());
             if row.made == Made::Attached
-                && let Some(disk) = spec.disks.get_mut(name)
+                && let Some(disk) = spec.disks_mut().get_mut(name)
             {
                 // The copy belongs to the new VM, which must not claim the volume by name.
                 disk.source = DiskSource::Blank;
@@ -545,6 +529,7 @@ impl Node {
             runtime: self.platform.runtime,
             applied: false,
             spec,
+            origins,
         }
     }
 }

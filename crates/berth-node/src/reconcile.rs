@@ -191,7 +191,7 @@ impl Node {
         let strategy = if waits && up.is_none() && self.host_has_booted_since(row).await {
             RunStrategy::Always
         } else {
-            row.spec().run_strategy
+            row.spec().run_strategy()
         };
         let mut state = self.state();
         let watch = state.watches.entry(row.id).or_default();

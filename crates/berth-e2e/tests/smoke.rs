@@ -21,7 +21,8 @@ async fn a_vm_is_created_stopped_started_and_deleted() {
     )
     .await;
     assert_eq!(vm.metadata.name.as_str(), "web");
-    assert_eq!((vm.spec.cpu.vcpus, vm.spec.memory.mib.0), (1, 512));
+    assert_eq!(vm.spec.cpu.vcpus, Some(1));
+    assert_eq!(vm.spec.memory.mib.map(|mib| mib.0), Some(512));
     assert_eq!(vm.status.phase, VmPhase::Running);
     assert_eq!(vm.status.node.name.as_str(), "attic");
     assert!(vm.status.lock.is_none());

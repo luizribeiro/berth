@@ -8,7 +8,7 @@ use berth_fleet_core::{
     PlacementAsk, PlacementOutcome, QuoteRequest, Refusal, RefusalClass, Requirements,
     ReserveRequest, decide, requirements,
 };
-use berth_service::{PlacementService, failpoint};
+use berth_service::{PlacementService, failpoint, settings};
 use berth_spec::VmSpec;
 use berth_types::{Blake3, Bytes64, Millis, Name, NodeId};
 
@@ -118,7 +118,8 @@ impl FleetNode {
         if spec.placement.prefer.near.is_some() {
             return Err(Problem::not_implemented("placing a VM near another one"));
         }
-        Ok(requirements(spec, &BTreeMap::new()))
+        let completed = settings::complete(spec)?;
+        Ok(requirements(&completed.spec, &BTreeMap::new()))
     }
 
     /// Feeds the coordinator with the answers of this node. Its admission runs in this process, so

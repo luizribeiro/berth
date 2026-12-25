@@ -9,11 +9,11 @@ use berth_fleet_core::{CallerEvidence, Capacity, VmRecord, requirements};
 use berth_node_core::{Demand, Holding, HostPort, PortDemand};
 use berth_ops::{OwnVolume, StepRecord, StepState, VmOp, may_have_worked};
 use berth_privd_proto::UnitState;
-use berth_spec::{AbiPin, GuestIdentity, ImageRef, VmClass, VmSpec, spec_hash};
+use berth_spec::{AbiPin, CompleteSpec, Completed, GuestIdentity, ImageRef, VmClass, spec_hash};
 use berth_store::Record;
 use berth_types::{
     Blake3, Generation, GiB, ImageFormat, Incarnation, Labels, Millis, Name, NodeId, OperationId,
-    RuntimeId, Sha256, UnixMillis, VmId, VolumeId,
+    Origins, RuntimeId, Sha256, UnixMillis, VmId, VolumeId,
 };
 use serde::{Deserialize, Serialize};
 
@@ -56,16 +56,16 @@ pub struct VmRow {
 }
 
 /// What everybody who may read a VM gets in place of its user data, which often is a short password.
-pub fn user_data_digest(key: &[u8; 32], spec: &VmSpec) -> Option<Blake3> {
+pub fn user_data_digest(key: &[u8; 32], spec: &CompleteSpec) -> Option<Blake3> {
     let data = spec.cloud_init.as_ref()?.user_data.as_ref()?;
     Some(Blake3::keyed(key, data.as_bytes()))
 }
 
 /// The digest of a spec for the record of its VM.
-pub fn recorded_hash(key: &[u8; 32], spec: &VmSpec) -> Blake3 {
+pub fn recorded_hash(key: &[u8; 32], spec: &CompleteSpec) -> Blake3 {
     let mut spec = spec.clone();
     let digest = user_data_digest(key, &spec);
-    if let Some(cloud_init) = &mut spec.cloud_init {
+    if let Some(cloud_init) = spec.cloud_init_mut() {
         cloud_init.user_data = digest.map(|digest| digest.to_string());
     }
     spec_hash(&spec)
@@ -79,7 +79,9 @@ pub struct Definition {
     pub generation: Generation,
     /// Which launch file of the host this is. It also rises when only the runtime or a port changes.
     pub launch: Generation,
-    pub spec: VmSpec,
+    pub spec: CompleteSpec,
+    /// Where the values of the spec came from that nobody chose for this VM.
+    pub origins: Origins,
     pub identity: GuestIdentity,
     /// What the VM has of its backend, also what it only wished for. It never loses any of it without
     /// a refusal, even if a later release makes a wish of what is a need today.
@@ -136,7 +138,7 @@ pub struct Base {
 pub struct RunningAs {
     pub generation: Generation,
     pub launch: Generation,
-    pub spec: VmSpec,
+    pub spec: CompleteSpec,
     pub has: Granted,
     pub disks: BTreeMap<Name, DiskRow>,
 }
@@ -164,7 +166,7 @@ impl DiskRow {
 
 /// What a VM with this spec on these volumes asks for. Only the node that has a volume knows that it
 /// lies on an image.
-pub fn needs(spec: &VmSpec, disks: &BTreeMap<Name, DiskRow>) -> Needs {
+pub fn needs(spec: &CompleteSpec, disks: &BTreeMap<Name, DiskRow>) -> Needs {
     let mut needs = spec.needs();
     for (name, _) in disks.iter().filter(|(_, row)| row.base.is_some()) {
         needs.ask(Cap::DiskOverlay, format!("disks.{name}.source"));
@@ -178,6 +180,13 @@ impl Definition {
         let mut needs = needs(&self.spec, &self.disks);
         needs.keep_all(&self.has);
         needs
+    }
+
+    pub fn completed(&self) -> Completed {
+        Completed {
+            spec: self.spec.clone(),
+            origins: self.origins.clone(),
+        }
     }
 
     pub fn pin(&self, image: &ImageRef) -> Option<Sha256> {
@@ -210,7 +219,7 @@ impl Definition {
 impl Record for VmRow {
     const KIND: &'static str = "vm";
     // A new capability does not raise it: an earlier release keeps what it does not know.
-    const SCHEMA: u16 = 3;
+    const SCHEMA: u16 = 4;
 
     fn key(&self) -> String {
         self.id.to_string()
@@ -218,7 +227,7 @@ impl Record for VmRow {
 }
 
 impl VmRow {
-    pub fn spec(&self) -> &VmSpec {
+    pub fn spec(&self) -> &CompleteSpec {
         &self.definition.spec
     }
 
@@ -355,7 +364,7 @@ impl VmRow {
 
 /// The disks count with their full size, although the files grow only as the guest writes. Only
 /// the default pool is counted: the ledger knows the size of no other.
-pub fn capacity(spec: &VmSpec, disks: &BTreeMap<Name, DiskRow>) -> Capacity {
+pub fn capacity(spec: &CompleteSpec, disks: &BTreeMap<Name, DiskRow>) -> Capacity {
     let default = Name::default_storage();
     let made = (spec.disks.iter())
         .filter(|(_, disk)| disk.storage == default)
@@ -370,7 +379,7 @@ pub fn capacity(spec: &VmSpec, disks: &BTreeMap<Name, DiskRow>) -> Capacity {
     }
 }
 
-pub fn wanted_ports(spec: &VmSpec) -> Vec<PortDemand> {
+pub fn wanted_ports(spec: &CompleteSpec) -> Vec<PortDemand> {
     let ports = spec.forwards().map(|(_, _, forward)| PortDemand {
         protocol: forward.protocol,
         address: forward.host_address,
@@ -417,7 +426,7 @@ pub struct OperationRow {
 
 impl Record for OperationRow {
     const KIND: &'static str = "operation";
-    const SCHEMA: u16 = 2;
+    const SCHEMA: u16 = 3;
 
     fn key(&self) -> String {
         self.operation.id.to_string()

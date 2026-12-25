@@ -15,8 +15,8 @@ use berth_privd_proto::{
     CoreRequest, HostRefusal, HostRequest, RefusalKind, RenderedLaunch, UnitVerb,
 };
 use berth_service::{DeleteOptions, PowerOptions, PowerVerb, StreamRequest, WriteOptions};
-use berth_spec::{VmPhase, VmSpec, spec_hash};
-use berth_types::{Blake3, Labels, VmId, VmRef};
+use berth_spec::{CompleteSpec, VmPhase, VmSpec, spec_hash};
+use berth_types::{Blake3, Labels, MiB, VmId, VmRef};
 use serde_json::{Value, json};
 
 use common::{Node, World, create, id, name};
@@ -303,7 +303,7 @@ async fn a_write_respects_versions_managers_and_dry_runs() {
     let memory = json!({ "memory": { "mib": 512 } });
     let result = node.patch(vm, memory, dry).await.unwrap();
     assert!(result.changed);
-    assert_eq!(result.object.spec.memory.mib.0, 512);
+    assert_eq!(result.object.spec.memory.mib, Some(MiB(512)));
     assert_eq!(node.vm(vm).await, before);
 
     let by = |manager: Option<&str>| WriteOptions {
@@ -730,7 +730,7 @@ async fn no_digest_confirms_a_guess_of_the_user_data() {
         Some(guess)
     );
     assert_ne!(first.unwrap(), Blake3::of(guess.as_bytes()));
-    assert_ne!(recorded, spec_hash(&stored));
+    assert_ne!(recorded, spec_hash(&CompleteSpec::built_in(stored.clone())));
 
     // Somebody could also compare it with a VM of his own.
     let mine = digests(&node.create("mine", spec).await).await;
@@ -986,7 +986,7 @@ async fn a_restart_does_not_undo_a_change_made_meanwhile() {
     assert_eq!(node.finished(&restart.unwrap()).await.error, None);
     look.open.notify_one();
     let after = node.vm(vm).await;
-    assert_eq!(after.spec.memory.mib.0, 512);
+    assert_eq!(after.spec.memory.mib, Some(MiB(512)));
     assert_eq!(after.status.pending_restart, Vec::<String>::new());
 }
 

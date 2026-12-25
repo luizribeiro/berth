@@ -12,6 +12,7 @@ use berth_api::{
     VmPath, ops,
 };
 use berth_client::{Client, ClientError};
+use berth_spec::VmSpec;
 use berth_types::{Name, VmRef};
 
 use crate::{
@@ -281,12 +282,18 @@ impl Row for Vm {
             output::maybe(self.metadata.project.as_ref()),
             self.status.phase.to_string(),
             self.status.node.name.to_string(),
-            self.spec.cpu.vcpus.to_string(),
-            format!("{} MiB", self.spec.memory.mib),
+            output::maybe(self.spec.cpu.vcpus.as_ref()),
+            memory(&self.spec),
             self.status.expires_at.map(output::time).unwrap_or_default(),
             self.metadata.id.clone(),
         ]
     }
+}
+
+/// A node always says how much it is. A spec that somebody wrote need not.
+fn memory(spec: &VmSpec) -> String {
+    let mib = spec.memory.mib;
+    mib.map(|mib| format!("{mib} MiB")).unwrap_or_default()
 }
 
 pub fn print(app: &App, vm: &Vm) -> anyhow::Result<()> {
@@ -304,8 +311,8 @@ fn lines(vm: &Vm) -> Vec<(&'static str, String)> {
         ("phase", status.phase.to_string()),
         ("wanted", status.desired_power.to_string()),
         ("node", status.node.name.to_string()),
-        ("vcpus", spec.cpu.vcpus.to_string()),
-        ("memory", format!("{} MiB", spec.memory.mib)),
+        ("vcpus", output::maybe(spec.cpu.vcpus.as_ref())),
+        ("memory", memory(spec)),
     ];
     let mut add = |name, value: Option<String>| lines.extend(value.map(|value| (name, value)));
     add("project", metadata.project.as_ref().map(Name::to_string));
@@ -320,7 +327,7 @@ fn lines(vm: &Vm) -> Vec<(&'static str, String)> {
     for (name, disk) in &spec.disks {
         add("disk", Some(describe_disk(name, disk)));
     }
-    for (name, nic) in &spec.nics {
+    for (name, nic) in spec.nics.iter().flatten() {
         add("network", Some(format!("{} ({name})", nic.network)));
     }
     for forward in &status.forwards {

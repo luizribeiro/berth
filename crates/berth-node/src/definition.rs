@@ -9,8 +9,9 @@ use berth_node_core::{HostPort, LedgerError};
 use berth_ops::{Define, OwnVolume, Rendered, VmOp};
 use berth_privd_proto::{PoolId, VolumeOp};
 use berth_spec::{
-    AbiPin, CpuSpec, DiskSource, DiskSpec, FieldError, FirmwareSpec, ImageRef, MemorySpec, NicSpec,
-    PortForward, ResolvedDisk, ResolvedForward, ResolvedNic, ResolvedVmSpec, VmSpec, code, mint,
+    AbiPin, CompleteSpec, Completed, CpuSpec, DiskSource, DiskSpec, FieldError, FirmwareSpec,
+    ImageRef, MemorySpec, NicSpec, PortForward, ResolvedDisk, ResolvedForward, ResolvedNic,
+    ResolvedVmSpec, VmSpec, code, mint,
 };
 use berth_store::Expect;
 use berth_types::{
@@ -32,8 +33,8 @@ pub struct Existing {
     pub base: Option<Base>,
 }
 
-pub fn graceful(spec: &VmSpec) -> Millis {
-    Millis(u64::from(spec.stop.graceful_timeout_seconds) * 1_000)
+pub fn graceful(spec: &CompleteSpec) -> Millis {
+    Millis(u64::from(spec.graceful_timeout_seconds()) * 1_000)
 }
 
 pub fn unprocessable(path: impl Into<String>, code: &str, message: impl Into<String>) -> Problem {
@@ -108,8 +109,10 @@ impl Definition {
             class,
             // The same as the host's: `learn` and the needs of the spec have seen to it.
             arch: _,
-            cpu: CpuSpec { vcpus, model },
-            memory: MemorySpec { mib },
+            // A complete spec has a value for each of these, see below.
+            cpu: CpuSpec { vcpus: _, model: _ },
+            memory: MemorySpec { mib: _ },
+            nics: _,
             firmware:
                 FirmwareSpec {
                     kind,
@@ -117,7 +120,6 @@ impl Definition {
                     secure_boot: _,
                 },
             disks,
-            nics,
             // Is in the seed.
             cloud_init: _,
             // The hints for whoever stops the VM.
@@ -129,7 +131,7 @@ impl Definition {
             ttl_seconds: _,
             placement: _,
             delegate: _,
-        } = &self.spec;
+        } = &*self.spec;
         let disks = disks.iter().map(|(name, disk)| {
             let DiskSpec {
                 // In the row are the volumes that these two led to.
@@ -160,7 +162,7 @@ impl Definition {
             })
         });
         let mut hosts = self.forwards.iter();
-        let nics = nics.iter().map(|(name, nic)| {
+        let nics = self.spec.nics().iter().map(|(name, nic)| {
             let NicSpec {
                 // There is one.
                 network: _,
@@ -194,9 +196,9 @@ impl Definition {
             generation: self.launch,
             class: *class,
             arch: node.platform.arch,
-            vcpus: *vcpus,
-            cpu_model: model.clone(),
-            memory: *mib,
+            vcpus: self.spec.vcpus(),
+            cpu_model: self.spec.cpu_model().clone(),
+            memory: self.spec.memory(),
             firmware: *kind,
             nvram: self.nvram,
             seed: self.seed,
@@ -264,12 +266,13 @@ impl Node {
     /// the ledger later. `running` is what the VM was started with, if it is up.
     pub fn define(
         &self,
-        spec: VmSpec,
+        completed: Completed,
         before: Option<&Definition>,
         running: Option<&RunningAs>,
         pins: BTreeMap<Name, Sha256>,
         volumes: &BTreeMap<Name, Existing>,
     ) -> Result<Definition, Problem> {
+        let Completed { spec, origins } = completed;
         let mut disks = BTreeMap::new();
         for (name, disk) in &spec.disks {
             if let Some(row) = before.and_then(|before| before.disks.get(name)) {
@@ -347,6 +350,7 @@ impl Node {
             runtime: self.platform.runtime,
             applied: false,
             spec,
+            origins,
         })
     }
 
@@ -430,7 +434,7 @@ impl Node {
     pub fn settle_ports(
         &self,
         vm: VmId,
-        spec: &VmSpec,
+        spec: &CompleteSpec,
         mut ports: Vec<HostPort>,
     ) -> Result<Vec<HostPort>, Problem> {
         for (port, (_, _, forward)) in ports.iter_mut().zip(spec.forwards()) {

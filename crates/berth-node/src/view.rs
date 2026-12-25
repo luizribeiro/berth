@@ -118,6 +118,7 @@ impl Node {
             missing: self.missing(definition, earlier),
             user_data_digest: user_data_digest(&row.digest_key, &definition.spec),
             abi: definition.abi.clone(),
+            origins: definition.origins.clone(),
         };
         Ok(Vm {
             kind: Kind::Vm,
@@ -132,7 +133,7 @@ impl Node {
                 created_at: row.created_at,
                 owner: OwnerInfo::of(&row.chain),
             },
-            spec: row.definition.spec,
+            spec: row.definition.spec.into_inner(),
             status,
         })
     }

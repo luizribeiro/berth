@@ -160,9 +160,9 @@ impl SpecOptions {
         let from_file = self.file.read::<VmSpec>()?;
         let plain = from_file.is_none();
         let mut spec = from_file.unwrap_or_default();
-        spec.cpu.vcpus = self.cpus.unwrap_or(spec.cpu.vcpus);
-        spec.memory.mib = self.memory.unwrap_or(spec.memory.mib);
-        spec.run_strategy = self.run_strategy.map_or(spec.run_strategy, Into::into);
+        spec.cpu.vcpus = self.cpus.or(spec.cpu.vcpus);
+        spec.memory.mib = self.memory.or(spec.memory.mib);
+        spec.run_strategy = self.run_strategy.map(Into::into).or(spec.run_strategy);
         let has_image = image.is_some();
         if let Some(image) = image {
             put_disk(&mut spec, Name::root_disk(), DiskSource::Image(image), None);
@@ -233,7 +233,7 @@ fn nics(
         if !forwards.is_empty() {
             return Err(usage("a VM without a network has no ports to forward"));
         }
-        spec.nics.clear();
+        spec.nics = Some(BTreeMap::new());
         return Ok(());
     }
     if let Some(network) = network {
@@ -248,14 +248,16 @@ fn nics(
             mac: None,
             forwards: BTreeMap::from([(name("ssh")?, ssh)]),
         };
-        spec.nics.insert(name("lan")?, nic);
+        let nics = spec.nics.get_or_insert_default();
+        nics.insert(name("lan")?, nic);
     }
     if forwards.is_empty() {
         return Ok(());
     }
-    let nic = match spec.nics.first_entry() {
+    let nics = spec.nics.get_or_insert_default();
+    let nic = match nics.first_entry() {
         Some(nic) => nic.into_mut(),
-        None => spec.nics.entry(name("lan")?).or_default(),
+        None => nics.entry(name("lan")?).or_default(),
     };
     for ForwardOption(forward) in forwards {
         let key = name(&format!("port-{}", forward.guest_port))?;
@@ -402,11 +404,8 @@ mod tests {
         for bad in ["", "0", "x:80", "80:", "::1:80:80", "70000"] {
             assert!(build(None, &["--forward", bad]).is_err(), "{bad}");
         }
-        assert!(
-            spec(Some("debian-13"), &["--network", "none"])
-                .nics
-                .is_empty()
-        );
+        let none = spec(Some("debian-13"), &["--network", "none"]).nics;
+        assert_eq!(none, Some(BTreeMap::new()));
         assert!(build(None, &["--network", "none", "--forward", "80"]).is_err());
     }
 
@@ -418,8 +417,9 @@ mod tests {
         std::fs::write(&file, text.to_string()).unwrap();
         let args = ["--file", file.to_str().unwrap(), "--memory", "1G"];
         let spec = spec(None, &args);
-        assert_eq!((spec.cpu.vcpus, spec.memory.mib), (8, MiB(1024)));
-        assert!(spec.nics.is_empty());
+        assert_eq!(spec.cpu.vcpus, Some(8));
+        assert_eq!(spec.memory.mib, Some(MiB(1024)));
+        assert_eq!(spec.nics, None);
     }
 
     #[test]

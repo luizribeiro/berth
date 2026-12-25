@@ -25,6 +25,7 @@ thiserror.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]
+berth-spec = { workspace = true, features = ["testing"] }
 insta.workspace = true
 proptest.workspace = true
 

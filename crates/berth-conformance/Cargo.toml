@@ -15,7 +15,7 @@ berth-caps.workspace = true
 berth-hostfx.workspace = true
 berth-lower = { workspace = true, features = ["props"] }
 berth-privd-proto.workspace = true
-berth-spec.workspace = true
+berth-spec = { workspace = true, features = ["testing"] }
 berth-translate.workspace = true
 berth-types.workspace = true
 berth-vmm-proto.workspace = true

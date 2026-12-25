@@ -205,7 +205,8 @@ async fn a_right_is_not_saved_by_a_race() {
     *world.rival.lock().unwrap() = Some(serde_json::from_value(taken).unwrap());
     let raced = ask().await;
     assert_eq!(raced.status, StatusCode::FORBIDDEN, "{}", raced.body);
-    assert!(world.idle(&web).await.spec.nics.is_empty());
+    let nics = world.idle(&web).await.spec.nics;
+    assert!(nics.unwrap_or_default().is_empty());
 }
 
 /// A clock that is ahead makes proofs that are newer than the next start of this node.

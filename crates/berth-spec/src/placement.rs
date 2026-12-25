@@ -27,6 +27,7 @@ pub enum PlacementTarget {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields, default)]
 pub struct PlacementRequire {
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub arch: Option<Arch>,
     pub node_labels: Labels,
     pub not_on: BTreeSet<Name>,
@@ -42,6 +43,7 @@ pub struct PlacementRequire {
 #[serde(rename_all = "camelCase", deny_unknown_fields, default)]
 pub struct PlacementPrefer {
     /// Prefer the node that runs this VM.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub near: Option<Name>,
     pub strategy: Strategy,
 }

@@ -26,6 +26,7 @@ tokio = { workspace = true, features = ["io-util", "sync"] }
 toml.workspace = true
 
 [dev-dependencies]
+berth-spec = { workspace = true, features = ["testing"] }
 proptest.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["macros", "rt", "time"] }

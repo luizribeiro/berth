@@ -13,7 +13,7 @@ use rand_core::CryptoRng;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::{CpuModel, FirmwareKind, VmClass, VmSpec};
+use crate::{CompleteSpec, CpuModel, FirmwareKind, VmClass};
 
 /// A spec with every choice made: the only input of lowering besides platform facts.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -100,14 +100,14 @@ pub struct GuestIdentity {
 /// `None` and shares nothing with its source.
 pub fn mint(
     existing: Option<&GuestIdentity>,
-    spec: &VmSpec,
+    spec: &CompleteSpec,
     rng: &mut impl CryptoRng,
 ) -> GuestIdentity {
     let disks: Vec<_> = spec.disks.keys().map(DeviceSlot::disk).collect();
-    let nics: Vec<_> = spec.nics.keys().map(DeviceSlot::nic).collect();
+    let nics: Vec<_> = spec.nics().keys().map(DeviceSlot::nic).collect();
 
     let macs = spec
-        .nics
+        .nics()
         .values()
         .zip(&nics)
         .map(|(nic, slot)| {
@@ -174,13 +174,14 @@ mod tests {
 
     use super::*;
 
-    fn spec(disks: &[&str], nics: &[&str]) -> VmSpec {
+    fn spec(disks: &[&str], nics: &[&str]) -> CompleteSpec {
         let disks: BTreeMap<_, _> = disks
             .iter()
             .map(|name| (*name, json!({ "source": "blank", "size": 1 })))
             .collect();
         let nics: BTreeMap<_, _> = nics.iter().map(|name| (*name, json!({}))).collect();
-        serde_json::from_value(json!({ "disks": disks, "nics": nics })).unwrap()
+        let spec = json!({ "disks": disks, "nics": nics });
+        CompleteSpec::built_in(serde_json::from_value(spec).unwrap())
     }
 
     fn rng(seed: u64) -> StdRng {
@@ -223,10 +224,10 @@ mod tests {
 
     #[test]
     fn a_declared_mac_wins_over_a_generated_one() {
-        let mut spec = spec(&[], &["lan"]);
-        let first = mint(None, &spec, &mut rng(1));
+        let first = mint(None, &spec(&[], &["lan"]), &mut rng(1));
         let mac = "52:54:00:12:34:56".parse().unwrap();
-        spec.nics.values_mut().next().unwrap().mac = Some(mac);
+        let spec = json!({ "nics": { "lan": { "mac": mac } } });
+        let spec = CompleteSpec::built_in(serde_json::from_value(spec).unwrap());
         let second = mint(Some(&first), &spec, &mut rng(1));
         assert_eq!(second.macs.values().collect::<Vec<_>>(), [&mac]);
     }

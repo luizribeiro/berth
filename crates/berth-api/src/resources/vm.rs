@@ -3,7 +3,7 @@ use std::{collections::BTreeMap, net::SocketAddrV4};
 use berth_fleet_core::Decision;
 use berth_spec::{AbiPin, DiskSource, DiskSpec, ImageRef, RunStrategy, VmClass, VmPhase, VmSpec};
 use berth_types::{
-    Blake3, Generation, Incarnation, Labels, Name, NodeId, OperationId, Protocol, Sha256,
+    Blake3, Generation, Incarnation, Labels, Name, NodeId, OperationId, Origins, Protocol, Sha256,
     UnixMillis, VmId,
 };
 use schemars::JsonSchema;
@@ -46,6 +46,7 @@ impl Vm {
             conditions: Vec::new(),
             missing: Vec::new(),
             user_data_digest: None,
+            origins: Origins::default(),
             abi: None,
         };
         let metadata = Metadata {
@@ -96,6 +97,9 @@ pub struct VmStatus {
     /// VM has a secret key for it.
     pub user_data_digest: Option<Blake3>,
     pub abi: Option<AbiPin>,
+    /// Where the values of the spec came from that nobody chose for this VM, by their paths.
+    #[serde(default, skip_serializing_if = "Origins::is_empty")]
+    pub origins: Origins,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -281,8 +285,8 @@ pub fn sandbox_to_create(request: &RunSandbox) -> CreateVm {
     spec.class = VmClass::Sandbox;
     spec.ttl_seconds = Some(request.ttl_seconds);
     // A sandbox that shuts itself down is done.
-    if spec.run_strategy == RunStrategy::Always {
-        spec.run_strategy = RunStrategy::RerunOnFailure;
+    if matches!(spec.run_strategy, None | Some(RunStrategy::Always)) {
+        spec.run_strategy = Some(RunStrategy::RerunOnFailure);
     }
     let source = DiskSource::Image(request.image.clone());
     spec.disks
@@ -335,8 +339,8 @@ mod tests {
         assert_eq!(create.labels.0.len(), 1);
         assert_eq!(create.spec.class, VmClass::Sandbox);
         assert_eq!(create.spec.ttl_seconds, Some(60));
-        assert_eq!(create.spec.run_strategy, RunStrategy::RerunOnFailure);
-        assert_eq!(create.spec.cpu.vcpus, 1);
+        assert_eq!(create.spec.run_strategy, Some(RunStrategy::RerunOnFailure));
+        assert_eq!(create.spec.cpu.vcpus, Some(1));
         let root = &create.spec.disks[&Name::root_disk()];
         assert_eq!(root.source, DiskSource::Image("debian-13".parse().unwrap()));
     }
@@ -355,6 +359,6 @@ mod tests {
         assert_eq!(root.source, DiskSource::Image("debian-13".parse().unwrap()));
         assert_eq!(root.size, Some(GiB(20)));
         assert_eq!(create.spec.class, VmClass::Sandbox);
-        assert_eq!(create.spec.run_strategy, RunStrategy::Manual);
+        assert_eq!(create.spec.run_strategy, Some(RunStrategy::Manual));
     }
 }

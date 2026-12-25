@@ -79,8 +79,8 @@ mod tests {
             "placement": { "target": { "pool": "rack-1" }, "spread": true },
         }))
         .unwrap();
-        assert_eq!(spec.cpu.vcpus, 4);
-        assert_eq!(spec.cpu.model, CpuModel::Named("EPYC".into()));
+        assert_eq!(spec.cpu.vcpus, Some(4));
+        assert_eq!(spec.cpu.model, Some(CpuModel::Named("EPYC".into())));
         let root = &spec.disks[&"root".parse().unwrap()];
         assert!(matches!(root.source, DiskSource::Image(_)));
         assert_eq!(spec.forwards().next().unwrap().2.guest_port, 22);

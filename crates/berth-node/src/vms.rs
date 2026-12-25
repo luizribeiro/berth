@@ -10,9 +10,10 @@ use berth_caps::Cap;
 use berth_fleet_core::VmRecord;
 use berth_ops::{Define, VmOp};
 use berth_service::{
-    About, DeleteOptions, PowerOptions, PowerVerb, StreamRequest, VmService, VmStream, WriteOptions,
+    About, DeleteOptions, PowerOptions, PowerVerb, StreamRequest, VmService, VmStream,
+    WriteOptions, settings,
 };
-use berth_spec::RunStrategy;
+use berth_spec::{RunStrategy, SpecChange};
 use berth_store::Version;
 use berth_types::{Generation, Millis, Name, OperationId, VmId, VmRef};
 use tokio::sync::mpsc;
@@ -22,7 +23,7 @@ use crate::{
     definition::graceful,
     operations::{Begun, Change, no_vm},
     platform::is_up,
-    reconfigure::{check_manager, merge, version},
+    reconfigure::{check_manager, version},
     records::{Before, Definition, OperationRow, VmRow},
 };
 
@@ -62,7 +63,7 @@ impl Node {
         let node = self.clone();
         let begun = self.begin(vm, if_match, move |row| {
             let is_up = unit.is_some();
-            check_power(row.spec().run_strategy, verb, is_up)?;
+            check_power(row.spec().run_strategy(), verb, is_up)?;
             match (verb, &unit) {
                 (PowerVerb::Reset, Some(unit)) => node.check_cap(unit, Cap::Reset)?,
                 (PowerVerb::Stop | PowerVerb::Restart, Some(unit)) => {
@@ -247,8 +248,8 @@ impl VmService for Handle {
     ) -> Result<Applied<Vm>, Problem> {
         permit.require("vm.put")?;
         let PutVm { labels, spec } = vm;
-        self.write(permit, Some(labels), |_| Ok(spec), options)
-            .await
+        let change = settings::put(&spec, &options);
+        self.write(permit, Some(labels), change, options).await
     }
 
     async fn patch(
@@ -259,17 +260,9 @@ impl VmService for Handle {
     ) -> Result<Applied<Vm>, Problem> {
         permit.require("vm.patch")?;
         let PatchVm { labels, spec } = patch;
-        let change = |current: &berth_spec::VmSpec| {
-            let Some(patch) = spec else {
-                return Ok(current.clone());
-            };
-            let invalid =
-                |error: serde_json::Error| Problem::new(ProblemCode::Invalid, error.to_string());
-            let mut spec = serde_json::to_value(current).map_err(invalid)?;
-            merge(&mut spec, patch);
-            serde_json::from_value(spec).map_err(invalid)
-        };
-        self.write(permit, labels, change, options).await
+        let spec = spec.unwrap_or_else(|| serde_json::json!({}));
+        self.write(permit, labels, SpecChange::Patch(&spec), options)
+            .await
     }
 
     async fn delete(&self, permit: &Permit, options: DeleteOptions) -> Result<Operation, Problem> {

@@ -11,8 +11,8 @@ use berth_auth::{
     RequestProof, RequestTarget, Signed, SignerId, Target, WorkloadId, grant_of, headers_digest,
 };
 use berth_fleet_core::CallerEvidence;
-use berth_service::{Ask, Needs, UNKNOWN_IMAGE, projects::unknown};
-use berth_spec::{DiskSource, ImageRef, PlacementTarget, VmSpec};
+use berth_service::{Ask, Needs, UNKNOWN_IMAGE, projects::unknown, settings};
+use berth_spec::{CompleteSpec, DiskSource, ImageRef, PlacementTarget, VmSpec};
 use berth_types::{Blake3, GiB, Labels, Name, NodeId, Sha256, UnixMillis, VmId, VolumeRef};
 
 use super::{
@@ -119,9 +119,14 @@ impl Call {
     }
 
     /// What the caller needs for a VM on one of `candidates`.
-    pub async fn needs(&self, create: &CreateVm, candidates: &[NodeId]) -> Result<Needs, Problem> {
+    pub async fn needs(
+        &self,
+        create: &CreateVm,
+        spec: &CompleteSpec,
+        candidates: &[NodeId],
+    ) -> Result<Needs, Problem> {
         let storage = self.deps().late.storage()?;
-        let disks = create.spec.disks.values();
+        let disks = spec.disks.values();
         let mut images = BTreeMap::new();
         let mut volumes = BTreeMap::new();
         for disk in disks {
@@ -155,7 +160,7 @@ impl Call {
             }
             let unknown = images.values().any(|size| *size == GiB(0));
             // Only a grant limits sizes. Everybody else is limited by what the node has.
-            if unknown && self.guest()?.is_some() && self.may_use_images(&create.spec)? {
+            if unknown && self.guest()?.is_some() && self.may_use_images(spec)? {
                 let detail = "this node does not know the image, so give the disk a size";
                 return Err(Problem::new(ProblemCode::Unprocessable, detail));
             }
@@ -163,6 +168,7 @@ impl Call {
         let nodes = self.deps().late.fleet()?.node_facts();
         Needs::of(&Ask {
             create,
+            spec,
             me: self.me(),
             nodes: &nodes,
             candidates,
@@ -188,8 +194,9 @@ impl Call {
         for (name, digest) in self.known_pins(&create.spec)? {
             unpinned.pins.entry(name).or_insert(digest);
         }
+        let completed = settings::complete(&create.spec)?;
         let candidates = self.eligible(&create.spec)?;
-        let needs = self.needs(&unpinned, &candidates).await?;
+        let needs = self.needs(&unpinned, &completed.spec, &candidates).await?;
         let target = Target::new_vm(create.project.clone(), self.me());
         let spec = ops::PLACEMENT_PLAN.spec;
         let permit = (self.permit_for(spec, &target, Also::needs(&needs))).await?;
@@ -337,7 +344,8 @@ async fn place_signed(
     let RequestTarget::Place { nodes, .. } = allows else {
         return Err(invalid("the proof names no nodes that may run the VM"));
     };
-    let needs = call.needs(&create, nodes).await?;
+    let completed = settings::complete(&create.spec)?;
+    let needs = call.needs(&create, &completed.spec, nodes).await?;
     let permit = call.permit(target, Also::needs(&needs)).await?;
     let evidence = call.evidence(&call.body, nodes.clone(), None)?;
     call.create(&permit, create, call.body.to_vec(), evidence)
@@ -361,7 +369,9 @@ async fn place_unsigned(
     }
     let candidates: Vec<_> = plan.decision.chosen.iter().map(|node| node.node).collect();
     wanted.pin(&plan.pins);
-    let needs = call.needs(&wanted.create(), &candidates).await?;
+    let completed = settings::complete(&create.spec)?;
+    let create = wanted.create();
+    let needs = call.needs(&create, &completed.spec, &candidates).await?;
     let permit = call.permit(target, Also::needs(&needs)).await?;
     let late = &call.deps().late;
     let lease = match guest {

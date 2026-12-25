@@ -9,7 +9,7 @@ use berth_client::ClientError;
 use berth_fleet_core::{Decision, RejectedNode, ScoredNode, VmRecord};
 use berth_spec::{VmPhase, VmSpec};
 use berth_types::{
-    Blake3, Epoch, FleetId, Generation, Labels, Name, NodeId, OperationId, ReservationId,
+    Blake3, Epoch, FleetId, Generation, Labels, Name, NodeId, OperationId, Origins, ReservationId,
     UnixMillis, VmId, VmRef,
 };
 
@@ -69,6 +69,7 @@ pub fn vm(id: VmId, vm_name: &Name, host: NodeId) -> Vm {
             missing: Vec::new(),
             user_data_digest: None,
             abi: None,
+            origins: Origins::default(),
         },
     }
 }

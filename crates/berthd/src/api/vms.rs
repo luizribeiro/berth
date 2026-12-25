@@ -3,18 +3,20 @@ use std::future::Future;
 use berth_api::{
     Applied, CloneVm, CreateVm, DeleteVmQuery, List, ListQuery, NoBody, NoPath, Operation,
     OperationPath, OperationQuery, PatchVm, PowerQuery, Problem, ProblemCode, ProjectQuery,
-    PutQuery, PutVm, Validate, Vm, VmCreated, VmPath, ops,
+    PutQuery, PutVm, Vm, VmCreated, VmPath, ops,
 };
 use berth_auth::{Denied, DenyCode, Permit, Privilege, Signed, Target};
 use berth_fleet_core::VmRecord;
-use berth_service::{DeleteOptions, PowerOptions, PowerVerb, UNKNOWN_IMAGE, WriteOptions};
-use berth_spec::{PlacementSpec, VmSpec};
+use berth_service::{
+    DeleteOptions, PowerOptions, PowerVerb, UNKNOWN_IMAGE, WriteOptions, settings,
+};
+use berth_spec::{CompleteSpec, SpecChange, VmSpec};
 use berth_types::{Labels, Millis, Name, VmId};
-use serde_json::Value;
+use serde_json::json;
 
 use super::{
     call::{Also, Call, validated},
-    routes::{Routes, invalid},
+    routes::Routes,
 };
 
 pub fn add(routes: &mut Routes) {
@@ -137,38 +139,6 @@ async fn unlock(call: Call, _: VmPath, _: ProjectQuery, _: NoBody) -> Result<Vm,
     Ok(redacted(&call, vm, permit.target()))
 }
 
-/// What a change adds. Somebody who may use none of what a VM has can still change the rest.
-fn added(current: &VmSpec, new: &VmSpec) -> VmSpec {
-    let mut added = new.clone();
-    (added.disks).retain(|name, disk| current.disks.get(name) != Some(disk));
-    (added.nics).retain(|name, nic| current.nics.get(name) != Some(nic));
-    if added.placement == current.placement {
-        added.placement = PlacementSpec::default();
-    }
-    added
-}
-
-/// A JSON merge patch (RFC 7396).
-fn merge(target: &mut Value, patch: Value) {
-    let Value::Object(patch) = patch else {
-        *target = patch;
-        return;
-    };
-    if !target.is_object() {
-        *target = Value::Object(serde_json::Map::new());
-    }
-    let Value::Object(target) = target else {
-        return;
-    };
-    for (name, value) in patch {
-        if value.is_null() {
-            target.remove(&name);
-        } else {
-            merge(target.entry(name).or_insert(Value::Null), value);
-        }
-    }
-}
-
 impl Call {
     async fn current(&self) -> Result<Vm, Problem> {
         let id = self.found()?.vm.map(|id| id.to_string());
@@ -182,8 +152,8 @@ impl Call {
     /// too.
     async fn permit_change(
         &self,
-        current: &VmSpec,
-        new: &VmSpec,
+        current: &CompleteSpec,
+        new: &CompleteSpec,
         names_user_data: bool,
     ) -> Result<Permit, Problem> {
         let target = self.found()?;
@@ -194,20 +164,21 @@ impl Call {
                 .await?);
         }
         let project = target.project.clone();
-        let spec = added(current, new);
+        // Somebody who may use none of what a VM has can still change the rest.
+        let spec = new.added_to(current);
         let named: Vec<_> = spec.image_names().cloned().collect();
         let create = CreateVm {
             id: None,
             name: Name::root_disk(),
             project: project.unwrap_or_else(Name::default_project),
             labels: Labels::default(),
-            spec,
+            spec: spec.clone().into_inner(),
             // The node finds out what they mean. Here they only need a right.
             pins: (named.into_iter())
                 .map(|name| (name, UNKNOWN_IMAGE))
                 .collect(),
         };
-        let mut uses = self.needs(&create, &[self.me()]).await?.uses;
+        let mut uses = self.needs(&create, &spec, &[self.me()]).await?.uses;
         if names_user_data || !new.same_credentials(current) {
             uses.push((Privilege::VmCredentials, target.clone()));
         }
@@ -229,8 +200,7 @@ impl Call {
     async fn change<F, Fut>(
         &self,
         options: WriteOptions,
-        names_user_data: bool,
-        new: impl Fn(&Vm) -> Result<VmSpec, Problem>,
+        change: SpecChange<'_>,
         apply: F,
     ) -> Result<Applied<Vm>, Problem>
     where
@@ -243,8 +213,9 @@ impl Call {
             let permit = if options.release {
                 self.permit_found().await?
             } else {
-                let new = new(&current)?;
-                self.permit_change(&current.spec, &new, names_user_data)
+                let stored = settings::of_vm(&current)?;
+                let new = settings::changed(&stored, change)?;
+                self.permit_change(&stored.spec, &new.spec, names_user_data(change))
                     .await?
             };
             // The caller may expect a version that comes only after this decision.
@@ -269,6 +240,16 @@ impl Call {
     }
 }
 
+fn names_user_data(change: SpecChange<'_>) -> bool {
+    match change {
+        SpecChange::Put(spec) | SpecChange::Declared(spec) => {
+            let cloud_init = spec.cloud_init.as_ref();
+            cloud_init.is_some_and(|cloud_init| cloud_init.user_data.is_some())
+        }
+        SpecChange::Patch(patch) => patch.pointer("/cloudInit/userData").is_some(),
+    }
+}
+
 async fn put(call: Call, _: VmPath, query: PutQuery, vm: PutVm) -> Result<Applied<Vm>, Problem> {
     if !query.release {
         validated(&vm)?;
@@ -280,9 +261,8 @@ async fn put(call: Call, _: VmPath, query: PutQuery, vm: PutVm) -> Result<Applie
         let (vms, vm) = (vms.clone(), vm.clone());
         async move { vms.put(&permit, vm, options).await }
     };
-    let new = |_: &Vm| Ok(vm.spec.clone());
-    call.change(options, has_user_data(&vm.spec), new, apply)
-        .await
+    let change = settings::put(&vm.spec, &options);
+    call.change(options, change, apply).await
 }
 
 async fn patch(
@@ -291,31 +271,20 @@ async fn patch(
     query: PutQuery,
     patch: PatchVm,
 ) -> Result<Applied<Vm>, Problem> {
+    if !query.release {
+        validated(&patch)?;
+    }
     // Even what is wrong with a change tells about the VM.
     call.screen(call.found()?).await?;
     let options = call.put_options(&query)?;
-    let patched = |current: &Vm| {
-        let mut spec = serde_json::to_value(&current.spec).map_err(internal)?;
-        if let Some(patch) = patch.spec.clone() {
-            merge(&mut spec, patch);
-        }
-        let spec: VmSpec = serde_json::from_value(spec).map_err(invalid)?;
-        let labels = patch.labels.clone();
-        let vm = PutVm {
-            labels: labels.unwrap_or_else(|| current.metadata.labels.clone()),
-            spec,
-        };
-        vm.validate().map_err(Problem::unprocessable)?;
-        Ok(vm.spec)
-    };
     let vms = call.deps().late.vms()?;
     let apply = |permit: Permit, options| {
         let (vms, patch) = (vms.clone(), patch.clone());
         async move { vms.patch(&permit, patch, options).await }
     };
-    let spec = patch.spec.as_ref();
-    let names_user_data = spec.is_some_and(|spec| spec.pointer("/cloudInit/userData").is_some());
-    call.change(options, names_user_data, patched, apply).await
+    let nothing = json!({});
+    let change = SpecChange::Patch(patch.spec.as_ref().unwrap_or(&nothing));
+    call.change(options, change, apply).await
 }
 
 async fn clone(
@@ -330,17 +299,18 @@ async fn clone(
     let current = call.current().await?;
     let project = (clone.project.clone()).or_else(|| source.project.clone());
     let project = project.unwrap_or_else(Name::default_project);
+    let copied = settings::of_vm(&current)?.for_clone();
     let copy = CreateVm {
         id: None,
         name: clone.name.clone(),
         project: project.clone(),
         labels: Labels::default(),
-        spec: current.spec.for_clone(),
+        spec: copied.spec.clone().into_inner(),
         pins: (current.spec.image_names())
             .map(|name| (name.clone(), UNKNOWN_IMAGE))
             .collect(),
     };
-    let needs = call.needs(&copy, &[call.me()]).await?;
+    let needs = call.needs(&copy, &copied.spec, &[call.me()]).await?;
     let mut uses = needs.uses;
     // The copy takes its data and its node from the source, and not from what the source was made of
     // and how its node was chosen.
@@ -397,61 +367,4 @@ async fn operation(
     let target = call.operation(path.operation).await?;
     let permit = call.permit(&target, Also::NOTHING).await?;
     call.deps().late.vms()?.operation(&permit).await
-}
-
-#[cfg(test)]
-mod tests {
-    use serde_json::json;
-
-    use super::*;
-
-    fn spec(json: Value) -> VmSpec {
-        serde_json::from_value(json).unwrap()
-    }
-
-    #[test]
-    fn a_change_needs_rights_only_for_what_it_adds() {
-        let current = spec(json!({
-            "disks": { "root": { "source": { "image": "debian" } } },
-            "nics": { "lan": {}, "web": { "forwards": {
-                "http": { "guestPort": 80, "hostAddress": "0.0.0.0" },
-            } } },
-            "placement": { "target": { "node": "attic" } },
-        }));
-        let mut new = current.clone();
-        new.cpu.vcpus = 8;
-        let nothing = added(&current, &new);
-        assert!(nothing.disks.is_empty() && nothing.nics.is_empty());
-        assert_eq!(nothing.placement, PlacementSpec::default());
-
-        // Another port on an interface that is open already is as good as a new interface.
-        let mut json = serde_json::to_value(&current).unwrap();
-        json["nics"]["web"]["forwards"]["ssh"] =
-            json!({ "guestPort": 22, "hostAddress": "0.0.0.0" });
-        let more = added(&current, &spec(json));
-        assert_eq!(more.nics.len(), 1);
-        assert_eq!(more.forwards().count(), 2);
-    }
-
-    #[test]
-    fn a_patch_replaces_and_removes_and_leaves_the_rest() {
-        let cases = [
-            (
-                json!({"a": 1, "b": {"c": 2, "d": 3}}),
-                json!({"b": {"c": null}}),
-                json!({"a": 1, "b": {"d": 3}}),
-            ),
-            (json!({"a": [1, 2]}), json!({"a": [3]}), json!({"a": [3]})),
-            (
-                json!({"a": 1}),
-                json!({"a": {"b": null, "c": 1}}),
-                json!({"a": {"c": 1}}),
-            ),
-            (json!({"a": 1}), json!(null), json!(null)),
-        ];
-        for (mut document, patch, expected) in cases {
-            merge(&mut document, patch);
-            assert_eq!(document, expected);
-        }
-    }
 }

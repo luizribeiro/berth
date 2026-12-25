@@ -4,6 +4,7 @@ mod abi;
 mod merge;
 mod needs;
 mod placement;
+mod resolve;
 mod resolved;
 mod validate;
 mod vm;
@@ -12,6 +13,7 @@ pub use abi::{AbiPin, FirmwareAbi, GuestAbi, PciDevice};
 pub use berth_auth::DelegateSpec;
 pub use merge::merge;
 pub use placement::{PlacementPrefer, PlacementRequire, PlacementSpec, PlacementTarget, Strategy};
+pub use resolve::{CompleteSpec, Completed, Level, SpecChange, built_in, resolve, rewrite};
 pub use resolved::{
     GuestIdentity, ResolvedDisk, ResolvedForward, ResolvedNic, ResolvedVmSpec, mint,
 };
@@ -19,5 +21,5 @@ use validate::canonical_json;
 pub use validate::{FieldError, Issues, MAX_TTL_SECONDS, code, spec_hash, validate};
 pub use vm::{
     CloudInitSpec, CpuModel, CpuSpec, DiskSource, DiskSpec, FirmwareKind, FirmwareSpec, ImageRef,
-    MemorySpec, NicSpec, PortForward, RunStrategy, StopPolicy, VmClass, VmPhase, VmSpec,
+    MemorySpec, NicSpec, PortForward, RunStrategy, StopSpec, VmClass, VmPhase, VmSpec,
 };

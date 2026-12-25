@@ -7,7 +7,7 @@ use berth_api::{
     ops::{VM_CREATE, VM_DELETE, VM_GET, VM_LIST, VM_PUT, VM_RESTART},
 };
 use berth_client::ClientError;
-use berth_spec::VmPhase;
+use berth_spec::{CompleteSpec, Completed, SpecChange, VmPhase, rewrite};
 use berth_types::{Name, VmRef};
 
 use crate::{
@@ -21,6 +21,41 @@ fn path(name: &Name) -> VmPath {
     VmPath {
         vm: VmRef::Name(name.clone()),
     }
+}
+
+/// The VM as a node would show it with the entry, as far as that can be told from here.
+fn expected(before: &Vm, entry: &VmEntry) -> Vm {
+    let mut vm = before.clone();
+    vm.metadata.labels.clone_from(&entry.labels);
+    let stored = CompleteSpec::try_from(before.spec.clone()).map(|spec| Completed {
+        spec,
+        origins: before.status.origins.clone(),
+    });
+    let declared = SpecChange::Declared(&entry.spec);
+    match stored.map(|stored| rewrite(&stored, declared, &[])) {
+        Ok(Ok(completed)) => {
+            vm.spec = completed.spec.into_inner();
+            vm.status.origins = completed.origins;
+        }
+        _ => vm.spec.clone_from(&entry.spec),
+    }
+    vm
+}
+
+/// The paths of what differs. A field that became a choice, or is one no longer, differs even with
+/// the same value: only a choice stays when a default changes.
+fn changes(before: &Vm, after: &Vm) -> Vec<String> {
+    let mut fields = differences(
+        &document(&before.metadata.labels, &before.spec),
+        &document(&after.metadata.labels, &after.spec),
+    );
+    let (old, new) = (&before.status.origins, &after.status.origins);
+    let one_sided = (old.keys().filter(|path| !new.contains_key(*path)))
+        .chain(new.keys().filter(|path| !old.contains_key(*path)));
+    fields.extend(one_sided.map(|path| format!("spec.{path}")));
+    fields.sort();
+    fields.dedup();
+    fields
 }
 
 impl Run<'_> {
@@ -89,10 +124,7 @@ impl Run<'_> {
                         self.create(name, entry).await
                     }
                     Ok(before) if self.lacks => {
-                        let fields = differences(
-                            &document(&before.metadata.labels, &before.spec),
-                            &document(&entry.labels, &entry.spec),
-                        );
+                        let fields = changes(&before, &expected(&before, entry));
                         Ok((Outcome::Updated { fields }, None))
                     }
                     found => found.and(Err(error)),
@@ -103,10 +135,7 @@ impl Run<'_> {
         let mut fields = Vec::new();
         if applied.changed {
             let before = self.show(name, &entry.project).await?;
-            fields = differences(
-                &document(&before.metadata.labels, &before.spec),
-                &document(&applied.object.metadata.labels, &applied.object.spec),
-            );
+            fields = changes(&before, &applied.object);
             if !self.options.dry_run {
                 applied = put(false).await?;
             }
@@ -302,5 +331,53 @@ impl Run<'_> {
             Some(problem) => Outcome::Failed(problem),
             None => Outcome::Deleted,
         })
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use berth_spec::resolve;
+    use serde_json::{Value, json};
+
+    use super::*;
+
+    fn shown(spec: &Value) -> Vm {
+        let id = "00000000000000000000000000000000";
+        let completed = resolve(&serde_json::from_value(spec.clone()).unwrap(), &[]).unwrap();
+        serde_json::from_value(json!({
+            "kind": "vm",
+            "metadata": {
+                "id": id, "name": "web", "project": "default", "labels": {}, "generation": 1,
+                "resourceVersion": "1", "managedBy": null, "createdAt": 0, "owner": null,
+            },
+            "spec": completed.spec,
+            "status": {
+                "phase": "running", "desiredPower": "running",
+                "node": { "id": berth_types::NodeId::new([1; 16]), "name": "attic" },
+                "observedGeneration": 1, "incarnation": null, "lastStop": null,
+                "agent": berth_api::AgentStatus::default(), "forwards": [], "pendingRestart": [],
+                "expiresAt": null, "lock": null, "conditions": [], "missing": [],
+                "userDataDigest": null, "abi": null, "origins": completed.origins,
+            },
+        }))
+        .unwrap()
+    }
+
+    /// What an entry with the spec would change about a VM that was made from `{}`.
+    fn declared(spec: &Value) -> Vec<String> {
+        let entry: VmEntry = serde_json::from_value(json!({ "spec": spec })).unwrap();
+        let before = shown(&json!({}));
+        changes(&before, &expected(&before, &entry))
+    }
+
+    #[test]
+    fn what_an_entry_leaves_out_is_no_change_and_what_it_says_is_one() {
+        assert_eq!(declared(&json!({})), [""; 0]);
+        let same = json!({ "cpu": { "vcpus": 2 } });
+        assert_eq!(declared(&same), ["spec.cpu.vcpus"]);
+        let other = json!({ "cpu": { "vcpus": 4 }, "stop": { "gracefulTimeoutSeconds": 90 } });
+        let paths = ["spec.cpu.vcpus", "spec.stop.gracefulTimeoutSeconds"];
+        assert_eq!(declared(&other), paths);
     }
 }

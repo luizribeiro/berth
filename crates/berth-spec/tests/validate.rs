@@ -1,4 +1,6 @@
-use berth_spec::{VmSpec, spec_hash, validate};
+#![allow(clippy::unwrap_used)]
+
+use berth_spec::{VmSpec, resolve, spec_hash, validate};
 use proptest::prelude::*;
 use serde_json::{Value, json};
 
@@ -247,11 +249,15 @@ fn every_problem_is_reported_at_once() {
     );
 }
 
+fn hash(spec: Value) -> berth_types::Blake3 {
+    spec_hash(&resolve(&parse(spec), &[]).unwrap().spec)
+}
+
 /// A change here means that every stored hash changes, and with it what drift detection reports.
 #[test]
 fn the_hash_of_a_spec_is_stable() {
     assert_eq!(
-        spec_hash(&VmSpec::default()).to_string(),
+        hash(json!({})).to_string(),
         "43a843ccce80ffe799dcd1caefd55cd396b07a98e0969d65839507c65f64d7cd"
     );
 }
@@ -259,15 +265,12 @@ fn the_hash_of_a_spec_is_stable() {
 #[test]
 fn equal_specs_have_one_hash_and_different_ones_do_not() {
     let written_out = json!({ "arch": null, "cpu": { "vcpus": 2, "model": "host" }, "nics": {} });
-    assert_eq!(
-        spec_hash(&parse(written_out)),
-        spec_hash(&VmSpec::default())
-    );
+    assert_eq!(hash(written_out), hash(json!({})));
     let one = json!({ "disks": { "a": blank(), "b": blank() } });
     let other = json!({ "disks": { "b": blank(), "a": blank() } });
-    assert_eq!(spec_hash(&parse(one)), spec_hash(&parse(other)));
+    assert_eq!(hash(one), hash(other));
     let bigger = json!({ "memory": { "mib": 2049 } });
-    assert_ne!(spec_hash(&parse(bigger)), spec_hash(&VmSpec::default()));
+    assert_ne!(hash(bigger), hash(json!({})));
 }
 
 /// Floats have no canonical JSON form.
@@ -341,7 +344,6 @@ proptest! {
             let _ = validate(&spec);
             let text = serde_json::to_string(&spec).unwrap();
             let again: VmSpec = serde_json::from_str(&text).unwrap();
-            prop_assert_eq!(spec_hash(&again), spec_hash(&spec));
             prop_assert_eq!(again, spec);
         }
     }

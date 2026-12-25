@@ -9,28 +9,36 @@ use serde::{Deserialize, Serialize};
 
 use crate::PlacementSpec;
 
-/// The desired state of a VM. Every field has a default, so `{}` is valid JSON for it.
+/// What somebody wants a VM to be. Every field may be left out, so `{}` is valid JSON for it.
+/// [`crate::resolve`] makes a [`crate::CompleteSpec`] of it before anybody decides about it.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields, default)]
 pub struct VmSpec {
     pub class: VmClass,
     /// Taken from the root image, or else from the node, when absent.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub arch: Option<Arch>,
     pub cpu: CpuSpec,
     pub memory: MemorySpec,
     pub firmware: FirmwareSpec,
     pub disks: BTreeMap<Name, DiskSpec>,
-    /// No entry means no network.
-    pub nics: BTreeMap<Name, NicSpec>,
+    /// `{}` means no network, which is also the default.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub nics: Option<BTreeMap<Name, NicSpec>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub cloud_init: Option<CloudInitSpec>,
-    pub run_strategy: RunStrategy,
-    pub stop: StopPolicy,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub run_strategy: Option<RunStrategy>,
+    pub stop: StopSpec,
     /// Start the VM when its host boots.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub autostart: Option<Autostart>,
     /// Delete the VM this long after its creation.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub ttl_seconds: Option<u64>,
     pub placement: PlacementSpec,
     /// What the new VM may create itself. Only a creator that holds as much may give it.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub delegate: Option<DelegateSpec>,
 }
 
@@ -40,7 +48,7 @@ impl VmSpec {
     pub fn for_clone(&self) -> Self {
         let mut spec = self.clone();
         spec.delegate = None;
-        for nic in spec.nics.values_mut() {
+        for nic in spec.nics.iter_mut().flat_map(BTreeMap::values_mut) {
             nic.mac = None;
             for forward in nic.forwards.values_mut() {
                 forward.host_port = None;
@@ -75,7 +83,7 @@ impl VmSpec {
 
     /// Every port forward of every network interface.
     pub fn forwards(&self) -> impl Iterator<Item = (&Name, &Name, &PortForward)> {
-        self.nics.iter().flat_map(|(nic, spec)| {
+        self.nics.iter().flatten().flat_map(|(nic, spec)| {
             spec.forwards
                 .iter()
                 .map(move |(name, forward)| (nic, name, forward))
@@ -102,40 +110,30 @@ impl From<VmClass> for VmClassTag {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields, default)]
 pub struct CpuSpec {
-    pub vcpus: u16,
-    pub model: CpuModel,
+    /// 2 when absent.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub vcpus: Option<u16>,
+    /// The CPU of the host when absent.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<CpuModel>,
 }
 
-impl Default for CpuSpec {
-    fn default() -> Self {
-        Self {
-            vcpus: 2,
-            model: CpuModel::Host,
-        }
-    }
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum CpuModel {
-    #[default]
     Host,
     Named(String),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields, default)]
 pub struct MemorySpec {
-    pub mib: MiB,
-}
-
-impl Default for MemorySpec {
-    fn default() -> Self {
-        Self { mib: MiB(2048) }
-    }
+    /// 2048 when absent.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mib: Option<MiB>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -157,11 +155,11 @@ pub enum FirmwareKind {
 pub struct DiskSpec {
     pub source: DiskSource,
     /// Grows the image to this size, or sets the size of a blank disk.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub size: Option<GiB>,
     #[serde(default)]
     pub read_only: bool,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub boot_order: Option<u8>,
     /// The storage pool that holds the disk.
     #[serde(default = "Name::default_storage")]
@@ -227,6 +225,7 @@ berth_types::text_serde!(
 pub struct NicSpec {
     pub network: NetworkName,
     /// Generated once and then kept when absent.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub mac: Option<Mac>,
     pub forwards: BTreeMap<Name, PortForward>,
 }
@@ -254,7 +253,7 @@ pub struct PortForward {
     #[schemars(with = "String")]
     pub host_address: Ipv4Addr,
     /// A free port is chosen when absent.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub host_port: Option<u16>,
     pub guest_port: u16,
 }
@@ -262,18 +261,20 @@ pub struct PortForward {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields, default)]
 pub struct CloudInitSpec {
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub hostname: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub user: Option<Name>,
     pub ssh_authorized_keys: Vec<String>,
     /// Passed through as is. Cannot be combined with `user` or `sshAuthorizedKeys`.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub user_data: Option<String>,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum RunStrategy {
     /// Started again whenever it stops.
-    #[default]
     Always,
     /// Started again only when it fails.
     RerunOnFailure,
@@ -283,19 +284,12 @@ pub enum RunStrategy {
     Halted,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields, default)]
-pub struct StopPolicy {
-    /// How long the guest may take to shut down before it is powered off.
-    pub graceful_timeout_seconds: u32,
-}
-
-impl Default for StopPolicy {
-    fn default() -> Self {
-        Self {
-            graceful_timeout_seconds: 90,
-        }
-    }
+pub struct StopSpec {
+    /// How long the guest may take to shut down before it is powered off. 90 when absent.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub graceful_timeout_seconds: Option<u32>,
 }
 
 berth_types::keyed_enum!(
@@ -317,15 +311,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn an_empty_spec_gets_the_documented_defaults() {
+    fn what_nobody_said_is_not_sent() {
         let spec: VmSpec = serde_json::from_value(json!({})).unwrap();
         assert_eq!(spec, VmSpec::default());
-        assert_eq!(spec.class, VmClass::Pet);
-        assert_eq!(spec.cpu.vcpus, 2);
-        assert_eq!(spec.memory.mib, MiB(2048));
-        assert_eq!(spec.stop.graceful_timeout_seconds, 90);
-        assert_eq!(spec.run_strategy, RunStrategy::Always);
-        assert!(spec.nics.is_empty());
+        let disk = json!({ "source": "blank" });
+        let spec = json!({
+            "disks": { "a": disk }, "nics": { "lan": { "forwards": { "x": { "guestPort": 1 } } } },
+            "cloudInit": {}, "autostart": {},
+        });
+        let spec: VmSpec = serde_json::from_value(spec).unwrap();
+        let text = serde_json::to_string(&spec).unwrap();
+        assert!(!text.contains("null"), "{text}");
     }
 
     #[test]
@@ -347,7 +343,7 @@ mod tests {
             spec.disks[&"root".parse().unwrap()].storage.as_str(),
             "default"
         );
-        let ssh = &spec.nics[&"lan".parse().unwrap()].forwards[&"ssh".parse().unwrap()];
+        let (_, _, ssh) = spec.forwards().next().unwrap();
         assert_eq!(ssh.host_address, Ipv4Addr::LOCALHOST);
         assert_eq!(ssh.protocol, Protocol::Tcp);
         let again = serde_json::from_str(&serde_json::to_string(&spec).unwrap()).unwrap();
@@ -367,7 +363,7 @@ mod tests {
         let clone = spec.for_clone();
         let (_, _, ssh) = clone.forwards().next().unwrap();
         assert_eq!((ssh.host_port, ssh.guest_port), (None, 22));
-        assert_eq!(clone.nics[&"lan".parse().unwrap()].mac, None);
+        assert_eq!(clone.nics.unwrap()[&"lan".parse().unwrap()].mac, None);
         assert_eq!(clone.delegate, None);
         assert_eq!(clone.cpu, spec.cpu);
     }
@@ -382,7 +378,7 @@ mod tests {
         assert!(none.same_credentials(&spec(json!({}))));
         assert!(none.same_credentials(&spec(json!({ "hostname": "web" }))));
         let mut bigger = none.clone();
-        bigger.cpu.vcpus = 8;
+        bigger.cpu.vcpus = Some(8);
         assert!(none.same_credentials(&bigger));
 
         for given in [

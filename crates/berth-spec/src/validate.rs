@@ -11,8 +11,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::{
-    CloudInitSpec, CpuModel, DiskSource, DiskSpec, FirmwareSpec, NicSpec, PlacementSpec,
-    PlacementTarget, RunStrategy, VmClass, VmSpec,
+    CloudInitSpec, CompleteSpec, CpuModel, DiskSource, DiskSpec, FirmwareSpec, NicSpec,
+    PlacementSpec, PlacementTarget, RunStrategy, VmClass, VmSpec,
 };
 
 pub const MAX_DISKS: usize = 16;
@@ -91,13 +91,16 @@ impl Issues {
     }
 }
 
-/// Checks what the types cannot express, and reports every problem at once.
+/// Checks what the types cannot express, and reports every problem at once. What is left out is not
+/// a problem, because [`crate::resolve`] fills it in.
 pub fn validate(spec: &VmSpec) -> Result<(), Vec<FieldError>> {
     let mut issues = Issues::default();
     lifetime(spec, &mut issues);
     hardware(spec, &mut issues);
     disks(&spec.disks, &mut issues);
-    nics(&spec.nics, &mut issues);
+    if let Some(wanted) = &spec.nics {
+        nics(wanted, &mut issues);
+    }
     forwards(spec, &mut issues);
     if let Some(cloud_init) = &spec.cloud_init {
         guest(cloud_init, &mut issues);
@@ -137,7 +140,7 @@ fn lifetime(spec: &VmSpec, issues: &mut Issues) {
         if spec.class == VmClass::Sandbox {
             issues.add("autostart", code::CONFLICT, "a sandbox ends with its host");
         }
-        if spec.run_strategy == RunStrategy::Halted {
+        if spec.run_strategy == Some(RunStrategy::Halted) {
             issues.add(
                 "autostart",
                 code::CONFLICT,
@@ -152,7 +155,8 @@ fn lifetime(spec: &VmSpec, issues: &mut Issues) {
             );
         }
     }
-    if spec.stop.graceful_timeout_seconds > MAX_GRACEFUL_SECONDS {
+    let graceful = spec.stop.graceful_timeout_seconds;
+    if graceful.is_some_and(|seconds| seconds > MAX_GRACEFUL_SECONDS) {
         issues.add(
             "stop.gracefulTimeoutSeconds",
             code::OUT_OF_RANGE,
@@ -162,10 +166,10 @@ fn lifetime(spec: &VmSpec, issues: &mut Issues) {
 }
 
 fn hardware(spec: &VmSpec, issues: &mut Issues) {
-    if !(1..=255).contains(&spec.cpu.vcpus) {
+    if (spec.cpu.vcpus).is_some_and(|vcpus| !(1..=255).contains(&vcpus)) {
         issues.add("cpu.vcpus", code::OUT_OF_RANGE, "must be 1 to 255");
     }
-    if let CpuModel::Named(model) = &spec.cpu.model {
+    if let Some(CpuModel::Named(model)) = &spec.cpu.model {
         let valid = |b: u8| b.is_ascii_alphanumeric() || b"._-".contains(&b);
         if !(1..=64).contains(&model.len()) || !model.bytes().all(valid) {
             issues.add(
@@ -175,7 +179,7 @@ fn hardware(spec: &VmSpec, issues: &mut Issues) {
             );
         }
     }
-    if !(MIN_MEMORY..=MAX_MEMORY).contains(&spec.memory.mib) {
+    if (spec.memory.mib).is_some_and(|mib| !(MIN_MEMORY..=MAX_MEMORY).contains(&mib)) {
         issues.add(
             "memory.mib",
             code::OUT_OF_RANGE,
@@ -407,7 +411,7 @@ fn placement(spec: &VmSpec, placement: &PlacementSpec, issues: &mut Issues) {
 
 /// Digest of the spec as canonical JSON. A field that later releases add does not change it while
 /// the field is null.
-pub fn spec_hash(spec: &VmSpec) -> Blake3 {
+pub fn spec_hash(spec: &CompleteSpec) -> Blake3 {
     Blake3::of(&canonical_json(spec))
 }
 

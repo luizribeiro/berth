@@ -18,8 +18,9 @@ use berth_ops::VmOp;
 use berth_service::{
     Admission, Ask, Needs, failpoint,
     projects::{check_project, hear_of_project},
+    settings,
 };
-use berth_spec::{DiskSource, ImageRef, RunStrategy, VmSpec};
+use berth_spec::{CompleteSpec, DiskSource, ImageRef, RunStrategy, VmSpec};
 use berth_store::{Expect, StoreError, Tx};
 use berth_types::{
     Blake3, Epoch, FleetId, GiB, Labels, Millis, Name, ReservationId, UnixMillis, VmId, VolumeRef,
@@ -49,6 +50,8 @@ pub struct Pending {
 struct Ownership {
     chain: OwnerChain,
     project: Name,
+    /// What the home node set aside, if a guest asks.
+    lease: Option<Lease>,
 }
 
 /// Without a row if the same request is being stored already.
@@ -160,9 +163,9 @@ impl Node {
         vm.is_fresh(self.deps.clock.now(), FRESH)
     }
 
-    /// A guest's VM belongs below the guest, in the project of the grant, and may be no more than
-    /// the home node set aside. Everybody else answers for it themselves.
-    async fn ownership(
+    /// A guest's VM belongs below the guest, in the project of the grant. Everybody else answers for
+    /// it themselves.
+    fn ownership(
         &self,
         permit: &Permit,
         request: &ReserveRequest,
@@ -187,6 +190,7 @@ impl Node {
             return Ok(Ownership {
                 chain: OwnerChain::new(creator, request.vm, me),
                 project: create.project.clone(),
+                lease: None,
             });
         };
         if create.id.is_some() {
@@ -197,22 +201,34 @@ impl Node {
         if (&lease.chain, lease.child) != (&who.chain, request.vm) {
             return Err(VerifyError::Mismatch("lease").into());
         }
-        let nodes = fleet.node_facts();
+        let chain = lease.child_chain(me);
+        Ok(Ownership {
+            chain: chain
+                .map_err(|error| Problem::new(ProblemCode::Forbidden, error.to_string()))?,
+            project: lease.project.clone(),
+            lease: Some(lease),
+        })
+    }
+
+    /// Whether the VM of a guest is no more than the home node set aside.
+    async fn check_demand(
+        &self,
+        lease: &Lease,
+        create: &CreateVm,
+        spec: &CompleteSpec,
+    ) -> Result<(), Problem> {
+        let me = self.deps.node.id;
         let needs = Needs::of(&Ask {
             create,
+            spec,
             me,
-            nodes: &nodes,
+            nodes: &self.deps.late.fleet()?.node_facts(),
             candidates: &[me],
             image_sizes: &self.image_sizes(create).await?,
             volumes: &BTreeMap::new(),
         })?;
         lease.admits(&needs.demand, &me, self.deps.clock.now())?;
-        let chain = lease.child_chain(me);
-        Ok(Ownership {
-            chain: chain
-                .map_err(|error| Problem::new(ProblemCode::Forbidden, error.to_string()))?,
-            project: lease.project,
-        })
+        Ok(())
     }
 
     fn check_lease(&self, request: &ReserveRequest) -> Result<Lease, Problem> {
@@ -296,7 +312,7 @@ impl Node {
     }
 
     /// Whether the pools really have the space, whatever the ledger thinks: other files use it too.
-    pub async fn check_storage(&self, spec: &VmSpec) -> Result<Result<(), Refusal>, Problem> {
+    pub async fn check_storage(&self, spec: &CompleteSpec) -> Result<Result<(), Refusal>, Problem> {
         let wanted = requirements(spec, &BTreeMap::new()).storage;
         if wanted.is_empty() {
             return Ok(Ok(()));
@@ -335,10 +351,14 @@ impl Node {
         &self,
         request: ReserveRequest,
         create: CreateVm,
-        chain: OwnerChain,
-        project: Name,
+        owner: Ownership,
         asked_by: String,
     ) -> Result<ReserveReply, Problem> {
+        let Ownership {
+            chain,
+            project,
+            lease,
+        } = owner;
         let vm = request.vm;
         let body = Blake3::of(&request.create.0);
         if !self.is_fresh(vm) {
@@ -347,6 +367,11 @@ impl Node {
         }
         hear_of_project(&self.deps, &project).await?;
         let (roster, now) = (self.deps.late.fleet()?.roster(), self.deps.clock.now());
+        // Once, so that the VM is the one that was compared with the lease.
+        let completed = settings::complete(&create.spec)?;
+        if let Some(lease) = &lease {
+            self.check_demand(lease, &create, &completed.spec).await?;
+        }
         let wanted = project.clone();
         let check = move |tx: &Tx<'_>| check_project(tx, roster.policy(), &wanted, now);
         if let Err(error) = self.deps.store.read(check).await {
@@ -356,7 +381,7 @@ impl Node {
         if self.rows().await?.iter().any(|row| is_named(&row.record)) {
             return Ok(ReserveReply::Conflict);
         }
-        if let Err(refusal) = self.check_storage(&create.spec).await? {
+        if let Err(refusal) = self.check_storage(&completed.spec).await? {
             return Ok(ReserveReply::Refuse(refusal));
         }
         let volumes = self.existing_volumes(&create.spec, &project, None).await?;
@@ -364,7 +389,7 @@ impl Node {
             id: vm,
             name: create.name.clone(),
             project: project.clone(),
-            definition: self.define(create.spec, None, None, create.pins, &volumes)?,
+            definition: self.define(completed, None, None, create.pins, &volumes)?,
             asked_by,
             body,
         };
@@ -482,7 +507,7 @@ impl Node {
             labels: Labels::default(),
             manager: None,
             running: None,
-            desired_power: match definition.spec.run_strategy {
+            desired_power: match definition.spec.run_strategy() {
                 RunStrategy::Always | RunStrategy::RerunOnFailure => DesiredPower::Running,
                 RunStrategy::Manual | RunStrategy::Halted => DesiredPower::Stopped,
             },
@@ -610,8 +635,8 @@ impl Admission for Handle {
             Ok(create) => create,
             Err(refusal) => return Ok(ReserveReply::Refuse(refusal)),
         };
-        let Ownership { chain, project } = self.ownership(permit, &request, &create).await?;
-        if permit.target().project.as_ref() != Some(&project) {
+        let owner = self.ownership(permit, &request, &create)?;
+        if permit.target().project.as_ref() != Some(&owner.project) {
             return Err(internal("the permit is for another project"));
         }
         let principal = permit.principal();
@@ -620,7 +645,7 @@ impl Admission for Handle {
         if let Some(reply) = self.used(vm, &asked_by, body).await? {
             return Ok(reply);
         }
-        let reply = self.hold_new(request, create, chain, project, asked_by.clone());
+        let reply = self.hold_new(request, create, owner, asked_by.clone());
         let reply = match reply.await {
             Err(problem) if problem.code == ProblemCode::Unsupported => {
                 Ok(ReserveReply::Refuse(unsupported(problem)))

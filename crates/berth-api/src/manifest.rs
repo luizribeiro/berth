@@ -401,7 +401,7 @@ mod tests {
         };
         assert_eq!(declares(&lab, &put), Declaration::Yes);
         assert_eq!(declares(&name("other"), &put), Declaration::No);
-        put.spec.cpu.vcpus = 64;
+        put.spec.cpu.vcpus = Some(64);
         assert_eq!(declares(&lab, &put), Declaration::No);
 
         let mut node = manifest.nodes[&name("attic")].put();

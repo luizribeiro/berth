@@ -6,20 +6,21 @@ use berth_caps::{Cap, Needs, Rejection};
 use berth_types::{Arch, DeviceSlot, MiB, Name};
 
 use crate::{
-    CpuModel, CpuSpec, DiskSource, DiskSpec, FieldError, FirmwareKind, FirmwareSpec, MemorySpec,
-    NicSpec, PlacementPrefer, PlacementRequire, PlacementSpec, ResolvedDisk, ResolvedNic,
-    ResolvedVmSpec, RunStrategy, StopPolicy, VmSpec,
+    CompleteSpec, CpuModel, CpuSpec, DiskSource, DiskSpec, FieldError, FirmwareKind, FirmwareSpec,
+    MemorySpec, NicSpec, PlacementPrefer, PlacementRequire, PlacementSpec, ResolvedDisk,
+    ResolvedNic, ResolvedVmSpec, RunStrategy, StopSpec, VmSpec,
 };
 
 /// Every pattern here names all fields, so that a new one does not compile before somebody has
 /// decided what it needs of a backend.
-impl VmSpec {
+impl CompleteSpec {
     pub fn needs(&self) -> Needs {
-        let Self {
+        let VmSpec {
             class: _,
             arch,
-            cpu: CpuSpec { vcpus, model },
-            memory: MemorySpec { mib },
+            // What has a default is asked for below, where it has a value.
+            cpu: CpuSpec { vcpus: _, model: _ },
+            memory: MemorySpec { mib: _ },
             firmware:
                 FirmwareSpec {
                     kind,
@@ -27,12 +28,12 @@ impl VmSpec {
                     secure_boot: _,
                 },
             disks,
-            nics,
+            nics: _,
             // A disk like any other to the backend.
             cloud_init: _,
-            run_strategy,
+            run_strategy: _,
             // Without a power button, whoever stops the VM is asked to force it.
-            stop: StopPolicy {
+            stop: StopSpec {
                 graceful_timeout_seconds: _,
             },
             // Up to the host's service manager.
@@ -57,12 +58,12 @@ impl VmSpec {
                         },
                 },
             delegate,
-        } = self;
+        } = &**self;
         let mut needs = hardware(&Hardware {
             arch: *arch,
-            vcpus: *vcpus,
-            memory: *mib,
-            cpu_model: model,
+            vcpus: self.vcpus(),
+            memory: self.memory(),
+            cpu_model: self.cpu_model(),
             firmware: *kind,
         });
         for (name, disk) in disks {
@@ -87,7 +88,7 @@ impl VmSpec {
         } else {
             needs.ask(Cap::PersistentNvram, "firmware.kind");
         }
-        for (name, nic) in nics {
+        for (name, nic) in self.nics() {
             let NicSpec {
                 // A choice among berth's own networks.
                 network: _,
@@ -98,7 +99,7 @@ impl VmSpec {
             } = nic;
             add_nic(&mut needs, name.as_str());
         }
-        match run_strategy {
+        match self.run_strategy() {
             RunStrategy::RerunOnFailure => needs.ask(Cap::GuestPanicEvent, "runStrategy"),
             RunStrategy::Always | RunStrategy::Manual | RunStrategy::Halted => {}
         }
@@ -113,8 +114,8 @@ impl VmSpec {
 }
 
 impl ResolvedVmSpec {
-    /// The same as [`VmSpec::needs`] for everything that a guest sees, and what the VM has already.
-    /// How the VM is run is not part of a resolved spec.
+    /// The same as [`CompleteSpec::needs`] for everything that a guest sees, and what the VM has
+    /// already. How the VM is run is not part of a resolved spec.
     pub fn needs(&self) -> Needs {
         let Self {
             vm: _,
@@ -264,7 +265,7 @@ mod tests {
     use super::*;
 
     fn needs(spec: Value) -> Needs {
-        serde_json::from_value::<VmSpec>(spec).unwrap().needs()
+        CompleteSpec::built_in(serde_json::from_value(spec).unwrap()).needs()
     }
 
     #[test]

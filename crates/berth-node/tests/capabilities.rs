@@ -11,7 +11,7 @@ use berth_service::{
     DeleteOptions, PowerOptions, PowerVerb, StorageService, StreamRequest, WriteOptions,
 };
 use berth_spec::VmPhase;
-use berth_types::VmId;
+use berth_types::{MiB, VmId};
 use berth_vmm_proto::{AgentEvent, VmmEvent};
 use serde_json::{Value, json};
 
@@ -290,7 +290,7 @@ async fn a_vm_that_its_host_cannot_run_any_more_can_be_changed() {
     assert!(copy.unwrap_err().detail.contains("start it once"));
     node.try_power(vm, PowerVerb::Start, false).await.unwrap();
     let started = node.vm(vm).await;
-    assert_eq!(started.spec.memory.mib.0, 512);
+    assert_eq!(started.spec.memory.mib, Some(MiB(512)));
     assert_eq!(started.status.pending_restart, Vec::<String>::new());
     node.try_power(vm, PowerVerb::Restart, false).await.unwrap();
 }

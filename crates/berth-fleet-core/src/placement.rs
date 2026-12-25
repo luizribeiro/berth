@@ -6,7 +6,7 @@ use std::{
 use berth_auth::SignedPayload;
 use berth_caps::{Needs, Offer};
 use berth_spec::{
-    DiskSource, FieldError, ImageRef, PlacementSpec, PlacementTarget, Strategy, VmSpec,
+    CompleteSpec, DiskSource, FieldError, ImageRef, PlacementSpec, PlacementTarget, Strategy,
 };
 use berth_types::{Arch, FleetId, GiB, ImageFormat, MiB, Millis, Name, NodeId, Sha256, UnixMillis};
 use schemars::JsonSchema;
@@ -93,7 +93,7 @@ pub struct Requirements {
 
 /// `images` has the facts of every image that the spec names. The size of a disk on an image that
 /// is missing there counts as nothing here, and the node that knows the image checks it.
-pub fn requirements(spec: &VmSpec, images: &BTreeMap<ImageRef, ImageFacts>) -> Requirements {
+pub fn requirements(spec: &CompleteSpec, images: &BTreeMap<ImageRef, ImageFacts>) -> Requirements {
     let mut needs = spec.needs();
     let mut wanted = BTreeSet::new();
     let mut storage = BTreeMap::new();
@@ -118,8 +118,8 @@ pub fn requirements(spec: &VmSpec, images: &BTreeMap<ImageRef, ImageFacts>) -> R
     Requirements {
         needs,
         capacity: Capacity {
-            vcpus: spec.cpu.vcpus.into(),
-            memory: spec.memory.mib,
+            vcpus: spec.vcpus().into(),
+            memory: spec.memory(),
             disk: storage.values().copied().fold(GiB(0), GiB::saturating_add),
         },
         images: wanted,
@@ -441,8 +441,8 @@ mod tests {
         }
     }
 
-    fn spec(json: serde_json::Value) -> VmSpec {
-        serde_json::from_value(json).unwrap()
+    fn spec(json: serde_json::Value) -> CompleteSpec {
+        CompleteSpec::built_in(serde_json::from_value(json).unwrap())
     }
 
     fn debian() -> Sha256 {

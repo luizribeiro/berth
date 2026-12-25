@@ -21,7 +21,7 @@ use berth_service::{
     projects::{CLOSED_FOR, check_project, close_project},
     testing::TestFleet,
 };
-use berth_spec::VmPhase;
+use berth_spec::{CompleteSpec, VmPhase};
 use berth_store::Tx;
 use berth_types::{
     Bytes64, GiB, Incarnation, Labels, LeaseId, MiB, Millis, UnixMillis, VmId, VmRef,
@@ -242,8 +242,10 @@ fn needs(node: &Node, memory: u32) -> Needs {
     let mut create: CreateVm = serde_json::from_str(&create).unwrap();
     create.project = name("lab");
     let nodes = node.deps.late.fleet().unwrap().node_facts();
+    let spec = CompleteSpec::built_in(create.spec.clone());
     Needs::of(&Ask {
         create: &create,
+        spec: &spec,
         me: node.me(),
         nodes: &nodes,
         candidates: &[node.me()],
