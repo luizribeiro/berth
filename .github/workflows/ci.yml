@@ -110,7 +110,8 @@ jobs:
         with:
           store: true
           save-store: true
-      - run: nix build $NIXFLAGS --no-link .#berth .#berth-node .#berth-bundle
+      # The last one is for the VM tests, which get it from the cache of this job.
+      - run: nix build $NIXFLAGS --no-link .#berth .#berth-node .#berth-bundle .#berth-qemu-tcg
       - run: nix flake check $NIXFLAGS
 
   vm:
@@ -137,7 +138,7 @@ jobs:
           cargo-cache: client
       - run: cargo nextest run --package berth --package berth-client --package berth-converge
 
-  # The packages for other systems. Without a cache, for which there is no room, so they take long.
+  # The packages for other systems. There is only room to cache QEMU, so they take long.
   packages:
     if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
     strategy:
@@ -145,7 +146,9 @@ jobs:
       matrix:
         include:
           - os: ubuntu-26.04-arm
-            packages: .#berth .#berth-node .#berth-bundle
+            packages: >-
+              .#berth .#berth-node .#berth-bundle
+              .#checks.aarch64-linux.qemu-parts
           - os: macos-26
             packages: .#berth
     runs-on: ${{ matrix.os }}
@@ -153,7 +156,20 @@ jobs:
     steps:
       - *checkout
       - uses: ./.github/actions/setup
+      - if: runner.os == 'Linux'
+        id: qemu
+        run: echo "path=$(nix eval --raw .#berth-qemu)" >> "$GITHUB_OUTPUT"
+      - if: runner.os == 'Linux'
+        id: cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/qemu
+          key: ${{ steps.qemu.outputs.path }}
+      - if: steps.cache.outputs.cache-hit == 'true'
+        run: nix copy --no-check-sigs --from "file://$HOME/qemu" ${{ steps.qemu.outputs.path }}
       - run: nix build $NIXFLAGS --no-link ${{ matrix.packages }}
+      - if: runner.os == 'Linux' && steps.cache.outputs.cache-hit != 'true'
+        run: nix copy --to "file://$HOME/qemu" ${{ steps.qemu.outputs.path }}
 
   dist:
     needs: plan

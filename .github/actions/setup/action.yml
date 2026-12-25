@@ -29,7 +29,7 @@ runs:
     - if: inputs.store == 'true'
       uses: nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569 # v7.0.2
       with:
-        primary-key: nix-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('flake.lock', 'rust-toolchain.toml', 'nix/rust.nix', 'Cargo.lock', '**/Cargo.toml') }}
+        primary-key: nix-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('flake.lock', 'rust-toolchain.toml', 'nix/rust.nix', 'nix/bundle/**', 'Cargo.lock', '**/Cargo.toml') }}
         # Main starts afresh, so that its cache never carries what only older versions needed.
         restore-prefixes-first-match: ${{ github.ref != 'refs/heads/main' && format('nix-{0}-{1}-', runner.os, runner.arch) || '' }}
         save: ${{ inputs.save-store == 'true' && github.ref == 'refs/heads/main' }}
