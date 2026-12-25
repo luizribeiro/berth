@@ -13,7 +13,7 @@ use serde_json::json;
 
 use crate::{
     app::App,
-    context::must_exist,
+    context::{must_exist, say_if_unused},
     exit::usage,
     fleet::{FleetAddress, read_invite},
     keys,
@@ -161,6 +161,7 @@ fn save(
     }
     app.contexts.refresh(&context.name, roster)?;
     app.contexts.set_current(&context.name)?;
+    say_if_unused(&context.name);
     trusted(app, &context, roster)
 }
 

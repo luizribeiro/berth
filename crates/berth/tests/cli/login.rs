@@ -125,6 +125,8 @@ async fn laptop(node: &Node) -> Node {
     let login = ["login", "-", "--device", "tablet"];
     let output = laptop.berth_with(&login, token.as_bytes()).await;
     assert!(output.status.success());
+    let note = String::from_utf8(output.stderr).unwrap();
+    assert!(note.contains("BERTH_INSTANCE is set"), "{note}");
     laptop
 }
 
@@ -161,4 +163,30 @@ async fn what_is_typed_goes_before_the_variables() {
     assert_eq!(asked(&["whoami"], Some("home")).await, (0, 1, 0));
     assert_eq!(asked(&["whoami"], None).await, (0, 0, 1));
     assert_eq!(asked(&both, None).await, (2, 0, 0));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_context_that_a_variable_hides_is_no_surprise() {
+    let (_home, node, _) = listening().await;
+    node.ok(INIT).await;
+    let laptop = laptop(&node).await;
+    let said = async |args: &[&str], variables: &[(&str, &str)]| {
+        let mut command = laptop.command(args);
+        command.env_remove("BERTH_INSTANCE");
+        let output = command
+            .envs(variables.iter().copied())
+            .output()
+            .await
+            .unwrap();
+        assert!(output.status.success());
+        String::from_utf8(output.stderr).unwrap()
+    };
+    let instance = [("BERTH_INSTANCE", "berth-test")];
+    for args in [&["context", "use", "home"][..], &["context", "list"]] {
+        let note = said(args, &instance).await;
+        assert!(note.contains("BERTH_INSTANCE is set"), "{note}");
+        assert_eq!(said(args, &[]).await, "");
+        let both = [instance[0], ("BERTH_CONTEXT", "home")];
+        assert_eq!(said(args, &both).await, "");
+    }
 }

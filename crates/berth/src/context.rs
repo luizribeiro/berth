@@ -50,6 +50,9 @@ pub fn run(app: &App, command: Command) -> anyhow::Result<()> {
     match command {
         Command::List => {
             let contexts: Vec<_> = app.contexts.list()?.into_iter().map(shown).collect();
+            if let Some(current) = &current {
+                say_if_unused(current);
+            }
             match app.format() {
                 Format::Json => output::json(&json!({ "items": contexts })),
                 Format::Table => output::rows(&contexts),
@@ -58,6 +61,7 @@ pub fn run(app: &App, command: Command) -> anyhow::Result<()> {
         Command::Use { name } => {
             must_exist(app, &name)?;
             app.contexts.set_current(&name)?;
+            say_if_unused(&name);
             if app.is_json() {
                 let current = true;
                 let context = app.contexts.get(&name)?;
@@ -78,6 +82,20 @@ pub fn run(app: &App, command: Command) -> anyhow::Result<()> {
             show(&shown)
         }
     }
+}
+
+/// A variable goes before the current context, and may have been set long ago.
+pub fn say_if_unused(current: &Name) {
+    let set = |name| std::env::var(name).ok().filter(|value| !value.is_empty());
+    let (variable, used) = match (set("BERTH_CONTEXT"), set("BERTH_INSTANCE")) {
+        (Some(context), _) if context == current.as_str() => return,
+        (Some(context), _) => ("BERTH_CONTEXT", format!("the context {context}")),
+        (None, Some(instance)) => ("BERTH_INSTANCE", format!("the instance {instance}")),
+        (None, None) => return,
+    };
+    output::note(format!(
+        "{variable} is set, so berth uses {used} here; unset it to use the context {current}"
+    ));
 }
 
 /// For a command that is about the context. Elsewhere a script would take this failure for that of
