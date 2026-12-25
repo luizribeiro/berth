@@ -93,6 +93,11 @@ pub trait AccessService: Send + Sync {
 
     /// Must succeed before a mutation has any effect.
     async fn audit(&self, record: AuditRecord) -> Result<(), Problem>;
+    /// Stores what is only counted so far, for the end of the process. Whoever keeps nothing back
+    /// has nothing to store.
+    async fn flush_audit(&self) -> Result<(), Problem> {
+        Ok(())
+    }
     async fn audit_list(
         &self,
         permit: &Permit,

@@ -1,4 +1,6 @@
-//! The fleet's policy as API objects. Every change goes through the roster.
+//! The fleet's policy as API objects, and the audit log. Every change goes through the roster.
+
+mod audit;
 
 use std::sync::Arc;
 
@@ -11,18 +13,19 @@ use berth_auth::{
 use berth_fleet_core::{KeyBinding, Roster};
 use berth_privd_proto::HostMode;
 use berth_service::{AccessService, Deps, NamedPolicy, UnixPeer, WriteOptions};
-use berth_types::{Labels, Name, UnixMillis};
+use berth_types::{Labels, Name};
+
+use audit::AuditLog;
 
 struct Access {
     deps: Deps,
+    log: AuditLog,
 }
 
 pub fn new(deps: Deps) -> Arc<dyn AccessService> {
-    Arc::new(Access { deps })
+    let log = AuditLog::new(deps.store.clone(), deps.clock.clone());
+    Arc::new(Access { deps, log })
 }
-
-/// Records read at once to answer one query.
-const AUDIT_PAGE: u32 = 1000;
 
 impl Access {
     fn roster(&self) -> Arc<Roster> {
@@ -132,9 +135,11 @@ impl AccessService for Access {
     }
 
     async fn audit(&self, record: AuditRecord) -> Result<(), Problem> {
-        let store = &self.deps.store;
-        store.write(move |tx| tx.append_audit(&record)).await?;
-        Ok(())
+        self.log.add(record).await
+    }
+
+    async fn flush_audit(&self) -> Result<(), Problem> {
+        self.log.flush().await
     }
 
     async fn audit_list(
@@ -143,12 +148,6 @@ impl AccessService for Access {
         query: AuditQuery,
     ) -> Result<Vec<AuditRecord>, Problem> {
         permit.require("audit.list")?;
-        if query.denied {
-            return Err(Problem::not_implemented("listing only what was denied"));
-        }
-        let since = query.since.unwrap_or(UnixMillis(0));
-        let limit = query.limit.unwrap_or(AUDIT_PAGE).min(AUDIT_PAGE);
-        let store = &self.deps.store;
-        Ok(store.read(move |tx| tx.audit_since(since, limit)).await?)
+        self.log.list(&query).await
     }
 }

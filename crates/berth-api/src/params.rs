@@ -162,6 +162,17 @@ query! {
     }
 }
 
+impl AuditQuery {
+    const MAX_PAGE: u32 = 1000;
+
+    /// How many records an answer has, before those that share a time with its last one.
+    pub fn page_size(&self) -> u32 {
+        self.limit
+            .unwrap_or(Self::MAX_PAGE)
+            .clamp(1, Self::MAX_PAGE)
+    }
+}
+
 impl EffectiveQuery {
     /// Whom the caller asks about, or `None` for itself.
     pub fn subject(&self) -> Option<Subject> {
