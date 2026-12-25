@@ -53,6 +53,12 @@ impl Node {
         Ok(())
     }
 
+    async fn missing(&self, vm: VmId) -> Vec<(String, String)> {
+        let missing = self.vm(vm).await.status.missing.into_iter();
+        let missing = missing.map(|missing| (missing.capability, missing.message));
+        missing.collect()
+    }
+
     async fn operations(&self) -> usize {
         self.vms.operations(&self.admin()).await.unwrap().len()
     }
@@ -334,6 +340,14 @@ fn a_vm_runs_without_what_it_only_wished_for_and_gets_no_other_hardware_later() 
         let vm = id(&node.create("web", json!({})).await);
         let launch = last_launch(&world, vm);
         assert!(launch.contains("smbios=") && !launch.contains("vmgenid="));
+        let [(cap, why)] = &node.missing(vm).await[..] else {
+            panic!("not only one thing is missing");
+        };
+        assert_eq!(cap, "identity.vmgenid");
+        assert!(
+            why.contains("the backend fake cannot tell a guest"),
+            "{why}"
+        );
         vm
     });
 
@@ -347,8 +361,11 @@ fn a_vm_runs_without_what_it_only_wished_for_and_gets_no_other_hardware_later() 
         node.patch(vm, more, WriteOptions::default()).await.unwrap();
         node.try_power(vm, PowerVerb::Restart, false).await.unwrap();
         assert!(!last_launch(&world, vm).contains("vmgenid="));
+        let why = &node.missing(vm).await[0].1;
+        assert!(why.contains("made on a host that lacked it"), "{why}");
         let new = id(&node.create("new", json!({})).await);
         assert!(last_launch(&world, new).contains("vmgenid="));
+        assert_eq!(node.missing(new).await, []);
     });
 }
 

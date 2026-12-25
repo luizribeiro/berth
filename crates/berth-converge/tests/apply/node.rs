@@ -679,8 +679,8 @@ fn status(kind: &str, spec: &Value) -> Value {
             "node": { "id": id(1), "name": "attic" },
             "observedGeneration": 1, "incarnation": null, "lastStop": null,
             "agent": AgentStatus::default(), "forwards": [], "pendingRestart": [],
-            "expiresAt": null, "lock": null, "conditions": [], "userDataDigest": null,
-            "abi": null,
+            "expiresAt": null, "lock": null, "conditions": [], "missing": [],
+            "userDataDigest": null, "abi": null,
         }),
         "image" => json!({
             "state": "ready", "node": id(1), "size": 1, "virtualSize": 1,

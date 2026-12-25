@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
 use berth_api::{
-    Condition, DesiredPower, EventAction, ForwardStatus, Kind, Metadata, NodeSummary, OpKind,
-    OwnerInfo, Problem, ProblemCode, StopReason, StopRecord, Vm, VmStatus,
+    Condition, DesiredPower, EventAction, ForwardStatus, Kind, Metadata, MissingCapability,
+    NodeSummary, OpKind, OwnerInfo, Problem, ProblemCode, StopReason, StopRecord, Vm, VmStatus,
 };
 use berth_ops::host_problem;
 use berth_privd_proto::{ActiveState, CoreRequest, ExitRecord, HostReply, RefusalKind, UnitState};
@@ -15,7 +15,7 @@ use crate::{
     operations::event,
     platform::unexpected,
     reconfigure::hardware_changes,
-    records::{VmRow, user_data_digest},
+    records::{Definition, VmRow, user_data_digest},
 };
 
 impl Node {
@@ -87,6 +87,7 @@ impl Node {
             expires_at,
             lock: row.lock,
             conditions,
+            missing: self.missing(definition),
             user_data_digest: user_data_digest(&row.digest_key, &definition.spec),
             abi: definition.abi.clone(),
         };
@@ -106,6 +107,19 @@ impl Node {
             spec: row.definition.spec,
             status,
         })
+    }
+
+    /// The wishes of the VM that were not granted when it was made.
+    fn missing(&self, definition: &Definition) -> Vec<MissingCapability> {
+        let missing = definition.needs().wishes.into_keys().map(|cap| {
+            let why = self.platform.offer.lacks_for(cap, &definition.has.caps);
+            let made_without = || "the VM was made on a host that lacked it".to_owned();
+            MissingCapability {
+                capability: cap.to_string(),
+                message: why.unwrap_or_else(made_without),
+            }
+        });
+        missing.collect()
     }
 
     /// How the last run of a VM that is down ended.

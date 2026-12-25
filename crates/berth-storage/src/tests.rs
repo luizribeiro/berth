@@ -273,7 +273,7 @@ impl Fixture {
                 "node": { "id": ME, "name": "attic" }, "observedGeneration": 1,
                 "incarnation": null, "lastStop": null, "agent": berth_api::AgentStatus::default(),
                 "forwards": [], "pendingRestart": [], "expiresAt": null, "lock": null,
-                "conditions": [], "userDataDigest": null, "abi": null,
+                "conditions": [], "missing": [], "userDataDigest": null, "abi": null,
             },
         });
         self.world

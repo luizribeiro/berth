@@ -177,7 +177,7 @@ impl Around for Services {
                 "observedGeneration": 1, "incarnation": who.incarnation, "lastStop": null,
                 "agent": { "state": "ready", "version": "1", "addresses": [] },
                 "forwards": [], "pendingRestart": [], "expiresAt": 5000, "lock": null,
-                "conditions": [], "userDataDigest": null, "abi": null,
+                "conditions": [], "missing": [], "userDataDigest": null, "abi": null,
             },
         }))
         .unwrap())

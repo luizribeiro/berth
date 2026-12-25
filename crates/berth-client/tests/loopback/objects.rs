@@ -66,6 +66,7 @@ pub fn vm(id: VmId, vm_name: &Name, host: NodeId) -> Vm {
             expires_at: None,
             lock: None,
             conditions: Vec::new(),
+            missing: Vec::new(),
             user_data_digest: None,
             abi: None,
         },

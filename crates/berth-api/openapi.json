@@ -2873,6 +2873,22 @@
         ],
         "type": "object"
       },
+      "MissingCapability": {
+        "properties": {
+          "capability": {
+            "description": "Such as `identity.vmgenid`. A newer node may know more of them than its client.",
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "capability",
+          "message"
+        ],
+        "type": "object"
+      },
       "Name": {
         "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
         "type": "string"
@@ -6385,6 +6401,13 @@
               }
             ]
           },
+          "missing": {
+            "description": "What VMs usually have, and this one does without. It is no fault, and the VM runs.",
+            "items": {
+              "$ref": "#/components/schemas/MissingCapability"
+            },
+            "type": "array"
+          },
           "node": {
             "$ref": "#/components/schemas/NodeSummary"
           },
@@ -6423,7 +6446,8 @@
           "agent",
           "forwards",
           "pendingRestart",
-          "conditions"
+          "conditions",
+          "missing"
         ],
         "type": "object"
       },

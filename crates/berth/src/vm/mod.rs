@@ -350,6 +350,10 @@ fn lines(vm: &Vm) -> Vec<(&'static str, String)> {
         "busy",
         (status.lock.as_ref()).map(|lock| format!("{} ({})", lock.reason, lock.operation)),
     );
+    for missing in &status.missing {
+        let text = format!("{}: {}", missing.capability, missing.message);
+        add("without", Some(text));
+    }
     for condition in status.conditions.iter().filter(|condition| !condition.ok) {
         let text = format!("{}: {}", condition.kind, condition.message);
         add("problem", Some(text));

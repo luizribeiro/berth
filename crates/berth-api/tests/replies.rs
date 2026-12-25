@@ -28,7 +28,7 @@ fn vm() -> Value {
             "lastStop": { "reason": "guest", "detail": "", "incarnation": VM, "at": 0 },
             "agent": { "state": "ready", "version": "1", "addresses": [] },
             "forwards": [], "pendingRestart": [], "expiresAt": null, "lock": null,
-            "conditions": [], "userDataDigest": null, "abi": null,
+            "conditions": [], "missing": [], "userDataDigest": null, "abi": null,
         },
     })
 }

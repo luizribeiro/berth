@@ -399,6 +399,20 @@ async fn a_list_says_who_did_not_answer() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn what_a_vm_does_without_is_shown() {
+    let node = Node::start(|_| {
+        let mut vm = vm();
+        let message = "the backend small cannot do that";
+        vm["status"]["missing"] = json!([{ "capability": "a.new.one", "message": message }]);
+        ok(&vm)
+    });
+    let shown = node.ok(&["vm", "show", "web"]).await;
+    let line = shown.lines().find(|line| line.starts_with("without"));
+    let line = line.unwrap_or_else(|| panic!("{shown}"));
+    assert!(line.ends_with("a.new.one: the backend small cannot do that"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_newer_server_is_understood() {
     let node = Node::start(|_| {
         let mut vm = vm();

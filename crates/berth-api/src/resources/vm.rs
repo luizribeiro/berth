@@ -44,6 +44,7 @@ impl Vm {
             expires_at: None,
             lock: None,
             conditions: Vec::new(),
+            missing: Vec::new(),
             user_data_digest: None,
             abi: None,
         };
@@ -89,6 +90,8 @@ pub struct VmStatus {
     pub expires_at: Option<UnixMillis>,
     pub lock: Option<LockInfo>,
     pub conditions: Vec<Condition>,
+    /// What VMs usually have, and this one does without. It is no fault, and the VM runs.
+    pub missing: Vec<MissingCapability>,
     /// Changes with the user data. Nobody can check a guess with it, or compare two VMs, because each
     /// VM has a secret key for it.
     pub user_data_digest: Option<Blake3>,
@@ -175,6 +178,14 @@ pub struct Condition {
     pub ok: bool,
     pub message: String,
     pub since: UnixMillis,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MissingCapability {
+    /// Such as `identity.vmgenid`. A newer node may know more of them than its client.
+    pub capability: String,
+    pub message: String,
 }
 
 /// A repeated request with the same id creates one VM.
