@@ -335,7 +335,7 @@ let
         binding = mkOption {
           type = nullOr types.SignedToken;
           default = null;
-          description = "Signed by an authority. Not needed while the home node's own key is one.";
+          description = "Signed by an authority, for the user who has the name now and not for a later one. Not needed\nwhile the home node's own key is an authority.";
         };
         labels = mkOption {
           type = mapOf {
@@ -358,7 +358,7 @@ let
         binding = mkOption {
           type = nullOr types.SignedToken;
           default = null;
-          description = "Signed by an authority. Not needed while the home node's own key is one.";
+          description = "Signed by an authority, for the user who has the name now and not for a later one. Not needed\nwhile the home node's own key is an authority.";
         };
         labels = mkOption {
           type = mapOf {

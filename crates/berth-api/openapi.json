@@ -597,10 +597,11 @@
           },
           "createdAt": {
             "$ref": "#/components/schemas/UnixMillis",
-            "description": "When the project was made. A later one of the same name is not meant."
+            "description": "When the project was made, by which a node that is behind knows an earlier one."
           },
           "project": {
-            "$ref": "#/components/schemas/Name"
+            "$ref": "#/components/schemas/UniqueName",
+            "description": "A later one of the same name is not meant."
           },
           "step": {
             "$ref": "#/components/schemas/ProjectStep"
@@ -1359,12 +1360,49 @@
           {
             "additionalProperties": false,
             "properties": {
-              "subject": {
-                "$ref": "#/components/schemas/Subject"
+              "user": {
+                "$ref": "#/components/schemas/UniqueName"
               }
             },
             "required": [
-              "subject"
+              "user"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "token": {
+                "$ref": "#/components/schemas/UniqueName"
+              }
+            },
+            "required": [
+              "token"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "service": {
+                "additionalProperties": false,
+                "properties": {
+                  "name": {
+                    "$ref": "#/components/schemas/Name"
+                  },
+                  "node": {
+                    "$ref": "#/components/schemas/NodeId"
+                  }
+                },
+                "required": [
+                  "name",
+                  "node"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "service"
             ],
             "type": "object"
           },
@@ -1916,6 +1954,17 @@
                 "type": "null"
               }
             ]
+          },
+          "projectId": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ObjectId"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Which project of that name it was: a later one may be somebody else's."
           },
           "seq": {
             "format": "uint64",
@@ -2665,6 +2714,7 @@
               "used",
               "revoked",
               "expired",
+              "void",
               "unknown"
             ],
             "type": "string"
@@ -3030,6 +3080,17 @@
                 "type": "null"
               }
             ]
+          },
+          "projectId": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ObjectId"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Which project of that name. What outlives its project is not in a later one."
           },
           "resourceVersion": {
             "description": "The ETag. Changes with every write.",
@@ -3451,6 +3512,10 @@
         ],
         "type": "object"
       },
+      "ObjectId": {
+        "pattern": "^o_[a-z2-7]{26}$",
+        "type": "string"
+      },
       "Offer": {
         "description": "What a backend can do on one host, as every node of the fleet may know it. Nodes of other releases\nread this, so a field that comes later needs a default, and none ever changes its meaning.",
         "properties": {
@@ -3761,7 +3826,7 @@
           "grant": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/Name"
+                "$ref": "#/components/schemas/UniqueName"
               },
               {
                 "type": "null"
@@ -4581,7 +4646,7 @@
               }
             ],
             "default": null,
-            "description": "Signed by an authority. Not needed while the home node's own key is one."
+            "description": "Signed by an authority, for the user who has the name now and not for a later one. Not needed\nwhile the home node's own key is an authority."
           },
           "labels": {
             "additionalProperties": false,
@@ -4616,7 +4681,7 @@
               }
             ],
             "default": null,
-            "description": "Signed by an authority. Not needed while the home node's own key is one."
+            "description": "Signed by an authority, for the user who has the name now and not for a later one. Not needed\nwhile the home node's own key is an authority."
           },
           "labels": {
             "additionalProperties": false,
@@ -6082,6 +6147,24 @@
         ],
         "type": "object"
       },
+      "UniqueName": {
+        "additionalProperties": false,
+        "description": "A name, and which one it means of all the objects that ever have it.\n\nNames are free again once their object is deleted. Whatever is signed or stored where that can\nbe missed names an object like this, so that the next one of the same name gets nothing from it.",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/ObjectId",
+            "description": "From the digest of the change that made the object."
+          },
+          "name": {
+            "$ref": "#/components/schemas/Name"
+          }
+        },
+        "required": [
+          "name",
+          "id"
+        ],
+        "type": "object"
+      },
       "UnixMillis": {
         "description": "Wall-clock milliseconds since the Unix epoch.",
         "format": "uint64",
@@ -6914,7 +6997,7 @@
             "$ref": "#/components/schemas/NodeId"
           },
           "project": {
-            "$ref": "#/components/schemas/Name"
+            "$ref": "#/components/schemas/UniqueName"
           },
           "vm": {
             "$ref": "#/components/schemas/VmId"
