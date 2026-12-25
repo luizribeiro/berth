@@ -10,6 +10,10 @@ description = "Command-line interface for the berth virtualization platform"
 name = "berth"
 path = "src/main.rs"
 
+[features]
+# Lets a test move this client's clock.
+failpoints = ["berth-client/failpoints"]
+
 [dependencies]
 anyhow.workspace = true
 berth-api.workspace = true
