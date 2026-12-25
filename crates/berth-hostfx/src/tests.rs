@@ -515,6 +515,17 @@ fn volumes_change_hands_only_while_nobody_uses_them() {
     });
     host.ok(attach);
     host.ok(copy(1));
+    // A copy that is done stays done for whoever did not hear of it.
+    host.define(3);
+    let copy = |from| VolumeOp::Copy {
+        from: id(from),
+        id: id(51),
+        vm: vm(3),
+        pool: pool(),
+    };
+    host.ok(copy(1));
+    host.call(VolumeOp::Remove { id: id(1) }).unwrap();
+    host.ok(copy(1));
     assert_eq!(
         host.refused(VolumeOp::Remove { id: id(99) }),
         RefusalKind::Missing

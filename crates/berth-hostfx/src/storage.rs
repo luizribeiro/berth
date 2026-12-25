@@ -560,6 +560,14 @@ impl<U: UnitManager> Executor<U> {
     }
 
     fn copy(&self, from: &VolumeId, id: &VolumeId, vm: VmId, pool: &PoolId) -> HostResult {
+        // Whoever repeats the request does not know that it was done. Since then the source may have
+        // been used again, or removed.
+        if let Some((path, Some(done))) = find_volume_now(self.paths(), id)?
+            && done.vm == Some(vm)
+            && path == self.paths().volume(pool, id)
+        {
+            return created(&path);
+        }
         let (source, record) = self.known_volume(from)?;
         let last_run = self.check_unused(from, &record)?;
         let copy = new_record(Some(vm), record.purpose, record.format);
