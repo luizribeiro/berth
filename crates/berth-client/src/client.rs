@@ -405,7 +405,7 @@ impl Client {
         let record = verify_record(&signed)?;
         let asked_for_it = match vm {
             VmRef::Id(id) => record.vm == *id,
-            VmRef::Name(name) => record.name == *name && record.project == *project,
+            VmRef::Name(name) => record.name == *name && record.project.name == *project,
         };
         let in_this_fleet = (self.context()).is_none_or(|context| context.fleet == record.fleet);
         if !asked_for_it || !in_this_fleet {

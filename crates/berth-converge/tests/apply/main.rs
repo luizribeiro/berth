@@ -413,8 +413,58 @@ async fn a_vm_that_the_ledger_does_not_know_is_named_and_kept() {
     };
     assert_eq!(code(outcome), ProblemCode::Conflict);
     let hint = problem.hint.as_deref().unwrap();
-    assert!(hint.contains("berth vm delete web"), "{hint}");
+    let web = bench.node.id("/v1/vms/web");
+    assert!(hint.contains(&format!("berth vm delete {web}")), "{hint}");
     assert_eq!(bench.node.writes(), ["DELETE /v1/access/grants/runner"]);
+}
+
+/// A node was removed while the project was deleted and made again, and has come back.
+#[tokio::test]
+async fn what_an_earlier_project_left_behind_is_named_and_kept() {
+    let bench = Bench::new();
+    let data = json!({ "size": 8, "storage": "fast" });
+    let left = [
+        bench.node.leave_behind("/v1/vms", "web", json!({})),
+        bench.node.leave_behind("/v1/volumes", "data", data),
+    ];
+    let named = |report: &Report| {
+        let mut named = Vec::new();
+        for (entry, outcome) in changes(report) {
+            if let Outcome::Kept(problem) = outcome {
+                named.push((entry.to_owned(), problem.hint.clone().unwrap()));
+            }
+        }
+        named
+    };
+    let report = bench.apply(&everything()).await;
+    assert!(!report.failed(), "{report}");
+    let made = ["/v1/vms/web", "/v1/volumes/data"];
+    assert!(made.iter().all(|path| bench.node.has(path)), "{report}");
+    let both = named(&report);
+    let [(vm, vm_hint), (volume, volume_hint)] = &both[..] else {
+        panic!("{report}");
+    };
+    assert_eq!((&vm[..], &volume[..]), ("vms.web", "volumes.data"));
+    let command = format!("berth vm delete {} ", bench.node.id(&left[0]));
+    assert!(vm_hint.contains(&command), "{vm_hint}");
+    let command = format!("berth volume delete {} ", bench.node.id(&left[1]));
+    assert!(volume_hint.contains(&command), "{volume_hint}");
+
+    bench.node.writes();
+    let again = bench.apply(&everything()).await;
+    assert_eq!((named(&again), changes(&again).len()), (both, 2));
+    assert_eq!(bench.node.writes(), [""; 0]);
+
+    let mut next = everything();
+    for field in ["vms", "volumes", "grants"] {
+        next[field] = json!({});
+    }
+    bench.apply(&next).await;
+    let last = bench.apply(&next).await;
+    assert_eq!(changes(&last).len(), 2, "{last}");
+    assert_eq!(named(&last).len(), 2, "{last}");
+    assert!(left.iter().all(|path| bench.node.has(path)));
+    assert!(!made.iter().any(|path| bench.node.has(path)));
 }
 
 #[tokio::test]

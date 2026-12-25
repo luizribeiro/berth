@@ -1,7 +1,10 @@
-use berth_types::{Incarnation, InviteId, Name, NodeId, OperationId, VmId, VolumeId, VolumeRef};
+use berth_types::{
+    Incarnation, InviteId, Name, NodeId, ObjectId, OperationId, UniqueName, VmId, VolumeId,
+    VolumeRef,
+};
 
 use crate::{
-    NodeRef, Nodes, OwnerChain, PolicyKind, ScopePath, SignerId,
+    NodeRef, Nodes, OwnerChain, Policy, PolicyKind, ScopePath, SignerId,
     node::{node_named, same_place},
 };
 
@@ -46,6 +49,9 @@ pub struct Target {
     pub own: ScopePath,
     pub object: Option<ObjectRef>,
     pub project: Option<Name>,
+    /// Which project of that name it is in, if it exists already. Rights on a later one do not
+    /// cover it.
+    pub project_id: Option<ObjectId>,
     /// The node that holds the object. None for what the whole fleet shares.
     pub node: Option<NodeId>,
     pub vm: Option<VmId>,
@@ -65,6 +71,7 @@ impl Target {
             own,
             object: None,
             project: None,
+            project_id: None,
             node: None,
             vm: None,
             incarnation: None,
@@ -75,11 +82,12 @@ impl Target {
     }
 
     /// A VM that exists. The project comes from the VM's record, never from the request.
-    pub fn vm(id: VmId, node: NodeId, project: Name, chain: OwnerChain) -> Self {
+    pub fn vm(id: VmId, node: NodeId, project: UniqueName, chain: OwnerChain) -> Self {
         Self {
             vm: Some(id),
             node: Some(node),
-            project: Some(project),
+            project: Some(project.name),
+            project_id: Some(project.id),
             chain: Some(chain),
             ..Self::new(TargetKind::Vm, ScopePath::Vm(id))
         }
@@ -122,7 +130,33 @@ impl Target {
         }
     }
 
-    pub fn volume(volume: VolumeRef, node: NodeId, project: Name) -> Self {
+    /// For what exists already, or has existed.
+    pub fn made_in(self, project: ObjectId) -> Self {
+        Self {
+            project_id: Some(project),
+            ..self
+        }
+    }
+
+    /// The project of something that exists already.
+    pub fn its_project(&self) -> Option<UniqueName> {
+        let (name, id) = (self.project.clone()?, self.project_id?);
+        Some(UniqueName { name, id })
+    }
+
+    /// Whether whoever has rights on the project has them on this.
+    pub(crate) fn is_in_its_project(&self, policy: &Policy) -> bool {
+        let project = self.its_project();
+        project.is_none_or(|project| policy.has(PolicyKind::Project, &project))
+    }
+
+    /// A volume that exists, or has existed. The project comes from its record, as with a VM.
+    pub fn volume(volume: VolumeRef, node: NodeId, project: UniqueName) -> Self {
+        Self::new_volume(volume, node, project.name).made_in(project.id)
+    }
+
+    /// A volume that a request would create, or that it names without anybody having looked.
+    pub fn new_volume(volume: VolumeRef, node: NodeId, project: Name) -> Self {
         Self {
             node: Some(node),
             project: Some(project),

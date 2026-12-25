@@ -693,6 +693,13 @@ impl Policy {
         }
     }
 
+    /// Whether something that was made in a project is in the one that has the name now. If none has
+    /// it, the name can only mean the one that is gone.
+    pub fn is_in(&self, made_in: &UniqueName, project: &Name) -> bool {
+        let now = self.unique(PolicyKind::Project, project);
+        made_in.name == *project && now.is_none_or(|now| now.id == made_in.id)
+    }
+
     /// Stores what could be read of an object that a newer version wrote. An entry that it would
     /// replace stays when nothing could be read, and gives nothing from then on.
     ///

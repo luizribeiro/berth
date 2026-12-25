@@ -2,7 +2,7 @@
 
 use berth_api::{OpSpec, Vm, ops};
 use berth_auth::{
-    AccessRequest, GuestExposure, Permit, PolicySpec, Principal, Target, Use, authorize,
+    AccessRequest, GuestExposure, Permit, PolicyKind, PolicySpec, Principal, Target, Use, authorize,
 };
 use berth_service::{FleetService as _, ImportImage, PowerVerb, StreamRequest, WriteOptions};
 use berth_types::{ImageFormat, Labels, Sha256, VmRef};
@@ -92,7 +92,8 @@ async fn no_service_takes_the_permit_of_another_operation() {
     let before = world.fleet.roster().head();
     let project = PolicySpec::Project(Default::default());
     let get = &permit(&world, ops::PROJECT_GET.spec, &Target::project(lab.clone()));
-    let ask = json(json!({ "project": "lab", "createdAt": 0, "askedAt": 0, "step": "close" }));
+    let its_id = world.fleet.unique(PolicyKind::Project, "lab");
+    let ask = json(json!({ "project": its_id, "createdAt": 0, "askedAt": 0, "step": "close" }));
     refuses!(get:
         access.put(get, Labels::default(), project, None, options()),
         access.delete(get, options()),

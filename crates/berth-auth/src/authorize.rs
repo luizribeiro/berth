@@ -615,7 +615,8 @@ fn over_descendant<'a>(
     let link = lower.first().ok_or_else(not_owned)?;
     let which = link.grant.as_ref().ok_or_else(not_owned)?;
     let grant = live_grant(cx, which, upper)?;
-    if target.project.as_ref() != Some(&grant.entry.spec.project) {
+    let project = &grant.entry.spec.project;
+    if target.project.as_ref() != Some(project) || !target.is_in_its_project(cx.policy) {
         return Err(no_grant("the VM is not in the grant's project"));
     }
     let both = (grant.entry.spec.privileges.intersection(&link.privileges))
@@ -750,6 +751,7 @@ pub fn effective_of(
 mod tests {
     use std::collections::BTreeSet;
 
+    use berth_types::ObjectId;
     use proptest::prelude::*;
 
     use super::*;
@@ -757,18 +759,18 @@ mod tests {
         Ceilings, DelegateSpec, NodeCeiling, PolicySpec, SignerId, Subject,
         testing::{
             NOW, World, chain, creator, demand, device_id, grant, guest, incarnation, link, name,
-            node, on_device, root_on, token_id, user, vm,
+            node, on_device, project, root_on, token_id, user, vm,
         },
     };
 
-    fn vm_in(project: &str, of: u8, on: u8) -> Target {
-        Target::vm(vm(of), node(on), name(project), chain(&[(of, on)]))
+    fn vm_in(called: &str, of: u8, on: u8) -> Target {
+        Target::vm(vm(of), node(on), project(called), chain(&[(of, on)]))
     }
 
     /// VM `links.last()` of the grant's project.
     fn child(links: &[(u8, u8)]) -> Target {
         let &(of, on) = links.last().unwrap();
-        Target::vm(vm(of), node(on), name("lab"), chain(links))
+        Target::vm(vm(of), node(on), project("lab"), chain(links))
     }
 
     struct Ask {
@@ -1192,7 +1194,7 @@ mod tests {
                 world.clone(),
                 read(
                     parent(),
-                    Target::vm(vm(9), node(1), name("lab"), chain(&[(1, 1), (2, 1)])),
+                    Target::vm(vm(9), node(1), project("lab"), chain(&[(1, 1), (2, 1)])),
                 ),
                 DenyCode::NotOwned,
             ),
@@ -1201,7 +1203,7 @@ mod tests {
                 world.clone(),
                 read(
                     parent(),
-                    Target::vm(vm(2), node(2), name("lab"), chain(&[(1, 1), (2, 1)])),
+                    Target::vm(vm(2), node(2), project("lab"), chain(&[(1, 1), (2, 1)])),
                 ),
                 DenyCode::NotOwned,
             ),
@@ -1282,7 +1284,7 @@ mod tests {
                         ..link(2, 1)
                     };
                     let chain = chain(&[(1, 1)]).child(link).unwrap();
-                    Target::vm(vm(2), node(1), name("lab"), chain)
+                    Target::vm(vm(2), node(1), project("lab"), chain)
                 }),
                 DenyCode::NoGrant,
             ),
@@ -1581,7 +1583,7 @@ mod tests {
                 with(Ask::create(parent(), demand()), &|ask| {
                     ask.uses = vec![(
                         Privilege::VolumeUse,
-                        Target::volume("data".parse().unwrap(), node(1), name("lab")),
+                        Target::new_volume("data".parse().unwrap(), node(1), name("lab")),
                     )];
                     ask.demand.as_mut().unwrap().images.clear();
                     ask.demand.as_mut().unwrap().storage.clear();
@@ -1782,7 +1784,7 @@ mod tests {
                 "/ /projects/lab".to_owned(),
             ),
             (
-                Target::volume("data".parse().unwrap(), node(2), name("lab")),
+                Target::new_volume("data".parse().unwrap(), node(2), name("lab")),
                 "/ /projects/lab /volumes/data".to_owned(),
             ),
             (
@@ -2066,6 +2068,22 @@ mod tests {
         assert_ne!(author, now);
         world.put("agents", grant(now));
         assert!(create.decide(&world).is_ok());
+    }
+
+    #[test]
+    fn rights_on_a_project_are_not_for_what_an_earlier_one_left_behind() {
+        let world = World::new();
+        let here = child(&[(1, 1), (2, 1)]);
+        let left = here.clone().made_in(ObjectId::new([9; 16]));
+        for (who, elsewhere) in [
+            (on_device("bob"), Some(DenyCode::NoRole)),
+            (parent(), Some(DenyCode::NoGrant)),
+            (on_device("alice"), None),
+        ] {
+            let on = |target: &Target| read(who.clone(), target.clone()).decide(&world).err();
+            assert_eq!(on(&here), None, "{who:?}");
+            assert_eq!(on(&left), elsewhere, "{who:?}");
+        }
     }
 
     #[test]

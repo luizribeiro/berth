@@ -11,10 +11,10 @@ use berth_fleet_core::VmRecord;
 use berth_ops::{Define, VmOp};
 use berth_service::{
     About, DeleteOptions, PowerOptions, PowerVerb, StreamRequest, VmService, VmStream,
-    WriteOptions, settings,
+    WriteOptions, projects::ProjectsAfterJoin, settings,
 };
 use berth_spec::{RunStrategy, SpecChange};
-use berth_store::Version;
+use berth_store::{Expect, StoreError, Tx, Version, Versioned};
 use berth_types::{Millis, Name, OperationId, UnixMillis, VmId, VmRef};
 use tokio::sync::mpsc;
 
@@ -295,6 +295,22 @@ fn plan_power(
 
 #[async_trait]
 impl VmService for Handle {
+    fn join_fleet(
+        &self,
+        tx: &mut Tx<'_>,
+        projects: &mut ProjectsAfterJoin<'_>,
+    ) -> Result<(), StoreError> {
+        for Versioned { mut record, .. } in tx.list::<VmRow>()? {
+            record.project = projects.of("VM", &record.name, &record.project);
+            tx.put(&record, Expect::Any)?;
+        }
+        for Versioned { mut record, .. } in tx.list::<OperationRow>()? {
+            record.project = projects.of_history(&record.project);
+            tx.put(&record, Expect::Any)?;
+        }
+        Ok(())
+    }
+
     async fn list(&self, _principal: &Principal) -> Result<Vec<Vm>, Problem> {
         let rows = self.rows().await?;
         let units = self.units().await?;
@@ -433,7 +449,16 @@ impl Node {
                 return Ok(row.await?.map(|row| row.record));
             }
         };
-        let mut rows = self.rows().await?.into_iter().map(|row| row.record);
-        Ok(rows.find(|row| row.is_named(project, name)))
+        let rows = self.rows().await?.into_iter().map(|row| row.record);
+        let roster = self.deps.late.fleet()?.roster();
+        let is_meant =
+            |row: &VmRow| row.name == *name && roster.policy().is_in(&row.project, project);
+        let mut meant = rows.filter(is_meant);
+        let (vm, another) = (meant.next(), meant.next());
+        if another.is_some() {
+            let detail = format!("there are two VMs {name}, of earlier projects {project}");
+            return Err(Problem::new(ProblemCode::Conflict, detail).with_hint("name it by its id"));
+        }
+        Ok(vm)
     }
 }

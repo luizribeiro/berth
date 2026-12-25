@@ -10,7 +10,7 @@ mod worker;
 use std::{path::Path, sync::Arc};
 
 use berth_api::{Event, EventAction, Kind};
-use berth_types::{Name, UnixMillis};
+use berth_types::{Name, UniqueName, UnixMillis};
 use serde::{Serialize, de::DeserializeOwned};
 use tokio::sync::broadcast;
 
@@ -66,7 +66,7 @@ pub struct NewEvent {
     pub action: EventAction,
     pub id: String,
     pub name: Option<Name>,
-    pub project: Option<Name>,
+    pub project: Option<UniqueName>,
     pub message: String,
 }
 

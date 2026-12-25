@@ -478,7 +478,9 @@ impl FleetService for TestFleet {
             let record = signed.verify(signed.claimed_key());
             record.is_ok_and(|record| match vm {
                 VmRef::Id(id) => record.vm == *id,
-                VmRef::Name(name) => (&record.name, &record.project) == (name, project),
+                VmRef::Name(name) => {
+                    record.name == *name && self.roster().policy().is_in(&record.project, project)
+                }
             })
         });
         let found = found.cloned();

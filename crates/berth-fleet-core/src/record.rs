@@ -5,7 +5,7 @@ use std::{
 
 use berth_auth::{NodeFacts, OwnerChain, PublicKey, SignedPayload};
 use berth_types::{
-    Arch, Blake3, Epoch, FleetId, Labels, Name, NodeId, ReservationId, UnixMillis, VmId,
+    Arch, Blake3, Epoch, FleetId, Labels, Name, NodeId, ReservationId, UniqueName, UnixMillis, VmId,
 };
 use serde::{Deserialize, Serialize};
 
@@ -75,7 +75,7 @@ pub struct VmRecord {
     /// Rises when the VM moves to another node.
     pub epoch: Epoch,
     pub name: Name,
-    pub project: Name,
+    pub project: UniqueName,
     pub spec_hash: Blake3,
     pub chain: OwnerChain,
     pub reservation: ReservationId,
@@ -88,13 +88,14 @@ impl SignedPayload for VmRecord {
 }
 
 /// Two nodes that both claim a VM, or a name in a project. Nothing may be sent to either of them:
-/// one is wrong, and nobody here can tell which.
+/// one is wrong, and nobody here can tell which. Also if their projects only had the same name: the
+/// records are those that a caller could mean, and once no project has the name, that is both.
 pub fn claimed_twice(records: &[VmRecord]) -> Option<(&VmRecord, &VmRecord)> {
     records.iter().enumerate().find_map(|(at, first)| {
         let same = |second: &&VmRecord| {
             second.node != first.node
                 && (second.vm == first.vm
-                    || (&second.project, &second.name) == (&first.project, &first.name))
+                    || (&second.project.name, &second.name) == (&first.project.name, &first.name))
         };
         records[at + 1..]
             .iter()
@@ -105,6 +106,8 @@ pub fn claimed_twice(records: &[VmRecord]) -> Option<(&VmRecord, &VmRecord)> {
 
 #[cfg(test)]
 mod tests {
+    use berth_types::ObjectId;
+
     use super::*;
     use crate::testing::{ATTIC, CELLAR, HOME, NOBODY, node, record, vm_record};
 
@@ -119,16 +122,22 @@ mod tests {
     #[test]
     fn two_nodes_cannot_both_have_a_vm_or_a_name() {
         let web = vm_record(1, HOME, "web");
-        let other_project = VmRecord {
-            project: "lab".parse().unwrap(),
+        let in_project = |called: &str, id| VmRecord {
+            project: UniqueName {
+                name: called.parse().unwrap(),
+                id,
+            },
             ..vm_record(2, ATTIC, "web")
         };
+        let other_project = in_project("lab", web.project.id);
+        let earlier_project = in_project("default", ObjectId::DRAFT);
         let table = [
             (vm_record(2, ATTIC, "db"), false),
             (vm_record(2, ATTIC, "web"), true),
             (vm_record(1, ATTIC, "db"), true),
             (vm_record(1, HOME, "web"), false),
             (other_project, false),
+            (earlier_project, true),
         ];
         for (other, twice) in table {
             let records = [web.clone(), vm_record(3, CELLAR, "ci"), other.clone()];

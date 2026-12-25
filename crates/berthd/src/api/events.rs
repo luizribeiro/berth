@@ -2,7 +2,7 @@ use std::{collections::BTreeMap, time::Duration};
 
 use berth_api::{Event, EventAction, EventQuery, Kind, NoPath, Problem, ops};
 use berth_auth::{ObjectRef, PolicyKind, Privilege, Target};
-use berth_types::{Name, VmId, VolumeRef};
+use berth_types::{Name, UniqueName, VmId, VolumeRef};
 use bytes::Bytes;
 use tokio::{sync::mpsc, time::Interval};
 
@@ -96,6 +96,10 @@ impl Watch {
             let name = event.name.clone()?;
             Some(ObjectRef::Policy { kind, name })
         };
+        let project = || {
+            let (name, id) = (event.project.clone()?, event.project_id?);
+            Some(UniqueName { name, id })
+        };
         Some(match event.kind {
             Kind::Vm => {
                 let id: VmId = event.id.parse().ok()?;
@@ -111,14 +115,17 @@ impl Watch {
                 // It was gone before the watch began.
                 let target = match known {
                     Some(target) => target,
-                    None => Target::new_vm(event.project.clone()?, me),
+                    None => {
+                        let project = project()?;
+                        Target::new_vm(project.name, me).made_in(project.id)
+                    }
                 };
                 (Privilege::VmRead, target)
             }
             Kind::Image => (Privilege::ImageRead, Target::image(event.name.clone()?, me)),
             Kind::Volume => {
                 let volume = VolumeRef::Name(event.name.clone()?);
-                let target = Target::volume(volume, me, event.project.clone()?);
+                let target = Target::volume(volume, me, project()?);
                 (Privilege::VolumeRead, target)
             }
             Kind::StoragePool => {
@@ -131,11 +138,15 @@ impl Watch {
                 let node = event.id.parse().unwrap_or(me);
                 (Privilege::NodeRead, Target::node(node, &nodes))
             }
-            Kind::Project => (Privilege::ProjectRead, Target::project(event.name.clone()?)),
+            Kind::Project => {
+                let project = project()?;
+                let target = Target::project(project.name).made_in(project.id);
+                (Privilege::ProjectRead, target)
+            }
             Kind::Grant => {
                 let name = event.name.clone()?;
-                let target = match event.project.clone() {
-                    Some(project) => Target::grant(name, project),
+                let target = match project() {
+                    Some(project) => Target::grant(name, project.name).made_in(project.id),
                     None => Target::missing_grant(Some(name)),
                 };
                 (Privilege::GrantRead, target)

@@ -20,8 +20,10 @@ use berth_fleet_core::{ImageFacts, VmRecord};
 use berth_service::{
     BoxRead, DeleteOptions, GuestRefusals, ImageContent, ImageSource, ImportImage, PowerOptions,
     PowerVerb, StorageService, StreamRequest, VmService, VmStream, WorkloadService, WriteOptions,
+    projects::ProjectsAfterJoin,
 };
 use berth_spec::{CloudInitSpec, ImageRef};
+use berth_store::{StoreError, Tx};
 use berth_transport::BoxIo;
 use berth_types::{
     Generation, GuestMetadata, ImageFormat, Incarnation, Labels, Name, NodeId, OperationId, Sha256,
@@ -143,6 +145,10 @@ impl Echo {
 
 #[async_trait]
 impl VmService for Echo {
+    fn join_fleet(&self, _: &mut Tx<'_>, _: &mut ProjectsAfterJoin<'_>) -> Result<(), StoreError> {
+        Ok(())
+    }
+
     async fn list(&self, principal: &Principal) -> Result<Vec<Vm>, Problem> {
         let read = self.vms.list(principal).await;
         let meanwhile = self.meanwhile.lock().unwrap().take();
@@ -285,6 +291,7 @@ fn picture(node: NodeId, called: Name, size: u64, used_by: Vec<VmId>) -> Image {
             id: called.to_string(),
             name: called,
             project: None,
+            project_id: None,
             labels: Labels::default(),
             generation: Generation(1),
             resource_version: "1".to_owned(),
@@ -320,6 +327,10 @@ impl Pictures {
 
 #[async_trait]
 impl StorageService for Pictures {
+    fn join_fleet(&self, _: &mut Tx<'_>, _: &mut ProjectsAfterJoin<'_>) -> Result<(), StoreError> {
+        Ok(())
+    }
+
     async fn image_target(&self, image: &ImageRef) -> Result<Target, Problem> {
         match image {
             ImageRef::Name(name) => Ok(Target::image(name.clone(), NodeId::new([0; 16]))),

@@ -70,19 +70,29 @@ impl FleetNode {
         Ok(written.await.map(drop)?)
     }
 
-    /// Where the VM of a binding is now. `None` only if it is certain that there is no such VM.
+    /// Where the VM of a binding is now. `None` only if it is certain that there is no such VM in
+    /// the project, which may be a later one of that name.
     async fn bound_node(&self, bound: &ManagedBinding) -> Result<Option<NodeId>, Problem> {
+        let mut placed = None;
         if let Some(commit) = self.commit_of(bound.vm).await? {
             match self.fate(&commit).await {
-                Fate::Placed(_) => return Ok(Some(commit.node)),
+                Fate::Placed(record) => placed = Some(record),
                 Fate::Gone => {}
                 Fate::Unknown(why) => {
                     return Err(unknown(&self.called(commit.node), bound.vm, &why));
                 }
             }
         }
-        match self.find_vm(&VmRef::Id(bound.vm), &bound.project).await {
-            Ok(found) => Ok(Some(found.peek_unverified()?.node)),
+        let found = match placed {
+            Some(record) => Ok(record),
+            None => self.find_vm(&VmRef::Id(bound.vm), &bound.project).await,
+        };
+        match found {
+            Ok(found) => {
+                let (record, roster) = (found.peek_unverified()?, self.replica.roster());
+                let is_there = roster.policy().is_in(&record.project, &bound.project);
+                Ok(is_there.then_some(record.node))
+            }
             Err(problem) if problem.code == ProblemCode::NotFound => Ok(None),
             Err(problem) => Err(problem),
         }

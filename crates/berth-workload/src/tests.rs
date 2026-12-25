@@ -372,7 +372,7 @@ mod leases {
         let lease = lab.attic.workload.lease(&who, None, &demand).await.unwrap();
         let read = lease.verify(&key(HOME).public()).unwrap().into_inner();
         assert_eq!((&read.chain, &read.demand), (&who.chain, &demand));
-        assert_eq!(read.project, name("lab"));
+        assert_eq!(read.project, lab.attic.lab());
         assert_eq!(lab.used(&lab.home).await, 1);
 
         let record = lab.cellar.commit(&lease);

@@ -467,7 +467,7 @@ async fn a_disk_can_outlive_its_vm_and_still_needs_its_image() {
         let volume = KeptVolume {
             id,
             vm,
-            project: name("lab"),
+            project: node.lab(),
             name: name("web-root"),
             storage: Name::default_storage(),
             size: GiB(10),

@@ -8,8 +8,8 @@ use std::sync::atomic::Ordering;
 use berth_api::{AskProject, CloneVm, CreateVm, PatchVm, Problem, ProblemCode, ProjectStep, Vm};
 use berth_auth::{
     Ceilings, ChannelPrincipal, Creator, GrantResolved, GrantSpec, Lease, OwnerChain, Policy,
-    PolicyKind, PolicySpec, Principal, Privilege, ProjectSpec, Signed, SoftwareKey, Target,
-    WorkloadId,
+    PolicyKind, PolicyObject, PolicySpec, Principal, Privilege, ProjectSpec, Signed, SoftwareKey,
+    Target, WorkloadId,
 };
 use berth_fleet_core::{
     CommitReply, OutcomeReply, RESERVATION_TTL, Refusal, RefusalClass, Reservation, ReserveReply,
@@ -18,14 +18,14 @@ use berth_fleet_core::{
 use berth_privd_proto::{CoreRequest, HostRequest, StorageRequest, VolumeOp};
 use berth_service::{
     Ask, DeleteOptions, FleetService, Needs, PowerVerb, WriteOptions,
-    projects::{CLOSED_FOR, check_project, close_project},
+    projects::{CLOSED_FOR, ProjectsAfterJoin, check_project, close_project, project_named},
     testing::TestFleet,
 };
 use berth_spec::{CompleteSpec, VmPhase};
 use berth_store::Tx;
 use berth_types::{
-    Bytes64, GiB, Incarnation, LeaseId, MiB, Millis, Name, NodeId, SettingOrigin, UnixMillis, VmId,
-    VmRef,
+    Bytes64, GiB, Incarnation, Labels, LeaseId, MiB, Millis, Name, NodeId, ObjectId, SettingOrigin,
+    UniqueName, UnixMillis, VmId, VmRef,
 };
 use serde_json::json;
 
@@ -57,7 +57,7 @@ async fn a_vm_gets_its_images_volumes_and_seed_before_it_starts() {
     let world = World::new();
     let node = world.boot().await;
     let digest = world.storage.add_image("debian", 3);
-    world.storage.add_volume("photos", 1).await;
+    node.add_volume("photos", 1).await;
     let body = json!({
         "name": "web",
         "pins": { "debian": digest },
@@ -298,7 +298,7 @@ fn lease(node: &Node, who: &WorkloadId, child: VmId, memory: u32) -> Signed<Leas
         grant: node.unique(PolicyKind::Grant, "agents"),
         child,
         chain: who.chain.clone(),
-        project: name("lab"),
+        project: node.project("lab"),
         privileges: [Privilege::VmRead].into_iter().collect(),
         demand: needs(node, memory).demand,
         nodes: vec![node.me()],
@@ -318,7 +318,7 @@ async fn a_guest_gets_what_was_set_aside_for_it_and_no_more() {
         vm: parent,
         incarnation: Incarnation::new(node.deps.clock.now(), [1; 10]),
         node: node.me(),
-        project: name("default"),
+        project: node.project("default"),
         chain: OwnerChain::new(creator, parent, node.me()),
     };
     fleet.put("agents", &agents(parent, node.me()));
@@ -453,7 +453,11 @@ async fn home_says_at(
 ) {
     let now = node.deps.clock.now();
     let ask = AskProject {
-        project: name("lab"),
+        // Which one it is only matters to what is in it.
+        project: UniqueName {
+            name: name("lab"),
+            id: ObjectId::DRAFT,
+        },
         created_at,
         asked_at: now,
         step,
@@ -599,6 +603,108 @@ async fn a_vm_does_not_outlive_its_project() {
     assert_eq!(asked(), before);
 }
 
+/// A node that was removed from the fleet is not asked before a project goes, and it may come back
+/// with what it has.
+#[tokio::test]
+async fn what_a_project_left_behind_is_not_in_the_next_one() {
+    let world = World::new();
+    let (node, fleet) = world.boot_in_fleet().await;
+    let project = PolicySpec::Project(ProjectSpec::default());
+    fleet.put("lab", &project);
+    let earlier = node.project("lab");
+    let new_web = async || {
+        let body = json!({ "name": "web", "project": "lab", "spec": {} });
+        let created = node.begin(node.new_id(), body).await;
+        assert_eq!(node.finished(&created.operation).await.error, None);
+        id(&created.vm)
+    };
+    let left = new_web().await;
+    let target = async |vm| node.vms.target(&vm, &name("lab")).await;
+    let by_name = async || target(VmRef::Name(name("web"))).await;
+    fleet.apply(lab_is_gone());
+    let only = by_name().await.unwrap();
+    assert_eq!(only.vm, Some(left), "the name can mean nothing else");
+
+    fleet.put("lab", &project);
+    assert_eq!(by_name().await.unwrap_err().code, ProblemCode::NotFound);
+    let by_id = target(VmRef::Id(left)).await.unwrap();
+    assert_eq!(by_id.its_project(), Some(earlier.clone()));
+    let conditions = node.vm(left).await.status.conditions;
+    let project = conditions.iter().find(|one| one.kind == "project");
+    assert!(project.unwrap().message.contains("lab was deleted"));
+    let next = new_web().await;
+    assert_eq!(by_name().await.unwrap().vm, Some(next));
+
+    // The caller needs a right on the volume of that name in the later project, and has none here.
+    node.add_volume_in(earlier, "photos", 1).await;
+    let photos = json!({ "disks": { "photos": { "source": { "volume": "photos" } } } });
+    let attached = node.patch(left, photos, WriteOptions::default()).await;
+    assert_eq!(attached.unwrap_err().code, ProblemCode::NotFound);
+
+    // A copy is the way into the later project.
+    node.power(left, PowerVerb::Stop).await;
+    let permit = node.on_credentials("vm.clone", left).await;
+    let copied = node.copy(&permit, left, node.a_clone("copy")).await;
+    let its_project = copied.unwrap().vm.metadata.project_id;
+    assert_eq!(its_project, Some(node.project("lab").id));
+
+    fleet.apply(lab_is_gone());
+    let both = by_name().await.unwrap_err();
+    assert_eq!(both.code, ProblemCode::Conflict, "{both:?}");
+}
+
+/// What the VMs hear when their node joins the fleet that has the policy `after`.
+async fn join(node: &Node, before: &Policy, after: &Policy) -> Result<(), Problem> {
+    let (vms, before, after) = (node.vms.clone(), before.clone(), after.clone());
+    let joined = node.deps.store.write(move |tx| {
+        let mut projects = ProjectsAfterJoin::new(&before, &after);
+        vms.join_fleet(tx, &mut projects)?;
+        Ok(projects.check()?)
+    });
+    joined.await.map_err(Problem::from)
+}
+
+#[tokio::test]
+async fn a_vm_finds_its_project_again_in_another_fleet() {
+    let world = World::new();
+    let (node, fleet) = world.boot_in_fleet().await;
+    let project = PolicySpec::Project(ProjectSpec::default());
+    fleet.put("lab", &project);
+    let body = json!({ "name": "web", "project": "lab", "spec": {} });
+    let created = node.begin(node.new_id(), body).await;
+    node.finished(&created.operation).await;
+    let web = VmRef::Id(id(&created.vm));
+    let is_in = async |lab: UniqueName| {
+        let target = node.vms.target(&web, &lab.name).await.unwrap();
+        assert_eq!(target.its_project(), Some(lab.clone()));
+        let operation = node.vms.operation_target(created.operation.id).await;
+        assert_eq!(operation.unwrap().its_project(), Some(lab.clone()));
+        // Other nodes judge by the signed record.
+        let records = node.vms.records().await.unwrap();
+        assert_eq!(records[0].peek_unverified().unwrap().project, lab);
+    };
+    let first = fleet.roster();
+    let refused = join(&node, first.policy(), &Policy::default()).await;
+    assert_eq!(refused.unwrap_err().code, ProblemCode::Conflict);
+    is_in(node.project("lab")).await;
+
+    let (mut other, id) = (Policy::default(), ObjectId::new([9; 16]));
+    let object = PolicyObject::new(name("lab"), Labels::default(), None, &project).unwrap();
+    other.put(&object, project.clone(), id, UnixMillis(1));
+    join(&node, first.policy(), &other).await.unwrap();
+    is_in(UniqueName {
+        name: name("lab"),
+        id,
+    })
+    .await;
+
+    // Back in the first fleet, which has made the project again.
+    fleet.apply(lab_is_gone());
+    fleet.put("lab", &project);
+    join(&node, &other, fleet.roster().policy()).await.unwrap();
+    is_in(node.project("lab")).await;
+}
+
 /// The first project of the name is gone and a second one was made, but this node has not heard of
 /// that. What the home node says about the second one means nothing for the first.
 #[tokio::test]
@@ -678,7 +784,10 @@ async fn an_old_roster_opens_no_project_that_is_gone() {
     *fleet.news.lock().unwrap() = Some(vec![lab_is_gone()]);
     reserve_in_lab(&node, "web").await.unwrap_err();
     let now = node.deps.clock.now();
-    let check = move |tx: &Tx<'_>| check_project(tx, before.policy(), &name("lab"), now);
+    let check = move |tx: &Tx<'_>| {
+        let lab = project_named(before.policy(), &name("lab"))?;
+        check_project(tx, before.policy(), &lab, now)
+    };
     let refused = node.deps.store.read(check).await.unwrap_err();
     assert_eq!(Problem::from(refused).code, ProblemCode::Unavailable);
 }

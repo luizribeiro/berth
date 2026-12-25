@@ -432,7 +432,7 @@ impl World {
             vm: id,
             incarnation,
             node: self.me(),
-            project: name("lab"),
+            project: self.fleet.unique(PolicyKind::Project, "lab"),
             chain: target.chain.unwrap(),
         });
         PeerIdentity::Guest {
@@ -663,7 +663,8 @@ impl World {
                 "nodes": [self.attic], "delegate": null,
             } }),
             "noderpc.project" => json!({
-                "project": "lab", "createdAt": 0, "askedAt": 0, "step": "close",
+                "project": self.fleet.unique(PolicyKind::Project, "lab"),
+                "createdAt": 0, "askedAt": 0, "step": "close",
             }),
             _ => Value::Null,
         }

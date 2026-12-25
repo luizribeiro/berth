@@ -8,8 +8,9 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    AuthContext, Ceilings, Demand, Denied, DenyCode, GrantEntry, OwnerChain, OwnerLink, Privilege,
-    PrivilegeSet, SignedPayload, Target, WorkloadId, grant_of, json_bytes, rights::Rights,
+    AuthContext, Ceilings, Demand, Denied, DenyCode, GrantEntry, OwnerChain, OwnerLink, PolicyKind,
+    Privilege, PrivilegeSet, SignedPayload, Target, WorkloadId, grant_of, json_bytes,
+    rights::Rights,
 };
 
 /// How long a node may take to turn a lease into a VM.
@@ -27,7 +28,7 @@ pub struct Lease {
     /// Up to and including the parent.
     pub chain: OwnerChain,
     /// The grant's project, whatever the guest asked for.
-    pub project: Name,
+    pub project: UniqueName,
     /// What the parent may do with the child.
     pub privileges: PrivilegeSet,
     /// Read strictly: whoever does not know everything that was asked for cannot tell whether a
@@ -222,13 +223,16 @@ impl LeaseBook {
             .map(|layer| layer.privileges.clone())
             .reduce(|a, b| a.intersection(&b).copied().collect())
             .unwrap_or_default();
+        let project = (cx.policy)
+            .unique(PolicyKind::Project, &grant.entry.spec.project)
+            .ok_or_else(|| no_grant("the project of the grant is gone"))?;
         let lease = Lease {
             fleet: cx.fleet,
             id,
             grant: which,
             child,
             chain: who.chain.clone(),
-            project: grant.entry.spec.project.clone(),
+            project,
             privileges,
             demand: demand.clone(),
             nodes: demand.nodes.clone(),
@@ -420,7 +424,7 @@ mod tests {
         VerifyError,
         testing::{
             NOW, World, agents, ceilings_of, creator, debian, demand, grant, guest, incarnation,
-            key, name, node, public, user, vm,
+            key, name, node, project, public, user, vm,
         },
     };
 
@@ -482,7 +486,7 @@ mod tests {
         let parent = guest(&[(1, 1)]);
         let lease = try_reserve(&mut book, &world, &parent, &demand(), 2).unwrap();
         assert_eq!(lease.child, vm(2));
-        assert_eq!(lease.project, name("lab"));
+        assert_eq!(lease.project, project("lab"));
         assert_eq!(lease.chain, parent.chain);
         assert_eq!(lease.privileges, GUEST_GRANTABLE.iter().copied().collect());
         assert_eq!(book.usage(&agents()).vms, 1);
@@ -847,7 +851,7 @@ mod tests {
             grant: UniqueName,
             child: VmId,
             chain: OwnerChain,
-            project: Name,
+            project: UniqueName,
             privileges: PrivilegeSet,
             demand: Vec<u8>,
             nodes: Vec<NodeId>,

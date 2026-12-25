@@ -5,6 +5,7 @@ use berth_api::{
     MissingCapability, NodeSummary, OpKind, OwnerInfo, Problem, StopReason, StopRecord, Vm,
     VmStatus,
 };
+use berth_auth::PolicyKind;
 use berth_caps::Cap;
 use berth_node_core::starts_again;
 use berth_ops::host_problem;
@@ -81,6 +82,16 @@ impl Node {
                 ok: false,
                 message: format!("this host cannot start the VM any more: {lacking}"),
                 since: self.platform.since,
+            });
+        }
+        let roster = self.deps.late.fleet()?.roster();
+        if let Err(error) = roster.policy().find(PolicyKind::Project, &row.project) {
+            let later = roster.policy().projects.get(&row.project.name);
+            conditions.push(Condition {
+                kind: "project".into(),
+                ok: false,
+                message: format!("{error}, so rights on the project do not count for this VM"),
+                since: later.map_or(row.created_at, |later| later.created_at),
             });
         }
         let expires_at = row.expires_at();
@@ -205,7 +216,8 @@ impl Node {
             metadata: Metadata {
                 id: row.id.to_string(),
                 name: row.name,
-                project: Some(row.project),
+                project: Some(row.project.name),
+                project_id: Some(row.project.id),
                 labels: row.labels,
                 generation: definition.generation,
                 resource_version: stored.version.0.to_string(),

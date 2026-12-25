@@ -9,8 +9,8 @@ use berth_client::ClientError;
 use berth_fleet_core::{Decision, RejectedNode, ScoredNode, VmRecord};
 use berth_spec::{VmPhase, VmSpec};
 use berth_types::{
-    Blake3, Epoch, FleetId, Generation, Labels, Name, NodeId, OperationId, Origins, ReservationId,
-    UnixMillis, VmId, VmRef,
+    Blake3, Epoch, FleetId, Generation, Labels, Name, NodeId, ObjectId, OperationId, Origins,
+    ReservationId, UniqueName, UnixMillis, VmId, VmRef,
 };
 
 use crate::fleet::{FLEET, name, node, node_key};
@@ -42,6 +42,7 @@ pub fn vm(id: VmId, vm_name: &Name, host: NodeId) -> Vm {
             id: id.to_string(),
             name: vm_name.clone(),
             project: Some(Name::default_project()),
+            project_id: None,
             labels: Labels::default(),
             generation: Generation(1),
             resource_version: "v1".into(),
@@ -141,7 +142,10 @@ pub fn record_in(fleet: FleetId, vm: VmId, holder: NodeId, signer: u8) -> Signed
         node: holder,
         epoch: Epoch(1),
         name: name("web"),
-        project: Name::default_project(),
+        project: UniqueName {
+            name: Name::default_project(),
+            id: ObjectId::new([5; 16]),
+        },
         spec_hash: Blake3::of(b""),
         chain: OwnerChain::new(creator, vm, holder),
         reservation: ReservationId::new(UnixMillis(0), [0; 10]),

@@ -109,8 +109,8 @@ fn a_create_survives_a_crash_at_any_point() {
 #[test]
 fn a_restart_with_new_hardware_survives_a_crash_at_any_point() {
     let kills = killed_everywhere(
-        async |world, node| {
-            world.storage.add_volume("photos", 1).await;
+        async |_, node| {
+            node.add_volume("photos", 1).await;
             let mut spec = spec();
             spec["disks"]["photos"] = json!({ "source": { "volume": "photos" } });
             let vm = id(&node.create("web", spec).await);

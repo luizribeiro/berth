@@ -121,7 +121,7 @@ async fn it_speaks_only_for_its_own_users_and_guests() {
             vm,
             node,
             incarnation: Incarnation::new(berth_types::UnixMillis(9), [1; 10]),
-            project: name("default"),
+            project: victim.project("default"),
             chain: OwnerChain::new(root, vm, node),
         })
     };

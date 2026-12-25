@@ -8,8 +8,8 @@ use crate::{
     PolicySpec, Principal, Privilege, Subject, Target, authorize, check_policy_change,
     effective_on,
     testing::{
-        NOW, World, acl, chain, creator, demand, grant, guest, name, node, on_device, root_on,
-        token_id, user, vm,
+        NOW, World, acl, chain, creator, demand, grant, guest, name, node, on_device, project,
+        root_on, token_id, user, vm,
     },
 };
 
@@ -89,7 +89,7 @@ fn principals() -> Vec<Principal> {
 
 fn a_vm() -> Target {
     let chain = chain(&[(1, 1), (2, 1)]);
-    Target::vm(vm(2), node(1), name("lab"), chain)
+    Target::vm(vm(2), node(1), project("lab"), chain)
 }
 
 /// Who may do what to a VM of the project `lab`, a child of VM 1.

@@ -9,7 +9,11 @@ use berth_fleet_core::VmRecord;
 use berth_node_core::{HostPort, Ledger, LedgerError, LedgerState};
 use berth_ops::{Define, OwnVolume, VmOp};
 use berth_privd_proto::UnitState;
-use berth_service::{About, WriteOptions, projects::hear_of_project, settings};
+use berth_service::{
+    About, WriteOptions,
+    projects::{hear_of_project, project_named},
+    settings,
+};
 use berth_spec::{
     CompleteSpec, Completed, DiskSource, FieldError, ImageRef, PlacementRequire, PlacementSpec,
     SpecChange, VmSpec, code, mint_copy,
@@ -238,8 +242,13 @@ impl Node {
             row.labels = labels.unwrap_or(row.labels);
             let (roster, before) = (self.deps.late.fleet()?.roster(), old.definition.completed());
             let policy = roster.policy();
-            let completed =
-                settings::changed(&before, change, Some(&old.chain), policy, &old.project)?;
+            let completed = settings::changed(
+                &before,
+                change,
+                Some(&old.chain),
+                policy,
+                Some(&old.project),
+            )?;
             if !completed.spec.same_credentials(old.spec()) {
                 permit.require_also(Privilege::VmCredentials)?;
             }
@@ -561,8 +570,10 @@ impl Node {
             let detail = "a change of the VM waits for its next start; start it once, then copy it";
             return Err(Problem::new(ProblemCode::Conflict, detail));
         }
-        let project = clone.project.unwrap_or_else(|| original.project.clone());
-        hear_of_project(&self.deps, &project).await?;
+        let project = clone.project.as_ref().unwrap_or(&original.project.name);
+        // The rights were checked for this one, and not for another that has the name after the news.
+        let project = project_named(self.deps.late.fleet()?.roster().policy(), project)?;
+        hear_of_project(&self.deps, &project.name).await?;
         let (roster, at) = (self.deps.late.fleet()?.roster(), self.deps.clock.now());
         let definition = self.duplicate(&original.definition);
         if let Err(refusal) = self.check_storage(&definition.spec).await? {

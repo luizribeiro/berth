@@ -3,8 +3,8 @@ use std::fmt::Debug;
 use berth_api::{
     Applied, DeleteQuery, DeviceStatus, ImagePath, ImageSpec, KeyEntry, ListQuery, Manifest,
     ManifestEntry, ManifestImage, Metadata, NamePath, NoBody, NoPath, NodePath, NodeSpec, PoolPath,
-    ProjectEntry, PutKey, PutQuery, PutRequest, RelaySpec, Resource, StoragePoolSpec, TokenStatus,
-    VolumePath, VolumeSpec, ops::*,
+    ProblemCode, ProjectEntry, ProjectQuery, PutKey, PutQuery, PutRequest, RelaySpec, Resource,
+    StoragePoolSpec, TokenStatus, VolumePath, VolumeSpec, ops::*,
 };
 use berth_auth::{
     AclSpec, DeviceSpec, GrantSpec, GroupSpec, NodeRef, ProjectSpec, RoleSpec, TokenSpec, UserSpec,
@@ -14,7 +14,7 @@ use berth_types::{Labels, Name, Sha256, VolumeRef};
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::report::document;
+use crate::{report::document, run::is_code};
 
 /// Who else could have made an object with this manager's tag.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -118,6 +118,12 @@ pub trait Declarable {
         body: Self::Body,
     ) -> Result<Applied<Existing<Self::Spec>>, ClientError>;
     async fn delete(client: &Client, name: &Name, query: DeleteQuery) -> Result<(), ClientError>;
+
+    /// Whether the object is in an earlier project of the same name. A list has it as well, and it
+    /// is none that a manifest could mean.
+    async fn is_left_behind(_: &Client, _: &Metadata) -> Result<bool, ClientError> {
+        Ok(false)
+    }
 }
 
 /// The entries of the manifest have different shapes that say the same.
@@ -248,6 +254,17 @@ declarable! {
     Images(ImageSpec, PutRequest) = images "images", Node;
     IMAGE_LIST IMAGE_PUT IMAGE_DELETE, name => ImagePath { image: name.clone() }, |_| false;
 
-    Volumes(VolumeSpec, PutRequest) = volumes "volumes", Node;
+    Volumes(VolumeSpec, PutRequest) = volumes "volumes", Node {
+        async fn is_left_behind(client: &Client, volume: &Metadata) -> Result<bool, ClientError> {
+            let path = VolumePath { volume: VolumeRef::Name(volume.name.clone()) };
+            let query = ProjectQuery { project: volume.project.clone() };
+            // A name means the one in the project that is there now.
+            match client.call(&VOLUME_GET, path, query, NoBody).await {
+                Ok(found) => Ok(found.metadata.project_id != volume.project_id),
+                Err(error) if is_code(&error, ProblemCode::NotFound) => Ok(true),
+                Err(error) => Err(error),
+            }
+        }
+    };
     VOLUME_LIST VOLUME_PUT VOLUME_DELETE, name => VolumePath { volume: VolumeRef::Name(name.clone()) }, |_| false;
 }

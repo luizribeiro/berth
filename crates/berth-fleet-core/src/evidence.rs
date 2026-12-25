@@ -192,7 +192,7 @@ mod tests {
             vm: vm(1),
             incarnation: Incarnation::new(NOW, [1; 10]),
             node: node(CELLAR),
-            project: name("default"),
+            project: Lab::new().project("default"),
             chain: OwnerChain::new(creator, vm(1), node(CELLAR)),
         }
     }
@@ -216,7 +216,7 @@ mod tests {
             },
             child: vm(2),
             chain: guest().chain,
-            project: name("default"),
+            project: Lab::new().project("default"),
             privileges: GUEST_GRANTABLE.iter().copied().collect(),
             demand: Demand {
                 vcpus: 1,

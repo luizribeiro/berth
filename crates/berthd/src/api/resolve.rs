@@ -339,7 +339,7 @@ impl Call {
         let project = project.unwrap_or_else(Name::default_project);
         let missing = match volume {
             VolumeRef::Id(id) => Target::missing_volume(*id, self.me()),
-            VolumeRef::Name(_) => Target::volume(volume.clone(), self.me(), project.clone()),
+            VolumeRef::Name(_) => Target::new_volume(volume.clone(), self.me(), project.clone()),
         };
         match self
             .deps()

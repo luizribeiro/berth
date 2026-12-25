@@ -1,7 +1,10 @@
 //! A project is there for as long as anything is in it, and nothing comes into one that is not there.
 
+use std::time::Duration;
+
 use berth_api::{
-    AskProject, AuditRecord, ProblemCode, ProjectContents, ProjectStep, Verdict, Vm, ops,
+    AskProject, AuditRecord, EventAction, Kind, ProblemCode, ProjectContents, ProjectStep, Verdict,
+    Vm, ops,
 };
 use berth_auth::{PolicyKind, PolicySpec, Privilege, ProjectSpec, RoleSpec};
 use berth_fleet_core::RosterOp;
@@ -9,10 +12,13 @@ use berth_service::{
     FleetService as _,
     projects::{CLOSED_FOR, close_project},
 };
-use berth_store::Tx;
+use berth_store::{NewEvent, Tx};
+use berth_transport::send;
 use berth_types::UnixMillis;
 use http::StatusCode;
+use http_body_util::{BodyExt as _, Full};
 use serde_json::{Value, json};
+use tokio::time::timeout;
 
 use crate::world::{ATTIC, Answer, Caller, World, acl, code, name, request, root, user};
 
@@ -75,7 +81,8 @@ impl World {
         let roster = self.fleet.roster();
         let project = &roster.policy().projects[&name("lab")];
         let body = json!({
-            "project": "lab", "createdAt": project.created_at,
+            "project": self.fleet.unique(PolicyKind::Project, "lab"),
+            "createdAt": project.created_at,
             "askedAt": self.deps.clock.now(), "step": step,
         });
         let ask = request("POST", "/v1/node/project", &body);
@@ -179,7 +186,7 @@ async fn a_closed_project_opens_only_after_the_home_node_was_heard() {
         let roster = world.fleet.roster();
         let long_ago = UnixMillis(world.deps.clock.now().0 - CLOSED_FOR.0);
         let ask = AskProject {
-            project: name("lab"),
+            project: world.fleet.unique(PolicyKind::Project, "lab"),
             created_at: roster.policy().projects[&name("lab")].created_at,
             asked_at: long_ago,
             step: ProjectStep::Close,
@@ -243,6 +250,113 @@ async fn nobody_gets_rights_in_a_project_that_is_gone() {
     let oscar = Caller::ForeignOperator;
     let get = world.ask(oscar, ops::VM_GET.spec, get).await;
     assert_eq!(get.status, StatusCode::FORBIDDEN, "{}", get.body);
+}
+
+/// It has them again after a node came back that was not in the fleet when the project went.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_a_project_left_behind_is_not_for_whoever_has_the_next_one() {
+    let world = World::new().await;
+    let web = world.vm("web").await;
+    let volume = world.new_volume("photos").await;
+    assert!(volume.status.is_success(), "{}", volume.body);
+    world.fleet.apply(RosterOp::DeletePolicy {
+        kind: PolicyKind::Project,
+        name: name("lab"),
+    });
+    let project = PolicySpec::Project(ProjectSpec::default());
+    world.fleet.put("lab", &project);
+    for (path, role) in [("/projects/lab", "admin"), ("/nodes/home", "operator")] {
+        let entry = acl(path, user("oscar"), role);
+        world.fleet.put(&format!("oscar-{role}"), &entry);
+    }
+    let oscar = Caller::ForeignOperator;
+
+    for (spec, path) in [
+        (ops::VM_LIST.spec, "/v1/vms"),
+        (ops::VOLUME_LIST.spec, "/v1/volumes"),
+    ] {
+        let list = async |caller| {
+            let answer = world.ask(caller, spec, request("GET", path, &Value::Null));
+            let items = answer.await.body["items"].clone();
+            items.as_array().unwrap().len()
+        };
+        assert_eq!((list(Caller::Admin).await, list(oscar).await), (1, 0));
+    }
+
+    // Whoever may not have the VM gives no guest rights with it either.
+    let next = world.vm("next").await;
+    let bind = async |caller, vm: &Vm| {
+        let grant = json!({ "spec": { "project": "lab", "bind": [vm.metadata.id] } });
+        let put = request("PUT", "/v1/access/grants/agents", &grant);
+        world.ask(caller, ops::GRANT_PUT.spec, put).await.status
+    };
+    assert_eq!(bind(oscar, &web).await, StatusCode::FORBIDDEN);
+    assert_eq!(bind(oscar, &next).await, StatusCode::OK);
+    assert_eq!(bind(Caller::Admin, &web).await, StatusCode::OK);
+
+    // Nor does it keep the project from being deleted.
+    world.delete_vm(&next).await;
+    let gone = world.delete_lab("").await;
+    assert_eq!(gone.status, StatusCode::NO_CONTENT, "{}", gone.body);
+}
+
+/// What `vera` sees of all that ever happened, up to the first event that says `last`.
+async fn events_until(world: &World, last: &str) -> String {
+    let watch = request("GET", "/v1/events?since=0", &Value::Null).map(Full::new);
+    let vera = world.connect(world.peer(Caller::LocalViewer));
+    let mut body = send(vera, watch).await.unwrap().into_body();
+    let mut text = String::new();
+    let read = async {
+        while !text.contains(last) {
+            let frame = body.frame().await.unwrap().unwrap();
+            text += std::str::from_utf8(&frame.into_data().unwrap()).unwrap();
+        }
+    };
+    timeout(Duration::from_secs(30), read).await.unwrap();
+    text
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn events_are_not_for_whoever_has_the_next_project_of_that_name() {
+    let world = World::new().await;
+    let sees_lab = acl("/projects/lab", user("vera"), "viewer");
+    world.fleet.put("vera", &sees_lab);
+    let web = world.vm("web").await;
+    world.delete_vm(&web).await;
+    let volume = world.new_volume("photos").await;
+    assert!(volume.status.is_success(), "{}", volume.body);
+    let path = "/v1/volumes/photos?project=lab";
+    world.as_root("DELETE", path, &Value::Null).await;
+    let lab = world.fleet.unique(PolicyKind::Project, "lab");
+    for (kind, id) in [(Kind::Project, "lab"), (Kind::Grant, "agents")] {
+        let event = NewEvent {
+            at: world.deps.clock.now(),
+            kind,
+            action: EventAction::Updated,
+            id: id.to_owned(),
+            name: Some(name(id)),
+            project: Some(lab.clone()),
+            message: format!("the {kind} of the first lab"),
+        };
+        let write = move |tx: &mut Tx<'_>| tx.append_event(event);
+        world.deps.store.write(write).await.unwrap();
+    }
+    let earlier = ["\"web\"", "\"photos\"", "the project of", "the grant of"];
+    let seen = events_until(&world, "the grant of").await;
+    for earlier in earlier {
+        assert!(seen.contains(earlier), "{seen}");
+    }
+
+    let gone = world.delete_lab("").await;
+    assert_eq!(gone.status, StatusCode::NO_CONTENT, "{}", gone.body);
+    let project = PolicySpec::Project(ProjectSpec::default());
+    world.fleet.put("lab", &project);
+    world.fleet.put("vera", &sees_lab);
+    world.vm("next").await;
+    let seen = events_until(&world, "\"next\"").await;
+    for earlier in earlier {
+        assert!(!seen.contains(earlier), "{seen}");
+    }
 }
 
 /// A node has its id before it joins, and keeps it if it is removed.

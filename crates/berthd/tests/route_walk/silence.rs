@@ -57,7 +57,7 @@ fn record(world: &World, vm: VmId, called: Name) -> Signed<VmRecord> {
         node: world.me(),
         epoch: Epoch(1),
         name: called,
-        project: name("lab"),
+        project: world.fleet.unique(PolicyKind::Project, "lab"),
         spec_hash: Blake3::of(b"spec"),
         chain: OwnerChain::new(creator, vm, world.me()),
         reservation: ReservationId::new(world.deps.clock.now(), [0; 10]),

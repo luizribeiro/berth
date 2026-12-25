@@ -148,6 +148,11 @@ impl Node {
         self.state().objects[path]["metadata"]["managedBy"].clone()
     }
 
+    pub fn id(&self, path: &str) -> String {
+        let id = &self.state().objects[path]["metadata"]["id"];
+        id.as_str().unwrap().to_owned()
+    }
+
     pub fn has(&self, path: &str) -> bool {
         self.state().objects.contains_key(path)
     }
@@ -158,6 +163,18 @@ impl Node {
         let body = json!({ "spec": spec });
         let object = state.object(path, &body, manager.map(name));
         state.objects.insert(path.to_owned(), object);
+    }
+
+    /// Puts an object there that this manager made in an earlier project of the same name. Its name
+    /// means the one of today, so only its id leads to it.
+    pub fn leave_behind(&self, collection: &str, called: &str, spec: Value) -> String {
+        let path = format!("{collection}/old-{called}");
+        self.insert(&path, Some("nix"), spec);
+        self.edit(&path, |object| {
+            object["metadata"]["name"] = json!(called);
+            object["metadata"]["projectId"] = json!(ObjectId::new([1; 16]));
+        });
+        path
     }
 
     /// Changes an object as if something had happened to it.
@@ -394,6 +411,8 @@ impl State {
                 }
                 _ => {}
             }
+        } else if call.if_match.is_some() {
+            return Err(refuse(ProblemCode::PreconditionFailed, path));
         } else if matches!(collection, "/v1/vms" | "/v1/nodes") {
             return Err(refuse(ProblemCode::NotFound, path));
         }

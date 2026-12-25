@@ -7,7 +7,7 @@ use berth_api::{
     ProjectContents,
     ops::{NODERPC_LOCATE, NODERPC_PROJECT},
 };
-use berth_auth::{BodyDigest, Principal, RequestTarget, Signed, Target};
+use berth_auth::{BodyDigest, Policy, Principal, RequestTarget, Signed, Target};
 use berth_fleet_core::{ImageFacts, NodeRecord, VmRecord, claimed_twice};
 use berth_service::{FanoutCaller, FanoutReply, ForwardReply, ForwardRequest, ImageContent};
 use berth_transport::{UpgradeReply, request_upgrade};
@@ -61,11 +61,12 @@ fn passed_on(headers: &HeaderMap) -> Vec<(String, String)> {
     PASSED_ON.iter().filter_map(text).collect()
 }
 
-/// Whether the record answers the question. A node could send something else.
-fn answers(record: &VmRecord, vm: &VmRef, project: &Name) -> bool {
+/// Whether the record answers the question. A node could send something else, or know an earlier
+/// project of that name.
+fn answers(policy: &Policy, record: &VmRecord, vm: &VmRef, project: &Name) -> bool {
     match vm {
         VmRef::Id(id) => record.vm == *id,
-        VmRef::Name(name) => (&record.name, &record.project) == (name, project),
+        VmRef::Name(name) => record.name == *name && policy.is_in(&record.project, project),
     }
 }
 
@@ -146,8 +147,9 @@ impl FleetNode {
         vm: &VmRef,
         project: &Name,
     ) -> Vec<Claim> {
+        let roster = self.replica.roster();
         let claim = |signed: Signed<VmRecord>| match self.check_record(node, &signed) {
-            Ok(record) if answers(&record, vm, project) => Some(Claim {
+            Ok(record) if answers(roster.policy(), &record, vm, project) => Some(Claim {
                 node: node.clone(),
                 record,
                 signed,

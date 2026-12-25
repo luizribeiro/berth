@@ -46,7 +46,8 @@ impl Needs {
                 // It has its size already, so it takes nothing new.
                 DiskSource::Volume(volume) => {
                     let target = ask.volumes.get(volume).cloned().unwrap_or_else(|| {
-                        Target::volume(VolumeRef::Name(volume.clone()), me, create.project.clone())
+                        let volume = VolumeRef::Name(volume.clone());
+                        Target::new_volume(volume, me, create.project.clone())
                     });
                     uses.push((Privilege::VolumeUse, target));
                     continue;

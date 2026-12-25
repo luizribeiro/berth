@@ -15,8 +15,8 @@ use berth_api::{
     InviteSummary, Problem, ProblemCode, RosterHead, RosterPage,
 };
 use berth_auth::{
-    PolicyKind, PolicyObject, PolicySpec, PublicKey, Signed, Signer, SignerId, SoftwareKey,
-    UserSpec,
+    PolicyKind, PolicyObject, PolicySpec, ProjectSpec, PublicKey, Signed, Signer, SignerId,
+    SoftwareKey, UserSpec,
 };
 use berth_fleet_core::{
     Assurance, ChainStore, Genesis, InviteKind, InviteToken, KeyEvidence, KeyGrant, KeyOwner,
@@ -102,10 +102,13 @@ impl Home {
         chain.append(change).unwrap();
     }
 
-    fn put_user(&self, user: &Name) {
-        let spec = PolicySpec::User(UserSpec::default());
-        let object = PolicyObject::new(user.clone(), Labels::default(), None, &spec).unwrap();
+    fn put(&self, called: &Name, spec: &PolicySpec) {
+        let object = PolicyObject::new(called.clone(), Labels::default(), None, spec).unwrap();
         self.push(RosterOp::PutPolicy(Box::new(object)));
+    }
+
+    fn put_user(&self, user: &Name) {
+        self.put(user, &PolicySpec::User(UserSpec::default()));
     }
 
     pub fn unique(&self, user: &Name) -> UniqueName {
@@ -537,8 +540,12 @@ async fn a_new_home_drops_what_the_thief_did_and_keeps_the_removals() {
     let home = Home::new(None);
     let node = home.start();
     node.ok(INIT).await;
+    let project = PolicySpec::Project(ProjectSpec::default());
+    home.put(&name("lab"), &project);
     let good = home.fleet().seq;
     home.put_user(&name("mallory"));
+    home.put(&name("lab"), &project);
+    home.put(&name("yard"), &project);
     home.push(RosterOp::RevokeKey { id: device_id(51) });
     let after = good.to_string();
     let args = ["fleet", "home", "set", "cellar", "--after", &after];
@@ -548,6 +555,8 @@ async fn a_new_home_drops_what_the_thief_did_and_keeps_the_removals() {
     assert!(output.status.success(), "{stderr}");
     assert!(stderr.contains("set the user mallory"), "{stderr}");
     assert!(stderr.contains("(stays in force)"), "{stderr}");
+    let lost = "projects are gone with the changes: yard;";
+    assert!(stderr.contains(lost), "{stderr}");
     assert!(
         stderr.contains("only the node behind this socket"),
         "{stderr}"
@@ -558,7 +567,7 @@ async fn a_new_home_drops_what_the_thief_did_and_keeps_the_removals() {
     assert_eq!(home.fleet().home, node_id(HOME));
 
     let moved = node.json(&[&args[..], &["--yes"]].concat()).await;
-    assert_eq!(moved["dropped"].as_array().unwrap().len(), 2);
+    assert_eq!(moved["dropped"].as_array().unwrap().len(), 4);
     assert_eq!(moved["head"]["seq"], good + 1);
     let fleet = home.fleet();
     assert_eq!(fleet.home, node_id(CELLAR));

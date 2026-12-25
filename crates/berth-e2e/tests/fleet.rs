@@ -1042,12 +1042,16 @@ async fn a_hostile_member_gets_nothing_that_is_not_its_own() {
     let target = RequestTarget::Node(victim);
     let asked = hostile.ask("POST", &path, b"", target.clone(), root());
     refused("root of another node", ops::VM_STOP.spec.id, victim, &asked).await;
-    let owner = creator(&*roster(&lab.nodes[0]).await, "alice");
+    let members = roster(&lab.nodes[0]).await;
+    let owner = creator(&members, "alice");
+    let project = members
+        .policy()
+        .unique(PolicyKind::Project, &name("default"));
     let guest = ChannelPrincipal::Workload(WorkloadId {
         vm: web,
         node: victim,
         incarnation: Incarnation::new(now(), [1; 10]),
-        project: name("default"),
+        project: project.unwrap(),
         chain: OwnerChain::new(owner, web, victim),
     });
     let asked = hostile.ask("POST", &path, b"", target.clone(), Some(guest));

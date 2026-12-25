@@ -259,7 +259,7 @@ pub fn vm_record(n: u8, on: u8, called: &str) -> VmRecord {
         node: node(on),
         epoch: Epoch(1),
         name: name(called),
-        project: name("default"),
+        project: Lab::new().project("default"),
         spec_hash: Blake3::of(b"spec"),
         chain: OwnerChain::new(creator, vm(n), node(on)),
         reservation: ReservationId::new(NOW, [n; 10]),
@@ -323,6 +323,10 @@ impl Lab {
 
     pub fn role(&self, called: &str) -> UniqueName {
         self.unique(PolicyKind::Role, called)
+    }
+
+    pub fn project(&self, called: &str) -> UniqueName {
+        self.unique(PolicyKind::Project, called)
     }
 
     /// Adds a node that accepted an invite of the authority.

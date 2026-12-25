@@ -16,9 +16,10 @@ use berth_ops::host_problem;
 use berth_privd_proto::{HostReply, HostRequest, PoolId, RefusalKind};
 use berth_service::{
     BoxRead, Deps, ImageContent, ImageSource, ImportImage, KeptVolume, StorageService, VolumeBase,
-    WriteOptions,
+    WriteOptions, projects::ProjectsAfterJoin,
 };
 use berth_spec::{CloudInitSpec, ImageRef};
+use berth_store::{Expect, Record as _, StoreError, Tx, Versioned};
 use berth_types::{GuestMetadata, Name, NodeId, Sha256, UnixMillis, VolumeId, VolumeRef};
 use reqwest::Certificate;
 use tokio::sync::Semaphore;
@@ -30,6 +31,7 @@ use crate::{
     pull::Pulls,
     seed, staging,
     turns::Turns,
+    volumes::VolumeRow,
     world::{Services, World},
 };
 
@@ -195,6 +197,20 @@ pub fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 
 #[async_trait]
 impl StorageService for Handle {
+    fn join_fleet(
+        &self,
+        tx: &mut Tx<'_>,
+        projects: &mut ProjectsAfterJoin<'_>,
+    ) -> Result<(), StoreError> {
+        for Versioned { mut record, .. } in tx.list::<VolumeRow>()? {
+            tx.delete::<VolumeRow>(&record.key(), Expect::Any)?;
+            record.project = projects.of("volume", &record.name, &record.project);
+            // If this takes the place of another one, the check refuses the join.
+            tx.put(&record, Expect::Any)?;
+        }
+        Ok(())
+    }
+
     async fn image_target(&self, image: &ImageRef) -> Result<Target, Problem> {
         self.0.image_target(image).await
     }

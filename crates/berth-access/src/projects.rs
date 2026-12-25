@@ -5,21 +5,21 @@ use std::collections::BTreeSet;
 
 use async_trait::async_trait;
 use berth_api::{AskProject, Problem, ProblemCode, ProjectContents, ProjectStep, Volume};
-use berth_auth::{Permit, Principal};
+use berth_auth::{Permit, PolicyKind, Principal};
 use berth_fleet_core::Roster;
 use berth_service::{
     Deps,
-    projects::{CLOSED_FOR, close_project, unknown},
+    projects::{CLOSED_FOR, close_project, project_named, unknown},
 };
-use berth_types::{Millis, Name, NodeId, UnixMillis};
+use berth_types::{Millis, Name, NodeId, UniqueName, UnixMillis};
 
 use crate::Access;
 
 /// What the other services of this node have.
 #[async_trait]
 pub trait Holdings: Send + Sync {
-    async fn vms(&self, project: &Name) -> Result<u64, Problem>;
-    async fn volumes(&self, project: &Name) -> Result<u64, Problem>;
+    async fn vms(&self, project: &UniqueName) -> Result<u64, Problem>;
+    async fn volumes(&self, project: &UniqueName) -> Result<u64, Problem>;
 }
 
 /// The services of this berthd.
@@ -27,7 +27,7 @@ pub struct Services(pub Deps);
 
 #[async_trait]
 impl Holdings for Services {
-    async fn vms(&self, project: &Name) -> Result<u64, Problem> {
+    async fn vms(&self, project: &UniqueName) -> Result<u64, Problem> {
         let mut count = 0;
         for record in self.0.late.vms()?.records().await? {
             count += u64::from(record.peek_unverified()?.project == *project);
@@ -35,13 +35,13 @@ impl Holdings for Services {
         Ok(count)
     }
 
-    async fn volumes(&self, project: &Name) -> Result<u64, Problem> {
+    async fn volumes(&self, project: &UniqueName) -> Result<u64, Problem> {
         // Lists are complete, whoever asks.
         let asking = Principal::Node {
             node: self.0.node.id,
         };
         let volumes = self.0.late.storage()?.volumes(&asking).await?;
-        let within = |volume: &&Volume| volume.metadata.project.as_ref() == Some(project);
+        let within = |volume: &&Volume| volume.metadata.project_id == Some(project.id);
         Ok(volumes.iter().filter(within).count() as u64)
     }
 }
@@ -108,8 +108,7 @@ impl Cleared {
     /// Whether the roster has the project that the nodes were asked about, and not a later one of
     /// the same name.
     fn is_in(&self, roster: &Roster) -> bool {
-        let project = roster.policy().projects.get(&self.ask.project);
-        project.is_some_and(|project| project.created_at == self.ask.created_at)
+        (roster.policy()).has(PolicyKind::Project, &self.ask.project)
     }
 
     /// Refuses if the answers say too little by now. To be asked right before the project goes,
@@ -180,11 +179,11 @@ impl Access {
     /// gets anything before it hears of the deletion.
     pub async fn clear_project(&self, name: &Name, dry_run: bool) -> Result<Cleared, Problem> {
         let roster = self.roster()?;
-        let project = roster.policy().projects.get(name);
-        let project = project.ok_or_else(|| unknown(name))?;
+        let project = project_named(roster.policy(), name)?;
+        let made = roster.policy().projects.get(name);
         let ask = AskProject {
-            project: name.clone(),
-            created_at: project.created_at,
+            project,
+            created_at: made.ok_or_else(|| unknown(name))?.created_at,
             asked_at: self.deps.clock.now(),
             step: if dry_run {
                 ProjectStep::Look
@@ -212,7 +211,7 @@ impl Access {
             asked.insert(answer.node);
             obstacles.add(&answer.name, answer.reply);
         }
-        obstacles.check(&ask.project)?;
+        obstacles.check(&ask.project.name)?;
         Ok(asked)
     }
 
@@ -269,7 +268,8 @@ mod tests {
         async fn refuses(&self) -> Option<ProblemCode> {
             let (roster, now) = (self.roster(), self.access.deps.clock.now());
             let check = move |tx: &berth_store::Tx<'_>| {
-                check_project(tx, roster.policy(), &name("lab"), now)
+                let lab = project_named(roster.policy(), &name("lab"))?;
+                check_project(tx, roster.policy(), &lab, now)
             };
             let checked = self.access.deps.store.read(check).await;
             checked.err().map(|error| Problem::from(error).code)
@@ -405,7 +405,7 @@ mod tests {
         let setup = with_lab().await;
         let attic = setup.fleet.add_node("attic", 2);
         let ask = |step| AskProject {
-            project: name("lab"),
+            project: project_named(setup.roster().policy(), &name("lab")).unwrap(),
             created_at: setup.roster().policy().projects[&name("lab")].created_at,
             asked_at: setup.access.deps.clock.now(),
             step,

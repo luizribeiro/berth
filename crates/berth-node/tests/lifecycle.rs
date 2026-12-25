@@ -717,7 +717,7 @@ async fn a_vm_that_changed_after_the_decision_is_not_copied() {
 async fn a_clone_has_the_disks_and_nothing_that_identifies_the_guest() {
     let world = World::new();
     let node = world.boot().await;
-    world.storage.add_volume("photos", 1).await;
+    node.add_volume("photos", 1).await;
     let spec = json!({
         "disks": {
             "data": { "source": "blank", "size": 1 },
@@ -849,7 +849,7 @@ async fn a_vm_starts_with_its_host_or_not_without_a_new_launch_file() {
 async fn deleting_a_vm_spares_the_volumes_of_others() {
     let world = World::new();
     let node = world.boot().await;
-    let photos = world.storage.add_volume("photos", 1).await;
+    let photos = node.add_volume("photos", 1).await;
     let spec = json!({ "disks": { "photos": { "source": { "volume": "photos" } } } });
     let vm = id(&node.create("web", spec.clone()).await);
     let early = id(&node.create("early", json!({})).await);
@@ -880,7 +880,7 @@ async fn deleting_a_vm_spares_the_volumes_of_others() {
 async fn a_disk_that_is_removed_from_a_running_vm_goes_when_it_can() {
     let world = World::new();
     let node = world.boot().await;
-    world.storage.add_volume("photos", 1).await;
+    node.add_volume("photos", 1).await;
     let spec = json!({ "disks": { "photos": { "source": { "volume": "photos" } } } });
     let vm = id(&node.create("web", spec.clone()).await);
     let without = json!({ "disks": { "photos": null } });
@@ -1647,7 +1647,7 @@ async fn a_permit_reaches_only_its_own_vm_and_operation() {
         vm,
         incarnation: target.incarnation.unwrap(),
         node: node.me(),
-        project: name("default"),
+        project: node.project("default"),
         chain: target.chain.unwrap(),
     });
     let itself = Target::workload(vm, node.me(), target.incarnation, true);

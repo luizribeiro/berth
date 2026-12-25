@@ -1,7 +1,7 @@
 use std::{collections::BTreeMap, future::Future, path::Path};
 
 use berth_api::{AuditRecord, EventAction, Kind, PeerKind, Problem, ProblemCode, Verdict};
-use berth_types::{NodeId, UnixMillis};
+use berth_types::{NodeId, ObjectId, UnixMillis};
 use proptest::prelude::*;
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
@@ -342,7 +342,7 @@ fn a_guest_is_one_on_every_channel() {
         "vm": vm,
         "incarnation": "01900000-0000-7000-8000-000000000001",
         "node": node,
-        "project": "lab",
+        "project": { "name": "lab", "id": ObjectId::new([5; 16]) },
         "chain": { "root": root, "links": [link] },
     } });
     let passed_on = |record| AuditRecord {

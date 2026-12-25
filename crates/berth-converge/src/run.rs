@@ -1,8 +1,8 @@
 use std::{path::PathBuf, time::Duration};
 
 use berth_api::{
-    DeleteQuery, Fleet, Manifest, NoBody, NoPath, NoQuery, Problem, ProblemCode, PutQuery,
-    Validate, ops::FLEET_GET,
+    DeleteQuery, Fleet, Manifest, Metadata, NoBody, NoPath, NoQuery, Problem, ProblemCode,
+    PutQuery, Validate, ops::FLEET_GET,
 };
 use berth_client::{Client, ClientError};
 use berth_types::{Name, NodeId};
@@ -166,6 +166,14 @@ pub(crate) fn no_node() -> Outcome {
     Outcome::Failed(problem.with_hint("name the node with --node"))
 }
 
+/// For what has the tag of this manager in an earlier project than the manifest means. Whether
+/// anybody still needs it has to be decided by a person.
+pub(crate) fn left_behind(command: &str) -> Outcome {
+    let detail = "it is in an earlier project of the same name, so no entry means it";
+    let hint = format!("remove it with `{command}` if nobody needs it");
+    Outcome::Kept(Problem::new(ProblemCode::Conflict, detail).with_hint(hint))
+}
+
 pub(crate) fn is_code(error: &ClientError, code: ProblemCode) -> bool {
     error.problem().is_some_and(|problem| problem.code == code)
 }
@@ -220,14 +228,32 @@ impl Run<'_> {
             let entry = format!("{}.{}", K::FIELD, wanted.name);
             let project = wanted.project.clone();
             let outcome = match &existing {
-                Ok(existing) => {
-                    let current = existing.iter().find(|object| wanted.is(&object.metadata));
-                    self.apply_one::<K>(wanted, current).await
-                }
+                Ok(existing) => match self.current::<K>(&wanted, existing).await {
+                    Ok(current) => self.apply_one::<K>(wanted, current).await,
+                    Err(error) => Err(error),
+                },
                 Err(outcome) => Ok(outcome.clone()),
             };
             self.record_object(entry, project, outcome);
         }
+    }
+
+    async fn is_left_behind<K: Declarable>(&self, object: &Metadata) -> Result<bool, ClientError> {
+        patiently(async || K::is_left_behind(self.client, object).await).await
+    }
+
+    /// The object that the entry is about, if it is there already.
+    async fn current<'e, K: Declarable>(
+        &self,
+        wanted: &Wanted<K::Body>,
+        existing: &'e [Existing<K::Spec>],
+    ) -> Result<Option<&'e Existing<K::Spec>>, ClientError> {
+        for object in existing.iter().filter(|object| wanted.is(&object.metadata)) {
+            if !self.is_left_behind::<K>(&object.metadata).await? {
+                return Ok(Some(object));
+            }
+        }
+        Ok(None)
     }
 
     pub(crate) async fn apply_one<K: Declarable>(
@@ -294,14 +320,22 @@ impl Run<'_> {
         let wanted = K::wanted(manifest);
         for object in existing {
             let metadata = &object.metadata;
-            let declared = wanted.iter().any(|wanted| wanted.is(metadata));
             let mine = metadata.managed_by.as_ref() == Some(&self.manager);
-            if declared || !mine || object.deleted {
+            if !mine || object.deleted {
                 continue;
             }
             let entry = format!("{}.{}", K::FIELD, metadata.name);
             let project = metadata.project.clone();
-            let outcome = self.remove::<K>(object).await;
+            let outcome = match self.is_left_behind::<K>(metadata).await {
+                Ok(true) => {
+                    // Only volumes are in a project.
+                    let command = format!("berth volume delete {} --force", metadata.id);
+                    Ok(left_behind(&command))
+                }
+                Ok(false) if wanted.iter().any(|wanted| wanted.is(metadata)) => continue,
+                Ok(false) => self.remove::<K>(object).await,
+                Err(error) => Err(error),
+            };
             self.record(entry, project, outcome);
         }
     }

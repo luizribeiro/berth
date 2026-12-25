@@ -7,11 +7,12 @@ use berth_api::{
 };
 use berth_auth::{Permit, Principal, Signed, Target};
 use berth_fleet_core::VmRecord;
+use berth_store::{StoreError, Tx};
 use berth_types::{ExecRequest, Millis, Name, OperationId, VmId, VmRef};
 use bytes::Bytes;
 use tokio::sync::mpsc;
 
-use crate::WriteOptions;
+use crate::{WriteOptions, projects::ProjectsAfterJoin};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PowerVerb {
@@ -81,6 +82,13 @@ pub struct VmStream {
 /// The VMs of this node.
 #[async_trait]
 pub trait VmService: Send + Sync {
+    /// Finds the project of each VM again. Part of the step in which the node joins another fleet,
+    /// which [`ProjectsAfterJoin::check`] can still refuse.
+    fn join_fleet(
+        &self,
+        tx: &mut Tx<'_>,
+        projects: &mut ProjectsAfterJoin<'_>,
+    ) -> Result<(), StoreError>;
     /// Every VM. The caller authorizes each item.
     async fn list(&self, principal: &Principal) -> Result<Vec<Vm>, Problem>;
     /// Resolves a reference before authorization. `NotFound` must not reach a caller that may not

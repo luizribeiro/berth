@@ -3,6 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use async_trait::async_trait;
 use berth_api::{
     CreateVm, DesiredPower, EventAction, ImageState, Problem, ProblemCode, Validate, VmCreated,
+    Volume,
 };
 use berth_auth::{
     BodyDigest, Denied, DenyCode, KeyDirectory, Lease, OwnerChain, Permit, PolicyKind, Principal,
@@ -17,14 +18,14 @@ use berth_node_core::{Demand, Held, LedgerError, LedgerState};
 use berth_ops::VmOp;
 use berth_service::{
     Admission, Ask, Needs, failpoint,
-    projects::{check_project, hear_of_project},
+    projects::{check_project, hear_of_project, unknown},
     settings,
 };
 use berth_spec::{CompleteSpec, DiskSource, ImageRef, RunStrategy, VmSpec};
 use berth_store::{Expect, StoreError, Tx};
 use berth_types::{
-    Blake3, Epoch, FleetId, GiB, Labels, Millis, Name, ReservationId, Sha256, UnixMillis, VmId,
-    VolumeRef,
+    Blake3, Epoch, FleetId, GiB, Labels, Millis, Name, ReservationId, Sha256, UniqueName,
+    UnixMillis, VmId, VolumeRef,
 };
 
 use crate::{
@@ -50,7 +51,8 @@ pub struct Pending {
 /// Who answers for a new VM, and where it belongs.
 struct Ownership {
     chain: OwnerChain,
-    project: Name,
+    /// None if nothing has the name.
+    project: Option<UniqueName>,
     /// What the home node set aside, if a guest asks.
     lease: Option<Lease>,
 }
@@ -62,7 +64,7 @@ type NewHold = (ReservationId, Option<Box<VmRow>>);
 pub struct NewVm {
     pub id: VmId,
     pub name: Name,
-    pub project: Name,
+    pub project: UniqueName,
     pub definition: Definition,
     pub asked_by: String,
     pub body: Blake3,
@@ -114,14 +116,23 @@ fn asked_for(request: &ReserveRequest) -> Result<Result<CreateVm, Refusal>, Prob
 }
 
 impl Node {
-    /// The record of a VM for the fleet that the node is in now. It may have moved since.
+    /// The record of a VM for the fleet that the node is in now. It may have moved since, also to
+    /// another fleet and back, and its project has another id there.
     pub fn signed(&self, row: &VmRow) -> Result<Signed<VmRecord>, Problem> {
         let fleet = self.fleet()?;
         let record = row.signed.peek_unverified()?;
-        if record.fleet == fleet {
+        if record.fleet == fleet && record.project == row.project {
             return Ok(row.signed.clone());
         }
-        sign(self, &VmRecord { fleet, ..record })
+        let project = row.project.clone();
+        sign(
+            self,
+            &VmRecord {
+                fleet,
+                project,
+                ..record
+            },
+        )
     }
 }
 
@@ -190,7 +201,7 @@ impl Node {
             })?;
             return Ok(Ownership {
                 chain: OwnerChain::new(creator, request.vm, me),
-                project: create.project.clone(),
+                project: (fleet.roster().policy()).unique(PolicyKind::Project, &create.project),
                 lease: None,
             });
         };
@@ -202,7 +213,7 @@ impl Node {
         Ok(Ownership {
             chain: chain
                 .map_err(|error| Problem::new(ProblemCode::Forbidden, error.to_string()))?,
-            project: lease.project.clone(),
+            project: Some(lease.project.clone()),
             lease: Some(lease),
         })
     }
@@ -268,7 +279,7 @@ impl Node {
     pub async fn existing_volumes(
         &self,
         spec: &VmSpec,
-        project: &Name,
+        project: &UniqueName,
         user: Option<VmId>,
     ) -> Result<BTreeMap<Name, Existing>, Problem> {
         let named: Vec<_> = (spec.disks.iter())
@@ -282,11 +293,18 @@ impl Node {
         }
         let storage = self.deps.late.storage()?;
         let volumes = storage.volumes(&self.itself()).await?;
+        let roster = self.deps.late.fleet()?.roster();
+        let is_there = roster.policy().has(PolicyKind::Project, project);
         let mut found = BTreeMap::new();
         for (disk, name) in named {
             let mut volumes = volumes.iter();
+            // The caller has the right to use the volume of the project that has the name now, which
+            // says nothing about one that an earlier project left behind.
+            let may_attach = |volume: &Volume| is_there || volume.status.attached_to == user;
             let volume = volumes.find(|volume| {
-                volume.metadata.project.as_ref() == Some(project) && volume.metadata.name == name
+                let is_meant = (volume.metadata.project_id, &volume.metadata.name)
+                    == (Some(project.id), &name);
+                is_meant && may_attach(volume)
             });
             let volume = volume.ok_or_else(|| {
                 let detail = format!("the disk {disk} needs the volume {name}, which is not here");
@@ -365,11 +383,16 @@ impl Node {
             let refusal = refuse(RefusalClass::Invalid, STALE_ID, Some("id"));
             return Ok(ReserveReply::Refuse(refusal));
         }
-        hear_of_project(&self.deps, &project).await?;
+        // The rights were checked for this one, and not for another that has the name after the news.
+        let Some(project) = project else {
+            let refusal = no_project(unknown(&create.project).into())?;
+            return Ok(ReserveReply::Refuse(refusal));
+        };
+        hear_of_project(&self.deps, &project.name).await?;
         let (roster, now) = (self.deps.late.fleet()?.roster(), self.deps.clock.now());
         let asker = settings::asker(lease.as_ref());
         // Once, so that the VM is the one that was compared with the lease.
-        let completed = settings::complete(&create.spec, asker, roster.policy(), &project)?;
+        let completed = settings::complete(&create.spec, asker, roster.policy(), &project.name)?;
         if let Some(lease) = &lease {
             self.check_demand(lease, &create, &completed.spec).await?;
         }
@@ -644,7 +667,8 @@ impl Admission for Handle {
             Err(refusal) => return Ok(ReserveReply::Refuse(refusal)),
         };
         let owner = self.ownership(permit, &request, &create)?;
-        if permit.target().project.as_ref() != Some(&owner.project) {
+        let project = (owner.project.as_ref()).map_or(&create.project, |project| &project.name);
+        if permit.target().project.as_ref() != Some(project) {
             return Err(internal("the permit is for another project"));
         }
         let principal = permit.principal();

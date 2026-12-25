@@ -16,6 +16,7 @@ pub trait World: Send + Sync {
     async fn all_vms(&self) -> Result<Vec<Vm>, Problem>;
     fn privileges(&self, who: &Principal, target: &Target) -> Result<PrivilegeSet, Problem>;
     fn pool_target(&self, pool: Name) -> Result<Target, Problem>;
+    fn policy(&self) -> Result<Arc<Policy>, Problem>;
     /// The policy with what the home node says about a project that was about to be deleted.
     async fn policy_about(&self, project: &Name) -> Result<Arc<Policy>, Problem>;
     /// An image of another node. Nobody has checked its digest yet.
@@ -56,9 +57,13 @@ impl World for Services {
         Ok(Target::storage(pool, self.0.node.id, &nodes))
     }
 
+    fn policy(&self) -> Result<Arc<Policy>, Problem> {
+        Ok(self.0.late.access()?.policy())
+    }
+
     async fn policy_about(&self, project: &Name) -> Result<Arc<Policy>, Problem> {
         hear_of_project(&self.0, project).await?;
-        Ok(self.0.late.access()?.policy())
+        self.policy()
     }
 
     async fn peer_image(

@@ -80,7 +80,7 @@ pub struct WorkloadId {
     pub vm: VmId,
     pub incarnation: Incarnation,
     pub node: NodeId,
-    pub project: Name,
+    pub project: UniqueName,
     pub chain: OwnerChain,
 }
 

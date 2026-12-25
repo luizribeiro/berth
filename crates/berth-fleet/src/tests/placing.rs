@@ -40,6 +40,14 @@ fn with_memory(world: &World, memory: &[u64]) {
     }
 }
 
+async fn make_project(world: &World, called: &str) {
+    let project = PolicySpec::Project(Default::default());
+    let project = PolicyObject::new(name(called), Labels::default(), None, &project).unwrap();
+    let made = submit(&world.nodes[0], RosterOp::PutPolicy(Box::new(project)));
+    made.await.unwrap();
+    world.agree().await;
+}
+
 fn place_of(created: &VmCreated) -> NodeId {
     created.vm.status.node.id
 }
@@ -276,6 +284,7 @@ async fn a_name_is_taken_on_all_nodes() {
         assert_eq!(second.code, ProblemCode::AlreadyExists);
         assert!(second.detail.contains("berth-2"), "{second:?}");
     }
+    make_project(&world, "other").await;
     let mut elsewhere = vm("web", 1024);
     elsewhere.project = name("other");
     world.create_on(0, &elsewhere, &[2]).await.unwrap();
@@ -438,6 +447,31 @@ async fn a_manager_gets_its_vm_again_and_nobody_elses() {
         .create_managed(0, &vm("web", 1024), Some("other"))
         .await;
     assert_eq!(two.unwrap_err().code, ProblemCode::AlreadyExists);
+}
+
+/// A VM can outlive its project on a node that was removed for a while.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_manager_gets_a_new_vm_in_the_next_project_of_that_name() {
+    let world = World::fleet(&["berth-1", "berth-2"]).await;
+    let declared = || CreateVm {
+        project: name("lab"),
+        ..vm("web", 1024)
+    };
+    make_project(&world, "lab").await;
+    with_memory(&world, &[256, 65536]);
+    let left = world.create_managed(0, &declared(), Some("nix")).await;
+    let delete = RosterOp::DeletePolicy {
+        kind: PolicyKind::Project,
+        name: name("lab"),
+    };
+    submit(&world.nodes[0], delete).await.unwrap();
+    make_project(&world, "lab").await;
+    with_memory(&world, &[65536, 256]);
+    let next = world.create_managed(0, &declared(), Some("nix")).await;
+    let (left, next) = (left.unwrap(), next.unwrap());
+    assert_ne!(next.vm.metadata.id, left.vm.metadata.id);
+    let again = world.create_managed(0, &declared(), Some("nix")).await;
+    assert_eq!(again.unwrap().vm.metadata.id, next.vm.metadata.id);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -625,7 +659,7 @@ async fn parent(world: &World) -> WorkloadId {
         vm,
         node,
         incarnation: Incarnation::new(UnixMillis(8), [8; 10]),
-        project,
+        project: world.nodes[0].project("default"),
         chain: OwnerChain::new(creator, vm, node),
     }
 }
@@ -669,7 +703,7 @@ async fn create_with(
         grant: grant.unwrap(),
         child: create.id.unwrap(),
         chain: who.chain.clone(),
-        project: create.project.clone(),
+        project: node.project(create.project.as_str()),
         privileges: [Privilege::VmCreate].into(),
         demand: needs.demand.clone(),
         nodes,

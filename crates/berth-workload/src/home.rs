@@ -61,7 +61,8 @@ impl Workload {
     async fn audit_denial(&self, roster: &Roster, wish: Wish<'_>, denied: &Denied, peer: PeerKind) {
         let now = self.clock.now();
         let named = grant_of(&roster.auth(self.node.id, now), wish.who, wish.grant);
-        let project = named.map_or(&wish.who.project, |(_, grant)| &grant.entry.spec.project);
+        let own = &wish.who.project.name;
+        let project = named.map_or(own, |(_, grant)| &grant.entry.spec.project);
         let record = AuditRecord {
             at: now,
             node: self.node.id,

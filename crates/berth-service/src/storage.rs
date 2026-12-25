@@ -12,12 +12,14 @@ use berth_api::{
 use berth_auth::{OwnerChain, Permit, Principal, Target};
 use berth_fleet_core::ImageFacts;
 use berth_spec::{CloudInitSpec, ImageRef};
+use berth_store::{StoreError, Tx};
 use berth_types::{
-    Arch, GiB, GuestMetadata, ImageFormat, Name, NodeId, Sha256, VmId, VolumeId, VolumeRef,
+    Arch, GiB, GuestMetadata, ImageFormat, Name, NodeId, Sha256, UniqueName, VmId, VolumeId,
+    VolumeRef,
 };
 use tokio::io::AsyncRead;
 
-use crate::WriteOptions;
+use crate::{WriteOptions, projects::ProjectsAfterJoin};
 
 pub type BoxRead = Pin<Box<dyn AsyncRead + Send>>;
 
@@ -53,7 +55,7 @@ pub struct VolumeBase {
 pub struct KeptVolume {
     pub id: VolumeId,
     pub vm: VmId,
-    pub project: Name,
+    pub project: UniqueName,
     /// The volume gets another name if this one is taken.
     pub name: Name,
     pub storage: Name,
@@ -67,6 +69,13 @@ pub struct KeptVolume {
 /// authorizes each item.
 #[async_trait]
 pub trait StorageService: Send + Sync {
+    /// Finds the project of each volume again. Part of the step in which the node joins another
+    /// fleet, which [`ProjectsAfterJoin::check`] can still refuse.
+    fn join_fleet(
+        &self,
+        tx: &mut Tx<'_>,
+        projects: &mut ProjectsAfterJoin<'_>,
+    ) -> Result<(), StoreError>;
     async fn image_target(&self, image: &ImageRef) -> Result<Target, Problem>;
     async fn images(&self, principal: &Principal) -> Result<Vec<Image>, Problem>;
     async fn image(&self, permit: &Permit) -> Result<Image, Problem>;

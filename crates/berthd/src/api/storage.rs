@@ -8,7 +8,7 @@ use berth_api::{
 use berth_auth::{Permit, Privilege, Target};
 use berth_service::{BoxRead, ImportImage, WriteOptions, any_image};
 use berth_spec::{ImageRef, code};
-use berth_types::{Name, VolumeRef};
+use berth_types::{Name, UniqueName, VolumeRef};
 use bytes::Bytes;
 use http_body_util::BodyExt;
 use hyper::body::Incoming;
@@ -211,7 +211,9 @@ async fn volumes(
         let project = volume.metadata.project.clone();
         let in_project = query.project.is_none() || project == query.project;
         let name = VolumeRef::Name(volume.metadata.name.clone());
-        let target = project.map(|project| Target::volume(name, call.me(), project));
+        let made_in = project.zip(volume.metadata.project_id);
+        let made_in = made_in.map(|(name, id)| UniqueName { name, id });
+        let target = made_in.map(|project| Target::volume(name, call.me(), project));
         in_project && target.is_some_and(|target| call.may(&target))
     });
     Ok(List {

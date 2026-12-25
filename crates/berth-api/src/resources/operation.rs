@@ -1,4 +1,4 @@
-use berth_types::{Name, NodeId, OperationId, UnixMillis, VmId};
+use berth_types::{Name, NodeId, ObjectId, OperationId, UnixMillis, VmId};
 use schemars::{JsonSchema, Schema, SchemaGenerator};
 use serde::{Deserialize, Serialize};
 
@@ -73,6 +73,8 @@ pub struct Event {
     pub id: String,
     pub name: Option<Name>,
     pub project: Option<Name>,
+    /// Which project of that name it was: a later one may be somebody else's.
+    pub project_id: Option<ObjectId>,
     pub message: String,
 }
 

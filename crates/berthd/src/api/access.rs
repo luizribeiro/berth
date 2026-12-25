@@ -54,6 +54,7 @@ fn resource<S, T>(kind: Kind, object: &NamedPolicy, spec: S, status: T) -> Resou
             id: object.name.to_string(),
             name: object.name.clone(),
             project: None,
+            project_id: None,
             labels: entry.labels.clone(),
             generation: entry.generation,
             resource_version: object.version(),

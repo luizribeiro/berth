@@ -37,7 +37,7 @@ use berth_transport::{
     Connection, DialError, Dialer, MemoryTransport, PeerIdentity, ServerLimits, accept_upgrade,
     send, serve,
 };
-use berth_types::{DeviceId, Labels, MiB, Millis, Name, NodeId, UnixMillis, VmId};
+use berth_types::{DeviceId, Labels, MiB, Millis, Name, NodeId, UniqueName, UnixMillis, VmId};
 use bytes::Bytes;
 use http::{HeaderValue, Method, Request, Response, header::UPGRADE};
 use http_body_util::{BodyExt as _, Full};
@@ -180,6 +180,11 @@ impl TestNode {
     pub fn creator(&self, user: &str) -> Creator {
         let found = (self.roster().policy()).unique(PolicyKind::User, &name(user));
         Creator::User(found.unwrap())
+    }
+
+    pub fn project(&self, called: &str) -> UniqueName {
+        let found = (self.roster().policy()).unique(PolicyKind::Project, &name(called));
+        found.unwrap()
     }
 
     pub fn roster(&self) -> Arc<berth_fleet_core::Roster> {

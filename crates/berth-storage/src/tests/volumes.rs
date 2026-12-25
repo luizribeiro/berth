@@ -1,5 +1,5 @@
 use berth_api::{AskProject, ProjectStep, StoragePool, StoragePoolSpec, Volume, VolumeSpec};
-use berth_service::projects::close_project;
+use berth_service::projects::{ProjectsAfterJoin, close_project};
 use berth_types::{GiB, VolumeRef};
 
 use super::*;
@@ -99,7 +99,7 @@ async fn a_new_volume_needs_a_project_that_stays() {
     let node = Fixture::new().await;
     let old = node.put_volume("old", 1).await.unwrap();
     let ask = |step| AskProject {
-        project: name("lab"),
+        project: node.lab(),
         created_at: UnixMillis(NOW),
         asked_at: UnixMillis(NOW),
         step,
@@ -122,6 +122,68 @@ async fn a_new_volume_needs_a_project_that_stays() {
     let refused = node.put_volume("late", 1).await.unwrap_err();
     assert_eq!(refused.code, ProblemCode::NotFound);
     assert_eq!(node.service.volumes(&user(0)).await.unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn a_volume_is_not_in_the_next_project_of_that_name() {
+    let node = Fixture::new().await;
+    let left = node.put_volume("data", 1).await.unwrap();
+    let earlier = node.lab();
+    node.next_lab();
+    let missing = node.delete_volume("data").await.unwrap_err();
+    assert_eq!(missing.code, ProblemCode::NotFound);
+
+    let next = node.put_volume("data", 2).await.unwrap();
+    assert_ne!(next.metadata.id, left.metadata.id);
+    let by_id = node.volume_permit("volume.get", &left.metadata.id).await;
+    assert_eq!(by_id.target().its_project(), Some(earlier));
+    let vm = node.add_vm(NOW, json!({ "data": { "source": { "volume": "data" } } }));
+    let attached = async |volume: &Volume| {
+        let permit = node.volume_permit("volume.get", &volume.metadata.id).await;
+        let volume = node.service.volume(&permit).await.unwrap();
+        volume.status.attached_to
+    };
+    assert_eq!(attached(&left).await, None);
+    assert_eq!(attached(&next).await, Some(vm));
+}
+
+/// What the volumes hear when their node joins the fleet that has the policy `after`.
+async fn join(node: &Fixture, before: &Policy, after: &Policy) -> Result<(), Problem> {
+    let service = Handle(node.service.0.clone());
+    let (before, after) = (before.clone(), after.clone());
+    let joined = node.store.write(move |tx| {
+        let mut projects = ProjectsAfterJoin::new(&before, &after);
+        service.join_fleet(tx, &mut projects)?;
+        Ok(projects.check()?)
+    });
+    joined.await.map_err(Problem::from)
+}
+
+#[tokio::test]
+async fn a_volume_finds_its_project_again_in_another_fleet() {
+    let node = Fixture::new().await;
+    let data = node.put_volume("data", 1).await.unwrap();
+    let first = lock(&node.world.policy).clone();
+    node.next_lab();
+    let second = lock(&node.world.policy).clone();
+    join(&node, &first, &second).await.unwrap();
+    let by_name = node.volume_permit("volume.get", "data").await;
+    assert_eq!(by_name.target().its_project(), Some(node.lab()));
+    let found = node.service.volume(&by_name).await.unwrap();
+    assert_eq!(found.metadata.id, data.metadata.id);
+
+    // The one that an earlier project left behind is in the way.
+    let mut third = Policy::default();
+    put_lab(&mut third, 3);
+    *lock(&node.world.policy) = third.clone();
+    node.put_volume("data", 2).await.unwrap();
+    let before = node.service.volumes(&user(0)).await.unwrap();
+    let refused = join(&node, &third, &second).await.unwrap_err();
+    assert_eq!(refused.code, ProblemCode::Conflict);
+    assert!(refused.detail.contains("two volumes data"), "{refused}");
+    assert_eq!(node.service.volumes(&user(0)).await.unwrap(), before);
+    node.delete_volume(&data.metadata.id).await.unwrap();
+    join(&node, &third, &second).await.unwrap();
 }
 
 #[tokio::test]

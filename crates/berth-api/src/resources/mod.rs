@@ -9,7 +9,7 @@ mod workload;
 use berth_auth::{OwnerChain, Signed};
 use berth_fleet_core::KeyBinding;
 use berth_spec::VmSpec;
-use berth_types::{Generation, Labels, Name, NodeId, UnixMillis, VmId};
+use berth_types::{Generation, Labels, Name, NodeId, ObjectId, UnixMillis, VmId};
 use schemars::JsonSchema;
 use serde::{
     Deserialize, Deserializer, Serialize,
@@ -97,6 +97,9 @@ pub struct Metadata {
     pub id: String,
     pub name: Name,
     pub project: Option<Name>,
+    /// Which project of that name. What outlives its project is not in a later one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<ObjectId>,
     pub labels: Labels,
     /// Rises when the spec changes.
     pub generation: Generation,

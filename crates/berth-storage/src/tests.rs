@@ -24,10 +24,12 @@ use berth_hostfx::{Env, Paths};
 use berth_privd_proto::{HostMode, HostRefusal, HostRequest, PoolId, RefusalKind, StorageRequest};
 use berth_service::{
     Backend, Clock, Deps, ImageContent, Late, NodeConfig, NodeIdentity, StorageService,
-    WriteOptions,
+    WriteOptions, projects::project_named,
 };
 use berth_store::Store;
-use berth_types::{FleetId, Labels, Millis, Name, NodeId, ObjectId, Sha256, UnixMillis, VmId};
+use berth_types::{
+    FleetId, Labels, Millis, Name, NodeId, ObjectId, Sha256, UniqueName, UnixMillis, VmId,
+};
 use serde_json::json;
 
 use crate::{
@@ -130,8 +132,12 @@ impl World for TestWorld {
         Ok(Target::storage(pool, ME, &nodes()))
     }
 
-    async fn policy_about(&self, _project: &Name) -> Result<Arc<Policy>, Problem> {
+    fn policy(&self) -> Result<Arc<Policy>, Problem> {
         Ok(Arc::new(lock(&self.policy).clone()))
+    }
+
+    async fn policy_about(&self, _project: &Name) -> Result<Arc<Policy>, Problem> {
+        self.policy()
     }
 
     async fn peer_image(
@@ -235,9 +241,7 @@ impl Fixture {
         let host = Arc::new(FakeEffects::new(paths(&directory)).unwrap());
         let clock = Arc::new(TestClock(AtomicU64::new(NOW)));
         let world = TestWorld::default();
-        let lab = PolicySpec::Project(ProjectSpec::default());
-        let object = PolicyObject::new(name("lab"), Labels::default(), None, &lab).unwrap();
-        lock(&world.policy).put(&object, lab, ObjectId::DRAFT, UnixMillis(NOW));
+        put_lab(&mut lock(&world.policy), 1);
         let store = Store::in_memory().unwrap();
         let server = Server::start().await;
         let service = service(&host, &clock, &world, &store, &server);
@@ -255,6 +259,17 @@ impl Fixture {
         }
     }
 
+    /// The project of the name that is there now.
+    fn lab(&self) -> UniqueName {
+        project_named(&lock(&self.world.policy), &name("lab")).unwrap()
+    }
+
+    fn next_lab(&self) {
+        let mut policy = lock(&self.world.policy);
+        policy.delete(PolicyKind::Project, &name("lab"));
+        put_lab(&mut policy, 2);
+    }
+
     fn files(&self, part: &str) -> usize {
         let state = self.directory.path();
         let pool = state.join("berth/test/pools/default");
@@ -268,7 +283,8 @@ impl Fixture {
         let vm = json!({
             "kind": "vm",
             "metadata": {
-                "id": id, "name": "web", "project": "lab", "labels": {}, "generation": 1,
+                "id": id, "name": "web", "project": "lab",
+                "projectId": self.lab().id, "labels": {}, "generation": 1,
                 "resourceVersion": "1", "managedBy": null, "createdAt": created_at, "owner": null,
             },
             "spec": { "disks": disks },
@@ -287,6 +303,12 @@ impl Fixture {
             .push(serde_json::from_value(vm).unwrap());
         id
     }
+}
+
+fn put_lab(policy: &mut Policy, n: u8) {
+    let lab = PolicySpec::Project(ProjectSpec::default());
+    let object = PolicyObject::new(name("lab"), Labels::default(), None, &lab).unwrap();
+    policy.put(&object, lab, ObjectId::new([n; 16]), UnixMillis(NOW));
 }
 
 fn service(

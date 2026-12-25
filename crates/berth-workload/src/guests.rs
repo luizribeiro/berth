@@ -10,8 +10,8 @@ use std::{
 
 use async_trait::async_trait;
 use berth_auth::{
-    AccessRequest, AuthContext, GrantEntry, GuestExposure, OwnerLink, Principal, PrivilegeSet,
-    Target, WorkloadId, authorize, grant_of,
+    AccessRequest, AuthContext, GrantEntry, GuestExposure, OwnerLink, PolicyKind, Principal,
+    PrivilegeSet, Target, WorkloadId, authorize, grant_of,
 };
 use berth_transport::{BoxIo, Incoming, Listener};
 use berth_types::{Millis, NodeId, UniqueName, VmId};
@@ -211,6 +211,7 @@ pub fn reach(cx: &AuthContext<'_>, who: &WorkloadId) -> Reach {
     let places = grants.flat_map(|grant| cx.nodes.keys().map(move |node| (grant.clone(), *node)));
     let held = |((which, grant), node): ((UniqueName, &GrantEntry), NodeId)| {
         let spec = &grant.entry.spec;
+        let project = cx.policy.unique(PolicyKind::Project, &spec.project)?;
         let link = OwnerLink {
             vm,
             node,
@@ -218,7 +219,7 @@ pub fn reach(cx: &AuthContext<'_>, who: &WorkloadId) -> Reach {
             privileges: spec.privileges.clone(),
         };
         let chain = who.chain.child(link).ok()?;
-        let child = Target::vm(vm, node, spec.project.clone(), chain);
+        let child = Target::vm(vm, node, project, chain);
         let allowed = |privilege| {
             let request = AccessRequest {
                 op: "vm.get",
@@ -255,7 +256,7 @@ pub fn guest_of(target: Target, me: NodeId) -> Option<WorkloadId> {
         vm: target.vm?,
         incarnation: target.incarnation?,
         node: target.node.filter(|node| *node == me)?,
-        project: target.project?,
+        project: target.its_project()?,
         chain: target.chain?,
     };
     who.is_consistent().then_some(who)

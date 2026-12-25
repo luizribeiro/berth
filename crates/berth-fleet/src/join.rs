@@ -17,6 +17,7 @@ use berth_api::{
 use berth_auth::{Signed, Signer as _, SoftwareKey};
 use berth_client::{Client, ClientError, ConnectOptions};
 use berth_fleet_core::{ChainStore, InviteAccept, InviteKind, InviteToken, RelayRecord, Roster};
+use berth_service::projects::ProjectsAfterJoin;
 use berth_store::Expect;
 use berth_transport::{DialError, is_not_a_member};
 use berth_types::Name;
@@ -195,6 +196,7 @@ impl FleetNode {
             return Ok(stored.await?);
         }
         let this = self.clone();
+        let (vms, storage) = (self.deps.late.vms()?, self.deps.late.storage()?);
         self.replica
             .move_to(
                 move |live| {
@@ -205,7 +207,13 @@ impl FleetNode {
                     this.check_alone(live)
                 },
                 chain,
-                Box::new(move |tx| tx.put(&used, Expect::Any).map(drop)),
+                move |tx, before, after| {
+                    let mut projects = ProjectsAfterJoin::new(before, after);
+                    vms.join_fleet(tx, &mut projects)?;
+                    storage.join_fleet(tx, &mut projects)?;
+                    projects.check()?;
+                    tx.put(&used, Expect::Any).map(drop)
+                },
             )
             .await
     }

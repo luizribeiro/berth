@@ -7,10 +7,15 @@ use berth_api::{
 };
 use berth_auth::{OwnerChain, Permit, Target};
 use berth_privd_proto::{PoolId, VolumeOp};
-use berth_service::{About, KeptVolume, VolumeBase, WriteOptions, projects::check_project};
+use berth_service::{
+    About, KeptVolume, VolumeBase, WriteOptions,
+    projects::{check_project, project_named},
+};
 use berth_spec::{DiskSource, code};
 use berth_store::{Expect, Record, StoreError, Versioned};
-use berth_types::{Generation, ImageFormat, Labels, Name, Sha256, VmId, VolumeId, VolumeRef};
+use berth_types::{
+    Generation, ImageFormat, Labels, Name, Sha256, UniqueName, VmId, VolumeId, VolumeRef,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -23,7 +28,7 @@ use crate::{
 #[serde(rename_all = "camelCase")]
 pub struct VolumeRow {
     pub id: VolumeId,
-    pub project: Name,
+    pub project: UniqueName,
     pub name: Name,
     pub meta: Meta,
     pub spec: VolumeSpec,
@@ -44,22 +49,22 @@ struct Kept {
 
 impl Record for VolumeRow {
     const KIND: &'static str = "volume";
-    const SCHEMA: u16 = 1;
+    const SCHEMA: u16 = 2;
 
     fn key(&self) -> String {
         key(&self.project, &self.name)
     }
 }
 
-fn key(project: &Name, name: &Name) -> String {
-    format!("{project}/{name}")
+fn key(project: &UniqueName, name: &Name) -> String {
+    format!("{project}/{}/{name}", project.id)
 }
 
 fn key_of(permit: &Permit) -> Result<String, Problem> {
-    match permit.volume_ref()? {
-        VolumeRef::Name(name) => Ok(key(permit.project_name()?, name)),
+    match (permit.volume_ref()?, permit.target().its_project()) {
+        (VolumeRef::Name(name), Some(project)) => Ok(key(&project, name)),
         // Resolving the target found nothing.
-        VolumeRef::Id(_) => Err(objects::missing(Kind::Volume)),
+        _ => Err(objects::missing(Kind::Volume)),
     }
 }
 
@@ -78,7 +83,7 @@ impl Object for VolumeRow {
         self.id.to_string()
     }
 
-    fn project(&self) -> Option<&Name> {
+    fn project(&self) -> Option<&UniqueName> {
         Some(&self.project)
     }
 }
@@ -98,7 +103,7 @@ impl VolumeRow {
         }
         let uses = |vm: &&Vm| {
             let mut disks = vm.spec.disks.values();
-            vm.metadata.project.as_ref() == Some(&self.project)
+            vm.metadata.project_id == Some(self.project.id)
                 && disks.any(|disk| disk.source == DiskSource::Volume(self.name.clone()))
         };
         vms.iter().find(uses)?.metadata.id.parse().ok()
@@ -136,10 +141,11 @@ impl Storage {
         project: &Name,
     ) -> Result<Target, Problem> {
         let me = self.deps.node.id;
+        let policy = self.world.policy()?;
         let mut rows = self.volume_rows().await?.into_iter().map(|row| row.record);
         let row = rows.find(|row| match volume {
             VolumeRef::Id(id) => row.id == *id,
-            VolumeRef::Name(name) => (&row.project, &row.name) == (project, name),
+            VolumeRef::Name(name) => row.name == *name && policy.is_in(&row.project, project),
         });
         Ok(match row {
             Some(row) => {
@@ -148,7 +154,7 @@ impl Storage {
                 target.chain = row.kept.map(|kept| kept.chain);
                 target
             }
-            None => Target::volume(volume.clone(), me, project.clone()),
+            None => Target::new_volume(volume.clone(), me, project.clone()),
         })
     }
 
@@ -168,7 +174,6 @@ impl Storage {
         put: PutRequest<VolumeSpec>,
         options: WriteOptions,
     ) -> Result<Applied<Volume>, Problem> {
-        let project = permit.project_name()?.clone();
         let VolumeRef::Name(name) = permit.volume_ref()?.clone() else {
             return Err(objects::missing(Kind::Volume));
         };
@@ -176,7 +181,12 @@ impl Storage {
             self.known_pool(&put.spec.storage).await?;
         }
         let vms = self.vms().await?;
-        let policy = self.world.policy_about(&project).await?;
+        let in_project = permit.project_name()?;
+        let policy = self.world.policy_about(in_project).await?;
+        let project = match permit.target().its_project() {
+            Some(project) => project,
+            None => project_named(&policy, in_project)?,
+        };
 
         let dry_run = options.dry_run;
         let now = self.now();

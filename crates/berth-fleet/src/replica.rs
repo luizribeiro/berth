@@ -12,7 +12,7 @@ use std::{
 };
 
 use berth_api::{NodeSettings, Problem};
-use berth_auth::{Nodes, Signed};
+use berth_auth::{Nodes, Policy, Signed};
 use berth_fleet_core::{ChainStore, Roster, RosterError};
 use berth_service::{Clock, Deps};
 use berth_store::{Store, StoreError, Tx};
@@ -184,12 +184,13 @@ impl Replica {
             .map_err(|_| internal("a change of the roster panicked"))?
     }
 
-    /// Leaves this fleet for another one. `also` is stored in the same step.
+    /// Leaves this fleet for another one. `also` gets the policy of both and is stored in the same
+    /// step.
     pub async fn move_to(
         self: &Arc<Self>,
         check: impl FnOnce(&Live) -> Result<(), Problem> + Send + 'static,
         chain: ChainStore,
-        also: Also,
+        also: impl FnOnce(&mut Tx<'_>, &Policy, &Policy) -> Result<(), StoreError> + Send + 'static,
     ) -> Result<(), Problem> {
         let this = self.clone();
         let task = tokio::spawn(async move {
@@ -200,7 +201,7 @@ impl Replica {
             this.store
                 .write(move |tx| {
                     replace_chain(tx, &before.chain, &new, now)?;
-                    also(tx)
+                    also(tx, before.roster.policy(), new.roster().policy())
                 })
                 .await?;
             this.publish(chain, false).await;

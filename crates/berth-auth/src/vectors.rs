@@ -101,7 +101,10 @@ fn leases() {
         },
         child: vm(2),
         chain: chain(&[(1, 1)]),
-        project: name("lab"),
+        project: UniqueName {
+            name: name("lab"),
+            id: ObjectId::new([8; 16]),
+        },
         privileges: GUEST_GRANTABLE.iter().copied().collect(),
         demand: Demand {
             delegate: Some(DelegateSpec {

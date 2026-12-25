@@ -4,10 +4,10 @@
 use std::{collections::BTreeMap, time::Duration};
 
 use berth_api::{Problem, ProblemCode};
-use berth_auth::{GrantEntry, GrantSpec, Principal};
+use berth_auth::{GrantEntry, GrantSpec, PolicyKind, Principal};
 use berth_fleet_core::Roster;
 use berth_service::{UNKNOWN_IMAGE, own_record};
-use berth_types::{Name, NodeId, Sha256, VmId, VmRef};
+use berth_types::{Name, NodeId, Sha256, UniqueName, VmId, VmRef};
 use futures_util::{StreamExt as _, stream};
 use tokio::time::{Instant, timeout_at};
 
@@ -47,7 +47,7 @@ impl Access {
         roster: &Roster,
         vm: VmRef,
         project: &Name,
-    ) -> (VmRef, Result<(VmId, NodeId, Name), Problem>) {
+    ) -> (VmRef, Result<(VmId, NodeId, UniqueName), Problem>) {
         let found = timeout_at(until, self.find_vm(roster, &vm, project)).await;
         let found = found.unwrap_or_else(|_| {
             let detail = format!("nobody said in time where the VM {vm} is");
@@ -73,7 +73,10 @@ impl Access {
             match (found, &vm, same) {
                 (Ok((id, node, project)), ..) => {
                     meaning.bound.insert(id, node);
-                    meaning.projects.insert(id, project);
+                    // Rights on a project say nothing about what an earlier one left behind.
+                    if roster.policy().has(PolicyKind::Project, &project) {
+                        meaning.projects.insert(id, project.name);
+                    }
                 }
                 // The same words mean what they meant, until somebody can look again.
                 (Err(problem), _, Some(same)) if is_out_of_reach(&problem) => {
@@ -102,11 +105,11 @@ impl Access {
         roster: &Roster,
         vm: &VmRef,
         project: &Name,
-    ) -> Result<(VmId, NodeId, Name), Problem> {
+    ) -> Result<(VmId, NodeId, UniqueName), Problem> {
         let late = &self.deps.late;
         let here = late.vms()?.target(vm, project).await;
         match here {
-            Ok(target) => match (target.vm, target.node, target.project) {
+            Ok(target) => match (target.vm, target.node, target.its_project()) {
                 (Some(id), Some(node), Some(project)) => return Ok((id, node, project)),
                 _ => return Err(crate::internal("a VM without a project")),
             },

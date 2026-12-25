@@ -13,7 +13,7 @@ use berth_spec::{AbiPin, CompleteSpec, Completed, GuestIdentity, ImageRef, spec_
 use berth_store::Record;
 use berth_types::{
     Blake3, Generation, GiB, ImageFormat, Incarnation, Labels, MiB, Millis, Name, NodeId, OnExpire,
-    OperationId, Origins, RuntimeId, Sha256, UnixMillis, VmId, VolumeId,
+    OperationId, Origins, RuntimeId, Sha256, UniqueName, UnixMillis, VmId, VolumeId,
 };
 use serde::{Deserialize, Serialize};
 
@@ -27,7 +27,7 @@ const LAST_CHANCE: Millis = Millis(60_000);
 pub struct VmRow {
     pub id: VmId,
     pub name: Name,
-    pub project: Name,
+    pub project: UniqueName,
     pub labels: Labels,
     /// Who may change the VM without being asked twice, such as `nix`.
     pub manager: Option<Name>,
@@ -272,7 +272,7 @@ impl VmRow {
         drop.copied().collect()
     }
 
-    pub fn is_named(&self, project: &Name, name: &Name) -> bool {
+    pub fn is_named(&self, project: &UniqueName, name: &Name) -> bool {
         (&self.project, &self.name) == (project, name)
     }
 
@@ -476,7 +476,7 @@ pub struct OperationRow {
     /// What comes back if the new definition does not reach the host.
     pub before: Option<Box<Before>>,
     /// The VM may be gone before anybody asks how its deletion went.
-    pub project: Name,
+    pub project: UniqueName,
     pub chain: OwnerChain,
     pub temporary: bool,
 }

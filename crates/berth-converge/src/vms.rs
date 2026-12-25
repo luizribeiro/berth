@@ -1,8 +1,8 @@
 use std::collections::BTreeMap;
 
 use berth_api::{
-    CreateVm, DeleteVmQuery, DesiredPower, ListQuery, Manifest, NoBody, NoPath, NoQuery, OnRemove,
-    OpState, Operation, PowerQuery, Problem, ProblemCode, ProjectQuery, PutQuery, PutVm,
+    CreateVm, DeleteVmQuery, DesiredPower, ListQuery, Manifest, Metadata, NoBody, NoPath, NoQuery,
+    OnRemove, OpState, Operation, PowerQuery, Problem, ProblemCode, ProjectQuery, PutQuery, PutVm,
     RestartPolicy, Vm, VmEntry, VmPath, WhoAmI,
     ops::{VM_CREATE, VM_DELETE, VM_GET, VM_LIST, VM_PUT, VM_RESTART, WHOAMI_GET},
 };
@@ -15,7 +15,7 @@ use crate::{
     Outcome, failpoint,
     ledger::{Declared, Ledger},
     report::{differences, document, problem},
-    run::{Run, is_code, patiently},
+    run::{Run, is_code, left_behind, patiently},
 };
 
 fn path(name: &Name) -> VmPath {
@@ -272,27 +272,53 @@ impl Run<'_> {
             Ok(list) => list.items,
             Err(error) => return self.record("vms".into(), None, Err(error)),
         };
-        for Vm { metadata, .. } in vms {
-            let Some(project) = metadata.project else {
+        for Vm { metadata, .. } in &vms {
+            let Metadata { id, name, .. } = metadata;
+            let Some(project) = &metadata.project else {
                 continue;
             };
-            let name = metadata.name;
-            let entry = manifest.vms.get(&name);
-            let declared = entry.is_some_and(|entry| entry.project == project);
-            let mine = metadata.managed_by.as_ref() == Some(&self.manager);
-            if !mine || declared || ledger.knows(&project, &name) {
+            if metadata.managed_by.as_ref() != Some(&self.manager) {
                 continue;
             }
-            let problem = Problem::new(
-                ProblemCode::Conflict,
-                "it was not declared here, as far as this machine remembers",
-            );
-            let hint = format!(
-                "unless another node declares it, remove it with \
-                 `berth vm delete {name} --project {project} --override-manager`"
-            );
-            let kept = Outcome::Kept(problem.with_hint(hint));
-            self.record(format!("vms.{name}"), Some(project), Ok(kept));
+            let command = format!("berth vm delete {id} --override-manager");
+            let outcome = match self.is_left_behind_vm(metadata, &vms).await {
+                Ok(true) => Ok(left_behind(&command)),
+                Ok(false) => {
+                    let entry = manifest.vms.get(name);
+                    let declared = entry.is_some_and(|entry| entry.project == *project);
+                    if declared || ledger.knows(project, name) {
+                        continue;
+                    }
+                    let detail = "it was not declared here, as far as this machine remembers";
+                    let hint =
+                        format!("unless another node declares it, remove it with `{command}`");
+                    let problem = Problem::new(ProblemCode::Conflict, detail);
+                    Ok(Outcome::Kept(problem.with_hint(hint)))
+                }
+                Err(error) => Err(error),
+            };
+            self.record(format!("vms.{name}"), Some(project.clone()), outcome);
+        }
+    }
+
+    /// Whether the VM is in an earlier project of the same name. Nobody has to ask as long as there
+    /// is no other VM that its name could mean.
+    async fn is_left_behind_vm(&self, vm: &Metadata, all: &[Vm]) -> Result<bool, ClientError> {
+        let (name, Some(project)) = (&vm.name, &vm.project) else {
+            return Ok(false);
+        };
+        let mut others = all.iter().map(|other| &other.metadata);
+        let is_alone = !others.any(|other| {
+            (&other.name, &other.project) == (name, &vm.project)
+                && other.project_id != vm.project_id
+        });
+        if is_alone {
+            return Ok(false);
+        }
+        match self.show(name, project).await {
+            Ok(meant) => Ok(meant.metadata.project_id != vm.project_id),
+            Err(error) if is_code(&error, ProblemCode::NotFound) => Ok(true),
+            Err(error) => Err(error),
         }
     }
 

@@ -16,19 +16,26 @@ use berth_caps::{Cap, Limits, Offer};
 use berth_fleet_core::{
     AdvertFacts, Capacity, CommitReply, ImageFacts, KeyBinding, NodeAdvert, OutcomeReply,
     PoolFacts, QuoteReply, QuoteRequest, RESERVATION_TTL, Refusal, RefusalClass, Reservation,
-    ReserveReply, ReserveRequest, VmRecord,
+    ReserveReply, ReserveRequest, Roster, VmRecord,
 };
-use berth_service::*;
+use berth_service::{projects::ProjectsAfterJoin, *};
 use berth_spec::{CompleteSpec, ImageRef, VmPhase, spec_hash};
+use berth_store::{StoreError, Tx};
 use berth_transport::BoxIo;
 use berth_types::{
     Blake3, Epoch, Generation, GiB, Incarnation, Labels, Millis, Name, OperationId, Origins,
-    ReservationId, Sha256, VmId, VmRef, VolumeRef,
+    ReservationId, Sha256, UniqueName, VmId, VmRef, VolumeRef,
 };
 use tokio::sync::mpsc;
 
 fn unused<T>() -> Result<T, Problem> {
     Err(Problem::not_implemented("this part of the fake"))
+}
+
+/// The project of the name that is there now.
+fn in_project(roster: &Roster, project: &Name) -> UniqueName {
+    let found = roster.policy().unique(PolicyKind::Project, project);
+    found.unwrap()
 }
 
 fn complete(create: &CreateVm) -> CompleteSpec {
@@ -83,6 +90,9 @@ pub struct State {
     pub broken: Option<(&'static str, ProblemCode)>,
     /// What a hostile node says about VMs, next to the truth.
     pub forged: Vec<Signed<VmRecord>>,
+    pub volumes: Vec<(Name, UniqueName)>,
+    /// What the project of each VM and volume was and became when the node joined another fleet.
+    pub moved: Vec<(UniqueName, UniqueName)>,
 }
 
 pub struct Fake {
@@ -113,6 +123,8 @@ impl Fake {
                 slow: BTreeMap::new(),
                 broken: None,
                 forged: Vec::new(),
+                volumes: Vec::new(),
+                moved: Vec::new(),
             }),
         })
     }
@@ -183,7 +195,7 @@ impl Fake {
             node: me,
             epoch: Epoch(1),
             name: create.name.clone(),
-            project: create.project.clone(),
+            project: in_project(&roster, &create.project),
             spec_hash: spec_hash(&complete(create)),
             chain,
             reservation: ReservationId::new(now, rand::random()),
@@ -213,6 +225,7 @@ impl Fake {
                 id: vm.to_string(),
                 name: guest.create.name.clone(),
                 project: Some(guest.create.project.clone()),
+                project_id: None,
                 labels: guest.create.labels.clone(),
                 generation: Generation(1),
                 resource_version: "1".into(),
@@ -403,6 +416,20 @@ impl Admission for Fake {
 
 #[async_trait]
 impl VmService for Fake {
+    fn join_fleet(
+        &self,
+        _: &mut Tx<'_>,
+        projects: &mut ProjectsAfterJoin<'_>,
+    ) -> Result<(), StoreError> {
+        let mut state = self.state();
+        for guest in state.vms.clone().into_values() {
+            let VmRecord { name, project, .. } = guest.signed.peek_unverified().unwrap();
+            let after = projects.of("VM", &name, &project);
+            state.moved.push((project, after));
+        }
+        Ok(())
+    }
+
     async fn list(&self, _principal: &Principal) -> Result<Vec<Vm>, Problem> {
         unused()
     }
@@ -511,13 +538,16 @@ impl VmService for Fake {
 
     async fn held(&self, permit: &Permit, request: LocateRequest) -> Result<LocateReply, Problem> {
         permit.require("noderpc.locate")?;
+        let roster = self.deps.late.fleet()?.roster();
         let mut records = self.records().await?;
         records.extend(self.state().forged.iter().cloned());
         records.retain(|record| {
             let record = record.peek_unverified().unwrap();
             match &request.vm {
                 VmRef::Id(id) => record.vm == *id,
-                VmRef::Name(name) => (&record.name, &record.project) == (name, &request.project),
+                VmRef::Name(name) => {
+                    record.name == *name && record.project == in_project(&roster, &request.project)
+                }
             }
         });
         Ok(LocateReply { records })
@@ -526,6 +556,19 @@ impl VmService for Fake {
 
 #[async_trait]
 impl StorageService for Fake {
+    fn join_fleet(
+        &self,
+        _: &mut Tx<'_>,
+        projects: &mut ProjectsAfterJoin<'_>,
+    ) -> Result<(), StoreError> {
+        let mut state = self.state();
+        for (name, project) in state.volumes.clone() {
+            let after = projects.of("volume", &name, &project);
+            state.moved.push((project, after));
+        }
+        Ok(())
+    }
+
     async fn image_target(&self, _image: &ImageRef) -> Result<Target, Problem> {
         unused()
     }
@@ -539,6 +582,7 @@ impl StorageService for Fake {
                 id: name.to_string(),
                 name,
                 project: None,
+                project_id: None,
                 labels: Labels::default(),
                 generation: Generation(1),
                 resource_version: "1".into(),
@@ -760,7 +804,7 @@ impl AccessService for Fake {
         permit.require("noderpc.project")?;
         let state = self.state();
         let vms = state.vms.values();
-        let vms = vms.filter(|guest| guest.create.project == ask.project);
+        let vms = vms.filter(|guest| guest.create.project == ask.project.name);
         Ok(ProjectContents {
             vms: vms.count() as u64,
             volumes: 0,

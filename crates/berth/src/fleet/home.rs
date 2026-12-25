@@ -2,7 +2,7 @@ use std::{io::IsTerminal, time::Duration};
 
 use anyhow::{Context as _, bail};
 use berth_api::{AppendChange, RosterHead, UnreachableNode};
-use berth_auth::{NodeRef, Signed, SoftwareKey};
+use berth_auth::{NodeRef, PolicyKind, Signed, SoftwareKey};
 use berth_fleet_core::{
     ChainStore, Change, Followed, Removed, Roster, RosterOp, Tombstone, follow,
 };
@@ -82,6 +82,8 @@ struct Orphaned {
 struct Plan {
     dropped: Vec<Change>,
     orphaned: Vec<Removed>,
+    /// Projects that are gone with the changes.
+    lost_projects: Vec<Name>,
     tombstones: Vec<AppendChange>,
     transfer: Signed<Change>,
     /// The fleet once all of this has happened.
@@ -128,6 +130,15 @@ pub async fn set(app: &App, options: Set) -> anyhow::Result<()> {
         .collect();
     if !app.is_json() || !dropped.is_empty() {
         announce(&name, &dropped, &orphaned);
+    }
+    if !plan.lost_projects.is_empty() {
+        let lost: Vec<_> = plan.lost_projects.iter().map(Name::as_str).collect();
+        output::warn(format!(
+            "these projects are gone with the changes: {}; one that is made again under the same \
+             name is another project, and only administrators reach the VMs and volumes of the \
+             first (`berth vm clone` brings a VM into the new one)",
+            lost.join(", ")
+        ));
     }
     for node in &unreachable {
         output::warn(format!(
@@ -241,12 +252,19 @@ fn plan(
         }
     }
     orphaned.retain(|what| !(dropped.iter()).any(|change| change.op.removal() == Some(*what)));
+    let before = chain.roster().policy();
+    let after = followed.chain.roster().clone();
+    let is_lost = |name: &&Name| {
+        let project = before.unique(PolicyKind::Project, name);
+        project.is_some_and(|project| !after.policy().has(PolicyKind::Project, &project))
+    };
     Ok(Plan {
         dropped,
         orphaned,
+        lost_projects: before.projects.keys().filter(is_lost).cloned().collect(),
         tombstones,
         transfer,
-        after: followed.chain.roster().clone(),
+        after,
     })
 }
 

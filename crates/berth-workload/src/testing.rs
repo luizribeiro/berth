@@ -33,7 +33,7 @@ use berth_transport::{
 };
 use berth_types::{
     Arch, Blake3, Epoch, GiB, Incarnation, Labels, MiB, Millis, Name, NodeId, Reach, ReservationId,
-    Sha256, UnixMillis, VmId, VmRef,
+    Sha256, UniqueName, UnixMillis, VmId, VmRef,
 };
 use bytes::Bytes;
 use http::{Request, Response, StatusCode};
@@ -112,7 +112,7 @@ impl Clock for TestClock {
 #[derive(Clone)]
 struct Machine {
     chain: OwnerChain,
-    project: Name,
+    project: UniqueName,
     incarnation: Option<Incarnation>,
     temporary: bool,
 }
@@ -165,7 +165,8 @@ impl Around for Services {
         Ok(serde_json::from_value(json!({
             "kind": "vm",
             "metadata": {
-                "id": who.vm, "name": "worker", "project": who.project, "labels": {},
+                "id": who.vm, "name": "worker", "project": who.project.name,
+                "projectId": who.project.id, "labels": {},
                 "generation": 1, "resourceVersion": "7", "managedBy": null, "createdAt": 0,
                 "owner": null,
             },
@@ -396,11 +397,18 @@ impl Node {
         Some(sign(self.n, &record))
     }
 
+    /// The project that all the VMs are in.
+    pub fn lab(&self) -> UniqueName {
+        let roster = self.services.fleet.borrow();
+        let lab = roster.policy().unique(PolicyKind::Project, &name("lab"));
+        lab.unwrap()
+    }
+
     pub fn boot(&self, n: u8, temporary: bool) {
         let creator = alice(&self.services.fleet.borrow());
         let machine = Machine {
             chain: OwnerChain::new(creator, vm(n), self.services.node),
-            project: name("lab"),
+            project: self.lab(),
             incarnation: Some(incarnation(1)),
             temporary,
         };

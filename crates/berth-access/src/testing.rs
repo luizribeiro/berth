@@ -22,7 +22,7 @@ use berth_service::{
     testing::{TestFleet, key},
 };
 use berth_store::Store;
-use berth_types::{DeviceId, Labels, Millis, Name, NodeId, UnixMillis};
+use berth_types::{DeviceId, Labels, Millis, Name, NodeId, UniqueName, UnixMillis};
 use tempfile::TempDir;
 
 use crate::{Access, accounts::Accounts, projects::Holdings};
@@ -64,11 +64,11 @@ struct TestHoldings(Arc<Mutex<ProjectContents>>);
 
 #[async_trait]
 impl Holdings for TestHoldings {
-    async fn vms(&self, _project: &Name) -> Result<u64, Problem> {
+    async fn vms(&self, _project: &UniqueName) -> Result<u64, Problem> {
         Ok(self.0.lock().unwrap().vms)
     }
 
-    async fn volumes(&self, _project: &Name) -> Result<u64, Problem> {
+    async fn volumes(&self, _project: &UniqueName) -> Result<u64, Problem> {
         Ok(self.0.lock().unwrap().volumes)
     }
 }

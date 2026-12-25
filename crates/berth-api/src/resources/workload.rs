@@ -1,6 +1,6 @@
 use berth_auth::{Ceilings, Demand, Lease, Signed, Usage, WorkloadId};
 use berth_fleet_core::{NodeAdvert, Reservation, VmRecord};
-use berth_types::{Bytes64, Name, ReservationId, UnixMillis, VmId, VmRef};
+use berth_types::{Bytes64, Name, ReservationId, UniqueName, UnixMillis, VmId, VmRef};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -108,8 +108,9 @@ pub struct LocateReply {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AskProject {
-    pub project: Name,
-    /// When the project was made. A later one of the same name is not meant.
+    /// A later one of the same name is not meant.
+    pub project: UniqueName,
+    /// When the project was made, by which a node that is behind knows an earlier one.
     pub created_at: UnixMillis,
     /// When the home node began to delete the project. What it said before that, but arrives later,
     /// changes nothing.
@@ -183,7 +184,10 @@ mod tests {
         let key = SoftwareKey::from_secret(&[1; 32]).unwrap();
         let node = NodeId::from_digest(&key.public().digest());
         let (parent, child) = (VmId::new(NOW, [1; 10]), VmId::new(NOW, [2; 10]));
-        let project: Name = "lab".parse().unwrap();
+        let project = UniqueName {
+            name: "lab".parse().unwrap(),
+            id: ObjectId::new([5; 16]),
+        };
         let chain = OwnerChain::new(Creator::LocalAdmin { node, uid: 0 }, parent, node);
         let fleet = FleetId::new([1; 16]);
         let lease = Lease {

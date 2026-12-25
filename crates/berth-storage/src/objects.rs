@@ -3,7 +3,7 @@
 use berth_api::{Applied, EventAction, Kind, Metadata, Problem, ProblemCode, Resource};
 use berth_service::WriteOptions;
 use berth_store::{Expect, NewEvent, Record, Store, StoreError, Tx, Version, Versioned};
-use berth_types::{Generation, Labels, Name, UnixMillis};
+use berth_types::{Generation, Labels, Name, UniqueName, UnixMillis};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -25,7 +25,7 @@ pub trait Object: Record + Clone + PartialEq {
         self.name().to_string()
     }
 
-    fn project(&self) -> Option<&Name> {
+    fn project(&self) -> Option<&UniqueName> {
         None
     }
 
@@ -225,7 +225,8 @@ pub fn resource<R: Object, S, T>(stored: &Versioned<R>, spec: S, status: T) -> R
         metadata: Metadata {
             id: record.id(),
             name: record.name().clone(),
-            project: record.project().cloned(),
+            project: record.project().map(|project| project.name.clone()),
+            project_id: record.project().map(|project| project.id),
             labels: meta.labels.clone(),
             generation: meta.generation,
             resource_version: stored.version.0.to_string(),

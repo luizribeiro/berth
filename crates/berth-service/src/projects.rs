@@ -1,10 +1,12 @@
 //! Which projects new objects may come into. The home node deletes a project only when no node has
 //! anything in it, and until a node hears of the deletion, it knows from here that one is coming.
 
+use std::collections::BTreeSet;
+
 use berth_api::{AskProject, Problem, ProblemCode, ProjectStep};
-use berth_auth::Policy;
+use berth_auth::{Policy, PolicyKind};
 use berth_store::{Expect, Record, StoreError, Tx};
-use berth_types::{Millis, Name, UnixMillis};
+use berth_types::{Millis, Name, UniqueName, UnixMillis};
 use serde::{Deserialize, Serialize};
 
 use crate::Deps;
@@ -54,7 +56,7 @@ pub fn close_project(tx: &mut Tx<'_>, ask: &AskProject, now: UnixMillis) -> Resu
     if ask.step == ProjectStep::Look {
         return Ok(());
     }
-    let closed = tx.get::<ClosedProject>(ask.project.as_str())?;
+    let closed = tx.get::<ClosedProject>(ask.project.name.as_str())?;
     let closed = closed.map(|closed| closed.record);
     if let Some(closed) = &closed {
         // The clock of the home node may have been set back since, which must not end deletions.
@@ -75,7 +77,7 @@ pub fn close_project(tx: &mut Tx<'_>, ask: &AskProject, now: UnixMillis) -> Resu
         _ => return Ok(()),
     };
     let closed = ClosedProject {
-        project: ask.project.clone(),
+        project: ask.project.name.clone(),
         created_at,
         asked_at: ask.asked_at,
         until,
@@ -117,17 +119,19 @@ pub async fn hear_of_project(deps: &Deps, name: &Name) -> Result<(), Problem> {
         // `check_project` says so to whoever wants something in the project.
         return Ok(());
     }
-    let Some(created_at) = made() else {
+    let roster = fleet.roster();
+    let project = roster.policy().unique(PolicyKind::Project, name);
+    let (Some(project), Some(created_at)) = (project, closed.closes(roster.policy())) else {
         return Ok(());
     };
     let open = AskProject {
-        project: name.clone(),
+        project,
         created_at,
         asked_at: closed.asked_at,
         step: ProjectStep::Open,
     };
     let opened = deps.store.write(move |tx| {
-        let stored = tx.get::<ClosedProject>(open.project.as_str())?;
+        let stored = tx.get::<ClosedProject>(open.project.name.as_str())?;
         // The home node may have asked again meanwhile.
         if stored.is_some_and(|stored| stored.record.asked_at == open.asked_at) {
             close_project(tx, &open, now)?;
@@ -137,15 +141,22 @@ pub async fn hear_of_project(deps: &Deps, name: &Name) -> Result<(), Problem> {
     Ok(opened.await?)
 }
 
+/// The project that has the name now, for what is to be made in it.
+pub fn project_named(policy: &Policy, name: &Name) -> Result<UniqueName, Problem> {
+    let found = policy.unique(PolicyKind::Project, name);
+    found.ok_or_else(|| unknown(name))
+}
+
 /// Refuses a project that does not exist or is being deleted. It has to be asked in the transaction
 /// that stores the new object, because the project may close at any time before.
 pub fn check_project(
     tx: &Tx<'_>,
     policy: &Policy,
-    name: &Name,
+    project: &UniqueName,
     now: UnixMillis,
 ) -> Result<(), StoreError> {
-    if !policy.projects.contains_key(name) {
+    let name = &project.name;
+    if !policy.has(PolicyKind::Project, project) {
         return Err(unknown(name).into());
     }
     let closed = tx.get::<ClosedProject>(name.as_str())?;
@@ -166,6 +177,76 @@ pub fn check_project(
     Err(problem.into())
 }
 
+/// Finds the projects of what a node has again in the fleet that it joins: they are the ones with
+/// the same names. What an earlier project left behind stays with that one.
+pub struct ProjectsAfterJoin<'a> {
+    before: &'a Policy,
+    after: &'a Policy,
+    missing: BTreeSet<Name>,
+    seen: BTreeSet<(&'static str, UniqueName, Name)>,
+    /// What the node would have twice.
+    twice: BTreeSet<String>,
+}
+
+impl<'a> ProjectsAfterJoin<'a> {
+    pub fn new(before: &'a Policy, after: &'a Policy) -> Self {
+        Self {
+            before,
+            after,
+            missing: BTreeSet::new(),
+            seen: BTreeSet::new(),
+            twice: BTreeSet::new(),
+        }
+    }
+
+    /// For what only tells of something that was there. It may be in a project that is gone.
+    pub fn of_history(&self, project: &UniqueName) -> UniqueName {
+        let same_name = self.after.unique(PolicyKind::Project, &project.name);
+        let same_name = same_name.filter(|_| self.is_there(project));
+        same_name.unwrap_or_else(|| project.clone())
+    }
+
+    /// For a VM or a volume. Each has to be told here, also one that stays where it is, because
+    /// nobody could tell two apart that have the same name in the same project.
+    pub fn of(&mut self, what: &'static str, name: &Name, project: &UniqueName) -> UniqueName {
+        let found = self.of_history(project);
+        if self.is_there(project) && !self.after.has(PolicyKind::Project, &found) {
+            self.missing.insert(project.name.clone());
+        }
+        if !self.seen.insert((what, found.clone(), name.clone())) {
+            let twice = format!("two {what}s {name} in the project {}", found.name);
+            self.twice.insert(twice);
+        }
+        found
+    }
+
+    fn is_there(&self, project: &UniqueName) -> bool {
+        self.before.has(PolicyKind::Project, project)
+    }
+
+    /// Whether the node may join. Without its project a VM would be out of reach for all but the
+    /// administrators, also after somebody makes a project of that name there.
+    pub fn check(self) -> Result<(), Problem> {
+        if !self.missing.is_empty() {
+            let missing: Vec<_> = self.missing.iter().map(Name::as_str).collect();
+            let detail = format!(
+                "this node has VMs or volumes in projects that the fleet does not have: {}",
+                missing.join(", ")
+            );
+            let hint = "make them there with `berth access project set`, and join again with the \
+                        same invite";
+            return Err(Problem::new(ProblemCode::Conflict, detail).with_hint(hint));
+        }
+        if !self.twice.is_empty() {
+            let twice: Vec<_> = self.twice.into_iter().collect();
+            let detail = format!("this node would have {}", twice.join(", and "));
+            let hint = "delete one of each by its id, and join again with the same invite";
+            return Err(Problem::new(ProblemCode::Conflict, detail).with_hint(hint));
+        }
+        Ok(())
+    }
+}
+
 pub fn unknown(name: &Name) -> Problem {
     Problem::new(ProblemCode::NotFound, format!("there is no project {name}"))
 }
@@ -183,16 +264,30 @@ mod tests {
         "lab".parse().unwrap()
     }
 
+    fn id(at: u64) -> ObjectId {
+        ObjectId::from_digest(&Blake3::of(&at.to_le_bytes()))
+    }
+
     fn put_lab(policy: &mut Policy, at: u64) {
         let spec = PolicySpec::Project(ProjectSpec::default());
         let object = PolicyObject::new(lab(), Labels::default(), None, &spec).unwrap();
-        let id = ObjectId::from_digest(&Blake3::of(&at.to_le_bytes()));
-        policy.put(&object, spec, id, UnixMillis(at));
+        policy.put(&object, spec, id(at), UnixMillis(at));
+    }
+
+    /// The one that was made then.
+    fn lab_of(at: u64) -> UniqueName {
+        UniqueName {
+            name: lab(),
+            id: id(at),
+        }
     }
 
     async fn check(store: &Store, policy: &Policy, now: u64) -> Option<ProblemCode> {
         let policy = policy.clone();
-        let checked = store.read(move |tx| check_project(tx, &policy, &lab(), UnixMillis(now)));
+        let checked = store.read(move |tx| {
+            let project = project_named(&policy, &lab())?;
+            check_project(tx, &policy, &project, UnixMillis(now))
+        });
         checked.await.err().map(|error| Problem::from(error).code)
     }
 
@@ -208,7 +303,7 @@ mod tests {
         now: u64,
     ) -> Result<(), StoreError> {
         let ask = AskProject {
-            project: lab(),
+            project: lab_of(created_at),
             created_at: UnixMillis(created_at),
             asked_at: UnixMillis(asked_at),
             step,
@@ -284,6 +379,11 @@ mod tests {
         );
         put_lab(&mut policy, 22);
         assert_eq!(check(&store, &policy, 23).await, None);
+        // What was to be made in the first one is not made in the second.
+        let (first, now) = (lab_of(10), policy.clone());
+        let meant = store.read(move |tx| check_project(tx, &now, &first, UnixMillis(23)));
+        let refused = Problem::from(meant.await.unwrap_err()).code;
+        assert_eq!(refused, ProblemCode::NotFound);
         // A node that has not heard of the first one's end yet, and is asked about the second.
         ask(&store, 22, Close, 30).await;
         let mut behind = Policy::default();
@@ -298,6 +398,53 @@ mod tests {
         assert_eq!(
             check(&store, &behind, 33).await,
             Some(ProblemCode::Unavailable)
+        );
+    }
+
+    #[test]
+    fn a_project_is_found_again_in_another_fleet() {
+        let of = |at: Option<u64>| {
+            let mut policy = Policy::default();
+            at.into_iter().for_each(|at| put_lab(&mut policy, at));
+            policy
+        };
+        let web: Name = "web".parse().unwrap();
+        for (before, after, expected, may_join) in [
+            (Some(1), Some(2), 2, true),
+            (Some(1), None, 1, false),
+            // An earlier project left it behind.
+            (Some(3), Some(2), 1, true),
+            (None, Some(2), 1, true),
+        ] {
+            let case = format!("{before:?} {after:?}");
+            let (before, after) = (of(before), of(after));
+            let mut projects = ProjectsAfterJoin::new(&before, &after);
+            assert_eq!(projects.of_history(&lab_of(1)), lab_of(expected), "{case}");
+            assert_eq!(projects.of("VM", &web, &lab_of(1)), lab_of(expected));
+            assert_eq!(projects.check().is_ok(), may_join, "{case}");
+        }
+
+        // The last operation of a VM that is gone does not keep its node from joining.
+        let (before, after) = (of(Some(1)), of(None));
+        let projects = ProjectsAfterJoin::new(&before, &after);
+        projects.of_history(&lab_of(1));
+        projects.check().unwrap();
+    }
+
+    #[test]
+    fn nothing_gets_the_name_of_what_is_there_already() {
+        let (mut before, mut after) = (Policy::default(), Policy::default());
+        put_lab(&mut before, 2);
+        put_lab(&mut after, 1);
+        let web: Name = "web".parse().unwrap();
+        let mut projects = ProjectsAfterJoin::new(&before, &after);
+        for (what, project) in [("VM", 1), ("volume", 2), ("VM", 2)] {
+            assert_eq!(projects.of(what, &web, &lab_of(project)), lab_of(1));
+        }
+        let refused = projects.check().unwrap_err();
+        assert_eq!(
+            refused.detail,
+            "this node would have two VMs web in the project lab"
         );
     }
 

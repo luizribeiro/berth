@@ -176,7 +176,8 @@ impl<'a> Tx<'a> {
             action: event.action,
             id: event.id,
             name: event.name,
-            project: event.project,
+            project: event.project.as_ref().map(|project| project.name.clone()),
+            project_id: event.project.map(|project| project.id),
             message: event.message,
         };
         self.connection

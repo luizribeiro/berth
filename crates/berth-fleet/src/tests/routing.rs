@@ -5,14 +5,16 @@ use std::collections::BTreeMap;
 use berth_api::{
     AskProject, JoinFleet, Method, Problem, ProblemCode, ProjectContents, ProjectStep,
 };
-use berth_auth::{ChannelPrincipal, Principal, RequestTarget};
-use berth_fleet_core::ImageFacts;
+use berth_auth::{
+    ChannelPrincipal, PolicyObject, PolicySpec, Principal, ProjectSpec, RequestTarget, Target,
+};
+use berth_fleet_core::{ImageFacts, Origin, RosterOp};
 use berth_service::{FanoutCaller, ForwardReply, ForwardRequest};
-use berth_types::{Arch, ImageFormat, Sha256, UnixMillis, VmRef};
+use berth_types::{Arch, ImageFormat, Labels, Sha256, UnixMillis, VmRef};
 use serde_json::Value;
 use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader};
 
-use super::world::{Dies, World, name, vm};
+use super::world::{Dies, TestNode, World, name, vm};
 use crate::records::FormerFleet;
 
 #[tokio::test(flavor = "multi_thread")]
@@ -95,7 +97,7 @@ async fn every_node_says_what_it_has_in_a_project() {
     }
     world.nodes[2].power_off();
     let ask = AskProject {
-        project: name("default"),
+        project: world.nodes[0].project("default"),
         created_at: UnixMillis(1),
         asked_at: UnixMillis(2),
         step: ProjectStep::Look,
@@ -264,6 +266,44 @@ async fn an_image_comes_from_another_node() {
     assert_eq!(unknown.err().unwrap().code, ProblemCode::NotFound);
 }
 
+/// Otherwise nobody of the project finds the VM any more, also not after somebody makes the project,
+/// and a manifest makes it a second time.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_node_joins_only_a_fleet_that_has_the_projects_of_its_vms() {
+    let world = World::new(&["berth-1", "berth-2"]).await;
+    world.claim(0).await.unwrap();
+    let (home, node) = (&world.nodes[0], &world.nodes[1]);
+    let own = node.roster().fleet_id();
+    let make_lab = async |node: &TestNode| {
+        let lab = PolicySpec::Project(ProjectSpec::default());
+        let lab = PolicyObject::new(name("lab"), Labels::default(), None, &lab).unwrap();
+        let permit = node.as_root("project.put", &Target::project(name("lab")));
+        let origin = Origin::local(node.id(), &node.root()).unwrap();
+        let op = RosterOp::PutPolicy(Box::new(lab));
+        let made = node.fleet.fleet.submit(&permit, op, origin).await;
+        made.unwrap();
+    };
+    make_lab(node).await;
+    let mut create = vm("web", 512);
+    create.project = name("lab");
+    node.fake.run(&create, &node.root());
+    let before = node.project("lab");
+    let (grant, token) = world.node_invite();
+    world.announce(grant).await.unwrap();
+    for _ in 0..2 {
+        let refused = world.join_with(1, &token).await.unwrap_err();
+        assert_eq!(refused.code, ProblemCode::Conflict);
+        assert!(refused.detail.ends_with(": lab"), "{}", refused.detail);
+        assert_eq!(node.roster().fleet_id(), own);
+        node.fake.state().moved.clear();
+    }
+    make_lab(home).await;
+    world.join_with(1, &token).await.unwrap();
+    world.agree().await;
+    let moved = (before, home.project("lab"));
+    assert_eq!(node.fake.state().moved, [moved]);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_node_joins_with_the_vms_that_it_has() {
     let mut world = World::new(&["berth-1", "berth-2"]).await;
@@ -272,8 +312,16 @@ async fn a_node_joins_with_the_vms_that_it_has() {
     let create = vm("old", 512);
     let id = create.id.unwrap();
     world.nodes[1].fake.run(&create, &world.nodes[1].root());
+    let default = |world: &World| world.nodes[1].project("default");
+    let before = default(&world);
+    let data = (name("data"), before.clone());
+    world.nodes[1].fake.state().volumes.push(data);
     world.join(1).await.unwrap();
     world.agree().await;
+    let moved = (before, default(&world));
+    assert_ne!(moved.0, moved.1);
+    let told = world.nodes[1].fake.state().moved.clone();
+    assert_eq!(told, [moved.clone(), moved], "the VM and the volume");
     let found = |at: usize| {
         let fleet = world.nodes[at].fleet.fleet.clone();
         async move { fleet.locate(&VmRef::Id(id), &name("default")).await }

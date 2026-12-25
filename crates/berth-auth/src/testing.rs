@@ -135,6 +135,12 @@ pub fn creator(who: Subject) -> Creator {
     new_world().creator(&who).unwrap()
 }
 
+/// A project that every new [`World`] has.
+pub fn project(called: &str) -> UniqueName {
+    let found = (new_world().policy).unique(PolicyKind::Project, &name(called));
+    found.unwrap()
+}
+
 /// The grant that every new [`World`] has.
 pub fn agents() -> UniqueName {
     let found = (new_world().policy).unique(PolicyKind::Grant, &name("agents"));
@@ -390,7 +396,7 @@ pub fn guest(links: &[(u8, u8)]) -> WorkloadId {
         vm: vm(this),
         incarnation: incarnation(1),
         node: node(on),
-        project: name("lab"),
+        project: project("lab"),
         chain: chain(links),
     }
 }

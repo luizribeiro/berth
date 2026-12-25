@@ -29,6 +29,14 @@ pub(crate) struct Holding {
     pub privileges: PrivilegeSet,
 }
 
+impl Holding {
+    fn covers(&self, cx: &AuthContext<'_>, target: &Target) -> bool {
+        let is_there =
+            !matches!(self.path, ScopePath::Project(_)) || target.is_in_its_project(cx.policy);
+        is_there && target.is_covered_by(&self.path, self.propagate, cx.nodes)
+    }
+}
+
 /// What somebody may do, before it is clear to what. Every kind of caller except a guest ends up
 /// here, so there is one place that says what a role covers.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -179,7 +187,7 @@ impl Rights {
             Self::Held { layers, ceiling } => {
                 let layer = |holdings: &Vec<Holding>| -> PrivilegeSet {
                     (holdings.iter())
-                        .filter(|held| target.is_covered_by(&held.path, held.propagate, cx.nodes))
+                        .filter(|held| held.covers(cx, target))
                         .flat_map(|held| held.privileges.iter().copied())
                         .collect()
                 };
@@ -204,10 +212,8 @@ impl Rights {
         let Self::Held { layers, .. } = self else {
             return Some(AllowReason::LocalAdmin);
         };
-        let held = layers.first()?.iter().find(|held| {
-            held.privileges.contains(&privilege)
-                && target.is_covered_by(&held.path, held.propagate, cx.nodes)
-        })?;
+        let held = (layers.first()?.iter())
+            .find(|held| held.privileges.contains(&privilege) && held.covers(cx, target))?;
         Some(AllowReason::Acl {
             entry: held.source.clone(),
         })

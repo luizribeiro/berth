@@ -8,7 +8,7 @@ use berth_auth::{
 use berth_fleet_core::{Roster, VmRecord};
 use berth_store::{Expect, Record, Store, StoreError, Tx};
 use berth_types::{
-    Epoch, FleetId, Generation, LeaseId, Millis, Name, NodeId, UniqueName, UnixMillis, VmId,
+    Epoch, FleetId, Generation, LeaseId, Millis, NodeId, UniqueName, UnixMillis, VmId,
 };
 use serde::{Deserialize, Serialize};
 use tokio::sync::{Mutex, MutexGuard};
@@ -155,7 +155,7 @@ pub struct Suspect {
 pub struct Landed {
     pub vm: VmId,
     pub node: NodeId,
-    pub project: Name,
+    pub project: UniqueName,
     pub chain: OwnerChain,
 }
 
@@ -165,7 +165,7 @@ impl Landed {
         Some(Self {
             vm: target.vm?,
             node: target.node?,
-            project: target.project?,
+            project: target.its_project()?,
             chain: target.chain?,
         })
     }

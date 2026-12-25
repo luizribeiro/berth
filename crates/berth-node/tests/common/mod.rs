@@ -44,10 +44,11 @@ use berth_service::{
     ImageSource, ImportImage, KeptVolume, Late, NodeConfig, NodeIdentity, PlacementService,
     PowerOptions, PowerVerb, Services, StorageService, SystemClock, VmService, VolumeBase,
     WorkloadService, WriteOptions,
+    projects::ProjectsAfterJoin,
     testing::{TestFleet, TestPlacement},
 };
 use berth_spec::{CloudInitSpec, ImageRef, VmPhase};
-use berth_store::{Expect, Record, Store};
+use berth_store::{Expect, Record, Store, StoreError, Tx};
 use berth_transport::{BoxIo, MemoryTransport};
 use berth_types::{
     Autostart, Blake3, Bytes64, Epoch, Generation, GiB, GuestMetadata, ImageFormat, Incarnation,
@@ -321,6 +322,7 @@ pub struct Node {
     pub deps: Deps,
     pub vms: Arc<dyn VmService>,
     pub admission: Arc<dyn Admission>,
+    storage: Arc<Storage>,
 }
 
 pub fn name(text: &str) -> Name {
@@ -420,6 +422,7 @@ impl World {
             deps,
             vms: node.vms,
             admission: node.admission,
+            storage: self.storage.clone(),
         }
     }
 
@@ -474,6 +477,20 @@ impl Node {
     pub fn unique(&self, kind: PolicyKind, called: &str) -> UniqueName {
         let roster = self.deps.late.fleet().unwrap().roster();
         roster.policy().unique(kind, &name(called)).unwrap()
+    }
+
+    pub fn project(&self, called: &str) -> UniqueName {
+        self.unique(PolicyKind::Project, called)
+    }
+
+    /// In the project `default`.
+    pub async fn add_volume(&self, called: &str, size: u64) -> VolumeId {
+        self.add_volume_in(self.project("default"), called, size)
+            .await
+    }
+
+    pub async fn add_volume_in(&self, project: UniqueName, called: &str, size: u64) -> VolumeId {
+        self.storage.add_volume(called, project, size).await
     }
 
     pub fn admin(&self) -> Principal {
@@ -830,7 +847,7 @@ impl Storage {
         digest
     }
 
-    pub async fn add_volume(&self, called: &str, size: u64) -> VolumeId {
+    async fn add_volume(&self, called: &str, project: UniqueName, size: u64) -> VolumeId {
         let id = VolumeId::new(UnixMillis(1), rand::random());
         let (storage, size) = (Name::default_storage(), GiB(size));
         let make = VolumeOp::CreateBlank {
@@ -840,14 +857,14 @@ impl Storage {
             size,
         };
         self.host.call(make.into()).await.unwrap();
-        self.record_volume(id, name(called), VolumeSpec { size, storage });
+        self.record_volume(id, name(called), project, VolumeSpec { size, storage });
         id
     }
 
-    fn record_volume(&self, id: VolumeId, called: Name, spec: VolumeSpec) {
+    fn record_volume(&self, id: VolumeId, called: Name, project: UniqueName, spec: VolumeSpec) {
         self.volumes.lock().unwrap().push(Volume {
             kind: Kind::Volume,
-            metadata: metadata(id.to_string(), called, Some(name("default"))),
+            metadata: metadata(id.to_string(), called, Some(project)),
             spec,
             status: VolumeStatus {
                 id,
@@ -859,11 +876,12 @@ impl Storage {
     }
 }
 
-fn metadata(id: String, name: Name, project: Option<Name>) -> Metadata {
+fn metadata(id: String, name: Name, project: Option<UniqueName>) -> Metadata {
     Metadata {
         id,
         name,
-        project,
+        project: project.as_ref().map(|project| project.name.clone()),
+        project_id: project.map(|project| project.id),
         labels: Labels::default(),
         generation: Generation(1),
         resource_version: "1".into(),
@@ -880,6 +898,10 @@ fn unused<T>() -> Result<T, Problem> {
 
 #[async_trait]
 impl StorageService for Storage {
+    fn join_fleet(&self, _: &mut Tx<'_>, _: &mut ProjectsAfterJoin<'_>) -> Result<(), StoreError> {
+        Ok(())
+    }
+
     async fn image_target(&self, _image: &ImageRef) -> Result<Target, Problem> {
         unused()
     }
@@ -990,6 +1012,7 @@ impl StorageService for Storage {
         let KeptVolume {
             id,
             name,
+            project,
             storage,
             size,
             base,
@@ -1001,7 +1024,7 @@ impl StorageService for Storage {
         }
         let mut volumes = self.volumes.lock().unwrap().clone().into_iter();
         if volumes.all(|volume| volume.status.id != id) {
-            self.record_volume(id, name, VolumeSpec { size, storage });
+            self.record_volume(id, name, project, VolumeSpec { size, storage });
             self.bases
                 .lock()
                 .unwrap()

@@ -2,9 +2,11 @@
 //! decide about the same one.
 
 use berth_api::{Problem, Vm};
-use berth_auth::{AuthContext, Lease, OwnerChain, Policy, Principal, Privilege, grant_of};
+use berth_auth::{
+    AuthContext, Lease, OwnerChain, Policy, PolicyKind, Principal, Privilege, grant_of,
+};
 use berth_spec::{Asker, CompleteSpec, Completed, Level, SpecChange, VmSpec, resolve, rewrite};
-use berth_types::{Name, OnExpire, Reach, SettingOrigin};
+use berth_types::{Name, OnExpire, Reach, SettingOrigin, UniqueName};
 
 use crate::WriteOptions;
 
@@ -15,11 +17,12 @@ pub fn complete(
     policy: &Policy,
     project: &Name,
 ) -> Result<Completed, Problem> {
-    resolve(asked, asker, &levels(policy, project)).map_err(Problem::unprocessable)
+    resolve(asked, asker, &levels(policy, Some(project))).map_err(Problem::unprocessable)
 }
 
-fn levels<'a>(policy: &'a Policy, project: &Name) -> Vec<Level<'a>> {
-    let project = policy.projects.get(project).map(|project| Level {
+fn levels<'a>(policy: &'a Policy, project: Option<&Name>) -> Vec<Level<'a>> {
+    let project = project.and_then(|project| policy.projects.get(project));
+    let project = project.map(|project| Level {
         origin: SettingOrigin::Project,
         defaults: &project.spec.defaults,
     });
@@ -100,7 +103,7 @@ pub fn changed(
     change: SpecChange<'_>,
     owner: Option<&OwnerChain>,
     policy: &Policy,
-    project: &Name,
+    project: Option<&UniqueName>,
 ) -> Result<Completed, Problem> {
     let is_child = owner.is_some_and(|owner| owner.links().len() > 1);
     let asker = if is_child {
@@ -113,7 +116,9 @@ pub fn changed(
     } else {
         Asker::Person
     };
-    let levels = levels(policy, project);
+    // Who writes a later project of that name has no say in what an earlier one left behind.
+    let project = project.filter(|project| policy.has(PolicyKind::Project, project));
+    let levels = levels(policy, project.map(|project| &project.name));
     rewrite(stored, change, asker, &levels).map_err(Problem::unprocessable)
 }
 
