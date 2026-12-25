@@ -41,6 +41,7 @@ macro_rules! ops {
                 scope: OpScope::$scope,
                 body: <$body as Payload>::KIND,
                 reply: <$reply as Payload>::KIND,
+                shows_object: <$reply as Payload>::HAS_OBJECT,
                 summary: $summary,
                 query_schema: json_schema::<$query>,
                 request_schema: <$body as Payload>::schema,
@@ -70,6 +71,7 @@ const COMMON: OpSpec = OpSpec {
     scope: OpScope::Local,
     body: PayloadKind::Empty,
     reply: PayloadKind::Empty,
+    shows_object: false,
     success: 200,
     summary: "",
     query_schema: json_schema::<NoQuery>,
@@ -87,10 +89,8 @@ const SPEC_USES: &[Privilege] = &[
     Privilege::NodeTarget,
 ];
 
-/// What a changed spec can name, and `vm.credentials` if it changes who gets into the guest. The
-/// answer has the whole VM, so it takes `vm.read` as well.
+/// What a changed spec can name, and `vm.credentials` if it changes who gets into the guest.
 const CHANGE_USES: &[Privilege] = &[
-    Privilege::VmRead,
     Privilege::VmCredentials,
     Privilege::ImageUse,
     Privilege::VolumeUse,
@@ -188,7 +188,7 @@ ops! {
 
     VM_UNLOCK: "vm.unlock" Post "/v1/vms/{vm}/unlock"
         (VmPath, ProjectQuery, NoBody) -> Vm
-        [VmUnlock, Vm, Never, Host] { uses: &[Privilege::VmRead] }
+        [VmUnlock, Vm, Never, Host]
         "Release the lock of an operation that is stuck";
 
     VM_CLONE: "vm.clone" Post "/v1/vms/{vm}/clone"

@@ -286,6 +286,9 @@ impl Call {
     }
 
     /// Asks [`authorize`] and tells nobody. Only for operations that have a privilege.
+    ///
+    /// Every decision about a target comes through here, so nobody gets an answer with an object
+    /// that he may not read, and nobody hears about it from an earlier refusal either.
     fn judge(
         &self,
         spec: &'static OpSpec,
@@ -302,11 +305,13 @@ impl Call {
             let detail = format!("{} is not about a {}", spec.id, target.kind);
             Problem::new(ProblemCode::Internal, detail)
         })?;
-        let uses: Vec<_> = (also.uses.iter())
-            .map(|(privilege, target)| Use {
-                privilege: *privilege,
-                target,
-            })
+        let named = also
+            .uses
+            .iter()
+            .map(|(privilege, target)| (*privilege, target));
+        let uses: Vec<_> = named
+            .chain(spec.reads().map(|privilege| (privilege, target)))
+            .map(|(privilege, target)| Use { privilege, target })
             .collect();
         let manager = self.manager()?;
         let request = AccessRequest {

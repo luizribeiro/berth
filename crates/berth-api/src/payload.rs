@@ -20,6 +20,9 @@ pub const MAX_JSON_BODY: usize = 1 << 20;
 pub trait Payload {
     const KIND: PayloadKind = PayloadKind::Json;
 
+    /// Whether it has a whole object, as somebody who reads that object gets it.
+    const HAS_OBJECT: bool = false;
+
     fn schema(generator: &mut SchemaGenerator) -> Option<Schema>;
 }
 

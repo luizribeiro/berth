@@ -6908,7 +6908,10 @@
         "x-berth-guest": "never",
         "x-berth-privilege": "access.modify",
         "x-berth-runs-on": "home",
-        "x-berth-target": "access"
+        "x-berth-target": "access",
+        "x-berth-uses": [
+          "access.read"
+        ]
       }
     },
     "/v1/access/devices": {
@@ -7185,7 +7188,10 @@
         "x-berth-guest": "never",
         "x-berth-privilege": "key.manage",
         "x-berth-runs-on": "home",
-        "x-berth-target": "key"
+        "x-berth-target": "key",
+        "x-berth-uses": [
+          "key.read"
+        ]
       }
     },
     "/v1/access/effective": {
@@ -7531,6 +7537,7 @@
         "x-berth-runs-on": "home",
         "x-berth-target": "grant",
         "x-berth-uses": [
+          "grant.read",
           "grant.bind"
         ]
       }
@@ -7809,7 +7816,10 @@
         "x-berth-guest": "never",
         "x-berth-privilege": "access.modify",
         "x-berth-runs-on": "home",
-        "x-berth-target": "access"
+        "x-berth-target": "access",
+        "x-berth-uses": [
+          "access.read"
+        ]
       }
     },
     "/v1/access/keys/{key}/revoke": {
@@ -8134,7 +8144,10 @@
         "x-berth-guest": "never",
         "x-berth-privilege": "project.modify",
         "x-berth-runs-on": "home",
-        "x-berth-target": "project"
+        "x-berth-target": "project",
+        "x-berth-uses": [
+          "project.read"
+        ]
       }
     },
     "/v1/access/roles": {
@@ -8411,7 +8424,10 @@
         "x-berth-guest": "never",
         "x-berth-privilege": "access.modify",
         "x-berth-runs-on": "home",
-        "x-berth-target": "access"
+        "x-berth-target": "access",
+        "x-berth-uses": [
+          "access.read"
+        ]
       }
     },
     "/v1/access/tokens": {
@@ -8688,7 +8704,10 @@
         "x-berth-guest": "never",
         "x-berth-privilege": "key.manage",
         "x-berth-runs-on": "home",
-        "x-berth-target": "key"
+        "x-berth-target": "key",
+        "x-berth-uses": [
+          "key.read"
+        ]
       }
     },
     "/v1/access/users": {
@@ -8965,7 +8984,10 @@
         "x-berth-guest": "never",
         "x-berth-privilege": "access.modify",
         "x-berth-runs-on": "home",
-        "x-berth-target": "access"
+        "x-berth-target": "access",
+        "x-berth-uses": [
+          "access.read"
+        ]
       }
     },
     "/v1/audit": {
@@ -9669,7 +9691,10 @@
         "x-berth-guest": "never",
         "x-berth-privilege": "relay.modify",
         "x-berth-runs-on": "home",
-        "x-berth-target": "relay"
+        "x-berth-target": "relay",
+        "x-berth-uses": [
+          "relay.read"
+        ]
       }
     },
     "/v1/fleet/roster": {
@@ -10102,6 +10127,7 @@
         "x-berth-runs-on": "any",
         "x-berth-target": "image",
         "x-berth-uses": [
+          "image.read",
           "storage.use"
         ]
       }
@@ -10241,6 +10267,7 @@
         "x-berth-runs-on": "any",
         "x-berth-target": "image",
         "x-berth-uses": [
+          "image.read",
           "storage.use"
         ]
       }
@@ -11020,7 +11047,10 @@
         "x-berth-guest": "never",
         "x-berth-privilege": "fleet.modify",
         "x-berth-runs-on": "home",
-        "x-berth-target": "node"
+        "x-berth-target": "node",
+        "x-berth-uses": [
+          "node.read"
+        ]
       }
     },
     "/v1/nodes/{node}/settings": {
@@ -11170,7 +11200,10 @@
         "x-berth-guest": "never",
         "x-berth-privilege": "node.modify",
         "x-berth-runs-on": "host",
-        "x-berth-target": "node"
+        "x-berth-target": "node",
+        "x-berth-uses": [
+          "node.read"
+        ]
       }
     },
     "/v1/openapi.json": {
@@ -11836,7 +11869,10 @@
         "x-berth-guest": "never",
         "x-berth-privilege": "storage.modify",
         "x-berth-runs-on": "any",
-        "x-berth-target": "storage"
+        "x-berth-target": "storage",
+        "x-berth-uses": [
+          "storage.read"
+        ]
       }
     },
     "/v1/version": {
@@ -13282,6 +13318,7 @@
         "x-berth-runs-on": "any",
         "x-berth-target": "volume",
         "x-berth-uses": [
+          "volume.read",
           "storage.use"
         ]
       }

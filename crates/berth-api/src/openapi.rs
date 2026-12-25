@@ -80,8 +80,9 @@ fn operation(op: &OpSpec, generator: &mut SchemaGenerator) -> Value {
             OpScope::Fanout => "all",
         },
     });
-    if !op.uses.is_empty() {
-        operation["x-berth-uses"] = json!(op.uses);
+    let uses: Vec<_> = op.reads().iter().chain(op.uses).copied().collect();
+    if !uses.is_empty() {
+        operation["x-berth-uses"] = json!(uses);
     }
     if let Some((target, privilege)) = op.alternate {
         operation["x-berth-alternate"] = json!({ "target": target, "privilege": privilege });

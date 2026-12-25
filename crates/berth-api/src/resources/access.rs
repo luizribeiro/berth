@@ -159,4 +159,4 @@ berth_types::keyed_enum!(PeerKind {
     Unknown => "unknown",
 } else Unknown);
 
-json_payload!(EffectiveAccess, WhoAmI);
+json_payload!(EffectiveAccess, RevokedKey, WhoAmI);

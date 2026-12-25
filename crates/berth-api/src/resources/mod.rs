@@ -162,9 +162,19 @@ macro_rules! generic_payload {
     };
 }
 
-generic_payload!(Applied, List, PutKey, PutRequest);
+generic_payload!(List, PutKey, PutRequest);
+
+impl<T: JsonSchema + Payload> Payload for Applied<T> {
+    const HAS_OBJECT: bool = T::HAS_OBJECT;
+
+    fn schema(generator: &mut schemars::SchemaGenerator) -> Option<schemars::Schema> {
+        payload::json_schema::<Self>(generator)
+    }
+}
 
 impl<S: JsonSchema, T: JsonSchema> Payload for Resource<S, T> {
+    const HAS_OBJECT: bool = true;
+
     fn schema(generator: &mut schemars::SchemaGenerator) -> Option<schemars::Schema> {
         payload::json_schema::<Self>(generator)
     }

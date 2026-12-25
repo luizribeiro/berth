@@ -4,6 +4,8 @@ use berth_api::{
     AuthKind, ImagePath, Method, OPS, OpScope, OpSpec, PayloadKind, VmPath, find, ops,
 };
 use berth_auth::{GuestExposure, Privilege, TargetKind};
+use schemars::SchemaGenerator;
+use serde_json::Value;
 
 fn placeholders(path: &str) -> Vec<&str> {
     path.split('/')
@@ -190,6 +192,61 @@ fn a_spec_is_checked_for_everything_it_names() {
             assert!(op.uses.contains(&privilege), "{op:?} {privilege}");
         }
     }
+}
+
+#[test]
+fn a_change_that_shows_an_object_takes_the_right_to_read_it() {
+    let reads: Vec<_> = (OPS.iter())
+        .filter_map(|op| Some(format!("{} {}", op.id, op.reads()?)))
+        .collect();
+    assert_eq!(
+        reads,
+        [
+            "vm.put vm.read",
+            "vm.patch vm.read",
+            "vm.unlock vm.read",
+            "image.put image.read",
+            "image.import image.read",
+            "volume.put volume.read",
+            "storage.put storage.read",
+            "node.put node.read",
+            "node.settings.put node.read",
+            "project.put project.read",
+            "user.put access.read",
+            "group.put access.read",
+            "role.put access.read",
+            "acl.put access.read",
+            "grant.put grant.read",
+            "token.put key.read",
+            "device.put key.read",
+            "relay.put relay.read",
+        ]
+    );
+    for op in OPS.iter().filter(|op| op.method == Method::Put) {
+        assert!(op.reads().is_some(), "{op:?}");
+    }
+}
+
+/// Every type of answer says for itself whether it has an object, which is easy to forget.
+#[test]
+fn an_answer_with_an_object_says_so() {
+    let mut silent = BTreeSet::new();
+    for op in OPS.iter().filter(|op| op.method != Method::Get) {
+        let mut generator = SchemaGenerator::default();
+        let Some(reply) = (op.response_schema)(&mut generator).map(Value::from) else {
+            continue;
+        };
+        let has = |schema: &Value, field| schema["properties"].get(field).is_some();
+        let schemas = generator.take_definitions(true);
+        let has_object = (schemas.values().chain([&reply]))
+            .any(|schema| has(schema, "metadata") && has(schema, "spec"));
+        assert!(has_object || !op.shows_object, "{op:?}");
+        if has_object && !op.shows_object {
+            silent.insert(reply["$ref"].as_str().unwrap_or_default().to_owned());
+        }
+    }
+    // Whoever makes a VM hears only what he asked for.
+    assert_eq!(silent, ["#/$defs/VmCreated".to_owned()].into());
 }
 
 #[test]

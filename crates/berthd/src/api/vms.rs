@@ -132,7 +132,7 @@ async fn power(call: Call, query: PowerQuery, verb: PowerVerb) -> Result<Operati
 }
 
 async fn unlock(call: Call, _: VmPath, _: ProjectQuery, _: NoBody) -> Result<Vm, Problem> {
-    let permit = call.permit_shown().await?;
+    let permit = call.permit_found().await?;
     let vm = call.deps().late.vms()?.unlock(&permit).await?;
     Ok(redacted(&call, vm, permit.target()))
 }
@@ -170,23 +170,6 @@ fn merge(target: &mut Value, patch: Value) {
 }
 
 impl Call {
-    /// For an operation that answers with the VM.
-    async fn permit_shown(&self) -> Result<Permit, Problem> {
-        let target = self.found()?;
-        let reads = [(Privilege::VmRead, target.clone())];
-        self.permit(target, Also::uses(&reads)).await
-    }
-
-    /// Like [`Self::screen`], for a change. Even what is wrong with one tells about the VM.
-    async fn screen_change(&self) -> Result<(), Problem> {
-        let target = self.found()?;
-        self.screen(target).await?;
-        if self.has(Privilege::VmRead, target) {
-            return Ok(());
-        }
-        self.permit_shown().await.map(drop)
-    }
-
     async fn current(&self) -> Result<Vm, Problem> {
         let id = self.found()?.vm.map(|id| id.to_string());
         let vms = self.deps().late.vms()?.list(self.principal()?).await?;
@@ -228,7 +211,6 @@ impl Call {
         if names_user_data || !new.same_credentials(current) {
             uses.push((Privilege::VmCredentials, target.clone()));
         }
-        uses.push((Privilege::VmRead, target.clone()));
         let permit = self.permit(target, Also::uses(&uses)).await;
         // Whoever writes back what a look has shown does not know that something is missing.
         if has_user_data(current)
@@ -259,7 +241,7 @@ impl Call {
         for attempt in 1.. {
             let current = self.current().await?;
             let permit = if options.release {
-                self.permit_shown().await?
+                self.permit_found().await?
             } else {
                 let new = new(&current)?;
                 self.permit_change(&current.spec, &new, names_user_data)
@@ -291,7 +273,7 @@ async fn put(call: Call, _: VmPath, query: PutQuery, vm: PutVm) -> Result<Applie
     if !query.release {
         validated(&vm)?;
     }
-    call.screen_change().await?;
+    call.screen(call.found()?).await?;
     let options = call.put_options(&query)?;
     let vms = call.deps().late.vms()?;
     let apply = |permit: Permit, options| {
@@ -309,7 +291,8 @@ async fn patch(
     query: PutQuery,
     patch: PatchVm,
 ) -> Result<Applied<Vm>, Problem> {
-    call.screen_change().await?;
+    // Even what is wrong with a change tells about the VM.
+    call.screen(call.found()?).await?;
     let options = call.put_options(&query)?;
     let patched = |current: &Vm| {
         let mut spec = serde_json::to_value(&current.spec).map_err(internal)?;

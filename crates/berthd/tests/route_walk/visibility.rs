@@ -1,13 +1,15 @@
 //! What somebody hears about things that are none of their business.
 
-use berth_api::{List, OpScope, Operation, Verdict, Vm, VmCreated, ops};
+use std::collections::BTreeSet;
+
+use berth_api::{List, Method, OPS, OpScope, Operation, Verdict, Vm, VmCreated, ops};
 use berth_auth::{DenyCode, PolicySpec, Principal, Privilege, RoleSpec};
 use berth_service::FleetService as _;
 use berth_types::VmId;
 use http::StatusCode;
 use serde_json::{Value, json};
 
-use crate::world::{Caller, SECRET, World, acl, name, request, root, user};
+use crate::world::{Caller, SECRET, World, acl, is_unwritten, name, request, root, user};
 
 /// The answer without what every answer has of its own.
 fn text(mut body: Value) -> String {
@@ -343,6 +345,52 @@ async fn every_decision_is_in_the_log() {
             .acl
             .contains_key(&name("alice"))
     );
+}
+
+/// Whoever may do everything except look at an object may not change it either: the answer has the
+/// object.
+#[tokio::test(flavor = "multi_thread")]
+async fn no_object_is_shown_to_whoever_changes_it() {
+    let world = World::new().await;
+    let web = world.vm("web").await;
+    let oscar = Caller::ForeignOperator;
+    let may_all_but = |missing: Option<Privilege>| {
+        let all = Privilege::ALL.iter().copied();
+        let fits = |privilege: &Privilege| privilege.fits_a_role() && Some(*privilege) != missing;
+        let role = RoleSpec {
+            privileges: all.filter(fits).collect(),
+            ..RoleSpec::default()
+        };
+        world.fleet.put("most", &PolicySpec::Role(role));
+    };
+    may_all_but(None);
+    world.fleet.put("most", &acl("/", user("oscar"), "most"));
+    let changes = OPS.iter().filter_map(|op| Some((*op, op.reads()?)));
+    let mut kinds = BTreeSet::new();
+    for (op, read) in changes {
+        kinds.insert(op.target.to_string());
+        may_all_but(Some(read));
+        for dry_run in [false, true] {
+            let mut change = world.call(op, &web);
+            if dry_run && op.method == Method::Put {
+                let uri = change.uri().to_string();
+                let and = if uri.contains('?') { '&' } else { '?' };
+                *change.uri_mut() = format!("{uri}{and}dryRun=true").parse().unwrap();
+            }
+            let refused = world.ask(oscar, op, change).await;
+            assert_eq!(refused.status, StatusCode::FORBIDDEN, "{op:?}");
+            let detail = refused.body["detail"].as_str().unwrap();
+            assert!(detail.starts_with(read.key()), "{op:?}: {detail}");
+        }
+        may_all_but(None);
+        let done = world.ask(oscar, op, world.call(op, &web)).await;
+        assert!(
+            done.status != StatusCode::FORBIDDEN || is_unwritten(&done),
+            "{op:?}: {}",
+            done.body
+        );
+    }
+    assert_eq!(kinds.len(), 10, "{kinds:?}");
 }
 
 /// The answer to a change has the whole VM, and so has what is wrong with a changed spec.

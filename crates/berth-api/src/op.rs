@@ -66,6 +66,8 @@ pub struct OpSpec {
     pub scope: OpScope,
     pub body: PayloadKind,
     pub reply: PayloadKind,
+    /// Whether the reply has the object that the operation is about.
+    pub shows_object: bool,
     pub success: u16,
     pub summary: &'static str,
     pub path_schemas: PathSchemaFn,
@@ -92,6 +94,18 @@ impl OpSpec {
             Method::Post => self.id == "image.import",
             Method::Get => false,
         }
+    }
+
+    /// The right that a change takes besides its own because the answer has the whole object. To
+    /// change something is not to see it.
+    pub fn reads(&self) -> Option<Privilege> {
+        if self.method == Method::Get || !self.shows_object {
+            return None;
+        }
+        let mut looks = crate::OPS.iter().filter(|op| op.method == Method::Get);
+        looks
+            .find(|op| op.shows_object && op.target == self.target)?
+            .privilege
     }
 
     /// `None` when the operation is never about that kind.
