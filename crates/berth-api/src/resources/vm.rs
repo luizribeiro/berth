@@ -1,5 +1,6 @@
 use std::{collections::BTreeMap, net::SocketAddrV4};
 
+use berth_caps::CpuLabel;
 use berth_fleet_core::Decision;
 use berth_spec::{AbiPin, VmPhase, VmSpec};
 use berth_types::{
@@ -47,6 +48,7 @@ impl Vm {
             lock: None,
             conditions: Vec::new(),
             missing: Vec::new(),
+            cpu: None,
             user_data_digest: None,
             origins: Origins::default(),
             abi: None,
@@ -100,6 +102,9 @@ pub struct VmStatus {
     pub conditions: Vec<Condition>,
     /// What VMs usually have, and this one does without. It is no fault, and the VM runs.
     pub missing: Vec<MissingCapability>,
+    /// The processor of the node, if the guest sees all of it. A VM that runs may have been started
+    /// with another `cpu.model` than its spec has now.
+    pub cpu: Option<CpuLabel>,
     /// Changes with the user data. Nobody can check a guess with it, or compare two VMs, because each
     /// VM has a secret key for it.
     pub user_data_digest: Option<Blake3>,

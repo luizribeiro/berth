@@ -9,7 +9,7 @@ use berth_caps::Cap;
 use berth_node_core::starts_again;
 use berth_ops::host_problem;
 use berth_privd_proto::{ActiveState, CoreRequest, ExitRecord, HostReply, RefusalKind, UnitState};
-use berth_spec::{RunStrategy, VmPhase};
+use berth_spec::{CpuModel, RunStrategy, VmPhase};
 use berth_store::{Expect, Versioned};
 use berth_types::{DeviceSlot, Incarnation, UnixMillis, VmId};
 
@@ -156,6 +156,7 @@ impl Node {
         } else {
             None
         };
+        let in_use = earlier.map_or(&definition.spec, |earlier| &earlier.spec);
         let status = VmStatus {
             phase,
             desired_power: row.desired_power,
@@ -194,6 +195,7 @@ impl Node {
             lock: row.lock,
             conditions,
             missing: self.missing(definition, earlier),
+            cpu: (*in_use.cpu_model() == CpuModel::Host).then(|| self.platform.cpu.clone()),
             user_data_digest: user_data_digest(&row.digest_key, &definition.spec),
             abi: definition.abi.clone(),
             origins: definition.origins.clone(),

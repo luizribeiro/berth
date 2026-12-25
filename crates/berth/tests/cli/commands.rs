@@ -571,6 +571,23 @@ async fn a_node_says_what_it_can_do_and_why_not_more() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_vm_with_the_processor_of_its_node_says_which_that_is() {
+    let show = async |model: &str, cpu: Value| {
+        let mut vm = vm();
+        vm["spec"]["cpu"]["model"] = json!(model);
+        vm["status"]["cpu"] = cpu;
+        let node = Node::start(move |_| ok(&vm));
+        let shown = node.ok(&["vm", "show", "web"]).await;
+        line(&shown, "cpu type ").to_owned()
+    };
+    let cpu = json!({ "name": "Cortex-A72", "commonTypes": [], "aes": false });
+    assert_eq!(show("host", cpu.clone()).await, "host: Cortex-A72, no AES");
+    // It runs with the old type until it restarts.
+    assert_eq!(show("EPYC-v4", cpu).await, "EPYC-v4");
+    assert_eq!(show("EPYC-v4", Value::Null).await, "EPYC-v4");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn the_processors_of_a_fleet_can_be_compared() {
     let compare = async |others: &[Value]| {
         let mut items = vec![replies::node()];
@@ -655,6 +672,7 @@ async fn values_that_nobody_chose_say_where_they_come_from() {
             "onExpire": "delete", "ttlSeconds": 60, "protected": false,
         });
         vm["status"]["expiresAt"] = 1_700_000_000_000_u64.into();
+        vm["status"]["cpu"] = json!({ "name": "Cortex-A76", "commonTypes": [], "aes": true });
         vm["status"]["origins"] = json!({
             "cpu.vcpus": { "from": "builtIn" }, "cpu.model": { "from": "builtIn" },
             "nics": { "from": "builtIn" }, "nics.lan.reach": { "from": "builtIn" },
@@ -669,7 +687,7 @@ async fn values_that_nobody_chose_say_where_they_come_from() {
     let shown = node.ok(&["vm", "show", "web"]).await;
     for (name, value) in [
         ("vcpus", "2 (default of berth)"),
-        ("cpu type", "host (default of berth)"),
+        ("cpu type", "host: Cortex-A76 (default of berth)"),
         ("memory", "2048 MiB"),
         ("network", "user (lan) (default of berth)"),
         ("reaches", "the internet (default of berth)"),

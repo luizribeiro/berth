@@ -50,7 +50,7 @@ pub fn vm() -> Value {
                 "host": "127.0.0.1:40022", "guestPort": 22,
             }],
             "pendingRestart": [], "expiresAt": null, "lock": null, "conditions": [],
-            "missing": [], "userDataDigest": null, "abi": null,
+            "missing": [], "userDataDigest": null, "abi": null, "cpu": null,
         }),
     );
     vm["metadata"]["id"] = VM.into();

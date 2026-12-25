@@ -70,6 +70,7 @@ pub fn vm(id: VmId, vm_name: &Name, host: NodeId) -> Vm {
             lock: None,
             conditions: Vec::new(),
             missing: Vec::new(),
+            cpu: None,
             user_data_digest: None,
             abi: None,
             origins: Origins::default(),

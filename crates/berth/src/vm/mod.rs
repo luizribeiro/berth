@@ -14,12 +14,13 @@ use berth_api::{
     PowerQuery, ProblemCode, ProjectQuery, Vm, VmPath, ops,
 };
 use berth_client::{Client, ClientError};
-use berth_spec::{RunStrategy, VmSpec};
+use berth_spec::{CpuModel, RunStrategy, VmSpec};
 use berth_types::{CutBy, Name, NetworkName, OnExpire, Reach, SettingOrigin, VmRef};
 
 use crate::{
     app::App,
     history::print_operation,
+    node,
     output::{self, Format, Row},
     parse::{self, LabelOptions},
 };
@@ -375,6 +376,15 @@ fn memory(spec: &VmSpec) -> String {
     mib.map(|mib| format!("{mib} MiB")).unwrap_or_default()
 }
 
+/// With the type `host`, a guest sees the processor of its node, whichever that is.
+fn cpu_type(vm: &Vm) -> Option<String> {
+    let model = vm.spec.cpu.model.as_ref()?;
+    Some(match (model, &vm.status.cpu) {
+        (CpuModel::Host, Some(cpu)) => format!("host: {}", node::describe(cpu)),
+        _ => model.to_string(),
+    })
+}
+
 /// Whether the guest may run VMs of its own. The spec says what the next start gives it, and a VM that
 /// runs still has what it was started with.
 fn nesting(vm: &Vm) -> &'static str {
@@ -437,8 +447,7 @@ fn lines(vm: &Vm) -> Vec<(&'static str, String)> {
     let mut add = |name, value: Option<String>| lines.extend(value.map(|value| (name, value)));
     let vcpus = spec.cpu.vcpus.map(|vcpus| vcpus.to_string());
     add("vcpus", from("cpu.vcpus", vcpus));
-    let model = spec.cpu.model.as_ref().map(ToString::to_string);
-    add("cpu type", from("cpu.model", model));
+    add("cpu type", from("cpu.model", cpu_type(vm)));
     add(
         "VMs inside",
         from("cpu.nested", Some(nesting(vm).to_owned())),

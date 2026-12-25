@@ -295,6 +295,22 @@ async fn the_vmm_that_runs_a_vm_says_what_it_can_do() {
 }
 
 #[tokio::test]
+async fn a_vm_shows_the_processor_that_its_guest_was_started_with() {
+    let world = World::new();
+    let node = world.boot().await;
+    let vm = id(&node.create("web", json!({})).await);
+    let sees = node.settled(vm, VmPhase::Running).await.status.cpu;
+    assert!(!sees.as_ref().unwrap().name.is_empty());
+    let changed = node.patch(vm, a_named_cpu(), WriteOptions::default()).await;
+    let status = changed.unwrap().object.status;
+    assert_eq!(status.pending_restart, ["cpu.model"]);
+    assert_eq!(status.cpu, sees);
+    node.try_power(vm, PowerVerb::Stop, false).await.unwrap();
+    let stopped = node.settled(vm, VmPhase::Stopped).await;
+    assert_eq!(stopped.status.cpu, None);
+}
+
+#[tokio::test]
 async fn a_host_that_lost_something_says_so_before_a_start() {
     let world = World::new();
     let node = world.boot().await;

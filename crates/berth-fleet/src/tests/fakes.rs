@@ -240,6 +240,7 @@ impl Fake {
                 lock: None,
                 conditions: Vec::new(),
                 missing: Vec::new(),
+                cpu: None,
                 origins: Origins::default(),
                 user_data_digest: None,
                 abi: None,
