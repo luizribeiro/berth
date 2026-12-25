@@ -382,6 +382,72 @@ async fn a_vm_ends_when_its_time_is_up() {
     assert!(reaped.target.contains(&vm.to_string()));
 }
 
+/// The VM of a guest, which takes its time.
+async fn slow_child(node: &Node, called: &str) -> VmId {
+    let slow = json!({
+        "ttlSeconds": 3600, "onExpire": "delete", "stop": { "gracefulTimeoutSeconds": 3000 },
+    });
+    let vm = id(&node.create(called, slow).await);
+    node.settled(vm, VmPhase::Running).await;
+    let parent = node.new_id();
+    node.rewrite(vm, move |row| {
+        let links = row["chain"]["links"].as_array_mut().unwrap();
+        let mut root = links[0].clone();
+        root["vm"] = json!(parent);
+        links[0]["grant"] = json!("agents");
+        links.insert(0, root);
+    })
+    .await;
+    vm
+}
+
+#[tokio::test]
+async fn a_slow_end_adds_at_most_a_minute_to_what_a_grant_allows() {
+    let world = World::new();
+    let node = world.boot().await;
+    let (reaped, stopped) = (
+        slow_child(&node, "reaped").await,
+        slow_child(&node, "stopped").await,
+    );
+    let slow = json!({ "stop": { "gracefulTimeoutSeconds": 3000 } });
+    let own = id(&node.create("own", slow).await);
+    node.settled(own, VmPhase::Running).await;
+    let patience = |vm: VmId| {
+        let requests = world.host.fake.requests();
+        let graceful = requests.iter().find_map(|request| match request {
+            HostRequest::Core(CoreRequest::Unit {
+                verb: UnitVerb::Stop { graceful },
+                vm: of,
+                ..
+            }) if *of == vm => Some(graceful.0),
+            _ => None,
+        });
+        graceful.unwrap()
+    };
+
+    world.clock.pass(Millis(3_500_000));
+    for vm in [stopped, own] {
+        let permit = node.on("vm.stop", vm).await;
+        let options = PowerOptions {
+            graceful: Some(Millis(100_000_000)),
+            ..PowerOptions::default()
+        };
+        let stop = node.vms.power(&permit, PowerVerb::Stop, options).await;
+        assert_eq!(node.finished(&stop.unwrap()).await.error, None);
+    }
+    // The time that the test takes itself is missing.
+    let left = patience(stopped);
+    assert!((100_000..=160_000).contains(&left), "{left}");
+    assert_eq!(patience(own), 100_000_000);
+
+    world.clock.pass(Millis(101_000));
+    node.eventually("the VMs of guests are gone", async || {
+        (node.vms.list(&node.admin()).await.unwrap().len() == 1).then_some(())
+    })
+    .await;
+    assert_eq!(patience(reaped), 60_000);
+}
+
 #[tokio::test]
 async fn a_vm_that_stays_is_stopped_when_its_time_is_up() {
     let world = World::new();

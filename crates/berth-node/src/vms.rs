@@ -63,7 +63,8 @@ impl Node {
         if verb == PowerVerb::Restart {
             self.check_restart(row)?;
         }
-        let wanted = power_op(vm, verb, patience(row, &options), None);
+        let graceful = patience(row, &options, self.deps.clock.now());
+        let wanted = power_op(vm, verb, graceful, None);
         if let Met::Does(running) = self.meet(&stored, &wanted).await? {
             return Ok(*running);
         }
@@ -85,10 +86,11 @@ impl Node {
             if matches!(verb, PowerVerb::Start | PowerVerb::Restart) {
                 node.hold_all(row)?;
             }
+            let graceful = patience(row, &options, node.deps.clock.now());
             match (verb, &unit) {
                 (PowerVerb::Reset, Some(unit)) => node.check_cap(unit, Cap::Reset)?,
                 (PowerVerb::Stop | PowerVerb::Restart, Some(unit)) if !is_system => {
-                    node.check_graceful(unit, patience(row, &options))?;
+                    node.check_graceful(unit, graceful)?;
                 }
                 _ => {}
             }
@@ -97,7 +99,7 @@ impl Node {
                 PowerVerb::Restart => node.refreshed(row, false, on_host)?,
                 _ => None,
             };
-            Ok(plan_power(row, verb, &options, next, is_up))
+            Ok(plan_power(row, verb, graceful, next, is_up))
         });
         match begun.await {
             // Another start can have begun while this one looked at the host.
@@ -144,11 +146,12 @@ impl Node {
         let write = write.permitted_by(permit);
         let vm = permit.vm_id()?;
         let mut expected = write.if_match.as_deref().map(version).transpose()?;
+        let clock = self.deps.clock.clone();
         let graceful = move |row: &VmRow| match power_off {
             true => Millis(0),
-            false => graceful(row.spec()),
+            false => row.patience(graceful(row.spec()), clock.now()),
         };
-        let deletion = move |row: &VmRow| {
+        let deletion = move |row: &VmRow, graceful| {
             let mut volumes = row.volumes();
             for volume in &mut volumes {
                 let mut disks = row.definition.disks.values();
@@ -156,7 +159,7 @@ impl Node {
             }
             VmOp::Delete {
                 vm,
-                graceful: graceful(row),
+                graceful,
                 volumes,
             }
         };
@@ -165,7 +168,8 @@ impl Node {
         let principal = permit.principal().cloned();
         check_protection(&stored.record, principal.as_ref())?;
         if expected.is_none_or(|expected| expected == stored.version) {
-            match self.meet(&stored, &deletion(&stored.record)).await? {
+            let wanted = deletion(&stored.record, graceful(&stored.record));
+            match self.meet(&stored, &wanted).await? {
                 Met::Does(running) => return Ok(*running),
                 // The end of the operation that gave way is a change of its own.
                 Met::Nobody(now) => expected = expected.map(|_| now),
@@ -179,10 +183,11 @@ impl Node {
             .begin(vm, expected, move |row| {
                 check_manager(row, &write)?;
                 check_protection(row, principal.as_ref())?;
+                let graceful = graceful(row);
                 if let Some(unit) = unit.filter(|_| !is_system) {
-                    node.check_graceful(&unit, graceful(row))?;
+                    node.check_graceful(&unit, graceful)?;
                 }
-                Ok(Change::from(deletion(row)))
+                Ok(Change::from(deletion(row, graceful)))
             })
             .await?;
         Ok(begun.operation)
@@ -219,11 +224,12 @@ fn check_power(row: &VmRow, verb: PowerVerb, is_up: bool, now: UnixMillis) -> Re
 }
 
 /// How long the guest may take to shut down. Without any time nobody asks it.
-fn patience(row: &VmRow, options: &PowerOptions) -> Millis {
+fn patience(row: &VmRow, options: &PowerOptions, now: UnixMillis) -> Millis {
     if options.force {
         return Millis(0);
     }
-    options.graceful.unwrap_or_else(|| graceful(row.spec()))
+    let wanted = options.graceful.unwrap_or_else(|| graceful(row.spec()));
+    row.patience(wanted, now)
 }
 
 fn power_op(vm: VmId, verb: PowerVerb, graceful: Millis, define: Option<Define>) -> VmOp {
@@ -244,7 +250,7 @@ fn power_op(vm: VmId, verb: PowerVerb, graceful: Millis, define: Option<Define>)
 fn plan_power(
     row: &mut VmRow,
     verb: PowerVerb,
-    options: &PowerOptions,
+    graceful: Millis,
     next: Option<Definition>,
     is_up: bool,
 ) -> Change {
@@ -277,7 +283,7 @@ fn plan_power(
         ..row.definition.since(Some(&before.definition))
     });
     let before = define.is_some().then_some(before);
-    let op = power_op(vm, verb, patience(row, options), define);
+    let op = power_op(vm, verb, graceful, define);
     row.desired_power = match verb {
         PowerVerb::Start | PowerVerb::Restart => DesiredPower::Running,
         PowerVerb::Stop => DesiredPower::Stopped,

@@ -19,6 +19,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::{operations::Change, origin};
 
+/// For a VM that a grant allowed, once its time is over.
+const LAST_CHANCE: Millis = Millis(60_000);
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct VmRow {
@@ -381,6 +384,18 @@ impl VmRow {
 
     pub fn is_over(&self, now: UnixMillis) -> bool {
         self.expires_at().is_some_and(|end| end <= now)
+    }
+
+    /// How long a guest gets to shut down that may take `wanted`. Whoever has a VM by a grant chose
+    /// that time itself, and the grant says how long the VM may live.
+    pub fn patience(&self, wanted: Millis, now: UnixMillis) -> Millis {
+        let is_limited = self.chain.is_child() && self.spec().deleted_after().is_some();
+        match self.expires_at().filter(|_| is_limited) {
+            Some(end) => {
+                wanted.min(Millis(end.0.saturating_sub(now.0)).saturating_add(LAST_CHANCE))
+            }
+            None => wanted,
+        }
     }
 
     /// For whoever wants to start it, or to change it to that.
