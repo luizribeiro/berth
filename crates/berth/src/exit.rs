@@ -1,0 +1,130 @@
+//! What the program tells its caller when something went wrong.
+
+use std::{fmt, process::ExitCode};
+
+use berth_api::ProblemCode;
+use berth_client::ClientError;
+
+use crate::output;
+
+/// Scripts can rely on these. clap also exits with 2 when it does not understand the arguments.
+const FAILED: u8 = 1;
+const USAGE: u8 = 2;
+const DENIED: u8 = 3;
+const NOT_FOUND: u8 = 4;
+const UNKNOWN_OUTCOME: u8 = 5;
+
+/// The arguments are well formed and make no sense.
+#[derive(Debug)]
+pub struct Usage(pub String);
+
+/// The object that a command is about does not exist.
+#[derive(Debug)]
+pub struct NotFound(pub String);
+
+/// Ends the program with this code. Whoever returns it has said why.
+#[derive(Debug)]
+pub struct Exit(pub u8);
+
+impl fmt::Display for Usage {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl fmt::Display for NotFound {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl fmt::Display for Exit {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "exit code {}", self.0)
+    }
+}
+
+impl std::error::Error for Usage {}
+impl std::error::Error for NotFound {}
+impl std::error::Error for Exit {}
+
+pub fn report(error: &anyhow::Error) -> ExitCode {
+    if output::is_closed_pipe(error) {
+        return ExitCode::SUCCESS;
+    }
+    if let Some(Exit(code)) = error.downcast_ref() {
+        return (*code).into();
+    }
+    output::warn(format!("{error:#}"));
+    if let Some(hint) = hint(error) {
+        output::hint(hint);
+    }
+    code(error).into()
+}
+
+fn hint(error: &anyhow::Error) -> Option<String> {
+    let error = error.downcast_ref::<ClientError>()?;
+    if matches!(error, ClientError::UnknownOutcome) {
+        return Some("it may have worked; look before you try again".to_owned());
+    }
+    error.problem()?.hint.clone()
+}
+
+fn code(error: &anyhow::Error) -> u8 {
+    if error.is::<Usage>() {
+        return USAGE;
+    }
+    if error.is::<NotFound>() {
+        return NOT_FOUND;
+    }
+    let Some(error) = error.downcast_ref::<ClientError>() else {
+        return FAILED;
+    };
+    if matches!(error, ClientError::Timeout | ClientError::UnknownOutcome) {
+        return UNKNOWN_OUTCOME;
+    }
+    if error.is_denied() {
+        return DENIED;
+    }
+    match error.problem().map(|problem| problem.code) {
+        Some(ProblemCode::NotFound) => NOT_FOUND,
+        Some(ProblemCode::OutcomeUnknown | ProblemCode::Timeout) => UNKNOWN_OUTCOME,
+        _ => FAILED,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use anyhow::Context;
+    use berth_api::Problem;
+    use berth_transport::DialError;
+
+    use super::*;
+
+    #[test]
+    fn exit_codes_tell_what_kind_of_failure_it_was() {
+        let of = |code| {
+            let error = ClientError::from(Problem::new(code, "no"));
+            super::code(&anyhow::Error::from(error).context("reading the roster"))
+        };
+        assert_eq!(of(ProblemCode::Forbidden), DENIED);
+        assert_eq!(of(ProblemCode::Unauthenticated), DENIED);
+        assert_eq!(of(ProblemCode::NotFound), NOT_FOUND);
+        assert_eq!(of(ProblemCode::OutcomeUnknown), UNKNOWN_OUTCOME);
+        for failed in [
+            ProblemCode::NotImplemented,
+            ProblemCode::HostUnreachable,
+            ProblemCode::Unknown,
+        ] {
+            assert_eq!(of(failed), FAILED, "{failed}");
+        }
+        assert_eq!(code(&ClientError::Timeout.into()), UNKNOWN_OUTCOME);
+        assert_eq!(code(&ClientError::UnknownOutcome.into()), UNKNOWN_OUTCOME);
+        let refused = DialError::NotAdmitted("revoked".into());
+        assert_eq!(code(&ClientError::from(refused).into()), DENIED);
+        assert_eq!(code(&ClientError::from(DialError::Timeout).into()), FAILED);
+        assert_eq!(code(&anyhow::anyhow!("no")), FAILED);
+        let io: Result<(), _> = Err(std::io::Error::other("no"));
+        assert_eq!(code(&io.context("reading").unwrap_err()), FAILED);
+    }
+}

@@ -1,133 +1,110 @@
 //! The command line of berth. It only talks to the API, so it needs nothing of a node.
 
+mod app;
+mod exit;
 mod output;
-mod vm;
+mod parse;
 
-use std::{path::PathBuf, process::ExitCode, time::Duration};
+use std::{process::ExitCode, time::Duration};
 
-use anyhow::Context;
-use berth_api::ProblemCode;
-use berth_client::{Client, ClientError, ConnectOptions, ContextStore, SelectionInput, select};
+use anyhow::Context as _;
+use berth_auth::NodeRef;
 use berth_types::{InstanceName, Name};
-use clap::{Parser, Subcommand};
+use clap::{CommandFactory, Parser, Subcommand};
+use clap_complete::Shell;
 
+use app::App;
 use output::Format;
 
 #[derive(Parser)]
-#[command(name = "berth", version, about)]
+#[command(
+    name = "berth",
+    version,
+    about,
+    after_help = "Exit codes: 0 done, 1 failed, 2 not understood, 3 denied, 4 not found, \
+                  5 no answer in time or outcome unknown."
+)]
 struct Cli {
-    /// Use the fleet of this saved context.
-    #[arg(long, global = true, env = "BERTH_CONTEXT")]
-    context: Option<Name>,
-    /// Use the daemon that you run yourself under this name.
-    #[arg(long, global = true, env = "BERTH_INSTANCE")]
-    instance: Option<InstanceName>,
-    #[arg(long, short, global = true, value_enum, default_value_t)]
-    output: Format,
+    #[command(flatten)]
+    global: Global,
     #[command(subcommand)]
     command: Command,
 }
 
-#[derive(Subcommand)]
-enum Command {
-    /// Create, control and delete VMs.
-    #[command(subcommand)]
-    Vm(vm::Command),
+#[derive(Clone, Debug, clap::Args)]
+#[command(next_help_heading = "Global options")]
+pub struct Global {
+    /// Use the fleet of this saved context.
+    #[arg(long, global = true, env = "BERTH_CONTEXT", value_name = "NAME")]
+    context: Option<Name>,
+    /// Use the daemon that you run yourself under this name.
+    #[arg(long, global = true, env = "BERTH_INSTANCE", value_name = "NAME")]
+    instance: Option<InstanceName>,
+    /// Ask this node of the fleet, instead of the first one that answers.
+    #[arg(long, global = true, value_name = "NODE")]
+    via: Option<NodeRef>,
+    /// Reach the fleet through its relays only, never directly.
+    #[arg(
+        long,
+        global = true,
+        env = "BERTH_RELAY_ONLY",
+        value_parser = clap::builder::FalseyValueParser::new()
+    )]
+    relay_only: bool,
+    /// How long to wait for something to finish, such as 90s or 10m.
+    #[arg(long, global = true, value_parser = parse::duration, default_value = "5m")]
+    timeout: Duration,
+    #[arg(long, short, global = true, value_enum, default_value_t)]
+    output: Format,
 }
 
-/// Scripts can rely on these. clap exits with 2 when it does not understand the arguments.
-const FAILED: u8 = 1;
-const DENIED: u8 = 3;
-const NOT_FOUND: u8 = 4;
-const UNKNOWN_OUTCOME: u8 = 5;
+#[derive(Subcommand)]
+enum Command {
+    /// Show the version of this program and of the node that answers.
+    Version,
+    /// Print a completion script for your shell.
+    Completions { shell: Shell },
+}
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
-    let result = tokio::runtime::Builder::new_multi_thread()
+    let runtime = match tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
         .context("starting")
-        .and_then(|runtime| runtime.block_on(run(cli)));
+    {
+        Ok(runtime) => runtime,
+        Err(error) => return exit::report(&error),
+    };
+    let result = runtime.block_on(run(cli));
+    // A read from the terminal cannot be interrupted, and would keep the program alive.
+    runtime.shutdown_background();
     match result {
         Ok(()) => ExitCode::SUCCESS,
-        Err(error) => {
-            eprintln!("berth: {error:#}");
-            let problem = error.downcast_ref().and_then(ClientError::problem);
-            if let Some(hint) = problem.and_then(|problem| problem.hint.as_ref()) {
-                eprintln!("hint: {hint}");
-            }
-            exit_code(&error).into()
-        }
-    }
-}
-
-fn exit_code(error: &anyhow::Error) -> u8 {
-    let Some(error) = error.downcast_ref::<ClientError>() else {
-        return FAILED;
-    };
-    if matches!(error, ClientError::Timeout | ClientError::UnknownOutcome) {
-        return UNKNOWN_OUTCOME;
-    }
-    match error.problem().map(|problem| problem.code) {
-        Some(ProblemCode::Unauthenticated | ProblemCode::Forbidden) => DENIED,
-        Some(ProblemCode::NotFound) => NOT_FOUND,
-        Some(ProblemCode::OutcomeUnknown | ProblemCode::Timeout) => UNKNOWN_OUTCOME,
-        _ => FAILED,
+        Err(error) => exit::report(&error),
     }
 }
 
 async fn run(cli: Cli) -> anyhow::Result<()> {
-    let contexts = ContextStore::new(config_dir()?);
-    let selection = select(&SelectionInput::detect(
-        cli.context,
-        cli.instance,
-        &contexts,
-    )?)?;
-    let client = Client::connect(&selection, &contexts, ConnectOptions::default()).await?;
+    let app = App::new(cli.global)?;
     let result = match cli.command {
-        Command::Vm(command) => vm::run(&client, command, cli.output).await,
+        Command::Version => app::version(&app).await,
+        Command::Completions { shell } => {
+            let mut script = Vec::new();
+            clap_complete::generate(shell, &mut Cli::command(), "berth", &mut script);
+            output::raw(&script)
+        }
     };
-    client.close().await;
+    app.finish().await;
     result
 }
 
-fn config_dir() -> anyhow::Result<PathBuf> {
-    let absolute = |name| {
-        std::env::var_os(name)
-            .map(PathBuf::from)
-            .filter(|path| path.is_absolute())
-    };
-    let config = absolute("XDG_CONFIG_HOME")
-        .or_else(|| absolute("HOME").map(|home| home.join(".config")))
-        .context("neither XDG_CONFIG_HOME nor HOME is set")?;
-    Ok(config.join("berth"))
-}
-
-/// How long to wait for something that has no limit of its own.
-const PATIENCE: Duration = Duration::from_secs(300);
-
 #[cfg(test)]
 mod tests {
-    use berth_api::Problem;
-    use clap::CommandFactory;
-
     use super::*;
 
     #[test]
     fn the_arguments_are_consistent() {
         Cli::command().debug_assert();
-    }
-
-    #[test]
-    fn exit_codes_tell_what_kind_of_failure_it_was() {
-        let code = |code| {
-            let error = ClientError::from(Problem::new(code, "no"));
-            exit_code(&anyhow::Error::from(error))
-        };
-        assert_eq!(code(ProblemCode::Forbidden), DENIED);
-        assert_eq!(code(ProblemCode::NotFound), NOT_FOUND);
-        assert_eq!(code(ProblemCode::NotImplemented), FAILED);
-        assert_eq!(exit_code(&ClientError::Timeout.into()), UNKNOWN_OUTCOME);
-        assert_eq!(exit_code(&anyhow::anyhow!("no")), FAILED);
     }
 }

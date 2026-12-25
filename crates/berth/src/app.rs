@@ -1,0 +1,143 @@
+//! What every command needs: whom to talk to, and how to print.
+
+use std::{path::PathBuf, sync::OnceLock, time::Duration};
+
+use anyhow::Context as _;
+use berth_api::{NoBody, NoPath, NoQuery, ProblemCode, Version, ops};
+use berth_client::{
+    Client, ClientError, ConnectOptions, ContextStore, Selection, SelectionInput, select,
+};
+use berth_types::Name;
+use serde::Serialize;
+
+use crate::{
+    Global,
+    output::{self, Format},
+};
+
+/// How old a saved context may get before the next command brings it up to date.
+const CONTEXT_AGE: Duration = Duration::from_secs(60 * 60);
+/// How long that may delay the end of a command.
+const REFRESH_LIMIT: Duration = Duration::from_secs(5);
+
+pub struct App {
+    pub global: Global,
+    pub contexts: ContextStore,
+    client: OnceLock<Client>,
+}
+
+impl App {
+    pub fn new(global: Global) -> anyhow::Result<Self> {
+        let config = directory("XDG_CONFIG_HOME", ".config")?;
+        Ok(Self {
+            global,
+            contexts: ContextStore::new(config.join("berth")),
+            client: OnceLock::new(),
+        })
+    }
+
+    pub fn is_json(&self) -> bool {
+        self.global.output == Format::Json
+    }
+
+    pub fn selection(&self) -> Result<Selection, ClientError> {
+        select(&SelectionInput::detect(
+            self.global.context.clone(),
+            self.global.instance.clone(),
+            &self.contexts,
+        )?)
+    }
+
+    pub fn options(&self) -> ConnectOptions {
+        ConnectOptions {
+            relay_only: self.global.relay_only,
+            ..ConnectOptions::default()
+        }
+    }
+
+    pub async fn client(&self) -> Result<Client, ClientError> {
+        if let Some(client) = self.client.get() {
+            return Ok(client.clone());
+        }
+        let client = Client::connect(&self.selection()?, &self.contexts, self.options()).await?;
+        let client = match &self.global.via {
+            // Not the code of an object that is missing, which a script would take for its own.
+            Some(node) => (client.at(node).await).map_err(|error| match error.problem() {
+                Some(problem) if problem.code == ProblemCode::NotFound => {
+                    ClientError::Context(format!("--via: {problem}"))
+                }
+                _ => error,
+            })?,
+            None => client,
+        };
+        Ok(self.client.get_or_init(|| client).clone())
+    }
+
+    /// Ends the connections. Also stores what changed in the fleet, so this device still finds it
+    /// when the nodes that it knows are gone.
+    pub async fn finish(&self) {
+        let Some(client) = self.client.get() else {
+            return;
+        };
+        if let Some(name) = client.context().map(|context| &context.name)
+            && (self.contexts.age(name)).is_ok_and(|age| age > CONTEXT_AGE)
+        {
+            let refreshed = tokio::time::timeout(REFRESH_LIMIT, self.refresh(client, name));
+            // The next command tries again, unless a node offered a roster that must not be used.
+            if let Ok(Err(error @ (ClientError::Context(_) | ClientError::Reply(_)))) =
+                refreshed.await
+            {
+                output::warn(format!("the context {name} is unchanged: {error}"));
+            }
+        }
+        client.close().await;
+    }
+
+    pub async fn refresh(&self, client: &Client, context: &Name) -> Result<(), ClientError> {
+        let roster = client.roster().await?;
+        self.contexts.refresh(context, &roster)
+    }
+}
+
+/// A directory of the user, by the XDG rules.
+pub fn directory(variable: &str, below_home: &str) -> anyhow::Result<PathBuf> {
+    let absolute = |name| {
+        std::env::var_os(name)
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute())
+    };
+    absolute(variable)
+        .or_else(|| absolute("HOME").map(|home| home.join(below_home)))
+        .with_context(|| format!("neither {variable} nor HOME is set"))
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Versions {
+    client: &'static str,
+    /// Absent when no node answers.
+    server: Option<Version>,
+}
+
+pub async fn version(app: &App) -> anyhow::Result<()> {
+    let server = async {
+        let client = app.client().await?;
+        (client.call(&ops::VERSION_GET, NoPath {}, NoQuery {}, NoBody)).await
+    };
+    let server = server.await;
+    if let Err(error) = &server {
+        output::warn(format!("no version of a node: {error}"));
+    }
+    let versions = Versions {
+        client: env!("CARGO_PKG_VERSION"),
+        server: server.ok(),
+    };
+    if app.is_json() {
+        return output::json(&versions);
+    }
+    let mut lines = vec![("client", versions.client.to_owned())];
+    if let Some(server) = versions.server {
+        lines.push(("server", format!("{} (API {})", server.version, server.api)));
+    }
+    output::fields(&lines)
+}
