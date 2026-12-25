@@ -10,7 +10,7 @@ use std::{
 
 use berth_api::{AgentState, AgentStatus, Condition, Problem, StopReason};
 use berth_caps::Cap;
-use berth_host::ctl::{Closer, CtlClient, CtlEvent, CtlEvents};
+use berth_host::ctl::{CtlClient, CtlEvent, CtlEvents};
 use berth_privd_proto::{ExitRecord, UnitState};
 use berth_service::{Backend, GuestRefusals};
 use berth_spec::FieldError;
@@ -131,9 +131,9 @@ impl Node {
         let greets = Arc::clone(&greeted);
         let mut task = JoinSet::new();
         let host = self.deps.host.clone();
+        let closer = self.closers.of(vm);
         let node = Arc::downgrade(self);
         task.spawn(async move {
-            let closer = Closer::default();
             let (client, events) = loop {
                 let role = ClientRole::Controller;
                 match CtlClient::connect_with(host.clone(), vm, role, closer.clone()).await {

@@ -118,6 +118,8 @@ impl Target {
     }
 
     async fn connect(&self) -> io::Result<UnixStream> {
+        // Any connection can bring more to close.
+        self.closer.ready().await;
         (self.dial)().await
     }
 

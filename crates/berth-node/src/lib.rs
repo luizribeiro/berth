@@ -20,6 +20,7 @@ use std::{
 
 use berth_api::{Problem, ProblemCode};
 use berth_auth::{Principal, SystemAuthority};
+use berth_host::ctl::Closers;
 use berth_node_core::{Ledger, Origin};
 use berth_service::{Admission, Deps, VmService};
 use berth_types::{Blake3, OperationId, VmId};
@@ -56,6 +57,7 @@ pub async fn new(deps: Deps, authority: SystemAuthority) -> Result<NodeServices,
             last_advert: 0,
         }),
         changed: Arc::default(),
+        closers: Closers::default(),
         platform,
         deps,
         authority,
@@ -88,6 +90,7 @@ struct Node {
     state: Mutex<State>,
     /// Something ended or changed that the node may have to act on.
     changed: Arc<Notify>,
+    closers: Closers,
     authority: SystemAuthority,
 }
 

@@ -536,6 +536,28 @@ fn flood(to: impl AsFd) -> TcpStream {
 }
 
 #[tokio::test]
+async fn a_proxy_is_left_alone_while_its_descriptors_close() {
+    let stage = Stage::new().await;
+    let (_client, _events, mut proxy) = stage.connect().await;
+    let _peer = flood(&proxy.raw);
+    proxy.dropped().await;
+    let again = timeout(Duration::from_secs(1), stage.host.accept_ctl()).await;
+    assert!(again.is_err(), "it could send more over a new connection");
+}
+
+#[test]
+fn a_new_client_of_a_vm_waits_for_what_the_last_one_left() {
+    let vm = |number| VmId::new(UnixMillis(1), [number; 10]);
+    let closers = Closers::default();
+    let (socket, _peer) = lingering();
+    closers.of(vm(1)).close(socket.into());
+    let file = || tempfile::tempfile().unwrap().into();
+    (0..32).for_each(|_| closers.of(vm(1)).close(file()));
+    assert!(closers.of(vm(1)).is_full());
+    assert!(!closers.of(vm(2)).is_full());
+}
+
+#[tokio::test]
 async fn the_streams_of_a_vm_are_limited_together() {
     let closer = Closer::default();
     let before = open_files();

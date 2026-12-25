@@ -10,7 +10,7 @@ mod stream;
 mod tests;
 
 pub use client::{CtlClient, CtlError, CtlEvent};
-pub use fds::Closer;
+pub use fds::{Closer, Closers};
 pub use link::{FrameReader, FrameWriter, LinkError, read_first, split};
 pub use queue::CtlEvents;
 pub use stream::CtlStream;

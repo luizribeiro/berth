@@ -7,13 +7,15 @@
 //! change its options, and so which descriptors a read takes.
 
 use std::{
+    collections::BTreeMap,
     io::{self, IoSliceMut},
     mem::MaybeUninit,
     os::fd::OwnedFd,
-    sync::{Arc, OnceLock},
+    sync::{Arc, Mutex, OnceLock, PoisonError},
     thread,
 };
 
+use berth_types::VmId;
 use rustix::{
     cmsg_space,
     net::{
@@ -59,13 +61,32 @@ impl Closer {
         }
     }
 
-    fn close(&self, fd: OwnedFd) {
+    /// Whether anybody else has it, or something still waits in it.
+    fn is_needed(&self) -> bool {
+        let is_busy = |queue: &Queue| *queue.waiting.borrow() > 0;
+        Arc::strong_count(&self.0) > 1 || self.0.get().is_some_and(is_busy)
+    }
+
+    pub(super) fn close(&self, fd: OwnedFd) {
         let queue = self.0.get_or_init(start);
         queue.waiting.send_modify(|waiting| *waiting += 1);
         // It fails only if no thread could be started, and then the descriptor closes here.
         if queue.fds.send(fd).is_err() {
             queue.waiting.send_modify(|waiting| *waiting -= 1);
         }
+    }
+}
+
+/// The [`Closer`] of each VM. It outlives the clients of the VM, or its proxy would get another thread
+/// and another queue with every start.
+#[derive(Debug, Default)]
+pub struct Closers(Mutex<BTreeMap<VmId, Closer>>);
+
+impl Closers {
+    pub fn of(&self, vm: VmId) -> Closer {
+        let mut closers = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        closers.retain(|_, closer| closer.is_needed());
+        closers.entry(vm).or_default().clone()
     }
 }
 
