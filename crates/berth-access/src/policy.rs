@@ -15,7 +15,7 @@ use berth_service::{About as _, NamedPolicy, PolicyVerb, WriteOptions, policy_op
 use berth_types::{Generation, Labels, Name, UnixMillis, VmId};
 use tokio::sync::MutexGuard;
 
-use crate::{Access, grants::Meaning, internal, invalid};
+use crate::{Access, grants::Meaning, internal, invalid, projects::Cleared};
 
 pub fn unknown(kind: PolicyKind, name: &Name) -> Problem {
     Problem::new(ProblemCode::NotFound, format!("there is no {kind} {name}"))
@@ -418,24 +418,31 @@ impl Access {
         let (kind, name) = permit.policy()?;
         require(permit, kind, PolicyVerb::Delete)?;
         if kind != PolicyKind::Project {
-            return self.remove_now(permit, &options).await;
+            return self.remove_now(permit, &options, None).await;
         }
         // Two that delete the same project would open it for each other. This takes other nodes,
         // for which nobody who wants to revoke a key has to wait.
         let _clearing = self.clearing.lock().await;
         self.removal(permit, &options)?;
-        let ask = self.clear_project(name, options.dry_run).await?;
-        let removed = self.remove_now(permit, &options).await;
+        let cleared = self.clear_project(name, options.dry_run).await?;
+        let removed = self.remove_now(permit, &options, Some(&cleared)).await;
         // The change may be in the roster although something failed after that.
-        if self.roster()?.policy().projects.contains_key(name) {
-            self.reopen_project(&ask).await;
-        }
+        self.keep_project(&cleared).await?;
         removed
     }
 
-    async fn remove_now(&self, permit: &Permit, options: &WriteOptions) -> Result<(), Problem> {
+    async fn remove_now(
+        &self,
+        permit: &Permit,
+        options: &WriteOptions,
+        cleared: Option<&Cleared>,
+    ) -> Result<(), Problem> {
         let _changing = self.changing.lock().await;
-        match self.removal(permit, options)? {
+        let removal = self.removal(permit, options)?;
+        if let Some(cleared) = cleared {
+            cleared.check(&*self.roster()?, self.deps.clock.now())?;
+        }
+        match removal {
             Some(op) if !options.dry_run => self.submit(permit, op, options).await,
             _ => Ok(()),
         }

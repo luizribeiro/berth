@@ -1,6 +1,9 @@
 use std::{
     collections::BTreeMap,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 
 use async_trait::async_trait;
@@ -14,20 +17,45 @@ use berth_host::FakeEffects;
 use berth_hostfx::Paths;
 use berth_privd_proto::HostMode;
 use berth_service::{
-    AccessService as _, Backend, Deps, FleetService as _, Late, NamedPolicy, NodeConfig,
+    AccessService as _, Backend, Clock, Deps, FleetService as _, Late, NamedPolicy, NodeConfig,
     NodeIdentity, PolicyVerb, SomeServices, SystemClock, WriteOptions, policy_op,
     testing::{TestFleet, key},
 };
 use berth_store::Store;
-use berth_types::{DeviceId, Labels, Name, NodeId};
+use berth_types::{DeviceId, Labels, Millis, Name, NodeId, UnixMillis};
 use tempfile::TempDir;
 
 use crate::{Access, accounts::Accounts, projects::Holdings};
+
+/// The clock of the system, which a test can put forward.
+#[derive(Default)]
+pub struct TestClock {
+    system: SystemClock,
+    ahead: AtomicU64,
+}
+
+impl TestClock {
+    pub fn pass(&self, time: Millis) {
+        self.ahead.fetch_add(time.0, Ordering::SeqCst);
+    }
+}
+
+impl Clock for TestClock {
+    fn now(&self) -> UnixMillis {
+        let ahead = Millis(self.ahead.load(Ordering::SeqCst));
+        self.system.now().after(ahead)
+    }
+
+    fn monotonic(&self) -> Millis {
+        self.system.monotonic()
+    }
+}
 
 pub struct Setup {
     _root: TempDir,
     pub access: Access,
     pub fleet: Arc<TestFleet>,
+    pub clock: Arc<TestClock>,
     /// What this node has in every project.
     pub holdings: Arc<Mutex<ProjectContents>>,
 }
@@ -101,10 +129,11 @@ pub async fn setup() -> Setup {
     let env = ["HOME", "XDG_RUNTIME_DIR"].map(|name| (name.to_owned(), home.clone()));
     let paths = Paths::new(HostMode::User, None, &BTreeMap::from(env)).unwrap();
     let own = key(1);
+    let clock = Arc::<TestClock>::default();
     let deps = Deps {
         store: Store::in_memory().unwrap(),
         host: Arc::new(FakeEffects::new(paths).unwrap()),
-        clock: Arc::new(SystemClock::default()),
+        clock: clock.clone(),
         node: NodeIdentity {
             id: NodeId::from_digest(&own.public().digest()),
             name: name("home"),
@@ -127,6 +156,7 @@ pub async fn setup() -> Setup {
         _root: root,
         access: Access::new(deps, accounts, ours),
         fleet,
+        clock,
         holdings,
     }
 }

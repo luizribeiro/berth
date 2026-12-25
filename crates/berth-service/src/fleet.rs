@@ -150,6 +150,15 @@ pub trait FleetService: Send + Sync {
         let what = "asking other nodes what they have in a project";
         Err(Problem::not_implemented(what))
     }
+    /// Fetches what the home node has added to the roster until now. Fails unless the roster of this
+    /// node has all of it afterwards, also if this node cannot read some of it. Takes well below
+    /// [`berth_fleet_core::REPLY_DEADLINE`], which is for the reserve that waits for it.
+    async fn catch_up(&self) -> Result<(), Problem> {
+        if self.roster().nodes().count() == 1 {
+            return Ok(());
+        }
+        Err(Problem::not_implemented("asking the home node for news"))
+    }
     /// An image of another node, which sends it only if it knows the content by the same name.
     /// Whoever reads the bytes has to check the digest.
     async fn open_image(

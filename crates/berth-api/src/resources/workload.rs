@@ -122,8 +122,8 @@ pub struct AskProject {
 #[serde(rename_all = "camelCase")]
 pub enum ProjectStep {
     Look,
-    /// A node that has nothing in the project takes nothing new for it until it hears of the
-    /// deletion, or for some minutes.
+    /// A node that has nothing in the project takes nothing new for it until it hears what became of
+    /// the deletion.
     Close,
     /// Takes that back.
     Open,

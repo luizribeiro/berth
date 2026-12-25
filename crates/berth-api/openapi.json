@@ -4109,7 +4109,7 @@
           },
           {
             "const": "close",
-            "description": "A node that has nothing in the project takes nothing new for it until it hears of the\ndeletion, or for some minutes.",
+            "description": "A node that has nothing in the project takes nothing new for it until it hears what became of\nthe deletion.",
             "type": "string"
           },
           {

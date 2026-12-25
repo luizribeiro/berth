@@ -14,7 +14,10 @@ use berth_fleet_core::{
 };
 use berth_node_core::{Demand, Held, LedgerError, LedgerState};
 use berth_ops::VmOp;
-use berth_service::{Admission, Ask, Needs, failpoint, projects::check_project};
+use berth_service::{
+    Admission, Ask, Needs, failpoint,
+    projects::{check_project, hear_of_project},
+};
 use berth_spec::{DiskSource, ImageRef, RunStrategy, VmSpec};
 use berth_store::{Expect, StoreError, Tx};
 use berth_types::{
@@ -324,6 +327,7 @@ impl Node {
             let refusal = refuse(RefusalClass::Invalid, STALE_ID, Some("id"));
             return Ok(ReserveReply::Refuse(refusal));
         }
+        hear_of_project(&self.deps, &project).await?;
         let (roster, now) = (self.deps.late.fleet()?.roster(), self.deps.clock.now());
         let wanted = project.clone();
         let check = move |tx: &Tx<'_>| check_project(tx, roster.policy(), &wanted, now);
@@ -499,12 +503,12 @@ fn no_project(error: StoreError) -> Result<Refusal, Problem> {
     let StoreError::Refused(problem) = error else {
         return Err(error.into());
     };
-    let class = match problem.code {
-        // Another node may have heard of the project already.
-        ProblemCode::NotFound => RefusalClass::Policy,
-        _ => RefusalClass::Invalid,
-    };
-    Ok(refuse(class, problem.detail, Some("project")))
+    // Another node may have heard already that the project is there, or that it stays.
+    Ok(refuse(
+        RefusalClass::Policy,
+        problem.detail,
+        Some("project"),
+    ))
 }
 
 /// Fails if another VM of the project has the name, or if the project takes nothing new.

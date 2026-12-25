@@ -8,7 +8,7 @@ use berth_fleet_core::VmRecord;
 use berth_node_core::{Ledger, LedgerState};
 use berth_ops::{Define, OwnVolume, VmOp};
 use berth_privd_proto::UnitState;
-use berth_service::{About, WriteOptions};
+use berth_service::{About, WriteOptions, projects::hear_of_project};
 use berth_spec::{DiskSource, FieldError, ImageRef, VmSpec, code, mint, validate};
 use berth_store::{Expect, StoreError, Version, Versioned};
 use berth_types::{Blake3, Generation, Labels};
@@ -374,6 +374,8 @@ impl Node {
         }
         let original = stored.record;
         let project = clone.project.unwrap_or_else(|| original.project.clone());
+        hear_of_project(&self.deps, &project).await?;
+        let (roster, at) = (self.deps.late.fleet()?.roster(), self.deps.clock.now());
         let definition = self.duplicate(&original.definition);
         if let Err(refusal) = self.check_storage(&definition.spec).await? {
             return Err(Problem::new(ProblemCode::NoCapacity, refusal.reason));
@@ -400,7 +402,6 @@ impl Node {
         };
         let (operation, claim) = self.operation(&mut row, Change::from(op))?;
         let (for_store, lock) = (operation.clone(), row.lock.clone());
-        let (roster, at) = (self.deps.late.fleet()?.roster(), self.deps.clock.now());
         let now = self.deps.clock.monotonic();
         {
             let ledger = &mut self.state().ledger;

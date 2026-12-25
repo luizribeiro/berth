@@ -1,9 +1,16 @@
 //! A project is there for as long as anything is in it, and nothing comes into one that is not there.
 
-use berth_api::{AuditRecord, ProblemCode, ProjectContents, Verdict, Vm, ops};
-use berth_auth::{PolicySpec, Privilege, ProjectSpec, RoleSpec};
+use berth_api::{
+    AskProject, AuditRecord, ProblemCode, ProjectContents, ProjectStep, Verdict, Vm, ops,
+};
+use berth_auth::{PolicyKind, PolicySpec, Privilege, ProjectSpec, RoleSpec};
 use berth_fleet_core::RosterOp;
-use berth_service::FleetService as _;
+use berth_service::{
+    FleetService as _,
+    projects::{CLOSED_FOR, close_project},
+};
+use berth_store::Tx;
+use berth_types::UnixMillis;
 use http::StatusCode;
 use serde_json::{Value, json};
 
@@ -161,6 +168,48 @@ async fn a_node_that_answered_takes_nothing_new() {
     assert_eq!(refused(&world.new_volume("late").await), closed);
     assert_eq!(world.asked_by_attic("open").await.body, empty);
     world.vm("web").await;
+}
+
+/// The deletion may have come through while a node was cut off, however long that was.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_closed_project_opens_only_after_the_home_node_was_heard() {
+    let world = World::new().await;
+    world.fleet.move_home(world.attic);
+    let closed_long_ago = async || {
+        let roster = world.fleet.roster();
+        let long_ago = UnixMillis(world.deps.clock.now().0 - CLOSED_FOR.0);
+        let ask = AskProject {
+            project: name("lab"),
+            created_at: roster.policy().projects[&name("lab")].created_at,
+            asked_at: long_ago,
+            step: ProjectStep::Close,
+        };
+        let close = move |tx: &mut Tx<'_>| close_project(tx, &ask, long_ago);
+        world.deps.store.write(close).await.unwrap();
+    };
+    let brings = |news| *world.fleet.news.lock().unwrap() = news;
+    closed_long_ago().await;
+    brings(None);
+    for _ in 0..2 {
+        let waits = world.new_volume("data").await;
+        assert_eq!(code(&waits.body), Some(ProblemCode::Unavailable));
+    }
+    // The deletion came to nothing.
+    brings(Some(Vec::new()));
+    assert_eq!(world.new_volume("data").await.status, StatusCode::OK);
+    brings(None);
+    assert_eq!(world.new_volume("more").await.status, StatusCode::OK);
+
+    closed_long_ago().await;
+    brings(Some(vec![RosterOp::DeletePolicy {
+        kind: PolicyKind::Project,
+        name: name("lab"),
+    }]));
+    let unknown = Some(ProblemCode::NotFound);
+    assert_eq!(refused(&world.new_volume("late").await), unknown);
+    let project = PolicySpec::Project(ProjectSpec::default());
+    world.fleet.put("lab", &project);
+    assert_eq!(world.new_volume("late").await.status, StatusCode::OK);
 }
 
 /// Rights that wait for a project would give away whatever the next one of that name has.

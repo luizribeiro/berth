@@ -1,14 +1,17 @@
 //! Finds out that nothing is left in a project before it is deleted. A VM that stayed behind would
 //! belong to whoever makes the next project of that name.
 
+use std::collections::BTreeSet;
+
 use async_trait::async_trait;
 use berth_api::{AskProject, Problem, ProblemCode, ProjectContents, ProjectStep, Volume};
 use berth_auth::{Permit, Principal};
+use berth_fleet_core::Roster;
 use berth_service::{
     Deps,
     projects::{CLOSED_FOR, close_project, unknown},
 };
-use berth_types::{Millis, Name};
+use berth_types::{Millis, Name, NodeId, UnixMillis};
 
 use crate::Access;
 
@@ -95,6 +98,42 @@ impl Obstacles {
     }
 }
 
+/// No node that was asked has anything in the project.
+pub struct Cleared {
+    ask: AskProject,
+    asked: BTreeSet<NodeId>,
+}
+
+impl Cleared {
+    /// Whether the roster has the project that the nodes were asked about, and not a later one of
+    /// the same name.
+    fn is_in(&self, roster: &Roster) -> bool {
+        let project = roster.policy().projects.get(&self.ask.project);
+        project.is_some_and(|project| project.created_at == self.ask.created_at)
+    }
+
+    /// Refuses if the answers say too little by now. To be asked right before the project goes,
+    /// because that waits for other changes, and meanwhile nodes join and time passes.
+    pub fn check(&self, roster: &Roster, now: UnixMillis) -> Result<(), Problem> {
+        let project = &self.ask.project;
+        if !self.is_in(roster) {
+            let detail = format!("the project {project} is another one by now; try again");
+            return Err(Problem::new(ProblemCode::Conflict, detail));
+        }
+        if let Some(node) = roster.nodes().find(|node| !self.asked.contains(&node.id)) {
+            let node = &node.name;
+            let detail = format!("nobody asked {node}, which is new, what it has in {project}");
+            return Err(Problem::new(ProblemCode::Unreachable, detail));
+        }
+        let asked_at = self.ask.asked_at;
+        if now < asked_at || now >= asked_at.after(ANSWERS_COUNT_FOR) {
+            let detail = "the nodes were asked too long ago, or the clock moved; try again";
+            return Err(Problem::new(ProblemCode::Unavailable, detail));
+        }
+        Ok(())
+    }
+}
+
 impl Access {
     /// What this node has in the project. It stays closed only if that is nothing.
     async fn look_into(&self, ask: &AskProject) -> Result<ProjectContents, Problem> {
@@ -138,8 +177,8 @@ impl Access {
     }
 
     /// Makes sure that no node has anything in the project, and unless it is a dry run, that none
-    /// gets anything before it hears of the deletion. Returns what the nodes were asked.
-    pub async fn clear_project(&self, name: &Name, dry_run: bool) -> Result<AskProject, Problem> {
+    /// gets anything before it hears of the deletion.
+    pub async fn clear_project(&self, name: &Name, dry_run: bool) -> Result<Cleared, Problem> {
         let roster = self.roster()?;
         let project = roster.policy().projects.get(name);
         let project = project.ok_or_else(|| unknown(name))?;
@@ -153,39 +192,40 @@ impl Access {
                 ProjectStep::Close
             },
         };
-        let cleared = self.ask_everybody(&ask).await;
-        if cleared.is_err() {
-            self.reopen_project(&ask).await;
+        match self.ask_everybody(&ask).await {
+            Ok(asked) => Ok(Cleared { ask, asked }),
+            Err(problem) => {
+                self.reopen_project(&ask).await;
+                Err(problem)
+            }
         }
-        cleared.map(|()| ask)
     }
 
-    async fn ask_everybody(&self, ask: &AskProject) -> Result<(), Problem> {
+    /// Returns which nodes were asked.
+    async fn ask_everybody(&self, ask: &AskProject) -> Result<BTreeSet<NodeId>, Problem> {
         let mut obstacles = Obstacles::default();
         obstacles.add(&self.deps.node.name, self.look_into(ask).await);
         let fleet = self.deps.late.fleet()?;
         let answers = fleet.ask_project(ask.clone()).await?;
-        let asked: Vec<_> = answers.iter().map(|answer| answer.node).collect();
+        let mut asked = BTreeSet::from([self.deps.node.id]);
         for answer in answers {
+            asked.insert(answer.node);
             obstacles.add(&answer.name, answer.reply);
         }
-        for node in fleet.roster().nodes() {
-            if node.id != self.deps.node.id && !asked.contains(&node.id) {
-                let joined = Problem::new(ProblemCode::Unreachable, "it was not asked");
-                obstacles.add(&node.name, Err(joined));
-            }
-        }
         obstacles.check(&ask.project)?;
-        let now = self.deps.clock.now();
-        if now < ask.asked_at || now >= ask.asked_at.after(ANSWERS_COUNT_FOR) {
-            let detail = "the clock moved while the nodes were asked; try again";
-            return Err(Problem::new(ProblemCode::Unavailable, detail));
+        Ok(asked)
+    }
+
+    /// Opens the project again if it is still there.
+    pub async fn keep_project(&self, cleared: &Cleared) -> Result<(), Problem> {
+        if cleared.is_in(&*self.roster()?) {
+            self.reopen_project(&cleared.ask).await;
         }
         Ok(())
     }
 
-    /// Nodes that do not hear it open the project by themselves, only later.
-    pub async fn reopen_project(&self, asked: &AskProject) {
+    /// Nodes that do not hear it ask what became of the project, only later.
+    async fn reopen_project(&self, asked: &AskProject) {
         if asked.step != ProjectStep::Close {
             return;
         }
@@ -205,6 +245,7 @@ impl Access {
 #[cfg(test)]
 mod tests {
     use berth_auth::{PolicyKind, PolicySpec, Privilege, ProjectSpec, Target};
+    use berth_fleet_core::RosterOp;
     use berth_service::{
         AccessService as _, FleetService as _, PolicyVerb, WriteOptions, projects::check_project,
     };
@@ -291,9 +332,72 @@ mod tests {
         assert_eq!(setup.refuses().await, Some(ProblemCode::NotFound));
         // The next project of that name takes something from the start.
         let project = PolicySpec::Project(ProjectSpec::default());
-        tokio::time::sleep(std::time::Duration::from_millis(2)).await;
+        setup.clock.pass(Millis(1));
         setup.fleet.put("lab", &project);
         assert_eq!(setup.refuses().await, None);
+    }
+
+    /// Deletes `lab`, with a change of the fleet after all nodes have answered.
+    async fn deleted_after(meanwhile: impl AsyncFnOnce(&Setup)) -> (Setup, Result<(), Problem>) {
+        let setup = with_lab().await;
+        setup.fleet.add_node("attic", 2);
+        // Another change of the policy is still at work.
+        let changing = setup.access.changing.lock().await;
+        let interfere = async {
+            while setup.fleet.asked_projects.lock().unwrap().is_empty() {
+                tokio::task::yield_now().await;
+            }
+            meanwhile(&setup).await;
+            drop(changing);
+        };
+        let (deleted, ()) = tokio::join!(setup.delete_lab(false), interfere);
+        (setup, deleted)
+    }
+
+    /// It could have something in the project, or take it now.
+    #[tokio::test]
+    async fn a_node_that_joins_during_a_deletion_keeps_the_project() {
+        let (setup, deleted) = deleted_after(async |setup| {
+            setup.fleet.add_node("cellar", 3);
+        })
+        .await;
+        let refused = deleted.unwrap_err();
+        assert_eq!(refused.code, ProblemCode::Unreachable);
+        assert!(refused.detail.contains("cellar"), "{}", refused.detail);
+        assert_eq!(setup.refuses().await, None);
+        assert_eq!(setup.asked(), [Close, Open]);
+        setup.delete_lab(false).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn an_old_answer_deletes_no_project() {
+        let (setup, deleted) = deleted_after(async |setup| {
+            setup.clock.pass(ANSWERS_COUNT_FOR);
+        })
+        .await;
+        assert_eq!(deleted.unwrap_err().code, ProblemCode::Unavailable);
+        assert_eq!(setup.refuses().await, None);
+        assert_eq!(setup.asked(), [Close, Open]);
+    }
+
+    /// The nodes would open the first one, which is gone, and some may still have it.
+    #[tokio::test]
+    async fn the_next_project_does_not_open_the_one_that_is_gone() {
+        let setup = with_lab().await;
+        let cleared = setup.access.clear_project(&name("lab"), false).await;
+        let cleared = cleared.unwrap();
+        setup.fleet.apply(RosterOp::DeletePolicy {
+            kind: PolicyKind::Project,
+            name: name("lab"),
+        });
+        setup.clock.pass(Millis(1));
+        let project = PolicySpec::Project(ProjectSpec::default());
+        setup.fleet.put("lab", &project);
+        let now = setup.access.deps.clock.now();
+        let refused = cleared.check(&setup.roster(), now).unwrap_err();
+        assert_eq!(refused.code, ProblemCode::Conflict);
+        setup.access.keep_project(&cleared).await.unwrap();
+        assert_eq!(setup.asked(), [Close]);
     }
 
     #[tokio::test]

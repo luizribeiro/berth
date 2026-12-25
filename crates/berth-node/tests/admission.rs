@@ -3,7 +3,9 @@
 
 mod common;
 
-use berth_api::{AskProject, CreateVm, ProblemCode, ProjectStep, Vm};
+use std::sync::atomic::Ordering;
+
+use berth_api::{AskProject, CloneVm, CreateVm, Problem, ProblemCode, ProjectStep, Vm};
 use berth_auth::{
     Ceilings, ChannelPrincipal, Creator, GrantResolved, GrantSpec, Lease, Nodes, OwnerChain,
     Policy, PolicyKind, PolicyObject, PolicySpec, Principal, Privilege, ProjectSpec, Signed,
@@ -14,7 +16,11 @@ use berth_fleet_core::{
     ReserveRequest, RosterOp,
 };
 use berth_privd_proto::{CoreRequest, HostRequest, StorageRequest, VolumeOp};
-use berth_service::{Ask, DeleteOptions, FleetService, Needs, PowerVerb, projects::close_project};
+use berth_service::{
+    Ask, DeleteOptions, FleetService, Needs, PowerVerb,
+    projects::{CLOSED_FOR, check_project, close_project},
+    testing::TestFleet,
+};
 use berth_spec::VmPhase;
 use berth_store::Tx;
 use berth_types::{
@@ -375,51 +381,88 @@ async fn a_guest_gets_what_was_set_aside_for_it_and_no_more() {
     );
 }
 
+/// When the `lab` was made that the node knows.
+fn lab_since(fleet: &TestFleet) -> UnixMillis {
+    fleet.roster().policy().projects[&name("lab")].created_at
+}
+
+/// What the home node says about the `lab` that was made at `created_at`.
+async fn home_says(node: &Node, step: ProjectStep, created_at: UnixMillis) {
+    let now = node.deps.clock.now();
+    home_says_at(node, step, created_at, now).await;
+}
+
+/// The same, while the clock of the node says `heard_at`.
+async fn home_says_at(
+    node: &Node,
+    step: ProjectStep,
+    created_at: UnixMillis,
+    heard_at: UnixMillis,
+) {
+    let now = node.deps.clock.now();
+    let ask = AskProject {
+        project: name("lab"),
+        created_at,
+        asked_at: now,
+        step,
+    };
+    let write = move |tx: &mut Tx<'_>| close_project(tx, &ask, heard_at);
+    node.deps.store.write(write).await.unwrap();
+}
+
+/// Reserves a new VM in `lab`. Whoever is refused goes on to the next node.
+async fn reserve_in_lab(
+    node: &Node,
+    called: &str,
+) -> Result<Signed<Reservation>, (RefusalClass, String)> {
+    let body = json!({ "name": called, "project": "lab", "spec": {} });
+    match node.reserve(node.new_id(), &body).await.unwrap() {
+        ReserveReply::Refuse(refusal) => Err((refusal.class, refusal.reason)),
+        ReserveReply::Reserved(reservation) => Ok(reservation),
+        reply => panic!("{reply:?}"),
+    }
+}
+
+fn lab_is_gone() -> RosterOp {
+    RosterOp::DeletePolicy {
+        kind: PolicyKind::Project,
+        name: name("lab"),
+    }
+}
+
 #[tokio::test]
 async fn a_vm_needs_a_project_that_stays() {
     let world = World::new();
     let (node, fleet) = world.boot_in_fleet().await;
     let in_lab = |called| json!({ "name": called, "project": "lab", "spec": {} });
-    let refused = |refusal: Refusal, class| {
+    // Another node may know better, so the next one is asked.
+    let refused = |refusal: Refusal| {
         assert_eq!(
             (refusal.class, refusal.field.as_deref()),
-            (class, Some("project"))
+            (RefusalClass::Policy, Some("project"))
         );
     };
-    // Another node may have heard of the project already, so the next one is asked.
     match node.reserve(node.new_id(), &in_lab("web")).await.unwrap() {
-        ReserveReply::Refuse(refusal) => refused(refusal, RefusalClass::Policy),
+        ReserveReply::Refuse(refusal) => refused(refusal),
         reply => panic!("{reply:?}"),
     }
     fleet.put("lab", &PolicySpec::Project(ProjectSpec::default()));
     let web = node.begin(node.new_id(), in_lab("web")).await;
     assert_eq!(node.finished(&web.operation).await.error, None);
 
-    let close = async || {
-        let created_at = fleet.roster().policy().projects[&name("lab")].created_at;
-        let now = node.deps.clock.now();
-        let ask = AskProject {
-            project: name("lab"),
-            created_at,
-            asked_at: now,
-            step: ProjectStep::Close,
-        };
-        let write = move |tx: &mut Tx<'_>| close_project(tx, &ask, now);
-        node.deps.store.write(write).await.unwrap();
-    };
     // The project closes after the node promised to take the VM.
     let late = node.new_id();
     let reservation = match node.reserve(late, &in_lab("late")).await.unwrap() {
         ReserveReply::Reserved(reservation) => reservation,
         reply => panic!("{reply:?}"),
     };
-    close().await;
+    home_says(&node, ProjectStep::Close, lab_since(&fleet)).await;
     match node.admission.commit(reservation).await.unwrap() {
-        CommitReply::Refuse(refusal) => refused(refusal, RefusalClass::Invalid),
+        CommitReply::Refuse(refusal) => refused(refusal),
         reply => panic!("{reply:?}"),
     }
     match node.reserve(node.new_id(), &in_lab("new")).await.unwrap() {
-        ReserveReply::Refuse(refusal) => refused(refusal, RefusalClass::Invalid),
+        ReserveReply::Refuse(refusal) => refused(refusal),
         reply => panic!("{reply:?}"),
     }
     let outcome = node.admission.outcome(late).await.unwrap();
@@ -436,13 +479,167 @@ async fn a_vm_needs_a_project_that_stays() {
     // What is in the project already goes on.
     node.power(web, PowerVerb::Start).await;
     node.power(web, PowerVerb::Stop).await;
-    fleet.apply(RosterOp::DeletePolicy {
-        kind: PolicyKind::Project,
-        name: name("lab"),
-    });
+    fleet.apply(lab_is_gone());
     assert_eq!(copy("copy").await.unwrap_err().code, ProblemCode::NotFound);
     fleet.put("lab", &PolicySpec::Project(ProjectSpec::default()));
     copy("copy").await.unwrap();
+}
+
+/// A VM that comes in after the project is gone would belong to the next project of that name.
+#[tokio::test]
+async fn a_vm_does_not_outlive_its_project() {
+    let world = World::new();
+    let (node, fleet) = world.boot_in_fleet().await;
+    let project = PolicySpec::Project(ProjectSpec::default());
+    fleet.put("lab", &project);
+    let source = node.create("source", json!({})).await;
+    node.power(id(&source), PowerVerb::Stop).await;
+    let home = fleet.add_node("home", 2);
+    fleet.move_home(home);
+
+    let close = async || {
+        home_says(&node, ProjectStep::Close, lab_since(&fleet)).await;
+        world.clock.pass(CLOSED_FOR);
+    };
+    let brings = |news| *fleet.news.lock().unwrap() = news;
+    let reserve = async |called: &str| reserve_in_lab(&node, called).await;
+    let copy = async |called: &str| {
+        let clone = CloneVm {
+            project: Some(name("lab")),
+            ..node.a_clone(called)
+        };
+        let permit = node.on_credentials("vm.clone", id(&source)).await;
+        node.vms.clone_vm(&permit, clone).await
+    };
+    close().await;
+    brings(None);
+    let (class, reason) = reserve("web").await.unwrap_err();
+    assert_eq!(class, RefusalClass::Policy);
+    assert!(reason.contains("home node"), "{reason}");
+    let code = copy("copy").await.unwrap_err().code;
+    assert_eq!(code, ProblemCode::Unavailable);
+
+    // The deletion came to nothing, so everything goes on.
+    brings(Some(Vec::new()));
+    let web = reserve("web").await.unwrap();
+    let reply = node.admission.commit(web).await.unwrap();
+    assert!(matches!(reply, CommitReply::Committed(_)), "{reply:?}");
+    let copied = copy("copy").await.unwrap();
+    node.finished(&copied.operation).await;
+
+    // The project is gone, and the node hears of it because of the next VM.
+    let gone = || Some(vec![lab_is_gone()]);
+    close().await;
+    brings(gone());
+    let (class, reason) = reserve("late").await.unwrap_err();
+    assert_eq!(class, RefusalClass::Policy);
+    assert!(reason.contains("no project"), "{reason}");
+    fleet.put("lab", &project);
+    close().await;
+    brings(gone());
+    let code = copy("late").await.unwrap_err().code;
+    assert_eq!(code, ProblemCode::NotFound);
+    fleet.put("lab", &project);
+    // The next project is open, and nobody has to say so.
+    let asked = || fleet.asked_for_news.load(Ordering::SeqCst);
+    let before = asked();
+    reserve("next").await.unwrap();
+    assert_eq!(asked(), before);
+}
+
+/// The first project of the name is gone and a second one was made, but this node has not heard of
+/// that. What the home node says about the second one means nothing for the first.
+#[tokio::test]
+async fn a_node_that_is_behind_takes_nothing_for_the_project_before() {
+    let world = World::new();
+    let (node, fleet) = world.boot_in_fleet().await;
+    let project = PolicySpec::Project(ProjectSpec::default());
+    fleet.put("lab", &project);
+    let home = fleet.add_node("home", 2);
+    fleet.move_home(home);
+    home_says(&node, ProjectStep::Close, lab_since(&fleet)).await;
+    world.clock.pass(Millis(1_000));
+    let second = node.deps.clock.now();
+    home_says(&node, ProjectStep::Close, second).await;
+    home_says(&node, ProjectStep::Open, second).await;
+    *fleet.news.lock().unwrap() = None;
+    let (class, reason) = reserve_in_lab(&node, "web").await.unwrap_err();
+    assert_eq!(class, RefusalClass::Policy);
+    assert!(reason.contains("home node"), "{reason}");
+    fleet.apply(lab_is_gone());
+    fleet.put("lab", &project);
+    reserve_in_lab(&node, "web").await.unwrap();
+}
+
+/// The home node begins to delete the project again while this node waits for its news.
+#[tokio::test]
+async fn news_that_are_late_open_no_project() {
+    let world = World::new();
+    let (node, fleet) = world.boot_in_fleet().await;
+    fleet.put("lab", &PolicySpec::Project(ProjectSpec::default()));
+    let home = fleet.add_node("home", 2);
+    fleet.move_home(home);
+    home_says(&node, ProjectStep::Close, lab_since(&fleet)).await;
+    world.clock.pass(CLOSED_FOR);
+    fleet.silent.send_replace(true);
+    let closes_again = async {
+        while fleet.asked_for_news.load(Ordering::SeqCst) == 0 {
+            tokio::task::yield_now().await;
+        }
+        home_says(&node, ProjectStep::Close, lab_since(&fleet)).await;
+        fleet.silent.send_replace(false);
+    };
+    let (reserved, ()) = tokio::join!(reserve_in_lab(&node, "web"), closes_again);
+    let (_, reason) = reserved.unwrap_err();
+    assert!(reason.contains("being deleted"), "{reason}");
+}
+
+/// The home node may still be deleting it, so that it has the project does not count yet.
+#[tokio::test]
+async fn a_clock_that_is_set_back_opens_no_project() {
+    let world = World::new();
+    let (node, fleet) = world.boot_in_fleet().await;
+    fleet.put("lab", &PolicySpec::Project(ProjectSpec::default()));
+    let home = fleet.add_node("home", 2);
+    fleet.move_home(home);
+    let ahead = node.deps.clock.now().after(Millis(24 * 60 * 60 * 1_000));
+    home_says_at(&node, ProjectStep::Close, lab_since(&fleet), ahead).await;
+    for _ in 0..2 {
+        let (_, reason) = reserve_in_lab(&node, "web").await.unwrap_err();
+        assert!(reason.contains("being deleted"), "{reason}");
+    }
+    world.clock.pass(CLOSED_FOR);
+    reserve_in_lab(&node, "web").await.unwrap();
+}
+
+/// Whoever began earlier still goes by the roster of that time.
+#[tokio::test]
+async fn an_old_roster_opens_no_project_that_is_gone() {
+    let world = World::new();
+    let (node, fleet) = world.boot_in_fleet().await;
+    fleet.put("lab", &PolicySpec::Project(ProjectSpec::default()));
+    let before = fleet.roster();
+    let home = fleet.add_node("home", 2);
+    fleet.move_home(home);
+    home_says(&node, ProjectStep::Close, lab_since(&fleet)).await;
+    world.clock.pass(CLOSED_FOR);
+    *fleet.news.lock().unwrap() = Some(vec![lab_is_gone()]);
+    reserve_in_lab(&node, "web").await.unwrap_err();
+    let now = node.deps.clock.now();
+    let check = move |tx: &Tx<'_>| check_project(tx, before.policy(), &name("lab"), now);
+    let refused = node.deps.store.read(check).await.unwrap_err();
+    assert_eq!(Problem::from(refused).code, ProblemCode::Unavailable);
+}
+
+#[tokio::test]
+async fn the_home_node_opens_a_project_by_itself() {
+    let world = World::new();
+    let (node, fleet) = world.boot_in_fleet().await;
+    fleet.put("lab", &PolicySpec::Project(ProjectSpec::default()));
+    home_says(&node, ProjectStep::Close, lab_since(&fleet)).await;
+    world.clock.pass(CLOSED_FOR);
+    *fleet.news.lock().unwrap() = None;
+    reserve_in_lab(&node, "web").await.unwrap();
 }
 
 fn with_grant(policy: &Policy, holder: VmId, node: berth_types::NodeId) -> Policy {

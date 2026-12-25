@@ -3,7 +3,10 @@
 
 use std::{
     collections::BTreeMap,
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    sync::{
+        Arc, Mutex, MutexGuard, PoisonError,
+        atomic::{AtomicU32, Ordering},
+    },
 };
 
 use async_trait::async_trait;
@@ -46,10 +49,12 @@ pub struct TestFleet {
     chain: Mutex<ChainStore>,
     roster: watch::Sender<Arc<Roster>>,
     settings: Mutex<Arc<NodeSettings>>,
+    /// The keys of the nodes that joined, as numbers for [`key`].
+    joined: Mutex<BTreeMap<NodeId, u8>>,
     /// What [`FleetService::locate`] finds.
     pub records: Mutex<Vec<Signed<VmRecord>>>,
-    /// As long as this is set, nobody answers [`FleetService::locate`] and
-    /// [`FleetService::ask_project`].
+    /// As long as this is set, nobody answers [`FleetService::locate`],
+    /// [`FleetService::ask_project`] and [`FleetService::catch_up`].
     pub silent: watch::Sender<bool>,
     /// The answers to the next [`FleetService::fanout`].
     pub replies: Mutex<Vec<FanoutReply>>,
@@ -60,6 +65,10 @@ pub struct TestFleet {
     /// What the other nodes have in a project. Without an entry a node has nothing, and with `None`
     /// it does not answer.
     pub contents: Mutex<BTreeMap<NodeId, Option<ProjectContents>>>,
+    /// What [`FleetService::catch_up`] brings. With `None` the home node does not answer.
+    pub news: Mutex<Option<Vec<RosterOp>>>,
+    /// How often this node asked for them.
+    pub asked_for_news: AtomicU32,
 }
 
 fn lock<T>(of: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -110,6 +119,7 @@ impl TestFleet {
             me,
             clock,
             settings: Mutex::default(),
+            joined: Mutex::default(),
             records: Mutex::default(),
             silent: watch::Sender::new(false),
             replies: Mutex::default(),
@@ -117,6 +127,8 @@ impl TestFleet {
             asked: Mutex::default(),
             asked_projects: Mutex::default(),
             contents: Mutex::default(),
+            news: Mutex::new(Some(Vec::new())),
+            asked_for_news: AtomicU32::default(),
         })
     }
 
@@ -131,7 +143,11 @@ impl TestFleet {
 
     /// As the home node, for the authority. Panics if the fleet refuses it.
     pub fn apply(&self, op: RosterOp) {
-        let applied = self.append(op, Origin::Authority, &*self.me.signer);
+        let other = lock(&self.joined).get(&self.roster().home()).copied();
+        let applied = match other {
+            Some(home) => self.append(op, Origin::Authority, &key(home)),
+            None => self.append(op, Origin::Authority, &*self.me.signer),
+        };
         applied.expect("the fleet refuses the change");
     }
 
@@ -195,6 +211,7 @@ impl TestFleet {
             accept: Signed::sign(&accept, &once).expect("an accept can be signed"),
         };
         let node = record.id;
+        lock(&self.joined).insert(node, n);
         self.apply(RosterOp::AddNode { record, evidence });
         node
     }
@@ -433,6 +450,18 @@ impl FleetService for TestFleet {
             },
         };
         Ok(others.map(reply).collect())
+    }
+
+    async fn catch_up(&self) -> Result<(), Problem> {
+        self.asked_for_news.fetch_add(1, Ordering::SeqCst);
+        let mut silent = self.silent.subscribe();
+        let _ = silent.wait_for(|silent| !silent).await;
+        let Some(news) = lock(&self.news).as_mut().map(std::mem::take) else {
+            let detail = "the home node does not answer";
+            return Err(Problem::new(ProblemCode::Unreachable, detail));
+        };
+        news.into_iter().for_each(|op| self.apply(op));
+        Ok(())
     }
 
     async fn open_image(

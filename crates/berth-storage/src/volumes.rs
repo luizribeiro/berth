@@ -176,7 +176,7 @@ impl Storage {
             self.known_pool(&put.spec.storage).await?;
         }
         let vms = self.vms().await?;
-        let policy = self.world.policy()?;
+        let policy = self.world.policy_about(&project).await?;
 
         let dry_run = options.dry_run;
         let now = self.now();

@@ -5,7 +5,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use berth_api::{Problem, Vm};
 use berth_auth::{Policy, Principal, Privilege, PrivilegeSet, Target, effective_on};
-use berth_service::{Deps, ImageContent};
+use berth_service::{Deps, ImageContent, projects::hear_of_project};
 use berth_types::{Name, NodeId, Sha256};
 
 #[async_trait]
@@ -14,7 +14,8 @@ pub trait World: Send + Sync {
     async fn vms(&self) -> Result<Vec<Vm>, Problem>;
     fn privileges(&self, who: &Principal, target: &Target) -> Result<PrivilegeSet, Problem>;
     fn pool_target(&self, pool: Name) -> Result<Target, Problem>;
-    fn policy(&self) -> Result<Arc<Policy>, Problem>;
+    /// The policy with what the home node says about a project that was about to be deleted.
+    async fn policy_about(&self, project: &Name) -> Result<Arc<Policy>, Problem>;
     /// An image of another node. Nobody has checked its digest yet.
     async fn peer_image(
         &self,
@@ -48,7 +49,8 @@ impl World for Services {
         Ok(Target::storage(pool, self.0.node.id, &nodes))
     }
 
-    fn policy(&self) -> Result<Arc<Policy>, Problem> {
+    async fn policy_about(&self, project: &Name) -> Result<Arc<Policy>, Problem> {
+        hear_of_project(&self.0, project).await?;
         Ok(self.0.late.access()?.policy())
     }
 

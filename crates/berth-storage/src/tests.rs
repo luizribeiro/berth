@@ -126,7 +126,7 @@ impl World for TestWorld {
         Ok(Target::storage(pool, ME, &nodes()))
     }
 
-    fn policy(&self) -> Result<Arc<Policy>, Problem> {
+    async fn policy_about(&self, _project: &Name) -> Result<Arc<Policy>, Problem> {
         Ok(Arc::new(lock(&self.policy).clone()))
     }
 
