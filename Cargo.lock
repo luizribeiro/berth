@@ -278,6 +278,7 @@ dependencies = [
  "berth-api",
  "berth-auth",
  "berth-client",
+ "berth-converge",
  "berth-fleet-core",
  "berth-spec",
  "berth-transport",

@@ -133,6 +133,7 @@ async fn arguments_that_make_no_sense_are_not_sent() {
         &["login"],
         &["login", "berth-invite-damaged"],
         &["context", "show"],
+        &["apply"],
     ] {
         node.fails(args, 2).await;
         let sent: Vec<_> = node.seen().iter().map(|seen| seen.op.id).collect();

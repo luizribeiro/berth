@@ -2,6 +2,7 @@
 
 mod access;
 mod app;
+mod apply;
 mod context;
 mod exit;
 mod fleet;
@@ -118,6 +119,8 @@ enum Command {
     /// Show operations, or wait for one.
     #[command(subcommand)]
     Op(history::Operations),
+    /// Make the API match a file of declared objects.
+    Apply(apply::Apply),
     /// Show the version of this program and of the node that answers.
     Version,
     /// Print a completion script for your shell.
@@ -162,6 +165,7 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
         Command::Audit(options) => history::audit(&app, options).await,
         Command::Events(options) => history::events(&app, options).await,
         Command::Op(command) => history::operations(&app, command).await,
+        Command::Apply(options) => apply::run(&app, options).await,
         Command::Version => app::version(&app).await,
         Command::Completions { shell } => {
             let mut script = Vec::new();

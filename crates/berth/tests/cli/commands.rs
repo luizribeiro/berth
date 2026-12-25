@@ -1,6 +1,8 @@
 //! What each command asks the API for, and what it prints.
 
-use berth_api::ProblemCode;
+use std::collections::BTreeSet;
+
+use berth_api::{OPS, ProblemCode};
 use serde_json::{Value, json};
 
 use crate::{
@@ -129,6 +131,44 @@ async fn every_command_works_and_its_json_parses() {
             "{table}"
         );
     }
+}
+
+/// Operations that no command is for, and why.
+const WITHOUT_COMMAND: &[&str] = &[
+    // For programs, not for people.
+    "openapi.get",
+    // The client does it for every VM that it needs to find.
+    "vm.locate",
+    // `vm set` sends only what changes.
+    "vm.put",
+    // They need a stream, or a fleet with keys. Other tests are about them.
+    "vm.console",
+    "vm.exec",
+    "vm.connect",
+    "fleet.get",
+    "fleet.claim",
+    "fleet.join",
+    "roster.get",
+    "roster.append",
+    "invite.create",
+    "invite.accept",
+    "key.revoke",
+];
+
+#[tokio::test(flavor = "multi_thread")]
+async fn no_operation_is_forgotten() {
+    let node = Node::start(everything);
+    let mut covered: BTreeSet<_> = commands(&node).into_iter().map(|(_, op)| op).collect();
+    covered.extend(WITHOUT_COMMAND);
+    let for_people = OPS.iter().filter(|op| {
+        let of_a_guest = op.id.starts_with("self.");
+        !op.node_only && !of_a_guest
+    });
+    let forgotten: Vec<_> = for_people
+        .map(|op| op.id)
+        .filter(|op| !covered.contains(op))
+        .collect();
+    assert_eq!(forgotten, Vec::<&str>::new());
 }
 
 #[tokio::test(flavor = "multi_thread")]

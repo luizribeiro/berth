@@ -12,13 +12,14 @@ path = "src/main.rs"
 
 [features]
 # Lets a test move this client's clock.
-failpoints = ["berth-client/failpoints"]
+failpoints = ["berth-client/failpoints", "berth-converge/failpoints"]
 
 [dependencies]
 anyhow.workspace = true
 berth-api.workspace = true
 berth-auth.workspace = true
 berth-client.workspace = true
+berth-converge.workspace = true
 berth-fleet-core.workspace = true
 berth-spec.workspace = true
 berth-types.workspace = true
