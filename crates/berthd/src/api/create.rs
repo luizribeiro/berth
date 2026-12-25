@@ -301,7 +301,7 @@ impl Call {
             let denied = Denied::new(DenyCode::NoRole, detail);
             return Err(self.deny(target, denied).await?);
         }
-        Ok(if rights.contains(&Privilege::VmConfigure) {
+        Ok(if rights.contains(&Privilege::VmCredentials) {
             created
         } else {
             VmCreated {

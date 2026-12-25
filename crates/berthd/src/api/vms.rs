@@ -42,13 +42,18 @@ pub fn add(routes: &mut Routes) {
     routes.add(&ops::OPERATION_GET, operation);
 }
 
-/// User data often holds passwords, so it takes more than reading the VM to see it.
+/// User data often holds passwords, so whoever sees it can log in.
 fn redacted(call: &Call, vm: Vm, target: &Target) -> Vm {
-    if call.has(Privilege::VmConfigure, target) {
+    if call.has(Privilege::VmCredentials, target) {
         vm
     } else {
         vm.without_user_data()
     }
+}
+
+fn has_user_data(spec: &VmSpec) -> bool {
+    let cloud_init = spec.cloud_init.as_ref();
+    cloud_init.is_some_and(|cloud_init| cloud_init.user_data.is_some())
 }
 
 /// The object may be gone by the time that somebody asks what it was.
@@ -173,7 +178,14 @@ impl Call {
             .ok_or_else(|| Problem::new(ProblemCode::NotFound, "there is no such VM"))
     }
 
-    async fn permit_change(&self, current: &VmSpec, new: &VmSpec) -> Result<Permit, Problem> {
+    /// Whoever may not see the user data may not name any either: that it is the same is an answer,
+    /// too.
+    async fn permit_change(
+        &self,
+        current: &VmSpec,
+        new: &VmSpec,
+        names_user_data: bool,
+    ) -> Result<Permit, Problem> {
         let target = self.found()?;
         if new.delegate != current.delegate && new.delegate.is_some() {
             let detail = "only a guest can pass a grant on; bind a grant to the VM instead";
@@ -196,10 +208,20 @@ impl Call {
                 .collect(),
         };
         let mut uses = self.needs(&create, &[self.me()]).await?.uses;
-        if !new.same_credentials(current) {
+        if names_user_data || !new.same_credentials(current) {
             uses.push((Privilege::VmCredentials, target.clone()));
         }
-        self.permit(target, Also::uses(&uses)).await
+        let permit = self.permit(target, Also::uses(&uses)).await;
+        // Whoever writes back what a look has shown does not know that something is missing.
+        if has_user_data(current)
+            && !has_user_data(new)
+            && !self.has(Privilege::VmCredentials, target)
+        {
+            let hint = "this would remove user data that you may not see; to keep it, use a PATCH that \
+                        does not name it";
+            return permit.map_err(|problem| problem.with_hint(hint));
+        }
+        permit
     }
 
     /// Runs `apply` for the version of the VM that was looked at, so nobody can change in between
@@ -207,6 +229,7 @@ impl Call {
     async fn change<F, Fut>(
         &self,
         options: WriteOptions,
+        names_user_data: bool,
         new: impl Fn(&Vm) -> Result<VmSpec, Problem>,
         apply: F,
     ) -> Result<Applied<Vm>, Problem>
@@ -221,7 +244,8 @@ impl Call {
                 self.permit_found().await?
             } else {
                 let new = new(&current)?;
-                self.permit_change(&current.spec, &new).await?
+                self.permit_change(&current.spec, &new, names_user_data)
+                    .await?
             };
             // The caller may expect a version that comes only after this decision.
             options.check_version(Some(&current.metadata.resource_version))?;
@@ -234,7 +258,11 @@ impl Call {
                     if problem.code == ProblemCode::PreconditionFailed
                         && options.if_match.is_none()
                         && attempt < ATTEMPTS => {}
-                result => return result,
+                result => {
+                    let Applied { changed, object } = result?;
+                    let object = redacted(self, object, self.found()?);
+                    return Ok(Applied { changed, object });
+                }
             }
         }
         Err(internal("no attempt was made"))
@@ -252,7 +280,9 @@ async fn put(call: Call, _: VmPath, query: PutQuery, vm: PutVm) -> Result<Applie
         let (vms, vm) = (vms.clone(), vm.clone());
         async move { vms.put(&permit, vm, options).await }
     };
-    call.change(options, |_| Ok(vm.spec.clone()), apply).await
+    let new = |_: &Vm| Ok(vm.spec.clone());
+    call.change(options, has_user_data(&vm.spec), new, apply)
+        .await
 }
 
 async fn patch(
@@ -282,7 +312,9 @@ async fn patch(
         let (vms, patch) = (vms.clone(), patch.clone());
         async move { vms.patch(&permit, patch, options).await }
     };
-    call.change(options, patched, apply).await
+    let spec = patch.spec.as_ref();
+    let names_user_data = spec.is_some_and(|spec| spec.pointer("/cloudInit/userData").is_some());
+    call.change(options, names_user_data, patched, apply).await
 }
 
 async fn clone(

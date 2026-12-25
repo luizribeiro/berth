@@ -14,7 +14,7 @@ use crate::{Operation, Resource, payload::json_payload};
 pub type Vm = Resource<VmSpec, VmStatus>;
 
 impl Vm {
-    /// For callers without `vm.configure`: user data often holds passwords and keys. The status
+    /// For callers without `vm.credentials`: user data often holds passwords and keys. The status
     /// still has its digest.
     #[must_use]
     pub fn without_user_data(mut self) -> Self {

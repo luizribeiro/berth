@@ -1,11 +1,12 @@
 //! Getting into a guest that exists takes `vm.credentials`, whichever way somebody tries it.
+//! So does reading the user data, which often holds passwords.
 
 use berth_api::{ProblemCode, Verdict, Vm, ops};
-use berth_auth::{ChannelPrincipal, DenyCode, PolicySpec, UserSpec};
+use berth_auth::{ChannelPrincipal, DenyCode, PolicySpec, Privilege, RoleSpec, UserSpec};
 use http::StatusCode;
 use serde_json::{Value, json};
 
-use crate::world::{ATTIC, Answer, Caller, World, acl, code, name, present, request, user};
+use crate::world::{ATTIC, Answer, Caller, SECRET, World, acl, code, name, present, request, user};
 
 /// Patches that let somebody in, or keep somebody out.
 fn credentials() -> [Value; 5] {
@@ -66,6 +67,15 @@ async fn who_gets_into_a_vm_takes_a_right_of_its_own() {
         let spec = with(&web, &change);
         assert_refused(&world.put_as(Caller::Keyless, &web, &spec).await);
     }
+    let path = format!("/v1/vms/{}", web.metadata.id);
+    let get = request("GET", &path, &Value::Null);
+    let seen = world.ask(Caller::Keyless, ops::VM_GET.spec, get).await;
+    let written_back = world
+        .put_as(Caller::Keyless, &web, &seen.body["spec"])
+        .await;
+    assert_refused(&written_back);
+    let hint = written_back.body["hint"].as_str().unwrap();
+    assert!(hint.contains("user data"), "{hint}");
     let after = world.idle(&web).await;
     assert_eq!(after.spec, web.spec);
     let log = world.audit().await;
@@ -80,10 +90,8 @@ async fn who_gets_into_a_vm_takes_a_right_of_its_own() {
     let patch = json!({ "cpu": { "vcpus": 3 }, "cloudInit": { "hostname": "web2" } });
     let changed = world.patch_as(Caller::Keyless, &web, &patch).await;
     assert_eq!(changed.status, StatusCode::OK, "{}", changed.body);
-    let mut spec = with(&world.idle(&web).await, &json!({ "hostname": "web3" }));
-    spec["cpu"]["vcpus"] = json!(4);
-    let changed = world.put_as(Caller::Keyless, &web, &spec).await;
-    assert_eq!(changed.status, StatusCode::OK, "{}", changed.body);
+    assert!(!changed.body.to_string().contains(SECRET));
+    world.idle(&web).await;
 
     for change in credentials() {
         let patch = json!({ "cloudInit": change });
@@ -91,11 +99,56 @@ async fn who_gets_into_a_vm_takes_a_right_of_its_own() {
         let changed = world.patch_as(Caller::Admin, &web, &patch).await;
         assert_eq!(changed.status, StatusCode::OK, "{}", changed.body);
         assert_eq!(changed.body["changed"], true);
-        // With nothing left to change, nobody needs a right for it.
+        // With nothing left to change it takes no right, unless the answer would confirm a guess.
         let web = world.idle(&web).await;
         let again = world.patch_as(Caller::Keyless, &web, &patch).await;
-        assert_eq!(again.status, StatusCode::OK, "{}", again.body);
-        assert_eq!(again.body["changed"], false);
+        if change.get("userData").is_some() {
+            assert_refused(&again);
+        } else {
+            assert_eq!(again.status, StatusCode::OK, "{}", again.body);
+            assert_eq!(again.body["changed"], false);
+        }
+    }
+
+    // A whole spec without user data is theirs to write as well, once there is none.
+    let web = world.idle(&web).await;
+    let mut spec = with(&web, &json!({ "hostname": "web3" }));
+    spec["cpu"]["vcpus"] = json!(4);
+    let changed = world.put_as(Caller::Keyless, &web, &spec).await;
+    assert_eq!(changed.status, StatusCode::OK, "{}", changed.body);
+}
+
+/// Whoever reads a password can log in with it, so configuring a VM is not enough.
+#[tokio::test(flavor = "multi_thread")]
+async fn no_change_tells_which_user_data_a_vm_has() {
+    let world = World::new().await;
+    let web = world.vm("web").await;
+    let path = format!("/v1/vms/{}?dryRun=true", web.metadata.id);
+    for guess in ["password: guess", SECRET] {
+        let change = json!({ "userData": guess });
+        let patch = json!({ "spec": { "cloudInit": change } });
+        let put = json!({ "spec": with(&web, &change) });
+        for (op, body) in [(&ops::VM_PATCH.spec, patch), (&ops::VM_PUT.spec, put)] {
+            let guess = request(op.method.key(), &path, &body);
+            assert_refused(&world.ask(Caller::Keyless, op, guess).await);
+        }
+    }
+    let unlocker = RoleSpec {
+        privileges: [Privilege::VmUnlock].into(),
+        ..RoleSpec::default()
+    };
+    world.fleet.put("unlocker", &PolicySpec::Role(unlocker));
+    let entry = acl("/projects/lab", user("kay"), "unlocker");
+    world.fleet.put("kay-unlocks", &entry);
+    let unlock = format!("/v1/vms/{}/unlock", web.metadata.id);
+    for (caller, sees) in [(Caller::Admin, true), (Caller::Keyless, false)] {
+        let patched = world.patch_as(caller, &web, &json!({})).await;
+        let unlock = request("POST", &unlock, &Value::Null);
+        let unlocked = world.ask(caller, ops::VM_UNLOCK.spec, unlock).await;
+        for answer in [patched, unlocked] {
+            assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
+            assert_eq!(answer.body.to_string().contains(SECRET), sees, "{caller:?}");
+        }
     }
 }
 

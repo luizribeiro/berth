@@ -149,11 +149,11 @@ async fn a_list_has_only_what_the_caller_may_read() {
         assert_eq!(vms(caller).await.len(), usize::from(sees), "{caller:?}");
         assert_eq!(operations(caller).await.is_empty(), !sees, "{caller:?}");
     }
-    // User data is only for those who may configure the VM.
+    // User data is only for those who may log in.
     let path = format!("/v1/vms/{}", web.metadata.id);
     for (caller, sees) in [
         (Caller::Admin, true),
-        (Caller::Keyless, true),
+        (Caller::Keyless, false),
         (Caller::Viewer, false),
         (Caller::Ceiling, false),
         (Caller::LocalViewer, false),
