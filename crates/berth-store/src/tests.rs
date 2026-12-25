@@ -7,7 +7,7 @@ use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::{Expect, NewEvent, Record, Store, StoreError, Version};
+use crate::{AuditClass, AuditPage, Expect, NewEvent, Record, Store, StoreError, Version};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct Pet {
@@ -256,10 +256,11 @@ fn every_edit_of_the_audit_log_shows() {
             "UPDATE audit SET digest = zeroblob(32) WHERE seq = 5",
             Some(5),
         ),
-        ("DELETE FROM audit WHERE seq = 4", Some(4)),
-        ("DELETE FROM audit WHERE seq = 1", Some(1)),
+        ("DELETE FROM audit WHERE seq = 4", Some(5)),
+        ("DELETE FROM audit WHERE seq = 1", Some(2)),
         ("DELETE FROM audit WHERE seq = 5", Some(5)),
-        ("DELETE FROM audit", Some(1)),
+        ("DELETE FROM audit", Some(5)),
+        ("UPDATE audit SET class = 'allowed' WHERE seq = 5", Some(5)),
     ] {
         block_on(async {
             let store = Store::open(&path).unwrap();
@@ -279,6 +280,128 @@ fn every_edit_of_the_audit_log_shows() {
         drop(store);
         std::fs::remove_file(&path).unwrap();
     }
+}
+
+fn allowed(at: u64) -> AuditRecord {
+    let verdict = json!({ "allow": { "reason": "anyPrincipal" } });
+    AuditRecord {
+        verdict: serde_json::from_value(verdict).unwrap(),
+        ..audit(at)
+    }
+}
+
+fn denied(at: u64, peer: PeerKind) -> AuditRecord {
+    AuditRecord {
+        peer,
+        verdict: Verdict::Refused {
+            reason: "no".into(),
+        },
+        ..audit(at)
+    }
+}
+
+#[tokio::test]
+async fn a_page_never_splits_a_moment() {
+    let store = Store::in_memory().unwrap();
+    let log = [
+        allowed(1),
+        denied(2, PeerKind::Guest),
+        allowed(2),
+        allowed(2),
+        denied(3, PeerKind::Fleet),
+    ];
+    for record in log.clone() {
+        store
+            .write(move |tx| tx.append_audit(&record))
+            .await
+            .unwrap();
+    }
+    let page = async |since: Option<u64>, limit, denied| {
+        let page = AuditPage {
+            since: since.map(UnixMillis),
+            limit,
+            denied,
+        };
+        store.read(move |tx| tx.audit_page(page)).await.unwrap()
+    };
+    assert_eq!(page(Some(0), 1, false).await, log[..1]);
+    assert_eq!(page(Some(0), 2, false).await, log[..4]);
+    assert_eq!(page(Some(3), 2, false).await, log[4..]);
+    assert_eq!(page(None, 1, false).await, log[4..]);
+    assert_eq!(page(None, 2, false).await, log[1..]);
+    assert_eq!(page(None, 9, false).await, log);
+    assert_eq!(page(None, 9, true).await, [log[1].clone(), log[4].clone()]);
+}
+
+#[test]
+fn a_guest_is_one_on_every_channel() {
+    let (vm, node) = ("01900000-0000-7000-8000-000000000000", NodeId::new([1; 16]));
+    let root = json!({ "localAdmin": { "node": node, "uid": 0 } });
+    let link = json!({ "vm": vm, "node": node, "grant": null, "privileges": [] });
+    let guest = json!({ "workload": {
+        "vm": vm,
+        "incarnation": "01900000-0000-7000-8000-000000000001",
+        "node": node,
+        "project": "lab",
+        "chain": { "root": root, "links": [link] },
+    } });
+    let passed_on = |record| AuditRecord {
+        principal: serde_json::from_value(guest.clone()).unwrap(),
+        ..record
+    };
+    for (record, class) in [
+        (allowed(1), AuditClass::Allowed),
+        (denied(1, PeerKind::Fleet), AuditClass::Refused),
+        (denied(1, PeerKind::Guest), AuditClass::GuestRefused),
+        (
+            passed_on(denied(1, PeerKind::Fleet)),
+            AuditClass::GuestRefused,
+        ),
+        (passed_on(allowed(1)), AuditClass::GuestAllowed),
+    ] {
+        assert_eq!(AuditClass::of(&record), class, "{record:?}");
+    }
+}
+
+#[tokio::test]
+async fn the_oldest_part_of_a_class_can_go() {
+    let store = Store::in_memory().unwrap();
+    let size = async |class| store.read(move |tx| tx.audit_size(class)).await.unwrap();
+    let verified = async || store.read(|tx| tx.verify_audit()).await.unwrap();
+    let append = async |at| {
+        let write = store.write(move |tx| {
+            tx.append_audit(&denied(at, PeerKind::Guest))?;
+            tx.append_audit(&allowed(at))
+        });
+        write.await.unwrap()
+    };
+    let (guests, others) = (AuditClass::GuestRefused, AuditClass::Allowed);
+    assert_eq!(size(guests).await, 0);
+    for at in 1..=9 {
+        assert_eq!(append(at).await, 2 * at);
+    }
+    let (full, untouched) = (size(guests).await, size(others).await);
+
+    let trim = async |keep| {
+        let write = store.write(move |tx| tx.trim_audit(guests, keep));
+        write.await.unwrap();
+        assert_eq!(verified().await, None);
+        assert_eq!(size(others).await, untouched);
+        size(guests).await
+    };
+    assert_eq!(trim(full).await, full);
+    let half = trim(full / 2).await;
+    assert!(half > full / 4 && half <= full / 2, "{half} of {full}");
+    let since = store.read(|tx| tx.audit_since(UnixMillis(0), 99)).await;
+    let kept = since.unwrap();
+    assert_eq!(kept.iter().filter(|record| record.is_allowed()).count(), 9);
+    assert_eq!(kept.last(), Some(&allowed(9)));
+    assert!(!kept.contains(&denied(1, PeerKind::Guest)));
+
+    assert_eq!(trim(0).await, 0);
+    assert_eq!(append(10).await, 20);
+    assert_eq!(verified().await, None);
+    assert!(size(guests).await > 0);
 }
 
 #[derive(Clone, Debug)]

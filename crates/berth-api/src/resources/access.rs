@@ -110,6 +110,17 @@ fn one() -> u32 {
     1
 }
 
+impl AuditRecord {
+    pub fn is_allowed(&self) -> bool {
+        matches!(self.verdict, Verdict::Allow { .. })
+    }
+
+    /// Also when the guest's node passed the request on.
+    pub fn is_from_guest(&self) -> bool {
+        self.peer == PeerKind::Guest || matches!(self.principal, Some(Principal::Workload(_)))
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(
     rename_all = "camelCase",

@@ -14,6 +14,7 @@ use berth_types::{Name, UnixMillis};
 use serde::{Serialize, de::DeserializeOwned};
 use tokio::sync::broadcast;
 
+pub use audit::{AuditClass, AuditPage};
 pub use error::StoreError;
 pub use tx::Tx;
 

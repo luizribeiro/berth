@@ -25,18 +25,25 @@ const TABLES: &str = "
     CREATE TABLE event (seq INTEGER PRIMARY KEY, body TEXT NOT NULL) STRICT;
     CREATE TABLE audit (
         seq INTEGER PRIMARY KEY,
+        class TEXT NOT NULL,
         at INTEGER NOT NULL,
         body TEXT NOT NULL,
         digest BLOB NOT NULL
     ) STRICT;
     CREATE INDEX audit_at ON audit (at);
+    CREATE INDEX audit_class ON audit (class, seq);
+    CREATE TABLE audit_chain (
+        class TEXT PRIMARY KEY,
+        seq INTEGER NOT NULL,
+        digest BLOB NOT NULL,
+        dropped BLOB NOT NULL,
+        size INTEGER NOT NULL
+    ) STRICT, WITHOUT ROWID;
     CREATE TABLE head (
         id INTEGER PRIMARY KEY CHECK (id = 0),
-        version INTEGER NOT NULL,
-        audit_seq INTEGER NOT NULL,
-        audit_digest BLOB NOT NULL
+        version INTEGER NOT NULL
     ) STRICT;
-    INSERT INTO head VALUES (0, 0, 0, zeroblob(32));
+    INSERT INTO head VALUES (0, 0);
 ";
 
 pub struct Database {
