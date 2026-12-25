@@ -54,7 +54,8 @@ async fn open(deps: Deps, door: Arc<dyn Door>) -> Result<FleetServices, Problem>
     }
 
     let weak = Arc::downgrade(&node);
-    tokio::spawn(sync::run(weak));
+    tokio::spawn(sync::run(weak.clone()));
+    tokio::spawn(join::join_from_file(weak));
 
     let node = Arc::new(Handle(node));
     Ok(FleetServices {

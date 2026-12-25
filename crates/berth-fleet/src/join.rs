@@ -1,6 +1,14 @@
 //! Moves this node into the fleet that invited it. Its VMs stay and keep running.
 
-use std::{collections::BTreeMap, net::IpAddr, sync::Arc};
+use std::{
+    collections::BTreeMap,
+    fs::File,
+    io::{self, Read},
+    net::IpAddr,
+    path::Path,
+    sync::{Arc, Weak},
+    time::Duration,
+};
 
 use async_trait::async_trait;
 use berth_api::{
@@ -9,16 +17,22 @@ use berth_api::{
 use berth_auth::{Signed, Signer as _, SoftwareKey};
 use berth_client::{Client, ClientError, ConnectOptions};
 use berth_fleet_core::{ChainStore, InviteAccept, InviteKind, InviteToken, RelayRecord};
+use berth_store::Expect;
 use berth_transport::DialError;
 use berth_types::Name;
 use http::Uri;
+use tokio::time::sleep;
+use zeroize::Zeroizing;
 
 use crate::{
     FleetNode,
     errors::{internal, roster_problem},
     genesis::{host_facts, own_addresses},
+    records::UsedInvite,
     replica::Live,
 };
+
+const MAX_TOKEN_FILE: u64 = 64 << 10;
 
 /// Reaches the home node of another fleet, which knows nothing of this node but the invite.
 #[async_trait]
@@ -143,6 +157,7 @@ impl FleetNode {
         if roster.fleet_id() != grant.fleet || !is_in {
             return Err(internal("the home node answered with another fleet"));
         }
+        let used = UsedInvite { id: grant.id };
         if self.replica.roster().fleet_id() == grant.fleet {
             // It was removed from this fleet and still follows its changes, so the one that lets it
             // back in may be here already.
@@ -150,12 +165,68 @@ impl FleetNode {
             if let Some(error) = self.take_in(changes, tombstones.collect()).await? {
                 return Err(roster_problem(error));
             }
-            return Ok(());
+            let stored = (self.deps.store).write(move |tx| tx.put(&used, Expect::Any).map(drop));
+            return Ok(stored.await?);
         }
         let this = self.clone();
         self.replica
-            .move_to(move |live| this.check_alone(live), chain)
+            .move_to(
+                move |live| this.check_alone(live),
+                chain,
+                Box::new(move |tx| tx.put(&used, Expect::Any).map(drop)),
+            )
             .await
+    }
+
+    /// A node that has an owner, or that has ever been with others, chooses its fleet itself.
+    fn is_untouched(&self, live: &Live) -> bool {
+        let own_key = self.deps.node.signer.public();
+        let founder = (live.chain.genesis().peek_unverified())
+            .is_ok_and(|genesis| genesis.authority == own_key);
+        founder && !self.is_claimed(&live.roster) && self.check_alone(live).is_ok()
+    }
+
+    async fn join_by_file(self: &Arc<Self>, path: &Path) -> Result<(), Problem> {
+        if !self.is_untouched(&self.replica.now()) {
+            return Ok(());
+        }
+        let text = read_token(path).map_err(|error| {
+            let detail = format!("cannot read {}: {error}", path.display());
+            Problem::new(ProblemCode::Unavailable, detail)
+        })?;
+        let token = parse_token(&text)?;
+        let id = token.grant.peek_unverified()?.id.to_string();
+        let used = self.deps.store.read(move |tx| tx.get::<UsedInvite>(&id));
+        if used.await?.is_some() {
+            return Ok(());
+        }
+        self.join_fleet(token, None).await
+    }
+}
+
+fn read_token(path: &Path) -> io::Result<Zeroizing<String>> {
+    let mut text = Zeroizing::new(String::new());
+    let mut file = File::open(path)?.take(MAX_TOKEN_FILE);
+    file.read_to_string(&mut text)?;
+    Ok(text)
+}
+
+/// Joins with the invite in the configured file. The home node may start later than this one, and
+/// the file may be replaced, so this goes on until it succeeds.
+pub async fn join_from_file(node: Weak<FleetNode>) {
+    let mut wait = Duration::from_secs(1);
+    loop {
+        let Some(node) = node.upgrade() else { return };
+        let Some(path) = node.deps.config.fleet.join_token_file.clone() else {
+            return;
+        };
+        let Err(problem) = node.join_by_file(&path).await else {
+            return;
+        };
+        tracing::warn!(detail = %problem.detail, "cannot join the fleet yet");
+        drop(node);
+        sleep(wait).await;
+        wait = (wait * 2).min(Duration::from_secs(60));
     }
 }
 

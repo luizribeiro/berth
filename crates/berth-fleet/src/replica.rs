@@ -121,11 +121,12 @@ impl Replica {
             .map_err(|_| internal("a change of the roster panicked"))?
     }
 
-    /// Leaves this fleet for another one.
+    /// Leaves this fleet for another one. `also` is stored in the same step.
     pub async fn move_to(
         self: &Arc<Self>,
         check: impl FnOnce(&Live) -> Result<(), Problem> + Send + 'static,
         chain: ChainStore,
+        also: Also,
     ) -> Result<(), Problem> {
         let this = self.clone();
         let task = tokio::spawn(async move {
@@ -134,7 +135,10 @@ impl Replica {
             check(&before)?;
             let (new, now) = (chain.clone(), this.clock.now());
             this.store
-                .write(move |tx| replace_chain(tx, &before.chain, &new, now))
+                .write(move |tx| {
+                    replace_chain(tx, &before.chain, &new, now)?;
+                    also(tx)
+                })
                 .await?;
             this.publish(chain, false);
             Ok(())

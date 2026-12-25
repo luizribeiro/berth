@@ -79,6 +79,14 @@ pub struct InviteRecord {
 
 record!(InviteRecord, "invite", |record| record.id.to_string());
 
+/// The invite with which this node joined its fleet. The token file may stay where it is.
+#[derive(Serialize, Deserialize)]
+pub struct UsedInvite {
+    pub id: InviteId,
+}
+
+record!(UsedInvite, "usedInvite", |record| record.id.to_string());
+
 /// What was stored of the chain. `None` if this node has never been in a fleet.
 pub fn stored_chain(tx: &Tx<'_>) -> Result<Option<StoredChain>, StoreError> {
     let Some(genesis) = tx.get::<GenesisRecord>("genesis")? else {

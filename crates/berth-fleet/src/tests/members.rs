@@ -3,10 +3,11 @@
 use berth_api::{InviteState, Method, Problem, ProblemCode, RosterPage};
 use berth_auth::{RequestTarget, Signed, SignerId, Target};
 use berth_fleet_core::{InviteAccept, InviteKind, Origin};
+use berth_service::NodeConfig;
 use berth_types::{DeviceId, InviteId, Millis};
 use proptest::prelude::*;
 
-use super::world::{DEVICE, World, key, name};
+use super::world::{DEVICE, World, eventually, key, name};
 use crate::{
     join::parse_token,
     membership::origin,
@@ -147,6 +148,33 @@ async fn a_device_joins_with_an_invite() {
     assert_eq!(key.unwrap().owner, Some(name("alice")));
     let refused = world.join_with(0, &token).await.unwrap_err();
     assert!(refused.detail.contains("other") || refused.detail.contains("device"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_node_joins_by_itself_with_the_token_in_a_file() {
+    let mut world = World::new(&["berth-1"]).await;
+    world.claim(0).await.unwrap();
+    let (grant, token) = world.node_invite();
+    world.announce(grant).await.unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("token");
+    let config = NodeConfig::parse(&format!(
+        "[fleet]\njoinTokenFile = \"{}\"\n",
+        file.display()
+    ));
+    let node = world.add("berth-2", config.unwrap()).await;
+    // The file comes later than the node.
+    std::fs::write(&file, token.to_text().as_bytes()).unwrap();
+    let fleet = world.nodes[0].roster().fleet_id();
+    eventually("the node has joined", async || {
+        node.roster().fleet_id() == fleet
+    })
+    .await;
+    world.agree().await;
+    let head = world.nodes[0].roster().head();
+    world.restart(1).await.unwrap();
+    world.agree().await;
+    assert_eq!(world.nodes[0].roster().head(), head);
 }
 
 /// The other node may be of a later version, and may have done what it was asked for.
