@@ -16,8 +16,9 @@ use berth_service::{Backend, GuestRefusals};
 use berth_spec::FieldError;
 use berth_types::{DeviceSlot, Incarnation, Millis, Protocol, UnixMillis, VmId};
 use berth_vmm_proto::{
-    Ack, AgentCommand, AgentEvent, BackendError, ClientRole, EndpointHello, ExitInfo, GuestBudget,
-    GuestPolicy, Hint, PauseReason, RunState, StopCause, StopMode, VmmCommand, VmmEvent,
+    Ack, AgentCommand, AgentEvent, BackendError, ClientRole, EndpointHello, ErrorKind, ExitInfo,
+    GuestBudget, GuestPolicy, Hint, PauseReason, RunState, StopCause, StopMode, VmmCommand,
+    VmmEvent,
 };
 use tokio::{
     sync::{Notify, watch},
@@ -63,6 +64,8 @@ pub struct Link {
     full: Option<DeviceSlot>,
     /// When to try whether there is space again.
     retry_at: Option<Millis>,
+    /// Why the guest did not take its keys and its name, and since when.
+    unmet: Option<(String, UnixMillis)>,
     hints: Vec<Hint>,
     cause: Option<StopCause>,
     /// Ends the connection, and with it everything that the guest asked for through it.
@@ -222,6 +225,7 @@ impl Node {
             pause: None,
             full: None,
             retry_at: None,
+            unmet: None,
             hints: Vec::new(),
             cause: None,
             _task: task,
@@ -315,13 +319,20 @@ impl Node {
         let never_came = link.client.borrow().is_none() && self.deps.backend != Backend::Fake;
         let is_silent = link.lost || never_came;
         let now = self.deps.clock.now();
-        let condition = (is_silent && now > link.since.after(SILENCE)).then(|| Condition {
+        let silent = (is_silent && now > link.since.after(SILENCE)).then(|| Condition {
             kind: "control".into(),
             ok: false,
             message: "the proxy of the VM does not answer; the VM itself may run well".into(),
             since: link.since,
         });
-        (link.agent.clone(), condition.into_iter().collect())
+        let unmet = link.unmet.as_ref().map(|(why, since)| Condition {
+            kind: "guestSettings".into(),
+            ok: false,
+            message: format!("the guest did not take its SSH keys or its name: {why}"),
+            since: *since,
+        });
+        let conditions = silent.into_iter().chain(unmet).collect();
+        (link.agent.clone(), conditions)
     }
 
     /// What there is to say about a guest that is paused. `None` if it is not.
@@ -476,13 +487,19 @@ async fn allow(client: &CtlClient, run: Incarnation, self_enabled: bool) {
     client.set_guest_policy(policy).await;
 }
 
-/// Tells the agent of a guest who may log in, and what the guest is called, whenever it is ready.
-/// A proxy can say that as often as it likes, and still has one command to answer and one line in
-/// the log.
-async fn introduce(node: Weak<Node>, vm: VmId, client: CtlClient, ready: Arc<Notify>) {
+/// Tells the agent of a guest who may log in, and what the guest is called, whenever it is there or
+/// ready. A proxy can say that as often as it likes, and still has one command to answer and one
+/// line in the log.
+async fn introduce(
+    node: Weak<Node>,
+    vm: VmId,
+    run: Incarnation,
+    client: CtlClient,
+    there: Arc<Notify>,
+) {
     let mut has_failed = false;
     loop {
-        ready.notified().await;
+        there.notified().await;
         let row = match node.upgrade() {
             Some(node) => node.row(vm).await,
             None => return,
@@ -498,6 +515,18 @@ async fn introduce(node: Weak<Node>, vm: VmId, client: CtlClient, ready: Arc<Not
             }
             Err(problem) => Err(BackendError::bug(problem.to_string())),
         };
+        if let Some(node) = node.upgrade() {
+            let now = node.deps.clock.now();
+            node.note_link(vm, run, |link| match &answer {
+                Ok(()) => link.unmet = None,
+                Err(error) if error.kind == ErrorKind::Refused => {
+                    let since = link.unmet.as_ref().map_or(now, |(_, since)| *since);
+                    link.unmet = Some((error.message.clone(), since));
+                }
+                // What the guest said before still holds.
+                Err(_) => {}
+            });
+        }
         if let Err(error) = answer
             && !std::mem::replace(&mut has_failed, true)
         {
@@ -515,8 +544,14 @@ async fn follow(
     mut events: CtlEvents,
 ) {
     let mut guests = JoinSet::new();
-    let ready = Arc::new(Notify::new());
-    let introduction = introduce(Weak::clone(this), vm, client.clone(), Arc::clone(&ready));
+    let there = Arc::new(Notify::new());
+    let introduction = introduce(
+        Weak::clone(this),
+        vm,
+        run,
+        client.clone(),
+        Arc::clone(&there),
+    );
     guests.spawn(introduction);
     while let Some(event) = events.next().await {
         while guests.try_join_next().is_some() {}
@@ -531,9 +566,13 @@ async fn follow(
                 node.changed.notify_one();
             }
             CtlEvent::Event(event) => {
-                // An agent says it anew when it was restarted, and the proxy when berthd was.
-                if matches!(event, VmmEvent::Agent(AgentEvent::Ready { .. })) {
-                    ready.notify_one();
+                // An agent says it anew when it was restarted, and the proxy when berthd was. Whoever
+                // logs in to find out why a guest does not get ready needs the keys before that. A
+                // user may only exist once it is.
+                if let VmmEvent::Agent(AgentEvent::Connected { .. } | AgentEvent::Ready { .. }) =
+                    event
+                {
+                    there.notify_one();
                 }
                 let now = node.deps.clock.now();
                 node.note_link(vm, run, |link| link.note(event, now));

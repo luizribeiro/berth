@@ -136,6 +136,9 @@ async fn whoever_wants_something_of_a_guest_without_an_agent_learns_why_it_fails
     let connected = AgentEvent::connected("1.0");
     proxy.tell(VmmEvent::Agent(connected)).await;
     is(AgentState::Connected).await;
+    let ToBackend::Cmd { .. } = proxy.next().await else {
+        panic!("the agent does not hear the keys");
+    };
     let lost = AgentEvent::lost("the agent hung up");
     proxy.tell(VmmEvent::Agent(lost)).await;
     is(AgentState::Lost).await;
@@ -360,6 +363,47 @@ async fn an_agent_hears_the_keys_that_the_vm_was_started_with() {
     start(&node, vm).await;
     let mut proxy = connected(&world, vm).await;
     assert_eq!(heard(&mut proxy).await, ["ssh-ed25519 AAAA new"]);
+}
+
+#[tokio::test]
+async fn a_guest_gets_its_keys_before_it_is_ready_and_a_vm_shows_why_it_did_not() {
+    let world = World::new();
+    let node = world.boot().await;
+    let (vm, mut proxy) = linked(&world, &node).await;
+    let conditions = async || {
+        let conditions = node.vm(vm).await.status.conditions;
+        let of_guest = conditions.into_iter().filter(|c| c.kind == "guestSettings");
+        of_guest.map(|c| c.message).collect::<Vec<_>>()
+    };
+    let refusal = "the guest says: no user alice";
+    let unheard = BackendError::guest_unresponsive("no answer");
+    let answers = [
+        (
+            AgentEvent::connected("1.0"),
+            Err(BackendError::refused(refusal)),
+        ),
+        (AgentEvent::ready("1.0", "boot"), Err(unheard)),
+        (AgentEvent::ready("1.0", "boot"), Ok(Ack::Done)),
+    ];
+    let mut was_refused = false;
+    for (event, result) in answers {
+        proxy.tell(VmmEvent::Agent(event)).await;
+        let ToBackend::Cmd { id, cmd, .. } = proxy.next().await else {
+            panic!("not a command");
+        };
+        let is_introduction = matches!(cmd, VmmCommand::Agent(AgentCommand::SetMetadata(_)));
+        assert!(is_introduction, "{cmd:?}");
+        // By now the node has noted the answer before this one.
+        let shown = conditions().await;
+        assert_eq!(!shown.is_empty(), was_refused);
+        assert!(shown.iter().all(|shown| shown.ends_with(refusal)));
+        was_refused = true;
+        proxy.send(&FromBackend::Ack { id, result }).await;
+    }
+    node.eventually("the condition is gone", async || {
+        conditions().await.is_empty().then_some(())
+    })
+    .await;
 }
 
 #[tokio::test]
