@@ -696,6 +696,17 @@ impl Node {
         self.vms.patch(&permit, patch, options).await
     }
 
+    /// Copies the VM as it is now.
+    pub async fn copy(
+        &self,
+        permit: &Permit,
+        vm: VmId,
+        clone: CloneVm,
+    ) -> Result<VmCreated, Problem> {
+        let seen = self.vm(vm).await.metadata.resource_version;
+        self.vms.clone_vm(permit, clone, &seen).await
+    }
+
     pub fn a_clone(&self, called: &str) -> CloneVm {
         CloneVm {
             id: Some(self.new_id()),

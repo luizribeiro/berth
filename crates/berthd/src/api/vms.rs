@@ -342,7 +342,9 @@ async fn clone(
         .id
         .get_or_insert_with(|| VmId::new(now, rand::random()));
     let labels = clone.labels.clone();
-    let created = call.deps().late.vms()?.clone_vm(&permit, clone).await?;
+    let vms = call.deps().late.vms()?;
+    let created = vms.clone_vm(&permit, clone, &current.metadata.resource_version);
+    let created = created.await?;
     Ok(call.made(&target, created, labels, copy.spec))
 }
 

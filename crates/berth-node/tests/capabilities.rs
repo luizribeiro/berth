@@ -353,7 +353,7 @@ async fn a_vm_that_its_host_cannot_run_any_more_can_be_changed() {
     let node = world.boot().await;
     assert_eq!(node.vm(vm).await.status.conditions, []);
     let permit = node.on_credentials("vm.clone", vm).await;
-    let copy = node.vms.clone_vm(&permit, node.a_clone("copy")).await;
+    let copy = node.copy(&permit, vm, node.a_clone("copy")).await;
     assert!(copy.unwrap_err().detail.contains("start it once"));
     node.try_power(vm, PowerVerb::Start, false).await.unwrap();
     let started = node.vm(vm).await;
@@ -694,7 +694,7 @@ fn a_vm_and_its_copies_never_lose_what_the_vm_has() {
         is_unsupported(&refused.unwrap_err(), "VM generation id");
         let copy = async |vm| {
             let permit = node.on_credentials("vm.clone", vm).await;
-            node.vms.clone_vm(&permit, node.a_clone("copy")).await
+            node.copy(&permit, vm, node.a_clone("copy")).await
         };
         is_unsupported(&copy(has_all).await.unwrap_err(), "SMBIOS UUID");
 

@@ -3,6 +3,7 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     net::{Ipv4Addr, SocketAddrV4},
+    pin::Pin,
     sync::{Arc, Mutex},
 };
 
@@ -118,6 +119,7 @@ pub struct Echo {
     pub open: watch::Sender<usize>,
     pub managers: Managers,
     pub rival: Rival,
+    pub meanwhile: Meanwhile,
 }
 
 /// Who manages which VM, for a test that decides about it.
@@ -125,6 +127,9 @@ pub type Managers = Arc<Mutex<BTreeMap<VmId, Name>>>;
 
 /// What somebody else changes after the next patch was allowed and before it is stored.
 pub type Rival = Arc<Mutex<Option<PatchVm>>>;
+
+/// What happens after the VMs were read the next time and before anybody uses what was read.
+pub type Meanwhile = Arc<Mutex<Option<Pin<Box<dyn Future<Output = ()> + Send>>>>>;
 
 impl Echo {
     fn manage(&self, target: &mut Target) {
@@ -138,7 +143,12 @@ impl Echo {
 #[async_trait]
 impl VmService for Echo {
     async fn list(&self, principal: &Principal) -> Result<Vec<Vm>, Problem> {
-        self.vms.list(principal).await
+        let read = self.vms.list(principal).await;
+        let meanwhile = self.meanwhile.lock().unwrap().take();
+        if let Some(meanwhile) = meanwhile {
+            meanwhile.await;
+        }
+        read
     }
 
     async fn target(&self, vm: &VmRef, project: &Name) -> Result<Target, Problem> {
@@ -197,8 +207,13 @@ impl VmService for Echo {
         self.vms.unlock(permit).await
     }
 
-    async fn clone_vm(&self, permit: &Permit, clone: CloneVm) -> Result<VmCreated, Problem> {
-        self.vms.clone_vm(permit, clone).await
+    async fn clone_vm(
+        &self,
+        permit: &Permit,
+        clone: CloneVm,
+        seen: &str,
+    ) -> Result<VmCreated, Problem> {
+        self.vms.clone_vm(permit, clone, seen).await
     }
 
     async fn stream(&self, permit: &Permit, request: StreamRequest) -> Result<VmStream, Problem> {

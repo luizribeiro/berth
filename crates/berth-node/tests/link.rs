@@ -867,7 +867,7 @@ async fn a_copy_right_after_the_end_does_not_hide_the_reason() {
     };
     let copying = world.host.hold_next(makes);
     let permit = node.on_credentials("vm.clone", vm).await;
-    let copy = node.vms.clone_vm(&permit, node.a_clone("copy")).await;
+    let copy = node.copy(&permit, vm, node.a_clone("copy")).await;
     copying.reached.notified().await;
     let during = node.vm(vm).await;
     assert!(during.status.lock.is_some());

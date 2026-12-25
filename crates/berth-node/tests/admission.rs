@@ -510,7 +510,7 @@ async fn a_vm_needs_a_project_that_stays() {
     node.power(web, PowerVerb::Stop).await;
     let copy = async |called| {
         let permit = node.on_credentials("vm.clone", web).await;
-        node.vms.clone_vm(&permit, node.a_clone(called)).await
+        node.copy(&permit, web, node.a_clone(called)).await
     };
     assert_eq!(copy("copy").await.unwrap_err().code, ProblemCode::Conflict);
     // What is in the project already goes on.
@@ -546,7 +546,7 @@ async fn a_vm_does_not_outlive_its_project() {
             ..node.a_clone(called)
         };
         let permit = node.on_credentials("vm.clone", id(&source)).await;
-        node.vms.clone_vm(&permit, clone).await
+        node.copy(&permit, id(&source), clone).await
     };
     close().await;
     brings(None);

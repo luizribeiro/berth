@@ -3,14 +3,18 @@ use std::time::{Duration, Instant};
 use berth_api::{AuthKind, List, Method, OPS, ProblemCode, Verdict, Vm, ops};
 use berth_auth::{PolicySpec, Privilege, RoleSpec};
 use berth_privd_proto::{CoreRequest, HostRefusal, HostRequest, RefusalKind};
+use berth_service::WriteOptions;
 use berth_transport::send;
-use berth_types::UnixMillis;
+use berth_types::{UnixMillis, VmRef};
 use http::{StatusCode, header::IF_MATCH};
 use http_body_util::{BodyExt, Full};
 use serde_json::{Value, json};
 use tokio::time::timeout;
 
-use crate::world::{Caller, World, acl, code, is_unwritten, present, request, root, user};
+use crate::{
+    permits::permit,
+    world::{Caller, World, acl, code, is_unwritten, name, present, request, root, user},
+};
 
 #[tokio::test]
 async fn broken_requests_are_refused_with_a_problem() {
@@ -208,6 +212,32 @@ async fn a_right_is_not_saved_by_a_race() {
     assert_eq!(raced.status, StatusCode::FORBIDDEN, "{}", raced.body);
     let nics = world.idle(&web).await.spec.nics;
     assert!(nics.unwrap_or_default().is_empty());
+}
+
+/// Nobody has decided about what the VM became after the API read it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_copy_is_of_the_vm_that_was_decided_about() {
+    let world = World::new().await;
+    let web = world.vm("web").await;
+    let path = format!("/v1/vms/{}", web.metadata.id);
+    let stop = request("POST", &format!("{path}/stop?force=true"), &Value::Null);
+    assert!(world.send(root(), stop).await.status.is_success());
+    world.idle(&web).await;
+
+    let vms = world.deps.late.vms().unwrap();
+    let target = vms.target(&VmRef::Name(name("web")), &name("lab")).await;
+    let change = permit(&world, ops::VM_PATCH.spec, &target.unwrap());
+    let theirs = serde_json::from_value(json!({ "labels": { "is": "theirs" } })).unwrap();
+    *world.meanwhile.lock().unwrap() = Some(Box::pin(async move {
+        let changed = vms.patch(&change, theirs, WriteOptions::default()).await;
+        changed.unwrap();
+    }));
+    let copy = request("POST", &format!("{path}/clone"), &json!({ "name": "copy" }));
+    let raced = world.send(root(), copy.clone()).await;
+    let refused = StatusCode::PRECONDITION_FAILED;
+    assert_eq!(raced.status, refused, "{}", raced.body);
+    let again = world.send(root(), copy).await;
+    assert_eq!(again.status, StatusCode::ACCEPTED, "{}", again.body);
 }
 
 /// berth itself would stop or delete the VM at the end that somebody gives it.

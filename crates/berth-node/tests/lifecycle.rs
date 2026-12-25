@@ -39,7 +39,7 @@ impl Node {
 
     async fn try_clone(&self, vm: VmId, clone: CloneVm) -> Result<Vm, Problem> {
         let permit = self.on_credentials("vm.clone", vm).await;
-        let created = self.vms.clone_vm(&permit, clone).await?;
+        let created = self.copy(&permit, vm, clone).await?;
         let operation = self.finished(&created.operation).await;
         assert_eq!(operation.error, None);
         Ok(self.vm(id(&created.vm)).await)
@@ -611,7 +611,7 @@ async fn who_gets_into_a_vm_changes_only_with_a_permit_for_it() {
     let refused = node.vms.put(&permit, put, WriteOptions::default()).await;
     assert_eq!(refused.unwrap_err().code, ProblemCode::Forbidden);
     let permit = node.on("vm.clone", vm).await;
-    let refused = node.vms.clone_vm(&permit, node.a_clone("copy")).await;
+    let refused = node.copy(&permit, vm, node.a_clone("copy")).await;
     assert_eq!(refused.unwrap_err().code, ProblemCode::Forbidden);
     assert_eq!(node.vm(vm).await, before);
 
@@ -621,6 +621,25 @@ async fn who_gets_into_a_vm_changes_only_with_a_permit_for_it() {
     let permit = node.on_credentials("vm.patch", vm).await;
     let changed = patch(permit, json!({ "cloudInit": keys })).await;
     assert!(changed.unwrap().changed);
+}
+
+/// What the copy may have was decided by the VM as it was then.
+#[tokio::test]
+async fn a_vm_that_changed_after_the_decision_is_not_copied() {
+    let world = World::new();
+    let node = world.boot().await;
+    let vm = id(&node.create("web", json!({})).await);
+    node.power(vm, PowerVerb::Stop).await;
+    let seen = node.vm(vm).await.metadata.resource_version;
+    let permit = node.on_credentials("vm.clone", vm).await;
+    let more = json!({ "cpu": { "vcpus": 3 } });
+    let changed = node.patch(vm, more, WriteOptions::default()).await;
+    assert!(changed.unwrap().changed);
+    let ask = node.a_clone("copy");
+    let refused = node.vms.clone_vm(&permit, ask.clone(), &seen).await;
+    assert_eq!(refused.unwrap_err().code, ProblemCode::PreconditionFailed);
+    let copy = node.try_clone(vm, ask).await.unwrap();
+    assert_eq!(copy.spec.cpu.vcpus, Some(3));
 }
 
 #[tokio::test]
@@ -1672,7 +1691,7 @@ async fn every_call_needs_the_permit_for_it() {
         ("unlock", vms.unlock(&read).await.err()),
         (
             "clone",
-            vms.clone_vm(&read, node.a_clone("copy")).await.err(),
+            vms.clone_vm(&read, node.a_clone("copy"), "1").await.err(),
         ),
         (
             "delete",

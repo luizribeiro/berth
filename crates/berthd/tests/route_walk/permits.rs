@@ -12,7 +12,7 @@ use crate::{
 };
 
 /// As if root had asked for the operation, which root may do to everything.
-fn permit(world: &World, op: &'static OpSpec, target: &Target) -> Permit {
+pub fn permit(world: &World, op: &'static OpSpec, target: &Target) -> Permit {
     let roster = world.fleet.roster();
     let context = roster.auth(world.me(), world.deps.clock.now());
     let request = AccessRequest {
@@ -69,7 +69,7 @@ async fn no_service_takes_the_permit_of_another_operation() {
         vms.delete(get, Default::default()),
         vms.power(get, PowerVerb::Stop, Default::default()),
         vms.unlock(get),
-        vms.clone_vm(get, json(json!({ "name": "copy" }))),
+        vms.clone_vm(get, json(json!({ "name": "copy" })), "1"),
         vms.stream(get, StreamRequest::Connect { port: 22 }),
         vms.operation(get),
     );

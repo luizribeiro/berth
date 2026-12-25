@@ -111,8 +111,14 @@ pub trait VmService: Send + Sync {
         options: PowerOptions,
     ) -> Result<Operation, Problem>;
     async fn unlock(&self, permit: &Permit) -> Result<Vm, Problem>;
-    /// `clone` has an id.
-    async fn clone_vm(&self, permit: &Permit, clone: CloneVm) -> Result<VmCreated, Problem>;
+    /// `clone` has an id. `seen` is the version of the VM that the permit was given for: what the copy
+    /// may have was decided by it.
+    async fn clone_vm(
+        &self,
+        permit: &Permit,
+        clone: CloneVm,
+        seen: &str,
+    ) -> Result<VmCreated, Problem>;
     async fn stream(&self, permit: &Permit, request: StreamRequest) -> Result<VmStream, Problem>;
 
     /// Every operation. The caller authorizes each item.

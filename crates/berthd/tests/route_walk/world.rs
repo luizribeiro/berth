@@ -38,7 +38,7 @@ use serde_json::{Value, json};
 use tempfile::TempDir;
 use tokio::sync::watch;
 
-use crate::fakes::{Echo, Managers, OneGuest, Rival};
+use crate::fakes::{Echo, Managers, Meanwhile, OneGuest, Rival};
 
 pub const ATTIC: u8 = 2;
 const ALICE: u8 = 20;
@@ -70,6 +70,7 @@ pub struct World {
     pub streams: watch::Sender<usize>,
     pub managers: Managers,
     pub rival: Rival,
+    pub meanwhile: Meanwhile,
 }
 
 pub fn name(name: &str) -> Name {
@@ -284,11 +285,13 @@ impl World {
         let streams = watch::Sender::new(0);
         let managers = Managers::default();
         let rival = Rival::default();
+        let meanwhile = Meanwhile::default();
         services.vms = Arc::new(Echo {
             vms: services.vms,
             open: streams.clone(),
             managers: managers.clone(),
             rival: rival.clone(),
+            meanwhile: meanwhile.clone(),
         });
         services.fleet = fleet.clone();
         services.placement = Arc::new(TestPlacement(deps.clone()));
@@ -311,6 +314,7 @@ impl World {
             streams,
             managers,
             rival,
+            meanwhile,
         };
         world.populate();
         world

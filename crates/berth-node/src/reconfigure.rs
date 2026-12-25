@@ -497,6 +497,7 @@ impl Node {
         self: &Arc<Self>,
         permit: &Permit,
         clone: CloneVm,
+        seen: &str,
     ) -> Result<VmCreated, Problem> {
         let source = permit.vm_id()?;
         permit.require_also(Privilege::VmCredentials)?;
@@ -526,6 +527,9 @@ impl Node {
         let stored = self.row(source).await?;
         if let Some(lock) = &stored.record.lock {
             return Err(locked(lock, self.deps.clock.now()));
+        }
+        if version(seen)? != stored.version {
+            return Err(StoreError::Stale.into());
         }
         if self.unit(source).await?.is_some() {
             let detail = "only a stopped VM can be copied";
