@@ -15,7 +15,7 @@ use crate::{
     operations::event,
     platform::unexpected,
     reconfigure::hardware_changes,
-    records::{Definition, RunningAs, VmRow, user_data_digest},
+    records::{Definition, RunningAs, VmRow, needs, user_data_digest},
 };
 
 impl Node {
@@ -31,18 +31,32 @@ impl Node {
         let nodes = self.deps.late.fleet()?.node_facts();
         let node = nodes.get(&self.deps.node.id);
         let definition = &row.definition;
-        let earlier = row.running.as_ref().filter(|earlier| {
-            running.is_some_and(|unit| unit.generation == earlier.launch)
-                && earlier.launch != definition.launch
+        let started = running.and_then(|unit| {
+            let started = row.running.as_ref();
+            let started = started.filter(|started| started.launch == unit.generation)?;
+            Some((unit, started))
         });
-        let pending_restart = earlier.map_or_else(Vec::new, |earlier| {
+        let earlier = started.map(|(_, started)| started);
+        let earlier = earlier.filter(|earlier| earlier.launch != definition.launch);
+        let mut pending_restart = earlier.map_or_else(Vec::new, |earlier| {
             hardware_changes(
                 (&earlier.spec, &earlier.has),
                 (&definition.spec, &definition.has),
             )
         });
-        let observed_generation = (earlier.filter(|_| !pending_restart.is_empty()))
-            .map_or(definition.generation, |earlier| earlier.generation);
+        if let Some((unit, started)) = started {
+            for field in self.beyond_vmm(unit, started, definition) {
+                let is_in = |known: &String| {
+                    let rest = field.strip_prefix(known.as_str());
+                    rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
+                };
+                if !pending_restart.iter().any(is_in) {
+                    pending_restart.push(field);
+                }
+            }
+        }
+        let observed_generation = (started.filter(|_| !pending_restart.is_empty()))
+            .map_or(definition.generation, |(_, started)| started.generation);
         let forwards = row.spec().forwards().zip(&definition.forwards);
         let mut conditions: Vec<Condition> = row.failure.iter().cloned().collect();
         let lacking = self.cannot_run(definition);
@@ -110,6 +124,22 @@ impl Node {
             spec: row.definition.spec,
             status,
         })
+    }
+
+    /// The fields that ask for something that the VM did not have when it was `started`, and that its
+    /// VMM cannot do. Such a VMM is older than the one that this node would start now.
+    fn beyond_vmm(
+        &self,
+        unit: &UnitState,
+        started: &RunningAs,
+        definition: &Definition,
+    ) -> Vec<String> {
+        let had = needs(&started.spec, &started.disks).caps;
+        let asked = definition.needs().caps.into_iter().filter(|(cap, _)| {
+            let is_new = !had.contains_key(cap) && !started.has.caps.contains(cap);
+            is_new && self.check_cap(unit, *cap).is_err()
+        });
+        asked.map(|(_, field)| field).collect()
     }
 
     /// The wishes of the VM that were not granted when it was made. If it still runs as `earlier`,

@@ -387,6 +387,46 @@ fn last_launch(world: &World, vm: VmId) -> String {
     format!("{:?}", launches.next().unwrap().vmm)
 }
 
+/// The VMM of a VM that has been running since before an update can lack what this node offers now.
+#[tokio::test]
+async fn what_only_a_newer_vmm_can_do_waits_for_a_restart() {
+    let world = World::new();
+    world.host.lack([Cap::GuestPanicEvent]);
+    let node = world.boot().await;
+    let vm = id(&node.create("web", json!({})).await);
+    let all: CapSet = Cap::ALL.iter().copied().collect();
+    let without = &all - &[Cap::GuestPanicEvent].into();
+    let before = Proxy::with_caps(&world, vm, without.clone()).await;
+    drop((node, before));
+    world.host.lack([]);
+    world.host.update();
+    let node = world.boot().await;
+    let _proxy = Proxy::with_caps(&world, vm, without).await;
+    let require = |caps: Value| json!({ "require": { "capabilities": caps } });
+    let change = json!({
+        "runStrategy": "rerunOnFailure",
+        "placement": require(json!(["lifecycle.pause"])),
+    });
+    let patch = node.patch(vm, change, WriteOptions::default());
+    let generation = patch.await.unwrap().object.metadata.generation;
+    node.eventually("the proxy is heard", async || {
+        let status = node.vm(vm).await.status;
+        let waits = status.pending_restart == ["runStrategy"];
+        (waits && status.observed_generation < generation).then_some(())
+    })
+    .await;
+    let change = json!({
+        "runStrategy": "always",
+        "placement": require(json!(["stop.cause.panic"])),
+    });
+    let patch = node.patch(vm, change, WriteOptions::default());
+    let pending = patch.await.unwrap().object.status.pending_restart;
+    assert_eq!(pending, ["placement.require.capabilities"]);
+    node.try_power(vm, PowerVerb::Restart, true).await.unwrap();
+    let status = node.vm(vm).await.status;
+    assert_eq!(status.pending_restart, [""; 0]);
+}
+
 /// So a rollback of berthd costs at most the VMs that have something new.
 #[test]
 fn a_vm_of_a_newer_release_stops_only_itself() {
