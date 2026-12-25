@@ -2,7 +2,8 @@
 
 use std::{
     fmt::Write as _,
-    io::{ErrorKind, Write},
+    io::{ErrorKind, Read as _, Write},
+    os::unix::net::UnixStream,
     time::{Duration, Instant},
 };
 
@@ -18,6 +19,8 @@ use crate::user::install;
 
 /// berthd has little to finish. A VM is given what its own limits say.
 const PATIENCE: Duration = Duration::from_secs(60);
+/// berthd answers within milliseconds unless it hangs.
+const ANSWER: Duration = Duration::from_secs(5);
 const POLL: Duration = Duration::from_millis(100);
 
 #[derive(Debug, clap::Args)]
@@ -59,7 +62,14 @@ pub fn main(args: UserArgs) -> anyhow::Result<()> {
         executor: Executor::from_env(paths, &ProcessEnv)?,
     };
     let said = match args.command {
-        UserCommand::Up { .. } => session.up(&Programs::beside_current()?)?,
+        UserCommand::Up { .. } => {
+            let said = session.up(&Programs::beside_current()?)?;
+            session.check_answer(ANSWER).with_context(|| {
+                let unit = daemon_unit(session.paths());
+                format!("berthd runs, but does not answer; see `journalctl --user --unit {unit}`")
+            })?;
+            said
+        }
         UserCommand::Down {
             stop_vms, purge, ..
         } => session.down(stop_vms, purge)?,
@@ -206,6 +216,24 @@ impl<U: UnitManager> Session<U> {
         Ok(format!("removed {}\n", paths.state().display()))
     }
 
+    /// The unit also runs if berthd hangs, or if its socket was removed.
+    fn check_answer(&self, patience: Duration) -> anyhow::Result<()> {
+        let socket = self.paths().api_socket();
+        let ask = || {
+            let mut stream = UnixStream::connect(&socket)?;
+            stream.set_write_timeout(Some(patience))?;
+            stream.set_read_timeout(Some(patience))?;
+            stream.write_all(b"GET /v1/version HTTP/1.1\r\nhost: berth\r\n\r\n")?;
+            stream.read_exact(&mut [0])
+        };
+        match ask() {
+            Err(error) if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
+                bail!("nothing came from {} in {patience:?}", socket.display())
+            }
+            answer => answer.with_context(|| format!("asking on {}", socket.display())),
+        }
+    }
+
     fn status(&self) -> anyhow::Result<String> {
         let unit = daemon_unit(self.paths());
         let daemon = self.units().states(&unit)?;
@@ -213,7 +241,13 @@ impl<U: UnitManager> Session<U> {
             .iter()
             .find(|state| state.name == unit)
             .map_or(ActiveState::Inactive, |state| state.active);
-        let mut said = format!("{unit}: {}\n", describe(daemon));
+        let mut said = format!("{unit}: {}", describe(daemon));
+        if daemon == ActiveState::Active
+            && let Err(error) = self.check_answer(ANSWER)
+        {
+            let _ = write!(said, ", but it does not answer: {error:#}");
+        }
+        said.push('\n');
         for vm in self.vms()? {
             let _ = writeln!(said, "VM {}: {}", vm.vm, describe(vm.vmm));
         }
@@ -242,7 +276,7 @@ fn wait_until(patience: Duration, done: impl Fn() -> anyhow::Result<bool>) -> an
 
 #[cfg(test)]
 mod tests {
-    use std::{collections::BTreeMap, path::Path};
+    use std::{collections::BTreeMap, os::unix::net::UnixListener, path::Path};
 
     use berth_hostfx::{Bundle, MemoryUnits};
     use berth_types::{UnixMillis, VmId};
@@ -278,6 +312,23 @@ mod tests {
             .collect();
         names.sort();
         names
+    }
+
+    fn listen(session: &Session<MemoryUnits>) -> UnixListener {
+        std::fs::create_dir_all(session.paths().runtime()).unwrap();
+        UnixListener::bind(session.paths().api_socket()).unwrap()
+    }
+
+    /// Answers as berthd does, until the test ends.
+    fn answer(session: &Session<MemoryUnits>) {
+        let listener = listen(session);
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut stream = stream.unwrap();
+                let _ = stream.read(&mut [0; 64]).unwrap();
+                stream.write_all(b"HTTP/1.1 200 OK\r\n\r\n").unwrap();
+            }
+        });
     }
 
     fn start_a_vm(session: &Session<MemoryUnits>) -> VmId {
@@ -324,6 +375,29 @@ mod tests {
         let said = session(root.path(), "default").up(&programs(root.path()));
         let said = said.unwrap();
         assert!(said.contains("berth --instance default vm list"), "{said}");
+    }
+
+    #[test]
+    fn a_daemon_that_does_not_answer_is_not_called_up() {
+        let root = tempfile::tempdir().unwrap();
+        let session = session(root.path(), "one");
+        session.up(&programs(root.path())).unwrap();
+        session.check_answer(ANSWER).unwrap_err();
+        let said = session.status().unwrap();
+        let hint = "berthd-one.service: running, but it does not answer: asking on ";
+        assert!(said.starts_with(hint), "{said}");
+
+        // One that hangs still takes connections.
+        let hangs = listen(&session);
+        let error = session.check_answer(Duration::from_millis(20));
+        let error = error.unwrap_err().to_string();
+        assert!(error.starts_with("nothing came from "), "{error}");
+        assert!(error.ends_with(" in 20ms"), "{error}");
+        drop(hangs);
+        std::fs::remove_file(session.paths().api_socket()).unwrap();
+        answer(&session);
+        session.check_answer(ANSWER).unwrap();
+        assert_eq!(session.status().unwrap(), "berthd-one.service: running\n");
     }
 
     #[test]
@@ -382,6 +456,7 @@ mod tests {
         let others = unit_files(root.path());
         one.up(&programs).unwrap();
         let vm = start_a_vm(&one);
+        answer(&one);
 
         assert_eq!(
             one.status().unwrap(),
