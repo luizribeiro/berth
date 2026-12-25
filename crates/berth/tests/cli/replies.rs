@@ -70,6 +70,30 @@ fn image() -> Value {
     )
 }
 
+fn node() -> Value {
+    let capacity = json!({ "vcpus": 8, "memory": 16384, "disk": 500 });
+    resource(
+        "node",
+        "attic",
+        json!({ "pools": ["fast"], "explicitOnly": false }),
+        json!({
+            "id": NODE, "home": true, "online": true, "arch": "x86_64", "kernel": "6.18",
+            "version": "0.1.0", "capacity": capacity, "free": capacity, "caps": [],
+            "isolation": "user", "guestReach": "everything", "outdated": false,
+            "hostConfig": null, "os": null, "path": "direct", "lastSeen": null,
+        }),
+    )
+}
+
+fn settings() -> Value {
+    resource(
+        "nodeSettings",
+        "attic",
+        json!({ "guestApi": true }),
+        json!({}),
+    )
+}
+
 fn plan() -> Value {
     json!({
         "decision": {
@@ -88,6 +112,8 @@ fn object(kind: &str) -> Option<Value> {
     Some(match kind {
         "vm" => vm(),
         "image" => image(),
+        "node" => node(),
+        "node.settings" => settings(),
         "volume" => resource(
             kind,
             "data",

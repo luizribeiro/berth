@@ -275,6 +275,10 @@ pub fn maybe<T: Display>(value: Option<&T>) -> String {
     value.map(ToString::to_string).unwrap_or_default()
 }
 
+pub fn yes(value: bool) -> String {
+    if value { "yes" } else { "no" }.to_owned()
+}
+
 /// In UTC, to the second.
 pub fn time(at: UnixMillis) -> String {
     let seconds = i64::try_from(at.0 / 1000).ok();

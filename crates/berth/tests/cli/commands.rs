@@ -44,6 +44,12 @@ fn commands(node: &Node) -> Vec<(Vec<String>, &'static str)> {
         ("storage show default", "storage.get"),
         ("storage set fast --path /srv/fast", "storage.put"),
         ("storage delete fast", "storage.delete"),
+        ("node list", "node.list"),
+        ("node show attic", "node.get"),
+        ("node set attic --pool slow --no-pool fast", "node.put"),
+        ("node settings attic", "node.settings.get"),
+        ("node settings attic --vcpus 4", "node.settings.put"),
+        ("node remove cellar", "node.delete"),
         ("op list", "operation.list"),
         (&format!("op show {OPERATION}"), "operation.get"),
         (
@@ -146,6 +152,21 @@ async fn a_dry_run_shows_the_decision_and_creates_nothing() {
         Node::start(|_| ok(&json!({ "decision": { "chosen": [], "rejected": [] }, "pins": {} })));
     let error = node.fails(&args, 1).await;
     assert!(error.contains("no node can take this VM"), "{error}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_node_is_adopted_even_when_nothing_else_changes() {
+    let node = Node::start(everything);
+    let puts = || {
+        let seen = node.seen().into_iter();
+        seen.filter(|seen| seen.op.id == "node.settings.put")
+            .count()
+    };
+    node.ok(&["node", "settings", "attic"]).await;
+    assert_eq!(puts(), 0);
+    node.ok(&["node", "settings", "attic", "--adopt"]).await;
+    assert_eq!(puts(), 1);
+    assert_eq!(node.last("node.settings.put").query("adopt"), Some("true"));
 }
 
 #[tokio::test(flavor = "multi_thread")]

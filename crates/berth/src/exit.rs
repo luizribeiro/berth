@@ -52,6 +52,10 @@ pub fn usage(why: impl Into<String>) -> anyhow::Error {
     Usage(why.into()).into()
 }
 
+pub fn not_found(what: impl Into<String>) -> anyhow::Error {
+    NotFound(what.into()).into()
+}
+
 pub fn failed() -> anyhow::Error {
     Exit(FAILED).into()
 }
@@ -129,6 +133,7 @@ mod tests {
         assert_eq!(code(&ClientError::Timeout.into()), UNKNOWN_OUTCOME);
         assert_eq!(code(&ClientError::UnknownOutcome.into()), UNKNOWN_OUTCOME);
         assert_eq!(code(&usage("no")), USAGE);
+        assert_eq!(code(&not_found("no")), NOT_FOUND);
         let refused = DialError::NotAdmitted("revoked".into());
         assert_eq!(code(&ClientError::from(refused).into()), DENIED);
         assert_eq!(code(&ClientError::from(DialError::Timeout).into()), FAILED);
