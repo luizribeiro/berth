@@ -869,8 +869,10 @@ impl Policy {
     /// Drops what was given to a subject, and the grants whose author it is.
     fn drop_subject(&mut self, subject: &Subject) {
         self.acl.retain(|_, acl| acl.spec.subject != *subject);
-        (self.grants).retain(|_, grant| {
-            !matches!(&grant.resolved.creator, Creator::Subject(author) if author == subject)
+        (self.grants).retain(|_, grant| match (&grant.resolved.creator, subject) {
+            (Creator::User(author), Subject::User(name))
+            | (Creator::Token(author), Subject::Token(name)) => author.name != *name,
+            _ => true,
         });
     }
 
@@ -899,8 +901,8 @@ impl Policy {
             |subject: &Subject| matches!(subject, Subject::Service { node, .. } if node == name);
         (self.acl).retain(|_, acl| !is_its_service(&acl.spec.subject));
         (self.grants).retain(|_, grant| match &grant.resolved.creator {
-            Creator::Subject(author) => !is_its_service(author),
-            Creator::LocalAdmin { node, .. } => *node != id,
+            Creator::Service { node, .. } | Creator::LocalAdmin { node, .. } => *node != id,
+            Creator::User(_) | Creator::Token(_) => true,
         });
         for grant in self.grants.values_mut() {
             if let NodeCeiling::Named(names) = &mut grant.entry.spec.ceilings.nodes {
@@ -916,13 +918,6 @@ impl Policy {
                 *path = ScopePath::Node(NodeRef::Name(to.clone()));
             }
         };
-        let rename_subject = |subject: &mut Subject| {
-            if let Subject::Service { node, .. } = subject
-                && node == from
-            {
-                *node = to.clone();
-            }
-        };
         for user in self.users.values_mut() {
             if let Some(uid) = user.spec.local_uids.remove(from) {
                 user.spec.local_uids.insert(to.clone(), uid);
@@ -930,7 +925,11 @@ impl Policy {
         }
         for acl in self.acl.values_mut() {
             rename_path(&mut acl.spec.path);
-            rename_subject(&mut acl.spec.subject);
+            if let Subject::Service { node, .. } = &mut acl.spec.subject
+                && node == from
+            {
+                *node = to.clone();
+            }
         }
         for token in self.tokens.values_mut() {
             for role in &mut token.spec.roles {
@@ -938,9 +937,6 @@ impl Policy {
             }
         }
         for grant in self.grants.values_mut() {
-            if let Creator::Subject(subject) = &mut grant.resolved.creator {
-                rename_subject(subject);
-            }
             if let NodeCeiling::Named(names) = &mut grant.entry.spec.ceilings.nodes
                 && names.remove(from)
             {
@@ -955,7 +951,7 @@ mod tests {
     use super::*;
     use crate::{
         Privilege,
-        testing::{World, acl, device_key, grant, name, node, public, user, vm},
+        testing::{World, acl, creator, device_key, grant, name, node, public, user, vm},
     };
 
     fn invalid(field: &'static str) -> impl Fn(&PolicyError) -> bool {
@@ -977,7 +973,7 @@ mod tests {
         let PolicySpec::Grant {
             mut spec,
             mut resolved,
-        } = grant(Creator::Subject(user("alice")))
+        } = grant(creator(user("alice")))
         else {
             unreachable!()
         };
@@ -1183,20 +1179,22 @@ mod tests {
                 ("token", Subject::Token(name("x"))),
                 ("service", service.clone()),
             ] {
+                if let Some(author) = world.creator(&subject) {
+                    world.put(&format!("by-{called}"), grant(author));
+                }
                 world.allow(
                     &format!("to-{called}"),
                     "/projects/lab",
                     subject.clone(),
                     "viewer",
                 );
-                world.put(&format!("by-{called}"), grant(Creator::Subject(subject)));
             }
             world.allow("role", "/projects/lab", user("eve"), "x");
             world.allow("project", "/projects/x", user("eve"), "viewer");
             world.allow("x", "/projects/lab", user("eve"), "viewer");
             let in_project = grant_with(|spec, _| spec.project = name("x"));
             world.put("project", in_project);
-            world.put("x", grant(Creator::Subject(user("alice"))));
+            world.put("x", grant(creator(user("alice"))));
 
             let entries = |world: &World| {
                 let mut left: Vec<_> = (world.policy.acl.keys())
@@ -1219,7 +1217,7 @@ mod tests {
                     &["acl project", "grant project", "token /projects/x viewer"]
                 }
                 PolicyKind::User => &["acl to-user", "grant by-user"],
-                PolicyKind::Group => &["acl to-group", "grant by-group"],
+                PolicyKind::Group => &["acl to-group"],
                 PolicyKind::Role => &["acl role", "token /projects/lab x"],
                 PolicyKind::Token => &["acl to-token", "grant by-token"],
                 PolicyKind::Acl => &["acl x"],
@@ -1258,7 +1256,7 @@ mod tests {
                 expires_at: None,
             };
             world.put("x", PolicySpec::Token(token(10)));
-            world.put("x", grant(Creator::Subject(user("alice"))));
+            world.put("x", grant(creator(user("alice"))));
             let spec = |policy: &Policy| match kind {
                 PolicyKind::Project => PolicySpec::Project(ProjectSpec::default()),
                 PolicyKind::User => PolicySpec::User(UserSpec::default()),
@@ -1273,7 +1271,7 @@ mod tests {
                     let same = policy.device(&key(9).id()).is_some();
                     PolicySpec::Device(key(if same { 11 } else { 9 }))
                 }
-                PolicyKind::Grant => grant(Creator::Subject(user("alice"))),
+                PolicyKind::Grant => grant(creator(user("alice"))),
             };
             let first = world.policy.unique(*kind, &name("x")).unwrap();
             if !matches!(kind, PolicyKind::Token | PolicyKind::Device) {
@@ -1338,7 +1336,8 @@ mod tests {
         world.allow("on-home", "/nodes/home", user("eve"), "operator");
         world.allow("on-id", &format!("/nodes/{id}"), user("eve"), "operator");
         world.allow("service", "/", service.clone(), "viewer");
-        world.put("by-service", grant(Creator::Subject(service)));
+        let author = world.creator(&service).unwrap();
+        world.put("by-service", grant(author));
         let root = Creator::LocalAdmin { node: id, uid: 0 };
         world.put("by-root", grant(root));
         world.policy.forget_node(id, &name("home"));

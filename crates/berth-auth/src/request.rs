@@ -122,7 +122,7 @@ pub struct RequestProof {
 }
 
 impl SignedPayload for RequestProof {
-    const DOMAIN: &'static str = "berth/request/v1";
+    const DOMAIN: &'static str = "berth/request/v2";
     const MAX_LEN: usize = 16 << 10;
 }
 

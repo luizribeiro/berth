@@ -525,10 +525,12 @@ impl Node {
         let principal = permit
             .principal()
             .ok_or_else(|| internal("nobody asks for this VM"))?;
-        let nodes = self.deps.late.fleet()?.node_facts();
         let creator = principal
-            .creator(&nodes)
-            .ok_or_else(|| Problem::new(ProblemCode::Forbidden, "a guest cannot copy a VM"))?;
+            .creator(self.deps.late.fleet()?.roster().policy())
+            .ok_or_else(|| {
+                let detail = "nobody would answer for the copy: a guest cannot copy a VM";
+                Problem::new(ProblemCode::Forbidden, detail)
+            })?;
         let asked_by = asked_by(principal)?;
         let body = serde_json::to_vec(&(source, &clone));
         let body = Blake3::of(&body.map_err(|error| internal(error.to_string()))?);

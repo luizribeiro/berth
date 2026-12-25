@@ -183,8 +183,10 @@ impl Node {
                     "giving rights to a VM with its spec",
                 ));
             }
-            let creator = principal.creator(&fleet.node_facts());
-            let creator = creator.ok_or_else(|| internal("a node cannot own a VM"))?;
+            let creator = principal.creator(fleet.roster().policy());
+            let creator = creator.ok_or_else(|| {
+                Problem::new(ProblemCode::Forbidden, "nobody would answer for the VM")
+            })?;
             return Ok(Ownership {
                 chain: OwnerChain::new(creator, request.vm, me),
                 project: create.project.clone(),

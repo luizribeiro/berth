@@ -163,7 +163,7 @@ impl Fake {
 
     pub fn record(&self, create: &CreateVm, vm: VmId, by: &Principal) -> VmRecord {
         let (me, now) = (self.deps.node.id, self.deps.clock.now());
-        let nodes = self.deps.late.fleet().unwrap().node_facts();
+        let roster = self.deps.late.fleet().unwrap().roster();
         let chain = match by {
             Principal::Workload(who) => {
                 let link = OwnerLink {
@@ -174,7 +174,7 @@ impl Fake {
                 };
                 who.chain.child(link).unwrap()
             }
-            by => OwnerChain::new(by.creator(&nodes).unwrap(), vm, me),
+            by => OwnerChain::new(by.creator(roster.policy()).unwrap(), vm, me),
         };
         VmRecord {
             fleet: self.fleet(),

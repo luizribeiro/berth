@@ -11,9 +11,9 @@ use proptest::prelude::*;
 use crate::{
     AclSpec, AuthContext, Ceilings, Creator, Demand, DeviceSpec, GUEST_GRANTABLE, GrantResolved,
     GrantSpec, GroupSpec, KeyDirectory, KeyRecord, NodeCeiling, NodeFacts, Nodes, OwnerChain,
-    OwnerLink, Policy, PolicyError, PolicyObject, PolicySpec, Principal, Privilege, PublicKey,
-    RoleSpec, Signer as _, SignerId, SoftwareKey, Subject, TokenRole, TokenSpec, UserSpec, UserVia,
-    WorkloadId,
+    OwnerLink, Policy, PolicyError, PolicyKind, PolicyObject, PolicySpec, Principal, Privilege,
+    PublicKey, RoleSpec, Signer as _, SignerId, SoftwareKey, Subject, TokenRole, TokenSpec,
+    UserSpec, UserVia, WorkloadId,
 };
 
 pub fn key(n: u8) -> SoftwareKey {
@@ -50,7 +50,7 @@ pub fn link(of: u8, on: u8) -> OwnerLink {
 
 /// A chain of `(vm, node)`, the root VM first.
 pub fn chain(links: &[(u8, u8)]) -> OwnerChain {
-    let root = Creator::Subject(Subject::User(name("alice")));
+    let root = creator(user("alice"));
     let (first, rest) = links.split_first().unwrap();
     let chain = OwnerChain::new(root, vm(first.0), node(first.1));
     rest.iter()
@@ -123,6 +123,12 @@ pub const NOW: UnixMillis = UnixMillis(1_000_000);
 
 pub fn user(text: &str) -> Subject {
     Subject::User(name(text))
+}
+
+/// Somebody whom every new [`World`] has.
+pub fn creator(who: Subject) -> Creator {
+    static KNOWN: OnceLock<World> = OnceLock::new();
+    KNOWN.get_or_init(World::new).creator(&who).unwrap()
 }
 
 /// The number of the key of a user's only device.
@@ -234,7 +240,8 @@ impl World {
                 expires_at: None,
             }),
         );
-        world.put("agents", grant(Creator::Subject(user("alice"))));
+        let author = world.creator(&user("alice")).unwrap();
+        world.put("agents", grant(author));
         world
     }
 
@@ -247,6 +254,23 @@ impl World {
             home: node(1),
             now: NOW,
         }
+    }
+
+    /// Nobody signs in as a group.
+    pub fn creator(&self, who: &Subject) -> Option<Creator> {
+        let unique = |kind, name| self.policy.unique(kind, name).unwrap();
+        Some(match who {
+            Subject::User(name) => Creator::User(unique(PolicyKind::User, name)),
+            Subject::Token(name) => Creator::Token(unique(PolicyKind::Token, name)),
+            Subject::Service { name, node } => {
+                let node = self.nodes.values().find(|known| known.name == *node);
+                Creator::Service {
+                    name: name.clone(),
+                    node: node.unwrap().id,
+                }
+            }
+            Subject::Group(_) => return None,
+        })
     }
 
     pub fn try_put(&mut self, called: &str, spec: PolicySpec) -> Result<(), PolicyError> {

@@ -4,7 +4,7 @@ use std::{collections::BTreeMap, sync::OnceLock};
 
 use berth_auth::{
     Creator, DeviceSpec, OwnerChain, PolicyKind, PolicyObject, PolicySpec, PublicKey, Signed,
-    SignedPayload, Signer as _, SoftwareKey, Subject, TokenSpec, UserSpec,
+    SignedPayload, Signer as _, SoftwareKey, TokenSpec, UserSpec,
 };
 use berth_caps::{Cap, Limits, Offer};
 use berth_types::{
@@ -252,7 +252,7 @@ pub fn accept_node(once: u8, record: &NodeRecord) -> InviteAccept {
 }
 
 pub fn vm_record(n: u8, on: u8, called: &str) -> VmRecord {
-    let creator = Creator::Subject(Subject::User(name("alice")));
+    let creator = Creator::User(user("alice"));
     VmRecord {
         fleet: Lab::new().fleet(),
         vm: vm(n),

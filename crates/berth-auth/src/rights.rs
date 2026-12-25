@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use berth_types::{Name, NodeId, TokenId, UnixMillis};
+use berth_types::{Name, NodeId, TokenId, UniqueName, UnixMillis};
 
 use crate::{
     AllowReason, AuthContext, BuiltinRole, Creator, Denied, DenyCode, Policy, PolicyEntry,
@@ -113,22 +113,43 @@ impl Rights {
 
     /// What the author of a grant can do now, whichever credential was used to write it.
     pub fn of_creator(cx: &AuthContext<'_>, creator: &Creator) -> Result<Self, Denied> {
-        let gone = |what: &str| Denied::new(DenyCode::Revoked, format!("the {what} is gone"));
+        let found = |kind, who: &UniqueName| {
+            (cx.policy.find(kind, who))
+                .map(|()| who.name.clone())
+                .map_err(|error| Denied::new(DenyCode::Revoked, error.to_string()))
+        };
         match creator {
             Creator::LocalAdmin { node, .. } => Ok(Self::of_local_admin(cx, *node)),
-            Creator::Subject(Subject::User(user)) => Ok(Self::Held {
+            Creator::Service { name, node } => Ok(of_service(cx, name, node)),
+            Creator::User(user) => {
+                Self::of_subject(cx, &Subject::User(found(PolicyKind::User, user)?))
+            }
+            Creator::Token(token) => {
+                Self::of_subject(cx, &Subject::Token(found(PolicyKind::Token, token)?))
+            }
+        }
+    }
+
+    /// What whoever has the name now can do, with any credential.
+    pub fn of_subject(cx: &AuthContext<'_>, who: &Subject) -> Result<Self, Denied> {
+        let gone = |what: &str| Denied::new(DenyCode::Revoked, format!("the {what} is gone"));
+        match who {
+            Subject::User(user) => Ok(Self::Held {
                 layers: vec![of_user(cx.policy, user)?],
                 ceiling: None,
             }),
-            Creator::Subject(Subject::Token(name)) => {
+            Subject::Token(name) => {
                 let token = cx.policy.tokens.get(name).ok_or_else(|| gone("token"))?;
                 of_token(cx, &token.spec.id(), None)
             }
-            Creator::Subject(Subject::Service { name, node }) => {
+            Subject::Service { name, node } => {
                 let node = crate::node::node_named(cx.nodes, node).ok_or_else(|| gone("node"))?;
                 Ok(of_service(cx, name, &node.id))
             }
-            Creator::Subject(Subject::Group(_)) => Err(gone("author")),
+            Subject::Group(_) => Err(Denied::new(
+                DenyCode::Revoked,
+                "nobody can sign in as a group",
+            )),
         }
     }
 

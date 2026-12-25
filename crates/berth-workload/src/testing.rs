@@ -17,10 +17,10 @@ use berth_api::{
 };
 use berth_auth::{
     AccessRequest, AclSpec, Ceilings, Creator, Demand, GUEST_GRANTABLE, GrantResolved, GrantSpec,
-    GuestExposure, Lease, NodeCeiling, ObservedBody, OwnerChain, Permit, PolicyObject, PolicySpec,
-    Principal, Privilege, ReplayCache, RequestProof, RequestView, Signed, SignedPayload,
-    Signer as _, SoftwareKey, Subject, Target, TargetKind, UserSpec, VerifyContext, WorkloadId,
-    authorize, verify_request,
+    GuestExposure, Lease, NodeCeiling, ObservedBody, OwnerChain, Permit, PolicyKind, PolicyObject,
+    PolicySpec, Principal, Privilege, ReplayCache, RequestProof, RequestView, Signed,
+    SignedPayload, Signer as _, SoftwareKey, Subject, Target, TargetKind, UserSpec, VerifyContext,
+    WorkloadId, authorize, verify_request,
 };
 use berth_fleet_core::{
     Assurance, ChainStore, Genesis, InviteAccept, InviteGrant, InviteKind, KeyEvidence, NodeRecord,
@@ -84,8 +84,9 @@ fn debian() -> Sha256 {
     Sha256::of(b"debian")
 }
 
-fn alice() -> Creator {
-    Creator::Subject(Subject::User(name("alice")))
+fn alice(roster: &Roster) -> Creator {
+    let found = roster.policy().unique(PolicyKind::User, &name("alice"));
+    Creator::User(found.unwrap())
 }
 
 /// The real time, plus what a test skipped.
@@ -396,8 +397,9 @@ impl Node {
     }
 
     pub fn boot(&self, n: u8, temporary: bool) {
+        let creator = alice(&self.services.fleet.borrow());
         let machine = Machine {
-            chain: OwnerChain::new(alice(), vm(n), self.services.node),
+            chain: OwnerChain::new(creator, vm(n), self.services.node),
             project: name("lab"),
             incarnation: Some(incarnation(1)),
             temporary,
@@ -495,7 +497,7 @@ impl Lab {
         };
         lab.attic.boot(PARENT, false);
         lab.attic.boot(LONER, false);
-        lab.put("agents", &grant(ceilings()));
+        lab.put("agents", &lab.grant(ceilings()));
         lab
     }
 
@@ -526,9 +528,27 @@ impl Lab {
         self.submit(put(called, spec));
     }
 
+    /// By alice, for [`PARENT`].
+    pub fn grant(&self, ceilings: Ceilings) -> PolicySpec {
+        PolicySpec::Grant {
+            spec: Box::new(GrantSpec {
+                project: name("lab"),
+                bind: ["parent".parse().unwrap()].into(),
+                privileges: GUEST_GRANTABLE.iter().copied().collect(),
+                ceilings,
+                expires_at: None,
+            }),
+            resolved: GrantResolved {
+                creator: alice(&self.roster()),
+                bound: [(vm(PARENT), node(ATTIC))].into(),
+                images: [(name("debian"), debian())].into(),
+            },
+        }
+    }
+
     pub fn delete_grant(&self) {
         self.submit(RosterOp::DeletePolicy {
-            kind: berth_auth::PolicyKind::Grant,
+            kind: PolicyKind::Grant,
             name: name("agents"),
         });
     }
@@ -683,23 +703,6 @@ pub fn ceilings() -> Ceilings {
         host_forwards: 1,
         nodes: NodeCeiling::Any,
         max_depth: 2,
-    }
-}
-
-pub fn grant(ceilings: Ceilings) -> PolicySpec {
-    PolicySpec::Grant {
-        spec: Box::new(GrantSpec {
-            project: name("lab"),
-            bind: ["parent".parse().unwrap()].into(),
-            privileges: GUEST_GRANTABLE.iter().copied().collect(),
-            ceilings,
-            expires_at: None,
-        }),
-        resolved: GrantResolved {
-            creator: alice(),
-            bound: [(vm(PARENT), node(ATTIC))].into(),
-            images: [(name("debian"), debian())].into(),
-        },
     }
 }
 

@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use berth_api::{List, Method, OPS, OpScope, Operation, Verdict, Vm, VmCreated, ops};
-use berth_auth::{DenyCode, PolicySpec, Principal, Privilege, RoleSpec};
+use berth_auth::{DenyCode, PolicyKind, PolicySpec, Principal, Privilege, RoleSpec};
 use berth_service::FleetService as _;
 use berth_types::VmId;
 use http::StatusCode;
@@ -26,7 +26,7 @@ async fn a_foreign_object_looks_like_none() {
         &PolicySpec::Grant {
             spec: Box::new(serde_json::from_value(json!({ "project": "lab" })).unwrap()),
             resolved: berth_auth::GrantResolved {
-                creator: berth_auth::Creator::Subject(user("alice")),
+                creator: berth_auth::Creator::User(world.fleet.unique(PolicyKind::User, "alice")),
                 bound: [].into(),
                 images: [].into(),
             },

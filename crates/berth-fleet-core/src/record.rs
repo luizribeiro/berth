@@ -83,7 +83,7 @@ pub struct VmRecord {
 }
 
 impl SignedPayload for VmRecord {
-    const DOMAIN: &'static str = "berth/vm/v1";
+    const DOMAIN: &'static str = "berth/vm/v2";
     const MAX_LEN: usize = 16 << 10;
 }
 

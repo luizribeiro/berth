@@ -16,9 +16,10 @@ use berth_api::{
     PROOF_HEADER, Payload, PlanRequest, Problem, ProblemCode, RosterPage, VmCreated, find,
 };
 use berth_auth::{
-    AccessRequest, BodyDigest, ChannelPrincipal, NodeRef, ObservedBody, Permit, PolicyKind,
-    Principal, ReplayCache, RequestProof, RequestTarget, RequestView, Signed, Signer as _,
-    SoftwareKey, Target, UserVia, VerifyContext, authorize, covered_headers, verify_request,
+    AccessRequest, BodyDigest, ChannelPrincipal, Creator, NodeRef, ObservedBody, Permit,
+    PolicyKind, Principal, ReplayCache, RequestProof, RequestTarget, RequestView, Signed,
+    Signer as _, SoftwareKey, Target, UserVia, VerifyContext, authorize, covered_headers,
+    verify_request,
 };
 use berth_client::{ProofScope, RequestSigner};
 use berth_fleet_core::{
@@ -173,6 +174,12 @@ impl Door for TestDoor {
 impl TestNode {
     pub fn id(&self) -> NodeId {
         self.deps.node.id
+    }
+
+    /// Whoever has the name now.
+    pub fn creator(&self, user: &str) -> Creator {
+        let found = (self.roster().policy()).unique(PolicyKind::User, &name(user));
+        Creator::User(found.unwrap())
     }
 
     pub fn roster(&self) -> Arc<berth_fleet_core::Roster> {

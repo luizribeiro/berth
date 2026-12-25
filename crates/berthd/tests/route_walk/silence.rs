@@ -4,7 +4,8 @@ use std::time::Duration;
 
 use berth_api::{AuditRecord, Grant, List, PeerKind, ProblemCode, Verdict};
 use berth_auth::{
-    Creator, GrantResolved, OwnerChain, PolicySpec, Principal, Privilege, RoleSpec, Signed, Subject,
+    Creator, GrantResolved, OwnerChain, PolicyKind, PolicySpec, Principal, Privilege, RoleSpec,
+    Signed,
 };
 use berth_fleet_core::VmRecord;
 use berth_service::{FanoutReply, FleetService as _};
@@ -34,13 +35,13 @@ async fn a_body_that_never_ends_is_given_up() {
     assert!((29..32).contains(&took.as_secs()), "{took:?}");
 }
 
-fn grant(bound: VmId, node: NodeId) -> PolicySpec {
+fn grant(world: &World, bound: VmId, node: NodeId) -> PolicySpec {
     PolicySpec::Grant {
         spec: Box::new(
             serde_json::from_value(json!({ "project": "lab", "bind": [bound] })).unwrap(),
         ),
         resolved: GrantResolved {
-            creator: Creator::Subject(user("alice")),
+            creator: Creator::User(world.fleet.unique(PolicyKind::User, "alice")),
             bound: [(bound, node)].into(),
             images: [].into(),
         },
@@ -49,7 +50,7 @@ fn grant(bound: VmId, node: NodeId) -> PolicySpec {
 
 /// What this node says about one of its VMs.
 fn record(world: &World, vm: VmId, called: Name) -> Signed<VmRecord> {
-    let creator = Subject::User(name("alice"));
+    let creator = Creator::User(world.fleet.unique(PolicyKind::User, "alice"));
     let record = VmRecord {
         fleet: world.fleet.roster().fleet_id(),
         vm,
@@ -58,7 +59,7 @@ fn record(world: &World, vm: VmId, called: Name) -> Signed<VmRecord> {
         name: called,
         project: name("lab"),
         spec_hash: Blake3::of(b"spec"),
-        chain: OwnerChain::new(Creator::Subject(creator), vm, world.me()),
+        chain: OwnerChain::new(creator, vm, world.me()),
         reservation: ReservationId::new(world.deps.clock.now(), [0; 10]),
         at: world.deps.clock.now(),
     };
@@ -79,7 +80,9 @@ async fn a_grant_names_its_vms_as_far_as_somebody_says_and_the_caller_may_know()
     for n in 0..count {
         let vm = world.vm(&format!("web{n}")).await;
         let id = vm.metadata.id.parse().unwrap();
-        world.fleet.put(&format!("g{n}"), &grant(id, world.me()));
+        world
+            .fleet
+            .put(&format!("g{n}"), &grant(&world, id, world.me()));
         let record = record(&world, id, vm.metadata.name);
         world.fleet.records.lock().unwrap().push(record);
     }

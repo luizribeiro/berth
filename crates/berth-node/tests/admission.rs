@@ -7,9 +7,9 @@ use std::sync::atomic::Ordering;
 
 use berth_api::{AskProject, CloneVm, CreateVm, PatchVm, Problem, ProblemCode, ProjectStep, Vm};
 use berth_auth::{
-    Ceilings, ChannelPrincipal, Creator, GrantResolved, GrantSpec, Lease, Nodes, OwnerChain,
-    Policy, PolicyKind, PolicyObject, PolicySpec, Principal, Privilege, ProjectSpec, Signed,
-    SoftwareKey, Target, WorkloadId,
+    Ceilings, ChannelPrincipal, Creator, GrantResolved, GrantSpec, Lease, OwnerChain, Policy,
+    PolicyKind, PolicyObject, PolicySpec, Principal, Privilege, ProjectSpec, Signed, SoftwareKey,
+    Target, WorkloadId,
 };
 use berth_fleet_core::{
     CommitReply, OutcomeReply, RESERVATION_TTL, Refusal, RefusalClass, Reservation, ReserveReply,
@@ -313,7 +313,7 @@ async fn a_guest_gets_what_was_set_aside_for_it_and_no_more() {
     let (node, fleet) = world.boot_in_fleet().await;
     fleet.put("lab", &PolicySpec::Project(ProjectSpec::default()));
     let parent = node.new_id();
-    let creator = node.admin().creator(&Nodes::new()).unwrap();
+    let creator = node.admin().creator(&Policy::default()).unwrap();
     let who = WorkloadId {
         vm: parent,
         incarnation: Incarnation::new(node.deps.clock.now(), [1; 10]),

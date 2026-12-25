@@ -19,8 +19,8 @@ mod world;
 
 use berth_api::{AuthKind, Method, OPS, OpScope, OpSpec, PROOF_HEADER, ProblemCode, Verdict, ops};
 use berth_auth::{
-    BuiltinRole, ChannelPrincipal, Creator, GrantResolved, GuestExposure, PolicySpec, Privilege,
-    RequestTarget, SignerId, TargetKind,
+    BuiltinRole, ChannelPrincipal, Creator, GrantResolved, GuestExposure, PolicyKind, PolicySpec,
+    Privilege, RequestTarget, SignerId, TargetKind,
 };
 use berth_fleet_core::Admitted;
 use berth_service::{FleetService as _, testing::key};
@@ -31,7 +31,7 @@ use serde_json::Value;
 
 use world::{
     ATTIC, Caller, NOBODY, World, code, for_root, is_unwritten, lost, name, present, request, root,
-    stranger, user,
+    stranger,
 };
 
 fn json<T: serde::de::DeserializeOwned>(value: Value) -> T {
@@ -403,7 +403,7 @@ async fn a_node_speaks_for_its_own_callers_and_not_for_others() {
         &PolicySpec::Grant {
             spec: Box::new(json(spec)),
             resolved: GrantResolved {
-                creator: Creator::Subject(user("alice")),
+                creator: Creator::User(world.fleet.unique(PolicyKind::User, "alice")),
                 bound: [(on_attic.vm, world.attic)].into(),
                 images: [].into(),
             },

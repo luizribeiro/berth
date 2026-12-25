@@ -5,7 +5,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Creator, Demand, GUEST_GRANTABLE, GrantEntry, Nodes, ObjectRef, OwnerLink, Policy, PolicyKind,
+    Demand, GUEST_GRANTABLE, GrantEntry, Nodes, ObjectRef, OwnerLink, Policy, PolicyKind,
     Principal, Privilege, PrivilegeSet, ScopePath, SignerId, Subject, Target, TargetKind,
     WorkloadId, guards_manager,
     rights::{Rights, is_service},
@@ -739,7 +739,7 @@ pub fn effective_of(
     who: &Subject,
     path: &ScopePath,
 ) -> Result<PrivilegeSet, Denied> {
-    let rights = Rights::of_creator(cx, &Creator::Subject(who.clone()))?;
+    let rights = Rights::of_subject(cx, who)?;
     Ok(rights.on(cx, &Target::at(path, cx.nodes)))
 }
 
@@ -751,10 +751,10 @@ mod tests {
 
     use super::*;
     use crate::{
-        Ceilings, Creator, DelegateSpec, NodeCeiling, SignerId, Subject,
+        Ceilings, DelegateSpec, NodeCeiling, PolicySpec, SignerId, Subject,
         testing::{
-            NOW, World, chain, demand, device_id, grant, guest, incarnation, link, name, node,
-            on_device, root_on, token_id, user, vm,
+            NOW, World, chain, creator, demand, device_id, grant, guest, incarnation, link, name,
+            node, on_device, root_on, token_id, user, vm,
         },
     };
 
@@ -1325,7 +1325,7 @@ mod tests {
             ),
             (
                 "an author who may not use the image",
-                changed(&|world| world.put("agents", grant(Creator::Subject(user("bob"))))),
+                changed(&|world| world.put("agents", grant(creator(user("bob"))))),
                 Ask::create(parent(), demand()),
                 DenyCode::CreatorLost,
             ),
@@ -1412,7 +1412,7 @@ mod tests {
                 {
                     let mut world = edit_grant(&|grant| {
                         grant.entry.spec.ceilings.nested = true;
-                        grant.resolved.creator = Creator::Subject(user("bob"));
+                        grant.resolved.creator = creator(user("bob"));
                     });
                     world.allow("bob", "/", user("bob"), "operator");
                     world
@@ -1440,7 +1440,7 @@ mod tests {
                 {
                     let mut world = edit_grant(&|grant| {
                         grant.entry.spec.ceilings.reach = Reach::All;
-                        grant.resolved.creator = Creator::Subject(user("bob"));
+                        grant.resolved.creator = creator(user("bob"));
                     });
                     world.allow("bob", "/", user("bob"), "operator");
                     world
@@ -2031,9 +2031,26 @@ mod tests {
     }
 
     #[test]
+    fn a_later_user_does_not_answer_for_what_the_one_before_wrote() {
+        let mut world = World::new();
+        let (alice, author) = (name("alice"), creator(user("alice")));
+        world.policy.delete(PolicyKind::User, &alice);
+        world.put("alice", PolicySpec::User(Default::default()));
+        world.allow("admins", "/", user("alice"), "admin");
+        world.put("agents", grant(author.clone()));
+        let create = Ask::create(parent(), demand());
+        assert_eq!(create.decide(&world), Err(DenyCode::CreatorLost));
+
+        let now = world.creator(&user("alice")).unwrap();
+        assert_ne!(author, now);
+        world.put("agents", grant(now));
+        assert!(create.decide(&world).is_ok());
+    }
+
+    #[test]
     fn a_guest_with_two_grants_names_one() {
         let mut world = World::new();
-        world.put("more", grant(Creator::Subject(user("alice"))));
+        world.put("more", grant(creator(user("alice"))));
         let mut ask = Ask::create(parent(), demand());
         assert_eq!(ask.decide(&world), Err(DenyCode::NoGrant));
         ask.grant = Some(name("more"));

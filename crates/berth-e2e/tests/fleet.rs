@@ -17,8 +17,8 @@ use berth_api::{
     StreamChannel, Vm, VmCreated, VmPath, ops,
 };
 use berth_auth::{
-    BodyDigest, ChannelPrincipal, Creator, KeyDirectory as _, NodeRef, OwnerChain, RequestProof,
-    RequestTarget, Signed, Signer as _, SignerId, SoftwareKey, Subject, UserSpec, WorkloadId,
+    BodyDigest, ChannelPrincipal, Creator, KeyDirectory as _, NodeRef, OwnerChain, PolicyKind,
+    RequestProof, RequestTarget, Signed, Signer as _, SignerId, SoftwareKey, UserSpec, WorkloadId,
     headers_digest,
 };
 use berth_client::{
@@ -116,6 +116,12 @@ async fn start(at: usize, config: &str) -> Instance {
 /// What a node says about itself, over its own socket.
 async fn roster(node: &Instance) -> Arc<Roster> {
     node.client().await.unwrap().roster().await.unwrap()
+}
+
+/// The user who has the name now.
+fn creator(roster: &Roster, user: &str) -> Creator {
+    let found = roster.policy().unique(PolicyKind::User, &name(user));
+    Creator::User(found.unwrap())
 }
 
 fn address(roster: &Roster, node: NodeId) -> NodeAddr {
@@ -1036,12 +1042,13 @@ async fn a_hostile_member_gets_nothing_that_is_not_its_own() {
     let target = RequestTarget::Node(victim);
     let asked = hostile.ask("POST", &path, b"", target.clone(), root());
     refused("root of another node", ops::VM_STOP.spec.id, victim, &asked).await;
+    let owner = creator(&*roster(&lab.nodes[0]).await, "alice");
     let guest = ChannelPrincipal::Workload(WorkloadId {
         vm: web,
         node: victim,
         incarnation: Incarnation::new(now(), [1; 10]),
         project: name("default"),
-        chain: OwnerChain::new(Creator::Subject(Subject::User(name("alice"))), web, victim),
+        chain: OwnerChain::new(owner, web, victim),
     });
     let asked = hostile.ask("POST", &path, b"", target.clone(), Some(guest));
     refused(

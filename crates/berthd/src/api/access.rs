@@ -122,10 +122,9 @@ declared! {
 /// Like the subject of an ACL entry, in one word.
 fn author(creator: &Creator) -> String {
     match creator {
-        Creator::Subject(Subject::User(name)) => format!("user:{name}"),
-        Creator::Subject(Subject::Group(name)) => format!("group:{name}"),
-        Creator::Subject(Subject::Token(name)) => format!("token:{name}"),
-        Creator::Subject(Subject::Service { name, node }) => format!("service:{name}@{node}"),
+        Creator::User(user) => format!("user:{user}"),
+        Creator::Token(token) => format!("token:{token}"),
+        Creator::Service { name, node } => format!("service:{name}@{node}"),
         Creator::LocalAdmin { node, uid } => format!("uid:{uid}@{node}"),
     }
 }

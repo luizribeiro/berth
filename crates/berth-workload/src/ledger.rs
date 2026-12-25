@@ -34,7 +34,7 @@ struct LeaseRow(LeaseEntry);
 
 impl Record for LeaseRow {
     const KIND: &'static str = "lease";
-    const SCHEMA: u16 = 1;
+    const SCHEMA: u16 = 2;
 
     fn key(&self) -> String {
         self.0.lease.child.to_string()

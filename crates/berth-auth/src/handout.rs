@@ -11,9 +11,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use berth_types::{DeviceId, Name, NodeId, ObjectId, Reach, TokenId, UnixMillis, VmId, VolumeRef};
 
 use crate::{
-    Approval, AuthContext, BuiltinRole, Creator, Denied, DenyCode, GrantResolved, GrantSpec,
-    NodeCeiling, NodeFacts, Policy, PolicyChange, PolicyError, PolicySpec, Principal, Privilege,
-    PrivilegeSet, ScopePath, Subject, Target, UserVia,
+    Approval, AuthContext, BuiltinRole, Denied, DenyCode, GrantResolved, GrantSpec, NodeCeiling,
+    NodeFacts, Policy, PolicyChange, PolicyError, PolicySpec, Principal, Privilege, PrivilegeSet,
+    ScopePath, Subject, Target, UserVia,
     node::node_named,
     rights::{Holding, Rights, entries, entries_for_user, given_to_token, live, own_role},
 };
@@ -488,7 +488,7 @@ fn rights_of(cx: &AuthContext<'_>, party: &Party, when: When) -> Option<Rights> 
 }
 
 fn rights_now(cx: &AuthContext<'_>, party: &Party) -> Option<Rights> {
-    let of_subject = |subject| Rights::of_creator(cx, &Creator::Subject(subject)).ok();
+    let of_subject = |subject| Rights::of_subject(cx, &subject).ok();
     let of = |principal| Rights::of(cx, &principal).ok();
     match party.clone() {
         Party::User(name) => of_subject(Subject::User(name)),
@@ -683,7 +683,7 @@ fn check_grant(
     {
         return Ok(());
     }
-    if by.creator(cx.nodes).as_ref() != Some(&resolved.creator) {
+    if by.creator(cx.policy).as_ref() != Some(&resolved.creator) {
         return Err(escalation("whoever widens a grant becomes its author"));
     }
     let project = ScopePath::Project(spec.project.clone());
@@ -758,8 +758,8 @@ mod tests {
         BuiltinRole, Ceilings, DeviceSpec, GroupSpec, PolicyKind, PolicyObject, RoleSpec,
         TokenRole, TokenSpec, UserSpec,
         testing::{
-            NOW, World, acl, device_key, grant, name, node, on_device, public, root_on, token_key,
-            user, vm,
+            NOW, World, acl, creator, device_key, grant, name, node, on_device, public, root_on,
+            token_key, user, vm,
         },
     };
 
@@ -809,7 +809,7 @@ mod tests {
         let PolicySpec::Grant {
             mut spec,
             mut resolved,
-        } = grant(Creator::Subject(user(who)))
+        } = grant(creator(user(who)))
         else {
             unreachable!()
         };
@@ -1037,7 +1037,7 @@ mod tests {
                 resolved.bound = [(vm(1), node(2))].into();
             }),
             ("another author", |_, resolved| {
-                resolved.creator = Creator::Subject(user("bob"));
+                resolved.creator = creator(user("bob"));
             }),
         ];
         let by_bob = |change: Change| {

@@ -264,7 +264,7 @@ fn way_out(cx: &AuthContext<'_>, by: &Principal, change: &PolicyChange) -> &'sta
 
 /// Who answers for what the holders of a grant do.
 fn author(roster: &Roster, by: &Principal) -> Result<Creator, Problem> {
-    by.creator(roster.facts()).ok_or_else(|| {
+    by.creator(roster.policy()).ok_or_else(|| {
         let detail = "nobody would answer for the grant";
         Problem::new(ProblemCode::Forbidden, detail)
     })
@@ -884,7 +884,7 @@ mod tests {
         let grant = PolicySpec::Grant {
             spec: Box::new(grant),
             resolved: GrantResolved {
-                creator: Creator::Subject(user("alice")),
+                creator: Creator::User(setup.fleet.unique(PolicyKind::User, "alice")),
                 bound: BTreeMap::new(),
                 images: BTreeMap::new(),
             },

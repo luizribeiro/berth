@@ -8,8 +8,8 @@ use crate::{
     PolicySpec, Principal, Privilege, Subject, Target, authorize, check_policy_change,
     effective_on,
     testing::{
-        NOW, World, acl, chain, demand, grant, guest, name, node, on_device, root_on, token_id,
-        user, vm,
+        NOW, World, acl, chain, creator, demand, grant, guest, name, node, on_device, root_on,
+        token_id, user, vm,
     },
 };
 
@@ -385,7 +385,7 @@ fn a_key_is_still_revoked_when_something_about_it_is_unknown() {
 #[test]
 fn a_grant_with_an_unknown_ceiling_creates_nothing() {
     let mut world = world();
-    let agents = grant(crate::Creator::Subject(user("alice")));
+    let agents = grant(creator(user("alice")));
     let whole = PolicyObject::new(name("agents"), Labels::default(), None, &agents).unwrap();
     let who = Principal::Workload(guest(&[(1, 1)]));
     let (target, demand) = (Target::new_vm(name("lab"), node(1)), demand());

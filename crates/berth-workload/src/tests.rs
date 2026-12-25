@@ -19,8 +19,8 @@ use tokio::{
 use crate::{
     service::run_in_background,
     testing::{
-        ATTIC, CELLAR, HOME, LONER, Lab, Node, PARENT, admin, ceilings, demand, grant, incarnation,
-        key, name, node, sign, user, vm,
+        ATTIC, CELLAR, HOME, LONER, Lab, Node, PARENT, admin, ceilings, demand, incarnation, key,
+        name, node, sign, user, vm,
     },
 };
 
@@ -232,7 +232,7 @@ mod access {
         let lab = Lab::new();
         lab.delete_grant();
         let (_guest, mut incoming) = connect(&lab.attic, vm(PARENT)).await;
-        lab.put("agents", &grant(ceilings()));
+        lab.put("agents", &lab.grant(ceilings()));
         assert!(stays(&mut incoming.io).await);
         lab.delete_grant();
         assert!(ends(incoming.io).await);
@@ -241,7 +241,7 @@ mod access {
     #[tokio::test]
     async fn a_grant_that_expires_ends_open_connections() {
         let lab = Lab::new();
-        let mut short = grant(ceilings());
+        let mut short = lab.grant(ceilings());
         let PolicySpec::Grant { spec, .. } = &mut short else {
             panic!("a grant");
         };
@@ -259,7 +259,7 @@ mod access {
         lab.put("bob", &user(false));
         lab.put(
             "agents",
-            &grant(Ceilings {
+            &lab.grant(Ceilings {
                 max_vms: 9,
                 ..ceilings()
             }),
@@ -769,7 +769,7 @@ mod new_home {
     #[tokio::test]
     async fn trusts_a_grant_that_was_written_after_it_took_over() {
         let lab = Lab::new();
-        let forever = grant(Ceilings {
+        let forever = lab.grant(Ceilings {
             persistent: true,
             ..ceilings()
         });
@@ -867,7 +867,7 @@ mod new_home {
             max_ttl_seconds: 60,
             ..ceilings()
         };
-        lab.put("agents", &grant(narrowed));
+        lab.put("agents", &lab.grant(narrowed));
         lab.move_home(CELLAR);
         lab.home_takes_over(&lab.cellar).await;
         let agents = lease_code(&lab, None).await;

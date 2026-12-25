@@ -144,8 +144,7 @@ fn manager(headers: &[(String, String)]) -> Result<Option<Name>, VerifyError> {
 #[cfg(test)]
 mod tests {
     use berth_auth::{
-        ChannelPrincipal, Creator, Demand, GUEST_GRANTABLE, OwnerChain, Subject, UserVia,
-        WorkloadId,
+        ChannelPrincipal, Creator, Demand, GUEST_GRANTABLE, OwnerChain, UserVia, WorkloadId,
     };
     use berth_types::{
         DeviceId, FleetId, GiB, Incarnation, LeaseId, MiB, Millis, Reach, UnixMillis,
@@ -155,7 +154,7 @@ mod tests {
     use crate::{
         Removed, RosterOp,
         testing::{
-            ALICE, ATTIC, BOB, CELLAR, HOME, Lab, NOBODY, NOW, name, node, public, sign, vm,
+            ALICE, ATTIC, BOB, CELLAR, HOME, Lab, NOBODY, NOW, name, node, public, sign, user, vm,
         },
     };
 
@@ -187,7 +186,7 @@ mod tests {
     }
 
     fn guest() -> WorkloadId {
-        let creator = Creator::Subject(Subject::User(name("alice")));
+        let creator = Creator::User(user("alice"));
         WorkloadId {
             vm: vm(1),
             incarnation: Incarnation::new(NOW, [1; 10]),
@@ -466,7 +465,7 @@ mod tests {
             ),
             (
                 |l| {
-                    let creator = Creator::Subject(Subject::User(name("bob")));
+                    let creator = Creator::User(user("bob"));
                     l.chain = OwnerChain::new(creator, vm(1), node(CELLAR));
                 },
                 VerifyError::Mismatch("lease"),

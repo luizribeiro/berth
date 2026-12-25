@@ -10,9 +10,9 @@ use berth_api::{
     CreateVm, Method, NodeSpec, PlanRequest, Problem, ProblemCode, PutRequest, VmCreated,
 };
 use berth_auth::{
-    AccessRequest, AclSpec, Ceilings, ChannelPrincipal, Creator, GrantResolved, GrantSpec,
-    GuestExposure, Lease, NodeCeiling, NodeRef, OwnerChain, PolicyObject, PolicySpec, Principal,
-    Privilege, RequestTarget, RoleSpec, ScopePath, Signed, Subject, Target, Use, UserSpec, UserVia,
+    AccessRequest, AclSpec, Ceilings, ChannelPrincipal, GrantResolved, GrantSpec, GuestExposure,
+    Lease, NodeCeiling, NodeRef, OwnerChain, PolicyObject, PolicySpec, Principal, Privilege,
+    RequestTarget, RoleSpec, ScopePath, Signed, Subject, Target, Use, UserSpec, UserVia,
     WorkloadId, authorize,
 };
 use berth_fleet_core::{
@@ -586,7 +586,7 @@ async fn a_vm_is_near_another_only_for_whoever_may_see_that() {
 /// A guest of the first node that may create VMs anywhere.
 async fn parent(world: &World) -> WorkloadId {
     let (vm, node) = (VmId::new(UnixMillis(7), [7; 10]), world.nodes[0].id());
-    let creator = Creator::Subject(Subject::User(name("alice")));
+    let creator = world.nodes[0].creator("alice");
     let project = name("default");
     let spec = GrantSpec {
         project: project.clone(),

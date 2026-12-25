@@ -5,8 +5,7 @@ use berth_api::{
     RosterSync, Verdict,
 };
 use berth_auth::{
-    ChannelPrincipal, OwnerChain, Principal, RequestTarget, Signed, SignerId, Subject, Target,
-    WorkloadId,
+    ChannelPrincipal, OwnerChain, Principal, RequestTarget, Signed, SignerId, Target, WorkloadId,
 };
 use berth_fleet_core::{
     CallerEvidence, Origin, QuoteRequest, ReserveReply, ReserveRequest, RosterOp,
@@ -117,7 +116,7 @@ async fn it_speaks_only_for_its_own_users_and_guests() {
             VmId::new(berth_types::UnixMillis(9), [9; 10]),
             world.nodes[on].id(),
         );
-        let root = berth_auth::Creator::Subject(Subject::User(name("alice")));
+        let root = victim.creator("alice");
         ChannelPrincipal::Workload(WorkloadId {
             vm,
             node,

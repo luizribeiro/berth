@@ -1,10 +1,10 @@
 use std::collections::BTreeSet;
 
-use berth_types::{DeviceId, Incarnation, Name, NodeId, ParseError, TokenId, VmId};
+use berth_types::{DeviceId, Incarnation, Name, NodeId, ParseError, TokenId, UniqueName, VmId};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::{Nodes, PrivilegeSet, Subject};
+use crate::{Policy, PolicyKind, PrivilegeSet};
 
 /// Who is asking. Always built by the node that decides, from its own roster and its own sockets.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -47,15 +47,13 @@ pub enum UserVia {
 impl Principal {
     /// Who answers for what the principal creates. None for guests, whose own creator does, and
     /// for nodes, which create nothing.
-    pub fn creator(&self, nodes: &Nodes) -> Option<Creator> {
+    pub fn creator(&self, policy: &Policy) -> Option<Creator> {
         match self {
-            Self::User { user, .. } => Some(Creator::Subject(Subject::User(user.clone()))),
-            Self::Token { name, .. } => Some(Creator::Subject(Subject::Token(name.clone()))),
-            Self::Service { name, node } => nodes.get(node).map(|node| {
-                Creator::Subject(Subject::Service {
-                    name: name.clone(),
-                    node: node.name.clone(),
-                })
+            Self::User { user, .. } => policy.unique(PolicyKind::User, user).map(Creator::User),
+            Self::Token { name, .. } => policy.unique(PolicyKind::Token, name).map(Creator::Token),
+            Self::Service { name, node } => Some(Creator::Service {
+                name: name.clone(),
+                node: *node,
             }),
             Self::LocalAdmin { node, uid, .. } => Some(Creator::LocalAdmin {
                 node: *node,
@@ -101,7 +99,9 @@ impl WorkloadId {
     deny_unknown_fields
 )]
 pub enum Creator {
-    Subject(Subject),
+    User(UniqueName),
+    Token(UniqueName),
+    Service { name: Name, node: NodeId },
     LocalAdmin { node: NodeId, uid: u32 },
 }
 

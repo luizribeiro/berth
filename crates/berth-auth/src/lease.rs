@@ -39,7 +39,7 @@ pub struct Lease {
 }
 
 impl SignedPayload for Lease {
-    const DOMAIN: &'static str = "berth/lease/v2";
+    const DOMAIN: &'static str = "berth/lease/v3";
     const MAX_LEN: usize = 64 << 10;
 }
 
@@ -415,11 +415,11 @@ mod tests {
 
     use super::*;
     use crate::{
-        Creator, DelegateSpec, GUEST_GRANTABLE, NodeCeiling, PolicySpec, Signed, Subject, UserSpec,
-        Verified, VerifyError,
+        DelegateSpec, GUEST_GRANTABLE, NodeCeiling, PolicySpec, Signed, UserSpec, Verified,
+        VerifyError,
         testing::{
-            NOW, World, ceilings_of, debian, demand, grant, guest, incarnation, key, name, node,
-            public, user, vm,
+            NOW, World, ceilings_of, creator, debian, demand, grant, guest, incarnation, key, name,
+            node, public, user, vm,
         },
     };
 
@@ -701,10 +701,7 @@ mod tests {
             try_reserve(&mut book, &world, &parent, &demand(), 2),
             Err(DenyCode::CreatorLost)
         );
-        world.put(
-            "agents",
-            grant(Creator::Subject(Subject::User(name("bob")))),
-        );
+        world.put("agents", grant(creator(user("bob"))));
         assert_eq!(
             try_reserve(&mut book, &world, &parent, &demand(), 2),
             Err(DenyCode::CreatorLost),
@@ -738,7 +735,7 @@ mod tests {
         assert!(try_reserve(&mut book, &world, &parent, &nested, 2).is_ok());
 
         let grant = world.policy.grants.get_mut(&name("agents")).unwrap();
-        grant.resolved.creator = Creator::Subject(user("bob"));
+        grant.resolved.creator = creator(user("bob"));
         world.allow("bob", "/", user("bob"), "operator");
         assert!(try_reserve(&mut book, &world, &parent, &demand(), 3).is_ok());
         assert_eq!(
@@ -772,7 +769,7 @@ mod tests {
         assert!(try_reserve(&mut book, &world, &parent, &open, 2).is_ok());
 
         edit(&mut world, |grant| {
-            grant.resolved.creator = Creator::Subject(user("bob"))
+            grant.resolved.creator = creator(user("bob"))
         });
         world.allow("bob", "/", user("bob"), "operator");
         let near = Demand {
