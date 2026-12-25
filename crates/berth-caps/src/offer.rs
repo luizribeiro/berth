@@ -268,6 +268,26 @@ mod tests {
         assert_eq!(without_reason.count(), 0);
     }
 
+    /// Nodes of this release go on sending it. A field that comes later needs a default that promises
+    /// nothing.
+    #[test]
+    fn an_offer_of_the_first_release_still_parses() {
+        let offer: Offer = serde_json::from_str(
+            r#"{
+                "backend": "qemu", "arch": "x86_64",
+                "caps": ["boot.uefi", "lifecycle.pause"],
+                "lacking": {"cpu.models": "the host has no KVM"},
+                "conflicts": [["boot.uefi", "lifecycle.pause"]],
+                "limits": {"max_vcpus": 8, "max_memory": 4096, "max_disks": 2, "max_nics": 1},
+                "cpuModels": ["EPYC-v4"],
+                "blocked": []
+            }"#,
+        )
+        .unwrap();
+        assert_eq!(offer.has(Cap::Pause), Ok(()));
+        assert_eq!(offer.limits.max_disks, 2);
+    }
+
     #[test]
     fn an_offer_of_a_newer_release_still_parses() {
         let mut json = serde_json::to_value(report().offer(&facts())).unwrap();

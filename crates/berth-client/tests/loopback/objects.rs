@@ -110,6 +110,8 @@ pub fn plan(nodes: impl IntoIterator<Item = u8>) -> PlanReply {
                 node: node(250),
                 name: name("full"),
                 reasons: vec!["needs 2 GiB more".into()],
+                unsupported: Vec::new(),
+                excluded: false,
             }],
         },
         pins: [(name("debian"), berth_types::Sha256::of(b"debian"))].into(),

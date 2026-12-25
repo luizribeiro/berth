@@ -137,6 +137,7 @@ impl From<LedgerError> for Refusal {
             class,
             reason: error.to_string(),
             field: None,
+            unsupported: Vec::new(),
         }
     }
 }

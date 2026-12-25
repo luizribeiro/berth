@@ -1,13 +1,13 @@
 use std::collections::BTreeMap;
 
 use berth_api::{
-    CreateVm, NoPath, NoQuery, OpScope, Operation, PlanReply, PlanRequest, Problem, ProblemCode,
-    RunSandbox, VmCreated,
+    CreateVm, NoPath, NoQuery, OpScope, Operation, PlanReply, PlanRequest, Problem, RunSandbox,
+    VmCreated,
     ops::{OPERATION_GET, PLACEMENT_PLAN, SANDBOX_RUN, VM_CREATE},
     sandbox_to_create,
 };
 use berth_auth::Signed;
-use berth_fleet_core::{Decision, VmRecord};
+use berth_fleet_core::VmRecord;
 use berth_types::{Name, NodeId, Sha256, VmId, VmRef};
 use serde::de::DeserializeOwned;
 
@@ -78,15 +78,11 @@ fn parse<T: DeserializeOwned>(json: &[u8]) -> Result<T, ClientError> {
 
 /// The nodes that may take the VM, best first.
 pub(crate) fn candidates(plan: &PlanReply) -> Result<Vec<NodeId>, ClientError> {
-    let Decision { chosen, rejected } = &plan.decision;
-    if !chosen.is_empty() {
-        return Ok(chosen.iter().map(|node| node.node).collect());
+    let chosen = &plan.decision.chosen;
+    if chosen.is_empty() {
+        return Err(Problem::no_candidate(&plan.decision).into());
     }
-    let reasons: Vec<_> = rejected
-        .iter()
-        .map(|node| format!("{}: {}", node.name, node.reasons.join(", ")))
-        .collect();
-    Err(Problem::new(ProblemCode::NoCapacity, reasons.join("; ")).into())
+    Ok(chosen.iter().map(|node| node.node).collect())
 }
 
 /// Checks that the node named in the record signed it. Ids are digests of keys, so this needs no

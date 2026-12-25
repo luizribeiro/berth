@@ -4,8 +4,10 @@ use std::{
 };
 
 use berth_auth::SignedPayload;
-use berth_caps::{Cap, CapSet};
-use berth_spec::{DiskSource, ImageRef, PlacementSpec, PlacementTarget, Strategy, VmSpec};
+use berth_caps::{Needs, Offer};
+use berth_spec::{
+    DiskSource, FieldError, ImageRef, PlacementSpec, PlacementTarget, Strategy, VmSpec,
+};
 use berth_types::{Arch, FleetId, GiB, ImageFormat, MiB, Millis, Name, NodeId, Sha256, UnixMillis};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -33,11 +35,25 @@ pub struct NodeAdvert {
     pub arch: Arch,
     pub capacity: Capacity,
     pub free: Capacity,
-    pub caps: CapSet,
+    /// An [`Offer`] as JSON. A signed payload keeps its shape for good, and what a node can say about
+    /// its backend grows with every release.
+    pub offer: String,
     pub images: BTreeSet<Sha256>,
     /// Free space in each storage pool.
     pub storage: BTreeMap<Name, GiB>,
     pub version: String,
+}
+
+impl NodeAdvert {
+    /// What the node's backend can do there. `None` if this release cannot read it.
+    pub fn offer(&self) -> Option<Offer> {
+        serde_json::from_str(&self.offer).ok()
+    }
+}
+
+/// For [`NodeAdvert::offer`].
+pub fn offer_json(offer: &Offer) -> String {
+    serde_json::to_string(offer).unwrap_or_default()
 }
 
 impl SignedPayload for NodeAdvert {
@@ -65,12 +81,11 @@ impl ImageFacts {
 }
 
 /// What a node must have to run a spec, derived the same way everywhere.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Requirements {
-    pub arch: Option<Arch>,
+    /// Of the backend and the host that run it.
+    pub needs: Needs,
     pub capacity: Capacity,
-    pub caps: CapSet,
     pub images: BTreeSet<ImageRef>,
     /// Disk needed in each storage pool.
     pub storage: BTreeMap<Name, GiB>,
@@ -79,7 +94,7 @@ pub struct Requirements {
 /// `images` has the facts of every image that the spec names. The size of a disk on an image that
 /// is missing there counts as nothing here, and the node that knows the image checks it.
 pub fn requirements(spec: &VmSpec, images: &BTreeMap<ImageRef, ImageFacts>) -> Requirements {
-    let mut arch = spec.arch;
+    let mut needs = spec.needs();
     let mut wanted = BTreeSet::new();
     let mut storage = BTreeMap::new();
     for disk in spec.disks.values() {
@@ -89,7 +104,7 @@ pub fn requirements(spec: &VmSpec, images: &BTreeMap<ImageRef, ImageFacts>) -> R
             DiskSource::Blank => disk.size,
             DiskSource::Image(image) => {
                 let facts = images.get(image);
-                arch = arch.or(facts.and_then(|facts| facts.arch));
+                needs.arch = needs.arch.or(facts.and_then(|facts| facts.arch));
                 wanted.insert(
                     facts.map_or_else(|| image.clone(), |facts| ImageRef::Digest(facts.digest)),
                 );
@@ -100,26 +115,13 @@ pub fn requirements(spec: &VmSpec, images: &BTreeMap<ImageRef, ImageFacts>) -> R
         *sum = sum.saturating_add(size.unwrap_or_default());
     }
 
-    let mut caps = CapSet::from([
-        Cap::BootUefi,
-        Cap::PersistentNvram,
-        Cap::SmbiosIdentity,
-        Cap::VmGenId,
-    ]);
-    if !spec.disks.is_empty() {
-        caps.insert(Cap::DiskSerial);
-    }
-    if !spec.nics.is_empty() {
-        caps.insert(Cap::StableMac);
-    }
     Requirements {
-        arch,
+        needs,
         capacity: Capacity {
             vcpus: spec.cpu.vcpus.into(),
             memory: spec.memory.mib,
             disk: storage.values().copied().fold(GiB(0), GiB::saturating_add),
         },
-        caps,
         images: wanted,
         storage,
     }
@@ -167,6 +169,39 @@ pub struct RejectedNode {
     pub node: NodeId,
     pub name: Name,
     pub reasons: Vec<String>,
+    /// Those of the reasons that no time changes: what the backend or the host cannot do.
+    #[serde(default)]
+    pub unsupported: Vec<FieldError>,
+    /// The VM may not go there, whatever the node can do.
+    #[serde(default)]
+    pub excluded: bool,
+}
+
+impl Decision {
+    /// What the VM asks for and no node can do. Empty if a node that is only full, or that did not
+    /// answer, may still take the VM later.
+    pub fn unsupported(&self) -> Vec<FieldError> {
+        let mut asked = self
+            .rejected
+            .iter()
+            .filter(|node| !node.excluded)
+            .peekable();
+        if !self.chosen.is_empty() || asked.peek().is_none() {
+            return Vec::new();
+        }
+        let mut all: Vec<FieldError> = Vec::new();
+        for node in asked {
+            if node.unsupported.is_empty() {
+                return Vec::new();
+            }
+            for reason in &node.unsupported {
+                if !all.contains(reason) {
+                    all.push(reason.clone());
+                }
+            }
+        }
+        all
+    }
 }
 
 /// Filters, then scores. Deterministic, so the same offers always give the same decision. Leaves out
@@ -182,11 +217,17 @@ pub fn decide(
         let Some(record) = roster.node(&candidate.node) else {
             continue;
         };
-        let mut reasons = unsuitable(placement, requirements.arch, record);
+        let mut reasons = unsuitable(placement, record);
+        let excluded = !reasons.is_empty();
+        let unsupported = unsupported(&requirements.needs, candidate, record);
         match &candidate.offer {
             Ok(offer) if offer.node == record.id => {
+                if offer.offer().is_none() {
+                    let why = "this version of berth cannot read what the node can do";
+                    reasons.push(why.to_owned());
+                }
                 reasons.extend(shortages(requirements, offer));
-                if reasons.is_empty() {
+                if reasons.is_empty() && unsupported.is_empty() {
                     let scored = score(requirements, placement, candidate, offer, record);
                     decision.chosen.push(scored);
                     continue;
@@ -195,10 +236,13 @@ pub fn decide(
             Ok(_) => reasons.push("sent the offer of another node".to_owned()),
             Err(why) => reasons.push(why.clone()),
         }
+        reasons.extend(unsupported.iter().map(ToString::to_string));
         decision.rejected.push(RejectedNode {
             node: record.id,
             name: record.name.clone(),
             reasons,
+            unsupported,
+            excluded,
         });
     }
     (decision.chosen).sort_by_key(|scored| (Reverse(scored.total), scored.node));
@@ -206,8 +250,28 @@ pub fn decide(
     decision
 }
 
+/// What the backend or the host cannot do. The roster knows the architecture, also of a node that does
+/// not answer.
+fn unsupported(needs: &Needs, candidate: &Candidate, record: &NodeRecord) -> Vec<FieldError> {
+    if let Some(arch) = needs.arch.filter(|arch| *arch != record.arch) {
+        let message = format!("the node is {} and not {arch}", record.arch);
+        return vec![FieldError::unsupported("arch", message)];
+    }
+    let advert = candidate.offer.as_ref().ok();
+    let Some(advert) = advert.filter(|advert| advert.node == record.id) else {
+        return Vec::new();
+    };
+    match advert.offer() {
+        Some(offer) => {
+            let refused = offer.refuse(needs).0.into_iter();
+            refused.map(FieldError::from).collect()
+        }
+        None => Vec::new(),
+    }
+}
+
 /// Why the VM may not go to the node, whatever the node offers.
-fn unsuitable(placement: &PlacementSpec, arch: Option<Arch>, record: &NodeRecord) -> Vec<String> {
+fn unsuitable(placement: &PlacementSpec, record: &NodeRecord) -> Vec<String> {
     let mut reasons = Vec::new();
     let named = match &placement.target {
         PlacementTarget::Auto => false,
@@ -228,8 +292,7 @@ fn unsuitable(placement: &PlacementSpec, arch: Option<Arch>, record: &NodeRecord
         reasons.push("takes only VMs that name it".to_owned());
     }
     let require = &placement.require;
-    let archs: BTreeSet<Arch> = arch.into_iter().chain(require.arch).collect();
-    for arch in archs.into_iter().filter(|arch| *arch != record.arch) {
+    if let Some(arch) = require.arch.filter(|arch| *arch != record.arch) {
         reasons.push(format!("is {} and not {arch}", record.arch));
     }
     for (key, value) in &require.node_labels.0 {
@@ -263,10 +326,7 @@ fn shortages(requirements: &Requirements, offer: &NodeAdvert) -> Vec<String> {
             None => Some(format!("has no storage pool {pool}")),
         },
     ));
-    let mut reasons: Vec<_> = reasons.into_iter().flatten().collect();
-    let missing = requirements.caps.difference(&offer.caps);
-    reasons.extend(missing.map(|cap| format!("lacks {cap}")));
-    reasons
+    reasons.into_iter().flatten().collect()
 }
 
 const FULL: u32 = 1000;
@@ -323,6 +383,7 @@ fn score(
 
 #[cfg(test)]
 mod tests {
+    use berth_caps::Cap;
     use proptest::{
         prelude::{Just, any, prop, prop_assert, prop_assert_eq, prop_oneof, proptest},
         strategy::Strategy as Generator,
@@ -332,7 +393,7 @@ mod tests {
     use super::*;
     use crate::{
         RosterOp,
-        testing::{ATTIC, CELLAR, HOME, Lab, NOBODY, NOW, name, node},
+        testing::{self, ATTIC, CELLAR, HOME, Lab, NOBODY, NOW, name, node},
     };
 
     fn capacity(vcpus: u32, memory: u64, disk: u64) -> Capacity {
@@ -352,7 +413,7 @@ mod tests {
             arch: Arch::X86_64,
             capacity: capacity(8, 8192, 100),
             free: capacity(8, 8192, 100),
-            caps: Cap::ALL.iter().copied().collect(),
+            offer: offer_json(&testing::offer()),
             images: BTreeSet::new(),
             storage: [(name("default"), GiB(100))].into(),
             version: "0.1.0".into(),
@@ -453,7 +514,7 @@ mod tests {
             })),
             &images,
         );
-        assert_eq!(needs.arch, Some(Arch::Aarch64));
+        assert_eq!(needs.needs.arch, Some(Arch::Aarch64));
         assert_eq!(needs.capacity, capacity(4, 1024, 15));
         let storage: Vec<_> = (needs.storage.iter())
             .map(|(pool, needed)| (pool.as_str(), needed.0))
@@ -465,11 +526,9 @@ mod tests {
             needs.images,
             [known("debian"), known("tools"), unknown].into()
         );
-        assert!(needs.caps.contains(&Cap::DiskSerial));
-        assert!(!needs.caps.contains(&Cap::StableMac));
 
         let empty = requirements(&spec(json!({ "arch": "x86_64" })), &images);
-        assert_eq!(empty.arch, Some(Arch::X86_64));
+        assert_eq!(empty.needs.arch, Some(Arch::X86_64));
         assert_eq!(empty.capacity.disk, GiB(0));
         assert!(empty.storage.is_empty());
     }
@@ -507,7 +566,7 @@ mod tests {
             );
         }
         let mut arm = needs();
-        arm.arch = Some(Arch::Aarch64);
+        arm.needs.arch = Some(Arch::Aarch64);
         let decision = decide(&arm, &placement(json!({})), &all(), lab.roster());
         assert!(decision.chosen.is_empty());
     }
@@ -515,7 +574,7 @@ mod tests {
     #[test]
     fn a_node_that_lacks_something_is_rejected_with_the_reason() {
         type Bend = fn(&mut NodeAdvert);
-        let table: [(Bend, &str); 7] = [
+        let table: [(Bend, &str); 8] = [
             (|a| a.free.vcpus = 1, "needs 2 vCPUs and has 1 free"),
             (
                 |a| a.free.memory = MiB(2047),
@@ -532,9 +591,15 @@ mod tests {
             (|a| a.storage.clear(), "has no storage pool default"),
             (
                 |a| {
-                    a.caps.remove(&Cap::StableMac);
+                    let mut offer = testing::offer();
+                    offer.caps.remove(&Cap::StableMac);
+                    a.offer = offer_json(&offer);
                 },
-                "lacks abi.mac",
+                "nics.lan: the backend test cannot give a guest a MAC address that stays the same",
+            ),
+            (
+                |a| a.offer = "{}".into(),
+                "this version of berth cannot read what the node can do",
             ),
             (|a| a.node = node(CELLAR), "sent the offer of another node"),
         ];
@@ -566,6 +631,49 @@ mod tests {
             ..candidate(ATTIC)
         });
         assert_eq!(exact.chosen[0].headroom, 0);
+    }
+
+    #[test]
+    fn what_no_node_can_do_is_not_a_lack_of_space() {
+        type Bend = fn(&mut Candidate);
+        let lab = lab();
+        let decide = |bends: [Bend; 2]| {
+            let mut candidates = [candidate(ATTIC), candidate(CELLAR)];
+            for (candidate, bend) in candidates.iter_mut().zip(bends) {
+                bend(candidate);
+            }
+            // The home node takes only VMs that name it, so it does not count.
+            let candidates = [&candidates[..], &[candidate(HOME)]].concat();
+            let decision = decide(&needs(), &placement(json!({})), &candidates, lab.roster());
+            let fields = decision.unsupported().into_iter();
+            fields.map(|field| field.path).collect::<Vec<_>>()
+        };
+        let unable: Bend = |candidate| {
+            let mut offer = testing::offer();
+            offer.caps.remove(&Cap::StableMac);
+            candidate.offer.as_mut().unwrap().offer = offer_json(&offer);
+        };
+        let full: Bend = |candidate| candidate.offer.as_mut().unwrap().free.vcpus = 0;
+        let silent: Bend = |candidate| candidate.offer = Err("no answer".into());
+        assert_eq!(decide([unable, unable]), ["nics.lan"]);
+        for later in [full, silent, |_| {}] {
+            assert_eq!(decide([unable, later]), [""; 0]);
+        }
+    }
+
+    #[test]
+    fn an_offer_from_another_version_that_nobody_can_read_may_be_read_later() {
+        let lab = lab();
+        let mut candidate = candidate(ATTIC);
+        candidate.offer.as_mut().unwrap().offer = "{}".into();
+        let decision = decide(&needs(), &placement(json!({})), &[candidate], lab.roster());
+        assert!(decision.chosen.is_empty());
+        let reasons = &decision.rejected[0].reasons;
+        assert_eq!(
+            *reasons,
+            ["this version of berth cannot read what the node can do"]
+        );
+        assert_eq!(decision.unsupported(), []);
     }
 
     #[test]

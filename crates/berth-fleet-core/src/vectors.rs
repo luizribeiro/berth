@@ -4,7 +4,6 @@
 use std::fmt::{Debug, Write as _};
 
 use berth_auth::{Creator, OwnerChain, PolicyKind, Principal, Signed, SignedPayload, SignerId};
-use berth_caps::Cap;
 use berth_types::{
     Arch, Blake3, DeviceId, Epoch, FleetId, GiB, InviteId, Labels, MiB, Millis, ReservationId,
     Sha256, TokenId, UnixMillis,
@@ -299,13 +298,13 @@ fn placement() {
         arch: Arch::X86_64,
         capacity: size(16),
         free: size(4),
-        caps: [Cap::BootUefi, Cap::StableMac].into(),
+        offer: r#"{"backend":"qemu"}"#.into(),
         images: [Sha256::of(b"debian")].into(),
         storage: [(name("default"), GiB(40))].into(),
         version: "0.1.0".into(),
     };
     let empty = NodeAdvert {
-        caps: [].into(),
+        offer: String::new(),
         images: [].into(),
         storage: [].into(),
         ..advert.clone()

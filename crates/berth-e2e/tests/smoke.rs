@@ -100,6 +100,21 @@ async fn a_create_that_fails_says_why_and_leaves_nothing_behind() {
 
 #[tokio::test]
 #[ignore = "e2e"]
+async fn what_the_backend_cannot_do_is_refused_with_field_and_reason() {
+    let node = fake().await;
+    let spec = json!({ "cpu": { "model": { "named": "Abacus-v1" } } });
+    let file = spec_file(&node, "web", &spec);
+    let error = fails(&node, &["vm", "create", "web", "--file", &file], 1).await;
+    for part in ["cpu.model", "Abacus-v1", "name another model"] {
+        assert!(error.contains(part), "{error}");
+    }
+    let list: List<Vm> = read(&node, &["vm", "list"]).await;
+    assert_eq!(list.items, []);
+    leaves_nothing(node).await;
+}
+
+#[tokio::test]
+#[ignore = "e2e"]
 async fn vms_and_the_identity_of_the_node_outlive_a_crash() {
     let mut node = fake().await;
     let vm: Vm = read(&node, &["vm", "create", "web", "--memory", "256M"]).await;

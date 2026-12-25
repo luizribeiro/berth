@@ -2,6 +2,7 @@ use std::fmt;
 
 use berth_auth::{Denied, DenyCode, VerifyError};
 use berth_caps::{Need, Rejection, Rejections};
+use berth_fleet_core::Decision;
 use berth_spec::FieldError;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -128,6 +129,22 @@ impl Problem {
         Self {
             fields: fields.collect(),
             ..Self::new(ProblemCode::Unsupported, detail.join("; "))
+        }
+    }
+
+    /// When there is no node for a VM.
+    pub fn no_candidate(decision: &Decision) -> Self {
+        let nodes: Vec<_> = (decision.rejected.iter())
+            .map(|node| format!("{}: {}", node.name, node.reasons.join(", ")))
+            .collect();
+        let detail = format!("no node can run the VM ({})", nodes.join("; "));
+        let unsupported = decision.unsupported();
+        if unsupported.is_empty() {
+            return Self::new(ProblemCode::NoCapacity, detail);
+        }
+        Self {
+            detail,
+            ..Self::unsupported(unsupported)
         }
     }
 

@@ -4,8 +4,8 @@ use async_trait::async_trait;
 use berth_api::{CreateVm, PlanReply, PlanRequest, Problem, ProblemCode, VmCreated};
 use berth_auth::{Permit, RequestTarget};
 use berth_fleet_core::{
-    CallerEvidence, Candidate, CommitReply, Coordinator, CoordinatorIn, CoordinatorOut, Decision,
-    Lost, PlacementAsk, PlacementOutcome, QuoteRequest, Refusal, RefusalClass, Requirements,
+    CallerEvidence, Candidate, CommitReply, Coordinator, CoordinatorIn, CoordinatorOut, Lost,
+    PlacementAsk, PlacementOutcome, QuoteRequest, Refusal, RefusalClass, Requirements,
     ReserveRequest, decide, requirements,
 };
 use berth_service::{PlacementService, failpoint};
@@ -65,7 +65,7 @@ impl PlacementService for FleetNode {
             vm,
             create,
             nodes,
-            requirements: requirements.clone(),
+            requirements,
             placement: request.spec.placement.clone(),
             near: None,
             recent_failures: BTreeMap::new(),
@@ -73,7 +73,6 @@ impl PlacementService for FleetNode {
         let quote = QuoteRequest {
             vm,
             create,
-            requirements,
             evidence: evidence.clone(),
         };
         let reserve = ReserveRequest {
@@ -215,18 +214,20 @@ fn refused(problem: Problem) -> Result<CommitReply, Lost> {
         class,
         reason: problem.detail,
         field: None,
+        unsupported: Vec::new(),
     }))
 }
 
 fn placed(outcome: PlacementOutcome) -> Result<(), Problem> {
     let (code, detail) = match outcome {
         PlacementOutcome::Placed(..) => return Ok(()),
-        PlacementOutcome::NoCandidate(decision) => (ProblemCode::NoCapacity, reasons(&decision)),
+        PlacementOutcome::NoCandidate(decision) => return Err(Problem::no_candidate(&decision)),
         PlacementOutcome::Refused(_, refusal) => {
             let code = match refusal.class {
                 RefusalClass::Capacity | RefusalClass::Busy => ProblemCode::NoCapacity,
                 RefusalClass::Policy => ProblemCode::Forbidden,
                 RefusalClass::Invalid => ProblemCode::Conflict,
+                RefusalClass::Unsupported => ProblemCode::Unsupported,
                 RefusalClass::Internal => ProblemCode::Internal,
             };
             (code, refusal.reason)
@@ -241,11 +242,4 @@ fn placed(outcome: PlacementOutcome) -> Result<(), Problem> {
         ),
     };
     Err(Problem::new(code, detail))
-}
-
-fn reasons(decision: &Decision) -> String {
-    let reasons: Vec<_> = (decision.rejected.iter())
-        .map(|node| format!("{}: {}", node.name, node.reasons.join(", ")))
-        .collect();
-    format!("no node can run the VM ({})", reasons.join("; "))
 }

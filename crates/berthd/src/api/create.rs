@@ -357,10 +357,7 @@ async fn place_unsigned(
     }
     let plan = call.plan_for(&create).await?;
     if plan.decision.chosen.is_empty() {
-        let rejected = plan.decision.rejected.iter();
-        let why = rejected.map(|node| format!("{}: {}", node.name, node.reasons.join(", ")));
-        let why = why.collect::<Vec<_>>().join("; ");
-        return Err(Problem::new(ProblemCode::NoCapacity, why));
+        return Err(Problem::no_candidate(&plan.decision));
     }
     let candidates: Vec<_> = plan.decision.chosen.iter().map(|node| node.node).collect();
     wanted.pin(&plan.pins);

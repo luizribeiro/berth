@@ -10,7 +10,8 @@ use berth_auth::{
 };
 use berth_fleet_core::{
     CommitReply, NodeAdvert, OutcomeReply, QuoteReply, QuoteRequest, RESERVATION_TTL, Refusal,
-    RefusalClass, Reservation, ReserveReply, ReserveRequest, Roster, VmRecord, requirements,
+    RefusalClass, Reservation, ReserveReply, ReserveRequest, Roster, VmRecord, offer_json,
+    requirements,
 };
 use berth_node_core::{Demand, Held, LedgerError, LedgerState};
 use berth_ops::VmOp;
@@ -74,25 +75,42 @@ fn refuse(class: RefusalClass, reason: impl Into<String>, field: Option<&str>) -
         class,
         reason: reason.into(),
         field: field.map(str::to_owned),
+        unsupported: Vec::new(),
+    }
+}
+
+/// Another node may have another backend, so it is a refusal and no error.
+fn unsupported(problem: Problem) -> Refusal {
+    Refusal {
+        unsupported: problem.fields,
+        ..refuse(RefusalClass::Unsupported, problem.detail, None)
     }
 }
 
 /// What the caller signed. The path of the request says which of the two it is.
-fn asked_for(request: &ReserveRequest) -> Result<CreateVm, Problem> {
+///
+/// The node that took the request has checked it. If this one finds a mistake, it is the older of
+/// the two, and what it does not know is something that it cannot do.
+fn asked_for(request: &ReserveRequest) -> Result<Result<CreateVm, Refusal>, Problem> {
     let body = &request.create.0;
     let proof = request.evidence.proof.peek_unverified()?;
     if proof.body != BodyDigest::Blake3(Blake3::of(body)) {
         return Err(VerifyError::Mismatch("body").into());
     }
-    let invalid = |error: serde_json::Error| Problem::new(ProblemCode::Invalid, error.to_string());
     let create = if proof.path_and_query == ops::SANDBOX_RUN.spec.path {
-        let sandbox: RunSandbox = serde_json::from_slice(body).map_err(invalid)?;
-        sandbox_to_create(&sandbox)
+        serde_json::from_slice(body).map(|sandbox: RunSandbox| sandbox_to_create(&sandbox))
     } else {
-        serde_json::from_slice(body).map_err(invalid)?
+        serde_json::from_slice::<CreateVm>(body)
     };
-    create.validate().map_err(Problem::unprocessable)?;
-    Ok(create)
+    let version = env!("CARGO_PKG_VERSION");
+    let create = create.map_err(|error| {
+        let reason = format!("berth {version} on this node does not know the request: {error}");
+        refuse(RefusalClass::Unsupported, reason, None)
+    });
+    Ok(create.and_then(|create| match create.validate() {
+        Ok(()) => Ok(create),
+        Err(fields) => Err(unsupported(Problem::unsupported(fields))),
+    }))
 }
 
 impl Node {
@@ -554,7 +572,7 @@ impl Admission for Handle {
                 arch: self.platform.arch,
                 capacity: state.ledger.capacity(),
                 free,
-                caps: self.platform.offer.caps.clone(),
+                offer: offer_json(&self.platform.offer),
                 images: images.into_iter().collect(),
                 storage,
                 version: env!("CARGO_PKG_VERSION").into(),
@@ -588,7 +606,10 @@ impl Admission for Handle {
             .or_else(|_| permit.require("sandbox.run"))?;
         let vm = request.vm;
         let body = Blake3::of(&request.create.0);
-        let create = asked_for(&request)?;
+        let create = match asked_for(&request)? {
+            Ok(create) => create,
+            Err(refusal) => return Ok(ReserveReply::Refuse(refusal)),
+        };
         let Ownership { chain, project } = self.ownership(permit, &request, &create).await?;
         if permit.target().project.as_ref() != Some(&project) {
             return Err(internal("the permit is for another project"));
@@ -600,7 +621,12 @@ impl Admission for Handle {
             return Ok(reply);
         }
         let reply = self.hold_new(request, create, chain, project, asked_by.clone());
-        let reply = reply.await;
+        let reply = match reply.await {
+            Err(problem) if problem.code == ProblemCode::Unsupported => {
+                Ok(ReserveReply::Refuse(unsupported(problem)))
+            }
+            reply => reply,
+        };
         if matches!(reply, Ok(ReserveReply::Reserved(_))) {
             return reply;
         }

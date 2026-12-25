@@ -26,7 +26,7 @@ use berth_auth::{
     Permit, Principal, Privilege, RequestProof, RequestTarget, Signed, Signer, SignerId,
     SoftwareKey, SystemAuthority, Target, Use, WorkloadId, authorize, headers_digest,
 };
-use berth_caps::CapSet;
+use berth_caps::{Cap, CapSet};
 use berth_fleet_core::{
     CallerEvidence, CommitReply, ImageFacts, ReserveReply, ReserveRequest, VmRecord,
 };
@@ -100,6 +100,7 @@ pub struct TestHost {
     looks: AtomicU64,
     /// The runtime of another version of berth.
     update: Mutex<Option<RuntimeId>>,
+    lacks: Mutex<CapSet>,
     /// Which VMs start with the host, for a host on which they can: the units of a user, which it
     /// has otherwise, do not survive a reboot.
     autostarts: Mutex<Option<BTreeMap<VmId, Autostart>>>,
@@ -147,6 +148,11 @@ impl TestHost {
             assert!(since.elapsed() < Duration::from_secs(30), "no look");
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
+    }
+
+    /// The next berthd finds a host that lacks these.
+    pub fn lack(&self, caps: impl Into<CapSet>) {
+        *self.lacks.lock().unwrap() = caps.into();
     }
 
     pub fn has_autostart(&self) {
@@ -264,6 +270,9 @@ impl HostEffects for TestHost {
         let mut reply = self.fake.call(request).await?;
         if let HostReply::Facts(facts) = &mut reply {
             facts.runtime = self.update.lock().unwrap().unwrap_or(facts.runtime);
+            for cap in self.lacks.lock().unwrap().iter() {
+                facts.kernel.push_str(&format!(" without={cap}"));
+            }
         }
         Ok(reply)
     }
@@ -314,6 +323,7 @@ impl World {
             holds: Mutex::default(),
             looks: AtomicU64::new(0),
             update: Mutex::default(),
+            lacks: Mutex::default(),
             autostarts: Mutex::default(),
         });
         let key = Arc::new(SoftwareKey::generate(&mut rand::rng()));
@@ -531,8 +541,10 @@ impl Node {
         body: &Value,
     ) -> Result<ReserveReply, Problem> {
         let body = body.to_string().into_bytes();
-        let create: CreateVm = serde_json::from_slice(&body).unwrap();
-        let target = Target::new_vm(create.project, self.me());
+        // A test may write what this node cannot read.
+        let create = serde_json::from_slice::<CreateVm>(&body);
+        let project = create.map_or_else(|_| Name::default_project(), |create| create.project);
+        let target = Target::new_vm(project, self.me());
         let roster = self.deps.late.fleet().unwrap().roster();
         let context = roster.auth(self.me(), self.deps.clock.now());
         let admin = Principal::LocalAdmin {
@@ -1091,6 +1103,10 @@ pub struct Proxy {
 impl Proxy {
     /// Answers the next connection for the VM, and drops those for others.
     pub async fn serve(world: &World, vm: VmId) -> Self {
+        Self::with_caps(world, vm, Cap::ALL.iter().copied().collect()).await
+    }
+
+    pub async fn with_caps(world: &World, vm: VmId, caps: CapSet) -> Self {
         loop {
             let (of, socket) = world.host.fake.accept_ctl().await.unwrap();
             if of != vm {
@@ -1112,7 +1128,7 @@ impl Proxy {
                 vm,
                 generation: record.generation,
                 incarnation: record.incarnation,
-                caps: CapSet::default(),
+                caps: caps.clone(),
             };
             let hello = FromBackend::Hello(hello);
             // Fails for a client that left while it waited here.

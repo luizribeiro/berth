@@ -4,7 +4,7 @@ use std::{
 };
 
 use berth_auth::{Signed, SignedPayload};
-use berth_spec::PlacementSpec;
+use berth_spec::{FieldError, PlacementSpec};
 use berth_types::{Blake3, Bytes64, Epoch, FleetId, Millis, Name, NodeId, ReservationId, VmId};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -28,7 +28,6 @@ pub struct QuoteRequest {
     pub vm: VmId,
     /// Digest of the body of the create request.
     pub create: Blake3,
-    pub requirements: Requirements,
     pub evidence: CallerEvidence,
 }
 
@@ -112,9 +111,13 @@ pub struct Refusal {
     pub class: RefusalClass,
     pub reason: String,
     pub field: Option<String>,
+    /// With [`RefusalClass::Unsupported`]: every field that asks for something the node lacks.
+    #[serde(default)]
+    pub unsupported: Vec<FieldError>,
 }
 
-/// After `Invalid` no other node is asked, because it would say the same.
+/// After `Invalid` no other node is asked, because it would say the same. `Unsupported` is only about
+/// the node that says it: another one may have another backend.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum RefusalClass {
@@ -122,6 +125,7 @@ pub enum RefusalClass {
     Busy,
     Policy,
     Invalid,
+    Unsupported,
     Internal,
 }
 
@@ -445,11 +449,24 @@ impl Coordinator {
     fn refused(&mut self, now: Millis, node: NodeId, refusal: Refusal) -> Vec<CoordinatorOut> {
         match refusal.class {
             RefusalClass::Invalid => self.finish(PlacementOutcome::Refused(node, refusal)),
+            RefusalClass::Unsupported => {
+                let mut unsupported = refusal.unsupported;
+                if unsupported.is_empty() {
+                    unsupported.push(FieldError::unsupported("", &*refusal.reason));
+                }
+                self.reject(node, &refusal.reason, unsupported);
+                self.reserve_next(now)
+            }
             _ => self.pass_over(now, node, &refusal.reason),
         }
     }
 
     fn pass_over(&mut self, now: Millis, node: NodeId, why: &str) -> Vec<CoordinatorOut> {
+        self.reject(node, why, Vec::new());
+        self.reserve_next(now)
+    }
+
+    fn reject(&mut self, node: NodeId, why: &str, unsupported: Vec<FieldError>) {
         let chosen = &mut self.decision.chosen;
         if let Some(at) = chosen.iter().position(|scored| scored.node == node) {
             let scored = chosen.remove(at);
@@ -457,9 +474,10 @@ impl Coordinator {
                 node,
                 name: scored.name,
                 reasons: vec![why.to_owned()],
+                unsupported,
+                excluded: false,
             });
         }
-        self.reserve_next(now)
     }
 
     fn finish(&mut self, outcome: PlacementOutcome) -> Vec<CoordinatorOut> {
@@ -518,13 +536,14 @@ impl Issued for VmRecord {
 
 #[cfg(test)]
 mod tests {
+    use berth_caps::Needs;
     use berth_types::{Arch, GiB, MiB};
     use proptest::prelude::*;
 
     use super::*;
     use crate::{
-        Capacity,
-        testing::{ATTIC, CELLAR, HOME, Lab, NOBODY, NOW, name, node, sign, vm, vm_record},
+        Capacity, offer_json,
+        testing::{self, ATTIC, CELLAR, HOME, Lab, NOBODY, NOW, name, node, sign, vm, vm_record},
     };
 
     const BODY: &[u8] = b"{}";
@@ -546,9 +565,8 @@ mod tests {
             create: Blake3::of(BODY),
             nodes: nodes.iter().copied().map(node).collect(),
             requirements: Requirements {
-                arch: None,
+                needs: Needs::default(),
                 capacity: vcpus(1),
-                caps: [].into(),
                 images: [].into(),
                 storage: [].into(),
             },
@@ -571,7 +589,7 @@ mod tests {
             arch: Arch::X86_64,
             capacity: vcpus(4),
             free: vcpus(free),
-            caps: [].into(),
+            offer: offer_json(&testing::offer()),
             images: [].into(),
             storage: [].into(),
             version: "0.1.0".into(),
@@ -609,6 +627,7 @@ mod tests {
             class,
             reason: "no room".into(),
             field: None,
+            unsupported: Vec::new(),
         }
     }
 
@@ -729,6 +748,7 @@ mod tests {
             RefusalClass::Capacity,
             RefusalClass::Busy,
             RefusalClass::Policy,
+            RefusalClass::Unsupported,
             RefusalClass::Internal,
         ] {
             let next = CoordinatorOut::Reserve(node(CELLAR));
@@ -743,6 +763,24 @@ mod tests {
         let expired = CoordinatorIn::Commit(node(ATTIC), Ok(CommitReply::Expired));
         let out = committing().step(START, expired);
         assert_eq!(asked(&out), [&CoordinatorOut::Reserve(node(CELLAR))]);
+
+        let mut coordinator = Coordinator::new(ask(1, &[ATTIC]), roster());
+        coordinator.step(START, CoordinatorIn::Tick);
+        coordinator.step(START, offer(ATTIC, 4));
+        let unsupported = Refusal {
+            unsupported: ["cpu.model", "nics"]
+                .map(|field| FieldError::unsupported(field, "not here"))
+                .into(),
+            ..refusal(RefusalClass::Unsupported)
+        };
+        let refuse = Ok(ReserveReply::Refuse(unsupported));
+        let out = coordinator.step(START, CoordinatorIn::Reserve(node(ATTIC), refuse));
+        let PlacementOutcome::NoCandidate(decision) = finished(&out) else {
+            panic!("{out:?}");
+        };
+        let unsupported = decision.unsupported();
+        let fields: Vec<_> = unsupported.iter().map(|field| &*field.path).collect();
+        assert_eq!(fields, ["cpu.model", "nics"]);
 
         let invalid = refusal(RefusalClass::Invalid);
         let (mut coordinator, _) = quoted();

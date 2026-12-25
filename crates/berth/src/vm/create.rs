@@ -203,6 +203,8 @@ mod tests {
                     node,
                     name: "cellar".parse().unwrap(),
                     reasons: vec!["needs 2 GiB more".into(), "wrong pool".into()],
+                    unsupported: Vec::new(),
+                    excluded: true,
                 }],
             },
             pins: [].into(),

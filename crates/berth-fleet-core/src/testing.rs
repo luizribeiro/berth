@@ -6,8 +6,9 @@ use berth_auth::{
     Creator, DeviceSpec, OwnerChain, PolicyObject, PolicySpec, PublicKey, Signed, SignedPayload,
     Signer as _, SoftwareKey, Subject, TokenSpec, UserSpec,
 };
+use berth_caps::{Cap, Limits, Offer};
 use berth_types::{
-    Arch, Blake3, Epoch, FleetId, Labels, Name, NodeId, ReservationId, UnixMillis, VmId,
+    Arch, Blake3, Epoch, FleetId, Labels, MiB, Name, NodeId, ReservationId, UnixMillis, VmId,
 };
 
 use crate::{
@@ -53,6 +54,25 @@ pub fn name(text: &str) -> Name {
 
 pub fn node(n: u8) -> NodeId {
     NodeId::from_digest(&public(n).digest())
+}
+
+/// Of a backend that can do everything.
+pub fn offer() -> Offer {
+    Offer {
+        backend: "test".parse().unwrap(),
+        arch: Arch::X86_64,
+        caps: Cap::ALL.iter().copied().collect(),
+        lacking: [].into(),
+        conflicts: Vec::new(),
+        limits: Limits {
+            max_vcpus: 64,
+            max_memory: MiB(1 << 20),
+            max_disks: 16,
+            max_nics: 1,
+        },
+        cpu_models: ["EPYC-v4".to_owned()].into(),
+        blocked: Vec::new(),
+    }
 }
 
 pub fn vm(n: u8) -> VmId {
