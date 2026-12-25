@@ -3,6 +3,7 @@
 pub mod ctl;
 mod fake;
 mod local;
+mod looks;
 mod peer;
 mod privd_client;
 mod user;

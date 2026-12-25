@@ -13,7 +13,7 @@ use tokio::{
     sync::Mutex,
 };
 
-use crate::{HostEffects, peer};
+use crate::{HostEffects, looks::Looks, peer};
 
 const ROOT: u32 = 0;
 
@@ -22,6 +22,7 @@ pub struct PrivdClient {
     paths: Paths,
     core: Half,
     storage: Half,
+    looks: Looks,
 }
 
 impl PrivdClient {
@@ -46,6 +47,7 @@ impl PrivdClient {
                 paths.privd_storage_socket(),
                 StorageRequest::Hello { proto: PROTO }.into(),
             ),
+            looks: Looks::default(),
             paths,
         }
     }
@@ -58,7 +60,12 @@ impl HostEffects for PrivdClient {
             HostRequest::Core(_) => &self.core,
             HostRequest::Storage(_) => &self.storage,
         };
-        half.call(&request).await
+        let reply = half.call(&request);
+        if matches!(request, HostRequest::Core(CoreRequest::UnitStates)) {
+            self.looks.share(reply).await
+        } else {
+            reply.await
+        }
     }
 
     async fn connect_ctl(&self, vm: VmId) -> io::Result<UnixStream> {

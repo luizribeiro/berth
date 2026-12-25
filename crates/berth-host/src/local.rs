@@ -1,7 +1,9 @@
 use std::sync::{Arc, Mutex, PoisonError};
 
 use berth_hostfx::{Executor, UnitManager};
-use berth_privd_proto::{HostRefusal, HostRequest, HostResult, RefusalKind};
+use berth_privd_proto::{CoreRequest, HostRefusal, HostRequest, HostResult, RefusalKind};
+
+use crate::looks::Looks;
 
 /// Runs an executor on blocking threads.
 pub struct Local<U: UnitManager> {
@@ -9,6 +11,7 @@ pub struct Local<U: UnitManager> {
     /// One lock for each half, so a long copy of an image does not delay a start.
     core: Arc<Mutex<()>>,
     storage: Arc<Mutex<()>>,
+    looks: Looks,
 }
 
 impl<U: UnitManager + 'static> Local<U> {
@@ -17,6 +20,7 @@ impl<U: UnitManager + 'static> Local<U> {
             executor: Arc::new(executor),
             core: Arc::default(),
             storage: Arc::default(),
+            looks: Looks::default(),
         }
     }
 
@@ -29,8 +33,16 @@ impl<U: UnitManager + 'static> Local<U> {
             HostRequest::Core(_) => &self.core,
             HostRequest::Storage(_) => &self.storage,
         };
-        let reply = self.in_turn(half, |executor| executor.handle(request));
-        reply.await?
+        let is_look = matches!(request, HostRequest::Core(CoreRequest::UnitStates));
+        let reply = async {
+            let reply = self.in_turn(half, |executor| executor.handle(request));
+            reply.await?
+        };
+        if is_look {
+            self.looks.share(reply).await
+        } else {
+            reply.await
+        }
     }
 
     pub async fn release_units(&self) -> Result<(), HostRefusal> {
