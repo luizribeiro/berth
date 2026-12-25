@@ -147,7 +147,7 @@ impl BackendError {
         Self::new(
             ErrorKind::Timeout(phase),
             Retry::AfterProbe,
-            "the VMM did not finish in time",
+            "the VM did not finish in time",
         )
     }
 

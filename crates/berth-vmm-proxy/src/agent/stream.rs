@@ -5,13 +5,10 @@ use std::{
     time::Duration,
 };
 
-use berth_agent_proto::{
-    AgentErrorCode, FrameKind, StreamAnswer, StreamControl, StreamOpen, encode,
-};
+use berth_agent_proto::{FrameKind, StreamAnswer, StreamControl, StreamOpen, encode};
 use berth_types::StreamChannel;
 use berth_vmm_proto::{
-    BackendError, CloseReason, ExecDecoder, MAX_AGENT_TEXT, MAX_EXEC_PAYLOAD, StreamKind, clean,
-    encode_exec,
+    BackendError, CloseReason, ExecDecoder, MAX_EXEC_PAYLOAD, StreamKind, encode_exec,
 };
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -23,7 +20,7 @@ use tokio::{
     time::timeout,
 };
 
-use super::wire::{Frames, WireError, send};
+use super::wire::{Frames, WireError, refused, send};
 use crate::sockets::{DialError, Offered, VsockPort, abandoned, drain};
 
 const PIECE: usize = 16 << 10;
@@ -72,15 +69,7 @@ async fn begin(
     let answer = answer.map_err(|error| unresponsive(&error))?;
     match answer.message() {
         Ok(StreamAnswer::Open) => {}
-        Ok(StreamAnswer::Error(error)) => {
-            let message = clean(&error.message, MAX_AGENT_TEXT);
-            return Err(match error.code {
-                AgentErrorCode::Unsupported => BackendError::refused(format!(
-                    "the guest's agent is too old for this: {message}"
-                )),
-                _ => BackendError::refused(message),
-            });
-        }
+        Ok(StreamAnswer::Error(error)) => return Err(refused(&error)),
         Ok(StreamAnswer::Unknown) => {
             let message = "the guest's agent gave an answer that this proxy does not know";
             return Err(BackendError::refused(message));
@@ -278,8 +267,9 @@ async fn connect(guest: Guest, host: UnixStream) -> Result<(), CloseReason> {
 
 #[cfg(test)]
 mod tests {
-    use berth_agent_proto::{AgentError, encode_message};
+    use berth_agent_proto::{AgentError, AgentErrorCode, encode_message};
     use berth_types::{ExecRequest, PtySize};
+    use berth_vmm_proto::MAX_AGENT_TEXT;
     use proptest::{collection::vec, prelude::*, test_runner::TestRunner};
 
     use super::*;

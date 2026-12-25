@@ -210,7 +210,7 @@ async fn the_agent_is_asked_and_its_answers_are_cleaned() {
         };
         let refused = tokio::join!(asked, answered).0.unwrap_err();
         assert_eq!(refused.kind, ErrorKind::Refused);
-        assert!(!refused.message.contains('\u{7}'));
+        assert_eq!(refused.message, "the guest says: no ");
     })
     .await;
 }
@@ -493,7 +493,8 @@ async fn why_a_stream_did_not_open_is_passed_on() {
             guest.say(&StreamAnswer::Error(error)).await;
         };
         let error = tokio::join!(open, answer).0.unwrap_err();
-        assert_eq!(error, BackendError::refused("nobody listens"));
+        let refused = BackendError::refused("the guest says: nobody listens");
+        assert_eq!(error, refused);
 
         let open = client.open_stream(StreamKind::Connect { port: 80 });
         let answer = async {

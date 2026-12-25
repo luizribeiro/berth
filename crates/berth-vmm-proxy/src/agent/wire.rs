@@ -1,6 +1,7 @@
 use std::io;
 
-use berth_agent_proto::{Frame, FrameDecoder, encode_message};
+use berth_agent_proto::{AgentError, AgentErrorCode, Frame, FrameDecoder, encode_message};
+use berth_vmm_proto::{BackendError, MAX_AGENT_TEXT, clean};
 use serde::Serialize;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
@@ -20,6 +21,16 @@ impl From<io::Error> for WireError {
     fn from(_: io::Error) -> Self {
         Self::Closed
     }
+}
+
+/// Says that these are the guest's words, so that they do not pass for berth's.
+pub fn refused(error: &AgentError) -> BackendError {
+    let message = clean(&error.message, MAX_AGENT_TEXT);
+    let who = match error.code {
+        AgentErrorCode::Unsupported => "the guest's agent is too old for this",
+        _ => "the guest says",
+    };
+    BackendError::refused(format!("{who}: {message}"))
 }
 
 /// Holds at most one frame and what came with its end.

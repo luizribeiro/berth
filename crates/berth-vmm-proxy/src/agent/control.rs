@@ -13,7 +13,7 @@ use tokio::{
     time::{Instant, sleep, sleep_until, timeout},
 };
 
-use super::wire::{Frames, WireError, send};
+use super::wire::{Frames, WireError, refused, send};
 use crate::{
     clock::Clock,
     guest::Door,
@@ -345,10 +345,7 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Talk<R, W> {
                 let _ = notices.send(Notice::Agent(report)).await;
                 return (Ok(Ack::Done), Ok(()));
             }
-            Ok(FromAgent::Error(error)) => {
-                let message = clean(&error.message, MAX_AGENT_TEXT);
-                return (Err(BackendError::refused(message)), Ok(()));
-            }
+            Ok(FromAgent::Error(error)) => return (Err(refused(&error)), Ok(())),
             Ok(_) => WireError::Broken("the wrong kind of answer".into()),
             Err(error) => error,
         };
