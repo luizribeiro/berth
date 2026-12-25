@@ -258,7 +258,10 @@ impl HostEffects for TestHost {
         let changes = !matches!(
             request,
             HostRequest::Core(
-                CoreRequest::UnitStates | CoreRequest::Facts | CoreRequest::ExitRecord { .. }
+                CoreRequest::UnitStates
+                    | CoreRequest::Facts
+                    | CoreRequest::ExitRecord { .. }
+                    | CoreRequest::Applied { .. }
             ) | HostRequest::Storage(StorageRequest::Volume(VolumeOp::Usage { .. }))
         );
         if let Some(cut) = changes.then(|| self.is_cut()).flatten() {

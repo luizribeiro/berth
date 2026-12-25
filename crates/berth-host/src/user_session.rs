@@ -8,6 +8,7 @@ use std::{
 use anyhow::{Context, bail, ensure};
 use berth_hostfx::{
     Executor, Paths, ProcessEnv, Programs, UnitManager, daemon_unit, relay_unit, remove_units,
+    stop_of_run,
 };
 use berth_privd_proto::{ActiveState, CoreRequest, HostMode, HostReply, UnitState, UnitVerb};
 use berth_types::{InstanceName, Millis};
@@ -163,10 +164,9 @@ impl<U: UnitManager> Session<U> {
             let verb = UnitVerb::Stop { graceful };
             self.executor
                 .handle(CoreRequest::Unit { vm, verb }.into())?;
-            if let Some(launch) = berth_hostfx::current_launch(self.paths(), &vm)? {
-                let limit = launch.stop.graceful.saturating_add(launch.stop.quit_grace);
-                patience = patience.max(Duration::from_millis(limit.0).saturating_add(PATIENCE));
-            }
+            let stop = stop_of_run(self.paths(), &vm);
+            let limit = stop.graceful.saturating_add(stop.quit_grace);
+            patience = patience.max(Duration::from_millis(limit.0).saturating_add(PATIENCE));
         }
         wait_until(patience, || {
             Ok(self

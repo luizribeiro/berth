@@ -55,6 +55,10 @@ pub enum CoreRequest {
         vm: VmId,
         autostart: Option<Autostart>,
     },
+    /// Which generation the VM would start from.
+    Applied {
+        vm: VmId,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

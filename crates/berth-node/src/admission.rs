@@ -505,6 +505,7 @@ impl Node {
             project,
             labels: Labels::default(),
             manager: None,
+            launches: definition.launch.0,
             running: None,
             desired_power: match definition.spec.run_strategy() {
                 RunStrategy::Always | RunStrategy::RerunOnFailure => DesiredPower::Running,

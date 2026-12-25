@@ -417,8 +417,7 @@ impl Node {
             next.unchecked = Some(Box::new(RunningAs::of(&old)));
         }
         if hardware {
-            // One that never reached the host leaves its number free.
-            next.launch = Generation(old.launch.0 + u64::from(old.applied));
+            next.launch = row.next_launch();
         }
         if !self.cannot_run(&next).0.is_empty() {
             // The owner of a VM that this host cannot run any more may still change it. The next

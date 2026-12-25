@@ -5,7 +5,7 @@ use berth_host::ctl::{
     CtlEvent,
     blocking::{CtlClient, Happening},
 };
-use berth_hostfx::{Paths, current_launch, read_launch, read_start, read_stop_request};
+use berth_hostfx::{Paths, read_stop_request, stop_of_run};
 use berth_ops::{Effect, Saga, SagaIn, StopLadder};
 use berth_types::{Millis, VmId};
 use berth_vmm_proto::{ClientRole, VmmCommand};
@@ -23,16 +23,7 @@ pub fn run(paths: &Paths, vm: VmId) -> anyhow::Result<()> {
     let Some(vmm) = Process::from_systemd()? else {
         return Ok(());
     };
-    // The VM stops the way it was started, whatever has been applied since.
-    let launch = match read_start(paths, &vm)? {
-        Some(start) => read_launch(paths, &vm, start.generation)?,
-        None => None,
-    };
-    let launch = match launch {
-        Some(launch) => launch,
-        None => current_launch(paths, &vm)?.context("the VM is not defined")?,
-    };
-    let mut stop = launch.stop;
+    let mut stop = stop_of_run(paths, &vm);
     if let Some(asked) = read_stop_request(paths, &vm)? {
         stop.graceful = stop.graceful.min(asked);
     }

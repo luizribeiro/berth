@@ -24,8 +24,8 @@ use tempfile::TempDir;
 use crate::{
     Bundle, Executor, MemoryUnits, Paths, Programs, StartRecord, UnitKind, accounts,
     accounts::{Chown, Owner, Ownership},
-    read_launch, read_stop_request, render_tmpfiles, render_units, runtime, storage_roots,
-    write_exit, write_start,
+    read_launch, read_stop_request, render_tmpfiles, render_units, runtime, stop_of_run,
+    storage_roots, write_exit, write_start,
 };
 
 const IMAGE: &[u8] = b"pretend this is a disk image";
@@ -378,7 +378,7 @@ fn a_vm_leaves_nothing_behind_in_either_mode() {
 }
 
 #[test]
-fn generations_only_move_forward_by_one() {
+fn generations_only_move_forward() {
     let host = Host::new(HostMode::System);
     assert_eq!(
         host.refused(host.apply(host.launch(1, 1))),
@@ -386,10 +386,6 @@ fn generations_only_move_forward_by_one() {
         "without an account"
     );
     host.define(1);
-    assert_eq!(
-        host.refused(host.apply(host.launch(1, 2))),
-        RefusalKind::Invalid
-    );
     assert_eq!(
         host.refused(host.unit(1, UnitVerb::Start)),
         RefusalKind::Missing
@@ -410,6 +406,56 @@ fn generations_only_move_forward_by_one() {
         host.refused(host.apply(host.launch(1, 1))),
         RefusalKind::Invalid
     );
+    // The ones between never got here.
+    host.ok(host.apply(host.launch(1, 9)));
+    assert_eq!(
+        host.refused(host.apply(host.launch(1, 8))),
+        RefusalKind::Invalid
+    );
+}
+
+#[test]
+fn a_vm_with_a_damaged_launch_file_can_be_stopped_and_gets_another_one() {
+    let host = Host::new(HostMode::System);
+    let applied = |generation: Option<u64>| {
+        let asked = host.ok(CoreRequest::Applied { vm: vm(1) });
+        assert_eq!(asked, HostReply::Applied(generation.map(Generation)));
+    };
+    host.define(1);
+    applied(None);
+    host.ok(host.apply(host.launch(1, 1)));
+    applied(Some(1));
+
+    let file = |generation| host.paths().launch_file(&vm(1), Generation(generation));
+    let runtime = host.paths().runtime_file(&host.executor.bundle().id());
+    let damages: [&dyn Fn(u64); 3] = [
+        &|now| std::fs::write(file(now), "?").unwrap(),
+        &|now| std::fs::remove_file(file(now)).unwrap(),
+        &|_| std::fs::remove_file(&runtime).unwrap(),
+    ];
+    for (damage, now) in damages.into_iter().zip(1..) {
+        damage(now);
+        applied(None);
+        host.ok(host.apply(host.launch(1, now + 1)));
+        applied(Some(now + 1));
+        host.ok(host.unit(1, UnitVerb::Start));
+        host.ok(host.unit(1, UnitVerb::Kill));
+    }
+
+    host.ok(host.unit(1, UnitVerb::Start));
+    host.mark_started(1, 4);
+    std::fs::write(file(4), "?").unwrap();
+    for old in [3, 4] {
+        host.refused(host.apply(host.launch(1, old)));
+    }
+    assert_eq!(stop_of_run(host.paths(), &vm(1)).graceful, Millis(90_000));
+    let graceful = Millis(7);
+    host.ok(host.unit(1, UnitVerb::Stop { graceful }));
+    assert_eq!(
+        read_stop_request(host.paths(), &vm(1)).unwrap(),
+        Some(graceful)
+    );
+    host.ok(host.apply(host.launch(1, 5)));
 }
 
 #[test]

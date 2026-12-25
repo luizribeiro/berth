@@ -781,6 +781,12 @@ async fn with_a_doubtful_change(world: &World) -> VmId {
     vm
 }
 
+async fn remove(world: &World, node: &Node, vm: VmId) {
+    let operation = delete(node, vm).await;
+    assert_eq!(node.finished(&operation).await.error, None);
+    assert_eq!(world.leftovers(), Vec::<String>::new());
+}
+
 fn has_its_data(world: &World) -> bool {
     std::fs::read(world.disk())
         .unwrap()
@@ -805,9 +811,62 @@ fn changes_that_fail_never_cost_a_vm_its_disk() {
         let node = world.boot().await;
         node.power(vm, PowerVerb::Start).await;
         assert!(has_its_data(&world));
-        let operation = delete(&node, vm).await;
-        assert_eq!(node.finished(&operation).await.error, None);
-        assert_eq!(world.leftovers(), Vec::<String>::new());
+        remove(&world, &node, vm).await;
+    });
+}
+
+#[test]
+fn a_change_goes_through_after_one_that_the_host_had_and_refused() {
+    let world = World::new();
+    let vm = berthd(async {
+        let node = world.boot().await;
+        let vm = id(&node.create("web", spec()).await);
+        node.power(vm, PowerVerb::Stop).await;
+        world.host.cut(Some(Cut {
+            // The account and the seed come first.
+            calls_before: 2,
+            works: true,
+        }));
+        let (vms, permit) = (node.vms.clone(), node.on("vm.patch", vm).await);
+        let patch = PatchVm {
+            labels: None,
+            spec: Some(json!({ "memory": { "mib": 512 } })),
+        };
+        tokio::spawn(async move { vms.patch(&permit, patch, WriteOptions::default()).await });
+        world.host.hangs.notified().await;
+        assert!(world.host.fake.requests().last().is_some_and(is_apply));
+        vm
+    });
+    world.host.cut(None);
+    world.host.fake.refuse_next(is_apply, full());
+    berthd(async {
+        let node = world.boot().await;
+        node.settled(vm, VmPhase::Stopped).await;
+        let more = json!({ "memory": { "mib": 768 } });
+        node.patch(vm, more, WriteOptions::default()).await.unwrap();
+        node.power(vm, PowerVerb::Restart).await;
+        remove(&world, &node, vm).await;
+    });
+}
+
+#[test]
+fn a_vm_whose_launch_file_is_damaged_starts_with_its_data() {
+    let world = World::new();
+    berthd(async {
+        let node = world.boot().await;
+        let vm = id(&node.create("web", spec()).await);
+        let file = world.host.paths().current(&vm).join("launch.bin");
+        let disk = std::fs::OpenOptions::new().write(true).open(world.disk());
+        disk.unwrap().write_all(b"precious").unwrap();
+
+        std::fs::write(&file, "").unwrap();
+        node.power(vm, PowerVerb::Restart).await;
+        std::fs::remove_file(&file).unwrap();
+        node.power(vm, PowerVerb::Stop).await;
+        node.power(vm, PowerVerb::Start).await;
+        assert!(has_its_data(&world));
+        node.power(vm, PowerVerb::Restart).await;
+        remove(&world, &node, vm).await;
     });
 }
 

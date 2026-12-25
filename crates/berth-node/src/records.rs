@@ -29,6 +29,9 @@ pub struct VmRow {
     /// Who may change the VM without being asked twice, such as `nix`.
     pub manager: Option<Name>,
     pub definition: Definition,
+    /// The highest number that a launch file of the VM may have, also one that failed half-way.
+    #[serde(default)]
+    pub launches: u64,
     /// What the VM runs with, while that is not its definition.
     pub running: Option<RunningAs>,
     pub desired_power: DesiredPower,
@@ -82,7 +85,8 @@ pub fn recorded_hash(key: &[u8; 32], spec: &CompleteSpec) -> Blake3 {
 pub struct Definition {
     /// Rises with every change of the spec.
     pub generation: Generation,
-    /// Which launch file of the host this is. It also rises when only the runtime or a port changes.
+    /// Which launch file of the host this is. It also rises when only the runtime or a port changes,
+    /// and no number is used twice, because an attempt that failed may have reached the host.
     pub launch: Generation,
     pub spec: CompleteSpec,
     /// Where the values of the spec came from that nobody chose for this VM.
@@ -243,6 +247,18 @@ impl VmRow {
         let unused = self.unused.iter().chain(&self.drop);
         volumes.extend(unused.filter(|own| !known.contains(&own.id)));
         volumes
+    }
+
+    pub fn next_launch(&mut self) -> Generation {
+        self.launches = self.launches.max(self.definition.launch.0) + 1;
+        Generation(self.launches)
+    }
+
+    /// Whether the host lost the launch file that it had for sure. `on_host` is what it has now.
+    pub fn misses_launch(&mut self, on_host: Option<Generation>) -> bool {
+        let newest = on_host.map_or(0, |launch| launch.0);
+        self.launches = self.launches.max(newest);
+        self.definition.applied && on_host != Some(self.definition.launch)
     }
 
     /// What the host may remove or detach once the VM is down: nothing that the VM still uses.

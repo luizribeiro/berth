@@ -43,7 +43,8 @@ pub fn level(request: &HostRequest) -> Level {
             CoreRequest::Hello { .. }
             | CoreRequest::Facts
             | CoreRequest::UnitStates
-            | CoreRequest::ExitRecord { .. },
+            | CoreRequest::ExitRecord { .. }
+            | CoreRequest::Applied { .. },
         )
         | HostRequest::Storage(
             StorageRequest::Hello { .. } | StorageRequest::Volume(VolumeOp::Usage { .. }),
@@ -80,6 +81,7 @@ fn describe_core(request: &CoreRequest) -> String {
         },
         CoreRequest::UnitStates => "unit-states".into(),
         CoreRequest::ExitRecord { vm } => format!("exit-record vm={vm}"),
+        CoreRequest::Applied { vm } => format!("applied vm={vm}"),
         CoreRequest::Relay { run } => format!("relay run={run}"),
         CoreRequest::Forget { vm } => format!("forget vm={vm}"),
         CoreRequest::SetAutostart { vm, autostart } => {

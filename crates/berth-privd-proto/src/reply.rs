@@ -21,6 +21,8 @@ pub enum HostReply {
     Done,
     Units(Vec<UnitState>),
     Exit(Option<ExitRecord>),
+    /// `None` if there is none, or if it is damaged.
+    Applied(Option<Generation>),
 }
 
 /// Whether berth runs as one user, or as a system service with accounts of its own.

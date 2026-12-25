@@ -3,16 +3,24 @@
 
 use std::{
     collections::BTreeSet,
+    io::ErrorKind,
     path::{Path, PathBuf},
     process::Command,
 };
 
-use berth_privd_proto::{HostMode, RenderedLaunch};
-use berth_types::{Generation, RuntimeId, VmId};
+use berth_privd_proto::{HostMode, LaunchStop, RenderedLaunch};
+use berth_types::{Generation, Millis, RuntimeId, VmId};
 
-use crate::{Bundle, HostError, Paths, error::Context, files};
+use crate::{Bundle, HostError, Paths, error::Context, files, read_start};
 
 const STORE: &str = "/nix/store";
+
+/// For a run whose files are damaged.
+const USUAL_STOP: LaunchStop = LaunchStop {
+    acpi: true,
+    graceful: Millis(90_000),
+    quit_grace: Millis(5_000),
+};
 
 /// The bundle that `launch` runs with, whichever berth is installed now.
 pub fn runtime(paths: &Paths, launch: &RenderedLaunch) -> Result<Bundle, HostError> {
@@ -35,6 +43,29 @@ pub fn read_launch(
 /// What the VM's units start.
 pub fn current_launch(paths: &Paths, vm: &VmId) -> Result<Option<RenderedLaunch>, HostError> {
     read_launch_at(&paths.current(vm).join("launch.bin"))
+}
+
+/// Zero before the first one. The link tells it even if the launch file is damaged.
+pub(crate) fn current_generation(paths: &Paths, vm: &VmId) -> Result<Generation, HostError> {
+    let link = paths.current(vm);
+    let target = match link.read_link() {
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Generation(0)),
+        target => target.context("reading", link.display())?,
+    };
+    let name = target.file_name().and_then(|name| name.to_str());
+    name.and_then(|name| name.parse().ok())
+        .map(Generation)
+        .ok_or_else(|| HostError::Invalid(format!("{} is damaged", link.display())))
+}
+
+/// How to stop the current run of a VM: the way it was started, whatever has been applied since. It
+/// has to be possible also if nobody can read that any more.
+pub fn stop_of_run(paths: &Paths, vm: &VmId) -> LaunchStop {
+    let start = read_start(paths, vm).ok().flatten();
+    start
+        .and_then(|start| read_launch(paths, vm, start.generation).ok().flatten())
+        .or_else(|| current_launch(paths, vm).ok().flatten())
+        .map_or(USUAL_STOP, |launch| launch.stop)
 }
 
 fn read_launch_at(path: &Path) -> Result<Option<RenderedLaunch>, HostError> {

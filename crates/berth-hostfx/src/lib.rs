@@ -31,6 +31,6 @@ pub use records::{
 pub use render::{
     Programs, daemon_unit, install_units, relay_unit, remove_units, render_tmpfiles, render_units,
 };
-pub use runtimes::{current_launch, keep_programs, read_launch, runtime};
+pub use runtimes::{current_launch, keep_programs, read_launch, runtime, stop_of_run};
 pub use storage::{ImageRecord, Purpose, VolumeRecord, find_image, find_volume};
 pub use units::{MemoryUnits, RawUnit, Systemctl, UnitKind, UnitManager};

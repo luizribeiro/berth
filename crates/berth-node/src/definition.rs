@@ -451,8 +451,14 @@ impl Node {
     }
 
     /// The definition for the next start, if the host lacks the last one or if that does not fit any
-    /// more: the runtime was updated, or somebody took a port. `is_down` says that the VM holds none.
-    pub fn refreshed(&self, row: &VmRow, is_down: bool) -> Result<Option<Definition>, Problem> {
+    /// more: the runtime was updated, or somebody took a port. `is_down` says that the VM holds none,
+    /// and `on_host` which launch file the host could start it from.
+    pub fn refreshed(
+        &self,
+        row: &mut VmRow,
+        is_down: bool,
+        on_host: Option<Generation>,
+    ) -> Result<Option<Definition>, Problem> {
         let mut next = row.definition.clone();
         // Also with the same runtime: the host may have changed since the VM was made.
         let pin = self.check_hardware(row.id, &row.name, &next, next.abi.as_ref())?;
@@ -469,13 +475,10 @@ impl Node {
             let ports = self.settle_ports(row.id, &next.spec, row.definition.ports())?;
             next.forwards = addresses(&ports);
         }
-        if !next.applied {
-            return Ok(Some(next));
-        }
-        if next == row.definition {
+        if !row.misses_launch(on_host) && next.applied && next == row.definition {
             return Ok(None);
         }
-        next.launch = Generation(next.launch.0 + 1);
+        next.launch = row.next_launch();
         next.applied = false;
         Ok(Some(next))
     }

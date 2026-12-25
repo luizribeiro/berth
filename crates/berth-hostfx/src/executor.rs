@@ -1,4 +1,4 @@
-use std::{collections::BTreeMap, path::PathBuf, time::Duration};
+use std::{collections::BTreeMap, io::ErrorKind, path::PathBuf, time::Duration};
 
 use berth_privd_proto::{
     ActiveState, CoreRequest, HostMode, HostRefusal, HostReply, HostRequest, HostResult, PROTO,
@@ -111,6 +111,10 @@ impl<U: UnitManager> Executor<U> {
             CoreRequest::ExitRecord { vm } => {
                 Ok(HostReply::Exit(records::read_exit(&self.paths, &vm)?))
             }
+            CoreRequest::Applied { vm } => {
+                let launch = self.usable_launch(&vm)?;
+                Ok(HostReply::Applied(launch.map(|launch| launch.generation)))
+            }
             CoreRequest::Relay { run } => {
                 let unit = relay_unit(&self.paths);
                 if run {
@@ -138,19 +142,21 @@ impl<U: UnitManager> Executor<U> {
         self.check_programs(launch)?;
         storage::check_resources(&self.paths, launch)?;
 
-        let current = runtimes::current_launch(&self.paths, vm)?;
-        let generation = current.as_ref().map_or(Generation(0), |old| old.generation);
-        if launch.generation == generation && current.as_ref() != Some(launch) {
-            return Err(refuse(
-                RefusalKind::Exists,
-                format!("generation {generation} of VM {vm} is another one"),
-            ));
+        let generation = runtimes::current_generation(&self.paths, vm)?;
+        if launch.generation == generation {
+            let current = runtimes::current_launch(&self.paths, vm).ok().flatten();
+            if current.as_ref() != Some(launch) {
+                return Err(refuse(
+                    RefusalKind::Exists,
+                    format!("generation {generation} of VM {vm} is another one"),
+                ));
+            }
         }
-        if launch.generation.0 != generation.0 && launch.generation.0 != generation.0 + 1 {
+        if launch.generation < generation {
             return Err(refuse(
                 RefusalKind::Invalid,
                 format!(
-                    "the generation after {generation} is not {}",
+                    "generation {} of VM {vm} is older than {generation}",
                     launch.generation
                 ),
             ));
@@ -335,6 +341,22 @@ impl<U: UnitManager> Executor<U> {
         Ok(())
     }
 
+    /// What a VM could start from. A launch file that is damaged, or that has lost its runtime, is of
+    /// no use to anybody.
+    fn usable_launch(&self, vm: &VmId) -> Result<Option<RenderedLaunch>, HostError> {
+        let launch = runtimes::current_launch(&self.paths, vm).and_then(|launch| {
+            if let Some(launch) = &launch {
+                runtimes::runtime(&self.paths, launch)?;
+            }
+            Ok(launch)
+        });
+        match launch {
+            Err(HostError::Invalid(_) | HostError::Missing(_)) => Ok(None),
+            Err(HostError::Io { source, .. }) if source.kind() == ErrorKind::NotFound => Ok(None),
+            launch => launch,
+        }
+    }
+
     fn applied(&self, vm: &VmId) -> Result<RenderedLaunch, HostRefusal> {
         runtimes::current_launch(&self.paths, vm)?.ok_or_else(|| records::not_started(vm))
     }
@@ -373,12 +395,16 @@ impl<U: UnitManager> Executor<U> {
     }
 
     fn unit(&self, vm: &VmId, verb: UnitVerb) -> HostResult {
-        let launch = self.applied(vm)?;
         let unit = UnitKind::Vmm.name(&self.paths, vm);
+        // A VM can be stopped whatever happened to its launch file.
+        if self.paths.current(vm).read_link().is_err() {
+            return Err(records::not_started(vm));
+        }
         match verb {
             UnitVerb::Start => drop(self.start(vm)?),
             UnitVerb::Stop { graceful } => {
-                let graceful = graceful.min(launch.stop.graceful);
+                let launch = runtimes::current_launch(&self.paths, vm).ok().flatten();
+                let graceful = launch.map_or(graceful, |launch| graceful.min(launch.stop.graceful));
                 files::write_if_changed(&self.paths.stopped_file(vm), b"", 0o644)?;
                 records::write_stop_request(&self.paths, vm, Some(graceful))?;
                 self.units.stop(&unit)?;

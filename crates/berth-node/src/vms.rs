@@ -15,7 +15,7 @@ use berth_service::{
 };
 use berth_spec::{RunStrategy, SpecChange};
 use berth_store::Version;
-use berth_types::{Generation, Millis, Name, OperationId, VmId, VmRef};
+use berth_types::{Millis, Name, OperationId, VmId, VmRef};
 use tokio::sync::mpsc;
 
 use crate::{
@@ -62,6 +62,7 @@ impl Node {
         let unit = self.unit(vm).await?;
         // Nobody is there to say that the VM may be cut off when its time is over.
         let is_system = permit.principal().is_none();
+        let on_host = self.launch_on_host(vm).await?;
         let node = self.clone();
         let begun = self.begin(vm, if_match, move |row| {
             let is_up = unit.is_some();
@@ -82,8 +83,8 @@ impl Node {
                 _ => {}
             }
             let next = match verb {
-                PowerVerb::Start if !is_up => node.refreshed(row, true)?,
-                PowerVerb::Restart => node.refreshed(row, false)?,
+                PowerVerb::Start if !is_up => node.refreshed(row, true, on_host)?,
+                PowerVerb::Restart => node.refreshed(row, false, on_host)?,
                 _ => None,
             };
             Ok(plan_power(row, verb, &options, next, is_up))
@@ -205,7 +206,7 @@ fn plan_power(
         true
     } else if !drop.is_empty() {
         // The launch file in use may name them, so the host needs another one first.
-        row.definition.launch = Generation(row.definition.launch.0 + 1);
+        row.definition.launch = row.next_launch();
         row.definition.applied = false;
         true
     } else {

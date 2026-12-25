@@ -17,7 +17,7 @@ use berth_privd_proto::{
 };
 use berth_service::{Backend, Deps};
 use berth_spec::{AbiPin, ResolvedVmSpec};
-use berth_types::{Arch, GiB, MiB, Millis, Name, RuntimeId, UnixMillis};
+use berth_types::{Arch, Generation, GiB, MiB, Millis, Name, RuntimeId, UnixMillis, VmId};
 use tokio::{io::AsyncWriteExt, process::Command};
 
 use crate::{Node, internal};
@@ -249,8 +249,16 @@ impl Node {
         }
     }
 
+    /// `None` if the VM could not start from what the host has.
+    pub async fn launch_on_host(&self, vm: VmId) -> Result<Option<Generation>, Problem> {
+        match ask(&self.deps, CoreRequest::Applied { vm }).await? {
+            HostReply::Applied(launch) => Ok(launch),
+            _ => Err(unexpected()),
+        }
+    }
+
     /// Whether the VMM of a VM runs, starts or stops.
-    pub async fn unit(&self, vm: berth_types::VmId) -> Result<Option<UnitState>, Problem> {
+    pub async fn unit(&self, vm: VmId) -> Result<Option<UnitState>, Problem> {
         let units = self.units().await?.into_iter();
         Ok(units.filter(|unit| unit.vm == vm).find(is_up))
     }
