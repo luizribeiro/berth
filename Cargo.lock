@@ -280,6 +280,7 @@ dependencies = [
  "berth-fleet-core",
  "berth-spec",
  "berth-transport",
+ "berth-transport-iroh",
  "berth-types",
  "bytes",
  "clap",

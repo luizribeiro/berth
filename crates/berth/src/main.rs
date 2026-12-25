@@ -3,9 +3,11 @@
 mod access;
 mod app;
 mod exit;
+mod fleet;
 mod grant;
 mod history;
 mod image;
+mod keys;
 mod node;
 mod object;
 mod output;
@@ -89,6 +91,9 @@ enum Command {
     /// Manage the nodes of the fleet.
     #[command(subcommand)]
     Node(node::Command),
+    /// Set up the fleet, and add or remove its members.
+    #[command(subcommand)]
+    Fleet(fleet::Command),
     /// Say who may do what.
     #[command(subcommand)]
     Access(access::Command),
@@ -134,6 +139,7 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
         Command::Volume(command) => volume::run(&app, command).await,
         Command::Storage(command) => storage::run(&app, command).await,
         Command::Node(command) => node::run(&app, command).await,
+        Command::Fleet(command) => fleet::run(&app, command).await,
         Command::Access(command) => access::run(&app, command).await,
         Command::Grant(command) => grant::run(&app, command).await,
         Command::Whoami => access::whoami(&app).await,
