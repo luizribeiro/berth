@@ -1,6 +1,6 @@
 //! What somebody hears about things that are none of their business.
 
-use berth_api::{List, OpScope, Operation, PayloadKind, Verdict, Vm, ops};
+use berth_api::{List, OpScope, Operation, Verdict, Vm, ops};
 use berth_auth::{DenyCode, PolicySpec, Principal};
 use berth_service::FleetService as _;
 use http::StatusCode;
@@ -35,8 +35,7 @@ async fn a_foreign_object_looks_like_none() {
     let mut pairs = Vec::new();
     for spec in berth_api::OPS {
         let about_a_vm = spec.path_params.contains(&"vm") && spec.scope != OpScope::Local;
-        let is_stream = spec.reply == PayloadKind::Upgrade;
-        if !is_stream && (about_a_vm || spec.id == "vm.locate") {
+        if about_a_vm || spec.id == "vm.locate" {
             let of = |vm: &str| {
                 let request = world.call(spec, &web);
                 let path = request.uri().to_string().replace(id.as_str(), vm);

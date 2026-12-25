@@ -49,6 +49,18 @@ async fn broken_requests_are_refused_with_a_problem() {
             request("GET", "/v2/vms", &Value::Null),
             StatusCode::NOT_FOUND,
         ),
+        (
+            request("GET", "/v1/vms/web/console?project=lab", &Value::Null),
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            request(
+                "GET",
+                "/v1/vms/web/exec?project=lab&request=%7B%22argv%22%3A%5B%5D%7D",
+                &Value::Null,
+            ),
+            StatusCode::BAD_REQUEST,
+        ),
     ] {
         let what = format!("{} {}", request.method(), request.uri());
         let what = &what[..what.len().min(80)];

@@ -83,7 +83,8 @@ impl Routes {
             Place::Node(node) => return call.pass_on(node).await,
         }
         let id = call.spec.id;
-        let handler = (self.0.get(id)).ok_or_else(|| Problem::not_implemented(id))?;
+        let handler = (self.0.get(id))
+            .ok_or_else(|| Problem::new(ProblemCode::Internal, format!("nothing answers {id}")))?;
         handler(call).await
     }
 }
@@ -112,12 +113,9 @@ mod tests {
     use crate::api::handlers;
 
     #[test]
-    fn every_operation_but_streams_has_a_handler_and_nothing_else_has() {
+    fn every_operation_has_a_handler_and_nothing_else_has() {
         let routes = handlers();
-        let mut known: std::collections::BTreeSet<_> = OPS.iter().map(|spec| spec.id).collect();
-        for stream in ["event.watch", "vm.connect", "vm.console", "vm.exec"] {
-            known.remove(stream);
-        }
+        let known: std::collections::BTreeSet<_> = OPS.iter().map(|spec| spec.id).collect();
         assert!(routes.0.keys().copied().eq(known));
     }
 }

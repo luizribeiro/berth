@@ -61,6 +61,8 @@ pub struct World {
     pub guest: Arc<OneGuest>,
     pub api: Mutex<Arc<Api>>,
     pub attic: NodeId,
+    /// Streams that a guest has open.
+    pub streams: watch::Sender<usize>,
 }
 
 pub fn name(name: &str) -> Name {
@@ -249,9 +251,10 @@ impl World {
         let (mut services, _) = services(&deps, Arc::new(MemoryTransport::default()))
             .await
             .unwrap();
+        let streams = watch::Sender::new(0);
         services.vms = Arc::new(Echo {
             vms: services.vms,
-            open: watch::Sender::new(0),
+            open: streams.clone(),
         });
         services.fleet = fleet.clone();
         services.placement = Arc::new(TestPlacement(deps.clone()));
@@ -268,6 +271,7 @@ impl World {
             guest,
             api: Mutex::new(api),
             attic,
+            streams,
         };
         world.populate();
         world

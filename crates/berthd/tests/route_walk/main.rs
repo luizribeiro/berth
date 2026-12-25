@@ -7,6 +7,7 @@ mod images;
 mod limits;
 mod permits;
 mod silence;
+mod streams;
 mod visibility;
 mod world;
 

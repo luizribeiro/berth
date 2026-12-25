@@ -6,6 +6,7 @@ mod authenticate;
 mod budget;
 mod call;
 mod create;
+mod events;
 mod fleet;
 mod floor;
 mod guests;
@@ -16,6 +17,7 @@ mod reply;
 mod resolve;
 mod routes;
 mod storage;
+mod streams;
 mod vms;
 
 use std::{
@@ -60,6 +62,8 @@ fn handlers() -> Routes {
     meta::add(&mut routes);
     vms::add(&mut routes);
     create::add(&mut routes);
+    streams::add(&mut routes);
+    events::add(&mut routes);
     storage::add(&mut routes);
     nodes::add(&mut routes);
     fleet::add(&mut routes);
