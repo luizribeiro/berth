@@ -12,9 +12,9 @@ berth-api.workspace = true
 berth-auth.workspace = true
 berth-client.workspace = true
 berth-fleet-core.workspace = true
-berth-hostfx.workspace = true
 berth-spec.workspace = true
 berth-types.workspace = true
+rand.workspace = true
 rustix = { workspace = true, features = ["process"] }
 serde.workspace = true
 serde_json.workspace = true
@@ -22,8 +22,10 @@ tempfile.workspace = true
 tokio = { workspace = true, features = [
   "io-util",
   "macros",
+  "net",
   "process",
   "rt-multi-thread",
+  "sync",
   "time",
 ] }
 

@@ -1,7 +1,8 @@
 use std::{
-    ffi::OsStr,
+    ffi::{OsStr, OsString},
     fs::{self, DirBuilder, File},
     io,
+    net::{Ipv4Addr, TcpListener, UdpSocket},
     os::unix::fs::DirBuilderExt,
     path::{Path, PathBuf},
     process::{Child, Command, Output, Stdio},
@@ -11,15 +12,20 @@ use std::{
 
 use anyhow::{Context, bail, ensure};
 use berth_api::{NoBody, NoPath, NoQuery, ops::VERSION_GET};
+use berth_auth::SoftwareKey;
 use berth_client::Client;
-use berth_types::{InstanceName, VmId};
+use berth_types::InstanceName;
 use rustix::process::{Pid, Signal, kill_process};
 use tempfile::TempDir;
-use tokio::time::{Instant, sleep};
+use tokio::{
+    sync::OnceCell,
+    time::{Instant, sleep},
+};
 
-use crate::{ClientEnv, bin, client_env::berth};
+use crate::{bin, bundle, client_env::berth};
 
-const PATIENCE: Duration = Duration::from_secs(20);
+/// Many times what it takes on a machine that has nothing else to do.
+pub(crate) const PATIENCE: Duration = Duration::from_secs(60);
 
 #[derive(Clone, Debug, Default)]
 pub struct InstanceOptions {
@@ -38,10 +44,16 @@ pub struct Instance {
     name: InstanceName,
     root: TempDir,
     state: PathBuf,
+    /// Where systemd looks for the user's units.
+    runtime_home: PathBuf,
     runtime: PathBuf,
     options: InstanceOptions,
     failpoints: String,
+    /// The key that owns this node's fleet, once the test has taken it over.
+    pub(crate) authority: OnceCell<SoftwareKey>,
     daemon: Option<Child>,
+    /// Only without real units, because then nobody else starts one.
+    relay: Option<Child>,
 }
 
 /// A directory of this user alone, named as `scripts/e2e-gc` expects it.
@@ -62,17 +74,28 @@ fn new_root() -> anyhow::Result<(InstanceName, TempDir)> {
     }
 }
 
+/// A port of 127.0.0.1 that nobody uses. Others learn the address from the fleet, so it has to be
+/// known before the daemon starts.
+fn free_udp_port() -> io::Result<u16> {
+    Ok(UdpSocket::bind((Ipv4Addr::LOCALHOST, 0))?
+        .local_addr()?
+        .port())
+}
+
+fn free_tcp_port() -> io::Result<u16> {
+    Ok(TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?
+        .local_addr()?
+        .port())
+}
+
 impl Instance {
-    /// Returns once the API answers.
+    /// Returns once the API answers, and the relay if there is one.
     pub async fn start(options: InstanceOptions) -> anyhow::Result<Self> {
-        ensure!(
-            options.fake,
-            "instances that run guests are not implemented yet"
-        );
-        ensure!(
-            !options.listen && !options.relay,
-            "instances that listen on the network are not implemented yet"
-        );
+        Self::start_with(options, "").await
+    }
+
+    /// `config` is added to the node's `node.toml`.
+    pub async fn start_with(options: InstanceOptions, config: &str) -> anyhow::Result<Self> {
         let (name, root) = new_root()?;
         let mut private = DirBuilder::new();
         private.recursive(true).mode(0o700);
@@ -80,19 +103,40 @@ impl Instance {
         private.create(&state)?;
         let owner = root.path().join("state/owner.pid");
         fs::write(owner, std::process::id().to_string())?;
+        let mut text = String::new();
         if let Some(node) = &options.node_name {
-            fs::write(state.join("node.toml"), format!("name = {node:?}\n"))?;
+            text += &format!("name = {node:?}\n");
         }
+        if options.listen {
+            let port = free_udp_port()?;
+            text += &format!("listen.iroh = \"127.0.0.1:{port}\"\n");
+        }
+        fs::write(state.join("node.toml"), text + config)?;
+        // Fake units need no systemd, so they stay out of the user's own runtime directory. Socket
+        // paths leave no room for another directory in here.
+        let runtime_home = if options.fake {
+            root.path().to_owned()
+        } else {
+            let own = std::env::var_os("XDG_RUNTIME_DIR");
+            own.context("guests need XDG_RUNTIME_DIR and a systemd of the user")?
+                .into()
+        };
         let mut instance = Self {
-            runtime: root.path().join("berth").join(name.as_str()),
+            runtime: runtime_home.join("berth").join(name.as_str()),
+            runtime_home,
             name,
             root,
             state,
             options,
             failpoints: String::new(),
+            authority: OnceCell::new(),
             daemon: None,
+            relay: None,
         };
         instance.start_daemon().await?;
+        if instance.options.relay {
+            instance.start_relay().await?;
+        }
         Ok(instance)
     }
 
@@ -117,18 +161,11 @@ impl Instance {
         Ok(Client::local(&self.api_socket()).await?)
     }
 
-    /// Fake units need no systemd, so they stay out of the user's own runtime directory. Socket
-    /// paths leave no room for another directory in here.
-    fn runtime_home(&self) -> &Path {
-        self.root.path()
-    }
-
     /// Runs the CLI against this instance.
     pub async fn berth(&self, args: &[&str]) -> anyhow::Result<Output> {
-        let runtime = self.runtime_home();
         let env = [
             ("BERTH_INSTANCE", OsStr::new(self.name.as_str())),
-            ("XDG_RUNTIME_DIR", runtime.as_os_str()),
+            ("XDG_RUNTIME_DIR", self.runtime_home.as_os_str()),
         ];
         Ok(berth(self.root.path(), &env, args).await?)
     }
@@ -190,14 +227,16 @@ impl Instance {
             .append(true)
             .open(self.log_file())?;
         let backend = if self.options.fake { "fake" } else { "qemu" };
+        let guests: Option<OsString> = (!self.options.fake).then(|| bundle().into());
         let daemon = Command::new(bin("berthd"))
             .args(["--instance", self.name.as_str(), "--backend", backend])
             .env_clear()
             .env("HOME", self.root.path())
             .env("XDG_STATE_HOME", self.root.path().join("state"))
-            .env("XDG_RUNTIME_DIR", self.runtime_home())
+            .env("XDG_RUNTIME_DIR", &self.runtime_home)
             .envs(nix_directory().map(|directory| ("PATH", directory)))
             .env("BERTH_FAILPOINTS", &self.failpoints)
+            .envs(guests.map(|bundle| ("BERTH_BUNDLE", bundle)))
             .stdin(Stdio::null())
             .stdout(log.try_clone()?)
             .stderr(log)
@@ -233,34 +272,63 @@ impl Instance {
         fs::read_to_string(self.log_file()).unwrap_or_default()
     }
 
-    /// The guest kernel's boot id. It changes if the guest restarted.
-    pub async fn boot_id(&self, _vm: &VmId) -> anyhow::Result<String> {
-        bail!("instances that run guests are not implemented yet")
-    }
-
-    pub async fn wait_console(&self, _vm: &VmId, _text: &str) -> anyhow::Result<()> {
-        bail!("instances that run guests are not implemented yet")
-    }
-
-    /// A user on another machine, invited with this role.
-    pub async fn invite_client(&self, _user: &str, _role: &str) -> anyhow::Result<ClientEnv> {
-        bail!("instances that others can reach are not implemented yet")
+    /// Makes this node the relay of its fleet. In plain HTTP, because it only serves this machine.
+    async fn start_relay(&mut self) -> anyhow::Result<()> {
+        let port = free_tcp_port()?;
+        let url = format!("http://127.0.0.1:{port}");
+        crate::fleet::use_relay(&self.client().await?, &url, port).await?;
+        let config = self.state.join("relay/config.toml");
+        let deadline = Instant::now() + PATIENCE;
+        while !config.exists() {
+            ensure!(
+                Instant::now() < deadline,
+                "berthd does not describe the relay\n{}",
+                self.log()
+            );
+            sleep(Duration::from_millis(20)).await;
+        }
+        if self.options.fake {
+            let log = File::options()
+                .create(true)
+                .append(true)
+                .open(self.log_file())?;
+            let relay = Command::new(bin("berth-relay"))
+                .arg("--config")
+                .arg(&config)
+                .env_clear()
+                .stdin(Stdio::null())
+                .stdout(log.try_clone()?)
+                .stderr(log)
+                .spawn()
+                .context("starting berth-relay")?;
+            self.relay = Some(relay);
+        }
+        while tokio::net::TcpStream::connect((Ipv4Addr::LOCALHOST, port))
+            .await
+            .is_err()
+        {
+            ensure!(
+                Instant::now() < deadline,
+                "the relay does not listen\n{}",
+                self.log()
+            );
+            sleep(Duration::from_millis(20)).await;
+        }
+        Ok(())
     }
 
     /// Units, processes, sockets and directories that still exist. Empty after a clean shutdown.
     pub fn leftovers(&self) -> anyhow::Result<Vec<String>> {
         let mut found = Vec::new();
-        found.extend(
-            self.daemon
-                .as_ref()
-                .map(|daemon| format!("process {}", daemon.id())),
-        );
+        let processes = [&self.daemon, &self.relay].into_iter().flatten();
+        found.extend(processes.map(|process| format!("process {}", process.id())));
         let socket = self.api_socket();
         if socket.try_exists()? {
             found.push(socket.display().to_string());
         }
+        let prefix = format!("berth-{}-", self.name);
         for directory in [
-            self.runtime_home().join("systemd/user"),
+            self.runtime_home.join("systemd/user"),
             self.runtime.join("vm"),
             self.state.join("vm"),
             self.state.join("pools/default/volumes"),
@@ -270,18 +338,70 @@ impl Instance {
                 entries => entries?,
             };
             for entry in entries {
-                found.push(entry?.path().display().to_string());
+                let entry = entry?;
+                // The user has other units, which are none of our business.
+                let is_unit = directory.ends_with("systemd/user");
+                if !is_unit || entry.file_name().to_string_lossy().starts_with(&prefix) {
+                    found.push(entry.path().display().to_string());
+                }
             }
         }
+        if !self.options.fake {
+            let units = format!("{prefix}*");
+            let list = ["list-units", "--all", "--plain", "--no-legend", &units];
+            let output = Command::new("systemctl")
+                .arg("--user")
+                .args(list)
+                .output()?;
+            let units = String::from_utf8_lossy(&output.stdout);
+            found.extend(units.lines().map(str::to_owned));
+        }
         Ok(found)
+    }
+
+    /// VMs do not end with berthd, so a test that fails leaves them running.
+    fn remove_guests(&self) -> anyhow::Result<()> {
+        if self.options.fake {
+            return Ok(());
+        }
+        let units = format!("berth-{}-*", self.name);
+        let systemctl = |args: &[&str]| Command::new("systemctl").arg("--user").args(args).output();
+        systemctl(&["kill", "--signal=KILL", &units])?;
+        systemctl(&["stop", &units])?;
+        systemctl(&["reset-failed", &units])?;
+        let directory = self.runtime_home.join("systemd/user");
+        let prefix = format!("berth-{}-", self.name);
+        for entry in fs::read_dir(&directory).into_iter().flatten() {
+            let path = entry?.path();
+            let name = path.file_name().unwrap_or_default().to_string_lossy();
+            if !name.starts_with(&prefix) {
+                continue;
+            }
+            if path.is_dir() && !path.is_symlink() {
+                fs::remove_dir_all(&path)?;
+            } else {
+                fs::remove_file(&path)?;
+            }
+        }
+        systemctl(&["daemon-reload"])?;
+        match fs::remove_dir_all(&self.runtime) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error.into()),
+            _ => Ok(()),
+        }
     }
 }
 
 impl Drop for Instance {
     fn drop(&mut self) {
-        if let Some(mut daemon) = self.daemon.take() {
-            let _ = daemon.kill();
-            let _ = daemon.wait();
+        for mut process in [self.daemon.take(), self.relay.take()]
+            .into_iter()
+            .flatten()
+        {
+            let _ = process.kill();
+            let _ = process.wait();
+        }
+        if let Err(error) = self.remove_guests() {
+            eprintln!("{} leaves something behind: {error:#}", self.name);
         }
         if std::thread::panicking() {
             eprintln!("{} said:\n{}", self.name, self.log());
