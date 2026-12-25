@@ -450,6 +450,7 @@
       "type": "object",
       "properties": {
         "bootOrder": {
+          "description": "Lower numbers are tried first. Then come the disks without one: `root`, and the others in the\norder in which the guest finds them.",
           "type": [
             "integer",
             "null"

@@ -1076,7 +1076,8 @@
             "type": "object"
           },
           "name": {
-            "$ref": "#/components/schemas/Name"
+            "$ref": "#/components/schemas/Name",
+            "description": "Also the host name of the copy, if its image has cloud-init."
           },
           "project": {
             "anyOf": [
@@ -1760,6 +1761,7 @@
         "additionalProperties": false,
         "properties": {
           "bootOrder": {
+            "description": "Lower numbers are tried first. Then come the disks without one: `root`, and the others in the\norder in which the guest finds them.",
             "format": "uint8",
             "maximum": 255,
             "minimum": 0,

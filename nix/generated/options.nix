@@ -530,6 +530,7 @@ let
         bootOrder = mkOption {
           type = nullOr (ints.between 0 255);
           default = null;
+          description = "Lower numbers are tried first. Then come the disks without one: `root`, and the others in the\norder in which the guest finds them.";
         };
         readOnly = mkOption {
           type = bool;
