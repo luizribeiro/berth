@@ -327,7 +327,7 @@ async fn an_agent_hears_the_keys_that_the_vm_was_started_with() {
             "cloudInit": { "user": "alice", "sshAuthorizedKeys": [key] },
         })
     };
-    let vm = id(&node.create("web", with_key("ssh-ed25519 OLD")).await);
+    let vm = id(&node.create("web", with_key("ssh-ed25519 AAAA old")).await);
     let heard = async |proxy: &mut Proxy| {
         let ready = AgentEvent::ready("1.0", "boot");
         proxy.tell(VmmEvent::Agent(ready)).await;
@@ -346,20 +346,20 @@ async fn an_agent_hears_the_keys_that_the_vm_was_started_with() {
     };
     start(&node, vm).await;
     let mut proxy = connected(&world, vm).await;
-    assert_eq!(heard(&mut proxy).await, ["ssh-ed25519 OLD"]);
+    assert_eq!(heard(&mut proxy).await, ["ssh-ed25519 AAAA old"]);
 
-    let change = with_key("ssh-ed25519 NEW");
+    let change = with_key("ssh-ed25519 AAAA new");
     let changed = node.patch(vm, change, WriteOptions::default()).await;
     let pending = changed.unwrap().object.status.pending_restart;
     assert_eq!(pending, ["cloudInit.sshAuthorizedKeys"]);
     // The agent was restarted, and the guest was not.
-    assert_eq!(heard(&mut proxy).await, ["ssh-ed25519 OLD"]);
+    assert_eq!(heard(&mut proxy).await, ["ssh-ed25519 AAAA old"]);
 
     drop(proxy);
     node.power(vm, PowerVerb::Stop).await;
     start(&node, vm).await;
     let mut proxy = connected(&world, vm).await;
-    assert_eq!(heard(&mut proxy).await, ["ssh-ed25519 NEW"]);
+    assert_eq!(heard(&mut proxy).await, ["ssh-ed25519 AAAA new"]);
 }
 
 #[tokio::test]

@@ -180,6 +180,14 @@ fn each_rule_names_the_field_that_breaks_it() {
             "cloudInit.sshAuthorizedKeys.0 invalid",
         ),
         (
+            json!({ "cloudInit": { "sshAuthorizedKeys": ["alice laptop"] } }),
+            "cloudInit.sshAuthorizedKeys.0 invalid",
+        ),
+        (
+            json!({ "cloudInit": { "sshAuthorizedKeys": ["ssh-ed25519 laptop12"] } }),
+            "cloudInit.sshAuthorizedKeys.0 invalid",
+        ),
+        (
             json!({ "cloudInit": { "user": "alice", "userData": "#cloud-config\n" } }),
             "cloudInit.userData conflict",
         ),
@@ -222,7 +230,7 @@ fn counts_are_bounded() {
             "nics too_many",
         ),
         (
-            json!({ "cloudInit": { "sshAuthorizedKeys": vec!["ssh-ed25519 A"; 65] } }),
+            json!({ "cloudInit": { "sshAuthorizedKeys": vec!["ssh-ed25519 AAAA"; 65] } }),
             "cloudInit.sshAuthorizedKeys too_many",
         ),
     ] {

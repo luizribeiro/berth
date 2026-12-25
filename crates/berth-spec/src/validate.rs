@@ -323,6 +323,23 @@ fn forwards(spec: &VmSpec, issues: &mut Issues) {
     }
 }
 
+/// As sshd reads the line: options may come first, and a comment last. sshd skips every other line
+/// without a word, and then nobody can log in.
+fn has_public_key(line: &str) -> bool {
+    const KINDS: [&str; 4] = ["ssh-", "ecdsa-sha2-", "sk-ssh-", "sk-ecdsa-sha2-"];
+    let words: Vec<_> = line.split_whitespace().collect();
+    words.windows(2).any(|pair| {
+        let data = pair[1].trim_end_matches('=');
+        let symbol = |byte: u8| byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'/');
+        KINDS.iter().any(|kind| pair[0].starts_with(kind))
+            && pair[1].len().is_multiple_of(4)
+            && pair[1].len() - data.len() <= 2
+            // The data begins with the length of the kind, which takes four bytes.
+            && data.starts_with("AAAA")
+            && data.bytes().all(symbol)
+    })
+}
+
 fn guest(cloud_init: &CloudInitSpec, issues: &mut Issues) {
     if let Some(hostname) = &cloud_init.hostname {
         let label = |label: &str| {
@@ -358,11 +375,11 @@ fn guest(cloud_init: &CloudInitSpec, issues: &mut Issues) {
         let path = format!("cloudInit.sshAuthorizedKeys.{index}");
         if key.len() > MAX_CLOUD_INIT_TEXT {
             issues.add(path, code::TOO_LONG, "this is not a public key");
-        } else if key.chars().any(char::is_control) || key.split_whitespace().count() < 2 {
+        } else if key.chars().any(char::is_control) || !has_public_key(key) {
             issues.add(
                 path,
                 code::INVALID,
-                "must be one line, such as `ssh-ed25519 AAAA… name`",
+                "must be the one line of a public key, such as `ssh-ed25519 AAAA… name`",
             );
         }
     }
