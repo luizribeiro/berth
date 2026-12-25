@@ -229,7 +229,8 @@ impl Node {
         Ok(Some(self.stop_record(row.id, &exit, requested)))
     }
 
-    /// Writes down why a VM is down, because the host forgets it at the next start.
+    /// Writes down why a VM is down, because the host forgets it at the next start. Lets go of the
+    /// VM's proxy after that.
     pub async fn note_stop(
         self: &Arc<Self>,
         vm: VmId,
@@ -243,28 +244,33 @@ impl Node {
         let (version, row) = (stored.version, stored.record);
         self.hear_out(vm).await;
         let stop = self.stop_of(&row, requested).await?;
-        if stop == row.last_stop && row.running.is_none() {
-            return Ok(stop);
-        }
-        let (now, last_stop, node) = (self.deps.clock.now(), stop.clone(), self.clone());
-        let write = self.deps.store.write(move |tx| {
-            let stored = tx.get::<VmRow>(&vm.to_string())?;
-            let Some(stored) = stored.filter(|stored| stored.version == version) else {
-                // The next look at the VM finds the same.
-                return Ok(());
-            };
-            let mut row = stored.record;
-            row.running = None;
-            row.last_stop = last_stop;
-            tx.put(&row, Expect::Version(version))?;
-            if let Some(stop) = &row.last_stop {
-                let message = format!("stopped ({}): {}", stop.reason, stop.detail);
-                tx.append_event(event(&row, now, EventAction::Status, &message))?;
+        let last_run = row.last_run;
+        if stop != row.last_stop || row.running.is_some() {
+            let (now, last_stop, node) = (self.deps.clock.now(), stop.clone(), self.clone());
+            let write = self.deps.store.write(move |tx| {
+                let stored = tx.get::<VmRow>(&vm.to_string())?;
+                let Some(stored) = stored.filter(|stored| stored.version == version) else {
+                    return Ok(false);
+                };
+                let mut row = stored.record;
+                row.running = None;
+                row.last_stop = last_stop;
+                tx.put(&row, Expect::Version(version))?;
+                if let Some(stop) = &row.last_stop {
+                    let message = format!("stopped ({}): {}", stop.reason, stop.detail);
+                    tx.append_event(event(&row, now, EventAction::Status, &message))?;
+                }
+                node.state().ledger.adopt(vm, row.holding());
+                Ok(true)
+            });
+            if !write.await? {
+                // The next look at the VM finds the same, as long as the link is there.
+                return Ok(stop);
             }
-            node.state().ledger.adopt(vm, row.holding());
-            Ok(())
-        });
-        write.await?;
+        }
+        if let Some(run) = last_run {
+            self.unlink(vm, run);
+        }
         Ok(stop)
     }
 

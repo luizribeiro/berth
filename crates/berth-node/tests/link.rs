@@ -241,6 +241,23 @@ async fn whoever_asks_while_the_end_is_written_down_hears_why_too() {
 }
 
 #[tokio::test]
+async fn a_change_while_the_end_is_written_down_does_not_cost_the_reason() {
+    let world = World::new();
+    let node = world.boot().await;
+    let (vm, proxy) = linked(&world, &node).await;
+    let write = panics(&world, vm, proxy).await;
+
+    let patch = serde_json::from_value(json!({ "labels": { "tier": "web" } })).unwrap();
+    let permit = node.on("vm.patch", vm).await;
+    let options = WriteOptions::default();
+    node.vms.patch(&permit, patch, options).await.unwrap();
+    write.open.notify_one();
+    world.host.looked().await;
+    let stop = node.vm(vm).await.status.last_stop.unwrap();
+    assert_eq!(stop.reason, StopReason::GuestPanic);
+}
+
+#[tokio::test]
 async fn a_vmm_that_had_to_be_told_to_quit_did_not_stop_when_asked() {
     let world = World::new();
     let node = world.boot().await;

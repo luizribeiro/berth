@@ -179,9 +179,6 @@ impl Node {
             (None, Some(unit)) => self.note_run(stored, unit).await,
             (None, None) => {
                 let stop = self.note_stop(row.id, false).await;
-                if let (Ok(_), Some(run)) = (&stop, row.last_run) {
-                    self.unlink(row.id, run);
-                }
                 stop.map(|stop| last_stop = stop)
             }
         };
