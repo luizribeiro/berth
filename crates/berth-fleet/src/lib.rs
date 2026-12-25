@@ -89,7 +89,8 @@ async fn open(
     }
 
     let weak = Arc::downgrade(&node);
-    tokio::spawn(sync::run(weak.clone()));
+    let seen = node.replica.roster().head().1;
+    tokio::spawn(sync::run(weak.clone(), seen));
     tokio::spawn(relays::run(weak.clone()));
     tokio::spawn(placement::run(weak.clone()));
     tokio::spawn(join::join_from_file(weak));

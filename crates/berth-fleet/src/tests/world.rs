@@ -28,7 +28,9 @@ use berth_fleet_core::{
 use berth_host::FakeEffects;
 use berth_hostfx::Paths;
 use berth_privd_proto::HostMode;
-use berth_service::{Backend, Clock, Deps, Late, NodeConfig, NodeIdentity, Services, SystemClock};
+use berth_service::{
+    Backend, Clock, Deps, Late, NodeConfig, NodeIdentity, SomeServices, SystemClock,
+};
 use berth_store::Store;
 use berth_transport::{
     Connection, DialError, Dialer, MemoryTransport, PeerIdentity, ServerLimits, accept_upgrade,
@@ -101,6 +103,7 @@ pub struct TestNode {
     pub newer: Mutex<Option<Signed<Change>>>,
     server: Mutex<Option<AbortHandle>>,
     has_power: Arc<AtomicBool>,
+    dialer: Arc<dyn Dialer>,
     /// Proofs that arrived here, for a node that wants to use them for something else.
     pub seen: Mutex<Vec<Signed<RequestProof>>>,
     pub dir: Arc<TempDir>,
@@ -235,6 +238,14 @@ impl TestNode {
         if let Some(server) = self.server.lock().unwrap().take() {
             server.abort();
         }
+    }
+
+    /// For a node that [`World::starts_slowly`] kept from it.
+    pub fn can_dial(&self) {
+        self.deps.late.fill_some(SomeServices {
+            dialer: Some(self.dialer.clone()),
+            ..SomeServices::default()
+        });
     }
 
     pub fn power_on(self: &Arc<Self>) {
@@ -440,6 +451,8 @@ pub struct World {
     pub nodes: Vec<Arc<TestNode>>,
     /// Of nodes that start from now on.
     pub quote_deadline: Millis,
+    /// The same, for nodes that answer before they can call anybody.
+    pub starts_slowly: bool,
 }
 
 /// The one-time keys of invites count from here.
@@ -460,6 +473,7 @@ impl World {
             nodes: Vec::new(),
             // On a busy machine, a late offer says nothing about the node.
             quote_deadline: Millis(10 * QUOTE_DEADLINE.0),
+            starts_slowly: false,
         };
         for called in names {
             world.add(called, NodeConfig::default()).await;
@@ -515,18 +529,19 @@ impl World {
             key: deps.node.transport_key,
             admitted: Admitted::Node(deps.node.id),
         };
-        deps.late.fill(Services {
-            vms: fake.clone(),
-            admission: fake.clone(),
-            placement: fleet.placement.clone(),
-            storage: fake.clone(),
-            access: fake.clone(),
-            fleet: fleet.fleet.clone(),
-            workload: fake.clone(),
-            dialer: Arc::new(Powered {
-                dialer: self.transport.dialer(me),
-                has_power: has_power.clone(),
-            }),
+        let dialer = Arc::new(Powered {
+            dialer: self.transport.dialer(me),
+            has_power: has_power.clone(),
+        });
+        deps.late.fill_some(SomeServices {
+            vms: Some(fake.clone()),
+            admission: Some(fake.clone()),
+            placement: Some(fleet.placement.clone()),
+            storage: Some(fake.clone()),
+            access: Some(fake.clone()),
+            fleet: Some(fleet.fleet.clone()),
+            workload: Some(fake.clone()),
+            dialer: None,
         });
         let node = Arc::new(TestNode {
             deps,
@@ -540,10 +555,14 @@ impl World {
             newer: Mutex::default(),
             server: Mutex::default(),
             has_power,
+            dialer,
             seen: Mutex::default(),
             dir,
         });
         node.power_on();
+        if !self.starts_slowly {
+            node.can_dial();
+        }
         Ok(node)
     }
 

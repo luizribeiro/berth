@@ -341,8 +341,18 @@ impl FleetNode {
     }
 }
 
-/// Runs until the node is dropped.
-pub async fn run(node: Weak<FleetNode>) {
+/// Every node that these changes let in, also those that are gone again.
+fn joined(changes: &[Signed<Change>]) -> impl Iterator<Item = NodeRecord> {
+    changes
+        .iter()
+        .filter_map(|change| match change.peek_unverified().ok()?.op {
+            RosterOp::AddNode { record, .. } => Some(record),
+            _ => None,
+        })
+}
+
+/// Runs until the node is dropped. `seen` is the number of the last change that is not news.
+pub async fn run(node: Weak<FleetNode>, mut seen: u64) {
     let Some(mut rosters) = node.upgrade().map(|node| node.replica.rosters()) else {
         return;
     };
@@ -358,10 +368,19 @@ pub async fn run(node: Weak<FleetNode>) {
     loop {
         let Some(node) = node.upgrade() else { return };
         rosters.mark_unchanged();
-        let others = node.peers.others();
+        let live = node.replica.now();
         let mut audience = told;
-        audience.extend(others.iter().map(|node| (node.id, node.clone())));
-        told = (others.into_iter()).map(|node| (node.id, node)).collect();
+        // Who came and went since the last time was in no roster that this has looked at. A node that
+        // is new here would call all that ever left, so this is for the one that let them in.
+        if live.roster.home() == node.deps.node.id {
+            audience.extend(joined(live.chain.after(seen)).map(|node| (node.id, node)));
+        }
+        seen = live.roster.head().1;
+        told = (live.roster.nodes())
+            .map(|node| (node.id, node.clone()))
+            .collect();
+        audience.extend(told.clone());
+        audience.remove(&node.deps.node.id);
         let audience: Vec<_> = audience.into_values().collect();
         // One that does not answer must not hold up what comes next for the others.
         tokio::spawn(async move { node.sync_with_all(&audience).await });

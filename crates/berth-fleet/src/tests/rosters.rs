@@ -605,6 +605,28 @@ async fn a_node_can_ask_for_the_latest_changes() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_node_that_was_a_member_for_a_moment_hears_that_it_is_out() {
+    let mut world = World::new(&[]).await;
+    // It would find out by itself if it could call the home.
+    world.starts_slowly = true;
+    let home = world.add("berth-1", NodeConfig::default()).await;
+    let gone = world.add("berth-2", NodeConfig::default()).await;
+    world.claim(0).await.unwrap();
+    world.join(1).await.unwrap();
+    let permit = home.as_root("node.delete", &home.node_target(gone.id()));
+    (home.fleet.fleet)
+        .remove_node(&permit, Default::default())
+        .await
+        .unwrap();
+    assert!(gone.roster().node(&gone.id()).is_some());
+    home.can_dial();
+    eventually("the node knows that it is out", async || {
+        gone.roster().node(&gone.id()).is_none()
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_removed_node_has_no_access() {
     let world = World::fleet(&["berth-1", "berth-2", "berth-3"]).await;
     let gone = world.nodes[2].clone();
