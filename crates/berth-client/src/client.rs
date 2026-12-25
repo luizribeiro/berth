@@ -197,6 +197,14 @@ impl Client {
         &self.options
     }
 
+    /// A client that waits no longer than this for one answer. Shares the connections.
+    #[must_use]
+    pub fn within(&self, limit: Duration) -> Self {
+        let mut client = self.clone();
+        Arc::make_mut(&mut client.options).timeout = Some(limit);
+        client
+    }
+
     /// Refuses a roster that ends before this change. A node that was removed since, or one that
     /// is behind, would otherwise bring back keys that are revoked.
     #[must_use]

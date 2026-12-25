@@ -1,6 +1,11 @@
 //! A node of the fleet that somebody else has in their hands, and that says yes to everything.
 
-use std::sync::{Arc, Mutex};
+use std::{
+    fs::File,
+    net::UdpSocket,
+    sync::{Arc, Mutex},
+    time::{Duration, SystemTime},
+};
 
 use berth_api::{RosterHead, RosterPage};
 use berth_fleet_core::{ChainStore, KeyEvidence, Roster, RosterOp};
@@ -112,4 +117,32 @@ async fn it_is_not_asked_again_once_it_is_removed() {
     laptop.ok(&["--context", "home", "whoami"]).await;
     assert_eq!(count(&node, "whoami.get"), 1);
     assert_eq!(count(&thief.node, "whoami.get"), 0);
+}
+
+/// Another device removed it, and there also is a node that does not answer at all.
+#[tokio::test(flavor = "multi_thread")]
+async fn it_cannot_keep_its_removal_to_itself() {
+    let (home, node, _) = listening().await;
+    let thief = Thief::join(&home).await;
+    let silent = UdpSocket::bind("127.0.0.1:0").unwrap();
+    let address = silent.local_addr().unwrap().to_string();
+    home.push(RosterOp::AddNode {
+        record: record(200, "silent", Some(&address)),
+        evidence: KeyEvidence::HomeAuthority,
+    });
+    node.ok(INIT).await;
+    let laptop = laptop(&node).await;
+    thief.steal(&home);
+    node.ok(&["fleet", "revoke", "stolen"]).await;
+
+    let context = File::options()
+        .write(true)
+        .open(laptop.path("config/berth/contexts/home.toml"));
+    let earlier = SystemTime::now() - Duration::from_secs(2 * 60 * 60);
+    context.unwrap().set_modified(earlier).unwrap();
+    for asked in [(0, 1), (1, 1)] {
+        laptop.ok(&["--context", "home", "whoami"]).await;
+        let whoami = (count(&node, "whoami.get"), count(&thief.node, "whoami.get"));
+        assert_eq!(whoami, asked);
+    }
 }

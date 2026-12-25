@@ -19,6 +19,8 @@ use crate::{
 const CONTEXT_AGE: Duration = Duration::from_secs(60 * 60);
 /// How long that may delay the end of a command.
 const REFRESH_LIMIT: Duration = Duration::from_secs(5);
+/// How long one node may delay it. Nodes are asked in two rounds, and both have to fit.
+const NODE_LIMIT: Duration = Duration::from_secs(2);
 
 pub struct App {
     pub global: Global,
@@ -121,8 +123,11 @@ impl App {
         {
             let refreshed = tokio::time::timeout(REFRESH_LIMIT, self.refresh(client, name));
             // The next command tries again, unless a node offered a roster that must not be used.
-            if let Ok(Err(error @ (ClientError::Context(_) | ClientError::Reply(_)))) =
-                refreshed.await
+            if let Ok(Err(
+                error @ (ClientError::Context(_)
+                | ClientError::Reply(_)
+                | ClientError::Disputed(..)),
+            )) = refreshed.await
             {
                 output::warn(format!("the context {name} is unchanged: {error}"));
             }
@@ -130,9 +135,10 @@ impl App {
         client.close().await;
     }
 
+    /// Asks every node, because one that was stolen could keep its removal to itself.
     pub async fn refresh(&self, client: &Client, context: &Name) -> Result<(), ClientError> {
-        let roster = client.roster().await?;
-        self.contexts.refresh(context, &roster)
+        let survey = client.within(NODE_LIMIT).survey().await?;
+        self.contexts.refresh(context, survey.chain.roster())
     }
 }
 
