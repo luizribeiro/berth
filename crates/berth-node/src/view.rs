@@ -388,6 +388,8 @@ fn phase(row: &VmRow, unit: Option<&UnitState>) -> VmPhase {
         ActiveState::Activating => VmPhase::Starting,
         ActiveState::Active => VmPhase::Running,
         ActiveState::Deactivating => VmPhase::Stopping,
+        // A guest that did not stop in time was stopped nevertheless.
+        ActiveState::Failed if row.desired_power == DesiredPower::Stopped => VmPhase::Stopped,
         ActiveState::Failed => VmPhase::Failed,
         ActiveState::Inactive => {
             let makes = |reason: &str| {

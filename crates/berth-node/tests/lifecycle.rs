@@ -841,6 +841,26 @@ async fn an_operation_locks_its_vm() {
 }
 
 #[tokio::test]
+async fn a_vm_that_was_stopped_by_force_is_stopped_and_not_failed() {
+    let world = World::new();
+    let node = world.boot().await;
+    let vm = id(&node.create("web", json!({ "runStrategy": "manual" })).await);
+    let phase = async || node.vm(vm).await.status.phase;
+    let vmm = UnitKind::Vmm.name(world.host.fake.paths(), &vm);
+    let fails = || (world.host.fake.executor().units()).set(&vmm, ActiveState::Failed);
+    node.power(vm, PowerVerb::Start).await;
+    fails();
+    assert_eq!(phase().await, VmPhase::Failed);
+    node.power(vm, PowerVerb::Start).await;
+    node.power(vm, PowerVerb::Stop).await;
+    // systemd remembers a unit that it had to kill.
+    let units = world.host.fake.executor().units();
+    units.start(&vmm).unwrap();
+    fails();
+    assert_eq!(phase().await, VmPhase::Stopped);
+}
+
+#[tokio::test]
 async fn a_vm_whose_network_died_says_so() {
     let world = World::new();
     let node = world.boot().await;
