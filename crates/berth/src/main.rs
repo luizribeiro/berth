@@ -1,5 +1,6 @@
 //! The command line of berth. It only talks to the API, so it needs nothing of a node.
 
+mod access;
 mod app;
 mod exit;
 mod history;
@@ -87,6 +88,11 @@ enum Command {
     /// Manage the nodes of the fleet.
     #[command(subcommand)]
     Node(node::Command),
+    /// Say who may do what.
+    #[command(subcommand)]
+    Access(access::Command),
+    /// Show who you are to the node that answers.
+    Whoami,
     /// Show operations, or wait for one.
     #[command(subcommand)]
     Op(history::Operations),
@@ -124,6 +130,8 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
         Command::Volume(command) => volume::run(&app, command).await,
         Command::Storage(command) => storage::run(&app, command).await,
         Command::Node(command) => node::run(&app, command).await,
+        Command::Access(command) => access::run(&app, command).await,
+        Command::Whoami => access::whoami(&app).await,
         Command::Op(command) => history::operations(&app, command).await,
         Command::Version => app::version(&app).await,
         Command::Completions { shell } => {

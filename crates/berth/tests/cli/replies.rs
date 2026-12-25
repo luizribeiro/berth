@@ -109,6 +109,7 @@ fn plan() -> Value {
 
 /// The object that `get`, `put` and `list` of a kind return.
 fn object(kind: &str) -> Option<Value> {
+    let none = json!({});
     Some(match kind {
         "vm" => vm(),
         "image" => image(),
@@ -129,6 +130,21 @@ fn object(kind: &str) -> Option<Value> {
             json!({ "path": null }),
             json!({ "node": NODE, "total": 3, "used": 1, "free": 2 }),
         ),
+        "project" => resource(kind, "lab", json!({ "description": "for tests" }), none),
+        "user" => resource(kind, "ana", json!({ "localUids": { "attic": 1000 } }), none),
+        "group" => resource(kind, "ops", json!({ "members": ["ana", "eva"] }), none),
+        "role" => resource(
+            kind,
+            "starter",
+            json!({ "privileges": ["vm.read", "vm.power"] }),
+            json!({ "builtin": false }),
+        ),
+        "acl" => resource(
+            "aclEntry",
+            "ana-lab",
+            json!({ "path": "/projects/lab", "subject": { "user": "ana" }, "role": "starter" }),
+            none,
+        ),
         _ => return None,
     })
 }
@@ -136,6 +152,10 @@ fn object(kind: &str) -> Option<Value> {
 fn other(op: &str) -> Value {
     match op {
         "version.get" => json!({ "version": "0.1.0", "api": "v1" }),
+        "whoami.get" => json!({
+            "principal": { "localAdmin": { "node": NODE, "uid": 1000, "manifest": null } },
+            "node": NODE,
+        }),
         "vm.start" | "vm.stop" | "vm.restart" | "vm.reset" | "vm.delete" | "operation.get" => {
             operation("succeeded")
         }
@@ -145,6 +165,7 @@ fn other(op: &str) -> Value {
         "vm.unlock" => vm(),
         "image.import" => image(),
         "placement.plan" => plan(),
+        "access.effective" => json!({ "path": "/", "privileges": ["vm.read", "vm.power"] }),
         "operation.list" => json!({ "items": [operation("running")] }),
         _ => panic!("no reply for {op}"),
     }

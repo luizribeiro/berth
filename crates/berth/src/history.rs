@@ -3,7 +3,7 @@
 use berth_api::{
     ListQuery, NoBody, NoPath, Operation, OperationPath, OperationQuery, ProblemCode, ops,
 };
-use berth_auth::NodeRef;
+use berth_auth::{NodeRef, Principal, UserVia};
 use berth_client::{Client, ClientError};
 use berth_types::OperationId;
 
@@ -28,6 +28,27 @@ pub struct Which {
     /// The node that runs it, if you know.
     #[arg(long)]
     node: Option<NodeRef>,
+}
+
+pub fn principal(principal: &Principal) -> String {
+    match principal {
+        Principal::User { user, via } => match via {
+            UserVia::Device(device) => format!("user {user} with device {device}"),
+            UserVia::LocalSocket { node, uid } => format!("user {user} as uid {uid} of {node}"),
+        },
+        Principal::Token { name, owner, .. } => format!("token {name} of user {owner}"),
+        Principal::Service { name, node } => format!("service {name} of {node}"),
+        Principal::LocalAdmin {
+            node,
+            uid,
+            manifest,
+        } => match manifest {
+            Some(manifest) => format!("manifest {manifest} on {node}"),
+            None => format!("administrator with uid {uid} of {node}"),
+        },
+        Principal::Workload(workload) => format!("VM {} on {}", workload.vm, workload.node),
+        Principal::Node { node } => format!("node {node}"),
+    }
 }
 
 impl Row for Operation {

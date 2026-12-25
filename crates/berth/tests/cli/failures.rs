@@ -91,7 +91,10 @@ async fn a_failed_operation_fails_the_command() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn arguments_that_make_no_sense_are_not_sent() {
-    let node = Node::start(everything);
+    let node = Node::start(|seen| match seen.op.id {
+        "acl.get" => problem(ProblemCode::NotFound),
+        _ => everything(seen),
+    });
     let secret = node.write("id", "BEGIN OPENSSH PRIVATE KEY");
     for args in [
         &["vm", "create", "web", "--class", "sandbox"][..],
@@ -103,9 +106,12 @@ async fn arguments_that_make_no_sense_are_not_sent() {
         &["vm", "exec", "web"],
         &["vm", "connect", "web", "0"],
         &["image", "import", "debian", &secret],
+        &["access", "acl", "set", "new", "--role", "viewer"],
+        &["access", "role", "set", "x", "--allow", "vm.teleport"],
     ] {
         node.fails(args, 2).await;
-        assert!(node.seen().is_empty(), "{args:?}");
+        let sent: Vec<_> = node.seen().iter().map(|seen| seen.op.id).collect();
+        assert!(sent.iter().all(|op| *op == "acl.get"), "{args:?}: {sent:?}");
     }
 }
 

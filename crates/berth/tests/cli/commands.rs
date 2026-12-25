@@ -1,7 +1,7 @@
 //! What each command asks the API for, and what it prints.
 
 use berth_api::ProblemCode;
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::{
     replies::{NODE, OPERATION, VM, everything, vm},
@@ -50,6 +50,31 @@ fn commands(node: &Node) -> Vec<(Vec<String>, &'static str)> {
         ("node settings attic", "node.settings.get"),
         ("node settings attic --vcpus 4", "node.settings.put"),
         ("node remove cellar", "node.delete"),
+        ("whoami", "whoami.get"),
+        ("access project list", "project.list"),
+        ("access project show lab", "project.get"),
+        ("access project set lab --description x", "project.put"),
+        ("access project delete lab", "project.delete"),
+        ("access user list", "user.list"),
+        ("access user show ana", "user.get"),
+        ("access user set ana --local-uid attic=1000", "user.put"),
+        ("access user delete ana", "user.delete"),
+        ("access group list", "group.list"),
+        ("access group show ops", "group.get"),
+        ("access group set ops --add ida --remove ana", "group.put"),
+        ("access group delete ops", "group.delete"),
+        ("access role list", "role.list"),
+        ("access role show starter", "role.get"),
+        ("access role set starter --allow vm.console", "role.put"),
+        ("access role delete starter", "role.delete"),
+        ("access acl list", "acl.list"),
+        ("access acl show ana-lab", "acl.get"),
+        ("access acl set ana-lab --role viewer", "acl.put"),
+        ("access acl delete ana-lab", "acl.delete"),
+        (
+            "access effective /projects/lab --user ana",
+            "access.effective",
+        ),
         ("op list", "operation.list"),
         (&format!("op show {OPERATION}"), "operation.get"),
         (
@@ -152,6 +177,48 @@ async fn a_dry_run_shows_the_decision_and_creates_nothing() {
         Node::start(|_| ok(&json!({ "decision": { "chosen": [], "rejected": [] }, "pins": {} })));
     let error = node.fails(&args, 1).await;
     assert!(error.contains("no node can take this VM"), "{error}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_change_keeps_what_it_does_not_name_and_sees_other_writers() {
+    let node = Node::start(everything);
+    node.ok(&["access", "group", "set", "ops", "--add", "ida"])
+        .await;
+    let put = node.last("group.put");
+    assert_eq!(put.headers["if-match"], "\"v7\"");
+    let body = put.json();
+    assert_eq!(body["spec"]["members"], json!(["ana", "eva", "ida"]));
+    assert_eq!(body["labels"], json!({ "site": "attic" }));
+
+    let args = [
+        "access",
+        "group",
+        "set",
+        "ops",
+        "--unlabel",
+        "site",
+        "--force",
+    ];
+    node.ok(&args).await;
+    let put = node.last("group.put");
+    assert_eq!(put.query("force"), Some("true"));
+    assert_eq!(put.json()["labels"], json!({}));
+
+    node.ok(&["vm", "set", "web", "--cpus", "4"]).await;
+    let body = node.last("vm.patch").json();
+    assert_eq!(body["spec"], json!({ "cpu": { "vcpus": 4 } }));
+    assert_eq!(body["labels"], Value::Null);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_does_not_exist_is_created_from_the_options() {
+    let node = Node::start(|seen| match seen.op.id {
+        "project.get" => problem(ProblemCode::NotFound),
+        _ => everything(seen),
+    });
+    let done = node.ok(&["access", "project", "set", "lab"]).await;
+    assert_eq!(done, "created project lab\n");
+    assert!(!node.last("project.put").headers.contains_key("if-match"));
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -11,7 +11,7 @@ use std::{
 use berth_api::{Method, OPS, OpSpec, Problem, ProblemCode};
 use berth_transport::{ApiStream, Listener, ServerLimits, UnixTransport, accept_upgrade, serve};
 use bytes::Bytes;
-use http::{Request, Response};
+use http::{HeaderMap, Request, Response};
 use http_body_util::{BodyExt, Full};
 use hyper::{body::Incoming, service::service_fn};
 use serde::Serialize;
@@ -27,6 +27,7 @@ pub struct Seen {
     pub op: &'static OpSpec,
     /// Decoded, as pairs.
     pub query: Vec<(String, String)>,
+    pub headers: HeaderMap,
     pub body: Bytes,
 }
 
@@ -223,6 +224,7 @@ async fn handle(
     let seen = Seen {
         op: operation(&head.method, head.uri.path()),
         query: serde_urlencoded::from_str(query).unwrap(),
+        headers: head.headers,
         body: body.to_bytes(),
     };
     log.lock().unwrap().push(seen.clone());
