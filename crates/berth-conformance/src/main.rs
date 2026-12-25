@@ -12,7 +12,7 @@ mod qemu;
 
 use std::{path::PathBuf, process::ExitCode};
 
-use anyhow::ensure;
+use anyhow::{Context, ensure};
 use berth_caps::Cap;
 use clap::{Parser, ValueEnum};
 use libtest_mimic::{Arguments, Completion, Failed, Trial};
@@ -107,8 +107,14 @@ fn trials<B: Bench>(own: fn() -> Vec<Case>, cli: &Cli) -> anyhow::Result<Vec<Tri
 fn a_lack_is_refused(cap: Cap) -> Trial {
     Trial::ignorable_test(format!("without::{cap}"), move || {
         let result = fake::without(cap, || {
-            let offered = bench::offer::<fake::FakeBench>()?.has(cap);
-            ensure!(offered.is_err(), "the fake still offers {cap}");
+            let offer = bench::offer::<fake::FakeBench>()?;
+            ensure!(offer.has(cap).is_err(), "the fake still offers {cap}");
+            for case in cases::catalogue::<fake::FakeBench>() {
+                // It may run without it too, and then has to see that it is not there.
+                if case.shows.contains(&cap) && case.lacks(&offer).is_none() {
+                    (case.run)().context(case.name)?;
+                }
+            }
             capabilities::is_refused::<fake::FakeBench>(cap)
         });
         told(result)

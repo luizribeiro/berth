@@ -86,10 +86,14 @@ impl FakePlan {
             .filter_map(move |arg| arg.strip_prefix(name)?.strip_prefix('='))
     }
 
-    fn value<T: FromStr<Err: Display>>(&self, name: &str) -> Result<T, ReadError> {
+    fn optional<T: FromStr<Err: Display>>(&self, name: &str) -> Result<Option<T>, ReadError> {
         let text = self.values(name).next();
-        let text = text.ok_or_else(|| ReadError(format!("{name} is missing")))?;
-        parse(name, text)
+        text.map(|text| parse(name, text)).transpose()
+    }
+
+    fn value<T: FromStr<Err: Display>>(&self, name: &str) -> Result<T, ReadError> {
+        let value = self.optional(name)?;
+        value.ok_or_else(|| ReadError(format!("{name} is missing")))
     }
 }
 
@@ -181,9 +185,9 @@ impl Lower for FakeLower {
         let mut args = vec![
             format!("vcpus={}", spec.vcpus),
             format!("memory={}", spec.memory.0),
-            format!("smbios={}", identity.smbios_uuid),
-            format!("vmgenid={}", identity.vmgenid),
         ];
+        args.extend(spec.smbios_uuid().map(|uuid| format!("smbios={uuid}")));
+        args.extend(spec.vmgenid().map(|id| format!("vmgenid={id}")));
         if let CpuModel::Named(model) = &spec.cpu_model {
             args.push(format!("cpu={model}"));
         }
@@ -242,8 +246,8 @@ impl Lower for FakeLower {
                 pci,
                 macs: identity.macs.clone(),
                 disk_serials: identity.disk_serials.clone(),
-                smbios_uuid: identity.smbios_uuid,
-                vmgenid: identity.vmgenid,
+                smbios_uuid: spec.smbios_uuid(),
+                vmgenid: spec.vmgenid(),
             },
             native,
             resources: resources(
@@ -275,8 +279,8 @@ impl Lower for FakeLower {
             pci: Vec::new(),
             macs: BTreeMap::new(),
             disk_serials: BTreeMap::new(),
-            smbios_uuid: native.value("smbios")?,
-            vmgenid: native.value("vmgenid")?,
+            smbios_uuid: native.optional("smbios")?,
+            vmgenid: native.optional("vmgenid")?,
         };
         for text in native.values("device") {
             let malformed = || ReadError(format!("device={text} is malformed"));

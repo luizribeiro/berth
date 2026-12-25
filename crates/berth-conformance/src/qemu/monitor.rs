@@ -58,8 +58,10 @@ impl Monitor {
             machine: machine.trim_end_matches("-machine").to_owned(),
             macs: BTreeMap::new(),
             disk_serials: BTreeMap::new(),
-            smbios_uuid: text(&self.ask("query-uuid", Value::Null)?["UUID"])?.parse()?,
-            vmgenid: text(&self.ask("query-vm-generation-id", Value::Null)?["guid"])?.parse()?,
+            smbios_uuid: Some(text(&self.ask("query-uuid", Value::Null)?["UUID"])?.parse()?),
+            vmgenid: Some(
+                text(&self.ask("query-vm-generation-id", Value::Null)?["guid"])?.parse()?,
+            ),
             pci: BTreeMap::new(),
         };
         for name in names {

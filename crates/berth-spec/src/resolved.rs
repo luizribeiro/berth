@@ -3,6 +3,7 @@ use std::{
     net::SocketAddrV4,
 };
 
+use berth_caps::{Cap, CapSet};
 use berth_types::{
     Arch, DeviceSlot, Generation, GiB, ImageFormat, Mac, MiB, Name, Protocol, Sha256, VmId,
     VolumeId,
@@ -31,7 +32,24 @@ pub struct ResolvedVmSpec {
     pub seed: Option<VolumeId>,
     pub disks: Vec<ResolvedDisk>,
     pub nics: Vec<ResolvedNic>,
+    /// What the VM has of its backend. Its hardware never changes by itself, so the guest sees neither
+    /// less nor more than this, whatever the backend has learnt since.
+    pub has: CapSet,
     pub identity: GuestIdentity,
+}
+
+impl ResolvedVmSpec {
+    /// Absent for a VM that has none.
+    pub fn smbios_uuid(&self) -> Option<Uuid> {
+        let has_one = self.has.contains(&Cap::SmbiosIdentity);
+        has_one.then_some(self.identity.smbios_uuid)
+    }
+
+    /// Absent for a VM that has none.
+    pub fn vmgenid(&self) -> Option<Uuid> {
+        let has_one = self.has.contains(&Cap::VmGenId);
+        has_one.then_some(self.identity.vmgenid)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -68,6 +86,7 @@ pub struct ResolvedForward {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GuestIdentity {
+    /// For the guest only if [`ResolvedVmSpec::smbios_uuid`] says so, like the next one.
     pub smbios_uuid: Uuid,
     pub vmgenid: Uuid,
     pub macs: BTreeMap<DeviceSlot, Mac>,

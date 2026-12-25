@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use berth_api::{Problem, ProblemCode};
-use berth_caps::Rejections;
+use berth_caps::{Granted, Rejections};
 use berth_fleet_core::ImageFacts;
 use berth_node_core::{HostPort, LedgerError};
 use berth_ops::{Define, OwnVolume, Rendered, VmOp};
@@ -21,7 +21,7 @@ use berth_types::{
 use crate::{
     Node, internal,
     operations::no_vm,
-    records::{Base, Definition, DiskRow, Made, VmRow, addresses},
+    records::{Base, Definition, DiskRow, Made, VmRow, addresses, needs},
 };
 
 /// A volume that exists already and that a spec names.
@@ -202,6 +202,7 @@ impl Definition {
             seed: self.seed,
             disks: disks.collect::<Result<_, Problem>>()?,
             nics: nics.collect(),
+            has: self.has.caps.clone(),
             identity: self.identity.clone(),
         })
     }
@@ -311,12 +312,23 @@ impl Node {
             };
             disks.insert(name.clone(), row);
         }
+        let mut needs = needs(&spec, &disks);
+        if let Some(before) = before {
+            needs.keep_all(&before.has);
+            // What the hardware of the VM lacks, it does not get by the way.
+            let old = before.spec.needs().wishes;
+            needs.wishes.retain(|cap, _| !old.contains_key(cap));
+        }
         let identity = before.map(|before| &before.identity);
         let seed = before.and_then(|before| before.seed);
         Ok(Definition {
             generation: before.map_or(Generation(1), |before| before.generation),
             launch: before.map_or(Generation(1), |before| before.launch),
             identity: mint(identity, &spec, &mut rand::rng()),
+            has: Granted {
+                caps: self.platform.offer.grant(&needs),
+                unknown: needs.unknown.into_keys().collect(),
+            },
             nvram: before.map_or_else(|| self.new_volume(), |before| before.nvram),
             nvram_from: before.and_then(|before| before.nvram_from),
             seed: (spec.cloud_init.as_ref()).map(|_| seed.unwrap_or_else(|| self.new_volume())),
@@ -331,9 +343,9 @@ impl Node {
         })
     }
 
-    /// What such a VM needs and this host does not have.
-    pub fn cannot_run(&self, spec: &VmSpec) -> Rejections {
-        self.platform.offer.refuse(&spec.needs())
+    /// What the VM needs and this host does not have.
+    pub fn cannot_run(&self, definition: &Definition) -> Rejections {
+        self.platform.offer.refuse(&definition.needs())
     }
 
     /// Whether the backend can run this on this host, and which virtual hardware the guest will see.
@@ -345,7 +357,7 @@ impl Node {
         definition: &Definition,
         before: Option<&AbiPin>,
     ) -> Result<AbiPin, Problem> {
-        self.cannot_run(&definition.spec).into_result()?;
+        self.cannot_run(definition).into_result()?;
         let spec = definition.resolve(vm, name, self)?;
         let (_, pin) = self.platform.launch(&spec, graceful(&definition.spec))?;
         let platform = |pin: &AbiPin| (pin.backend.clone(), pin.machine.clone(), pin.platform_rev);

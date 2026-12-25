@@ -86,8 +86,8 @@ impl VmSpec {
 }
 
 impl ResolvedVmSpec {
-    /// The same as [`VmSpec::needs`] for everything that a guest sees. How the VM is run is not part
-    /// of a resolved spec.
+    /// The same as [`VmSpec::needs`] for everything that a guest sees, and what the VM has already.
+    /// How the VM is run is not part of a resolved spec.
     pub fn needs(&self) -> Needs {
         let Self {
             vm: _,
@@ -104,6 +104,7 @@ impl ResolvedVmSpec {
             seed: _,
             disks,
             nics,
+            has,
             identity: _,
         } = self;
         let mut needs = hardware(&Hardware {
@@ -135,6 +136,7 @@ impl ResolvedVmSpec {
             let ResolvedNic { slot, forwards: _ } = nic;
             add_nic(&mut needs, name_of(slot));
         }
+        needs.keep(has);
         needs
     }
 }
@@ -166,9 +168,13 @@ fn hardware(hardware: &Hardware<'_>) -> Needs {
             needs.ask(Cap::PersistentNvram, "firmware.kind");
         }
     }
-    // Every VM has an identity, and no field turns it off.
-    needs.ask(Cap::SmbiosIdentity, "");
-    needs.ask(Cap::VmGenId, "");
+    // A guest that never had one does well without: its system makes up a machine ID, and binds nothing
+    // to what is not there. It must only never lose it.
+    needs.wish(Cap::SmbiosIdentity, "");
+    // Says something only to a guest that remembers another one. So a copy of a VM needs what the
+    // original had, and a guest that goes on from saved memory would need it in any case: it does not
+    // boot, and nothing else tells it to draw new random numbers.
+    needs.wish(Cap::VmGenId, "");
     // A VM goes on when berthd restarts.
     needs.ask(Cap::ReadoptAfterControllerCrash, "");
     match hardware.cpu_model {

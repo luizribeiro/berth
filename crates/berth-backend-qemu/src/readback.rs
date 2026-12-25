@@ -342,7 +342,9 @@ pub(crate) fn readback(args: &[Arg]) -> Result<GuestAbi, ReadError> {
         pci: devices.pci,
         macs: devices.macs,
         disk_serials: devices.serials,
-        smbios_uuid: parse("-uuid", seen.get("-uuid")?.first())?,
-        vmgenid: devices.vmgenid.ok_or_else(|| error("vmgenid is missing"))?,
+        smbios_uuid: (seen.options.get("-uuid"))
+            .map(|uuid| parse("-uuid", uuid.first()))
+            .transpose()?,
+        vmgenid: devices.vmgenid,
     })
 }

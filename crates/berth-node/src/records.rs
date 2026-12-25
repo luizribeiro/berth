@@ -4,6 +4,7 @@ use berth_api::{
     Condition, DesiredPower, LockInfo, OpKind, OpState, Operation, Problem, StopRecord,
 };
 use berth_auth::{OwnerChain, RequestTarget, Signed, Target, VmClassTag};
+use berth_caps::{Cap, Granted, Needs};
 use berth_fleet_core::{CallerEvidence, Capacity, VmRecord, requirements};
 use berth_node_core::{Demand, Holding, HostPort, PortDemand};
 use berth_ops::{OwnVolume, StepRecord, StepState, VmOp, may_have_worked};
@@ -80,6 +81,9 @@ pub struct Definition {
     pub launch: Generation,
     pub spec: VmSpec,
     pub identity: GuestIdentity,
+    /// What the VM has of its backend, also what it only wished for. It never loses any of it without
+    /// a refusal, even if a later release makes a wish of what is a need today.
+    pub has: Granted,
     pub nvram: VolumeId,
     /// The volume that the NVRAM of a clone was copied from.
     pub nvram_from: Option<VolumeId>,
@@ -145,7 +149,24 @@ impl DiskRow {
     }
 }
 
+/// What a VM with this spec on these volumes asks for. Only the node that has a volume knows that it
+/// lies on an image.
+pub fn needs(spec: &VmSpec, disks: &BTreeMap<Name, DiskRow>) -> Needs {
+    let mut needs = spec.needs();
+    for (name, _) in disks.iter().filter(|(_, row)| row.base.is_some()) {
+        needs.ask(Cap::DiskOverlay, format!("disks.{name}.source"));
+    }
+    needs
+}
+
 impl Definition {
+    /// What the spec asks for, and what the VM has already.
+    pub fn needs(&self) -> Needs {
+        let mut needs = needs(&self.spec, &self.disks);
+        needs.keep_all(&self.has);
+        needs
+    }
+
     pub fn pin(&self, image: &ImageRef) -> Option<Sha256> {
         match image {
             ImageRef::Name(name) => self.pins.get(name).copied(),
@@ -175,7 +196,8 @@ impl Definition {
 
 impl Record for VmRow {
     const KIND: &'static str = "vm";
-    const SCHEMA: u16 = 2;
+    // A new capability does not raise it: an earlier release keeps what it does not know.
+    const SCHEMA: u16 = 3;
 
     fn key(&self) -> String {
         self.id.to_string()
@@ -376,7 +398,7 @@ pub struct OperationRow {
 
 impl Record for OperationRow {
     const KIND: &'static str = "operation";
-    const SCHEMA: u16 = 1;
+    const SCHEMA: u16 = 2;
 
     fn key(&self) -> String {
         self.operation.id.to_string()

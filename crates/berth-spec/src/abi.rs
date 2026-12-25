@@ -19,8 +19,8 @@ pub struct GuestAbi {
     pub pci: Vec<PciDevice>,
     pub macs: BTreeMap<DeviceSlot, Mac>,
     pub disk_serials: BTreeMap<DeviceSlot, String>,
-    pub smbios_uuid: Uuid,
-    pub vmgenid: Uuid,
+    pub smbios_uuid: Option<Uuid>,
+    pub vmgenid: Option<Uuid>,
 }
 
 /// The flash layout is part of the ABI because an NVRAM volume only fits its own layout. The

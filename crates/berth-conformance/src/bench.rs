@@ -8,7 +8,7 @@ use std::{
 };
 
 use anyhow::{Context, anyhow, bail};
-use berth_caps::{Cap, CapReport, Offer, PlatformFacts, Rejections};
+use berth_caps::{Cap, CapReport, CapSet, Offer, PlatformFacts, Rejections};
 use berth_lower::Lower;
 use berth_spec::{
     CpuModel, FirmwareKind, GuestAbi, GuestIdentity, ResolvedDisk, ResolvedForward, ResolvedNic,
@@ -98,12 +98,13 @@ impl Shape {
 
     /// Why the backend cannot make such a VM here.
     pub fn refused(&self, offer: &Offer) -> Rejections {
-        let spec = self.resolve(VmId::new(UnixMillis(1), [1; 10]), Sha256::of(b""));
+        let vm = VmId::new(UnixMillis(1), [1; 10]);
+        let spec = self.resolve(vm, Sha256::of(b""), offer);
         offer.refuse(&spec.needs())
     }
 
-    /// Every number in it depends on `vm` only.
-    pub fn resolve(&self, vm: VmId, image: Sha256) -> ResolvedVmSpec {
+    /// Every number in it depends on `vm` only. It has all that a new VM gets for this offer.
+    pub fn resolve(&self, vm: VmId, image: Sha256, offer: &Offer) -> ResolvedVmSpec {
         let random = |what: &str| *Sha256::of(format!("{vm} {what}").as_bytes()).as_bytes();
         let volume = |what: &str| {
             let bytes = random(what);
@@ -155,7 +156,7 @@ impl Shape {
                 .collect(),
             ports: slots.zip(0..=u8::MAX).collect(),
         };
-        ResolvedVmSpec {
+        let mut spec = ResolvedVmSpec {
             vm,
             name: Name::default_project(),
             generation: Generation(1),
@@ -175,8 +176,11 @@ impl Shape {
                     forwards: Vec::<ResolvedForward>::new(),
                 })
                 .collect(),
+            has: CapSet::new(),
             identity,
-        }
+        };
+        spec.has = offer.grant(&spec.needs());
+        spec
     }
 }
 
@@ -186,8 +190,8 @@ pub struct Hardware {
     pub machine: String,
     pub macs: BTreeMap<DeviceSlot, Mac>,
     pub disk_serials: BTreeMap<DeviceSlot, String>,
-    pub smbios_uuid: Uuid,
-    pub vmgenid: Uuid,
+    pub smbios_uuid: Option<Uuid>,
+    pub vmgenid: Option<Uuid>,
     /// Where the guest finds the devices behind root ports.
     pub pci: BTreeMap<DeviceSlot, PciAddr>,
 }

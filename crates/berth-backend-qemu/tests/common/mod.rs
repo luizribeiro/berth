@@ -1,7 +1,7 @@
 //! Specs and the plans they become.
 
 use berth_backend_qemu::{QemuArgv, QemuFacts, QemuLower};
-use berth_caps::PlatformFacts;
+use berth_caps::{Cap, PlatformFacts};
 use berth_lower::{LaunchPlan, Lower, LowerInput, props};
 use berth_spec::{CpuModel, FirmwareKind, GuestIdentity, ResolvedDisk, ResolvedVmSpec, VmClass};
 use berth_types::{
@@ -50,6 +50,7 @@ pub fn bare() -> ResolvedVmSpec {
         seed: None,
         disks: Vec::new(),
         nics: Vec::new(),
+        has: [Cap::SmbiosIdentity, Cap::VmGenId].into(),
         identity: GuestIdentity {
             smbios_uuid: Uuid::from_bytes([0x11; 16]),
             vmgenid: Uuid::from_bytes([0x22; 16]),

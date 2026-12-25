@@ -193,7 +193,8 @@ mod tests {
         #[test]
         fn capabilities_in_conflict_are_refused_together(spec in props::spec(Arch::X86_64)) {
             let mut report = report(all_caps());
-            report.conflicts = vec![(Cap::BootUefi, Cap::VmGenId), (Cap::Pause, Cap::Reset)];
+            let readopt = Cap::ReadoptAfterControllerCrash;
+            report.conflicts = vec![(Cap::BootUefi, readopt), (Cap::Pause, Cap::Reset)];
             prop_assert_eq!(problems(&spec, &facts(), &report), ["firmware.kind"]);
         }
 

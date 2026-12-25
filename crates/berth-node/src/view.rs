@@ -42,7 +42,7 @@ impl Node {
             .map_or(definition.generation, |earlier| earlier.generation);
         let forwards = row.spec().forwards().zip(&definition.forwards);
         let mut conditions: Vec<Condition> = row.failure.iter().cloned().collect();
-        let lacking = self.cannot_run(row.spec());
+        let lacking = self.cannot_run(definition);
         if !lacking.0.is_empty() {
             conditions.push(Condition {
                 kind: "unsupported".into(),

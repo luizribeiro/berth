@@ -4,6 +4,7 @@ use std::{sync::Arc, time::Duration};
 
 use berth_api::{Applied, CloneVm, DesiredPower, EventAction, Problem, ProblemCode, Vm, VmCreated};
 use berth_auth::{OwnerChain, Permit, Privilege};
+use berth_caps::Granted;
 use berth_fleet_core::VmRecord;
 use berth_node_core::{Ledger, LedgerState};
 use berth_ops::{Define, OwnVolume, VmOp};
@@ -21,7 +22,7 @@ use crate::{
     definition::{no_capacity, unprocessable},
     internal,
     operations::{Change, PATIENCE, event, locked},
-    records::{Before, Definition, Made, RunningAs, VmRow, addresses, recorded_hash},
+    records::{Before, Definition, Made, RunningAs, VmRow, addresses, needs, recorded_hash},
 };
 
 /// A version that was never given out cannot be the current one.
@@ -229,7 +230,7 @@ impl Node {
 
         let autostart = row.spec().autostart;
         // A definition that this host cannot run reaches it with the next start that works.
-        let runs_here = self.cannot_run(row.spec()).0.is_empty();
+        let runs_here = self.cannot_run(&row.definition).0.is_empty();
         let op = if redefined && !row.definition.applied && runs_here {
             let is_down = unit.is_none();
             let define = Define {
@@ -319,12 +320,12 @@ impl Node {
             // One that never reached the host leaves its number free.
             next.launch = Generation(old.launch.0 + u64::from(old.applied));
         }
-        if !self.cannot_run(&next.spec).0.is_empty() {
+        if !self.cannot_run(&next).0.is_empty() {
             // The owner of a VM that this host cannot run any more may still change it. The next
             // start asks again.
             let offer = &self.platform.offer;
             offer
-                .refuse_more(&old.spec.needs(), &next.spec.needs())
+                .refuse_more(&old.needs(), &next.needs())
                 .into_result()?;
         } else if next.unchecked {
             next.runtime = self.platform.runtime;
@@ -488,10 +489,18 @@ impl Node {
             }
             row.made = Made::CopiedFrom(from);
         }
+        // What the guest remembers of the original is on these disks, such as the generation ID by
+        // which it notices that it is a copy.
+        let mut needs = needs(&spec, &disks);
+        needs.keep_all(&original.has);
         Definition {
             generation: Generation(1),
             launch: Generation(1),
             identity: mint(None, &spec, &mut rand::rng()),
+            has: Granted {
+                caps: needs.caps.into_keys().collect(),
+                unknown: needs.unknown.into_keys().collect(),
+            },
             nvram: self.new_volume(),
             nvram_from: Some(original.nvram),
             seed: original.seed.map(|_| self.new_volume()),

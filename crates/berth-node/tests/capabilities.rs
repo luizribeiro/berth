@@ -6,13 +6,16 @@ mod common;
 use berth_api::{AgentState, Condition, OpState, Problem, ProblemCode};
 use berth_caps::{Cap, CapSet};
 use berth_fleet_core::{RefusalClass, ReserveReply};
-use berth_service::{DeleteOptions, PowerOptions, PowerVerb, StreamRequest, WriteOptions};
+use berth_privd_proto::{CoreRequest, HostRequest};
+use berth_service::{
+    DeleteOptions, PowerOptions, PowerVerb, StorageService, StreamRequest, WriteOptions,
+};
 use berth_spec::VmPhase;
 use berth_types::VmId;
 use berth_vmm_proto::{AgentEvent, VmmEvent};
 use serde_json::{Value, json};
 
-use common::{Node, Proxy, World, create, id};
+use common::{Node, Proxy, World, berthd, create, id};
 
 async fn world_without<const N: usize>(caps: [Cap; N]) -> (World, Node) {
     let world = World::new();
@@ -273,4 +276,117 @@ async fn a_vm_that_its_host_cannot_run_any_more_can_be_changed() {
     assert_eq!(started.spec.memory.mib.0, 512);
     assert_eq!(started.status.pending_restart, Vec::<String>::new());
     node.try_power(vm, PowerVerb::Restart, false).await.unwrap();
+}
+
+/// Only the node that has the volume knows what it lies on, and it has to say so before a start and
+/// when the owner changes something else.
+#[tokio::test]
+async fn a_volume_that_lies_on_an_image_needs_what_an_image_does() {
+    let world = World::new();
+    let node = world.boot().await;
+    let digest = world.storage.add_image("debian", 1);
+    let image = json!({ "source": { "image": format!("sha256:{digest}") } });
+    let first = json!({ "disks": { "root": image }, "runStrategy": "manual" });
+    let first = id(&node.create("first", first).await);
+    let permit = node.on("vm.delete", first).await;
+    let options = DeleteOptions {
+        keep_volumes: true,
+        ..DeleteOptions::default()
+    };
+    let deleted = node.vms.delete(&permit, options).await.unwrap();
+    assert_eq!(node.finished(&deleted).await.error, None);
+    let volumes = world.storage.volumes(&node.admin()).await.unwrap();
+    let kept = &volumes[0].metadata.name;
+    let spec = json!({
+        "disks": { "root": { "source": { "volume": kept } } },
+        "runStrategy": "manual",
+    });
+    let vm = id(&node.create("second", spec).await);
+    drop(node);
+
+    world.host.lack([Cap::DiskOverlay]);
+    let node = world.boot().await;
+    let conditions = node.vm(vm).await.status.conditions;
+    assert_eq!(conditions.len(), 1, "{conditions:?}");
+    assert!(conditions[0].message.contains("disks.root.source"));
+    assert_eq!(node.vm(vm).await.status.conditions, conditions);
+    let smaller = json!({ "memory": { "mib": 512 } });
+    let patch = node.patch(vm, smaller, WriteOptions::default());
+    patch.await.unwrap();
+}
+
+/// What the VMM was last told about a VM.
+fn last_launch(world: &World, vm: VmId) -> String {
+    let requests = world.host.fake.requests().into_iter().rev();
+    let mut launches = requests.filter_map(|request| match request {
+        HostRequest::Core(CoreRequest::Apply { launch, .. }) if launch.vm == vm => Some(launch),
+        _ => None,
+    });
+    format!("{:?}", launches.next().unwrap().vmm)
+}
+
+#[test]
+fn a_vm_runs_without_what_it_only_wished_for_and_gets_no_other_hardware_later() {
+    let world = World::new();
+    world.host.lack([Cap::VmGenId]);
+    let vm = berthd(async {
+        let node = world.boot().await;
+        let vm = id(&node.create("web", json!({})).await);
+        let launch = last_launch(&world, vm);
+        assert!(launch.contains("smbios=") && !launch.contains("vmgenid="));
+        vm
+    });
+
+    world.host.lack([]);
+    world.host.update();
+    berthd(async {
+        let node = world.boot().await;
+        node.try_power(vm, PowerVerb::Restart, false).await.unwrap();
+        assert!(!last_launch(&world, vm).contains("vmgenid="));
+        let more = json!({ "memory": { "mib": 512 } });
+        node.patch(vm, more, WriteOptions::default()).await.unwrap();
+        node.try_power(vm, PowerVerb::Restart, false).await.unwrap();
+        assert!(!last_launch(&world, vm).contains("vmgenid="));
+        let new = id(&node.create("new", json!({})).await);
+        assert!(last_launch(&world, new).contains("vmgenid="));
+    });
+}
+
+/// Its guest may have made its machine ID from it, or have written it down to notice that it is a copy.
+#[test]
+fn a_vm_and_its_copies_never_lose_what_the_vm_has() {
+    let world = World::new();
+    let has_all = berthd(async {
+        let node = world.boot().await;
+        let has_all = id(&node.create("web", json!({})).await);
+        node.try_power(has_all, PowerVerb::Stop, false)
+            .await
+            .unwrap();
+        has_all
+    });
+
+    world.host.lack([Cap::SmbiosIdentity, Cap::VmGenId]);
+    berthd(async {
+        let node = world.boot().await;
+        let conditions = node.vm(has_all).await.status.conditions;
+        assert_eq!(conditions.len(), 1);
+        assert!(conditions[0].message.contains("the VM has had it so far"));
+        let refused = node.try_power(has_all, PowerVerb::Start, false).await;
+        is_unsupported(&refused.unwrap_err(), "VM generation id");
+        let copy = async |vm| {
+            let permit = node.on_credentials("vm.clone", vm).await;
+            node.vms.clone_vm(&permit, node.a_clone("copy")).await
+        };
+        is_unsupported(&copy(has_all).await.unwrap_err(), "SMBIOS UUID");
+
+        // One that never had it knows no other value, so its copy lacks nothing.
+        let has_none = id(&node.create("bare", json!({})).await);
+        node.try_power(has_none, PowerVerb::Stop, false)
+            .await
+            .unwrap();
+        let copy = copy(has_none).await.unwrap();
+        assert_eq!(node.finished(&copy.operation).await.error, None);
+        let copy = id(&copy.vm);
+        node.try_power(copy, PowerVerb::Start, false).await.unwrap();
+    });
 }

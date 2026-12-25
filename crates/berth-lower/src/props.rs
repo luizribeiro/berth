@@ -5,7 +5,7 @@ use std::{
     net::{Ipv4Addr, SocketAddrV4},
 };
 
-use berth_caps::{Cap, CpuFacts, HostFacts, Limits, Offer, PlatformFacts, Rejections};
+use berth_caps::{Cap, CapSet, CpuFacts, HostFacts, Limits, Offer, PlatformFacts, Rejections};
 use berth_privd_proto::RenderedLaunch;
 use berth_spec::{
     CpuModel, FirmwareKind, GuestIdentity, ResolvedDisk, ResolvedForward, ResolvedNic,
@@ -108,7 +108,9 @@ pub fn spec(arch: Arch) -> impl Strategy<Value = ResolvedVmSpec> {
         option::of(volume()),
     );
     let seed = (any::<[u8; 16]>(), any::<[u8; 16]>(), any::<[u8; 5]>());
-    (shape, devices, seed).prop_map(move |(shape, devices, (smbios, vmgenid, mac))| {
+    let granted = any::<u32>();
+    (shape, devices, seed, granted).prop_map(move |(shape, devices, seed, granted)| {
+        let (smbios, vmgenid, mac) = seed;
         let (vcpus, cpu_model, memory, sandbox, generation) = shape;
         let (disk_names, disks, nic, forwards, nvram, seed) = devices;
         let nic = nic.map(|name| ResolvedNic {
@@ -122,7 +124,7 @@ pub fn spec(arch: Arch) -> impl Strategy<Value = ResolvedVmSpec> {
             .chain(nic.iter().map(|nic| nic.slot.clone()))
             .collect();
         let mac = Mac::new([2, mac[0], mac[1], mac[2], mac[3], mac[4]]);
-        ResolvedVmSpec {
+        let mut spec = ResolvedVmSpec {
             vm: VmId::new(UnixMillis(1), [1; 10]),
             name: Name::default_project(),
             generation: Generation(generation),
@@ -138,6 +140,7 @@ pub fn spec(arch: Arch) -> impl Strategy<Value = ResolvedVmSpec> {
             firmware: FirmwareKind::Uefi,
             nvram,
             seed,
+            has: CapSet::new(),
             identity: GuestIdentity {
                 smbios_uuid: Uuid::from_bytes(smbios),
                 vmgenid: Uuid::from_bytes(vmgenid),
@@ -151,7 +154,11 @@ pub fn spec(arch: Arch) -> impl Strategy<Value = ResolvedVmSpec> {
             },
             disks,
             nics: nic.into_iter().collect(),
-        }
+        };
+        let wishes = spec.needs().wishes.into_keys().enumerate();
+        let wishes = wishes.filter(|(index, _)| granted >> index & 1 == 1);
+        spec.has = wishes.map(|(_, cap)| cap).collect();
+        spec
     })
 }
 
@@ -250,8 +257,8 @@ pub fn audit<L: Lower>(
             && abi.memory == spec.memory
             && abi.macs == identity.macs
             && abi.disk_serials == identity.disk_serials
-            && abi.smbios_uuid == identity.smbios_uuid
-            && abi.vmgenid == identity.vmgenid,
+            && abi.smbios_uuid == spec.smbios_uuid()
+            && abi.vmgenid == spec.vmgenid(),
         "the guest does not get the hardware that it asked for",
     )?;
     let addresses: BTreeMap<_, _> = abi.pci.iter().map(|dev| (dev.addr, &dev.slot)).collect();
@@ -273,7 +280,7 @@ pub fn audit<L: Lower>(
     Ok(Some(plan))
 }
 
-/// Two disks on an image, a seed and a network interface with a forward.
+/// Two disks on an image, a seed and a network interface with a forward. Every wish is granted.
 pub fn example(arch: Arch) -> ResolvedVmSpec {
     let name = |text: &str| -> Name { text.parse().unwrap_or_else(|_| Name::root_disk()) };
     let volume = |n: u8| VolumeId::new(UnixMillis(1), [n; 10]);
@@ -283,7 +290,7 @@ pub fn example(arch: Arch) -> ResolvedVmSpec {
     let disks = vec![disk("root", 1), disk("data", 2)];
     let nic = DeviceSlot::nic(&name("lan"));
     let slots = disks.iter().map(|disk| disk.slot.clone());
-    ResolvedVmSpec {
+    let mut spec = ResolvedVmSpec {
         vm: VmId::new(UnixMillis(1), [1; 10]),
         name: Name::default_project(),
         generation: Generation(1),
@@ -295,6 +302,7 @@ pub fn example(arch: Arch) -> ResolvedVmSpec {
         firmware: FirmwareKind::Uefi,
         nvram: volume(100),
         seed: Some(volume(101)),
+        has: CapSet::new(),
         identity: GuestIdentity {
             smbios_uuid: Uuid::from_bytes([1; 16]),
             vmgenid: Uuid::from_bytes([2; 16]),
@@ -310,7 +318,9 @@ pub fn example(arch: Arch) -> ResolvedVmSpec {
             slot: nic,
             forwards: vec![forward((2222, 22))],
         }],
-    }
+    };
+    spec.has = spec.needs().wishes.into_keys().collect();
+    spec
 }
 
 /// [`example`] without what the backend does not offer, so that one that offers little can still be
@@ -337,6 +347,8 @@ pub fn offered(offer: &Offer) -> Result<ResolvedVmSpec, Rejections> {
         .retain(|slot, _| slots.contains(&slot));
     identity.macs.retain(|slot, _| slots.contains(&slot));
     identity.ports.retain(|slot, _| slots.contains(&slot));
+    spec.has = CapSet::new();
+    spec.has = offer.grant(&spec.needs());
     offer.refuse(&spec.needs()).into_result()?;
     Ok(spec)
 }
@@ -385,6 +397,7 @@ fn variations(spec: &ResolvedVmSpec, cpu: &str) -> Vec<Variation> {
         seed: _,
         disks,
         nics,
+        has: _,
         identity,
     } = spec;
     for disk in disks {
@@ -424,6 +437,7 @@ fn variations(spec: &ResolvedVmSpec, cpu: &str) -> Vec<Variation> {
     };
     let identity =
         |change: &dyn Fn(&mut GuestIdentity)| with(spec, |spec| change(&mut spec.identity));
+    let without = |cap: Cap| with(spec, |spec| spec.has.retain(|has| *has != cap));
     let (vmm, host, both) = (
         &[Part::Vmm][..],
         &[Part::Host][..],
@@ -487,15 +501,26 @@ fn variations(spec: &ResolvedVmSpec, cpu: &str) -> Vec<Variation> {
             host,
             forward(&|forward| forward.guest_port = 23),
         ),
+        // A backend that gives a VM more than it had changes its hardware.
+        ("has, without abi.smbios", vmm, without(Cap::SmbiosIdentity)),
+        ("has, without identity.vmgenid", vmm, without(Cap::VmGenId)),
         (
             "identity.smbios_uuid",
             vmm,
-            identity(&|identity| identity.smbios_uuid = Uuid::from_bytes([9; 16])),
+            with(spec, |spec| {
+                if spec.smbios_uuid().is_some() {
+                    spec.identity.smbios_uuid = Uuid::from_bytes([9; 16]);
+                }
+            }),
         ),
         (
             "identity.vmgenid",
             vmm,
-            identity(&|identity| identity.vmgenid = Uuid::from_bytes([9; 16])),
+            with(spec, |spec| {
+                if spec.vmgenid().is_some() {
+                    spec.identity.vmgenid = Uuid::from_bytes([9; 16]);
+                }
+            }),
         ),
         (
             "identity.macs",

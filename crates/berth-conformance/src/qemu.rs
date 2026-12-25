@@ -103,7 +103,8 @@ impl QemuBench {
         host.ask(CoreRequest::AllocateUid { vm })?;
 
         // The guest has to know where its devices are, and the image does not move them.
-        let abi = lower(&shape.resolve(vm, Sha256::of(b"")), &facts)?.abi;
+        let offer = QemuLower::declared(&facts).offer(&facts);
+        let abi = lower(&shape.resolve(vm, Sha256::of(b""), &offer), &facts)?.abi;
         let bridge = address(&abi, "port-2")?;
         let image = guest::image(address(&abi, "pvpanic")?, bridge);
         let mut digest = Sha256::of(b"");
@@ -112,7 +113,7 @@ impl QemuBench {
                 digest = host.admit(&pool, &image, *format)?;
             }
         }
-        let spec = shape.resolve(vm, digest);
+        let spec = shape.resolve(vm, digest, &offer);
         host.create_volumes(&pool, &spec)?;
 
         let plan = lower(&spec, &facts)?;

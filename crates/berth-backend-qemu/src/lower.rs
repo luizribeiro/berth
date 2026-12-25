@@ -11,6 +11,7 @@ use berth_spec::{CpuModel, FirmwareAbi, GuestAbi, PciDevice, ResolvedDisk, Resol
 use berth_types::{Arch, DeviceSlot, ImageFormat, MachineType, MiB, Millis, PciAddr, Sha256};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use uuid::Uuid;
 
 use crate::{QemuFacts, facts, readback};
 
@@ -87,10 +88,15 @@ impl NativePlan for QemuArgv {
     }
 
     fn caps(&self) -> CapSet {
-        // A VM may claim only what its host has, and a host can lack the named models. Once a VM
-        // runs, nobody can ask it for either of these.
-        let decided = [Cap::BootOrder, Cap::CpuModels].into();
-        &CapSet::from(CAPS) - &decided
+        // A VM may claim only what its host has, and what it was made with. Once it runs, nobody can
+        // ask it for any of these.
+        let decided = [
+            Cap::BootOrder,
+            Cap::CpuModels,
+            Cap::SmbiosIdentity,
+            Cap::VmGenId,
+        ];
+        &CapSet::from(CAPS) - &decided.into()
     }
 }
 
@@ -157,9 +163,13 @@ impl Lower for QemuLower {
         argv.board();
         argv.cpu(spec);
         argv.memory(spec);
-        argv.option("-uuid", spec.identity.smbios_uuid.to_string());
+        if let Some(uuid) = spec.smbios_uuid() {
+            argv.option("-uuid", uuid.to_string());
+        }
         argv.fixed();
-        argv.vmgenid(spec);
+        if let Some(id) = spec.vmgenid() {
+            argv.vmgenid(id);
+        }
         argv.monitors();
         argv.flash();
         argv.ports(spec);
@@ -407,13 +417,13 @@ impl Argv {
         }
     }
 
-    fn vmgenid(&mut self, spec: &ResolvedVmSpec) {
+    fn vmgenid(&mut self, id: Uuid) {
         self.json(
             "-device",
             &json!({
                 "driver": "vmgenid",
                 "id": "vmgenid",
-                "guid": spec.identity.vmgenid.to_string(),
+                "guid": id.to_string(),
             }),
         );
     }
@@ -690,8 +700,8 @@ fn abi(spec: &ResolvedVmSpec) -> GuestAbi {
         pci,
         macs: identity.macs.clone(),
         disk_serials: identity.disk_serials.clone(),
-        smbios_uuid: identity.smbios_uuid,
-        vmgenid: identity.vmgenid,
+        smbios_uuid: spec.smbios_uuid(),
+        vmgenid: spec.vmgenid(),
     }
 }
 

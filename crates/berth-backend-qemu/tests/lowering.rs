@@ -207,6 +207,32 @@ fn nothing_from_a_spec_can_become_an_option() {
     }
 }
 
+#[test]
+fn a_vm_without_an_identity_has_the_same_hardware_for_the_rest() {
+    let mut spec = with_nic(with_disk(bare(), "root", QCOW2), &[]);
+    let with = lower(&spec);
+    spec.has.clear();
+    let without = lower(&spec);
+    assert_eq!((without.abi.smbios_uuid, without.abi.vmgenid), (None, None));
+    assert_eq!(without.abi.pci, with.abi.pci);
+    let mut gone = with.native.args;
+    for arg in &without.native.args {
+        let position = gone.iter().position(|known| known == arg).unwrap();
+        gone.remove(position);
+    }
+    // One `-device` of several is gone, and nobody can tell which.
+    let uuid = Arg::Lit(spec.identity.smbios_uuid.to_string());
+    let device = Arg::Lit("-device".into());
+    let [option, value, generation, last] = &gone[..] else {
+        panic!("{gone:?}");
+    };
+    assert_eq!(
+        [option, value, last],
+        [&Arg::Lit("-uuid".into()), &uuid, &device]
+    );
+    assert!(format!("{generation:?}").contains("vmgenid"));
+}
+
 /// A guest calls its first disk `vda`, and people write such names down.
 #[test]
 fn a_seed_is_the_last_device_and_moves_no_other() {

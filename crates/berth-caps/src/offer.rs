@@ -51,6 +51,10 @@ impl Offer {
         let Needs {
             arch,
             caps,
+            // Nobody is refused for a wish.
+            wishes: _,
+            kept,
+            unknown,
             vcpus,
             memory,
             disks,
@@ -88,15 +92,26 @@ impl Offer {
             }
         }
         for (&cap, path) in caps {
-            if let Err(why) = self.has(cap) {
+            let has = if kept.contains(&cap) {
+                self.has_still(cap)
+            } else {
+                self.has(cap)
+            };
+            if let Err(why) = has {
                 rejections.push(path, Need::Cap(cap), why);
             }
         }
+        for (key, path) in unknown {
+            let hint = if path.is_empty() {
+                format!("the VM has {key}, which only a newer release of berth knows")
+            } else {
+                format!("this release of berth knows no capability {key}")
+            };
+            rejections.push(path, Need::UnknownCap(key.clone()), hint);
+        }
         for (first, second) in &self.conflicts {
             if let (Some(path), true) = (caps.get(first), caps.contains_key(second)) {
-                let backend = &self.backend;
-                let hint =
-                    format!("the backend {backend} cannot have {first} and {second} in one VM");
+                let hint = self.not_together(*first, *second);
                 rejections.push(path, Need::Combination([*first, *second].into()), hint);
             }
         }
@@ -113,8 +128,47 @@ impl Offer {
         rejections
     }
 
+    /// What a VM with these needs gets here: all of them, and each wish that goes with the rest.
+    pub fn grant(&self, needs: &Needs) -> CapSet {
+        let mut granted: CapSet = needs.caps.keys().copied().collect();
+        for &cap in needs.wishes.keys() {
+            if self.lacks_for(cap, &granted).is_none() {
+                granted.insert(cap);
+            }
+        }
+        granted
+    }
+
+    /// Why this host cannot give something to a VM that has the rest already.
+    pub fn lacks_for(&self, cap: Cap, granted: &CapSet) -> Option<String> {
+        if let Err(why) = self.has(cap) {
+            return Some(why);
+        }
+        self.conflicts.iter().find_map(|&(first, second)| {
+            let clashes = (first == cap && granted.contains(&second))
+                || (second == cap && granted.contains(&first));
+            clashes.then(|| self.not_together(first, second))
+        })
+    }
+
+    fn not_together(&self, first: Cap, second: Cap) -> String {
+        let backend = &self.backend;
+        format!("the backend {backend} cannot have {first} and {second} in one VM")
+    }
+
     /// Whether a VM on this host can use something, and if not, why.
     pub fn has(&self, cap: Cap) -> Result<(), String> {
+        self.check(cap, cap.meta().instead)
+    }
+
+    /// The same for a VM that has it already. What others can do without it is no way out for this one.
+    fn has_still(&self, cap: Cap) -> Result<(), String> {
+        let instead = "the VM has had it so far, and its guest may rely on that; run it where this is \
+                       there, or make a new VM from its disks";
+        self.check(cap, Some(instead))
+    }
+
+    fn check(&self, cap: Cap, instead: Option<&str>) -> Result<(), String> {
         if self.caps.contains(&cap) {
             return Ok(());
         }
@@ -122,7 +176,7 @@ impl Offer {
             return Err(no_vm(why));
         }
         let why = self.lacking.get(cap.key()).map(String::as_str);
-        Err(cap.lack(&format!("the backend {}", self.backend), why))
+        Err(cap.lack_or(&format!("the backend {}", self.backend), why, instead))
     }
 }
 
@@ -135,7 +189,7 @@ mod tests {
     use berth_types::{MiB, SemVer};
 
     use super::*;
-    use crate::{CapReport, CpuFacts, HostFacts, PlatformFacts, Unavailability};
+    use crate::{CapReport, CpuFacts, Granted, HostFacts, PlatformFacts, Unavailability};
 
     fn facts() -> PlatformFacts {
         PlatformFacts {
@@ -238,6 +292,71 @@ mod tests {
             assert_eq!(refusals[0].0, path);
             assert!(refusals[0].1.contains(reason), "{refusals:?}");
         }
+    }
+
+    #[test]
+    fn a_wish_is_granted_or_missed_and_never_refused() {
+        let mut needs = needs();
+        needs.wish(Cap::VmGenId, "");
+        needs.wish(Cap::BootUefi, "never.named");
+        assert_eq!(needs.wishes.len(), 1);
+        let all: CapSet = [Cap::BootUefi, Cap::CpuModels, Cap::VmGenId].into();
+        let granted = |report: &CapReport| report.offer(&facts()).grant(&needs);
+        assert_eq!(granted(&report()), all);
+
+        let mut lacking = report();
+        lacking.caps.remove(&Cap::VmGenId);
+        let mut conflicting = report();
+        let conflict = (Cap::VmGenId, Cap::BootUefi);
+        conflicting.conflicts.push(conflict);
+        for (report, reason) in [
+            (lacking, "cannot tell a guest that it is a copy"),
+            (conflicting, "identity.vmgenid and boot.uefi in one VM"),
+        ] {
+            assert_eq!(refusals(&report, &needs), []);
+            let granted = granted(&report);
+            assert_eq!(granted, [Cap::BootUefi, Cap::CpuModels].into());
+            let why = report.offer(&facts()).lacks_for(Cap::VmGenId, &granted);
+            assert!(why.as_ref().unwrap().contains(reason), "{why:?}");
+        }
+    }
+
+    #[test]
+    fn a_wish_that_was_granted_is_a_need() {
+        let mut needs = needs();
+        needs.wish(Cap::VmGenId, "");
+        needs.wish(Cap::SmbiosIdentity, "");
+        needs.keep(&[Cap::VmGenId, Cap::Pause].into());
+        assert_eq!(
+            needs.wishes.keys().collect::<Vec<_>>(),
+            [&Cap::SmbiosIdentity]
+        );
+        let mut report = report();
+        report.caps.remove(&Cap::VmGenId);
+        report.caps.remove(&Cap::SmbiosIdentity);
+        let refused = refusals(&report, &needs);
+        assert_eq!(refused.len(), 1, "{refused:?}");
+        assert!(refused[0].1.contains("the VM has had it so far"));
+
+        needs.ask(Cap::SmbiosIdentity, "a.field");
+        assert!(needs.wishes.is_empty());
+        assert_eq!(refusals(&report, &needs)[0].0, "a.field");
+    }
+
+    #[test]
+    fn what_only_a_newer_release_knows_is_on_no_offer() {
+        let mut needs = needs();
+        needs.ask_key(&"cpu.nested".parse().unwrap(), "a.field");
+        needs.keep_all(&Granted {
+            caps: CapSet::new(),
+            unknown: ["cpu.nested".to_owned(), "tpm".to_owned()].into(),
+        });
+        let [asked, had] = &refusals(&report(), &needs)[..] else {
+            panic!("not refused");
+        };
+        assert_eq!(asked.0, "a.field");
+        assert!(asked.1.contains("knows no capability cpu.nested"));
+        assert!(had.0.is_empty() && had.1.contains("the VM has tpm"));
     }
 
     #[test]

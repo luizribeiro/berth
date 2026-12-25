@@ -19,6 +19,8 @@ pub struct Rejection {
 #[non_exhaustive]
 pub enum Need {
     Cap(Cap),
+    /// Only a newer release knows what this is.
+    UnknownCap(String),
     /// The backend has each of these, but not together in one VM.
     Combination(CapSet),
     Arch(Arch),

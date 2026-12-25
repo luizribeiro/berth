@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used)]
 
 use berth_backend_fake::{FakeFacts, FakeLower, FakePlan, Mood};
-use berth_caps::{Cap, CapReport, HostFacts, PlatformFacts, Rejections};
+use berth_caps::{Cap, CapReport, HostFacts, Need, PlatformFacts, Rejections};
 use berth_lower::{LaunchPlan, Lower, LowerInput, NativePlan, ReadError, props};
 use berth_spec::GuestAbi;
 use berth_types::{Arch, MiB};
@@ -58,6 +58,27 @@ fn a_field_that_only_the_host_hears_of_is_ignored() {
         "careless makes the same VM whatever these fields say: seed (for the Vmm), \
          disks.disk-root.read_only (for the Vmm)"
     );
+}
+
+/// The guest has seen it.
+#[test]
+fn what_a_vm_has_is_never_left_out() {
+    let mut spec = props::example(Arch::X86_64);
+    for cap in [Cap::SmbiosIdentity, Cap::VmGenId] {
+        assert!(spec.has.contains(&cap));
+        let without = [cap].into();
+        let facts = props::facts::<FakeLower>(Arch::X86_64, FakeFacts { without });
+        let lower = |spec: &_| {
+            let facts = &facts;
+            FakeLower::lower(&LowerInput { spec, facts })
+        };
+        let refused = lower(&spec).unwrap_err();
+        assert_eq!(refused.0.len(), 1, "{refused}");
+        assert_eq!(refused.0[0].needs, Need::Cap(cap));
+        assert!(spec.has.remove(&cap));
+        lower(&spec).unwrap();
+        spec.has.insert(cap);
+    }
 }
 
 #[test]

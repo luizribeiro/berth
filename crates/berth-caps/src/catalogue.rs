@@ -59,7 +59,12 @@ macro_rules! caps {
 impl Cap {
     /// A sentence for a person: what is missing, why, and what to do about it. `who` lacks it.
     pub fn lack(self, who: &str, why: Option<&str>) -> String {
-        let CapMeta { lacks, instead, .. } = self.meta();
+        self.lack_or(who, why, self.meta().instead)
+    }
+
+    /// The same with another way out.
+    pub(crate) fn lack_or(self, who: &str, why: Option<&str>, instead: Option<&str>) -> String {
+        let lacks = self.meta().lacks;
         let why = why.map_or_else(String::new, |why| format!(" on this host: {why}"));
         let instead = instead.map_or_else(String::new, |instead| format!("; {instead}"));
         format!("{who} {lacks}{why}{instead}")
