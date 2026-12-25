@@ -523,7 +523,7 @@ impl Storage {
             return Err(StoreError::Stale.into());
         }
         objects::check(Some(&row), &options)?;
-        let users = row.record.used_by(&self.vms().await?);
+        let users = row.record.used_by(&self.all_vms().await?);
         if !users.is_empty() {
             let count = users.len();
             return Err(conflict(format!("the image is used by {count} VMs")));

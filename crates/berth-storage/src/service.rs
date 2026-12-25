@@ -181,6 +181,10 @@ impl Storage {
     pub async fn vms(&self) -> Result<Vec<Vm>, Problem> {
         self.world.vms().await
     }
+
+    pub async fn all_vms(&self) -> Result<Vec<Vm>, Problem> {
+        self.world.all_vms().await
+    }
 }
 
 /// A lock whose holders never panic halfway through a change.

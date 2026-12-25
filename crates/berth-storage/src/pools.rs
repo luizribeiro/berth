@@ -252,7 +252,7 @@ impl Storage {
             Ok(users)
         });
         let mut users = users.await?;
-        for vm in self.vms().await? {
+        for vm in self.all_vms().await? {
             if vm.spec.disks.values().any(|disk| disk.storage == *pool) {
                 users.insert(format!("VM {}", vm.metadata.name));
             }

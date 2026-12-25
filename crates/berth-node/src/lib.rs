@@ -41,7 +41,7 @@ pub struct NodeServices {
 /// node act on its own: it ends VMs whose time is up, and restarts others.
 pub async fn new(deps: Deps, authority: SystemAuthority) -> Result<NodeServices, Problem> {
     let platform = Platform::detect(&deps).await?;
-    let vms = deps.store.read(|tx| tx.list::<VmRow>()).await?;
+    let (vms, _) = (deps.store).read(|tx| tx.list_readable::<VmRow>()).await?;
     let mut ledger = Ledger::new(platform.capacity, DYNAMIC_PORTS);
     for vm in vms {
         ledger.adopt(vm.record.id, vm.record.holding());
@@ -54,6 +54,7 @@ pub async fn new(deps: Deps, authority: SystemAuthority) -> Result<NodeServices,
             watches: BTreeMap::new(),
             links: BTreeMap::new(),
             orphans: BTreeSet::new(),
+            damaged: BTreeSet::new(),
             last_advert: 0,
         }),
         changed: Arc::default(),
@@ -104,6 +105,8 @@ struct State {
     links: BTreeMap<VmId, Link>,
     /// VMs without a record that were reported already.
     orphans: BTreeSet<VmId>,
+    /// Why records could not be read, as far as that was logged.
+    damaged: BTreeSet<String>,
     last_advert: u64,
 }
 

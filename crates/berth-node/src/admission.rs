@@ -564,7 +564,7 @@ pub fn store_new(
     operation: &OperationRow,
 ) -> Result<(), StoreError> {
     check_project(tx, roster.policy(), &row.project, now)?;
-    let others = tx.list::<VmRow>()?;
+    let (others, _) = tx.list_readable::<VmRow>()?;
     if (others.iter()).any(|other| other.record.is_named(&row.project, &row.name)) {
         return Err(StoreError::Exists);
     }
@@ -742,11 +742,9 @@ impl Admission for Handle {
 
 impl Node {
     pub async fn created(&self, vm: VmId) -> Result<VmCreated, Problem> {
-        let operations = self.deps.store.read(|tx| tx.list::<OperationRow>());
-        let create = operations
-            .await?
-            .into_iter()
-            .find(|row| row.record.op.vm() == vm && row.record.makes_vm());
+        let operations = self.readable::<OperationRow>().await?;
+        let create =
+            (operations.into_iter()).find(|row| row.record.op.vm() == vm && row.record.makes_vm());
         let operation = create.ok_or_else(|| internal("the VM has no create operation"))?;
         let operation = operation.record.operation;
         let stored = match self.row(vm).await {

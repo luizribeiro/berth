@@ -324,8 +324,7 @@ impl VmService for Handle {
     }
 
     async fn operations(&self, _principal: &Principal) -> Result<Vec<Operation>, Problem> {
-        let rows = self.deps.store.read(|tx| tx.list::<OperationRow>());
-        let rows = rows.await?.into_iter();
+        let rows = self.readable::<OperationRow>().await?.into_iter();
         Ok(rows.map(|row| row.record.operation).collect())
     }
 
@@ -348,7 +347,8 @@ impl VmService for Handle {
     }
 
     async fn records(&self) -> Result<Vec<Signed<VmRecord>>, Problem> {
-        let rows = self.rows().await?;
+        // Whoever asks for all of them may give up what the missing one needs.
+        let rows = self.deps.store.read(|tx| tx.list::<VmRow>()).await?;
         rows.iter().map(|row| self.signed(&row.record)).collect()
     }
 
@@ -364,10 +364,15 @@ impl VmService for Handle {
 
 impl Node {
     async fn find(&self, vm: &VmRef, project: &Name) -> Result<Option<VmRow>, Problem> {
+        let name = match vm {
+            VmRef::Name(name) => name,
+            VmRef::Id(id) => {
+                let key = id.to_string();
+                let row = self.deps.store.read(move |tx| tx.get::<VmRow>(&key));
+                return Ok(row.await?.map(|row| row.record));
+            }
+        };
         let mut rows = self.rows().await?.into_iter().map(|row| row.record);
-        Ok(rows.find(|row| match vm {
-            VmRef::Id(id) => row.id == *id,
-            VmRef::Name(name) => row.is_named(project, name),
-        }))
+        Ok(rows.find(|row| row.is_named(project, name)))
     }
 }

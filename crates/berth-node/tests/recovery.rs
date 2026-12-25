@@ -4,6 +4,7 @@
 mod common;
 
 use std::{
+    collections::BTreeSet,
     io::Write,
     net::{Ipv4Addr, TcpListener},
     path::PathBuf,
@@ -19,7 +20,7 @@ use berth_host::HostEffects;
 use berth_privd_proto::{CoreRequest, HostRefusal, HostRequest, PoolId, RefusalKind, UnitVerb};
 use berth_service::{DeleteOptions, PowerOptions, PowerVerb, WriteOptions};
 use berth_spec::VmPhase;
-use berth_types::{Millis, OperationId, VmId};
+use berth_types::{Millis, OperationId, VmId, VmRef};
 use serde_json::{Value, json};
 
 use common::{Cut, Node, World, berthd, create, id, name};
@@ -867,6 +868,37 @@ fn a_vm_whose_launch_file_is_damaged_starts_with_its_data() {
         assert!(has_its_data(&world));
         node.power(vm, PowerVerb::Restart).await;
         remove(&world, &node, vm).await;
+    });
+}
+
+#[test]
+fn a_damaged_record_keeps_no_other_vm_down() {
+    let world = World::new();
+    let [damaged, web] = berthd(async {
+        let node = world.boot().await;
+        let damaged = id(&node.create("damaged", spec()).await);
+        let web = id(&node.create("web", spec()).await);
+        node.power(web, PowerVerb::Stop).await;
+        node.rewrite(damaged, |row| row["definition"] = json!("?"))
+            .await;
+        [damaged, web]
+    });
+    berthd(async {
+        let node = world.boot().await;
+        node.power(web, PowerVerb::Start).await;
+        node.create("another", spec()).await;
+        let vms = node.vms.list(&node.admin()).await.unwrap();
+        let names: BTreeSet<_> = vms.iter().map(|vm| vm.metadata.name.as_str()).collect();
+        assert_eq!(names, BTreeSet::from(["another", "web"]));
+
+        // Whoever wants to remove what no VM uses has to know of it.
+        for problem in [
+            node.vms.records().await.unwrap_err(),
+            (node.vms.target(&VmRef::Id(damaged), &name("default")).await).unwrap_err(),
+        ] {
+            assert_eq!(problem.code, ProblemCode::Internal);
+            assert!(problem.detail.contains(&damaged.to_string()), "{problem}");
+        }
     });
 }
 

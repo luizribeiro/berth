@@ -9,7 +9,7 @@ use std::{
 };
 
 use berth_privd_proto::{
-    AdmitImage, HostRefusal, HostReply, HostResult, LaunchResourceKind, MAX_SEED, PoolId,
+    AdmitImage, HostMode, HostRefusal, HostReply, HostResult, LaunchResourceKind, MAX_SEED, PoolId,
     RefusalKind, RenderedLaunch, StorageRequest, VolumeFormat, VolumeOp, VolumeReply,
 };
 use berth_types::{GiB, ImageFormat, Incarnation, Name, Sha256, VmId, VolumeId};
@@ -202,24 +202,24 @@ pub fn find_image(
     Ok(None)
 }
 
-/// Of the disks that are there.
-fn volume_records(paths: &Paths) -> Result<Vec<(VolumeId, VolumeRecord)>, HostError> {
+struct Recorded {
+    id: VolumeId,
+    path: PathBuf,
+    record: Result<VolumeRecord, HostError>,
+}
+
+/// Every volume that has a record, of the disks that are there. One that cannot be read says nothing
+/// about the others.
+fn volume_records(paths: &Paths) -> Result<Vec<Recorded>, HostError> {
     let mut found = Vec::new();
     for pool in pools(paths)? {
         for id in files::entries::<VolumeId>(&paths.volumes(&pool))? {
-            let record = read_record::<VolumeRecord>(&paths.volume(&pool, &id))?;
-            found.extend(record.map(|record| (id, record)));
+            let path = paths.volume(&pool, &id);
+            let record = read_record::<VolumeRecord>(&path).transpose();
+            found.extend(record.map(|record| Recorded { id, path, record }));
         }
     }
     Ok(found)
-}
-
-pub(crate) fn volumes_of(paths: &Paths, vm: &VmId) -> Result<Vec<VolumeId>, HostError> {
-    let records = volume_records(paths)?.into_iter();
-    Ok(records
-        .filter(|(_, record)| record.vm == Some(*vm))
-        .map(|(id, _)| id)
-        .collect())
 }
 
 /// Every volume and image that a launch names must exist, belong to that VM, and be what the
@@ -738,16 +738,23 @@ impl<U: UnitManager> Executor<U> {
         };
         // In this order, or a run could begin and end unnoticed between the two.
         let last_run = records::read_start(self.paths(), vm)?.map(|start| start.incarnation);
-        if !self.is_down(vm)? {
-            return Err(HostError::Busy(format!("volume {id} by VM {vm}")));
-        }
+        self.check_down(id, record)?;
         Ok(last_run)
+    }
+
+    fn check_down(&self, id: &VolumeId, record: &VolumeRecord) -> Result<(), HostError> {
+        match &record.vm {
+            Some(vm) if !self.is_down(vm)? => {
+                Err(HostError::Busy(format!("volume {id} by VM {vm}")))
+            }
+            _ => Ok(()),
+        }
     }
 
     /// Also waits for the helpers of the VM. They have its account, so a VMM could have passed them an
     /// open volume.
     fn check_let_go(&self, id: &VolumeId, record: &VolumeRecord) -> Result<(), HostError> {
-        self.check_unused(id, record)?;
+        self.check_down(id, record)?;
         for (vm, kind) in record
             .vm
             .iter()
@@ -796,6 +803,23 @@ impl<U: UnitManager> Executor<U> {
         files::remove_file(&path)?;
         files::remove_file(&record_path(&path))?;
         Ok(HostReply::Volume(VolumeReply::Done))
+    }
+
+    pub(crate) fn volume_of(&self, vm: &VmId) -> Result<Option<VolumeId>, HostError> {
+        let owner = accounts::vm_owner(self.paths(), vm).ok();
+        let is_owner = |path: &Path| {
+            let metadata = path.symlink_metadata();
+            // One user owns the volumes of all VMs, and has no account that somebody could get.
+            self.paths().mode() == HostMode::System
+                && (owner.zip(metadata.ok()))
+                    .is_some_and(|(owner, metadata)| self.ownership.is_owner(owner, &metadata))
+        };
+        let volumes = volume_records(self.paths())?;
+        let volume = volumes.iter().find(|volume| match &volume.record {
+            Ok(record) => record.vm == Some(*vm),
+            Err(_) => is_owner(&volume.path),
+        });
+        Ok(volume.map(|volume| volume.id))
     }
 
     fn admit_image(&self, image: &AdmitImage) -> HostResult {
@@ -865,7 +889,11 @@ impl<U: UnitManager> Executor<U> {
             return Err(refuse(RefusalKind::Missing, format!("no image {digest}")));
         }
         check_all_there(paths)?;
-        for (id, record) in volume_records(paths)? {
+        for Recorded { id, record, .. } in volume_records(paths)? {
+            let record = record.map_err(|error| {
+                let reason = format!("nobody knows whether volume {id} needs the image: {error}");
+                refuse(RefusalKind::Busy, reason)
+            })?;
             if matches!(record.format, VolumeFormat::Overlay { base, .. } if base == *digest) {
                 return Err(refuse(
                     RefusalKind::Busy,

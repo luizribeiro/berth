@@ -337,7 +337,7 @@ impl Storage {
         let _turn = self.volumes.take(key.clone()).await;
         let row = objects::get::<VolumeRow>(&self.deps.store, key).await?;
         objects::check(Some(&row), &options)?;
-        if let Some(vm) = row.record.attached_to(&self.vms().await?) {
+        if let Some(vm) = row.record.attached_to(&self.all_vms().await?) {
             return Err(conflict(format!("the volume is attached to VM {vm}")));
         }
         if options.dry_run {

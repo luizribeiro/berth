@@ -111,6 +111,10 @@ impl World for TestWorld {
         Ok(self.vms.lock().unwrap().clone())
     }
 
+    async fn all_vms(&self) -> Result<Vec<Vm>, Problem> {
+        self.vms().await
+    }
+
     fn privileges(&self, who: &Principal, target: &Target) -> Result<PrivilegeSet, Problem> {
         if *who == user(0) {
             return Ok(with_policy(|context| effective_on(context, who, target)));

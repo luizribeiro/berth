@@ -77,6 +77,8 @@ pub struct UnitState {
     pub incarnation: Option<Incarnation>,
     /// systemd's InvocationID of the VMM unit.
     pub invocation: String,
+    /// Why the host cannot tell which run of the VM this is.
+    pub damage: Option<String>,
 }
 
 /// Written by `berth-vmctl cleanup` when a VMM exits, with or without berthd, and only from what

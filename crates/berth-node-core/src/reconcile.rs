@@ -135,6 +135,7 @@ mod tests {
             generation: Generation(1),
             incarnation: None,
             invocation: String::new(),
+            damage: None,
         }
     }
 

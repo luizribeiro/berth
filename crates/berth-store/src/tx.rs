@@ -97,13 +97,34 @@ impl<'a> Tx<'a> {
         self.stored::<R>(key)?.map(Stored::decode).transpose()
     }
 
-    /// In the order of their keys.
+    /// All that can be read, and why the others cannot: one damaged record must not hide the rest.
+    /// Whoever removes what a record may refer to needs [`Tx::list`].
+    pub fn list_readable<R: Record>(
+        &self,
+    ) -> Result<(Vec<Versioned<R>>, Vec<StoreError>), StoreError> {
+        let (mut read, mut damaged) = (Vec::new(), Vec::new());
+        for stored in self.stored_of::<R>()? {
+            match stored.decode() {
+                Ok(record) => read.push(record),
+                Err(error @ StoreError::Corrupt(_)) => damaged.push(error),
+                Err(error) => return Err(error),
+            }
+        }
+        Ok((read, damaged))
+    }
+
+    /// In the order of their keys. Fails if one of them is damaged.
     pub fn list<R: Record>(&self) -> Result<Vec<Versioned<R>>, StoreError> {
+        let records = self.stored_of::<R>()?.into_iter();
+        records.map(Stored::decode).collect()
+    }
+
+    fn stored_of<R: Record>(&self) -> Result<Vec<Stored>, StoreError> {
         let mut statement = self.connection.prepare_cached(
             "SELECT key, schema, version, body FROM record WHERE kind = ?1 ORDER BY key",
         )?;
         let rows = statement.query_map([R::KIND], Stored::from_row)?;
-        rows.map(|row| row?.decode()).collect()
+        Ok(rows.collect::<Result<_, _>>()?)
     }
 
     pub fn put<R: Record>(&mut self, record: &R, expect: Expect) -> Result<Version, StoreError> {

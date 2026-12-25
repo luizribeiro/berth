@@ -759,6 +759,52 @@ fn a_volume_that_lost_its_record_keeps_its_data() {
 }
 
 #[test]
+fn one_damaged_file_stops_nothing_else() {
+    for mode in [HostMode::User, HostMode::System] {
+        let host = Host::new(mode);
+        for n in [1, 2] {
+            host.define(n);
+            host.ok(host.apply(host.launch(n, 1)));
+            host.ok(host.unit(n, UnitVerb::Start));
+            host.mark_started(n, 1);
+        }
+        let incarnation = host.paths().vm_record(&vm(1)).join("incarnation");
+        std::fs::write(&incarnation, "?").unwrap();
+        let HostReply::Units(units) = host.ok(CoreRequest::UnitStates) else {
+            panic!("no units");
+        };
+        let of = |n| units.iter().find(|unit| unit.vm == vm(n)).unwrap();
+        assert!(of(1).damage.as_ref().unwrap().contains("damaged"));
+        assert_eq!((&of(2).damage, of(2).generation), (&None, Generation(1)));
+
+        for n in [1, 2] {
+            host.ok(host.unit(n, UnitVerb::Kill));
+        }
+        let volume = host.paths().volume(&pool(), &id(1));
+        std::fs::write(volume.with_extension("toml"), "?").unwrap();
+        for volume in [id(2), id(102), id(202)] {
+            host.call(VolumeOp::Remove { id: volume }).unwrap();
+        }
+        host.ok(CoreRequest::Forget { vm: vm(2) });
+
+        // It may need the image.
+        let remove = StorageRequest::RemoveImage {
+            pool: pool(),
+            digest: Sha256::of(IMAGE),
+        };
+        assert_eq!(host.refused(remove), RefusalKind::Busy);
+        for volume in [id(101), id(201)] {
+            host.call(VolumeOp::Remove { id: volume }).unwrap();
+        }
+        if mode == HostMode::System {
+            let forget = CoreRequest::Forget { vm: vm(1) };
+            assert_eq!(host.refused(forget), RefusalKind::Busy);
+        }
+        assert!(volume.exists());
+    }
+}
+
+#[test]
 fn a_file_that_is_no_volume_is_left_alone() {
     let host = Host::new(HostMode::System);
     host.define(1);

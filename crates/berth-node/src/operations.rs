@@ -8,7 +8,7 @@ use berth_ops::{Effect, OwnVolume, Saga, SagaIn, StepRecord, StepState, VmOp, Vm
 use berth_privd_proto::{ActiveState, CoreRequest, HostRequest, UnitState, UnitVerb};
 use berth_service::{ImageSource, KeptVolume, VolumeBase, failpoint};
 use berth_spec::{DiskSource, ImageRef};
-use berth_store::{Expect, NewEvent, StoreError, Tx, Version, Versioned};
+use berth_store::{Expect, NewEvent, Record, StoreError, Tx, Version, Versioned};
 use berth_types::{Millis, Name, OperationId, UnixMillis, VmId};
 use tokio::task::JoinHandle;
 
@@ -84,8 +84,23 @@ impl Node {
         row.await?.ok_or_else(no_vm)
     }
 
+    /// Every VM whose record can be read. The others are for somebody to repair, and a request that
+    /// names one says so.
     pub async fn rows(&self) -> Result<Vec<Versioned<VmRow>>, Problem> {
-        Ok(self.deps.store.read(|tx| tx.list::<VmRow>()).await?)
+        self.readable().await
+    }
+
+    pub async fn readable<R: Record>(&self) -> Result<Vec<Versioned<R>>, Problem> {
+        let read = self.deps.store.read(|tx| tx.list_readable::<R>());
+        let (records, damaged) = read.await?;
+        for error in damaged {
+            let error = error.to_string();
+            // Somebody reads them every few seconds.
+            if self.state().damaged.insert(error.clone()) {
+                tracing::error!(%error, "leaving out a damaged record");
+            }
+        }
+        Ok(records)
     }
 
     /// `None` if somebody drives the operation already.
@@ -513,7 +528,7 @@ impl Node {
     /// Tells the grants that the VMs counted against that these are gone. Repeated until it works,
     /// because a grant would lose capacity for good.
     pub async fn release_grants(&self) -> Result<(), Problem> {
-        let buried = self.deps.store.read(|tx| tx.list::<Tombstone>()).await?;
+        let buried = self.readable::<Tombstone>().await?;
         let buried = buried.into_iter().map(|stored| stored.record);
         let mut result = Ok(());
         for tombstone in buried.filter(|tombstone| !tombstone.released) {
@@ -590,7 +605,7 @@ fn unlock(tx: &mut Tx<'_>, vm: VmId, id: OperationId) -> Result<(), StoreError> 
 }
 
 fn forget_old_operations(tx: &mut Tx<'_>) -> Result<(), StoreError> {
-    let operations = tx.list::<OperationRow>()?;
+    let (operations, _) = tx.list_readable::<OperationRow>()?;
     let finished: Vec<_> = (operations.iter())
         .filter(|stored| stored.record.operation.state != OpState::Running)
         .collect();
@@ -608,7 +623,7 @@ fn forget_old_operations(tx: &mut Tx<'_>) -> Result<(), StoreError> {
 
 fn bury(tx: &mut Tx<'_>, row: &VmRow, version: Version, now: UnixMillis) -> Result<(), StoreError> {
     tx.delete::<VmRow>(&row.id.to_string(), Expect::Version(version))?;
-    for old in tx.list::<Tombstone>()? {
+    for old in tx.list_readable::<Tombstone>()?.0 {
         if old.record.released && old.record.at.after(Tombstone::KEPT) <= now {
             tx.delete::<Tombstone>(&old.record.vm.to_string(), Expect::Any)?;
         }

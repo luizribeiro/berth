@@ -12,6 +12,8 @@ use berth_types::{Name, NodeId, Sha256};
 pub trait World: Send + Sync {
     /// Every VM of this node.
     async fn vms(&self) -> Result<Vec<Vm>, Problem>;
+    /// Fails if the node cannot read one of its VMs, because that one may use anything.
+    async fn all_vms(&self) -> Result<Vec<Vm>, Problem>;
     fn privileges(&self, who: &Principal, target: &Target) -> Result<PrivilegeSet, Problem>;
     fn pool_target(&self, pool: Name) -> Result<Target, Problem>;
     /// The policy with what the home node says about a project that was about to be deleted.
@@ -36,6 +38,11 @@ impl World for Services {
             node: self.0.node.id,
         };
         self.0.late.vms()?.list(&asking).await
+    }
+
+    async fn all_vms(&self) -> Result<Vec<Vm>, Problem> {
+        self.0.late.vms()?.records().await?;
+        self.vms().await
     }
 
     fn privileges(&self, who: &Principal, target: &Target) -> Result<PrivilegeSet, Problem> {

@@ -489,3 +489,26 @@ proptest! {
         });
     }
 }
+
+#[tokio::test]
+async fn an_unreadable_record_hides_no_other() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("db");
+    let store = Store::open(&path).unwrap();
+    let write = store.write(|tx| {
+        tx.put(&pet("ann", 2), Expect::Absent)?;
+        tx.put(&pet("rex", 4), Expect::Absent)
+    });
+    write.await.unwrap();
+    edit(&path, "UPDATE record SET body = '{}' WHERE key = 'ann'");
+    let read = store.read(|tx| tx.list_readable::<Pet>());
+    let (pets, damaged) = read.await.unwrap();
+    assert_eq!(pets.len(), 1);
+    assert_eq!(pets[0].record, pet("rex", 4));
+    assert!(damaged[0].to_string().contains("pet ann"), "{damaged:?}");
+    store.read(|tx| tx.list::<Pet>()).await.unwrap_err();
+
+    edit(&path, "UPDATE record SET schema = 3 WHERE key = 'ann'");
+    let newer = store.read(|tx| tx.list_readable::<Pet>()).await;
+    assert!(matches!(newer, Err(StoreError::NewerSchema { .. })));
+}

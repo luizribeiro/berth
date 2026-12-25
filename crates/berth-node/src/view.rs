@@ -103,6 +103,15 @@ impl Node {
             });
             row.last_stop.clone()
         });
+        conditions.extend(
+            unit.and_then(|unit| unit.damage.as_ref())
+                .map(|damage| Condition {
+                    kind: "hostRecords".into(),
+                    ok: false,
+                    message: format!("{damage}; stop and start the VM"),
+                    since: self.deps.clock.now(),
+                }),
+        );
         let status = VmStatus {
             phase: phase(&row, unit),
             desired_power: row.desired_power,

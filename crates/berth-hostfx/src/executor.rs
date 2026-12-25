@@ -458,6 +458,7 @@ impl<U: UnitManager> Executor<U> {
                 generation: Generation(0),
                 incarnation: None,
                 invocation: String::new(),
+                damage: None,
             });
             match kind {
                 UnitKind::Vmm => {
@@ -469,9 +470,13 @@ impl<U: UnitManager> Executor<U> {
             }
         }
         for state in vms.values_mut() {
-            if let Some(start) = records::read_start(&self.paths, &state.vm)? {
-                state.generation = start.generation;
-                state.incarnation = Some(start.incarnation);
+            match records::read_start(&self.paths, &state.vm) {
+                Ok(Some(start)) => {
+                    state.generation = start.generation;
+                    state.incarnation = Some(start.incarnation);
+                }
+                Ok(None) => {}
+                Err(error) => state.damage = Some(error.to_string()),
             }
         }
         Ok(vms.into_values().collect())
@@ -508,7 +513,7 @@ impl<U: UnitManager> Executor<U> {
         }
         // From here until the account is free, nothing may be given to it.
         let _lock = accounts::lock_vm_if_known(&self.paths, vm)?;
-        if let Some(volume) = storage::volumes_of(&self.paths, vm)?.first() {
+        if let Some(volume) = self.volume_of(vm)? {
             return Err(refuse(
                 RefusalKind::Busy,
                 format!("volume {volume} still belongs to VM {vm}"),
