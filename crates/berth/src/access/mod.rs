@@ -12,6 +12,8 @@ use berth_auth::{
 use berth_types::Name;
 use serde::{Serialize, de::DeserializeOwned};
 
+pub use credential::Protection;
+
 use crate::{
     app::App,
     exit::usage,

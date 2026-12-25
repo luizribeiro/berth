@@ -1,17 +1,19 @@
 //! Members of the fleet, and the keys that decide about them.
 
 mod address;
+mod authority;
 mod init;
 mod invite;
 mod revoke;
 
 use berth_api::{
-    Fleet, JoinFleet, ListQuery, NamePath, NoBody, NoPath, NoQuery, NoStatus, PutRequest, Relay,
-    RelaySpec, UnreachableNode, ops,
+    AppendChange, Fleet, JoinFleet, ListQuery, NamePath, NoBody, NoPath, NoQuery, NoStatus,
+    ProblemCode, PutRequest, Relay, RelaySpec, RosterHead, UnreachableNode, ops,
 };
+use berth_auth::{Signed, SoftwareKey};
 use berth_client::{Client, ClientError, Survey, Told};
-use berth_fleet_core::{InviteToken, Roster};
-use berth_types::{Name, NodeId};
+use berth_fleet_core::{ChainStore, InviteToken, Origin, Roster, RosterOp};
+use berth_types::{Name, NodeId, UnixMillis};
 use serde::Serialize;
 
 pub use address::FleetAddress;
@@ -49,6 +51,9 @@ pub enum Command {
     Relay(RelayCommand),
     /// Shut a lost device, token or node out at once, even when the home node is gone.
     Revoke(revoke::Revoke),
+    /// Manage the keys that decide who belongs to the fleet.
+    #[command(subcommand)]
+    Authority(authority::Command),
 }
 
 #[derive(Debug, clap::Subcommand)]
@@ -116,6 +121,7 @@ pub async fn run(app: &App, command: Command) -> anyhow::Result<()> {
         Command::Join { invite, name } => join(app, &invite, name).await,
         Command::Relay(command) => relay(app, command).await,
         Command::Revoke(options) => revoke::revoke(app, options).await,
+        Command::Authority(command) => authority::run(app, command).await,
     }
 }
 
@@ -218,6 +224,23 @@ async fn relay(app: &App, command: RelayCommand) -> anyhow::Result<()> {
     }
 }
 
+/// Signs what comes next in the chain. Checked here first, so nothing that the fleet would refuse
+/// is ever signed and sent.
+fn next_change(
+    chain: &ChainStore,
+    authority: &SoftwareKey,
+    op: RosterOp,
+) -> anyhow::Result<AppendChange> {
+    // A clock that is behind must not date the change before the one that it follows.
+    let last = chain.changes().last();
+    let last = last.map(Signed::peek_unverified).transpose()?;
+    let at = parse::now().max(last.map_or(UnixMillis(0), |change| change.at));
+    let change = chain.roster().next(op, at, Origin::Authority);
+    let change = Signed::sign(&change, authority)?;
+    chain.clone().append(change.clone())?;
+    Ok(AppendChange::Change(change))
+}
+
 /// The roster by the word of every node, because the one that answers first can be the stolen one.
 async fn survey(client: &Client) -> anyhow::Result<Survey> {
     let survey = client.survey().await.map_err(|error| {
@@ -278,6 +301,32 @@ fn refusals(survey: &Survey, told: &Told) -> Vec<Refusal> {
         output::warn(format!("{name} did not take it from this device: {reason}"));
     }
     refused
+}
+
+/// Adds a change as an authority. Signs it again when another change was faster.
+async fn decide(
+    client: &Client,
+    authority: &SoftwareKey,
+    op: &RosterOp,
+) -> anyhow::Result<RosterHead> {
+    const ATTEMPTS: usize = 3;
+    let mut attempt = 1;
+    loop {
+        let chain = client.chain().await?;
+        let change = next_change(&chain, authority, op.clone())?;
+        match client.append(&change).await {
+            Err(ClientError::Api(problem))
+                if attempt < ATTEMPTS
+                    && matches!(
+                        problem.code,
+                        ProblemCode::Conflict | ProblemCode::PreconditionFailed
+                    ) =>
+            {
+                attempt += 1;
+            }
+            appended => return Ok(appended?),
+        }
+    }
 }
 
 /// Whether anybody could reach the home node with only what the roster says.

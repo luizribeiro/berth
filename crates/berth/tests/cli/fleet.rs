@@ -400,6 +400,55 @@ async fn a_lost_device_is_revoked_without_the_home_node() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn an_authority_is_replaced_and_its_removals_stay() {
+    let home = Home::new(None);
+    let node = home.start();
+    node.ok(INIT).await;
+    node.ok(&["fleet", "revoke", "phone"]).await;
+    let spare = node.path("spare.pem");
+    let spare = spare.to_str().unwrap();
+    let args = ["fleet", "authority", "add", "spare", "--key-file", spare];
+    let printed = node.json(&[&args[..], &["--print"]].concat()).await;
+    serde_json::from_value::<AppendChange>(printed).unwrap();
+    assert_eq!(home.fleet().authorities.len(), 1);
+    node.ok(&args).await;
+    node.fails(&args, 1).await;
+    let nobody = ["fleet", "authority", "remove", "nobody"];
+    node.fails(&nobody, 4).await;
+
+    let args = [
+        "fleet",
+        "authority",
+        "remove",
+        "root",
+        "--authority-key",
+        spare,
+    ];
+    node.json(&args).await;
+    let authorities = home.fleet().authorities;
+    assert_eq!(authorities.len(), 1);
+    assert_eq!(authorities[0].name, name("spare"));
+    // In the chain, where also a node finds it that missed the tombstone.
+    let changes = home.page().changes;
+    let revoked = RosterOp::RevokeKey { id: device_id(51) };
+    let is_in_chain = |change: &Signed<_>| {
+        let change: berth_fleet_core::Change = change.peek_unverified().unwrap();
+        change.op == revoked
+    };
+    assert!(changes.iter().any(is_in_chain));
+    // The last one stays, because nobody could decide anything after it.
+    let args = [
+        "fleet",
+        "authority",
+        "remove",
+        "spare",
+        "--authority-key",
+        spare,
+    ];
+    node.fails(&args, 1).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_key_is_approved_before_it_is_sent() {
     let home = Home::new(None);
     let node = home.start();
