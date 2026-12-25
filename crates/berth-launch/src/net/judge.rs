@@ -4,7 +4,7 @@
 use std::{
     collections::HashMap,
     fs,
-    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
+    net::{Ipv4Addr, Ipv6Addr, SocketAddr},
     path::Path,
     sync::{Mutex, PoisonError},
     time::{Duration, Instant},
@@ -13,7 +13,7 @@ use std::{
 use berth_types::Reach;
 
 use super::{
-    ROUTERS,
+    RESOLVERS, ROUTERS,
     frames::{Content, Frame, Packet, Target},
     place::{Number, Place, is_group, number},
 };
@@ -28,6 +28,8 @@ pub enum Verdict {
     Refuse(Packet),
     /// Somebody asks whether the router is there.
     Pong(Packet),
+    /// A question for a resolver of the host, where passt sends it.
+    Resolve(Packet),
 }
 
 pub trait Places {
@@ -40,8 +42,6 @@ pub trait Places {
 #[derive(Debug)]
 pub struct Rules {
     pub reach: Reach,
-    /// Where passt answers for the resolvers of the host.
-    pub resolvers: Vec<IpAddr>,
     /// The ports of the guest that others may call.
     pub tcp: Vec<u16>,
     pub udp: Vec<u16>,
@@ -68,11 +68,11 @@ impl Rules {
         if number(from) == loopback || number(to) == loopback || is_group(from) {
             return Verdict::Drop;
         }
-        if self.resolvers.contains(&to) {
+        if RESOLVERS.contains(&to) {
             return match content {
                 Content::Connected { .. } => Verdict::Pass,
                 Content::Connect { to: DNS, .. } | Content::Datagram { to: DNS, .. } => {
-                    Verdict::Pass
+                    Verdict::Resolve(packet)
                 }
                 _ => Verdict::Refuse(packet),
             };
@@ -276,13 +276,14 @@ impl Callers {
 
 #[cfg(test)]
 mod tests {
+    use std::net::IpAddr;
+
     use proptest::{collection::vec, prelude::*, sample::select};
 
     use super::{super::frames::testing::*, *};
 
     const TCP: u8 = 6;
     const UDP: u8 = 17;
-    const RESOLVER: IpAddr = IpAddr::V4(super::super::RESOLVER);
 
     /// A host whose LAN is 192.168.7.0/24 and 2001:db8:7::/48, and that is 203.0.113.1 itself.
     struct World {
@@ -327,7 +328,6 @@ mod tests {
     fn rules(reach: Reach) -> Rules {
         Rules {
             reach,
-            resolvers: vec![RESOLVER],
             tcp: vec![22],
             udp: vec![5353],
         }
@@ -375,6 +375,7 @@ mod tests {
                 Verdict::Drop => "drop",
                 Verdict::Refuse(_) => "refuse",
                 Verdict::Pong(_) => "pong",
+                Verdict::Resolve(_) => "resolve",
             }
         }
     }
@@ -421,12 +422,13 @@ mod tests {
 
     #[test]
     fn the_resolver_answers_only_questions_about_names() {
-        for &reach in Reach::ALL {
+        for (&reach, to) in Reach::ALL.iter().zip(RESOLVERS.into_iter().cycle()) {
             let mut bench = Bench::new(reach);
-            let to = RESOLVER.to_string();
-            assert_eq!(bench.send(&to, TCP, &segment(5000, 53, SYN_ONLY)), "pass");
+            let to = to.to_string();
+            let connect = segment(5000, 53, SYN_ONLY);
+            assert_eq!(bench.send(&to, TCP, &connect), "resolve");
             assert_eq!(bench.send(&to, TCP, &segment(5000, 53, ACK_ONLY)), "pass");
-            assert_eq!(bench.send(&to, UDP, &datagram(5000, 53)), "pass");
+            assert_eq!(bench.send(&to, UDP, &datagram(5000, 53)), "resolve");
             // passt passes this one on as well, to a port that nobody asked for.
             assert_eq!(
                 bench.send(&to, TCP, &segment(5000, 853, SYN_ONLY)),
@@ -435,10 +437,6 @@ mod tests {
             assert_eq!(bench.send(&to, UDP, &datagram(5000, 853)), "refuse");
             assert_eq!(bench.world.refreshed, 0);
         }
-        let mut bench = Bench::new(Reach::Lan);
-        bench.rules.resolvers.clear();
-        let without = bench.send(&RESOLVER.to_string(), UDP, &datagram(5000, 53));
-        assert_eq!(without, "refuse");
     }
 
     #[test]
@@ -640,8 +638,9 @@ mod tests {
     }
 
     fn some_address() -> impl Strategy<Value = IpAddr> {
-        const KNOWN: [&str; 18] = [
+        const KNOWN: [&str; 19] = [
             "10.0.2.15",
+            "fd62:6572:7468::53",
             "10.0.2.2",
             "198.51.100.1",
             "192.168.7.9",
@@ -737,16 +736,15 @@ mod tests {
             let guest = "10.0.2.15:5353".parse().unwrap();
             bench.callers.call(Ends { caller, guest }, bench.now);
             let verdict = bench.judge(&frame);
-            if let (Verdict::Pass, Some((to, port, from))) = (verdict, passt_calls(&frame)) {
+            let called = passt_calls(&frame);
+            if let (Verdict::Pass, Some((to, port, from))) = (verdict, called) {
                 let place = bench.world.place(Target::ping(to));
                 let allowed = place.is_within(reach)
-                    || (to == RESOLVER && port == 53)
                     || (SocketAddr::new(to, port) == caller && from == guest);
                 prop_assert!(allowed, "{to} port {port} is {place:?}");
                 prop_assert_ne!(place, Place::Loopback);
-                prop_assert!(to != RESOLVER || port == 53);
-                prop_assert!(!ROUTERS.contains(&to));
-                prop_assert!(reach == Reach::All || to == RESOLVER || bench.world.refreshed == 1);
+                prop_assert!(!ROUTERS.contains(&to) && !RESOLVERS.contains(&to));
+                prop_assert!(reach == Reach::All || bench.world.refreshed == 1);
             }
             let mut out = Vec::new();
             match verdict {
@@ -757,6 +755,11 @@ mod tests {
                 Verdict::Pong(packet) => {
                     super::super::frames::pong(&frame, &packet, &mut out);
                     prop_assert!(!out.is_empty() && out.len() <= frame.len() + 4);
+                }
+                Verdict::Resolve(packet) => {
+                    prop_assert!(RESOLVERS.contains(&packet.to));
+                    let called = called.map(|(to, port, _)| (to, port));
+                    prop_assert_eq!(called, Some((packet.to, 53)));
                 }
                 Verdict::Pass | Verdict::Drop => {}
             }

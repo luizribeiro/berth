@@ -94,7 +94,8 @@ eval "$setup"
 BERTH_CONFORMANCE_SERVE=inside "$self" "$directory/inside" &
 until [ -e "$directory/inside" ] && [ -e "$directory/outside" ]; do sleep 0.05; done
 # As in user mode. Newer versions of passt cannot give up being root in a namespace with one account.
-unshare --user --map-user=1000 --map-group=1000 "$@" >&2 &
+program() { unshare --user --map-user=1000 --map-group=1000 "$@" >&2 & }
+program "$@"
 while read -r change; do
     eval "$change"
     echo done
@@ -265,6 +266,11 @@ impl Host {
         let place = if from_outside { "outside" } else { "" };
         let call = format!("{place} env {SERVE}=call \"$self\" {protocol:?} {service}");
         self.change(&call).is_ok()
+    }
+
+    /// Starts the program again, as systemd does when it has failed.
+    pub fn start_again(&mut self) -> anyhow::Result<()> {
+        self.change(r#"program "$@""#)
     }
 
     /// Runs a command on the host while the program runs.

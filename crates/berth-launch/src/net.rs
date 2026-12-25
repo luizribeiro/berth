@@ -3,6 +3,7 @@
 
 mod frames;
 mod judge;
+mod names;
 mod place;
 mod relay;
 mod routes;
@@ -23,6 +24,7 @@ use rustix::io::{FdFlags, fcntl_setfd};
 
 use self::{
     judge::{Limits, Rules},
+    names::{Names, Resolver},
     routes::Routes,
 };
 use crate::{
@@ -62,8 +64,7 @@ pub fn run(launcher: &Launcher) -> anyhow::Result<()> {
     own_files_only();
     let socket = launcher.paths.vm_socket(&launcher.vm, SocketFile::Net);
     remove_socket(&socket)?;
-    let resolv_conf = std::fs::read_to_string(RESOLV_CONF);
-    let resolvers = resolvers(&resolv_conf.unwrap_or_default());
+    let names = Names::read(Path::new(RESOLV_CONF));
     let limits = Limits::read(Path::new(FIREWALL));
     let routes = Routes::new().context("asking for the routes of this host")?;
 
@@ -73,24 +74,17 @@ pub fn run(launcher: &Launcher) -> anyhow::Result<()> {
     let mut command = launcher.command(BundleProgram::Passt)?;
     command
         .args(["--fd", &passts.as_raw_fd().to_string()])
-        .args(arguments(net, &resolvers));
+        .args(arguments(net, names.known()));
     let passt = command.spawn().context("starting passt")?;
     // Otherwise nobody would notice when passt closes it. passt also ends when `ours` is closed.
     drop(passts);
 
     let listener =
         UnixListener::bind(&socket).with_context(|| format!("binding {}", socket.display()))?;
-    relay::run(
-        &listener,
-        passt,
-        &ours,
-        rules(net, &resolvers),
-        limits,
-        routes,
-    )
+    relay::run(&listener, passt, &ours, rules(net), limits, names, routes)
 }
 
-fn rules(net: &NetProcess, resolvers: &[Resolver]) -> Rules {
+fn rules(net: &NetProcess) -> Rules {
     let ports = |protocol| {
         let forwards = net.forwards.iter();
         let forwards = forwards.filter(move |forward| forward.protocol == protocol);
@@ -98,7 +92,6 @@ fn rules(net: &NetProcess, resolvers: &[Resolver]) -> Rules {
     };
     Rules {
         reach: net.reach,
-        resolvers: resolvers.iter().map(|resolver| resolver.guest).collect(),
         tcp: ports(Protocol::Tcp),
         udp: ports(Protocol::Udp),
     }
@@ -124,32 +117,6 @@ fn check_ports(net: &NetProcess, first_free: u16) -> anyhow::Result<()> {
     }
 }
 
-/// Where the guest finds a resolver, and which one of the host that is.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Resolver {
-    guest: IpAddr,
-    host: IpAddr,
-}
-
-/// The first resolver of each address family. passt would read the file as well, and tell the guest
-/// about every resolver that is missing in its arguments.
-fn resolvers(resolv_conf: &str) -> Vec<Resolver> {
-    let server = |line: &str| {
-        let mut words = line.split_whitespace();
-        let address = (words.next()? == "nameserver").then(|| words.next())??;
-        // passt itself finds the interface of a link-local address.
-        address.split('%').next()?.parse::<IpAddr>().ok()
-    };
-    let servers: Vec<_> = resolv_conf.lines().filter_map(server).collect();
-    let first = |guest: IpAddr| {
-        let host = servers
-            .iter()
-            .find(|host| host.is_ipv4() == guest.is_ipv4());
-        host.map(|&host| Resolver { guest, host })
-    };
-    RESOLVERS.into_iter().filter_map(first).collect()
-}
-
 fn arguments(net: &NetProcess, resolvers: &[Resolver]) -> Vec<String> {
     let mut args: Vec<String> = [
         "--foreground",
@@ -167,6 +134,11 @@ fn arguments(net: &NetProcess, resolvers: &[Resolver]) -> Vec<String> {
     ]
     .map(str::to_owned)
     .into();
+    if resolvers.is_empty() {
+        // The host may find one later, and most guests never ask again whether there is one.
+        args.extend(["--dns".to_owned(), RESOLVER.to_string()]);
+    }
+    // passt reads the file as well, and tells the guest about every resolver that is missing here.
     for Resolver { guest, host } in resolvers {
         for (flag, address) in [
             ("--dns", guest),
@@ -245,31 +217,5 @@ mod tests {
                 .iter()
                 .any(|arg| arg.contains("-ports"))
         );
-    }
-
-    #[test]
-    fn the_guest_never_hears_of_the_resolvers_of_the_host() {
-        let addresses = |text| -> Vec<_> {
-            let found = resolvers(text).into_iter();
-            found.map(|found| (found.guest, found.host)).collect()
-        };
-        let v4 = |host: &str| (RESOLVER.into(), host.parse().unwrap());
-        let v6 = |host: &str| (RESOLVER6.into(), host.parse().unwrap());
-        for (text, expected) in [
-            ("", vec![]),
-            ("nameserver", vec![]),
-            ("nameserver not an address\nnameservers 192.0.2.1", vec![]),
-            (
-                "search example.org\nnameserver 127.0.0.53\noptions edns0",
-                vec![v4("127.0.0.53")],
-            ),
-            (
-                "nameserver\t192.0.2.1 # router\nnameserver 192.0.2.2\nnameserver fe80::1%eth0",
-                vec![v4("192.0.2.1"), v6("fe80::1")],
-            ),
-            ("nameserver 2001:db8::1", vec![v6("2001:db8::1")]),
-        ] {
-            assert_eq!(addresses(text), expected, "{text}");
-        }
     }
 }

@@ -12,13 +12,14 @@ use std::{
     time::Instant,
 };
 
-use anyhow::Context;
+use anyhow::{Context, bail};
 use berth_types::Reach;
 
 use super::{
     RESOLVERS, ROUTERS,
     frames::{Target, pong, refuse},
     judge::{Callers, Limits, Places, Rules, Verdict},
+    names::{Names, Question},
     place::Place,
 };
 use crate::FAILED;
@@ -131,13 +132,25 @@ impl Shared {
         mut client: &UnixStream,
         mut passt: &UnixStream,
         places: &mut impl Places,
+        names: &mut Names,
         refusals: &mut Refusals,
-    ) -> io::Result<()> {
+    ) -> io::Result<End> {
         let mut frames = Frames::new();
-        let mut answers = Vec::new();
+        let (mut answers, mut needs_new_start) = (Vec::new(), false);
         while let Some(passed) = frames.next(&mut client, |frame| {
             let now = Instant::now();
             let verdict = self.rules.judge(frame, places, &self.callers, now);
+            let verdict = match verdict {
+                Verdict::Resolve(packet) => match names.ask(packet.to, now) {
+                    Question::IsAnswered => Verdict::Pass,
+                    Question::IsLost => Verdict::Refuse(packet),
+                    Question::NeedsNewStart => {
+                        needs_new_start = true;
+                        Verdict::Drop
+                    }
+                },
+                verdict => verdict,
+            };
             let has_room = answers.len() < ANSWERS;
             match verdict {
                 Verdict::Refuse(packet) => {
@@ -149,18 +162,27 @@ impl Shared {
                     }
                 }
                 Verdict::Pong(packet) if has_room => pong(frame, &packet, &mut answers),
-                Verdict::Pong(_) | Verdict::Pass | Verdict::Drop => {}
+                Verdict::Pong(_) | Verdict::Resolve(_) | Verdict::Pass | Verdict::Drop => {}
             }
             verdict == Verdict::Pass
         })? {
+            if needs_new_start {
+                return Ok(End::NewResolvers);
+            }
             passt.write_all(passed)?;
             if !answers.is_empty() {
                 self.send(&answers);
                 answers.clear();
             }
         }
-        Ok(())
+        Ok(End::HungUp)
     }
+}
+
+/// Why nothing comes from the guest any more.
+enum End {
+    HungUp,
+    NewResolvers,
 }
 
 /// Where the guest wanted to go. Whoever wonders why a program in it finds nobody reads this in the log.
@@ -205,13 +227,14 @@ impl Drop for EndsTogether {
     }
 }
 
-/// Serves one VMM after the other for as long as passt runs.
+/// Serves one VMM after the other for as long as passt runs and asks the right resolvers.
 pub fn run(
     listener: &UnixListener,
     mut child: Child,
     passt: &UnixStream,
     rules: Rules,
     limits: Limits,
+    mut names: Names,
     mut places: impl Places,
 ) -> anyhow::Result<()> {
     let shared = Arc::new(Shared {
@@ -231,8 +254,13 @@ pub fn run(
     loop {
         let (client, _) = listener.accept().context("waiting for the VMM")?;
         *shared.client() = Some(client.try_clone()?);
-        if let Err(error) = shared.to_passt(&client, passt, &mut places, &mut refusals) {
-            eprintln!("berth-launch: the VMM hung up: {error}");
+        match shared.to_passt(&client, passt, &mut places, &mut names, &mut refusals) {
+            Ok(End::HungUp) => {}
+            // The VMM connects again, and the guest asks again.
+            Ok(End::NewResolvers) => {
+                bail!("the host has other resolvers now, so passt starts again")
+            }
+            Err(error) => eprintln!("berth-launch: the VMM hung up: {error}"),
         }
         *shared.client() = None;
     }

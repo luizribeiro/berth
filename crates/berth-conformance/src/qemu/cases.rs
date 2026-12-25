@@ -30,7 +30,8 @@ use crate::{
     net::{
         guest_answers_whoever_calls_it, guest_cannot_end_its_network,
         guest_cannot_reach_the_hosts_loopback,
-        guest_does_not_reach_what_is_behind_a_vpn_of_its_host, guest_has_a_network_before_its_host,
+        guest_does_not_reach_what_is_behind_a_vpn_of_its_host,
+        guest_finds_names_once_its_host_does, guest_has_a_network_before_its_host,
         guest_keeps_its_connections_when_the_way_is_back, guest_learns_nothing_about_its_host,
         guest_reaches_no_more_when_its_host_changes, guest_reaches_only_what_its_vm_may,
         guest_reaches_the_hosts_resolver, guest_reaches_the_internet_through_a_vpn_of_its_host,
@@ -63,6 +64,7 @@ pub fn catalogue() -> Vec<Case> {
         guest_reaches_the_hosts_resolver [],
         guest_learns_nothing_about_its_host [],
         guest_has_a_network_before_its_host [],
+        guest_finds_names_once_its_host_does [],
         guest_reaches_only_what_its_vm_may [],
         guest_reaches_no_more_when_its_host_changes [],
         guest_keeps_its_connections_when_the_way_is_back [],

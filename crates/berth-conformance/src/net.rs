@@ -7,6 +7,7 @@ use std::{
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4},
     process::Command,
     thread,
+    time::Duration,
 };
 
 use anyhow::{Context, ensure};
@@ -163,6 +164,34 @@ pub fn guest_has_a_network_before_its_host() -> anyhow::Result<()> {
     let open = guest.reaches(Protocol::Tcp, &internet)?;
     ensure!(!open.is_empty(), "the guest does not get out");
     Ok(())
+}
+
+/// The host finds a network after its VMs have started, and with that a resolver.
+pub fn guest_finds_names_once_its_host_does() -> anyhow::Result<()> {
+    let setup = Setup {
+        resolvers: &[],
+        ..Setup::default()
+    };
+    let (bench, mut host, mut guest) = network(&setup)?;
+    // Many guests ask only once, so they have to hear of it now.
+    let (_, options) = guest.lease()?.context("no address")?;
+    let resolver = (6, RESOLVER.0.octets().to_vec());
+    ensure!(options.contains(&resolver), "DHCP says {options:?}");
+    let resolver = [SocketAddr::new(RESOLVER.0.into(), DNS)];
+    let answers = guest.ask(Protocol::Udp, &resolver)?;
+    let says_no = answers.values().all(|all| all.contains(&Answer::Forbidden));
+    ensure!(says_no, "{answers:?} without a resolver");
+
+    host.change(&format!(
+        "echo nameserver {} >/etc/resolv.conf",
+        host::RESOLVER.0
+    ))?;
+    thread::sleep(Duration::from_secs(1));
+    let still = guest.ask(Protocol::Udp, &resolver);
+    ensure!(still.is_err(), "the network goes on: {still:?}");
+    host.start_again()?;
+    let mut guest = Guest::connect(&bench.socket(SocketFile::Net))?;
+    resolver_answers(&mut guest, RESOLVER.0)
 }
 
 /// Each of these with the port at which somebody listens there.
