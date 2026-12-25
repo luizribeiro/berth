@@ -168,6 +168,23 @@ pub(crate) fn drop_in(launch: &RenderedLaunch) -> String {
     )
 }
 
+/// `next`, but with every limit at least as large as in `current`.
+pub(crate) fn loosen(current: &str, next: &str) -> String {
+    let limit = |line: &str| {
+        let (name, limit) = line.split_once('=')?;
+        let limit: u64 = limit.trim_end_matches('M').parse().ok()?;
+        Some((name.to_owned(), limit))
+    };
+    let larger = |line: &str| {
+        let (name, new) = limit(line)?;
+        let mut lines = current.lines();
+        lines.find(|old| limit(old).is_some_and(|(old, limit)| old == name && limit > new))
+    };
+    next.lines()
+        .map(|line| format!("{}\n", larger(line).unwrap_or(line)))
+        .collect()
+}
+
 fn seconds(wait: Millis) -> u64 {
     wait.0.div_ceil(1000)
 }

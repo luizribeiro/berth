@@ -10,7 +10,7 @@ use crate::{
     Bundle, Env, HostError, Paths, Systemctl, UnitKind, UnitManager,
     accounts::{self, Ownership, me},
     facts, files, records,
-    render::{drop_in, relay_unit, remove_vm_units},
+    render::{drop_in, loosen, relay_unit, remove_vm_units},
     runtimes, storage,
 };
 
@@ -303,9 +303,16 @@ impl<U: UnitManager> Executor<U> {
             context: format!("creating {}", directory.display()),
             source,
         })?;
-        let (path, text) = (directory.join("berth.conf"), drop_in(launch));
+        let (path, mut text) = (directory.join("berth.conf"), drop_in(launch));
         let unread = self.unread_file(&launch.vm);
-        if files::read_text(&path)?.as_deref() != Some(&text) {
+        let current = files::read_text(&path)?;
+        if let Some(current) = current.as_ref().filter(|current| **current != text)
+            && !self.is_down(&launch.vm)?
+        {
+            // systemd applies them to what runs already, which may need what it was started with.
+            text = loosen(current, &text);
+        }
+        if current.as_ref() != Some(&text) {
             files::write_atomic(&unread, b"", 0o644)?;
             files::write_atomic(&path, text.as_bytes(), 0o644)?;
         }

@@ -1365,6 +1365,37 @@ fn units_are_reloaded_only_when_a_limit_changes() {
     );
 }
 
+/// A reload gives a unit its new limits at once, and the guest that runs has all of its memory.
+#[test]
+fn a_new_generation_takes_nothing_from_the_vm_that_runs() {
+    let host = Host::new(HostMode::System);
+    host.define(1);
+    let launch = |generation, memory, graceful| {
+        let mut launch = host.launch(1, generation);
+        launch.limits.memory_max = MiB(memory);
+        launch.stop.graceful = Millis(graceful);
+        host.apply(launch)
+    };
+    let unit = UnitKind::Vmm.name(host.paths(), &vm(1));
+    let limits = host.paths().units().join(format!("{unit}.d/berth.conf"));
+    let is_limited = |memory: &str, stop: &str| {
+        let text = std::fs::read_to_string(&limits).unwrap();
+        let has = |line: &str| text.lines().any(|found| found == line);
+        has(&format!("MemoryMax={memory}")) && has(&format!("TimeoutStopSec={stop}"))
+    };
+    host.ok(launch(1, 4096, 5_000));
+    host.ok(host.unit(1, UnitVerb::Start));
+    host.ok(launch(2, 512, 90_000));
+    assert!(is_limited("4096M", "125"));
+    host.executor.units().set(&unit, ActiveState::Deactivating);
+    host.ok(launch(3, 256, 5_000));
+    assert!(is_limited("4096M", "125"));
+
+    host.executor.units().set(&unit, ActiveState::Inactive);
+    host.ok(host.unit(1, UnitVerb::Start));
+    assert!(is_limited("256M", "40"));
+}
+
 #[test]
 fn limits_that_systemd_did_not_read_before_a_crash_are_read_later() {
     let host = Host::new(HostMode::User);
