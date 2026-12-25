@@ -119,6 +119,10 @@ pub struct CpuSpec {
     /// host has when absent.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub model: Option<CpuModel>,
+    /// Whether the guest may run VMs of its own. It may not when absent, because one that may can
+    /// reach much more of the host's kernel.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub nested: Option<bool>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

@@ -141,7 +141,7 @@ fn unknown_values_in_replies_read_as_unknown() {
 #[test]
 fn a_vm_can_require_what_only_a_newer_release_knows() {
     let mut newer = vm();
-    let require = json!({ "capabilities": ["cpu.nested", "identity.vmgenid"] });
+    let require = json!({ "capabilities": ["cpu.later", "identity.vmgenid"] });
     newer["spec"]["placement"] = json!({ "require": require });
     let list: List<Vm> = read(&json!({ "items": [vm(), newer], "unreachable": [] }));
     let require = &list.items[1].spec.placement.require;
@@ -150,7 +150,7 @@ fn a_vm_can_require_what_only_a_newer_release_knows() {
         .iter()
         .map(ToString::to_string)
         .collect();
-    assert_eq!(keys, ["identity.vmgenid", "cpu.nested"]);
+    assert_eq!(keys, ["identity.vmgenid", "cpu.later"]);
 }
 
 #[test]

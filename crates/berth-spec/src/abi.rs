@@ -13,6 +13,8 @@ use crate::canonical_json;
 pub struct GuestAbi {
     pub machine: MachineType,
     pub cpu_model: String,
+    /// Whether the CPU has what a guest needs to run VMs of its own.
+    pub nested: bool,
     pub vcpus: u16,
     pub memory: MiB,
     pub firmware: FirmwareAbi,

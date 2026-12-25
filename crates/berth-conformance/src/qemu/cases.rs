@@ -48,6 +48,7 @@ pub fn catalogue() -> Vec<Case> {
         vmm_has_every_part_that_berth_asks_for [SerialConsole],
         launcher_refuses_a_crafted_overlay [],
         vm_never_runs_with_less_than_its_launch_file_says [],
+        nested_vm_never_runs_where_the_host_has_no_nesting [],
         full_pool_pauses_the_guest [SerialConsole, Pause],
         vm_survives_its_vsock_sidecar [SerialConsole, Pause, VsockChannel],
         statistics [],
@@ -113,7 +114,37 @@ fn launcher_refuses_a_crafted_overlay() -> anyhow::Result<()> {
 fn vm_never_runs_with_less_than_its_launch_file_says() -> anyhow::Result<()> {
     // It has instructions that no other processor ever had.
     let cpu: CpuModel = "KnightsMill".parse()?;
-    let bench = QemuBench::with_cpu(Host::new()?, &Shape::small(), cpu)?;
+    let host = Host::new()?;
+    let mut facts = host.facts()?;
+    let models = facts.native.cpu_models.get_or_insert_default();
+    models.insert(cpu.to_string());
+    let shape = Shape {
+        cpu_model: cpu,
+        ..Shape::small()
+    };
+    lacks_features(&QemuBench::made_for(host, &shape, facts)?)
+}
+
+/// A guest whose owner may run VMs in it would find out much later that it has lost that.
+fn nested_vm_never_runs_where_the_host_has_no_nesting() -> anyhow::Result<()> {
+    let host = Host::new()?;
+    let mut facts = host.facts()?;
+    facts.host.nesting = true;
+    let vendor = &mut facts.host.cpu.vendor;
+    let other = if vendor == "GenuineIntel" {
+        "AuthenticAMD"
+    } else {
+        "GenuineIntel"
+    };
+    other.clone_into(vendor);
+    let shape = Shape {
+        nested: true,
+        ..Shape::small()
+    };
+    lacks_features(&QemuBench::made_for(host, &shape, facts)?)
+}
+
+fn lacks_features(bench: &QemuBench) -> anyhow::Result<()> {
     let (code, output) = bench.refused()?;
     ensure!(code == Some(1), "exit code {code:?}: {output}");
     ensure!(

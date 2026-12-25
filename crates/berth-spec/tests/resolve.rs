@@ -69,8 +69,8 @@ fn a_vm_of_which_nobody_says_anything_gets_the_documented_values() {
         (end, vm.spec.deleted_after()),
         ((OnExpire::Stop, None), None)
     );
-    assert!(vm.spec.protected());
-    assert_eq!(vm.origins.len(), 9);
+    assert!(vm.spec.protected() && !vm.spec.nested());
+    assert_eq!(vm.origins.len(), 10);
 }
 
 #[test]
@@ -236,6 +236,39 @@ fn a_patch_that_makes_no_spec_is_refused() {
         json!({ "cpu": { "vcpus": 0 } }),
     ] {
         assert!(rewrite(&vm, SpecChange::Patch(&bad), &[]).is_err(), "{bad}");
+    }
+}
+
+/// The VM would run, and only a look into the guest would tell that it lacks what somebody insisted
+/// on.
+#[test]
+fn nobody_requires_nesting_of_a_host_and_forgets_it_for_the_vm() {
+    let require = |cap: &str| json!({ "placement": { "require": { "capabilities": [cap] } } });
+    let refused = |result: Result<Completed, Vec<FieldError>>| {
+        let [error] = &result.unwrap_err()[..] else {
+            panic!("one contradiction");
+        };
+        assert_eq!(error.path, "placement.require.capabilities");
+        assert_eq!(error.code, "conflict");
+    };
+    refused(resolve(&parse(require("cpu.nested")), &[]));
+
+    let silent = resolve(&VmSpec::default(), &[]).unwrap();
+    let insists = require("cpu.nested");
+    refused(rewrite(&silent, SpecChange::Patch(&insists), &[]));
+    refused(rewrite(
+        &silent,
+        SpecChange::Put(&parse(insists.clone())),
+        &[],
+    ));
+    patch(&silent, &require("cpu.nested-off"), &[]);
+
+    let mut both = insists;
+    both["cpu"]["nested"] = true.into();
+    let nested = patch(&silent, &both, &[]);
+    for nested_again in [json!(false), Value::Null] {
+        let off = json!({ "cpu": { "nested": nested_again } });
+        refused(rewrite(&nested, SpecChange::Patch(&off), &[]));
     }
 }
 

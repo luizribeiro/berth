@@ -99,6 +99,12 @@ caps! {
     CpuModels => "cpu.models" [], "The guest sees the CPU model that the spec names.",
         lacks "cannot give a guest another CPU model than that of the host",
         instead Some("leave out cpu.model");
+    NestedOff => "cpu.nested-off" [],
+        "The guest cannot run VMs of its own, however hard it tries.",
+        lacks "cannot keep a guest from running VMs of its own",
+        instead Some("set cpu.nested to true if you trust the guest with that");
+    Nested => "cpu.nested" [], "The guest can run VMs of its own.",
+        lacks "cannot let a guest run VMs of its own", instead Some("leave out cpu.nested");
     AcpiShutdown => "stop.acpi" [], "The ACPI power button asks the guest to shut down.",
         lacks "cannot press the power button of a guest",
         instead Some("shut the guest down from inside, or force it, which is like pulling the plug");

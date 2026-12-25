@@ -85,7 +85,7 @@ async fn what_a_spec_asks_for_in_vain_is_refused_before_anything_is_made() {
             "placement.require.capabilities",
         ),
         (
-            json!({ "placement": { "require": { "capabilities": ["cpu.nested"] } } }),
+            json!({ "placement": { "require": { "capabilities": ["cpu.later"] } } }),
             "placement.require.capabilities",
         ),
     ] {
@@ -100,7 +100,7 @@ async fn what_a_spec_asks_for_in_vain_is_refused_before_anything_is_made() {
         assert_eq!(refusal.class, RefusalClass::Unsupported);
         let fields: Vec<_> = refusal.unsupported.iter().map(|why| &*why.path).collect();
         assert_eq!(fields, [field]);
-        let is_told = ["the backend fake cannot", "no capability cpu.nested"];
+        let is_told = ["the backend fake cannot", "no capability cpu.later"];
         let is_told = is_told.iter().any(|text| refusal.reason.contains(text));
         assert!(is_told, "{refusal}");
     }
@@ -507,7 +507,7 @@ fn a_vm_of_a_newer_release_stops_only_itself() {
         node.rewrite(newer, |row| {
             let definition = &mut row["definition"];
             let has = definition["has"].as_array_mut().unwrap();
-            has.push("cpu.nested".into());
+            has.push("cpu.later".into());
             let require = &mut definition["spec"]["placement"]["require"];
             require["capabilities"] = json!(["tpm"]);
         })
@@ -518,7 +518,7 @@ fn a_vm_of_a_newer_release_stops_only_itself() {
         let [condition] = &node.vm(newer).await.status.conditions[..] else {
             panic!("it should lack something");
         };
-        let texts = ["no capability tpm", "the VM has cpu.nested"];
+        let texts = ["no capability tpm", "the VM has cpu.later"];
         texts.map(|text| condition.message.contains(text))
     };
     berthd(async {

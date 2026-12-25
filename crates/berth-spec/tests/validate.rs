@@ -204,6 +204,20 @@ fn each_rule_names_the_field_that_breaks_it() {
             "placement.require.arch conflict",
         ),
         (
+            json!({
+                "cpu": { "nested": true },
+                "placement": { "require": { "capabilities": ["cpu.nested-off"] } },
+            }),
+            "placement.require.capabilities conflict",
+        ),
+        (
+            json!({
+                "cpu": { "nested": false },
+                "placement": { "require": { "capabilities": ["cpu.nested"] } },
+            }),
+            "placement.require.capabilities conflict",
+        ),
+        (
             json!({ "delegate": { "privileges": ["access.modify"] } }),
             "delegate.privileges invalid",
         ),
@@ -263,7 +277,7 @@ fn hash(spec: Value) -> berth_types::Blake3 {
 fn the_hash_of_a_spec_is_stable() {
     assert_eq!(
         hash(json!({})).to_string(),
-        "c16ac4262ad60a50b238918cb2b9dcd28236b1be083c605ebc536a1e2fdef6ea"
+        "f81a7eb595932b6532904078aeea8930b1dd21d56de98ddd68a72635c3e449c3"
     );
 }
 

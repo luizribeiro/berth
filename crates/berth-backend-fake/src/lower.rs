@@ -43,6 +43,7 @@ pub struct FakePlan {
 /// No program accepts it, so a plan of the fake can never start a VM.
 const MARKER: &str = "--berth-fake";
 const MACHINE: &str = "fake-1";
+const NESTED: &str = "nested=on";
 pub(crate) const VERSION: SemVer = SemVer::new(1, 0, 0);
 /// Below it are the devices that every machine has.
 const FIRST_DEVICE_BUS: u8 = 16;
@@ -78,6 +79,11 @@ impl FakePlan {
     pub fn writable(&self) -> impl Iterator<Item = bool> {
         let disks = self.values("disk");
         disks.map(|disk| disk.ends_with(access(false)))
+    }
+
+    /// Whether the guest may run VMs of its own.
+    pub fn nested(&self) -> bool {
+        self.args.iter().any(|arg| arg == NESTED)
     }
 
     fn values(&self, name: &str) -> impl Iterator<Item = &str> {
@@ -191,6 +197,9 @@ impl Lower for FakeLower {
         if spec.cpu_model != CpuModel::Host {
             args.push(format!("cpu={}", spec.cpu_model));
         }
+        if spec.nested {
+            args.push(NESTED.to_owned());
+        }
         let without = input.facts.native.without.iter();
         args.extend(without.map(|cap| format!("without={cap}")));
         for disk in &spec.disks {
@@ -237,6 +246,7 @@ impl Lower for FakeLower {
             abi: GuestAbi {
                 machine: machine(),
                 cpu_model: spec.cpu_model.to_string(),
+                nested: spec.nested,
                 vcpus: spec.vcpus,
                 memory: spec.memory,
                 firmware: FIRMWARE,
@@ -270,6 +280,7 @@ impl Lower for FakeLower {
         let mut abi = GuestAbi {
             machine: machine(),
             cpu_model: native.values("cpu").next().unwrap_or("host").to_owned(),
+            nested: native.nested(),
             vcpus: native.value("vcpus")?,
             memory: MiB(native.value("memory")?),
             firmware: FIRMWARE,

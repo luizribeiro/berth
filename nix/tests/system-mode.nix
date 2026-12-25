@@ -161,7 +161,7 @@ let
           shift
           case $arg in
             cpus=2,*) exec ${lib.getExe berth.packages.berth-qemu} "''${given[@]}" ;;
-            host) arg=max ;;
+            host | host,*) arg=max''${arg#host} ;;
             kvm,device=*) arg=tcg,tb-size=64 ;;
           esac
           set -- "$@" "$arg"

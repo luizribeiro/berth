@@ -18,7 +18,12 @@ impl CompleteSpec {
         let VmSpec {
             arch,
             // What has a default is asked for below, where it has a value.
-            cpu: CpuSpec { vcpus: _, model: _ },
+            cpu:
+                CpuSpec {
+                    vcpus: _,
+                    model: _,
+                    nested: _,
+                },
             memory: MemorySpec { mib: _ },
             firmware:
                 FirmwareSpec {
@@ -67,6 +72,7 @@ impl CompleteSpec {
             vcpus: self.vcpus(),
             memory: self.memory(),
             cpu_model: self.cpu_model(),
+            nested: self.nested(),
             firmware: *kind,
         });
         for (name, disk) in disks {
@@ -129,6 +135,7 @@ impl ResolvedVmSpec {
             arch,
             vcpus,
             cpu_model,
+            nested,
             memory,
             firmware,
             nvram: _,
@@ -144,6 +151,7 @@ impl ResolvedVmSpec {
             vcpus: *vcpus,
             memory: *memory,
             cpu_model,
+            nested: *nested,
             firmware: *firmware,
         });
         // Whether it is more than that follows from where the disks come from, which nobody sees here
@@ -187,6 +195,7 @@ struct Hardware<'a> {
     vcpus: u16,
     memory: MiB,
     cpu_model: &'a CpuModel,
+    nested: bool,
     firmware: FirmwareKind,
 }
 
@@ -216,6 +225,13 @@ fn hardware(hardware: &Hardware<'_>) -> Needs {
             needs.cpu_model = Some(model.to_string());
         }
     }
+    // Nobody gets nesting without a word, so whoever cannot keep it away has to say so.
+    let nesting = if hardware.nested {
+        Cap::Nested
+    } else {
+        Cap::NestedOff
+    };
+    needs.ask(nesting, "cpu.nested");
     needs
 }
 
@@ -291,6 +307,11 @@ mod tests {
                 "cpu.model",
             ),
             (
+                json!({ "cpu": { "nested": true } }),
+                Cap::Nested,
+                "cpu.nested",
+            ),
+            (
                 json!({ "runStrategy": "rerunOnFailure" }),
                 Cap::GuestShutdownEvent,
                 "runStrategy",
@@ -316,6 +337,27 @@ mod tests {
                 .map(|(cap, field)| (*cap, field.as_str()))
                 .collect();
             assert_eq!(more, [(cap, field)]);
+        }
+    }
+
+    #[test]
+    fn a_vm_asks_for_nesting_or_for_the_promise_that_there_is_none() {
+        for (spec, asked, other) in [
+            (json!({}), Cap::NestedOff, Cap::Nested),
+            (
+                json!({ "cpu": { "nested": false } }),
+                Cap::NestedOff,
+                Cap::Nested,
+            ),
+            (
+                json!({ "cpu": { "nested": true } }),
+                Cap::Nested,
+                Cap::NestedOff,
+            ),
+        ] {
+            let needs = needs(spec);
+            assert_eq!(needs.caps[&asked], "cpu.nested");
+            assert!(!needs.caps.contains_key(&other) && !needs.wishes.contains_key(&other));
         }
     }
 

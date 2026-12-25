@@ -25,6 +25,8 @@ pub struct ResolvedVmSpec {
     pub arch: Arch,
     pub vcpus: u16,
     pub cpu_model: CpuModel,
+    /// Whether the guest may run VMs of its own.
+    pub nested: bool,
     pub memory: MiB,
     pub firmware: FirmwareKind,
     pub nvram: VolumeId,

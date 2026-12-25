@@ -100,7 +100,7 @@ pub fn spec(arch: Arch) -> impl Strategy<Value = ResolvedVmSpec> {
         option::of(1u8..4),
     );
     let cpu = prop_oneof![Just(CpuModel::Host), Just(named_cpu())];
-    let shape = (1u16..=64, cpu, 128u64..=65536, 1u64..100);
+    let shape = (1u16..=64, cpu, any::<bool>(), 128u64..=65536, 1u64..100);
     let devices = (
         names(0..6),
         vec(disk, 6),
@@ -113,7 +113,7 @@ pub fn spec(arch: Arch) -> impl Strategy<Value = ResolvedVmSpec> {
     let granted = any::<u32>();
     (shape, devices, seed, granted).prop_map(move |(shape, devices, seed, granted)| {
         let (smbios, vmgenid, mac) = seed;
-        let (vcpus, cpu_model, memory, generation) = shape;
+        let (vcpus, cpu_model, nested, memory, generation) = shape;
         let (disk_names, disks, nic, forwards, nvram, seed) = devices;
         let nic = nic.map(|name| ResolvedNic {
             slot: DeviceSlot::nic(&name),
@@ -133,6 +133,7 @@ pub fn spec(arch: Arch) -> impl Strategy<Value = ResolvedVmSpec> {
             arch,
             vcpus,
             cpu_model,
+            nested,
             memory: MiB(memory),
             firmware: FirmwareKind::Uefi,
             nvram,
@@ -247,6 +248,7 @@ pub fn audit<L: Lower>(
     ensure(
         abi.vcpus == spec.vcpus
             && abi.cpu_model == spec.cpu_model.to_string()
+            && abi.nested == spec.nested
             && abi.memory == spec.memory
             && abi.macs == identity.macs
             && abi.disk_serials == identity.disk_serials
@@ -290,6 +292,7 @@ pub fn example(arch: Arch) -> ResolvedVmSpec {
         arch,
         vcpus: 2,
         cpu_model: CpuModel::Host,
+        nested: false,
         memory: MiB(2048),
         firmware: FirmwareKind::Uefi,
         nvram: volume(100),
@@ -319,6 +322,7 @@ pub fn example(arch: Arch) -> ResolvedVmSpec {
 /// asked about the rest. Fails if it can have no VM at all.
 pub fn offered(offer: &Offer) -> Result<ResolvedVmSpec, Rejections> {
     let mut spec = example(offer.arch);
+    spec.nested = offer.has(Cap::NestedOff).is_err();
     let limits = &offer.limits;
     spec.vcpus = spec.vcpus.min(limits.max_vcpus);
     spec.memory = spec.memory.min(limits.max_memory);
@@ -381,6 +385,7 @@ fn variations(spec: &ResolvedVmSpec, cpu: &CpuModel) -> Vec<Variation> {
         arch: _,
         vcpus: _,
         cpu_model: _,
+        nested: _,
         memory: _,
         // There is one kind, so it has no other value.
         firmware: _,
@@ -457,6 +462,7 @@ fn variations(spec: &ResolvedVmSpec, cpu: &CpuModel) -> Vec<Variation> {
             vmm,
             with(spec, |spec| spec.cpu_model.clone_from(cpu)),
         ),
+        ("nested", vmm, with(spec, |spec| spec.nested = !spec.nested)),
         (
             "nvram",
             host,

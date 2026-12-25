@@ -28,6 +28,7 @@ pub mod built_in {
 
     pub const VCPUS: u16 = 2;
     pub const CPU_MODEL: CpuModel = CpuModel::Host;
+    pub const NESTED: bool = false;
     pub const MEMORY: MiB = MiB(2048);
     pub const RUN_STRATEGY: RunStrategy = RunStrategy::RerunOnFailure;
     pub const GRACEFUL_TIMEOUT_SECONDS: u32 = 90;
@@ -119,6 +120,11 @@ impl CompleteSpec {
 
     pub fn cpu_model(&self) -> &CpuModel {
         self.0.cpu.model.as_ref().unwrap_or(&built_in::CPU_MODEL)
+    }
+
+    /// Whether the guest may run VMs of its own.
+    pub fn nested(&self) -> bool {
+        self.0.cpu.nested.unwrap_or(built_in::NESTED)
     }
 
     pub fn memory(&self) -> MiB {
@@ -408,6 +414,7 @@ trait EachField {
 fn each_field<E: EachField>(each: &mut E) -> ControlFlow<E::Break> {
     each.field(path::VCPUS, |spec| &mut spec.cpu.vcpus)?;
     each.field(path::CPU_MODEL, |spec| &mut spec.cpu.model)?;
+    each.field(path::NESTED, |spec| &mut spec.cpu.nested)?;
     each.field(path::MEMORY, |spec| &mut spec.memory.mib)?;
     each.field(path::NICS, |spec| &mut spec.nics)?;
     each.field(path::RUN_STRATEGY, |spec| &mut spec.run_strategy)?;
@@ -423,6 +430,7 @@ fn each_field<E: EachField>(each: &mut E) -> ControlFlow<E::Break> {
 mod path {
     pub const VCPUS: &str = "cpu.vcpus";
     pub const CPU_MODEL: &str = "cpu.model";
+    pub const NESTED: &str = "cpu.nested";
     pub const MEMORY: &str = "memory.mib";
     pub const NICS: &str = "nics";
     pub const RUN_STRATEGY: &str = "runStrategy";
@@ -588,7 +596,11 @@ impl Fill<'_> {
 /// whether it has a default. One that has is in [`each_field`] too.
 fn fill(mut spec: VmSpec, origins: Origins, asker: Asker, levels: &[Level<'_>]) -> Completed {
     let VmSpec {
-        cpu: CpuSpec { vcpus, model },
+        cpu: CpuSpec {
+            vcpus,
+            model,
+            nested,
+        },
         memory: MemorySpec { mib },
         nics,
         run_strategy,
@@ -615,6 +627,7 @@ fn fill(mut spec: VmSpec, origins: Origins, asker: Asker, levels: &[Level<'_>]) 
     let mut fill = Fill { levels, origins };
     fill.field(path::VCPUS, vcpus, |_| None, built_in::VCPUS);
     fill.field(path::CPU_MODEL, model, |_| None, built_in::CPU_MODEL);
+    fill.field(path::NESTED, nested, |_| None, built_in::NESTED);
     fill.field(path::MEMORY, mib, |_| None, built_in::MEMORY);
     fill.field(path::NICS, nics, |_| None, built_in::nics());
     let strategy = built_in::RUN_STRATEGY;

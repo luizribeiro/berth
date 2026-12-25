@@ -5,6 +5,7 @@ use std::{
 };
 
 use berth_auth::GUEST_GRANTABLE;
+use berth_caps::Cap;
 use berth_types::{Blake3, GiB, MiB, Name, NetworkName, OnExpire};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -420,6 +421,20 @@ fn placement(spec: &VmSpec, placement: &PlacementSpec, issues: &mut Issues) {
             "placement.require.arch",
             code::CONFLICT,
             format!("the VM is {own}"),
+        );
+    }
+    // Only a complete spec says for certain whether the guest may run VMs.
+    let excluded = spec.cpu.nested.map(|nested| match nested {
+        true => (Cap::NestedOff, "cpu.nested is true"),
+        false => (Cap::Nested, "cpu.nested is not true"),
+    });
+    if let Some((cap, why)) = excluded
+        && placement.require.capabilities.contains(&cap.into())
+    {
+        issues.add(
+            "placement.require.capabilities",
+            code::CONFLICT,
+            format!("{cap}: {why}"),
         );
     }
 }

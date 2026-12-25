@@ -1,6 +1,6 @@
 ---
 source: crates/berth-backend-qemu/tests/lowering.rs
-expression: "render(&\nlower(&\n{\n    let mut spec = bare(); spec.cpu_model = CpuModel::Named(\"EPYC-v4\".into());\n    spec.vcpus = 16; spec.memory = MiB(65536); spec\n}))"
+expression: "render(&\nlower(&\n{\n    let mut spec = bare(); spec.cpu_model = \"EPYC-v4\".parse().unwrap();\n    spec.vcpus = 16; spec.memory = MiB(65536); spec\n}))"
 ---
 -name guest=00000000-0001-7101-8101-010101010101,debug-threads=on
 -nodefaults
@@ -11,7 +11,7 @@ expression: "render(&\nlower(&\n{\n    let mut spec = bare(); spec.cpu_model = C
 -add-fd fd=<kvm>,set=<kvm>
 -accel kvm,device=/dev/fdset/<kvm>
 -machine pc-q35-11.1,memory-backend=ram,pflash0=firmware,pflash1=nvram,smm=off,hpet=off,vmport=off,dump-guest-core=off
--cpu EPYC-v4,enforce=on
+-cpu EPYC-v4,svm=off,vmx=off,enforce=on
 -smp cpus=16,sockets=1,cores=16,threads=1
 -m size=65536M
 -object {"id":"ram","qom-type":"memory-backend-memfd","share":true,"size":68719476736}
@@ -48,4 +48,4 @@ fd 6: Listener { socket: Qmp }
 fd 7: Listener { socket: Events }
 fd 8: Listener { socket: Serial }
 LaunchLimits { memory_max: MiB(66368), tasks_max: 272, nofile: 4096, cpu_weight: 100 }
-AbiPin { backend: "qemu", machine: MachineType("pc-q35-11.1"), platform_rev: 1, digest: Blake3(08775566eed78981a7d9f1cf2007e58f422694356da3424b962c03184e6c9e22) }
+AbiPin { backend: "qemu", machine: MachineType("pc-q35-11.1"), platform_rev: 1, digest: Blake3(2b8a4a92b65f2772e6d01169d191ff9477e040aaf214ab5e6ddde47dace59db6) }

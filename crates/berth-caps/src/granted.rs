@@ -100,10 +100,10 @@ mod tests {
 
     #[test]
     fn what_a_newer_release_granted_stays_written_down() {
-        let json = r#"["stop.acpi","cpu.nested"]"#;
+        let json = r#"["stop.acpi","cpu.later"]"#;
         let granted: Granted = serde_json::from_str(json).unwrap();
         assert_eq!(granted.caps, [Cap::AcpiShutdown].into());
-        assert_eq!(granted.unknown, ["cpu.nested".to_owned()].into());
+        assert_eq!(granted.unknown, ["cpu.later".to_owned()].into());
         assert_eq!(serde_json::to_string(&granted).unwrap(), json);
     }
 

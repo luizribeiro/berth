@@ -776,7 +776,7 @@ struct RawVm(Value);
 
 impl Record for RawVm {
     const KIND: &'static str = "vm";
-    const SCHEMA: u16 = 4;
+    const SCHEMA: u16 = 5;
 
     fn key(&self) -> String {
         self.0["id"].as_str().unwrap().to_owned()

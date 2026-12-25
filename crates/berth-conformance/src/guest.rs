@@ -4,8 +4,10 @@
 //! It counts its boots in an NVRAM variable, says `berth guest, boot N`, and then obeys single
 //! letters: `?` says it again, `p` powers off, `r` resets, `c` reports a crash, `h` stops reacting to
 //! anything, and `W` writes a sector of its disk and says `W` when it is written. `D` writes to the end
-//! of every disk, and answers with `D`, a `+` for each that took it and a `-` for each other one. It
-//! powers off when somebody presses the power button, and echoes everything else.
+//! of every disk, and answers with `D`, a `+` for each that took it and a `-` for each other one. `V`
+//! answers with `V` and four of these: whether the CPU says that it has the virtualization of AMD and
+//! that of Intel, and whether each can be switched on. It powers off when somebody presses the power
+//! button, and echoes everything else.
 //!
 //! The machine code is written out, so that the runner needs no assembler.
 
@@ -20,8 +22,9 @@ pub const CRASH: u8 = b'c';
 pub const HANG: u8 = b'h';
 pub const WRITE: u8 = b'W';
 pub const WRITE_EVERYWHERE: u8 = b'D';
-pub const WRITTEN: char = '+';
-pub const NOT_WRITTEN: char = '-';
+pub const VIRTUALIZATION: u8 = b'V';
+pub const YES: char = '+';
+pub const NO: char = '-';
 
 const VARIABLE: &str = "BerthBoots";
 const VENDOR: [u8; 16] = *b"berth-conformanc";
@@ -150,6 +153,7 @@ fn code(pvpanic: PciAddr, bridge: PciAddr) -> Vec<u8> {
         (HANG, "hang"),
         (WRITE, "write"),
         (WRITE_EVERYWHERE, "write everywhere"),
+        (VIRTUALIZATION, "virtualization"),
     ] {
         code.op("cmp al, letter", &[0x3c, letter]);
         code.to("je label", &[0x0f, 0x84], label);
@@ -195,6 +199,9 @@ fn code(pvpanic: PciAddr, bridge: PciAddr) -> Vec<u8> {
     code.label("write everywhere");
     write_everywhere(&mut code);
     code.to("jmp wait", &[0xe9], "wait");
+
+    code.label("virtualization");
+    virtualization(&mut code);
 
     code.label("put");
     code.op("push rax", &[0x50]);
@@ -281,8 +288,8 @@ fn write_sector(code: &mut Code) {
 
 /// Firmware connects only what it may boot from, so the guest connects the rest itself.
 fn write_everywhere(code: &mut Code) {
-    const PLUS: u8 = WRITTEN as u8;
-    const MINUS: u8 = NOT_WRITTEN as u8;
+    const PLUS: u8 = YES as u8;
+    const MINUS: u8 = NO as u8;
     // With the kind of search in ecx and the protocol in rdx. The number of handles ends up in r14,
     // and the list of them in r13.
     let find = |code: &mut Code| {
@@ -354,6 +361,96 @@ fn write_everywhere(code: &mut Code) {
     code.to("call put", &[0xe8], "put");
     // The firmware switches interrupts on again.
     code.op("cli", &[0xfa]);
+}
+
+/// Asks the CPU, and then does not believe it. Nothing but a fault says that a feature is really gone,
+/// so the guest needs a handler for those, in a table of its own on the stack.
+fn virtualization(code: &mut Code) {
+    // Says yes unless the zero flag is set.
+    let say = |code: &mut Code| code.to("call say", &[0xe8], "say");
+    let works = |code: &mut Code, told: &'static str, no: &'static str| {
+        code.op("test rsp, rsp (not zero)", &[0x48, 0x85, 0xe4]);
+        code.to("jmp told", &[0xe9], told);
+        code.label(no);
+        code.op("xor eax, eax (zero)", &[0x31, 0xc0]);
+        code.label(told);
+        say(code);
+    };
+
+    code.op("push rbx", &[0x53]);
+    code.op("sub rsp, 0x100", &[0x48, 0x81, 0xec, 0, 1, 0, 0]);
+    code.op("mov al, letter", &[0xb0, VIRTUALIZATION]);
+    code.to("call put", &[0xe8], "put");
+    code.op("mov eax, 0x80000001", &[0xb8, 1, 0, 0, 0x80]);
+    code.op("cpuid; test cl, SVM", &[0x0f, 0xa2, 0xf6, 0xc1, 1 << 2]);
+    say(code);
+    code.op("mov eax, 1", &[0xb8, 1, 0, 0, 0]);
+    code.op("cpuid; test cl, VMX", &[0x0f, 0xa2, 0xf6, 0xc1, 1 << 5]);
+    say(code);
+
+    // The gate of exception 13. The first ones are never used, so the registers go there.
+    code.to("lea rax, [fault]", &[0x48, 0x8d, 0x05], "fault");
+    code.op(
+        "mov [rsp+0xd0], ax",
+        &[0x66, 0x89, 0x84, 0x24, 0xd0, 0, 0, 0],
+    );
+    code.op("mov [rsp+0xd2], cs", &[0x8c, 0x8c, 0x24, 0xd2, 0, 0, 0]);
+    code.op(
+        "mov word [rsp+0xd4], 0x8e00 (interrupt gate)",
+        &[0x66, 0xc7, 0x84, 0x24, 0xd4, 0, 0, 0, 0, 0x8e],
+    );
+    code.op("shr rax, 16", &[0x48, 0xc1, 0xe8, 16]);
+    code.op(
+        "mov [rsp+0xd6], ax",
+        &[0x66, 0x89, 0x84, 0x24, 0xd6, 0, 0, 0],
+    );
+    code.op("shr rax, 16", &[0x48, 0xc1, 0xe8, 16]);
+    code.op("mov [rsp+0xd8], eax", &[0x89, 0x84, 0x24, 0xd8, 0, 0, 0]);
+    code.op(
+        "mov dword [rsp+0xdc], 0",
+        &[0xc7, 0x84, 0x24, 0xdc, 0, 0, 0, 0, 0, 0, 0],
+    );
+    code.op("sidt [rsp]", &[0x0f, 0x01, 0x0c, 0x24]);
+    code.op(
+        "mov word [rsp+0x10], 0xdf",
+        &[0x66, 0xc7, 0x44, 0x24, 0x10, 0xdf, 0],
+    );
+    code.op("mov [rsp+0x12], rsp", &[0x48, 0x89, 0x64, 0x24, 0x12]);
+    code.op("lidt [rsp+0x10]", &[0x0f, 0x01, 0x5c, 0x24, 0x10]);
+
+    code.to("lea r15, [no svm]", &[0x4c, 0x8d, 0x3d], "no svm");
+    code.op("mov ecx, EFER", &[0xb9, 0x80, 0, 0, 0xc0]);
+    code.op("rdmsr; mov esi, eax", &[0x0f, 0x32, 0x89, 0xc6]);
+    code.op("or eax, SVME", &[0x0d, 0, 0x10, 0, 0]);
+    code.op("wrmsr", &[0x0f, 0x30]);
+    code.op("mov eax, esi; wrmsr", &[0x89, 0xf0, 0x0f, 0x30]);
+    works(code, "svm told", "no svm");
+
+    code.to("lea r15, [no vmx]", &[0x4c, 0x8d, 0x3d], "no vmx");
+    code.op("mov rsi, cr4", &[0x0f, 0x20, 0xe6]);
+    code.op("mov rax, rsi", &[0x48, 0x89, 0xf0]);
+    code.op("or rax, VMXE", &[0x48, 0x0d, 0, 0x20, 0, 0]);
+    code.op("mov cr4, rax", &[0x0f, 0x22, 0xe0]);
+    code.op("mov cr4, rsi", &[0x0f, 0x22, 0xe6]);
+    works(code, "vmx told", "no vmx");
+
+    code.op("lidt [rsp]", &[0x0f, 0x01, 0x1c, 0x24]);
+    code.op("mov al, '\\n'", &[0xb0, b'\n']);
+    code.to("call put", &[0xe8], "put");
+    code.op("add rsp, 0x100", &[0x48, 0x81, 0xc4, 0, 1, 0, 0]);
+    code.op("pop rbx", &[0x5b]);
+    code.to("jmp wait", &[0xe9], "wait");
+
+    // Goes on at r15.
+    code.label("fault");
+    code.op("add rsp, 8 (error code)", &[0x48, 0x83, 0xc4, 8]);
+    code.op("mov [rsp], r15", &[0x4c, 0x89, 0x3c, 0x24]);
+    code.op("iretq", &[0x48, 0xcf]);
+
+    code.label("say");
+    code.op("setnz al; add al, al", &[0x0f, 0x95, 0xc0, 0x00, 0xc0]);
+    code.op("neg al; add al, '-'", &[0xf6, 0xd8, 0x04, NO as u8]);
+    code.to("jmp put", &[0xe9], "put");
 }
 
 fn put(image: &mut [u8], at: usize, bytes: &[u8]) {

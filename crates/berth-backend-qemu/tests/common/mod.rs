@@ -43,6 +43,7 @@ pub fn bare() -> ResolvedVmSpec {
         arch: Arch::X86_64,
         vcpus: 2,
         cpu_model: CpuModel::Host,
+        nested: false,
         memory: MiB(2048),
         firmware: FirmwareKind::Uefi,
         nvram: volume(0),

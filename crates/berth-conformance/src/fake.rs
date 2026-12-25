@@ -123,6 +123,7 @@ impl Bench for FakeBench {
                 runs: AtomicBool::new(false),
                 hangs: AtomicBool::new(false),
                 disks: plan.writable().collect(),
+                nested: plan.nested(),
             }),
             streams: BTreeMap::new(),
         };
@@ -138,6 +139,8 @@ struct Guest {
     hangs: AtomicBool,
     /// Whether it may write to each of them.
     disks: Vec<bool>,
+    /// Whether it may run VMs of its own.
+    nested: bool,
 }
 
 impl Guest {
@@ -151,13 +154,10 @@ impl Guest {
     }
 
     fn write_everywhere(&self) -> String {
-        let answers = self.disks.iter().map(|writable| {
-            if *writable {
-                guest::WRITTEN
-            } else {
-                guest::NOT_WRITTEN
-            }
-        });
+        let answers = self
+            .disks
+            .iter()
+            .map(|writable| if *writable { guest::YES } else { guest::NO });
         let letter = char::from(guest::WRITE_EVERYWHERE);
         std::iter::once(letter)
             .chain(answers)
@@ -176,6 +176,9 @@ impl Guest {
             let answer = match byte[0] {
                 guest::HELLO => format!("{}{boots}\n", guest::GREETING).into_bytes(),
                 guest::WRITE_EVERYWHERE => self.write_everywhere().into_bytes(),
+                // As on a host of AMD.
+                guest::VIRTUALIZATION if self.nested => b"V+-+-\n".to_vec(),
+                guest::VIRTUALIZATION => b"V----\n".to_vec(),
                 letter => vec![letter],
             };
             if console.write_all(&answer).is_err() {

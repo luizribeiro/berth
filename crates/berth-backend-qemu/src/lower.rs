@@ -30,8 +30,13 @@ const PLATFORM_REV: u16 = 1;
 /// Parts of `-machine` that are the same for every VM.
 pub(crate) const MACHINE_OPTIONS: [&str; 4] =
     ["smm=off", "hpet=off", "vmport=off", "dump-guest-core=off"];
-/// Of a named CPU model. Otherwise the guest silently gets fewer features on a host that lacks some.
+/// Of a CPU that has to have something. Otherwise the guest silently gets fewer features on a host that
+/// lacks some.
 pub(crate) const ENFORCE: &str = "enforce=on";
+/// What AMD and Intel call the part of a CPU that runs VMs. KVM does not only hide it from a guest whose
+/// CPU lacks it: switching it on is then a fault, as it is on a CPU without it.
+pub(crate) const NO_NESTING: [&str; 2] = ["svm=off", "vmx=off"];
+pub(crate) const NESTING: [&str; 2] = ["svm=on", "vmx=on"];
 /// Arguments that are the same for every VM.
 pub(crate) const FIXED: [(&str, &str); 5] = [
     ("-rtc", "base=utc,driftfix=slew"),
@@ -96,6 +101,8 @@ impl NativePlan for QemuArgv {
         let decided = [
             Cap::BootOrder,
             Cap::CpuModels,
+            Cap::Nested,
+            Cap::NestedOff,
             Cap::SmbiosIdentity,
             Cap::VmGenId,
         ];
@@ -105,7 +112,7 @@ impl NativePlan for QemuArgv {
 
 /// Only what this file does and a conformance case has shown. A capability that is not here is
 /// refused, which costs its user a sentence.
-const CAPS: [Cap; 17] = [
+const CAPS: [Cap; 19] = [
     Cap::BootUefi,
     Cap::PersistentNvram,
     Cap::SerialConsole,
@@ -116,6 +123,8 @@ const CAPS: [Cap; 17] = [
     Cap::DiskOverlay,
     Cap::BootOrder,
     Cap::CpuModels,
+    Cap::NestedOff,
+    Cap::Nested,
     Cap::AcpiShutdown,
     Cap::Pause,
     Cap::Reset,
@@ -138,6 +147,11 @@ impl Lower for QemuLower {
     fn declared(facts: &PlatformFacts<QemuFacts>) -> CapReport {
         let mut report = CapReport::new(CAPS.into(), facts.limits);
         report.blocked = blocked(facts);
+        if !facts.host.nesting {
+            let what = "nested virtualization (the parameter nested of KVM's module is off)";
+            let lacks = Unavailability::KernelLacks(what.to_owned());
+            report.unavailable.insert(Cap::Nested, lacks);
+        }
         match &facts.native.cpu_models {
             Some(models) if models.is_empty() => {
                 let what = "CPU model that this host can provide in full".to_owned();
@@ -165,7 +179,7 @@ impl Lower for QemuLower {
         let mut argv = Argv::default();
         argv.process(spec);
         argv.board();
-        argv.cpu(spec);
+        argv.cpu(spec, &input.facts.host);
         argv.memory(spec);
         if let Some(uuid) = spec.smbios_uuid() {
             argv.option("-uuid", uuid.to_string());
@@ -214,6 +228,14 @@ fn memory_max(spec: &ResolvedVmSpec) -> MiB {
     let page_tables = spec.memory.0.div_ceil(256);
     let vcpus = 4 * u64::from(spec.vcpus);
     MiB(spec.memory.0 + page_tables + MEMORY_OVERHEAD.0 + vcpus)
+}
+
+fn nesting(host: &HostFacts) -> &'static str {
+    let [amd, intel] = NESTING;
+    match host.cpu.vendor.as_str() {
+        "AuthenticAMD" | "HygonGenuine" => amd,
+        _ => intel,
+    }
 }
 
 /// Why this host runs no VM at all, whatever its spec says.
@@ -386,13 +408,18 @@ impl Argv {
         );
     }
 
-    fn cpu(&mut self, spec: &ResolvedVmSpec) {
+    fn cpu(&mut self, spec: &ResolvedVmSpec, host: &HostFacts) {
         let vcpus = spec.vcpus;
-        let cpu = match &spec.cpu_model {
-            CpuModel::Host => "host".to_owned(),
-            model => format!("{model},{ENFORCE}"),
-        };
-        self.option("-cpu", cpu);
+        let mut cpu = vec![spec.cpu_model.to_string()];
+        if spec.nested {
+            cpu.push(nesting(host).to_owned());
+        } else {
+            cpu.extend(NO_NESTING.map(str::to_owned));
+        }
+        if spec.nested || spec.cpu_model != CpuModel::Host {
+            cpu.push(ENFORCE.to_owned());
+        }
+        self.option("-cpu", cpu.join(","));
         self.option(
             "-smp",
             format!("cpus={vcpus},sockets=1,cores={vcpus},threads=1"),
@@ -693,6 +720,7 @@ fn abi(spec: &ResolvedVmSpec) -> GuestAbi {
     GuestAbi {
         machine: machine(),
         cpu_model: spec.cpu_model.to_string(),
+        nested: spec.nested,
         vcpus: spec.vcpus,
         memory: spec.memory,
         firmware: FIRMWARE,

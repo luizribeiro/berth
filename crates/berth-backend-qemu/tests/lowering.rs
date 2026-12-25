@@ -143,6 +143,7 @@ golden! {
         spec.memory = MiB(65536);
         spec
     },
+    golden_nested: ResolvedVmSpec { nested: true, ..bare() },
 }
 
 #[test]
@@ -184,6 +185,35 @@ fn a_host_without_usable_cpu_models_only_loses_the_named_ones() {
         let cpu = Need::Cap(Cap::CpuModels);
         assert_eq!(refused(&spec, &facts), [("cpu.model".to_owned(), cpu)]);
     }
+}
+
+/// The host decides which of the two names the CPU's virtualization has.
+#[test]
+fn a_guest_gets_nesting_only_if_its_spec_says_so() {
+    let mut facts = facts();
+    let cpu = |spec: &ResolvedVmSpec, facts: &PlatformFacts<QemuFacts>| {
+        let plan = props::audit::<QemuLower>(&LowerInput { spec, facts });
+        let args = plan.unwrap().unwrap().native.args;
+        let flag = args.iter().position(|arg| print(arg) == "-cpu").unwrap();
+        print(&args[flag + 1])
+    };
+    let off = "host,svm=off,vmx=off";
+    let nested = ResolvedVmSpec {
+        nested: true,
+        ..bare()
+    };
+    for (vendor, on) in [
+        ("AuthenticAMD", "host,svm=on,enforce=on"),
+        ("GenuineIntel", "host,vmx=on,enforce=on"),
+    ] {
+        facts.host.cpu.vendor = vendor.into();
+        assert_eq!((&*cpu(&bare(), &facts), &*cpu(&nested, &facts)), (off, on));
+    }
+
+    facts.host.nesting = false;
+    assert_eq!(cpu(&bare(), &facts), off);
+    let need = Need::Cap(Cap::Nested);
+    assert_eq!(refused(&nested, &facts), [("cpu.nested".to_owned(), need)]);
 }
 
 #[test]
@@ -306,6 +336,11 @@ fn readback_sees_a_wrong_rendering() {
         ("monitor-qmp", "secret"),
         ("-rtc", "-fw_cfg"),
         ("cores=2", "cores=1"),
+        ("host,svm=off,vmx=off", "host"),
+        ("svm=off", "svm=on"),
+        (",vmx=off", ""),
+        ("vmx=off", "vmx=on"),
+        ("vmx=off", "vmx=off,enforce=on"),
         ("size=2048M", "size=1024M"),
         ("smm=off", "smm=on"),
         ("hpet=off,", ""),
@@ -321,7 +356,14 @@ fn readback_sees_a_wrong_rendering() {
 
     let mut spec = bare();
     spec.cpu_model = "EPYC-v4".parse().unwrap();
-    let wrong = change(&lower(&spec).native, "enforce=on", "enforce=off");
+    let named = lower(&spec).native;
+    let mut spec = bare();
+    spec.nested = true;
+    let nested = lower(&spec).native;
+    for (plan, to) in [(&named, "enforce=off"), (&nested, "vmx=on")] {
+        QemuLower::readback(&change(plan, "enforce=on", to)).unwrap_err();
+    }
+    let wrong = change(&nested, ",enforce=on", "");
     QemuLower::readback(&wrong).unwrap_err();
 }
 

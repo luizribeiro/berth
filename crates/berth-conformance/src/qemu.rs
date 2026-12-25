@@ -23,7 +23,7 @@ use berth_lower::{LaunchPlan, Lower, LowerInput, RuntimeView, SocketFile, native
 use berth_privd_proto::{
     BundleProgram, CoreRequest, LaunchResourceKind, PoolId, StorageRequest, VolumeFormat,
 };
-use berth_spec::{CpuModel, GuestAbi, ResolvedVmSpec};
+use berth_spec::{GuestAbi, ResolvedVmSpec};
 use berth_translate::{EndpointInfo, InProcess, campaign::Campaign};
 use berth_types::{Epoch, Incarnation, Millis, Name, PciAddr, Sha256, UnixMillis, VmId};
 use berth_vmm_proto::Hosting;
@@ -93,16 +93,16 @@ impl QemuBench {
     }
 
     fn on(host: Host, shape: &Shape) -> anyhow::Result<Self> {
-        Self::with_cpu(host, shape, CpuModel::Host)
+        let facts = host.facts()?;
+        Self::made_for(host, shape, facts)
     }
 
-    /// Also with a model that the host lacks, as if it had been there when the VM was made.
-    fn with_cpu(host: Host, shape: &Shape, cpu: CpuModel) -> anyhow::Result<Self> {
-        let mut facts = host.facts()?;
-        if let CpuModel::Named(model) = &cpu {
-            let models = facts.native.cpu_models.get_or_insert_default();
-            models.insert(model.to_string());
-        }
+    /// `facts` can say more than the host has, as if that had been there when the VM was made.
+    fn made_for(
+        host: Host,
+        shape: &Shape,
+        facts: PlatformFacts<QemuFacts>,
+    ) -> anyhow::Result<Self> {
         let vm = Self::new_vm()?;
         let pool = PoolId(Name::default_storage());
         host.ask(StorageRequest::PutPool {
@@ -113,10 +113,7 @@ impl QemuBench {
 
         // The guest has to know where its devices are, and the image does not move them.
         let offer = QemuLower::declared(&facts).offer(&facts);
-        let resolve = |image| ResolvedVmSpec {
-            cpu_model: cpu.clone(),
-            ..shape.resolve(vm, image, &offer)
-        };
+        let resolve = |image| shape.resolve(vm, image, &offer);
         let abi = lower(&resolve(Sha256::of(b"")), &facts)?.abi;
         let bridge = address(&abi, "port-2")?;
         let image = guest::image(address(&abi, "pvpanic")?, bridge);

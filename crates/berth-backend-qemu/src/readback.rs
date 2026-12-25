@@ -14,7 +14,7 @@ use berth_types::{DeviceSlot, Mac, MachineType, MiB, PciAddr};
 use serde_json::Value;
 use uuid::Uuid;
 
-use crate::lower::{ENFORCE, FIXED, MACHINE_OPTIONS};
+use crate::lower::{ENFORCE, FIXED, MACHINE_OPTIONS, NESTING, NO_NESTING};
 
 const PORT: &str = "pcie-root-port";
 /// On the root bus or without a bus.
@@ -190,16 +190,24 @@ impl Seen {
         if !others.eq(MACHINE_OPTIONS.iter()) {
             return Err(error("other options of the machine"));
         }
+        Ok(())
+    }
+
+    /// Whether the guest may run VMs of its own. Fails if nothing says so, or if the host might not have
+    /// what the CPU should have and nobody would hear of it.
+    fn nested(&self) -> Result<bool, ReadError> {
         let cpu = self.get("-cpu")?;
-        let expected: &[&str] = if cpu.first() == "host" {
-            &[]
-        } else {
-            &[ENFORCE]
+        let options: Vec<_> = cpu.0.iter().skip(1).map(String::as_str).collect();
+        let (options, enforced) = match options.split_last() {
+            Some((&ENFORCE, rest)) => (rest, true),
+            _ => (&options[..], false),
         };
-        if !cpu.0.iter().skip(1).eq(expected.iter()) {
+        let nested = matches!(options, [option] if NESTING.contains(option));
+        let known = nested || options == NO_NESTING;
+        if !known || enforced != (nested || cpu.first() != "host") {
             return Err(error("other options of the CPU"));
         }
-        Ok(())
+        Ok(nested)
     }
 
     fn flash(&self, option: &str) -> Result<u64, ReadError> {
@@ -343,6 +351,7 @@ pub(crate) fn readback(args: &[Arg]) -> Result<GuestAbi, ReadError> {
     Ok(GuestAbi {
         machine,
         cpu_model: seen.get("-cpu")?.first().to_owned(),
+        nested: seen.nested()?,
         vcpus: seen.vcpus()?,
         memory: seen.memory()?,
         firmware: FirmwareAbi {

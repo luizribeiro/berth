@@ -61,6 +61,7 @@ pub fn is_refused<B: Bench>(cap: Cap) -> anyhow::Result<Completion> {
     let mut spec = props::example(facts.host.arch);
     spec.disks[1].boot_order = Some(1);
     spec.cpu_model = props::named_cpu();
+    spec.nested = cap == Cap::Nested;
     let input = LowerInput {
         spec: &spec,
         facts: &facts,

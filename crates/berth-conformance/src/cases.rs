@@ -14,7 +14,7 @@ use berth_vmm_proto::{
     model::{FaultClass, GuestAction},
 };
 
-use crate::bench::{Bench, Disk, Hardware, LowerOf, Shape, Vm, World, offer, report};
+use crate::bench::{Bench, Disk, Hardware, LowerOf, Nesting, Shape, Vm, World, offer, report};
 
 pub struct Case {
     pub name: &'static str,
@@ -105,6 +105,9 @@ catalogue![
     nvram_and_identity_survive_a_restart [SerialConsole] shows [BootUefi, PersistentNvram],
     as_many_devices_as_declared [SerialConsole] on largest,
     guest_writes_only_where_it_may [SerialConsole] on with_and_without_writing shows [DiskOverlay],
+    guest_cannot_run_vms [SerialConsole, NestedOff] shows [NestedOff],
+    guest_with_a_named_cpu_cannot_run_vms [SerialConsole, NestedOff] on named_cpu,
+    nested_guest_can_run_vms [SerialConsole] on nested shows [Nested],
     no_field_of_a_spec_is_ignored [] shows [BootOrder, CpuModels],
     more_than_a_limit_is_refused [],
 ];
@@ -348,7 +351,7 @@ fn console_works_both_ways<B: Bench>() -> anyhow::Result<()> {
     let mut vm = running::<B>()?;
     let text = "The quick brown fox jumps over the lazy dog 0123456789";
     // The guest obeys some letters.
-    let text: String = text.chars().filter(|c| !"prch?WD".contains(*c)).collect();
+    let text: String = text.chars().filter(|c| !"prch?WDV".contains(*c)).collect();
     vm.write(text.as_bytes())?;
     vm.read_until(&text, ANSWER)?;
     vm.finish()
@@ -446,7 +449,40 @@ fn guest_writes_only_where_it_may<B: Bench>() -> anyhow::Result<()> {
     quits(vm)
 }
 
-/// Also covers what no guest here looks at, such as the order of the disks and the model of the CPU.
+/// The guest tries to use what the CPU may have for it, whatever the CPU says that it has.
+fn guest_cannot_run_vms<B: Bench>() -> anyhow::Result<()> {
+    cannot_run_vms::<B>(&Shape::small())
+}
+
+/// The model says itself what its CPU has, and many have virtualization.
+fn guest_with_a_named_cpu_cannot_run_vms<B: Bench>() -> anyhow::Result<()> {
+    cannot_run_vms::<B>(&Shape::named_cpu(&offer::<B>()?))
+}
+
+fn cannot_run_vms<B: Bench>(shape: &Shape) -> anyhow::Result<()> {
+    let mut vm = Vm::boot(&mut B::new(shape)?)?;
+    vm.boots()?;
+    let nesting = vm.nesting()?;
+    ensure!(nesting == Nesting::default(), "{nesting:?}");
+    // It got over the faults.
+    boots_become(&mut vm, 1)?;
+    vm.finish()
+}
+
+fn nested_guest_can_run_vms<B: Bench>() -> anyhow::Result<()> {
+    let mut vm = Vm::boot(&mut B::new(&Shape::nested(&offer::<B>()?))?)?;
+    vm.boots()?;
+    let nesting = vm.nesting()?;
+    let [amd, intel] = nesting.shown;
+    ensure!(
+        nesting.shown == nesting.works && amd != intel,
+        "{nesting:?}"
+    );
+    boots_become(&mut vm, 1)?;
+    vm.finish()
+}
+
+/// Also covers what no guest here looks at, such as the order of the disks.
 fn no_field_of_a_spec_is_ignored<B: Bench>() -> anyhow::Result<()> {
     let ignored = props::every_field_counts::<LowerOf<B>>(&B::facts()?);
     ignored.map_err(|fields| anyhow!(fields))

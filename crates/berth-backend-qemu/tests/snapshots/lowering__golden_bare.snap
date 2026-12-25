@@ -11,7 +11,7 @@ expression: render(& lower(& bare()))
 -add-fd fd=<kvm>,set=<kvm>
 -accel kvm,device=/dev/fdset/<kvm>
 -machine pc-q35-11.1,memory-backend=ram,pflash0=firmware,pflash1=nvram,smm=off,hpet=off,vmport=off,dump-guest-core=off
--cpu host
+-cpu host,svm=off,vmx=off
 -smp cpus=2,sockets=1,cores=2,threads=1
 -m size=2048M
 -object {"id":"ram","qom-type":"memory-backend-memfd","share":true,"size":2147483648}
@@ -48,4 +48,4 @@ fd 6: Listener { socket: Qmp }
 fd 7: Listener { socket: Events }
 fd 8: Listener { socket: Serial }
 LaunchLimits { memory_max: MiB(2576), tasks_max: 258, nofile: 4096, cpu_weight: 100 }
-AbiPin { backend: "qemu", machine: MachineType("pc-q35-11.1"), platform_rev: 1, digest: Blake3(4c6906c18a19355690d1034fa838ae0be83fe6fabed8973f6a69fa8ff60da079) }
+AbiPin { backend: "qemu", machine: MachineType("pc-q35-11.1"), platform_rev: 1, digest: Blake3(73d96577213a42c99ef1caed63c5c98f7dca306813b7d7bc15c3ad8ebf6ae6d1) }

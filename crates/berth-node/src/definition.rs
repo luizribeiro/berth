@@ -109,7 +109,12 @@ impl Definition {
             // The same as the host's: `learn` and the needs of the spec have seen to it.
             arch: _,
             // A complete spec has a value for each of these, see below.
-            cpu: CpuSpec { vcpus: _, model: _ },
+            cpu:
+                CpuSpec {
+                    vcpus: _,
+                    model: _,
+                    nested: _,
+                },
             memory: MemorySpec { mib: _ },
             nics: _,
             firmware:
@@ -198,6 +203,7 @@ impl Definition {
             arch: node.platform.arch,
             vcpus: self.spec.vcpus(),
             cpu_model: self.spec.cpu_model().clone(),
+            nested: self.spec.nested(),
             memory: self.spec.memory(),
             firmware: *kind,
             nvram: self.nvram,

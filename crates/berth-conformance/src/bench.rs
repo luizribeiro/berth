@@ -49,6 +49,16 @@ pub struct Shape {
     pub nic: bool,
     /// Whether the guest gets a disk with what cloud-init should do.
     pub seed: bool,
+    /// Whether the guest may run VMs of its own.
+    pub nested: bool,
+    pub cpu_model: CpuModel,
+}
+
+/// What a guest found out about the virtualization of its CPU: that of AMD, and that of Intel.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Nesting {
+    pub shown: [bool; 2],
+    pub works: [bool; 2],
 }
 
 impl Shape {
@@ -57,11 +67,33 @@ impl Shape {
             disks: disks.to_vec(),
             nic: false,
             seed: false,
+            nested: false,
+            cpu_model: CpuModel::Host,
         }
     }
 
     pub fn small() -> Self {
         Self::new(&[Disk::Guest(ImageFormat::Qcow2)])
+    }
+
+    pub fn nested(_: &Offer) -> Self {
+        Self {
+            nested: true,
+            ..Self::small()
+        }
+    }
+
+    /// With a CPU of a model that the backend offers here, if it knows one of these. All of them have
+    /// what a VM needs to run others, or can have it.
+    pub fn named_cpu(offer: &Offer) -> Self {
+        let mut known = ["EPYC-v4", "EPYC-v1", "Skylake-Server-v4", "Haswell-v4"].into_iter();
+        let first = known.clone().next();
+        let offered = known.find(|model| offer.cpu_models.contains(*model));
+        let model = offered.or(first).and_then(|model| model.parse().ok());
+        Self {
+            cpu_model: model.unwrap_or_else(|| unreachable!()),
+            ..Self::small()
+        }
     }
 
     pub fn with_nic(self) -> Self {
@@ -162,7 +194,8 @@ impl Shape {
             generation: Generation(1),
             arch: Arch::X86_64,
             vcpus: 2,
-            cpu_model: CpuModel::Host,
+            cpu_model: self.cpu_model.clone(),
+            nested: self.nested || offer.has(Cap::NestedOff).is_err(),
             memory: MiB(256),
             firmware: FirmwareKind::Uefi,
             nvram: volume("nvram"),
@@ -433,15 +466,36 @@ impl<B: Bench> Vm<B> {
 
     /// Lets the guest write to every disk that it finds. Returns how many took it and how many did not.
     pub fn write_everywhere(&mut self) -> anyhow::Result<(usize, usize)> {
-        self.write(&[guest::WRITE_EVERYWHERE])?;
-        let start = char::from(guest::WRITE_EVERYWHERE);
+        let disks = self.answer(guest::WRITE_EVERYWHERE)?;
+        let count = |result| disks.iter().filter(|written| **written == result).count();
+        Ok((count(true), count(false)))
+    }
+
+    /// Lets the guest try to switch on what its CPU may have for running VMs.
+    pub fn nesting(&mut self) -> anyhow::Result<Nesting> {
+        let answer = self.answer(guest::VIRTUALIZATION)?;
+        match answer[..] {
+            [amd, intel, amd_works, intel_works] => Ok(Nesting {
+                shown: [amd, intel],
+                works: [amd_works, intel_works],
+            }),
+            _ => Err(self.explain(&format!("{answer:?} is no answer about virtualization"))),
+        }
+    }
+
+    /// For letters that the guest answers with themselves and a line of yes and no.
+    fn answer(&mut self, letter: u8) -> anyhow::Result<Vec<bool>> {
+        self.write(&[letter])?;
+        let start = char::from(letter);
         let mut text = self.read_until(&start.to_string(), BOOT_TIME)?;
         while !text.ends_with('\n') {
             text += &self.read_until("\n", BOOT_TIME)?;
         }
-        let disks = text.rsplit(start).next().unwrap_or_default();
-        let count = |result| disks.matches(result).count();
-        Ok((count(guest::WRITTEN), count(guest::NOT_WRITTEN)))
+        let answers = text.rsplit(start).next().unwrap_or_default().chars();
+        Ok(answers
+            .filter(|answer| [guest::YES, guest::NO].contains(answer))
+            .map(|answer| answer == guest::YES)
+            .collect())
     }
 
     fn greeting(&mut self, time: Duration) -> anyhow::Result<Option<u8>> {

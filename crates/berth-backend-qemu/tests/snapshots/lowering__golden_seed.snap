@@ -11,7 +11,7 @@ expression: "render(&\nlower(&\n{\n    let mut spec = with_nic(with_disk(bare(),
 -add-fd fd=<kvm>,set=<kvm>
 -accel kvm,device=/dev/fdset/<kvm>
 -machine pc-q35-11.1,memory-backend=ram,pflash0=firmware,pflash1=nvram,smm=off,hpet=off,vmport=off,dump-guest-core=off
--cpu host
+-cpu host,svm=off,vmx=off
 -smp cpus=2,sockets=1,cores=2,threads=1
 -m size=2048M
 -object {"id":"ram","qom-type":"memory-backend-memfd","share":true,"size":2147483648}
@@ -65,4 +65,4 @@ fd 10: Listener { socket: Events }
 fd 11: Listener { socket: Serial }
 net: 02:00:00:00:00:01 []
 LaunchLimits { memory_max: MiB(2576), tasks_max: 258, nofile: 4096, cpu_weight: 100 }
-AbiPin { backend: "qemu", machine: MachineType("pc-q35-11.1"), platform_rev: 1, digest: Blake3(e7b27bda46dc161cd8be6ce0229b880f3f5f9ee619dbe7401873125387c04a12) }
+AbiPin { backend: "qemu", machine: MachineType("pc-q35-11.1"), platform_rev: 1, digest: Blake3(a18d73120d4cc628b41429481ffca248d0f6d5d6b1121512692115fbf8571954) }

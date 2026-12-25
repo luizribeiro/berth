@@ -231,7 +231,7 @@ impl Definition {
 impl Record for VmRow {
     const KIND: &'static str = "vm";
     // A new capability does not raise it: an earlier release keeps what it does not know.
-    const SCHEMA: u16 = 4;
+    const SCHEMA: u16 = 5;
 
     fn key(&self) -> String {
         self.id.to_string()

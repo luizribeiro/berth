@@ -11,7 +11,7 @@ expression: "render(& lower(& with_disk(with_disk(bare(), \"a\", QCOW2), \"b\", 
 -add-fd fd=<kvm>,set=<kvm>
 -accel kvm,device=/dev/fdset/<kvm>
 -machine pc-q35-11.1,memory-backend=ram,pflash0=firmware,pflash1=nvram,smm=off,hpet=off,vmport=off,dump-guest-core=off
--cpu host
+-cpu host,svm=off,vmx=off
 -smp cpus=2,sockets=1,cores=2,threads=1
 -m size=2048M
 -object {"id":"ram","qom-type":"memory-backend-memfd","share":true,"size":2147483648}
@@ -61,4 +61,4 @@ fd 9: Listener { socket: Qmp }
 fd 10: Listener { socket: Events }
 fd 11: Listener { socket: Serial }
 LaunchLimits { memory_max: MiB(2576), tasks_max: 258, nofile: 4096, cpu_weight: 100 }
-AbiPin { backend: "qemu", machine: MachineType("pc-q35-11.1"), platform_rev: 1, digest: Blake3(887b40afbf09f0208b6a5ae9104216c16a8b9671c947a27776a77e1f9a28e7b0) }
+AbiPin { backend: "qemu", machine: MachineType("pc-q35-11.1"), platform_rev: 1, digest: Blake3(f5ffa7bc528455151f22bace4eeea76e4e03ecce3c47acc2b4fc49c6b592e2c9) }

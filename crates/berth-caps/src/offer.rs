@@ -365,16 +365,16 @@ mod tests {
     #[test]
     fn what_only_a_newer_release_knows_is_on_no_offer() {
         let mut needs = needs();
-        needs.ask_key(&"cpu.nested".parse().unwrap(), "a.field");
+        needs.ask_key(&"cpu.later".parse().unwrap(), "a.field");
         needs.keep_all(&Granted {
             caps: CapSet::new(),
-            unknown: ["cpu.nested".to_owned(), "tpm".to_owned()].into(),
+            unknown: ["cpu.later".to_owned(), "tpm".to_owned()].into(),
         });
         let [asked, had] = &refusals(&report(), &needs)[..] else {
             panic!("not refused");
         };
         assert_eq!(asked.0, "a.field");
-        assert!(asked.1.contains("knows no capability cpu.nested"));
+        assert!(asked.1.contains("knows no capability cpu.later"));
         assert!(had.0.is_empty() && had.1.contains("the VM has tpm"));
     }
 
