@@ -6,7 +6,7 @@ use std::{
 
 use berth_auth::GUEST_GRANTABLE;
 use berth_caps::Cap;
-use berth_types::{Blake3, GiB, MiB, Name, NetworkName, OnExpire};
+use berth_types::{Blake3, GiB, MAX_GRACEFUL_SECONDS, MiB, Name, NetworkName, OnExpire};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -27,7 +27,6 @@ pub const MAX_TTL_SECONDS: u64 = 100 * 366 * 24 * 60 * 60;
 const MIN_MEMORY: MiB = MiB(128);
 const MAX_MEMORY: MiB = MiB(16 << 20);
 const MAX_DISK: GiB = GiB(64 << 10);
-const MAX_GRACEFUL_SECONDS: u32 = 3600;
 
 /// The values of [`FieldError::code`].
 pub mod code {

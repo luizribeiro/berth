@@ -22,7 +22,7 @@ use berth_types::{
 use tempfile::TempDir;
 
 use crate::{
-    Bundle, Executor, MemoryUnits, Paths, Programs, StartRecord, UnitKind, accounts,
+    Bundle, Executor, MemoryUnits, Paths, Programs, StartRecord, UnitKind, UnitManager, accounts,
     accounts::{Chown, Owner, Ownership},
     read_launch, read_stop_request, render_tmpfiles, render_units, runtime, stop_of_run,
     storage_roots, write_exit, write_start,
@@ -1662,22 +1662,69 @@ fn limits_that_systemd_did_not_read_before_a_crash_are_read_later() {
     assert_eq!(host.executor.units().calls(), ["reload", "reload"]);
 }
 
+/// How long systemd waits for a stop of the VM, in seconds.
+fn stop_limit(host: &Host, n: u8) -> u64 {
+    let unit = UnitKind::Vmm.name(host.paths(), &vm(n));
+    let file = host.paths().units().join(format!("{unit}.d/berth.conf"));
+    let text = std::fs::read_to_string(file).unwrap();
+    let limit = text
+        .lines()
+        .find_map(|line| line.strip_prefix("TimeoutStopSec="));
+    limit.unwrap().parse().unwrap()
+}
+
 #[test]
-fn a_stop_never_waits_longer_than_systemd_does() {
+fn a_stop_takes_as_long_as_somebody_asks() {
     let host = Host::new(HostMode::User);
     host.define(1);
     host.ok(host.apply(host.launch(1, 1)));
     host.mark_started(1, 1);
-    for (asked, given) in [(5_000, 5_000), (900_000, 90_000)] {
+    let stop = |graceful| host.unit(1, UnitVerb::Stop { graceful });
+    let calls = || host.executor.units().calls();
+    // The VM's own limit is 90 seconds, and it has 5 more to quit.
+    for (asked, limit) in [(5_000, 125), (900_000, 935), (3_600_000, 3_635)] {
         host.ok(host.unit(1, UnitVerb::Start));
+        assert_eq!(stop_limit(&host, 1), 125);
         assert_eq!(read_stop_request(host.paths(), &vm(1)).unwrap(), None);
-        let graceful = Millis(asked);
-        host.ok(host.unit(1, UnitVerb::Stop { graceful }));
+        let before = calls().len();
+        host.ok(stop(Millis(asked)));
         assert_eq!(
             read_stop_request(host.paths(), &vm(1)).unwrap(),
-            Some(Millis(given))
+            Some(Millis(asked))
         );
+        assert_eq!(stop_limit(&host, 1), limit);
+        let unit = UnitKind::Vmm.name(host.paths(), &vm(1));
+        let stop = format!("stop {unit}");
+        // The host is asked twice for everything here.
+        let raised = ["reload", &stop, &stop];
+        let expected = if limit == 125 { &raised[1..] } else { &raised };
+        assert_eq!(calls()[before..], *expected, "systemd has to know first");
     }
+    assert_eq!(host.refused(stop(Millis(3_600_001))), RefusalKind::Invalid);
+}
+
+/// systemd counts from the beginning of the stop, so a new limit could be over already.
+#[test]
+fn the_limit_of_a_stop_stays_until_it_is_over() {
+    let host = Host::new(HostMode::User);
+    host.define(1);
+    host.ok(host.apply(host.launch(1, 1)));
+    host.mark_started(1, 1);
+    let unit = UnitKind::Vmm.name(host.paths(), &vm(1));
+    let stop = |graceful, state| {
+        let units = host.executor.units();
+        units.start(&unit).unwrap();
+        units.set(&unit, state);
+        let stop = UnitVerb::Stop { graceful };
+        host.call(host.unit(1, stop)).unwrap();
+    };
+    stop(Millis(3_600_000), ActiveState::Active);
+    stop(Millis(600_000), ActiveState::Deactivating);
+    assert_eq!(stop_limit(&host, 1), 3_635);
+    assert_eq!(
+        read_stop_request(host.paths(), &vm(1)).unwrap(),
+        Some(Millis(600_000))
+    );
 }
 
 #[test]

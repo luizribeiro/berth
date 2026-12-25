@@ -1,8 +1,8 @@
 use std::{collections::BTreeMap, io::ErrorKind, path::PathBuf, time::Duration};
 
 use berth_privd_proto::{
-    ActiveState, CoreRequest, HostMode, HostRefusal, HostReply, HostRequest, HostResult, PROTO,
-    RefusalKind, RenderedLaunch, UnitState, UnitVerb,
+    ActiveState, CoreRequest, HostMode, HostRefusal, HostReply, HostRequest, HostResult,
+    MAX_GRACEFUL, PROTO, RefusalKind, RenderedLaunch, UnitState, UnitVerb,
 };
 use berth_types::{Autostart, Generation, Millis, VmId};
 
@@ -361,7 +361,7 @@ impl<U: UnitManager> Executor<U> {
         runtimes::current_launch(&self.paths, vm)?.ok_or_else(|| records::not_started(vm))
     }
 
-    /// Everything but the start itself. Returns the unit.
+    /// Everything but the start itself. Returns the unit, which has the VM's own limits again.
     fn prepare_start(&self, vm: &VmId) -> Result<String, HostRefusal> {
         self.apply_drop_in(&self.applied(vm)?)?;
         files::remove_file(&self.paths.stopped_file(vm))?;
@@ -394,6 +394,19 @@ impl<U: UnitManager> Executor<U> {
         }
     }
 
+    /// Makes systemd wait for a stop that may take longer than the VM's own.
+    fn allow(&self, vm: &VmId, graceful: Millis) -> Result<(), HostError> {
+        // Without its launch file a VM can still be stopped, within the limit that it has.
+        let Some(mut launch) = runtimes::current_launch(&self.paths, vm).ok().flatten() else {
+            return Ok(());
+        };
+        if graceful > launch.stop.graceful {
+            launch.stop.graceful = graceful;
+            self.apply_drop_in(&launch)?;
+        }
+        Ok(())
+    }
+
     fn unit(&self, vm: &VmId, verb: UnitVerb) -> HostResult {
         let unit = UnitKind::Vmm.name(&self.paths, vm);
         // A VM can be stopped whatever happened to its launch file.
@@ -403,9 +416,12 @@ impl<U: UnitManager> Executor<U> {
         match verb {
             UnitVerb::Start => drop(self.start(vm)?),
             UnitVerb::Stop { graceful } => {
-                let launch = runtimes::current_launch(&self.paths, vm).ok().flatten();
-                let graceful = launch.map_or(graceful, |launch| graceful.min(launch.stop.graceful));
+                if graceful > MAX_GRACEFUL {
+                    let message = "a guest gets at most an hour to shut down";
+                    return Err(refuse(RefusalKind::Invalid, message));
+                }
                 files::write_if_changed(&self.paths.stopped_file(vm), b"", 0o644)?;
+                self.allow(vm, graceful)?;
                 records::write_stop_request(&self.paths, vm, Some(graceful))?;
                 self.units.stop(&unit)?;
             }

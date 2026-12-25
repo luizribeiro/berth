@@ -73,7 +73,7 @@ pub fn read_exit(paths: &Paths, vm: &VmId) -> Result<Option<ExitRecord>, HostErr
         .transpose()
 }
 
-/// How long the guest may take, when somebody asked for less than the VM's own limit.
+/// How long the guest may take, if whoever stops the VM said that.
 /// `berth-vmctl stop` reads it, because systemd passes no arguments to a stop.
 pub fn read_stop_request(paths: &Paths, vm: &VmId) -> Result<Option<Millis>, HostError> {
     let text = files::read_text(&paths.vm_record(vm).join("stop"))?;

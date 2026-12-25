@@ -71,9 +71,10 @@ pub struct Global {
         value_parser = clap::builder::FalseyValueParser::new()
     )]
     relay_only: bool,
-    /// How long to wait for something to finish, such as 90s or 10m.
-    #[arg(long, global = true, value_parser = parse::duration, default_value = "5m")]
-    timeout: Duration,
+    /// How long to wait for something to finish, such as 90s or 10m. Without it 5 minutes, and
+    /// `vm stop`, `vm restart` and `vm delete` add the time that the guest may take.
+    #[arg(long, global = true, value_parser = parse::duration)]
+    timeout: Option<Duration>,
     #[arg(long, short, global = true, value_enum, default_value_t)]
     output: Format,
 }

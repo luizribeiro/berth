@@ -103,6 +103,8 @@ query! {
         project: Option<Name>,
         /// Skip the graceful steps.
         force: bool,
+        /// How long the guest may take to shut down, from 0 to 3600, instead of what the VM says. It
+        /// also shortens a stop that is under way, and never makes one longer.
         timeout_seconds: Option<u32>,
     }
     ConsoleQuery {

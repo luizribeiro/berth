@@ -32,6 +32,8 @@ const NODE_LIMIT: Duration = Duration::from_secs(2);
 const INTERRUPTED: u8 = 130;
 /// Most guests are down by then. After that, whoever waits wants to know for how long.
 const USUAL_SHUTDOWN: Millis = Millis(10_000);
+/// How long to wait for something to finish when nobody says it.
+const PATIENCE: Duration = Duration::from_secs(5 * 60);
 
 pub struct App {
     pub global: Global,
@@ -55,6 +57,11 @@ impl App {
 
     pub fn is_json(&self) -> bool {
         self.global.output == Format::Json
+    }
+
+    /// How long to wait for something that needs at most `more` than other things do.
+    pub fn patience(&self, more: Duration) -> Duration {
+        patience(self.global.timeout, more)
     }
 
     pub fn selection(&self) -> Result<Selection, ClientError> {
@@ -109,9 +116,21 @@ impl App {
         client: &Client,
         operation: &Operation,
     ) -> anyhow::Result<Operation> {
+        (self.finish_operation_within(client, operation, Duration::ZERO)).await
+    }
+
+    /// `more` is what it needs at most beyond what other things do.
+    pub async fn finish_operation_within(
+        &self,
+        client: &Client,
+        operation: &Operation,
+        more: Duration,
+    ) -> anyhow::Result<Operation> {
+        // Somebody else may have begun it, and given the guest longer.
+        let limit = self.patience(more.max(left_for_guest(operation, wall_clock())));
         let mut progress = Progress::new();
         let mut said = false;
-        let done = client.wait_with(operation, self.global.timeout, |operation| {
+        let done = client.wait_with(operation, limit, |operation| {
             let running = |step: &&berth_api::Step| step.state == OpState::Running;
             let Some(step) = operation.steps.iter().find(running) else {
                 return;
@@ -202,6 +221,12 @@ fn waits_for_guest(kind: OpKind, step: &berth_api::Step, now: UnixMillis) -> Opt
     ))
 }
 
+fn left_for_guest(operation: &Operation, now: UnixMillis) -> Duration {
+    let ends = operation.steps.iter().filter_map(|step| step.gives_up_at);
+    let end = ends.max().unwrap_or(now);
+    Duration::from_millis(end.0.saturating_sub(now.0))
+}
+
 fn wall_clock() -> UnixMillis {
     let now = SystemTime::now().duration_since(UNIX_EPOCH);
     let millis = now.unwrap_or_default().as_millis();
@@ -226,6 +251,11 @@ pub fn directory(variable: &str, below_home: &str) -> anyhow::Result<PathBuf> {
     (own.filter(absolute))
         .or_else(|| home().map(|home| home.join(below_home)))
         .with_context(|| format!("{variable} is not set, and this user has no home directory"))
+}
+
+/// Whoever says how long to wait means it, whatever is waited for.
+fn patience(asked: Option<Duration>, more: Duration) -> Duration {
+    asked.unwrap_or_else(|| PATIENCE.saturating_add(more))
 }
 
 #[derive(Serialize)]
@@ -257,4 +287,40 @@ pub async fn version(app: &App) -> anyhow::Result<()> {
         lines.push(("server", format!("{} (API {})", server.version, server.api)));
     }
     output::fields(&lines)
+}
+
+#[cfg(test)]
+mod tests {
+    use berth_types::{Blake3, NodeId, OperationId};
+    use serde_json::{Value, json};
+
+    use super::*;
+
+    #[test]
+    fn a_guest_that_may_take_an_hour_to_shut_down_is_waited_for() {
+        let [minute, hour] = [60, 60 * 60].map(Duration::from_secs);
+        assert_eq!(patience(None, Duration::ZERO), 5 * minute);
+        assert_eq!(patience(None, hour), 65 * minute);
+        assert_eq!(patience(Some(minute), hour), minute);
+    }
+
+    #[test]
+    fn a_guest_has_the_time_that_an_earlier_stop_gave_it() {
+        let id = OperationId::new(UnixMillis(0), [0; 10]);
+        let node = NodeId::from_digest(&Blake3::of(b"node"));
+        let step = |ends: Option<u64>| json!({ "name": "stop", "state": "running", "startedAt": 0, "givesUpAt": ends });
+        let left = |steps: [Value; 2]| {
+            let operation = json!({
+                "id": id, "node": node, "kind": "stop", "state": "running", "steps": steps,
+                "createdAt": 0,
+            });
+            let operation = serde_json::from_value(operation).unwrap();
+            left_for_guest(&operation, UnixMillis(5_000))
+        };
+        assert_eq!(
+            left([step(None), step(Some(65_000))]),
+            Duration::from_secs(60)
+        );
+        assert_eq!(left([step(Some(1_000)), step(None)]), Duration::ZERO);
+    }
 }

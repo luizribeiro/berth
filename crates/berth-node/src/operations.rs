@@ -383,12 +383,14 @@ impl Node {
     }
 
     /// What becomes of a request to take a VM down while another operation waits for its guest.
-    /// Whoever leaves the guest less time gets their way. The request is refused later if the VM is
-    /// still locked.
+    /// Whoever leaves the guest less time gets their way if they chose it themselves: the VM's usual
+    /// time is no reason to cut off a guest that somebody gave longer. The request is refused later if
+    /// the VM is still locked.
     pub async fn meet(
         self: &Arc<Self>,
         seen: &Versioned<VmRow>,
         wanted: &VmOp,
+        chosen: bool,
     ) -> Result<Met, Problem> {
         let nobody = Met::Nobody(seen.version);
         let (Some(lock), Some(graceful)) = (&seen.record.lock, wanted.graceful()) else {
@@ -399,7 +401,7 @@ impl Node {
         let Some(gives_up_at) = running.waits_for_guest() else {
             return Ok(nobody);
         };
-        let is_sooner = self.deps.clock.now().after(graceful) < gives_up_at;
+        let is_sooner = chosen && self.deps.clock.now().after(graceful) < gives_up_at;
         let does_it = match (wanted, &running.op) {
             (VmOp::Stop { .. }, VmOp::Stop { .. })
             | (VmOp::Restart { .. }, VmOp::Restart { .. }) => true,

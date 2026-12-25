@@ -168,9 +168,8 @@ pub struct AdmitImage {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum UnitVerb {
     Start,
-    /// Runs the stop ladder of `berth-vmctl`, which gives the guest at most this long. Never
-    /// longer than the VM's own limit, because systemd would cut it short. The VM then stays down
-    /// when its host boots, until the next start.
+    /// Runs the stop ladder of `berth-vmctl`, which gives the guest at most this long, whatever
+    /// the VM's own limit is. The VM then stays down when its host boots, until the next start.
     Stop {
         graceful: Millis,
     },

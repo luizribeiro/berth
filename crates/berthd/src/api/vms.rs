@@ -10,8 +10,8 @@ use berth_fleet_core::VmRecord;
 use berth_service::{
     DeleteOptions, PowerOptions, PowerVerb, UNKNOWN_IMAGE, WriteOptions, settings,
 };
-use berth_spec::{CompleteSpec, SpecChange, VmSpec};
-use berth_types::{Labels, Millis, Name, VmId};
+use berth_spec::{CompleteSpec, FieldError, SpecChange, VmSpec, code};
+use berth_types::{Labels, MAX_GRACEFUL_SECONDS, Millis, Name, VmId};
 use serde_json::json;
 
 use super::{
@@ -132,6 +132,13 @@ async fn delete(
 }
 
 async fn power(call: Call, query: PowerQuery, verb: PowerVerb) -> Result<Operation, Problem> {
+    if (query.timeout_seconds).is_some_and(|seconds| seconds > MAX_GRACEFUL_SECONDS) {
+        return Err(Problem::unprocessable(vec![FieldError {
+            path: "timeoutSeconds".to_owned(),
+            code: code::OUT_OF_RANGE.to_owned(),
+            message: format!("must be at most {MAX_GRACEFUL_SECONDS}"),
+        }]));
+    }
     let permit = call.permit_found().await?;
     let options = PowerOptions {
         force: query.force,

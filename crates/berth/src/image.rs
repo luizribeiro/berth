@@ -248,7 +248,7 @@ async fn ready(
     path: &ImagePath,
     mut image: Image,
 ) -> Result<Image, ClientError> {
-    let deadline = Instant::now() + app.global.timeout;
+    let deadline = Instant::now() + app.patience(Duration::ZERO);
     let mut progress = Progress::new();
     loop {
         match &image.status.state {

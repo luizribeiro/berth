@@ -1,4 +1,4 @@
-use std::io::IsTerminal;
+use std::{io::IsTerminal, time::Duration};
 
 use anyhow::{Context as _, bail};
 use berth_api::{AppendChange, RosterHead, UnreachableNode};
@@ -126,7 +126,7 @@ pub async fn set(app: &App, options: Set) -> anyhow::Result<()> {
         let mut records = plan.tombstones;
         records.push(AppendChange::Change(plan.transfer.clone()));
         refused = refusals(&survey, &client.tell(&survey, None, &records).await?);
-        let settled = (client.settled(node, &plan.transfer, app.global.timeout)).await;
+        let settled = (client.settled(node, &plan.transfer, app.patience(Duration::ZERO))).await;
         let chain = settled.with_context(|| {
             format!(
                 "{name} does not say yet that it is the home; see `berth --via {name} fleet status`"

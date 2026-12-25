@@ -4,6 +4,9 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+/// The longest that a guest may take to shut down, whoever asks for it and in whatever way.
+pub const MAX_GRACEFUL_SECONDS: u32 = 60 * 60;
+
 crate::keyed_enum!(
     /// What somebody said for more VMs than one fills in what nobody said for this one. The first
     /// that has a value decides, in the order of the variants.

@@ -1211,6 +1211,39 @@ async fn a_stop_joins_one_that_waits_and_may_shorten_it() {
 }
 
 #[tokio::test]
+async fn the_usual_time_does_not_cut_off_a_guest_that_got_longer() {
+    let world = World::new();
+    let node = world.boot().await;
+    let vm = id(&node.create("web", json!({ "runStrategy": "manual" })).await);
+    node.power(vm, PowerVerb::Start).await;
+    world.host.deaf.store(true, Ordering::SeqCst);
+    let within = |seconds: u64| PowerOptions {
+        graceful: Some(Millis(seconds * 1_000)),
+        force: false,
+    };
+    let long = begin(&node, vm, PowerVerb::Stop, within(3_600)).await;
+    let left = async || {
+        let gives_up_at = node.now(&long).await.steps.last()?.gives_up_at?;
+        Some(gives_up_at.saturating_sub(world.clock.now()).0 / 1_000)
+    };
+    node.eventually("the guest was asked", left).await;
+
+    let again = begin(&node, vm, PowerVerb::Stop, PowerOptions::default()).await;
+    assert_eq!(again.id, long.id);
+    let restart = node.on("vm.restart", vm).await;
+    let restart = (node.vms).power(&restart, PowerVerb::Restart, PowerOptions::default());
+    assert_eq!(restart.await.unwrap_err().code, ProblemCode::Locked);
+    let delete = node.on("vm.delete", vm).await;
+    let delete = node.vms.delete(&delete, DeleteOptions::default());
+    assert_eq!(delete.await.unwrap_err().code, ProblemCode::Locked);
+    assert!(left().await.unwrap() > 3_000);
+
+    let sooner = begin(&node, vm, PowerVerb::Stop, within(600)).await;
+    assert_eq!(sooner.id, long.id);
+    assert!(left().await.unwrap() <= 600);
+}
+
+#[tokio::test]
 async fn whoever_does_not_wait_for_the_guest_overtakes() {
     for (waits, forced) in [
         (PowerVerb::Stop, PowerVerb::Restart),

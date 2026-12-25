@@ -6,7 +6,7 @@ mod launch;
 mod reply;
 mod request;
 
-pub use check::{LAUNCH_VERSION, LaunchError, MAX_LAUNCH};
+pub use check::{LAUNCH_VERSION, LaunchError, MAX_GRACEFUL, MAX_LAUNCH};
 pub use frame::{FrameBuffer, FrameError, MAX_FRAME, encode};
 pub use launch::{
     Arg, BundleProgram, HostForward, LaunchLimits, LaunchProcess, LaunchResource,

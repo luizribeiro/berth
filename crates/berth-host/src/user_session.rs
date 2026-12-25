@@ -9,11 +9,11 @@ use std::{
 
 use anyhow::{Context, bail, ensure};
 use berth_hostfx::{
-    Executor, Paths, ProcessEnv, Programs, UnitManager, daemon_unit, relay_unit, remove_units,
-    stop_of_run,
+    Executor, Paths, ProcessEnv, Programs, UnitManager, daemon_unit, read_stop_request, relay_unit,
+    remove_units, stop_of_run,
 };
 use berth_privd_proto::{ActiveState, CoreRequest, HostMode, HostReply, UnitState, UnitVerb};
-use berth_types::{InstanceName, Millis};
+use berth_types::InstanceName;
 
 use crate::user::install;
 
@@ -172,21 +172,31 @@ impl<U: UnitManager> Session<U> {
         wait_until(patience, is_down).with_context(|| format!("stopping {unit}"))
     }
 
-    fn stop_vms(&self) -> anyhow::Result<()> {
+    /// Returns how long the slowest of them may take.
+    fn begin_to_stop_vms(&self) -> anyhow::Result<Duration> {
         let vms = self.vms()?;
         let mut patience = PATIENCE;
         for state in vms.iter().filter(|state| !state.vmm.is_down()) {
             let vm = state.vm;
-            // More than any VM's own limit, which then applies.
-            let graceful = Millis(u64::MAX);
-            let verb = UnitVerb::Stop { graceful };
-            self.executor
-                .handle(CoreRequest::Unit { vm, verb }.into())?;
             let stop = stop_of_run(self.paths(), &vm);
-            let limit = stop.graceful.saturating_add(stop.quit_grace);
-            patience = patience.max(Duration::from_millis(limit.0).saturating_add(PATIENCE));
+            let mut graceful = stop.graceful;
+            if state.vmm == ActiveState::Deactivating {
+                // Somebody may have given the guest more time than it usually gets.
+                let asked = read_stop_request(self.paths(), &vm).ok().flatten();
+                graceful = asked.unwrap_or(graceful);
+            } else {
+                let verb = UnitVerb::Stop { graceful };
+                self.executor
+                    .handle(CoreRequest::Unit { vm, verb }.into())?;
+            }
+            let limit = Duration::from_millis(graceful.saturating_add(stop.quit_grace).0);
+            patience = patience.max(limit.saturating_add(PATIENCE));
         }
-        wait_until(patience, || {
+        Ok(patience)
+    }
+
+    fn stop_vms(&self) -> anyhow::Result<()> {
+        wait_until(self.begin_to_stop_vms()?, || {
             Ok(self
                 .vms()?
                 .iter()
@@ -302,8 +312,8 @@ fn wait_until(patience: Duration, done: impl Fn() -> anyhow::Result<bool>) -> an
 mod tests {
     use std::{collections::BTreeMap, os::unix::net::UnixListener, path::Path};
 
-    use berth_hostfx::{Bundle, MemoryUnits};
-    use berth_types::{UnixMillis, VmId};
+    use berth_hostfx::{Bundle, MemoryUnits, UnitKind};
+    use berth_types::{Millis, UnixMillis, VmId};
 
     use super::*;
 
@@ -467,6 +477,28 @@ mod tests {
         session.executor.release_units().unwrap();
         assert_eq!(unit_files(root.path()), Vec::<String>::new());
         assert_eq!(installed(), units);
+    }
+
+    #[test]
+    fn a_vm_that_stops_already_keeps_the_time_that_it_was_given() {
+        let root = tempfile::tempdir().unwrap();
+        let session = session(root.path(), "one");
+        session.up(&programs(root.path())).unwrap();
+        let vm = start_a_vm(&session);
+        std::fs::create_dir_all(session.paths().vm_record(&vm)).unwrap();
+        let hour = Millis(3_600_000);
+        let verb = UnitVerb::Stop { graceful: hour };
+        (session.executor)
+            .handle(CoreRequest::Unit { vm, verb }.into())
+            .unwrap();
+        let unit = UnitKind::Vmm.name(session.paths(), &vm);
+        // For the fake it is over at once.
+        session.units().start(&unit).unwrap();
+        session.units().set(&unit, ActiveState::Deactivating);
+        let patience = session.begin_to_stop_vms().unwrap();
+        assert!(patience > Duration::from_millis(hour.0), "{patience:?}");
+        let asked = read_stop_request(session.paths(), &vm).unwrap();
+        assert_eq!(asked, Some(hour));
     }
 
     #[test]

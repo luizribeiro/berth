@@ -65,7 +65,8 @@ impl Node {
         }
         let graceful = patience(row, &options, self.deps.clock.now());
         let wanted = power_op(vm, verb, graceful, None);
-        if let Met::Does(running) = self.meet(&stored, &wanted).await? {
+        let is_chosen = options.force || options.graceful.is_some();
+        if let Met::Does(running) = self.meet(&stored, &wanted, is_chosen).await? {
             return Ok(*running);
         }
         let unit = self.unit(vm).await?;
@@ -169,7 +170,7 @@ impl Node {
         check_protection(&stored.record, principal.as_ref())?;
         if expected.is_none_or(|expected| expected == stored.version) {
             let wanted = deletion(&stored.record, graceful(&stored.record));
-            match self.meet(&stored, &wanted).await? {
+            match self.meet(&stored, &wanted, power_off).await? {
                 Met::Does(running) => return Ok(*running),
                 // The end of the operation that gave way is a change of its own.
                 Met::Nobody(now) => expected = expected.map(|_| now),

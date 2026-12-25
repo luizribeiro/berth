@@ -49,7 +49,7 @@ fn prepare(paths: &Paths, vm: &VmId) -> (LaunchStop, Option<Millis>, Option<Stop
         None
     });
     if let Some(asked) = asked {
-        stop.graceful = stop.graceful.min(asked);
+        stop.graceful = asked;
     }
     let note = StopNote::open(paths, vm)
         .inspect_err(|error| eprintln!("berth-vmctl: cannot note how the VM stops: {error}"));

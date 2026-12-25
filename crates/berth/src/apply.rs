@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::{path::PathBuf, time::Duration};
 
 use berth_api::Manifest;
 use berth_client::ClientError;
@@ -74,7 +74,7 @@ pub async fn run(app: &App, options: Apply) -> anyhow::Result<()> {
         prune: source.prune,
         dry_run,
         state_dir: Some(state_dir),
-        timeout: app.global.timeout,
+        timeout: app.patience(Duration::ZERO),
     };
     let report = berth_converge::run(&client, &manifest, &options).await;
     let report = report.map_err(|error| match error {

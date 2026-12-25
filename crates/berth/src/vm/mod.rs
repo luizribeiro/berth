@@ -7,7 +7,7 @@ mod set;
 mod spec;
 mod ssh;
 
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, time::Duration};
 
 use berth_api::{
     AgentState, AgentStatus, CloneVm, DeleteVmQuery, ListQuery, NoBody, NoPath, Op, Operation,
@@ -68,7 +68,7 @@ pub enum Command {
     Delete {
         #[command(flatten)]
         which: Which,
-        /// Pull the power instead of asking the guest.
+        /// Pull the power instead of asking the guest, or of waiting for it any longer.
         #[arg(long)]
         force: bool,
         /// Keep the disks that were created with the VM, as volumes.
@@ -142,12 +142,12 @@ impl Which {
 pub struct Power {
     #[command(flatten)]
     which: Which,
-    /// Pull the power instead of asking the guest.
+    /// Pull the power instead of asking the guest, or of waiting for it any longer.
     #[arg(long)]
     force: bool,
-    /// How long the guest may take to shut down, such as 30s.
+    /// How long the guest may take to shut down, such as 30s. At most 1h.
     #[arg(long, value_parser = parse::duration, conflicts_with = "force")]
-    grace: Option<std::time::Duration>,
+    grace: Option<Duration>,
     /// Return at once.
     #[arg(long)]
     no_wait: bool,
@@ -156,6 +156,7 @@ pub struct Power {
 type PowerOp = Op<VmPath, PowerQuery, NoBody, Operation>;
 
 pub async fn run(app: &App, command: Command) -> anyhow::Result<()> {
+    let more = |no_wait: bool| (!no_wait).then_some(Duration::ZERO);
     match command {
         Command::Create(options) => create::create(app, *options).await,
         Command::List { project } => {
@@ -170,12 +171,26 @@ pub async fn run(app: &App, command: Command) -> anyhow::Result<()> {
         Command::Show(which) => print(app, &which.get(&app.client().await?).await?),
         Command::Set(options) => set::set(app, *options).await,
         Command::Start { which, no_wait } => {
-            power(app, &ops::VM_START, &which, PowerQuery::default(), no_wait).await
+            power(
+                app,
+                &ops::VM_START,
+                &which,
+                PowerQuery::default(),
+                more(no_wait),
+            )
+            .await
         }
         Command::Stop(options) => options.run(app, &ops::VM_STOP).await,
         Command::Restart(options) => options.run(app, &ops::VM_RESTART).await,
         Command::Reset { which, no_wait } => {
-            power(app, &ops::VM_RESET, &which, PowerQuery::default(), no_wait).await
+            power(
+                app,
+                &ops::VM_RESET,
+                &which,
+                PowerQuery::default(),
+                more(no_wait),
+            )
+            .await
         }
         Command::Delete {
             which,
@@ -229,22 +244,43 @@ pub async fn run(app: &App, command: Command) -> anyhow::Result<()> {
 
 impl Power {
     async fn run(self, app: &App, op: &PowerOp) -> anyhow::Result<()> {
-        let seconds = |grace: std::time::Duration| u32::try_from(grace.as_secs());
+        let seconds = |grace: Duration| u32::try_from(grace.as_secs());
         let query = PowerQuery {
             project: None,
             force: self.force,
             timeout_seconds: self.grace.map(seconds).transpose()?,
         };
-        power(app, op, &self.which, query, self.no_wait).await
+        let grace = self.grace.or(self.force.then_some(Duration::ZERO));
+        let more = match self.no_wait {
+            true => None,
+            false => Some(shutdown(app, &self.which, grace).await?),
+        };
+        power(app, op, &self.which, query, more).await
     }
 }
 
+/// How long a guest may take to shut down. Whoever deletes a VM has to ask before that.
+async fn shutdown(
+    app: &App,
+    which: &Which,
+    grace: Option<Duration>,
+) -> Result<Duration, ClientError> {
+    if let Some(grace) = grace {
+        return Ok(grace);
+    }
+    // Whoever may stop a VM may perhaps not look at it.
+    let vm = which.get(&app.client().await?).await.ok();
+    let seconds = vm.and_then(|vm| vm.spec.stop.graceful_timeout_seconds);
+    Ok(Duration::from_secs(seconds.unwrap_or_default().into()))
+}
+
+/// `more` is how long to wait beyond what other things need. Without it nobody waits.
 async fn power(
     app: &App,
     op: &PowerOp,
     which: &Which,
     query: PowerQuery,
-    no_wait: bool,
+    more: Option<Duration>,
 ) -> anyhow::Result<()> {
     let query = PowerQuery {
         project: which.project.clone(),
@@ -252,10 +288,10 @@ async fn power(
     };
     let client = app.client().await?;
     let operation = client.call(op, which.path(), query, NoBody).await?;
-    if no_wait {
+    let Some(more) = more else {
         return print_operation(app, &operation);
-    }
-    app.finish_operation(&client, &operation).await?;
+    };
+    (app.finish_operation_within(&client, &operation, more)).await?;
     print(app, &which.get(&client).await?)
 }
 
@@ -265,6 +301,11 @@ async fn delete(
     query: DeleteVmQuery,
     no_wait: bool,
 ) -> anyhow::Result<()> {
+    let grace = query.force.then_some(Duration::ZERO);
+    let more = match no_wait {
+        true => None,
+        false => Some(shutdown(app, which, grace).await?),
+    };
     let client = app.client().await?;
     let operation = client.call(&ops::VM_DELETE, which.path(), query, NoBody);
     let mut operation = match operation.await {
@@ -279,8 +320,9 @@ async fn delete(
         }
         operation => operation?,
     };
-    if !no_wait {
-        operation = app.finish_operation(&client, &operation).await?;
+    if let Some(more) = more {
+        let done = app.finish_operation_within(&client, &operation, more);
+        operation = done.await?;
         if let Some(vm) = &operation.vm {
             ssh::forget(vm);
         }

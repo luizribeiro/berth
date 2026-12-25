@@ -429,7 +429,7 @@ async fn a_slow_end_adds_at_most_a_minute_to_what_a_grant_allows() {
     for vm in [stopped, own] {
         let permit = node.on("vm.stop", vm).await;
         let options = PowerOptions {
-            graceful: Some(Millis(100_000_000)),
+            graceful: Some(Millis(3_600_000)),
             ..PowerOptions::default()
         };
         let stop = node.vms.power(&permit, PowerVerb::Stop, options).await;
@@ -438,7 +438,7 @@ async fn a_slow_end_adds_at_most_a_minute_to_what_a_grant_allows() {
     // The time that the test takes itself is missing.
     let left = patience(stopped);
     assert!((100_000..=160_000).contains(&left), "{left}");
-    assert_eq!(patience(own), 100_000_000);
+    assert_eq!(patience(own), 3_600_000);
 
     world.clock.pass(Millis(101_000));
     node.eventually("the VMs of guests are gone", async || {
