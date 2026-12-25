@@ -19,7 +19,7 @@ let
     "vmm-proxy"
     "xgcc-libgcc"
   ];
-  mebibytes = 150;
+  mebibytes = 170;
 in
 pkgs.runCommand "berth-node-closure" { } ''
   # Without hashes and versions.

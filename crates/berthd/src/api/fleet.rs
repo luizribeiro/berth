@@ -5,6 +5,7 @@ use berth_api::{
 };
 use berth_auth::{AllowReason, ObjectRef, Target};
 use berth_fleet_core::InviteKind;
+use berth_transport::PeerIdentity;
 
 use super::{
     call::{Also, Call, describe, validated},
@@ -69,7 +70,9 @@ async fn append(
 ) -> Result<RosterHead, Problem> {
     let fleet = call.deps().late.fleet()?;
     let what = describe(&Target::fleet());
-    (call.audit_signed(what, AllowReason::Authority, fleet.append(change))).await
+    let from = call.parts.extensions.get::<PeerIdentity>();
+    let from = from.and_then(PeerIdentity::node);
+    (call.audit_signed(what, AllowReason::Authority, fleet.append(change, from))).await
 }
 
 async fn accept(

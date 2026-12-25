@@ -244,6 +244,12 @@ impl Roster {
         self.buried.contains(what) || self.chain.burial(what).is_none()
     }
 
+    /// Whether no clock that is about right can have dated a new change so. Everything after it gets
+    /// the same date at least, and an invite that ends before that lets nobody in.
+    pub fn is_postdated(&self, at: UnixMillis, now: UnixMillis) -> bool {
+        at > now.max(self.chain.latest).after(berth_auth::CLOCK_SKEW)
+    }
+
     /// What the home node still has to sign so that every node learns of the burials from the chain.
     pub fn pending_burials(&self) -> Vec<RosterOp> {
         (self.buried.iter())

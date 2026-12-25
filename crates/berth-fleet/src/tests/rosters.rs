@@ -1,0 +1,494 @@
+//! One chain on all nodes, whatever some of them do.
+
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
+
+use berth_api::{AppendChange, Problem, ProblemCode, RosterHead, RosterQuery};
+use berth_auth::{
+    KeyDirectory as _, PolicyObject, PolicySpec, Principal, Signed, Signer as _, SignerId, Target,
+    UserSpec,
+};
+use berth_fleet_core::{ChainStore, Change, Origin, Removed, RosterOp, Tombstone};
+use berth_service::NodeConfig;
+use berth_types::{DeviceId, Labels};
+use futures_util::future::join_all;
+use tokio::time::sleep;
+
+use super::world::{AUTHORITY, DEVICE, TestNode, World, eventually, key, name};
+
+fn put_user(called: &str) -> RosterOp {
+    let spec = PolicySpec::User(UserSpec::default());
+    let user = PolicyObject::new(name(called), Labels::default(), None, &spec).unwrap();
+    RosterOp::PutPolicy(Box::new(user))
+}
+
+async fn chain(node: &TestNode) -> ChainStore {
+    let permit = node.as_root("roster.get", &Target::fleet());
+    let query = RosterQuery::default();
+    let page = node.fleet.fleet.roster_page(&permit, query).await.unwrap();
+    ChainStore::load(page.genesis, page.changes, page.tombstones, None).unwrap()
+}
+
+pub async fn submit(node: &TestNode, op: RosterOp) -> Result<RosterHead, Problem> {
+    let permit = node.permit("user.put", &World::alice(), &Target::access(None))?;
+    let origin = Origin::local(node.id(), &World::alice()).unwrap();
+    node.fleet.fleet.submit(&permit, op, origin).await
+}
+
+fn laptop() -> SignerId {
+    SignerId::Device(DeviceId::from_digest(&key(DEVICE).public().digest()))
+}
+
+fn knows(node: &TestNode, user: &str) -> bool {
+    node.roster().policy().users.contains_key(&name(user))
+}
+
+fn next(node: &TestNode, op: RosterOp, by: u8) -> Signed<Change> {
+    let roster = node.roster();
+    let change = roster.next(op, node.deps.clock.now(), Origin::Authority);
+    Signed::sign(&change, &key(by)).unwrap()
+}
+
+/// Adds the authority with the key 77.
+fn spare() -> RosterOp {
+    RosterOp::AddAuthority {
+        key: key(77).public(),
+        name: name("spare"),
+        assurance: berth_fleet_core::Assurance::Hardware,
+    }
+}
+
+fn is_revoked(node: &TestNode, id: &SignerId) -> bool {
+    node.roster().key(id).is_none_or(|key| key.revoked)
+}
+
+fn bury(world: &World, what: Removed, by: u8) -> AppendChange {
+    let tombstone = Tombstone {
+        fleet: world.nodes[0].roster().fleet_id(),
+        what,
+        at: berth_service::Clock::now(&*world.clock),
+    };
+    AppendChange::Tombstone(Signed::sign(&tombstone, &key(by)).unwrap())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn whoever_claims_a_fleet_first_has_it() {
+    let world = World::new(&["berth-1"]).await;
+    let node = &world.nodes[0];
+    let info = node.as_root("fleet.get", &Target::fleet());
+    assert!(!node.fleet.fleet.info(&info).await.unwrap().claimed);
+    let fleet = world.claim(0).await.unwrap();
+    assert!(fleet.claimed);
+    let keys: Vec<_> = fleet.authorities.iter().map(|by| by.key).collect();
+    assert_eq!(keys, [key(AUTHORITY).public()]);
+    assert_eq!(world.claim(0).await.unwrap(), fleet);
+    let mut other = World::owner();
+    other.authority.public_key = key(99).public();
+    let permit = node.as_root("fleet.claim", &Target::fleet());
+    let refused = node.fleet.fleet.claim(&permit, other).await;
+    assert_eq!(refused.unwrap_err().code, ProblemCode::Conflict);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_configuration_claims_a_fleet_once() {
+    let mut world = World::new(&[]).await;
+    let config = admins(&[("alice", AUTHORITY, DEVICE)]);
+    let node = world.add("berth-1", config).await;
+    let head = node.roster().head();
+    assert!(node.roster().key(&laptop()).is_some());
+    world.restart(0).await.unwrap();
+    assert_eq!(world.nodes[0].roster().head(), head);
+}
+
+fn admins(users: &[(&str, u8, u8)]) -> NodeConfig {
+    let user = |(user, authority, laptop): &(&str, u8, u8)| {
+        let (authority, laptop) = (key(*authority).public(), key(*laptop).public());
+        format!(
+            "[fleet.admins.{user}]\nauthority = \"{authority}\"\ndevices = {{ laptop = \"{laptop}\" }}\n"
+        )
+    };
+    NodeConfig::parse(&users.iter().map(user).collect::<String>()).unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn every_administrator_can_have_a_laptop() {
+    let mut world = World::new(&[]).await;
+    // Carol uses the authority of Alice.
+    let config = admins(&[("alice", 200, 201), ("bob", 210, 211), ("carol", 200, 221)]);
+    world.add("berth-1", config).await;
+    world.restart(0).await.unwrap();
+    let roster = world.nodes[0].roster();
+    assert_eq!(roster.authorities().len(), 2);
+    for (user, laptop) in [("alice", 201), ("bob", 211), ("carol", 221)] {
+        let id = SignerId::Device(DeviceId::from_digest(&key(laptop).public().digest()));
+        assert_eq!(roster.key(&id).unwrap().owner, Some(name(user)));
+    }
+
+    let config = admins(&[("alice", 200, 201), ("bob", 210, 201)]);
+    let refused = world.try_add("berth-2", config).await.err().unwrap();
+    assert!(
+        refused.detail.contains("alice") && refused.detail.contains("bob"),
+        "{refused:?}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_change_reaches_every_node() {
+    let world = World::fleet(&["berth-1", "berth-2", "berth-3"]).await;
+    submit(&world.nodes[0], put_user("bob")).await.unwrap();
+    world.agree().await;
+    assert!(world.nodes.iter().all(|node| knows(node, "bob")));
+    let elsewhere = submit(&world.nodes[1], put_user("carol")).await;
+    let problem = elsewhere.unwrap_err();
+    assert_eq!(problem.code, ProblemCode::Misdirected);
+    assert_eq!(problem.hint, Some(world.nodes[0].id().to_string()));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_authority_can_use_any_node() {
+    let world = World::fleet(&["berth-1", "berth-2"]).await;
+    let change = AppendChange::Change(next(&world.nodes[1], spare(), AUTHORITY));
+    let head = world.nodes[1]
+        .fleet
+        .fleet
+        .append(change.clone(), None)
+        .await;
+    let head = head.unwrap();
+    for node in &world.nodes {
+        assert!((node.roster().authorities()).contains_key(&key(77).public()));
+        assert_eq!(
+            node.fleet.fleet.append(change.clone(), None).await,
+            Ok(head)
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn every_node_may_hear_of_the_same_change_at_once() {
+    let world = World::fleet(&["berth-1", "berth-2", "berth-3"]).await;
+    for n in 0..8 {
+        let add = RosterOp::AddAuthority {
+            key: key(70 + n).public(),
+            name: name(&format!("spare-{n}")),
+            assurance: berth_fleet_core::Assurance::Hardware,
+        };
+        let change = next(&world.nodes[0], add, AUTHORITY);
+        let tell = |node: &Arc<TestNode>| {
+            let (fleet, change) = (node.fleet.fleet.clone(), change.clone());
+            async move { fleet.append(AppendChange::Change(change), None).await }
+        };
+        for told in join_all(world.nodes.iter().map(tell)).await {
+            assert_eq!(told.unwrap().head, change.digest());
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn no_node_takes_a_change_from_a_stranger() {
+    let world = World::fleet(&["berth-1", "berth-2"]).await;
+    let head = world.nodes[0].roster().head();
+    let remove = || RosterOp::RemoveNode {
+        node: world.nodes[1].id(),
+    };
+    for node in &world.nodes {
+        // Neither a stranger, nor a device, nor another node.
+        for by in [99, DEVICE, 2] {
+            let change = AppendChange::Change(next(node, remove(), by));
+            let refused = node.fleet.fleet.append(change, None).await.unwrap_err();
+            assert_eq!(refused.status, 403, "{refused:?}");
+            let refused = (node.fleet.fleet).append(bury(&world, Removed::Key(laptop()), by), None);
+            assert_eq!(refused.await.unwrap_err().status, 403);
+        }
+        assert_eq!(node.roster().head(), head);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_device_can_be_revoked_without_the_home_node() {
+    let mut world = World::fleet(&["berth-1", "berth-2", "berth-3"]).await;
+    world.nodes[0].power_off();
+    let revoke = bury(&world, Removed::Key(laptop()), AUTHORITY);
+    world.nodes[1]
+        .fleet
+        .fleet
+        .append(revoke, None)
+        .await
+        .unwrap();
+    let is_revoked = |node: &TestNode| is_revoked(node, &laptop());
+    assert!(is_revoked(&world.nodes[1]));
+    eventually("the third node knows", async || is_revoked(&world.nodes[2])).await;
+
+    let policy = next(&world.nodes[1], put_user("bob"), AUTHORITY);
+    let policy = (world.nodes[1].fleet.fleet).append(AppendChange::Change(policy), None);
+    let problem = policy.await.unwrap_err();
+    assert_eq!(problem.code, ProblemCode::HomeUnreachable, "{problem:?}");
+
+    assert!(!is_revoked(&world.nodes[0]));
+    world.restart(0).await.unwrap();
+    eventually("the home node wrote it down", async || {
+        let roster = world.nodes[0].roster();
+        is_revoked(&world.nodes[0]) && roster.pending_burials().is_empty()
+    })
+    .await;
+    world.agree().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_home_that_was_replaced_is_ignored() {
+    let mut world = World::fleet(&["berth-1", "berth-2", "berth-3"]).await;
+    let old = world.nodes[0].clone();
+    let good = old.roster().head().1;
+    old.power_off();
+    // Signed on time, but the other nodes hear of it later than of the new home.
+    submit(&old, put_user("mallory")).await.unwrap();
+    let old_chain = chain(&old).await;
+
+    let (new, now) = (world.nodes[1].clone(), world.nodes[1].deps.clock.now());
+    let transfer = chain(&new).await.transfer_home(new.id(), good, now);
+    let transfer = Signed::sign(&transfer, &key(AUTHORITY)).unwrap();
+    let moved = (world.nodes[2].fleet.fleet).append(AppendChange::Change(transfer), None);
+    moved.await.unwrap();
+    eventually("the new home knows", async || {
+        new.roster().home() == new.id()
+    })
+    .await;
+    submit(&new, put_user("bob")).await.unwrap();
+
+    world.restart(0).await.unwrap();
+    world.agree().await;
+    for node in &world.nodes {
+        assert_eq!(node.roster().home(), new.id());
+        assert!(knows(node, "bob") && !knows(node, "mallory"));
+    }
+    // It has the key, so it can go on signing in its own epoch.
+    let late = old_chain.roster().next(
+        put_user("eve"),
+        world.nodes[0].deps.clock.now(),
+        Origin::Authority,
+    );
+    let late = AppendChange::Change(Signed::sign(&late, &key(1)).unwrap());
+    for node in &world.nodes {
+        assert!(node.fleet.fleet.append(late.clone(), None).await.is_err());
+        assert!(!knows(node, "eve"));
+    }
+}
+
+/// Moves the home and drops everything after the change with the number `good`.
+async fn move_home(world: &World, to: usize, tell: usize, good: u64) {
+    let (new, node) = (&world.nodes[to], &world.nodes[tell]);
+    let transfer = chain(node).await;
+    let transfer = transfer.transfer_home(new.id(), good, node.deps.clock.now());
+    let transfer = Signed::sign(&transfer, &key(AUTHORITY)).unwrap();
+    let moved = (node.fleet.fleet).append(AppendChange::Change(transfer), None);
+    moved.await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_fleet_outlives_an_authority_that_went_with_the_old_home() {
+    let mut world = World::fleet(&["berth-1", "berth-2", "berth-3"]).await;
+    let good = world.nodes[0].roster().head().1;
+    let add = AppendChange::Change(next(&world.nodes[0], spare(), AUTHORITY));
+    (world.nodes[0].fleet.fleet.append(add, None))
+        .await
+        .unwrap();
+    world.agree().await;
+    world.nodes[2].power_off();
+    let token = SignerId::Token(berth_types::TokenId::from_digest(&key(9).public().digest()));
+    for (what, by) in [(laptop(), 77), (laptop(), AUTHORITY), (token, 77)] {
+        let revoke = bury(&world, Removed::Key(what), by);
+        (world.nodes[1].fleet.fleet.append(revoke, None))
+            .await
+            .unwrap();
+    }
+    eventually("the old home knows", async || {
+        is_revoked(&world.nodes[0], &laptop())
+    })
+    .await;
+    move_home(&world, 1, 1, good).await;
+    for node in [1, 0, 2] {
+        world.restart(node).await.unwrap();
+    }
+    world.agree().await;
+    for node in &world.nodes {
+        assert_eq!(node.roster().home(), world.nodes[1].id());
+        assert!(is_revoked(node, &laptop()));
+        // Only the authority that is gone wanted this.
+        assert_eq!(node.roster().buried(), &[Removed::Key(laptop())].into());
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_node_can_join_after_an_authority_went_with_the_old_home() {
+    let mut world = World::fleet(&["berth-1", "berth-2"]).await;
+    let good = world.nodes[0].roster().head().1;
+    let home = world.nodes[0].fleet.fleet.clone();
+    let add = AppendChange::Change(next(&world.nodes[0], spare(), AUTHORITY));
+    home.append(add, None).await.unwrap();
+    let revoke = bury(&world, Removed::Key(laptop()), 77);
+    home.append(revoke, None).await.unwrap();
+    // The first node stays the home, so that the invites of the tests work.
+    move_home(&world, 0, 0, good).await;
+    world.add("berth-3", NodeConfig::default()).await;
+    world.join(2).await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_nobody_with_authority_signed_costs_little() {
+    let world = World::fleet(&["berth-1"]).await;
+    let home = &world.nodes[0];
+    for n in 0..100 {
+        submit(home, put_user(&format!("user-{n}"))).await.unwrap();
+    }
+    let chain = chain(home).await;
+    let good = home.roster().head().1 - 1;
+    let junk = chain.transfer_home(home.id(), good, home.deps.clock.now());
+    let junk = AppendChange::Change(Signed::sign(&junk, &key(99)).unwrap());
+    let started = Instant::now();
+    let refused = home.fleet.fleet.append(junk, None).await.unwrap_err();
+    let took = started.elapsed();
+    assert_eq!(refused.code, ProblemCode::Forbidden);
+    let started = Instant::now();
+    let changes = chain.changes().to_vec();
+    ChainStore::load(chain.genesis().clone(), changes, [], None).unwrap();
+    let all = started.elapsed();
+    assert!(took < all / 4, "{took:?}, and the whole chain {all:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_authority_with_a_wrong_clock_dates_no_change() {
+    let mut world = World::fleet(&["berth-1", "berth-2"]).await;
+    let home = world.nodes[0].clone();
+    let now = home.deps.clock.now();
+    let (roster, chain) = (home.roster(), chain(&home).await);
+    let good = roster.head().1;
+    let late = now.after(berth_types::Millis(2 * 24 * 3600 * 1000));
+    let added = roster.next(spare(), late, Origin::Authority);
+    let moved = chain.transfer_home(home.id(), good, late);
+    for change in [added, moved] {
+        let change = AppendChange::Change(Signed::sign(&change, &key(AUTHORITY)).unwrap());
+        for node in &world.nodes {
+            let refused = node.fleet.fleet.append(change.clone(), None).await;
+            let refused = refused.unwrap_err();
+            assert_eq!(refused.code, ProblemCode::Unprocessable, "{refused:?}");
+            assert!(refused.hint.unwrap().contains("clock"));
+        }
+    }
+    // Every invite that is open now would have ended by that date.
+    world.add("berth-3", NodeConfig::default()).await;
+    world.join(2).await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn two_nodes_that_disagree_about_the_home_do_not_pass_a_change_back_and_forth() {
+    let world = World::fleet(&["berth-1", "berth-2"]).await;
+    let good = world.nodes[0].roster().head().1;
+    // As a node of an older version, which cannot read what it is sent.
+    for node in &world.nodes {
+        *node.silent_at.lock().unwrap() = Some("/v1/node/roster");
+    }
+    move_home(&world, 1, 0, good).await;
+    assert_eq!(world.nodes[0].roster().home(), world.nodes[1].id());
+    assert_eq!(world.nodes[1].roster().home(), world.nodes[0].id());
+    let add = AppendChange::Change(next(&world.nodes[0], spare(), AUTHORITY));
+    let refused = world.nodes[0].fleet.fleet.append(add, None).await;
+    let refused = refused.unwrap_err();
+    assert_eq!(refused.code, ProblemCode::Misdirected, "{refused:?}");
+    assert_eq!(refused.hint, Some(world.nodes[0].id().to_string()));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_one_of_two_new_homes_is_the_home() {
+    let world = World::fleet(&["berth-1", "berth-2", "berth-3"]).await;
+    world.nodes[0].power_off();
+    let node = &world.nodes[1];
+    let (chain, now) = (chain(node).await, node.deps.clock.now());
+    let good = node.roster().head().1;
+    let mut transfers = [1, 2].map(|at: usize| {
+        let transfer = chain.transfer_home(world.nodes[at].id(), good, now);
+        Signed::sign(&transfer, &key(AUTHORITY)).unwrap()
+    });
+    transfers.sort_by_key(Signed::digest);
+    let [wins, loses] = transfers;
+    let append = |change: &Signed<Change>| {
+        let change = AppendChange::Change(change.clone());
+        node.fleet.fleet.append(change, None)
+    };
+    append(&wins).await.unwrap();
+    let refused = append(&loses).await.unwrap_err();
+    assert_eq!(refused.code, ProblemCode::Conflict, "{refused:?}");
+    assert_eq!(append(&wins).await.unwrap().head, wins.digest());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_node_that_missed_a_change_hears_of_it_soon() {
+    let world = World::fleet(&["berth-1", "berth-2"]).await;
+    let (home, other) = (&world.nodes[0], &world.nodes[1]);
+    other.power_off();
+    submit(home, put_user("bob")).await.unwrap();
+    // Long enough for the change to be sent and not to arrive.
+    sleep(Duration::from_millis(200)).await;
+    let back = Instant::now();
+    other.power_on();
+    eventually("the change arrives", async || knows(other, "bob")).await;
+    assert!(back.elapsed() < Duration::from_secs(15));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_last_home_cannot_go_and_a_dead_one_can() {
+    let world = World::fleet(&["berth-1", "berth-2"]).await;
+    let home = world.nodes[0].id();
+    let remove = next(
+        &world.nodes[0],
+        RosterOp::RemoveNode { node: home },
+        AUTHORITY,
+    );
+    let refused = (world.nodes[0].fleet.fleet).append(AppendChange::Change(remove), None);
+    assert_eq!(refused.await.unwrap_err().code, ProblemCode::Conflict);
+    world.nodes[0].power_off();
+    let other = &world.nodes[1].fleet.fleet;
+    (other.append(bury(&world, Removed::Node(home), AUTHORITY), None))
+        .await
+        .unwrap();
+    let refused = submit(&world.nodes[1], put_user("bob")).await;
+    assert_eq!(refused.unwrap_err().code, ProblemCode::HomeUnreachable);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_fork_changes_nothing() {
+    let world = World::fleet(&["berth-1", "berth-2"]).await;
+    let before = world.nodes[0].roster();
+    submit(&world.nodes[0], put_user("bob")).await.unwrap();
+    world.agree().await;
+    let now = world.nodes[0].deps.clock.now();
+    let fork = before.next(put_user("eve"), now, Origin::Authority);
+    let sync = berth_api::RosterSync {
+        head: RosterHead {
+            epoch: fork.epoch,
+            seq: fork.seq,
+            head: before.head().2,
+        },
+        changes: vec![Signed::sign(&fork, &key(1)).unwrap()],
+        tombstones: Vec::new(),
+    };
+    let node = &world.nodes[1];
+    let home = Principal::Node {
+        node: world.nodes[0].id(),
+    };
+    let permit = node.permit("noderpc.roster", &home, &node.node_target(node.id()));
+    let page = node.fleet.fleet.answer_roster(&permit.unwrap(), sync).await;
+    // The other one gets everything, because the two have nothing in common that both can name.
+    assert_eq!(page.unwrap().changes.len() as u64, node.roster().head().1);
+    assert!(knows(node, "bob") && !knows(node, "eve"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_chain_says_who_asked() {
+    let world = World::fleet(&["berth-1"]).await;
+    submit(&world.nodes[0], put_user("bob")).await.unwrap();
+    let chain = chain(&world.nodes[0]).await;
+    let last = chain.changes().last().unwrap().peek_unverified().unwrap();
+    let me = world.nodes[0].id();
+    assert!(matches!(last.origin, Origin::Local { node, .. } if node == me));
+}

@@ -280,7 +280,11 @@ impl FleetService for TestFleet {
         unsupported("roster.get")
     }
 
-    async fn append(&self, _change: AppendChange) -> Result<RosterHead, Problem> {
+    async fn append(
+        &self,
+        _change: AppendChange,
+        _from: Option<NodeId>,
+    ) -> Result<RosterHead, Problem> {
         unsupported("roster.append")
     }
 

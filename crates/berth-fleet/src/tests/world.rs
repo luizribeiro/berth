@@ -1,0 +1,686 @@
+//! Nodes in one process, which reach each other over the in-memory transport.
+
+use std::{
+    collections::BTreeMap,
+    convert::Infallible,
+    sync::{
+        Arc, Mutex, PoisonError,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+    },
+    time::Duration,
+};
+
+use async_trait::async_trait;
+use berth_api::{
+    AcceptInvite, ClaimFleet, CreateInvite, Fleet, IMAGE_FACTS_HEADER, JoinFleet, NewKey,
+    PROOF_HEADER, Problem, ProblemCode, RosterPage, find,
+};
+use berth_auth::{
+    AccessRequest, BodyDigest, ChannelPrincipal, NodeRef, ObservedBody, Permit, Principal,
+    ReplayCache, RequestProof, RequestTarget, RequestView, Signed, Signer as _, SoftwareKey,
+    Target, UserVia, VerifyContext, authorize, verify_request,
+};
+use berth_client::{ProofScope, RequestSigner};
+use berth_fleet_core::{
+    Admitted, Assurance, InviteGrant, InviteKind, InviteToken, NodeAddr, SecretBytes,
+};
+use berth_host::FakeEffects;
+use berth_hostfx::Paths;
+use berth_privd_proto::HostMode;
+use berth_service::{Backend, Clock, Deps, Late, NodeConfig, NodeIdentity, Services, SystemClock};
+use berth_store::Store;
+use berth_transport::{
+    Connection, DialError, Dialer, MemoryTransport, PeerIdentity, ServerLimits, accept_upgrade,
+    send, serve,
+};
+use berth_types::{DeviceId, Labels, Millis, Name, NodeId, UnixMillis};
+use bytes::Bytes;
+use http::{HeaderValue, Method, Request, Response, header::UPGRADE};
+use http_body_util::{BodyExt as _, Full};
+use hyper::{body::Incoming, service::service_fn};
+use serde::{Serialize, de::DeserializeOwned};
+use tempfile::TempDir;
+use tokio::{
+    io::{AsyncReadExt as _, AsyncWriteExt as _, copy, split},
+    task::AbortHandle,
+    time::Instant,
+};
+
+use super::fakes::Fake;
+use crate::{
+    FleetServices,
+    join::Door,
+    open,
+    peers::{address, parse, request},
+};
+
+/// Real time, which a test can move forward for the services. Signatures between nodes keep the
+/// real one.
+pub struct TestClock {
+    real: SystemClock,
+    ahead: AtomicU64,
+}
+
+impl TestClock {
+    pub fn skip(&self, time: Millis) {
+        self.ahead.fetch_add(time.0, Ordering::SeqCst);
+    }
+}
+
+impl Clock for TestClock {
+    fn now(&self) -> UnixMillis {
+        self.real
+            .now()
+            .after(Millis(self.ahead.load(Ordering::SeqCst)))
+    }
+
+    fn monotonic(&self) -> Millis {
+        Millis(self.real.monotonic().0 + self.ahead.load(Ordering::SeqCst))
+    }
+}
+
+/// When a node loses its power.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Dies {
+    Before,
+    After,
+}
+
+pub struct TestNode {
+    pub deps: Deps,
+    pub fake: Arc<Fake>,
+    pub fleet: FleetServices,
+    pub host: Arc<FakeEffects>,
+    transport: MemoryTransport,
+    replay: Mutex<ReplayCache>,
+    fault: Mutex<Option<(String, Dies)>>,
+    /// Requests for this path get no answer.
+    pub silent_at: Mutex<Option<&'static str>>,
+    server: Mutex<Option<AbortHandle>>,
+    has_power: Arc<AtomicBool>,
+    /// Proofs that arrived here, for a node that wants to use them for something else.
+    pub seen: Mutex<Vec<Signed<RequestProof>>>,
+    pub dir: Arc<TempDir>,
+}
+
+pub fn name(text: &str) -> Name {
+    text.parse().unwrap()
+}
+
+pub fn key(n: u8) -> SoftwareKey {
+    SoftwareKey::from_secret(&[n; 32]).unwrap()
+}
+
+/// Dials for a node as long as that has power.
+struct Powered {
+    dialer: Arc<dyn Dialer>,
+    has_power: Arc<AtomicBool>,
+}
+
+#[async_trait]
+impl Dialer for Powered {
+    async fn dial(&self, to: &NodeAddr) -> Result<Arc<dyn Connection>, DialError> {
+        if !self.has_power.load(Ordering::SeqCst) {
+            return Err(DialError::Unreachable("this node has no power".into()));
+        }
+        self.dialer.dial(to).await
+    }
+}
+
+struct TestDoor(MemoryTransport);
+
+#[async_trait]
+impl Door for TestDoor {
+    async fn knock(
+        &self,
+        invite: &InviteToken,
+        accept: AcceptInvite,
+    ) -> Result<RosterPage, Problem> {
+        let id = invite.grant.peek_unverified()?.id;
+        let dialer = self.0.dialer(PeerIdentity::Endpoint {
+            key: [0; 32],
+            admitted: Admitted::Invite(id),
+        });
+        let unreachable =
+            |why: String| Problem::new(ProblemCode::HomeUnreachable, format!("no home: {why}"));
+        let connection =
+            (dialer.dial(&invite.home).await).map_err(|e| unreachable(e.to_string()))?;
+        let io = (connection.open().await).map_err(|e| unreachable(e.to_string()))?;
+        let body = serde_json::to_vec(&accept).unwrap().into();
+        let request = request(berth_api::Method::Post, "/v1/fleet/accept", body)?;
+        let reply = (send(io, request).await).map_err(|e| unreachable(e.to_string()))?;
+        let status = reply.status().as_u16();
+        let body = reply.into_body().collect().await.unwrap().to_bytes();
+        parse(status, &body).map_err(|e| e.into_problem(ProblemCode::HomeUnreachable))
+    }
+}
+
+impl TestNode {
+    pub fn id(&self) -> NodeId {
+        self.deps.node.id
+    }
+
+    pub fn roster(&self) -> Arc<berth_fleet_core::Roster> {
+        self.fleet.fleet.roster()
+    }
+
+    /// Root on this node.
+    pub fn root(&self) -> Principal {
+        Principal::LocalAdmin {
+            node: self.id(),
+            uid: 0,
+            manifest: None,
+        }
+    }
+
+    pub fn permit(
+        &self,
+        op: &'static str,
+        principal: &Principal,
+        target: &Target,
+    ) -> Result<Permit, Problem> {
+        let spec = find(op).unwrap();
+        let access = AccessRequest {
+            op,
+            privilege: spec.privilege.unwrap(),
+            guest: spec.guest,
+            principal,
+            target,
+            uses: &[],
+            demand: None,
+            grant: None,
+            manager: None,
+        };
+        let roster = self.roster();
+        let context = roster.auth(self.id(), self.deps.clock.now());
+        Ok(authorize(&context, &access)?)
+    }
+
+    pub fn as_root(&self, op: &'static str, target: &Target) -> Permit {
+        self.permit(op, &self.root(), target).unwrap()
+    }
+
+    pub fn node_target(&self, node: NodeId) -> Target {
+        Target::node(node, &self.fleet.fleet.node_facts())
+    }
+
+    /// The next request for this path costs the node its power, before or after it has its effect.
+    pub fn die_at(&self, path: &str, when: Dies) {
+        *self.fault.lock().unwrap() = Some((path.to_owned(), when));
+    }
+
+    fn dies(&self, path: &str, now: Dies) -> bool {
+        let mut fault = self.fault.lock().unwrap();
+        let hit = fault
+            .as_ref()
+            .is_some_and(|(at, when)| at == path && *when == now);
+        if hit {
+            *fault = None;
+            self.transport.disconnect(&self.id());
+        }
+        hit
+    }
+
+    /// The services stay in memory and go on trying, which must reach nobody.
+    pub fn power_off(&self) {
+        self.has_power.store(false, Ordering::SeqCst);
+        self.transport.disconnect(&self.id());
+        if let Some(server) = self.server.lock().unwrap().take() {
+            server.abort();
+        }
+    }
+
+    pub fn power_on(self: &Arc<Self>) {
+        self.power_off();
+        self.has_power.store(true, Ordering::SeqCst);
+        let listener = self.transport.listen(self.id());
+        let node = self.clone();
+        let service = service_fn(move |request| {
+            let node = node.clone();
+            async move { Ok::<_, Infallible>(node.respond(request).await) }
+        });
+        let server = tokio::spawn(async move {
+            serve(
+                &*listener,
+                service,
+                ServerLimits::default(),
+                std::future::pending(),
+            )
+            .await;
+        });
+        *self.server.lock().unwrap() = Some(server.abort_handle());
+    }
+
+    async fn respond(&self, request: Request<Incoming>) -> Response<Full<Bytes>> {
+        let path = request.uri().path().to_owned();
+        let is_silent = *self.silent_at.lock().unwrap() == Some(path.as_str());
+        if is_silent || self.dies(&path, Dies::Before) {
+            std::future::pending::<()>().await;
+        }
+        let reply = match self.answer(request).await {
+            Ok(reply) => reply,
+            Err(problem) => {
+                let body = serde_json::to_vec(&problem).unwrap();
+                let reply = Response::builder().status(problem.status);
+                reply.body(Full::new(body.into())).unwrap()
+            }
+        };
+        if self.dies(&path, Dies::After) {
+            std::future::pending::<()>().await;
+        }
+        reply
+    }
+
+    /// What berthd does with a request of another node.
+    async fn answer(
+        &self,
+        mut request: Request<Incoming>,
+    ) -> Result<Response<Full<Bytes>>, Problem> {
+        fn read<T: DeserializeOwned>(body: &[u8]) -> Result<T, Problem> {
+            serde_json::from_slice(body)
+                .map_err(|error| Problem::new(ProblemCode::Invalid, error.to_string()))
+        }
+        fn json(value: impl Serialize) -> Result<Response<Full<Bytes>>, Problem> {
+            let body = serde_json::to_vec(&value).unwrap();
+            Ok(Response::new(Full::new(body.into())))
+        }
+        let peer = *request.extensions().get::<PeerIdentity>().unwrap();
+        let wants_stream = request.headers().contains_key(UPGRADE);
+        let stream = wants_stream.then(|| accept_upgrade(&mut request).unwrap());
+        let (parts, body) = request.into_parts();
+        let body = body.collect().await.unwrap().to_bytes();
+        let path = parts.uri.path_and_query().unwrap().as_str();
+        let fleet = &self.fleet.fleet;
+        match (&parts.method, path) {
+            (&Method::POST, "/v1/fleet/accept") => {
+                return json(fleet.accept(read(&body)?).await?);
+            }
+            (&Method::POST, "/v1/fleet/roster") => {
+                return json(fleet.append(read(&body)?, peer.node()).await?);
+            }
+            _ => {}
+        }
+        let proof = parts.headers.get(PROOF_HEADER);
+        let proof = proof
+            .ok_or_else(|| Problem::new(ProblemCode::Unauthenticated, "there is no signature"))?;
+        let proof: Signed<RequestProof> = Signed::from_token(proof.to_str().unwrap())?;
+        self.seen.lock().unwrap().push(proof.clone());
+        let headers: Vec<_> = (parts.headers.iter())
+            .map(|(name, value)| (name.as_str(), value.as_bytes()))
+            .collect();
+        let roster = self.roster();
+        let view = RequestView {
+            method: parts.method.as_str(),
+            path_and_query: path,
+            headers: &headers,
+            body: ObservedBody::Complete(&body),
+            delivered_by: peer.node(),
+        };
+        let context = VerifyContext {
+            me: self.id(),
+            keys: &*roster,
+            now: SystemClock::default().now(),
+            started: UnixMillis(0),
+        };
+        let verified = {
+            let mut replay = self.replay.lock().unwrap_or_else(PoisonError::into_inner);
+            verify_request(&proof, &view, &context, &mut replay)?
+        };
+        let principal = verified.principal();
+        // A stream that says who opened it, and then repeats what it hears.
+        if let Some((reply, stream)) = stream {
+            let mut hello = serde_json::to_vec(principal).unwrap();
+            hello.push(b'\n');
+            tokio::spawn(async move {
+                let (mut read, mut write) = split(stream.await.unwrap());
+                write.write_all(&hello).await.unwrap();
+                copy(&mut read, &mut write).await
+            });
+            return Ok(reply.map(|_| Full::default()));
+        }
+        let permit = |op: &'static str| self.permit(op, principal, &self.node_target(self.id()));
+        let fake = &self.fake;
+        match parts.uri.path() {
+            "/v1/node/quote" => json(
+                fleet
+                    .answer_quote(&permit("noderpc.quote")?, read(&body)?)
+                    .await?,
+            ),
+            "/v1/node/reserve" => json(
+                fleet
+                    .answer_reserve(&permit("noderpc.reserve")?, read(&body)?)
+                    .await?,
+            ),
+            "/v1/node/created" => json(
+                fleet
+                    .answer_created(&permit("noderpc.created")?, read(&body)?)
+                    .await?,
+            ),
+            "/v1/node/roster" => json(
+                fleet
+                    .answer_roster(&permit("noderpc.roster")?, read(&body)?)
+                    .await?,
+            ),
+            "/v1/node/commit" => {
+                permit("noderpc.commit")?;
+                let request: berth_api::CommitRequest = read(&body)?;
+                json(berth_service::Admission::commit(&**fake, request.reservation).await?)
+            }
+            "/v1/node/release" => {
+                permit("noderpc.release")?;
+                let ask: berth_api::ReleaseRequest = read(&body)?;
+                json(berth_service::Admission::release(&**fake, ask.reservation, ask.vm).await?)
+            }
+            "/v1/node/outcome" => {
+                permit("noderpc.outcome")?;
+                let ask: berth_api::OutcomeRequest = read(&body)?;
+                json(berth_service::Admission::outcome(&**fake, ask.vm).await?)
+            }
+            "/v1/node/advert" => {
+                permit("noderpc.advert")?;
+                let advert = berth_service::Admission::advert(&**fake).await?;
+                json(berth_api::AdvertReply { advert })
+            }
+            "/v1/node/locate" => {
+                let permit = permit("noderpc.locate")?;
+                json(berth_service::VmService::held(&**fake, &permit, read(&body)?).await?)
+            }
+            path if path.starts_with("/v1/images/by-digest/") => {
+                let permit = permit("image.content")?;
+                let digest = path.split('/').nth(4).unwrap().parse().unwrap();
+                let image = parts
+                    .uri
+                    .query()
+                    .and_then(|query| query.strip_prefix("image="));
+                let image = image.map(name);
+                let storage: &dyn berth_service::StorageService = &**fake;
+                let content = storage
+                    .open_content(&permit, &digest, image.as_ref())
+                    .await?;
+                let mut bytes = Vec::new();
+                let mut reader = content.bytes;
+                reader.read_to_end(&mut bytes).await.unwrap();
+                let facts = serde_json::to_string(&content.facts).unwrap();
+                let mut reply = Response::new(Full::new(bytes.into()));
+                (reply.headers_mut())
+                    .insert(IMAGE_FACTS_HEADER, HeaderValue::from_str(&facts).unwrap());
+                Ok(reply)
+            }
+            // Everything else only says who asked.
+            _ => json(serde_json::json!({
+                "node": self.id(),
+                "principal": principal,
+                "method": parts.method.as_str(),
+                "localOnly": verified.local_only(),
+            })),
+        }
+    }
+}
+
+pub struct World {
+    pub transport: MemoryTransport,
+    pub clock: Arc<TestClock>,
+    pub nodes: Vec<Arc<TestNode>>,
+}
+
+/// The one-time keys of invites count from here.
+static ONCE: AtomicU64 = AtomicU64::new(1);
+
+pub const AUTHORITY: u8 = 200;
+pub const DEVICE: u8 = 201;
+
+impl World {
+    /// Every node is in a fleet of its own.
+    pub async fn new(names: &[&str]) -> Self {
+        let mut world = Self {
+            transport: MemoryTransport::default(),
+            clock: Arc::new(TestClock {
+                real: SystemClock::default(),
+                ahead: AtomicU64::new(0),
+            }),
+            nodes: Vec::new(),
+        };
+        for called in names {
+            world.add(called, NodeConfig::default()).await;
+        }
+        world
+    }
+
+    pub async fn add(&mut self, called: &str, config: NodeConfig) -> Arc<TestNode> {
+        self.try_add(called, config).await.unwrap()
+    }
+
+    pub async fn try_add(
+        &mut self,
+        called: &str,
+        config: NodeConfig,
+    ) -> Result<Arc<TestNode>, Problem> {
+        let n = self.nodes.len() as u8 + 1;
+        let dir = Arc::new(tempfile::tempdir().unwrap());
+        let env = ["HOME", "XDG_RUNTIME_DIR"].map(|name| (name.to_owned(), "/".to_owned()));
+        let paths = Paths::new(HostMode::User, None, &BTreeMap::from(env)).unwrap();
+        let host = Arc::new(FakeEffects::new(paths.under(dir.path())).unwrap());
+        let signer = key(n);
+        let deps = Deps {
+            store: Store::in_memory().unwrap(),
+            host: host.clone(),
+            clock: self.clock.clone(),
+            node: NodeIdentity {
+                id: NodeId::from_digest(&signer.public().digest()),
+                name: name(called),
+                signer: Arc::new(signer),
+                transport_key: [n; 32],
+            },
+            config: Arc::new(config),
+            backend: Backend::Fake,
+            late: Late::default(),
+        };
+        let node = self.start(deps, host, dir).await?;
+        self.nodes.push(node.clone());
+        Ok(node)
+    }
+
+    async fn start(
+        &self,
+        deps: Deps,
+        host: Arc<FakeEffects>,
+        dir: Arc<TempDir>,
+    ) -> Result<Arc<TestNode>, Problem> {
+        let door = Arc::new(TestDoor(self.transport.clone()));
+        let fleet = open(deps.clone(), door).await?;
+        let fake = Fake::new(deps.clone());
+        let has_power = Arc::<AtomicBool>::default();
+        let me = PeerIdentity::Endpoint {
+            key: deps.node.transport_key,
+            admitted: Admitted::Node(deps.node.id),
+        };
+        deps.late.fill(Services {
+            vms: fake.clone(),
+            admission: fake.clone(),
+            placement: fleet.placement.clone(),
+            storage: fake.clone(),
+            access: fake.clone(),
+            fleet: fleet.fleet.clone(),
+            workload: fake.clone(),
+            dialer: Arc::new(Powered {
+                dialer: self.transport.dialer(me),
+                has_power: has_power.clone(),
+            }),
+        });
+        let node = Arc::new(TestNode {
+            deps,
+            fake,
+            fleet,
+            host,
+            transport: self.transport.clone(),
+            replay: Mutex::default(),
+            fault: Mutex::default(),
+            silent_at: Mutex::default(),
+            server: Mutex::default(),
+            has_power,
+            seen: Mutex::default(),
+            dir,
+        });
+        node.power_on();
+        Ok(node)
+    }
+
+    /// Starts the services of a node again, on what it has stored.
+    pub async fn restart(&mut self, at: usize) -> Result<(), Problem> {
+        let old = self.nodes[at].clone();
+        old.power_off();
+        let deps = Deps {
+            late: Late::default(),
+            ..old.deps.clone()
+        };
+        let vms = old.fake.state().vms.clone();
+        let node = self.start(deps, old.host.clone(), old.dir.clone()).await?;
+        node.fake.state().vms = vms;
+        self.nodes[at] = node;
+        Ok(())
+    }
+
+    /// A fleet of these nodes. The first is its home, and alice its administrator.
+    pub async fn fleet(names: &[&str]) -> Self {
+        let world = Self::new(names).await;
+        world.claim(0).await.unwrap();
+        for at in 1..names.len() {
+            world.join(at).await.unwrap();
+        }
+        world.agree().await;
+        world
+    }
+
+    pub fn owner() -> ClaimFleet {
+        let new = |called: &str, n: u8| NewKey {
+            name: name(called),
+            public_key: key(n).public(),
+            assurance: Assurance::Software,
+        };
+        ClaimFleet {
+            user: name("alice"),
+            authority: new("alice", AUTHORITY),
+            device: new("laptop", DEVICE),
+        }
+    }
+
+    pub async fn claim(&self, at: usize) -> Result<Fleet, Problem> {
+        let node = &self.nodes[at];
+        let permit = node.as_root("fleet.claim", &Target::fleet());
+        node.fleet.fleet.claim(&permit, Self::owner()).await
+    }
+
+    /// An invite of the authority, and the token that goes to whoever is invited.
+    pub fn invite(&self, kind: InviteKind, lifetime: Millis) -> (Signed<InviteGrant>, InviteToken) {
+        let mut secret = [7; 32];
+        let once = ONCE.fetch_add(1, Ordering::SeqCst);
+        secret[..8].copy_from_slice(&once.to_be_bytes());
+        let one_time = SoftwareKey::from_secret(&secret).unwrap();
+        let home = &self.nodes[0];
+        let roster = home.roster();
+        let grant = InviteGrant {
+            fleet: roster.fleet_id(),
+            id: InviteGrant::id_of(&one_time.public()),
+            kind,
+            key: one_time.public(),
+            not_after: self.clock.now().after(lifetime),
+        };
+        let grant = Signed::sign(&grant, &key(AUTHORITY)).unwrap();
+        let token = InviteToken {
+            grant: grant.clone(),
+            secret: SecretBytes::new(secret.to_vec()),
+            home: address(&roster, roster.node(&home.id()).unwrap()),
+            relays: Vec::new(),
+        };
+        (grant, token)
+    }
+
+    pub fn node_invite(&self) -> (Signed<InviteGrant>, InviteToken) {
+        let kind = InviteKind::Node {
+            labels: Labels::default(),
+            pools: Default::default(),
+            explicit_only: false,
+        };
+        self.invite(kind, Millis(3_600_000))
+    }
+
+    pub async fn announce(&self, grant: Signed<InviteGrant>) -> Result<berth_api::Invite, Problem> {
+        let home = &self.nodes[0];
+        let permit = home.as_root("invite.create", &Target::fleet());
+        let invite = CreateInvite { invite: grant };
+        home.fleet.fleet.create_invite(&permit, invite).await
+    }
+
+    pub async fn join(&self, at: usize) -> Result<Fleet, Problem> {
+        let (grant, token) = self.node_invite();
+        self.announce(grant).await?;
+        self.join_with(at, &token).await
+    }
+
+    pub async fn join_with(&self, at: usize, token: &InviteToken) -> Result<Fleet, Problem> {
+        let node = &self.nodes[at];
+        let me = NodeRef::Id(node.id());
+        let permit = node.as_root("fleet.join", &node.fleet.fleet.node_target(&me).await?);
+        let join = JoinFleet {
+            invite: token.to_text().to_string(),
+            name: None,
+        };
+        node.fleet.fleet.join(&permit, join).await
+    }
+
+    /// Waits until all nodes have the same chain and the same removals.
+    pub async fn agree(&self) {
+        let nodes: Vec<_> = self.nodes.iter().collect();
+        let agreed = comes_true(async || {
+            let first = nodes[0].roster();
+            nodes.iter().all(|node| *node.roster() == *first)
+        });
+        let agreed = agreed.await;
+        let heads: Vec<_> = nodes.iter().map(|node| node.roster().head()).collect();
+        assert!(agreed, "the nodes do not agree: {heads:?}");
+    }
+
+    pub fn alice() -> Principal {
+        Principal::User {
+            user: name("alice"),
+            via: UserVia::Device(DeviceId::from_digest(&key(DEVICE).public().digest())),
+        }
+    }
+
+    pub fn laptop(&self, at: usize) -> RequestSigner {
+        let fleet = self.nodes[at].roster().fleet_id();
+        RequestSigner::device(fleet, Arc::new(key(DEVICE)))
+    }
+
+    pub fn sign(
+        &self,
+        signer: &RequestSigner,
+        request: &mut Request<Full<Bytes>>,
+        target: RequestTarget,
+        body: &[u8],
+        on_behalf: Option<ChannelPrincipal>,
+    ) -> Signed<RequestProof> {
+        let scope = ProofScope {
+            on_behalf,
+            ..ProofScope::new(target, BodyDigest::of(body))
+        };
+        signer.sign(request, scope).unwrap();
+        let token = request.headers().get(PROOF_HEADER).unwrap();
+        Signed::from_token(token.to_str().unwrap()).unwrap()
+    }
+}
+
+pub async fn eventually(what: &str, done: impl AsyncFnMut() -> bool) {
+    assert!(comes_true(done).await, "waited too long until {what}");
+}
+
+async fn comes_true(mut done: impl AsyncFnMut() -> bool) -> bool {
+    let until = Instant::now() + Duration::from_secs(30);
+    while !done().await {
+        if Instant::now() > until {
+            return false;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    true
+}

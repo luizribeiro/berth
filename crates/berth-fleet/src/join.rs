@@ -1,0 +1,200 @@
+//! Moves this node into the fleet that invited it. Its VMs stay and keep running.
+
+use std::{collections::BTreeMap, net::IpAddr, sync::Arc};
+
+use async_trait::async_trait;
+use berth_api::{
+    AcceptInvite, NoPath, NoQuery, Problem, ProblemCode, RosterPage, ops::INVITE_ACCEPT,
+};
+use berth_auth::{Signed, Signer as _, SoftwareKey};
+use berth_client::{Client, ClientError, ConnectOptions};
+use berth_fleet_core::{ChainStore, InviteAccept, InviteKind, InviteToken, RelayRecord};
+use berth_transport::DialError;
+use berth_types::Name;
+use http::Uri;
+
+use crate::{
+    FleetNode,
+    errors::{internal, roster_problem},
+    genesis::{host_facts, own_addresses},
+    replica::Live,
+};
+
+/// Reaches the home node of another fleet, which knows nothing of this node but the invite.
+#[async_trait]
+pub trait Door: Send + Sync {
+    async fn knock(
+        &self,
+        invite: &InviteToken,
+        accept: AcceptInvite,
+    ) -> Result<RosterPage, Problem>;
+}
+
+pub struct Network {
+    /// Addresses of relays, by host name, that hold for this node only.
+    pub hints: BTreeMap<String, Vec<IpAddr>>,
+}
+
+/// The fleet says the same to everybody, but the same relay can have another address from here.
+pub fn with_hints(mut relay: RelayRecord, hints: &BTreeMap<String, Vec<IpAddr>>) -> RelayRecord {
+    let url: Option<Uri> = relay.url.parse().ok();
+    let host = url.and_then(|url| url.host().map(str::to_ascii_lowercase));
+    if let Some(addresses) = host.and_then(|host| hints.get(&host)) {
+        relay.host_hints.clone_from(addresses);
+    }
+    relay
+}
+
+impl Network {
+    fn as_seen_from_here(&self, invite: &InviteToken) -> InviteToken {
+        let mut invite = invite.clone();
+        for relays in [&mut invite.relays, &mut invite.home.relays] {
+            let known = std::mem::take(relays).into_iter();
+            *relays = known.map(|relay| with_hints(relay, &self.hints)).collect();
+        }
+        invite
+    }
+}
+
+#[async_trait]
+impl Door for Network {
+    async fn knock(
+        &self,
+        invite: &InviteToken,
+        accept: AcceptInvite,
+    ) -> Result<RosterPage, Problem> {
+        let answer = async {
+            let invite = self.as_seen_from_here(invite);
+            let client = Client::invited(&invite, ConnectOptions::default()).await?;
+            (client.call(&INVITE_ACCEPT, NoPath {}, NoQuery {}, accept)).await
+        };
+        answer.await.map_err(why_not)
+    }
+}
+
+fn why_not(error: ClientError) -> Problem {
+    match error {
+        ClientError::Api(problem) => *problem,
+        // The home node reads the invite before it takes the connection.
+        ClientError::Dial(DialError::NotAdmitted(why)) => Problem::new(ProblemCode::Forbidden, why),
+        error => Problem::new(ProblemCode::HomeUnreachable, error.to_string()),
+    }
+}
+
+fn unusable(what: impl Into<String>) -> Problem {
+    Problem::new(ProblemCode::Unprocessable, what)
+}
+
+pub fn parse_token(text: &str) -> Result<InviteToken, Problem> {
+    text.parse()
+        .map_err(|error: berth_types::ParseError| unusable(error.to_string()))
+}
+
+impl FleetNode {
+    /// A node takes no other nodes along, and leaves none behind that count on it.
+    fn check_alone(&self, live: &Live) -> Result<(), Problem> {
+        let me = &self.deps.node.id;
+        let has_others = live.roster.nodes().any(|node| node.id != *me);
+        if live.roster.node(me).is_some() && has_others {
+            let detail = "this node is in a fleet with other nodes";
+            return Err(Problem::new(ProblemCode::Conflict, detail)
+                .with_hint("remove it from that fleet first"));
+        }
+        Ok(())
+    }
+
+    pub(crate) async fn join_fleet(
+        self: &Arc<Self>,
+        token: InviteToken,
+        name: Option<Name>,
+    ) -> Result<(), Problem> {
+        self.check_alone(&self.replica.now())?;
+        let key = SoftwareKey::from_secret(token.secret.expose())
+            .map_err(|_| unusable("the invite has no valid key"))?;
+        // Only the fleet can tell whether the invite is good, and it will.
+        let grant = token.grant.peek_unverified()?;
+        if !matches!(grant.kind, InviteKind::Node { .. }) {
+            return Err(unusable("the invite is for a device and not for a node"));
+        }
+        if grant.key != key.public() {
+            return Err(unusable("the invite has the key of another invite"));
+        }
+        let node = &self.deps.node;
+        let accept = InviteAccept {
+            invite: grant.id,
+            name: name.unwrap_or_else(|| node.name.clone()),
+            sign_key: node.signer.public(),
+            transport_key: Some(node.transport_key),
+            arch: Some(host_facts(&self.deps).await?.arch),
+        };
+        let accept = AcceptInvite {
+            invite: token.grant.clone(),
+            accept: Signed::sign(&accept, &key).map_err(|error| internal(error.to_string()))?,
+            addrs: own_addresses(&self.deps),
+        };
+        let page = self.door.knock(&token, accept).await?;
+        let chain = ChainStore::load(page.genesis, page.changes, page.tombstones, None)
+            .map_err(roster_problem)?;
+        // The id of a fleet is the digest of its first link, so nobody else can answer for it.
+        let roster = chain.roster();
+        let is_in = (roster.node(&node.id)).is_some_and(|own| {
+            own.sign_key == node.signer.public() && own.transport_key == node.transport_key
+        });
+        if roster.fleet_id() != grant.fleet || !is_in {
+            return Err(internal("the home node answered with another fleet"));
+        }
+        if self.replica.roster().fleet_id() == grant.fleet {
+            // It was removed from this fleet and still follows its changes, so the one that lets it
+            // back in may be here already.
+            let (changes, tombstones) = (chain.changes().to_vec(), chain.tombstones().cloned());
+            if let Some(error) = self.take_in(changes, tombstones.collect()).await? {
+                return Err(roster_problem(error));
+            }
+            return Ok(());
+        }
+        let this = self.clone();
+        self.replica
+            .move_to(move |live| this.check_alone(live), chain)
+            .await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_home_node_that_refuses_is_not_called_unreachable() {
+        let spent = "the invite was already used".to_owned();
+        let refused = why_not(ClientError::Dial(DialError::NotAdmitted(spent.clone())));
+        assert_eq!(
+            (refused.code, refused.detail),
+            (ProblemCode::Forbidden, spent)
+        );
+        let lost = why_not(ClientError::Dial(DialError::Timeout));
+        assert_eq!(lost.code, ProblemCode::HomeUnreachable);
+    }
+
+    #[test]
+    fn the_address_of_a_relay_can_be_another_one_from_here() {
+        let relay = |url: &str| RelayRecord {
+            name: "main".parse().unwrap(),
+            url: url.to_owned(),
+            host_hints: vec!["127.0.0.1".parse().unwrap()],
+            node: None,
+            disabled: false,
+        };
+        let here: Vec<IpAddr> = vec!["10.0.2.2".parse().unwrap()];
+        let hints = BTreeMap::from([("relay.example.net".to_owned(), here.clone())]);
+        for url in [
+            "https://relay.example.net",
+            "https://relay.example.net:8443/",
+            "https://Relay.Example.Net/",
+        ] {
+            assert_eq!(with_hints(relay(url), &hints).host_hints, here, "{url}");
+        }
+        for url in ["https://other.example.net", "not a url"] {
+            assert_eq!(with_hints(relay(url), &hints), relay(url));
+        }
+    }
+}

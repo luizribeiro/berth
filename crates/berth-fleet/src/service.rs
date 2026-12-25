@@ -2,58 +2,46 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use berth_api::{
-    AcceptInvite, AppendChange, Applied, AuthorityInfo, ClaimFleet, CreateInvite, Fleet, Invite,
-    JoinFleet, Node, NodeSettings, NodeSettingsObject, NodeSpec, Problem, ProblemCode, PutRequest,
-    Relay, RelaySpec, RosterHead, RosterPage, RosterQuery, RosterSync, VmCreated,
+    AcceptInvite, AppendChange, Applied, ClaimFleet, CreateInvite, Fleet, Invite, JoinFleet, Node,
+    NodeSettings, NodeSettingsObject, NodeSpec, Problem, ProblemCode, PutRequest, Relay, RelaySpec,
+    RosterHead, RosterPage, RosterQuery, RosterSync, VmCreated,
 };
 use berth_auth::{NodeRef, Nodes, Permit, Principal, Signed, Target};
 use berth_fleet_core::{
     Origin, QuoteReply, QuoteRequest, ReserveReply, ReserveRequest, Roster, RosterOp, VmRecord,
 };
 use berth_service::{
-    FanoutCaller, FanoutReply, FleetService, ForwardReply, ForwardRequest, ImageContent,
-    WriteOptions,
+    About as _, FanoutCaller, FanoutReply, FleetService, ForwardReply, ForwardRequest,
+    ImageContent, WriteOptions,
 };
 use berth_types::{InviteId, Name, NodeId, Sha256, VmRef};
 use tokio::sync::watch;
 
-use crate::FleetNode;
+use crate::{
+    Handle,
+    errors::internal,
+    join::parse_token,
+    membership::{everything, origin},
+    sync::{head, page},
+};
 
 #[async_trait]
-impl FleetService for FleetNode {
+impl FleetService for Handle {
     fn roster(&self) -> Arc<Roster> {
-        self.roster.clone()
+        self.replica.roster()
     }
 
     fn roster_changes(&self) -> watch::Receiver<Arc<Roster>> {
-        self.changes.subscribe()
+        self.replica.rosters()
     }
 
     fn node_facts(&self) -> Arc<Nodes> {
-        self.facts.clone()
+        self.replica.now().facts.clone()
     }
 
     async fn info(&self, permit: &Permit) -> Result<Fleet, Problem> {
         permit.require("fleet.get")?;
-        let (epoch, seq, head) = self.roster.head();
-        let own_key = self.deps.node.signer.public();
-        let authorities = self.roster.authorities();
-        Ok(Fleet {
-            id: self.roster.fleet_id(),
-            node: self.deps.node.id,
-            home: self.roster.home(),
-            claimed: authorities.keys().any(|key| *key != own_key),
-            authorities: (authorities.iter())
-                .map(|(key, authority)| AuthorityInfo {
-                    name: authority.name.clone(),
-                    key: *key,
-                    assurance: authority.assurance,
-                })
-                .collect(),
-            epoch,
-            seq,
-            head,
-        })
+        Ok(self.describe())
     }
 
     async fn roster_page(
@@ -62,81 +50,90 @@ impl FleetService for FleetNode {
         query: RosterQuery,
     ) -> Result<RosterPage, Problem> {
         permit.require("roster.get")?;
-        let (epoch, seq, head) = self.roster.head();
+        let live = self.replica.now();
+        let epoch = live.roster.head().0;
         // Counting from a fork needs both chains; from the start it is always right.
-        let after = if query.epoch.is_none_or(|asked| asked == epoch) {
-            query.after
-        } else {
-            0
-        };
-        Ok(RosterPage {
-            genesis: self.chain.genesis().clone(),
-            changes: self.chain.after(after).to_vec(),
-            tombstones: self.chain.tombstones().cloned().collect(),
-            epoch,
-            seq,
-            head,
-        })
+        if query.epoch.is_some_and(|asked| asked != epoch) {
+            return Ok(everything(&live.chain));
+        }
+        Ok(page(&live.chain, live.chain.after(query.after).to_vec()))
     }
 
-    async fn append(&self, _change: AppendChange) -> Result<RosterHead, Problem> {
-        Err(Problem::not_implemented("fleet.append"))
+    async fn append(
+        &self,
+        change: AppendChange,
+        from: Option<NodeId>,
+    ) -> Result<RosterHead, Problem> {
+        self.append_change(change, from).await
     }
 
     async fn submit(
         &self,
-        _permit: &Permit,
-        _op: RosterOp,
-        _origin: Origin,
+        permit: &Permit,
+        op: RosterOp,
+        origin: Origin,
     ) -> Result<RosterHead, Problem> {
-        Err(Problem::not_implemented("fleet.submit"))
+        if permit.principal().is_none() {
+            return Err(internal("nobody asks for this change"));
+        }
+        let changed = self.at_home(move |node, _, draft| {
+            node.sign_change(&mut draft.chain, op, origin)?;
+            Ok(head(&draft.chain))
+        });
+        changed.await
     }
 
-    async fn claim(&self, permit: &Permit, _claim: ClaimFleet) -> Result<Fleet, Problem> {
+    async fn claim(&self, permit: &Permit, claim: ClaimFleet) -> Result<Fleet, Problem> {
         permit.require("fleet.claim")?;
-        Err(Problem::not_implemented("fleet.claim"))
+        let origin = origin(self.deps.node.id, permit, None)?;
+        self.claim_for(vec![claim.into()], origin).await?;
+        Ok(self.describe())
     }
 
-    async fn join(&self, permit: &Permit, _join: JoinFleet) -> Result<Fleet, Problem> {
+    async fn join(&self, permit: &Permit, join: JoinFleet) -> Result<Fleet, Problem> {
         permit.require("fleet.join")?;
-        Err(Problem::not_implemented("fleet.join"))
+        self.join_fleet(parse_token(&join.invite)?, join.name)
+            .await?;
+        Ok(self.describe())
     }
 
-    async fn invite_target(&self, _invite: InviteId) -> Result<Target, Problem> {
-        Err(Problem::not_implemented("fleet.invite_target"))
+    async fn invite_target(&self, invite: InviteId) -> Result<Target, Problem> {
+        self.find_invite(invite).await
     }
 
     async fn invites(&self, _principal: &Principal) -> Result<Vec<Invite>, Problem> {
-        Err(Problem::not_implemented("fleet.invites"))
+        self.list_invites().await
     }
 
     async fn create_invite(
         &self,
         permit: &Permit,
-        _invite: CreateInvite,
+        invite: CreateInvite,
     ) -> Result<Invite, Problem> {
         permit.require("invite.create")?;
-        Err(Problem::not_implemented("fleet.create_invite"))
+        self.announce(invite.invite, permit.target()).await
     }
 
     async fn revoke_invite(&self, permit: &Permit) -> Result<(), Problem> {
         permit.require("invite.delete")?;
-        Err(Problem::not_implemented("fleet.revoke_invite"))
+        let origin = origin(self.deps.node.id, permit, None)?;
+        self.revoke(permit.invite_id()?, origin).await
     }
 
-    async fn accept(&self, _accept: AcceptInvite) -> Result<RosterPage, Problem> {
-        Err(Problem::not_implemented("fleet.accept"))
+    async fn accept(&self, accept: AcceptInvite) -> Result<RosterPage, Problem> {
+        self.admit(accept).await
     }
 
     async fn node_target(&self, node: &NodeRef) -> Result<Target, Problem> {
-        let known = self.facts.values().find(|known| match node {
+        let facts = self.node_facts();
+        let known = facts.values().find(|known| match node {
             NodeRef::Id(id) => known.id == *id,
             NodeRef::Name(name) => known.name == *name,
         });
         let known = known.ok_or_else(|| {
             Problem::new(ProblemCode::NotFound, format!("there is no node {node}"))
         })?;
-        Ok(Target::node(known.id, &self.facts))
+        Ok(Target::node(known.id, &facts))
     }
 
     async fn nodes(&self, _principal: &Principal, _local: bool) -> Result<Vec<Node>, Problem> {
@@ -265,9 +262,9 @@ impl FleetService for FleetNode {
     async fn answer_roster(
         &self,
         permit: &Permit,
-        _sync: RosterSync,
+        sync: RosterSync,
     ) -> Result<RosterPage, Problem> {
         permit.require("noderpc.roster")?;
-        Err(Problem::not_implemented("fleet.answer_roster"))
+        self.answer_sync(permit, sync).await
     }
 }

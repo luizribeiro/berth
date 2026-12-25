@@ -1,32 +1,62 @@
 //! A node's membership in its fleet, and the coordinator for placements that start here.
 
+mod errors;
 mod genesis;
+mod join;
+mod membership;
+mod peers;
 mod placement;
+mod records;
+mod replica;
 mod service;
+mod sync;
+#[cfg(test)]
+mod tests;
 
 use std::sync::Arc;
 
 use berth_api::Problem;
-use berth_auth::Nodes;
-use berth_fleet_core::{ChainStore, Roster};
+use berth_fleet_core::Origin;
 use berth_service::{Deps, FleetService, PlacementService};
-use tokio::sync::watch;
+
+pub use join::with_hints;
+use join::{Door, Network};
+use membership::Owner;
+use peers::Peers;
+use replica::Replica;
 
 pub struct FleetServices {
     pub fleet: Arc<dyn FleetService>,
     pub placement: Arc<dyn PlacementService>,
 }
 
-/// Loads the fleet. A node that is in none starts one of its own.
+/// Loads the fleet. A node that is in none starts one of its own, which the configuration may give
+/// to somebody. Requests to other nodes begin once `deps.late` is filled in.
 pub async fn new(deps: Deps) -> Result<FleetServices, Problem> {
-    let chain = genesis::open(&deps).await?;
+    let hints = deps.config.fleet.host_hints.clone();
+    open(deps, Arc::new(Network { hints })).await
+}
+
+async fn open(deps: Deps, door: Arc<dyn Door>) -> Result<FleetServices, Problem> {
+    let replica = Replica::open(&deps).await?;
     let node = Arc::new(FleetNode {
-        roster: Arc::new(chain.roster().clone()),
-        facts: Arc::new(chain.roster().facts().clone()),
-        changes: watch::Sender::new(Arc::new(chain.roster().clone())),
-        chain,
+        peers: Peers::new(deps.clone(), replica.clone()),
+        replica,
+        door,
         deps,
     });
+    let admins = &node.deps.config.fleet.admins;
+    let owners: Vec<_> = (admins.iter())
+        .map(|(user, keys)| Owner::from_config(user, keys))
+        .collect();
+    if !owners.is_empty() && !node.is_claimed(&node.replica.roster()) {
+        node.claim_for(owners, Origin::Authority).await?;
+    }
+
+    let weak = Arc::downgrade(&node);
+    tokio::spawn(sync::run(weak));
+
+    let node = Arc::new(Handle(node));
     Ok(FleetServices {
         fleet: node.clone(),
         placement: node,
@@ -35,8 +65,18 @@ pub async fn new(deps: Deps) -> Result<FleetServices, Problem> {
 
 struct FleetNode {
     deps: Deps,
-    chain: ChainStore,
-    roster: Arc<Roster>,
-    facts: Arc<Nodes>,
-    changes: watch::Sender<Arc<Roster>>,
+    replica: Arc<Replica>,
+    peers: Peers,
+    door: Arc<dyn Door>,
+}
+
+/// What the services hold. The tasks in the background end when the last one is dropped.
+struct Handle(Arc<FleetNode>);
+
+impl std::ops::Deref for Handle {
+    type Target = Arc<FleetNode>;
+
+    fn deref(&self) -> &Arc<FleetNode> {
+        &self.0
+    }
 }

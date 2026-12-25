@@ -12,10 +12,10 @@ use berth_service::{PlacementService, failpoint, settings};
 use berth_spec::VmSpec;
 use berth_types::{Blake3, Bytes64, Millis, Name, NodeId};
 
-use crate::FleetNode;
+use crate::{FleetNode, Handle};
 
 #[async_trait]
-impl PlacementService for FleetNode {
+impl PlacementService for Handle {
     async fn plan(&self, permit: &Permit, request: PlanRequest) -> Result<PlanReply, Problem> {
         permit.require("placement.plan")?;
         let names: BTreeSet<_> = request.spec.image_names().cloned().collect();
@@ -31,7 +31,7 @@ impl PlacementService for FleetNode {
             &requirements,
             &request.spec.placement,
             &candidates,
-            &self.roster,
+            &self.replica.roster(),
         );
         Ok(PlanReply { decision, pins })
     }
@@ -128,7 +128,8 @@ impl FleetNode {
         if spec.placement.prefer.near.is_some() {
             return Err(Problem::not_implemented("placing a VM near another one"));
         }
-        let context = (self.roster).auth(self.deps.node.id, self.deps.clock.now());
+        let roster = self.replica.roster();
+        let context = roster.auth(self.deps.node.id, self.deps.clock.now());
         let completed = settings::complete_for(&context, caller(permit)?, spec, project)?;
         Ok(requirements(&completed.spec, &BTreeMap::new()))
     }
@@ -146,7 +147,7 @@ impl FleetNode {
         let admission = self.deps.late.admission()?;
         let caller = caller(permit)?;
         let clock = &self.deps.clock;
-        let mut coordinator = Coordinator::new(ask, self.roster.clone());
+        let mut coordinator = Coordinator::new(ask, self.replica.roster());
         let mut todo = coordinator.step(clock.monotonic(), CoordinatorIn::Tick);
         let mut wake_at = None;
         loop {

@@ -74,8 +74,13 @@ pub trait FleetService: Send + Sync {
     async fn roster_page(&self, permit: &Permit, query: RosterQuery)
     -> Result<RosterPage, Problem>;
     /// Needs no permit, because an authority signed it. A tombstone takes effect at any node, even if
-    /// the home node is gone.
-    async fn append(&self, change: AppendChange) -> Result<RosterHead, Problem>;
+    /// the home node is gone. `from` is the node that passed it on, if it does not come from whoever
+    /// signed it.
+    async fn append(
+        &self,
+        change: AppendChange,
+        from: Option<NodeId>,
+    ) -> Result<RosterHead, Problem>;
     /// Signs an operation with the home node's key. Refused on any other node.
     async fn submit(
         &self,
