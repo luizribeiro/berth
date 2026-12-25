@@ -1,31 +1,34 @@
 //! [`super::CtlClient`] for programs without a runtime. For berth-vmctl, which has become the VM's
 //! account and cannot reach the host's effects.
 
-use std::time::Duration;
+use std::{collections::VecDeque, time::Duration};
 
 use berth_hostfx::Paths;
 use berth_types::{Millis, VmId};
 use berth_vmm_proto::{Ack, BackendError, ClientRole, EndpointHello, VmmCommand};
 use tokio::{
     runtime::{Builder, Runtime},
-    task::JoinSet,
+    task::JoinHandle,
     time::timeout,
 };
 
 use super::{CtlError, CtlEvent, CtlEvents, client::Target};
 
+type Reply = Result<Ack, BackendError>;
+
 pub struct CtlClient {
     client: super::CtlClient,
     events: CtlEvents,
-    commands: JoinSet<Result<Ack, BackendError>>,
+    /// In the order of [`Self::send`].
+    replies: VecDeque<JoinHandle<Reply>>,
     // Dropped last, because the others need it.
     runtime: Runtime,
 }
 
 #[derive(Debug)]
 pub enum Happening {
-    /// To the oldest [`CtlClient::send`] without one.
-    Reply(Result<Ack, BackendError>),
+    /// To the oldest [`CtlClient::send`] without one, also when a later one was answered before.
+    Reply(Reply),
     Event(CtlEvent),
 }
 
@@ -37,7 +40,7 @@ impl CtlClient {
         Ok(Self {
             client,
             events,
-            commands: JoinSet::new(),
+            replies: VecDeque::new(),
             runtime,
         })
     }
@@ -54,27 +57,34 @@ impl CtlClient {
     pub fn send(&mut self, command: VmmCommand, timeout: Millis) {
         let client = self.client.clone();
         let command = async move { client.command(command, timeout).await };
-        self.commands.spawn_on(command, self.runtime.handle());
+        self.replies.push_back(self.runtime.spawn(command));
     }
 
     /// The next thing that happens, or `None` when nothing does in this time.
     pub fn wait(&mut self, within: Millis) -> Option<Happening> {
         let Self {
             events,
-            commands,
+            replies,
             runtime,
             ..
         } = self;
         let next = async {
             tokio::select! {
                 Some(event) = events.next() => Happening::Event(event),
-                Some(reply) = commands.join_next() => Happening::Reply(
-                    reply.unwrap_or_else(|error| Err(BackendError::bug(error.to_string()))),
-                ),
-                else => std::future::pending().await,
+                reply = next_reply(replies) => Happening::Reply(reply),
             }
         };
         let within = Duration::from_millis(within.0);
         runtime.block_on(async { timeout(within, next).await.ok() })
     }
+}
+
+/// Cancel safe.
+async fn next_reply(replies: &mut VecDeque<JoinHandle<Reply>>) -> Reply {
+    let Some(oldest) = replies.front_mut() else {
+        return std::future::pending().await;
+    };
+    let reply = oldest.await;
+    replies.pop_front();
+    reply.unwrap_or_else(|error| Err(BackendError::bug(error.to_string())))
 }

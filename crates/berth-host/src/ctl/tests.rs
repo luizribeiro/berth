@@ -848,10 +848,19 @@ fn the_blocking_client_talks_to_a_real_socket() {
         };
         proxy.read().await;
         proxy.write(&FromBackend::Hello(hello)).await;
-        while let Some(ToBackend::Cmd { id, .. }) = proxy.read().await {
+        for _ in 0..2 {
+            let (id, _) = proxy.command().await;
             proxy.event(running()).await;
             proxy.ack(id).await;
         }
+        // The later one is answered first.
+        let (first, _) = proxy.command().await;
+        let (second, _) = proxy.command().await;
+        proxy.ack(second).await;
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let result = Err(BackendError::refused("no"));
+        proxy.write(&FromBackend::Ack { id: first, result }).await;
+        while proxy.read().await.is_some() {}
     });
     let mut client = blocking::CtlClient::connect(&paths, vm, ClientRole::Vmctl).unwrap();
     assert_eq!(client.hello().vm, vm);
@@ -867,6 +876,15 @@ fn the_blocking_client_talks_to_a_real_socket() {
             Happening::Event(CtlEvent::Event(_)) => events += 1,
             Happening::Event(other) => panic!("{other:?}"),
         }
+    }
+    client.send(VmmCommand::Pause, COMMAND);
+    client.send(VmmCommand::Resume, COMMAND);
+    for wanted in [Err(BackendError::refused("no")), Ok(Ack::Done)] {
+        let happened = client.wait(COMMAND);
+        assert!(
+            matches!(&happened, Some(Happening::Reply(reply)) if *reply == wanted),
+            "{happened:?}"
+        );
     }
     assert!(client.wait(Millis(20)).is_none());
 }
