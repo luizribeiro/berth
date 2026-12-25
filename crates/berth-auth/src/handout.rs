@@ -1,29 +1,140 @@
 //! The rule that nobody hands out what they do not hold. It compares what everyone can do before
 //! and after a change, so it needs no list of the ways in which a change can give rights away.
+//!
+//! It asks this twice: about now, and about ever. A right can wait for somebody who enables a user,
+//! fills a group or gives a role away. It can also wait behind another right that says the same, until
+//! somebody takes that one away. They look at what they do and not at what waits for it, so whoever
+//! writes a right answers for all that can come of it.
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use berth_types::{DeviceId, Name, NodeId, TokenId, VmId, VolumeRef};
+use berth_types::{DeviceId, Name, NodeId, TokenId, UnixMillis, VmId, VolumeRef};
 
 use crate::{
-    AuthContext, Creator, Denied, DenyCode, GrantResolved, GrantSpec, NodeCeiling, NodeFacts,
-    Policy, PolicyChange, PolicyError, PolicySpec, Principal, Privilege, PrivilegeSet, ScopePath,
-    Subject, Target, UserVia, node::node_named, rights::Rights,
+    Approval, AuthContext, BuiltinRole, Creator, Denied, DenyCode, GrantResolved, GrantSpec,
+    NodeCeiling, NodeFacts, Policy, PolicyChange, PolicyError, PolicySpec, Principal, Privilege,
+    PrivilegeSet, ScopePath, Subject, Target, UserVia,
+    node::node_named,
+    rights::{Holding, Rights, entries, entries_for_user, given_to_token, live, own_role},
 };
 
 /// Whoever may gain something. Keys are known by their id, because a key that takes over the name
-/// of another one is somebody else.
+/// of another one is somebody else. A key or an account that acts for another user is, too.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Party {
     User(Name),
-    Device(DeviceId),
-    Token(TokenId),
-    Service { name: Name, node: Name },
-    Account { node: NodeId, uid: u32 },
+    /// Whoever joins it.
+    Group(Name),
+    /// Whoever is given it, on whatever path.
+    Role(Name),
+    Device {
+        id: DeviceId,
+        user: Name,
+    },
+    Token {
+        id: TokenId,
+        owner: Name,
+    },
+    Service {
+        name: Name,
+        node: Name,
+    },
+    Account {
+        node: NodeId,
+        uid: u32,
+        user: Name,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum When {
+    Now,
+    /// As if everybody was enabled and every group had a member, at a time when the keys in
+    /// question have not ended. A key has the rights that its user may ever get. Each right counts
+    /// by itself, because all others may be taken away.
+    Ever(UnixMillis),
 }
 
 fn refused(error: &PolicyError) -> Denied {
     Denied::new(DenyCode::Escalation, error.to_string())
+}
+
+/// Whoever asks for a change, and what he may hand out.
+struct Writer {
+    rights: Rights,
+    /// Whose key or account he uses, if it is somebody's.
+    user: Option<Name>,
+    /// What that key or account can ever do. None if it ends before the one that is written.
+    own: Option<Rights>,
+}
+
+impl Writer {
+    fn new(cx: &AuthContext<'_>, by: &Principal, rights: Rights, at: UnixMillis) -> Self {
+        let party = match by {
+            Principal::User { user, via } => {
+                let user = user.clone();
+                Some(match *via {
+                    UserVia::Device(id) => Party::Device { id, user },
+                    UserVia::LocalSocket { node, uid } => Party::Account { node, uid, user },
+                })
+            }
+            Principal::Token { id, owner, .. } => Some(Party::Token {
+                id: *id,
+                owner: owner.clone(),
+            }),
+            _ => None,
+        };
+        let user = party.as_ref().and_then(Party::acts_for).cloned();
+        let own = party.and_then(|party| rights_of(cx, &party, When::Ever(at)));
+        Self { rights, user, own }
+    }
+
+    /// People may prepare their own keys for rights that they do not have yet: those still have to
+    /// be given to them. A key has to stay below the one that made it and must not outlive it, or
+    /// whoever gets hold of one that ends could keep it for ever.
+    fn may_give(
+        &self,
+        cx: &AuthContext<'_>,
+        (party, when): (&Party, When),
+        place: &Target,
+    ) -> PrivilegeSet {
+        let rights = if when != When::Now && self.is_own(party) {
+            self.own.as_ref()
+        } else {
+            Some(&self.rights)
+        };
+        rights
+            .map(|rights| rights.on(cx, place))
+            .unwrap_or_default()
+    }
+
+    fn is_own(&self, party: &Party) -> bool {
+        self.user.is_some() && self.user.as_ref() == party.acts_for()
+    }
+
+    /// Why he may not give what [`Self::may_give`] does not have.
+    fn lacks(&self, (party, when): (&Party, When)) -> &'static str {
+        if when != When::Now && self.is_own(party) && self.own.is_none() {
+            "the key that you use ends sooner"
+        } else {
+            "you do not have it there yourself"
+        }
+    }
+}
+
+/// The last moment of the key that is written, because an end that comes later gives something as
+/// well. Other changes are compared at a moment before any key ends.
+fn later(change: &PolicySpec) -> UnixMillis {
+    let end = match change {
+        PolicySpec::Token(token) => token.expires_at,
+        PolicySpec::Device(device) => device.expires_at,
+        // An account never ends.
+        PolicySpec::User(_) => None,
+        _ => return UnixMillis(0),
+    };
+    end.map_or(UnixMillis(u64::MAX), |end| {
+        UnixMillis(end.0.saturating_sub(1))
+    })
 }
 
 /// Nobody may hand out what they do not hold, and the last admin cannot be removed.
@@ -32,43 +143,66 @@ pub fn check_policy_change(
     by: &Principal,
     change: &PolicyChange,
 ) -> Result<(), Denied> {
-    let writer = Rights::of(cx, by)?;
+    let rights = Rights::of(cx, by)?;
     let mut policy = cx.policy.clone();
     let none = BTreeMap::new();
-    let projects = match change {
-        PolicyChange::Put { object, projects } => {
+    let (projects, at, approval) = match change {
+        PolicyChange::Put {
+            object,
+            projects,
+            approval,
+        } => {
             let spec = object.spec().map_err(|error| refused(&error))?;
             (policy.check(&object.name, &spec, cx.nodes)).map_err(|error| refused(&error))?;
             if let PolicySpec::Grant { spec, resolved } = &spec {
-                check_grant(cx, by, &writer, &object.name, spec, resolved, projects)?;
+                check_grant(cx, by, &rights, &object.name, spec, resolved, projects)?;
             }
+            let at = later(&spec);
             policy.put(object, spec, cx.now);
-            projects
+            (projects, at, *approval)
         }
         PolicyChange::Delete { kind, name } => {
             (policy.check_delete(*kind, name)).map_err(|error| refused(&error))?;
             policy.delete(*kind, name);
-            &none
+            (&none, UnixMillis(0), Approval::NotNeeded)
         }
     };
+    let writer = Writer::new(cx, by, rights, at);
     let after = AuthContext {
         policy: &policy,
         ..*cx
     };
-    for party in parties(cx).union(&parties(&after)) {
-        let (had, has) = (rights_of(cx, party), rights_of(&after, party));
-        if had == has {
-            continue;
-        }
-        let paths = [&had, &has, &Some(writer.clone())]
-            .into_iter()
-            .flatten()
-            .flat_map(Rights::paths)
-            .cloned()
-            .collect();
-        for place in places(&paths, cx, projects) {
-            let gain = gained(had.as_ref(), (cx, &place), has.as_ref(), (&after, &place));
-            check_gain(cx, &writer, party, &gain, &place)?;
+    for when in [When::Now, When::Ever(at)] {
+        for party in parties(cx).union(&parties(&after)) {
+            // Somebody who may say whose device it is has said so. A token has roles as well, which
+            // are no part of what was signed.
+            let is_device = matches!(party, Party::Device { .. });
+            if is_device && approval == Approval::Given && when != When::Now {
+                continue;
+            }
+            let (had, has) = (reasons(cx, party, when), reasons(&after, party, when));
+            for (reason, has) in &has {
+                let had = had.get(reason);
+                if had == Some(has) {
+                    continue;
+                }
+                let paths = had
+                    .into_iter()
+                    .chain([has, &writer.rights])
+                    .flat_map(Rights::paths)
+                    .cloned()
+                    .collect();
+                for place in places(&paths, cx, projects) {
+                    let gain = gained(had, (cx, &place), has, (&after, &place));
+                    check_gain(cx, &writer, (party, when), &gain, &place)?;
+                    if when != When::Now {
+                        // The writer only has to hold it where the node is at present.
+                        let moved = outside_pools(&place);
+                        let gain = gained(had, (cx, &moved), has, (&after, &moved));
+                        check_gain(cx, &writer, (party, when), &gain, &place)?;
+                    }
+                }
+            }
         }
     }
     if admins(cx) > 0 && admins(&after) == 0 {
@@ -87,7 +221,8 @@ pub fn check_node_change(
     before: &NodeFacts,
     after: &NodeFacts,
 ) -> Result<(), Denied> {
-    let writer = Rights::of(cx, by)?;
+    let at = UnixMillis(0);
+    let writer = Writer::new(cx, by, Rights::of(cx, by)?, at);
     let taken = node_named(cx.nodes, &after.name).is_some_and(|other| other.id != before.id);
     if after.id != before.id || cx.nodes.get(&before.id) != Some(before) || taken {
         return Err(Denied::new(
@@ -106,8 +241,10 @@ pub fn check_node_change(
         nodes: &nodes,
         ..*cx
     };
-    for party in &parties(cx) {
-        let had = rights_of(cx, party);
+    let parties = parties(cx);
+    let cases = [When::Now, When::Ever(at)].into_iter();
+    for (when, party) in cases.flat_map(|when| parties.iter().map(move |party| (when, party))) {
+        let had = reasons(cx, party, when);
         // A service is known by the name of its node, which is what may have changed.
         let party = match party {
             Party::Service { name, node } if *node == before.name => Party::Service {
@@ -116,21 +253,23 @@ pub fn check_node_change(
             },
             party => party.clone(),
         };
-        let has = rights_of(&then, &party);
-        let paths: BTreeSet<_> = [&had, &has]
-            .into_iter()
-            .flatten()
-            .flat_map(Rights::paths)
-            .collect();
-        let storage = paths.into_iter().filter_map(|path| match path {
-            ScopePath::Storage(name) => Some(name),
-            _ => None,
-        });
-        for pool in storage.map(Some).chain([None]) {
-            let places = on_node(cx, before.id, pool);
-            for (was, is) in places.iter().zip(&on_node(&then, before.id, pool)) {
-                let gain = gained(had.as_ref(), (cx, was), has.as_ref(), (&then, is));
-                check_gain(cx, &writer, &party, &gain, was)?;
+        for (reason, has) in reasons(&then, &party, when) {
+            let had = had.get(&reason);
+            let paths: BTreeSet<_> = had
+                .into_iter()
+                .chain([&has])
+                .flat_map(Rights::paths)
+                .collect();
+            let storage = paths.into_iter().filter_map(|path| match path {
+                ScopePath::Storage(name) => Some(name),
+                _ => None,
+            });
+            for pool in storage.map(Some).chain([None]) {
+                let places = on_node(cx, before.id, pool);
+                for (was, is) in places.iter().zip(&on_node(&then, before.id, pool)) {
+                    let gain = gained(had, (cx, was), &has, (&then, is));
+                    check_gain(cx, &writer, (&party, when), &gain, was)?;
+                }
             }
         }
     }
@@ -140,47 +279,81 @@ pub fn check_node_change(
 fn gained(
     had: Option<&Rights>,
     (before, was): (&AuthContext<'_>, &Target),
-    has: Option<&Rights>,
+    has: &Rights,
     (after, is): (&AuthContext<'_>, &Target),
 ) -> PrivilegeSet {
     let had = had.map(|rights| rights.on(before, was)).unwrap_or_default();
-    let has = has.map(|rights| rights.on(after, is)).unwrap_or_default();
-    has.difference(&had).copied().collect()
+    has.on(after, is).difference(&had).copied().collect()
 }
 
 fn check_gain(
     cx: &AuthContext<'_>,
-    writer: &Rights,
-    party: &Party,
+    writer: &Writer,
+    (party, when): (&Party, When),
     gain: &PrivilegeSet,
     place: &Target,
 ) -> Result<(), Denied> {
     if gain.is_empty() {
         return Ok(());
     }
-    let own = writer.on(cx, place);
+    let own = writer.may_give(cx, (party, when), place);
     gain.iter()
         .find(|privilege| !own.contains(privilege))
         .map_or(Ok(()), |privilege| {
             Err(escalation(format!(
-                "this gives {privilege} on {} to {party}, which you do not have there yourself",
-                place.paths.first().unwrap_or(&place.own),
+                "this gives {privilege} on {} to {}, and {}",
+                path_of(place),
+                party.described(cx, when),
+                writer.lacks((party, when)),
             )))
         })
+}
+
+/// The path that says best where it is.
+fn path_of(place: &Target) -> &ScopePath {
+    match &place.own {
+        ScopePath::Root => place.paths.first().unwrap_or(&place.own),
+        own => own,
+    }
 }
 
 fn escalation(detail: impl Into<String>) -> Denied {
     Denied::new(DenyCode::Escalation, detail)
 }
 
-impl std::fmt::Display for Party {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Party {
+    /// The user whose key or account it is.
+    fn acts_for(&self) -> Option<&Name> {
         match self {
-            Self::User(name) => write!(f, "the user {name}"),
-            Self::Device(id) => write!(f, "the device {id}"),
-            Self::Token(id) => write!(f, "the token {id}"),
-            Self::Service { name, node } => write!(f, "the service {name} on {node}"),
-            Self::Account { node, uid } => write!(f, "the account {uid} on {node}"),
+            Self::Device { user, .. } | Self::Account { user, .. } => Some(user),
+            Self::Token { owner, .. } => Some(owner),
+            Self::User(_) | Self::Group(_) | Self::Role(_) | Self::Service { .. } => None,
+        }
+    }
+
+    fn described(&self, cx: &AuthContext<'_>, when: When) -> String {
+        let waits = when != When::Now;
+        let time = if waits { ", now or later" } else { "" };
+        match self {
+            Self::User(name) if waits => {
+                let user = cx.policy.users.get(name);
+                if user.is_some_and(|user| user.spec.disabled) {
+                    format!("the user {name}, who is disabled now")
+                } else {
+                    format!("the user {name}, who has it only in another way now")
+                }
+            }
+            Self::User(name) => format!("the user {name}"),
+            Self::Group(name) => format!("whoever joins the group {name}"),
+            Self::Role(name) => format!("whoever is given the role {name} there"),
+            Self::Device { id, user } => format!("the device {id} of {user}{time}"),
+            Self::Token { id, owner } => format!("the token {id} of {owner}{time}"),
+            Self::Service { name, node } => format!("the service {name} on {node}"),
+            Self::Account { node, uid, .. } => {
+                let on = cx.nodes.get(node).map(|node| &node.name);
+                let on = on.map_or_else(|| node.to_string(), Name::to_string);
+                format!("the account {uid} on {on}{time}")
+            }
         }
     }
 }
@@ -188,15 +361,20 @@ impl std::fmt::Display for Party {
 fn parties(cx: &AuthContext<'_>) -> BTreeSet<Party> {
     let Policy {
         users,
+        groups,
+        roles,
         acl,
         tokens,
         devices,
         ..
     } = cx.policy;
-    let accounts = users.values().flat_map(|user| {
+    let accounts = users.iter().flat_map(|(name, user)| {
         (user.spec.local_uids.iter()).filter_map(|(node, uid)| {
-            let node = node_named(cx.nodes, node)?.id;
-            Some(Party::Account { node, uid: *uid })
+            Some(Party::Account {
+                node: node_named(cx.nodes, node)?.id,
+                uid: *uid,
+                user: name.clone(),
+            })
         })
     });
     let services = acl.values().filter_map(|acl| match &acl.spec.subject {
@@ -206,54 +384,174 @@ fn parties(cx: &AuthContext<'_>) -> BTreeSet<Party> {
         }),
         _ => None,
     });
+    let devices = devices.values().map(|device| Party::Device {
+        id: device.spec.id(),
+        user: device.spec.user.clone(),
+    });
+    let tokens = tokens.values().map(|token| Party::Token {
+        id: token.spec.id(),
+        owner: token.spec.owner.clone(),
+    });
     (users.keys().cloned().map(Party::User))
-        .chain(
-            devices
-                .values()
-                .map(|device| Party::Device(device.spec.id())),
-        )
-        .chain(tokens.values().map(|token| Party::Token(token.spec.id())))
+        .chain(groups.keys().cloned().map(Party::Group))
+        .chain(roles.keys().cloned().map(Party::Role))
+        .chain(devices)
+        .chain(tokens)
         .chain(accounts)
         .chain(services)
         .collect()
 }
 
+/// Where a right comes from: the name of the entry or the key that says so, whom an entry names, and
+/// the role, if somebody can change what is in it. A right that comes from somewhere else now is
+/// another one. Two roles that say the same today may not do so tomorrow.
+type Reason = (Name, Option<Subject>, Option<Name>);
+
+/// What the party may do, by reason if these count one by one.
+fn reasons(cx: &AuthContext<'_>, party: &Party, when: When) -> BTreeMap<Option<Reason>, Rights> {
+    let mut by_reason: BTreeMap<_, Vec<Holding>> = BTreeMap::new();
+    match rights_of(cx, party, when) {
+        Some(Rights::Held {
+            layers,
+            ceiling: None,
+        }) if when != When::Now => {
+            for held in layers.into_iter().flatten() {
+                // An entry for a service is for that one only, which is called by its node, and a node
+                // can change its name.
+                let is_service = |to: &Subject| matches!(to, Subject::Service { .. });
+                let to = held.to.clone().filter(|to| !is_service(to));
+                let reason = (held.source.clone(), to, held.role.clone());
+                by_reason.entry(Some(reason)).or_default().push(held);
+            }
+        }
+        rights => {
+            let reason = ceiling_role(cx, party, when);
+            return rights
+                .into_iter()
+                .map(|rights| (reason.clone(), rights))
+                .collect();
+        }
+    }
+    let alone = |held| Rights::Held {
+        layers: vec![held],
+        ceiling: None,
+    };
+    (by_reason.into_iter())
+        .map(|(reason, held)| (reason, alone(held)))
+        .collect()
+}
+
+/// Why a device may ever do something. Only its ceiling limits that, so the role in it counts like the
+/// one in an entry.
+fn ceiling_role(cx: &AuthContext<'_>, party: &Party, when: When) -> Option<Reason> {
+    let Party::Device { id, .. } = party else {
+        return None;
+    };
+    let (name, device) = cx.policy.device(id).filter(|_| when != When::Now)?;
+    let role = own_role(device.spec.roles_ceiling.as_ref()?)?;
+    Some((name.clone(), None, Some(role)))
+}
+
+/// The place once its node has left every pool.
+fn outside_pools(place: &Target) -> Target {
+    let mut place = place.clone();
+    if place
+        .paths
+        .iter()
+        .any(|path| matches!(path, ScopePath::Node(_)))
+    {
+        (place.paths).retain(|path| !matches!(path, ScopePath::Pool(_)));
+    }
+    place
+}
+
 /// `None` for whoever does not exist or may do nothing at all.
-fn rights_of(cx: &AuthContext<'_>, party: &Party) -> Option<Rights> {
+fn rights_of(cx: &AuthContext<'_>, party: &Party, when: When) -> Option<Rights> {
+    match when {
+        When::Now => rights_now(cx, party),
+        When::Ever(now) => rights_ever(&AuthContext { now, ..*cx }, party),
+    }
+}
+
+fn rights_now(cx: &AuthContext<'_>, party: &Party) -> Option<Rights> {
+    let of_subject = |subject| Rights::of_creator(cx, &Creator::Subject(subject)).ok();
+    let of = |principal| Rights::of(cx, &principal).ok();
+    match party.clone() {
+        Party::User(name) => of_subject(Subject::User(name)),
+        Party::Service { name, node } => of_subject(Subject::Service { name, node }),
+        Party::Device { id, user } => {
+            let via = UserVia::Device(id);
+            of(Principal::User { user, via })
+        }
+        Party::Account { node, uid, user } => {
+            let via = UserVia::LocalSocket { node, uid };
+            of(Principal::User { user, via })
+        }
+        Party::Token { id, owner } => {
+            let name = cx.policy.token(&id)?.0.clone();
+            of(Principal::Token { id, name, owner })
+        }
+        // Nobody can sign in as one of these.
+        Party::Group(_) | Party::Role(_) => None,
+    }
+}
+
+fn rights_ever(cx: &AuthContext<'_>, party: &Party) -> Option<Rights> {
+    let policy = cx.policy;
+    let given = |holdings| {
+        Some(Rights::Held {
+            layers: vec![holdings],
+            ceiling: None,
+        })
+    };
+    // Who somebody is says an administrator, an authority or that person. Until then the user may
+    // be anybody, also one who gets everything.
+    let all_of_the_user = |ceiling: Option<&Name>| {
+        let limit = ceiling.map(|role| policy.role(role));
+        Some(Rights::Held {
+            layers: Vec::new(),
+            ceiling: Some(limit.unwrap_or_else(|| BuiltinRole::Admin.privileges())),
+        })
+    };
     match party {
-        Party::User(name) => {
-            Rights::of_creator(cx, &Creator::Subject(Subject::User(name.clone()))).ok()
+        Party::User(name) if policy.users.contains_key(name) => {
+            given(entries_for_user(policy, name))
         }
-        Party::Device(id) => {
-            let (_, device) = cx.policy.device(id)?;
-            let user = device.spec.user.clone();
-            let via = UserVia::Device(*id);
-            Rights::of(cx, &Principal::User { user, via }).ok()
+        Party::Group(name) => given(entries(
+            policy,
+            |subject| matches!(subject, Subject::Group(group) if group == name),
+        )),
+        Party::Role(name) => given(vec![Holding {
+            source: name.clone(),
+            to: None,
+            role: None,
+            path: ScopePath::Root,
+            propagate: true,
+            privileges: policy.role(name),
+        }]),
+        Party::Device { id, user } => {
+            let (_, device) = policy.device(id)?;
+            live(device.revoked, device.spec.expires_at, cx.now).ok()?;
+            (device.spec.user == *user)
+                .then(|| all_of_the_user(device.spec.roles_ceiling.as_ref()))?
         }
-        Party::Token(id) => {
-            let (name, token) = cx.policy.token(id)?;
-            let (name, owner) = (name.clone(), token.spec.owner.clone());
-            let id = *id;
-            Rights::of(cx, &Principal::Token { id, name, owner }).ok()
+        Party::Token { id, owner } => {
+            let (name, token) = policy.token(id)?;
+            live(token.revoked, token.spec.expires_at, cx.now).ok()?;
+            (token.spec.owner == *owner).then(|| given(given_to_token(policy, name, token)))?
         }
-        Party::Service { name, node } => Rights::of_creator(
-            cx,
-            &Creator::Subject(Subject::Service {
-                name: name.clone(),
-                node: node.clone(),
-            }),
-        )
-        .ok(),
-        Party::Account { node, uid } => {
-            let user = cx.policy.local_user(&cx.nodes.get(node)?.name, *uid)?;
-            rights_of(cx, &Party::User(user.clone()))
+        Party::Account { node, uid, user } => {
+            let node = &cx.nodes.get(node)?.name;
+            (policy.local_user(node, *uid) == Some(user)).then(|| all_of_the_user(None))?
         }
+        Party::User(_) => None,
+        Party::Service { .. } => rights_now(cx, party),
     }
 }
 
 fn admins(cx: &AuthContext<'_>) -> usize {
     (cx.policy.users.keys())
-        .filter_map(|user| rights_of(cx, &Party::User(user.clone())))
+        .filter_map(|user| rights_now(cx, &Party::User(user.clone())))
         .filter(Rights::is_admin)
         .count()
 }
@@ -426,7 +724,7 @@ fn check_grant(
         .map_or(Ok(()), |(privilege, on)| {
             Err(escalation(format!(
                 "the grant gives {privilege} on {}, which you do not have there yourself",
-                on.paths.first().unwrap_or(&on.own),
+                path_of(&on),
             )))
         })
 }
@@ -438,7 +736,7 @@ mod tests {
 
     use super::*;
     use crate::{
-        AclSpec, BuiltinRole, Ceilings, DeviceSpec, GroupSpec, PolicyKind, PolicyObject, RoleSpec,
+        BuiltinRole, Ceilings, DeviceSpec, GroupSpec, PolicyKind, PolicyObject, RoleSpec,
         TokenRole, TokenSpec, UserSpec,
         testing::{
             NOW, World, acl, device_key, grant, name, node, on_device, public, root_on, token_key,
@@ -451,6 +749,7 @@ mod tests {
         PolicyChange::Put {
             object: Box::new(object),
             projects: [(vm(1), name("lab"))].into(),
+            approval: Approval::NotNeeded,
         }
     }
 
@@ -611,6 +910,28 @@ mod tests {
             world.put("alice", device("alice", |_| {}));
             assert_eq!(check(&world, &on_device("alice"), &own), Ok(()), "{what}");
         }
+    }
+
+    #[test]
+    fn a_refusal_names_the_place() {
+        let mut world = clerk();
+        let on = format!("/vms/{}", vm(9));
+        for (path, says) in [
+            (on.as_str(), format!("on {on} to")),
+            ("/projects/default", "on /projects/default to".to_owned()),
+            ("/pools/ssd", "on /pools/ssd to".to_owned()),
+            ("/", "on / to".to_owned()),
+        ] {
+            let change = put("a", &acl(path, user("eve"), "operator", true));
+            let refused = check_policy_change(&world.cx(), &on_device("bob"), &change);
+            let refused = refused.expect_err(path);
+            assert!(refused.detail.contains(&says), "{path}: {refused}");
+        }
+        world.policy.delete(PolicyKind::Acl, &name("lab-bob"));
+        let grant = put("g", &grant_by("bob", |_, _| {}));
+        let refused = check_policy_change(&world.cx(), &on_device("bob"), &grant);
+        let refused = refused.expect_err("a grant");
+        assert!(refused.detail.contains("on /projects/lab,"), "{refused}");
     }
 
     #[test]
@@ -809,6 +1130,536 @@ mod tests {
         assert_eq!(renamed(&world), Ok(()));
     }
 
+    fn token_of(owner: &str, n: u8, change: impl FnOnce(&mut TokenSpec)) -> PolicySpec {
+        let mut spec = TokenSpec {
+            owner: name(owner),
+            public_key: public(n),
+            roles: vec![TokenRole {
+                path: ScopePath::Root,
+                role: name("admin"),
+                propagate: true,
+            }],
+            expires_at: None,
+        };
+        change(&mut spec);
+        PolicySpec::Token(spec)
+    }
+
+    fn device_of(user: &str, n: u8, change: impl FnOnce(&mut DeviceSpec)) -> PolicySpec {
+        let mut spec = DeviceSpec {
+            user: name(user),
+            public_key: public(n),
+            roles_ceiling: None,
+            expires_at: None,
+        };
+        change(&mut spec);
+        PolicySpec::Device(spec)
+    }
+
+    fn role_with(privileges: &[Privilege]) -> PolicySpec {
+        PolicySpec::Role(RoleSpec {
+            privileges: privileges.iter().copied().collect(),
+            ..Default::default()
+        })
+    }
+
+    fn members(of: &[&str]) -> PolicySpec {
+        PolicySpec::Group(GroupSpec {
+            members: of.iter().map(|member| name(member)).collect(),
+        })
+    }
+
+    const SOON: UnixMillis = UnixMillis(NOW.0 + 10);
+
+    /// Eve has nothing, carol is disabled, nobody is in `crew` and `ops`, and nobody has the role
+    /// `spare`. So nobody gains anything at once from what is written about them.
+    fn waiting() -> World {
+        let mut world = clerk();
+        world.put("carol", user_spec(|user| user.disabled = true));
+        world.put("ops", members(&[]));
+        world.allow("ops", "/", Subject::Group(name("ops")), "admin");
+        world.role("spare", &[Privilege::VmRead]);
+        world.put(
+            "robot",
+            token_of("eve", 91, |token| token.expires_at = Some(SOON)),
+        );
+        world.put("idle", token_of("eve", 96, |token| token.roles.clear()));
+        let ended = |token: &mut TokenSpec| {
+            token.roles.clear();
+            token.expires_at = Some(NOW);
+        };
+        world.put("old", token_of("eve", 97, ended));
+        let limited = |device: &mut DeviceSpec| device.roles_ceiling = Some(name("viewer"));
+        world.put("phone", device_of("eve", 92, limited));
+        world
+    }
+
+    #[test]
+    fn a_right_that_waits_for_somebody_needs_it_as_well() {
+        let account = |user: &mut UserSpec| user.local_uids = [(name("attic"), 1001)].into();
+        let traps = [
+            (
+                "an entry for a disabled user",
+                "a",
+                acl("/", user("carol"), "operator", true),
+                "vm.read on / to the user carol, who is disabled now",
+            ),
+            (
+                "an entry for a group without members",
+                "a",
+                acl("/", Subject::Group(name("crew")), "operator", true),
+                "vm.read on / to whoever joins the group crew",
+            ),
+            (
+                "a disabled member of a stronger group",
+                "ops",
+                members(&["carol"]),
+                "to the user carol, who is disabled now",
+            ),
+            (
+                "an entry for a token whose owner has nothing",
+                "a",
+                acl("/", Subject::Token(name("idle")), "viewer", true),
+                "of eve, now or later",
+            ),
+            (
+                "an entry for a token that has ended",
+                "a",
+                acl("/", Subject::Token(name("old")), "viewer", true),
+                "of eve, now or later",
+            ),
+            (
+                "a token whose owner has nothing",
+                "new",
+                token_of("eve", 95, |_| {}),
+                "of eve, now or later",
+            ),
+            (
+                "a later end of a token",
+                "robot",
+                token_of("eve", 91, |token| {
+                    token.expires_at = Some(UnixMillis(SOON.0 + 1));
+                }),
+                "of eve, now or later",
+            ),
+            (
+                "a token without an end",
+                "robot",
+                token_of("eve", 91, |_| {}),
+                "of eve, now or later",
+            ),
+            (
+                "a token that changes hands",
+                "robot",
+                token_of("carol", 91, |token| token.expires_at = Some(SOON)),
+                "of carol, now or later",
+            ),
+            (
+                "a device whose user has nothing",
+                "new",
+                device_of("eve", 95, |_| {}),
+                "of eve, now or later",
+            ),
+            (
+                "a device without its ceiling",
+                "phone",
+                device_of("eve", 92, |_| {}),
+                "of eve, now or later",
+            ),
+            (
+                "a device that changes hands",
+                "phone",
+                device_of("carol", 92, |device| {
+                    device.roles_ceiling = Some(name("viewer"));
+                }),
+                "of carol, now or later",
+            ),
+            (
+                "an account of a user who has nothing",
+                "eve",
+                user_spec(account),
+                "to the account 1001 on attic, now or later",
+            ),
+            (
+                "an account of a new user",
+                "dave",
+                user_spec(account),
+                "to the account 1001 on attic, now or later",
+            ),
+            (
+                "a role that nobody has",
+                "spare",
+                role_with(&[Privilege::VmRead, Privilege::VmPower]),
+                "vm.power on / to whoever is given the role spare there",
+            ),
+            (
+                "a new role",
+                "new",
+                role_with(&[Privilege::VmPower]),
+                "vm.power on / to whoever is given the role new there",
+            ),
+        ];
+        for (what, called, spec, says) in traps {
+            let world = waiting();
+            let change = put(called, &spec);
+            let refused = check_policy_change(&world.cx(), &on_device("bob"), &change);
+            let refused = refused.expect_err(what);
+            assert_eq!(refused.code, DenyCode::Escalation, "{what}");
+            assert!(refused.detail.contains(says), "{what}: {refused}");
+            for admin in [on_device("alice"), root_on(1)] {
+                assert_eq!(check(&world, &admin, &change), Ok(()), "{what}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_right_that_waits_behind_another_one_needs_it_as_well() {
+        let mut world = clerk();
+        world.put("crew", members(&["eve"]));
+        world.put("guests", members(&[]));
+        for group in ["crew", "guests"] {
+            world.allow(group, "/", Subject::Group(name(group)), "viewer");
+        }
+        world.allow("pool", "/pools/ssd", user("eve"), "operator");
+        world.put("ci", token_of("eve", token_key("ci"), |_| {}));
+        for (what, called, spec, says) in [
+            (
+                "what she has through a group",
+                "a",
+                acl("/projects/default", user("eve"), "viewer", true),
+                "to the user eve, who has it only in another way now",
+            ),
+            (
+                "the entry of a group for one of its members",
+                "crew",
+                acl("/", user("eve"), "viewer", true),
+                "to the user eve, who has it only in another way now",
+            ),
+            (
+                "another group that has the same",
+                "guests",
+                members(&["eve"]),
+                "to the user eve, who has it only in another way now",
+            ),
+            (
+                "a node of her pool",
+                "pool",
+                acl("/nodes/cellar", user("eve"), "operator", false),
+                "on /nodes/cellar to the user eve, who has it only in another way now",
+            ),
+            (
+                "what a token has as a role",
+                "ci",
+                acl("/", Subject::Token(name("ci")), "operator", true),
+                "of eve, now or later",
+            ),
+        ] {
+            let change = put(called, &spec);
+            let refused = check_policy_change(&world.cx(), &on_device("bob"), &change);
+            let refused = refused.expect_err(what);
+            assert_eq!(refused.code, DenyCode::Escalation, "{what}");
+            assert!(refused.detail.contains(says), "{what}: {refused}");
+            assert_eq!(
+                check(&world, &on_device("alice"), &change),
+                Ok(()),
+                "{what}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_role_that_says_the_same_today_needs_it_as_well() {
+        let mut world = clerk();
+        for role in ["day", "night"] {
+            world.role(role, &[Privilege::VmRead]);
+        }
+        world.allow("eve", "/", user("eve"), "day");
+        let with_roles = |roles: &[(&str, &str)]| {
+            let roles = roles.iter().map(|(path, role)| TokenRole {
+                path: path.parse().unwrap(),
+                role: name(role),
+                propagate: true,
+            });
+            token_of("eve", token_key("ci"), |token| {
+                token.roles = roles.collect()
+            })
+        };
+        let limited = |role: &str| {
+            device_of("eve", device_key("eve"), |device| {
+                device.roles_ceiling = Some(name(role));
+            })
+        };
+        world.put("ci", with_roles(&[("/", "day")]));
+        world.put("eve", limited("day"));
+        for (what, called, spec) in [
+            (
+                "another role in an entry",
+                "eve",
+                acl("/", user("eve"), "night", true),
+            ),
+            (
+                "one more role of a token",
+                "ci",
+                with_roles(&[("/", "day"), ("/nodes/attic", "night")]),
+            ),
+            ("another ceiling of a device", "eve", limited("night")),
+        ] {
+            let change = put(called, &spec);
+            let refused = check(&world, &on_device("bob"), &change);
+            assert_eq!(refused, Err(DenyCode::Escalation), "{what}");
+            assert_eq!(check(&world, &root_on(1), &change), Ok(()), "{what}");
+        }
+        for (what, called, spec) in [
+            ("the entry", "eve", acl("/", user("eve"), "day", true)),
+            (
+                "less in the entry",
+                "eve",
+                acl("/images", user("eve"), "day", true),
+            ),
+            ("the token", "ci", with_roles(&[("/", "day")])),
+            (
+                "less in the token",
+                "ci",
+                with_roles(&[("/images", "day"), ("/projects/lab", "day")]),
+            ),
+            ("the device", "eve", limited("day")),
+        ] {
+            let same = check(&world, &on_device("bob"), &put(called, &spec));
+            assert_eq!(same, Ok(()), "{what}");
+        }
+    }
+
+    #[test]
+    fn what_wakes_a_right_up_needs_it_too() {
+        let mut world = waiting();
+        world.allow("carol", "/", user("carol"), "admin");
+        for (called, spec) in [
+            ("carol", user_spec(|_| {})),
+            ("ops", members(&["eve"])),
+            ("ops", members(&["bob"])),
+        ] {
+            let change = put(called, &spec);
+            let refused = check(&world, &on_device("bob"), &change);
+            assert_eq!(refused, Err(DenyCode::Escalation), "{called}");
+            assert_eq!(check(&world, &on_device("alice"), &change), Ok(()));
+        }
+    }
+
+    #[test]
+    fn who_may_not_administer_can_still_do_the_daily_work() {
+        let world = waiting();
+        let in_lab = |subject| acl("/projects/lab", subject, "operator", true);
+        let viewer_in_lab = |token: &mut TokenSpec| {
+            token.roles[0].path = "/projects/lab".parse().unwrap();
+            token.roles[0].role = name("viewer");
+        };
+        for (what, called, spec) in [
+            ("a new user", "dave", user_spec(|_| {})),
+            (
+                "a user who may not come in yet",
+                "dave",
+                user_spec(|user| user.disabled = true),
+            ),
+            ("a group", "new", members(&["bob", "carol", "eve"])),
+            ("an entry for a disabled user", "a", in_lab(user("carol"))),
+            (
+                "an entry for a group without members",
+                "a",
+                in_lab(Subject::Group(name("crew"))),
+            ),
+            (
+                "a token of somebody else",
+                "new",
+                token_of("eve", 95, viewer_in_lab),
+            ),
+            ("a role that can do less", "spare", role_with(&[])),
+            (
+                "less in an entry of others",
+                "ops",
+                acl("/images", Subject::Group(name("ops")), "viewer", true),
+            ),
+            (
+                "less in a token of others",
+                "robot",
+                token_of("eve", 91, |token| {
+                    token.expires_at = Some(SOON);
+                    token.roles[0].role = name("viewer");
+                }),
+            ),
+            (
+                "an earlier end",
+                "robot",
+                token_of("eve", 91, |token| token.expires_at = Some(NOW)),
+            ),
+            (
+                "a device with the same ceiling",
+                "phone",
+                device_of("eve", 92, |device| {
+                    device.roles_ceiling = Some(name("viewer"));
+                    device.expires_at = Some(SOON);
+                }),
+            ),
+            (
+                "a user without the account",
+                "eve",
+                user_spec(|user| user.display_name = "Eve".to_owned()),
+            ),
+        ] {
+            let change = put(called, &spec);
+            assert_eq!(check(&world, &on_device("bob"), &change), Ok(()), "{what}");
+        }
+    }
+
+    #[test]
+    fn a_device_that_its_user_approved_needs_nobody_else() {
+        let world = waiting();
+        let bob = on_device("bob");
+        let change = |given: Approval, spec: &PolicySpec| {
+            let mut change = put("new", spec);
+            if let PolicyChange::Put { approval, .. } = &mut change {
+                *approval = given;
+            }
+            check(&world, &bob, &change)
+        };
+        let of_eve = device_of("eve", 95, |_| {});
+        assert_eq!(change(Approval::Given, &of_eve), Ok(()));
+        assert_eq!(
+            change(Approval::Missing, &of_eve),
+            Err(DenyCode::Escalation)
+        );
+        // It would do at once what bob may not.
+        let of_alice = device_of("alice", 95, |_| {});
+        assert_eq!(
+            change(Approval::Given, &of_alice),
+            Err(DenyCode::Escalation)
+        );
+        // Nobody signs which roles a token has.
+        let token = token_of("eve", 95, |_| {});
+        assert_eq!(change(Approval::Given, &token), Err(DenyCode::Escalation));
+    }
+
+    #[test]
+    fn a_key_makes_no_key_that_can_do_more_or_lasts_longer_than_itself() {
+        let mut world = waiting();
+        let limited = |device: &mut DeviceSpec| device.roles_ceiling = Some(name("viewer"));
+        world.put("small", device_of("bob", 93, limited));
+        let short = |device: &mut DeviceSpec| device.expires_at = Some(SOON);
+        world.put("short", device_of("bob", 94, short));
+        let on = |n: u8| Principal::User {
+            user: name("bob"),
+            via: UserVia::Device(DeviceId::from_digest(&public(n).digest())),
+        };
+        let on_socket = Principal::User {
+            user: name("bob"),
+            via: UserVia::LocalSocket {
+                node: node(1),
+                uid: 1001,
+            },
+        };
+        let token = Principal::Token {
+            id: crate::testing::token_id("ci"),
+            name: name("ci"),
+            owner: name("bob"),
+        };
+        let viewer = |token: &mut TokenSpec| {
+            token.roles[0].path = "/projects/lab".parse().unwrap();
+            token.roles[0].role = name("viewer");
+        };
+        let account = |user: &mut UserSpec| {
+            user.local_uids = [(name("home"), 1001), (name("attic"), 1001)].into();
+        };
+        let ends = |device: &mut DeviceSpec| device.expires_at = Some(SOON);
+        // Which of the callers may do it: bob on his laptop, bob on the socket, on the device with a
+        // ceiling, on the one that ends, and his token.
+        for (what, called, spec, may) in [
+            (
+                "a token with every role",
+                "new",
+                token_of("bob", 95, |_| {}),
+                [true, true, false, false, false],
+            ),
+            (
+                "a token to look around",
+                "new",
+                token_of("bob", 95, viewer),
+                [true, true, true, false, true],
+            ),
+            (
+                "one that ends as well",
+                "new",
+                token_of("bob", 95, |token| {
+                    viewer(token);
+                    token.expires_at = Some(SOON);
+                }),
+                [true, true, true, true, true],
+            ),
+            (
+                "the device that ends, without its end",
+                "short",
+                device_of("bob", 94, |_| {}),
+                [true, true, false, false, false],
+            ),
+            (
+                "a device",
+                "new",
+                device_of("bob", 95, |_| {}),
+                [true, true, false, false, false],
+            ),
+            (
+                "a device with a ceiling",
+                "new",
+                device_of("bob", 95, limited),
+                [true, true, true, false, false],
+            ),
+            (
+                "a device that ends",
+                "new",
+                device_of("bob", 95, ends),
+                [true, true, false, true, false],
+            ),
+            (
+                "an account",
+                "bob",
+                user_spec(account),
+                [true, true, false, false, false],
+            ),
+        ] {
+            let callers = [
+                on_device("bob"),
+                on_socket.clone(),
+                on(93),
+                on(94),
+                token.clone(),
+            ];
+            let change = put(called, &spec);
+            let can = callers.map(|by| check(&world, &by, &change).is_ok());
+            assert_eq!(can, may, "{what}");
+        }
+    }
+
+    #[test]
+    fn a_node_that_moves_wakes_nothing_up() {
+        for holder in [
+            user("carol"),
+            Subject::Group(name("crew")),
+            // Eve operates the node already, but may not for ever.
+            user("eve"),
+        ] {
+            let mut world = waiting();
+            world.allow("eve", "/nodes/attic", user("eve"), "operator");
+            world.allow("a", "/pools/ssd", holder, "operator");
+            let before = world.nodes[&node(2)].clone();
+            let mut after = before.clone();
+            after.pools.insert(name("ssd"));
+            let moved = |by| {
+                let moved = check_node_change(&world.cx(), &on_device(by), &before, &after);
+                moved.map_err(|denied| denied.code)
+            };
+            assert_eq!(moved("bob"), Err(DenyCode::Escalation));
+            assert_eq!(moved("alice"), Ok(()));
+        }
+    }
+
     #[test]
     fn the_last_admin_stays() {
         let mut world = World::new();
@@ -884,6 +1735,11 @@ mod tests {
         let on_den = acl("/nodes/den", user("eve"), "operator", true);
         wait_for_den(&mut world, &on_den);
         world.allow("bob", "/nodes/attic", user("bob"), "viewer");
+        let service = Subject::Service {
+            name: name("backup"),
+            node: name("attic"),
+        };
+        world.allow("backup", "/nodes/attic", service, "operator");
         let before = world.nodes[&node(2)].clone();
         let change = |by: &Principal, change: fn(&mut NodeFacts)| {
             let mut after = before.clone();
@@ -913,11 +1769,12 @@ mod tests {
         assert_eq!(result.unwrap_err().code, DenyCode::Escalation);
     }
 
-    const PATHS: [&str; 9] = [
+    const PATHS: [&str; 10] = [
         "/",
         "/projects/lab",
         "/projects/default",
         "/pools/rack",
+        "/pools/ssd",
         "/nodes/attic",
         "/storage/fast",
         "/images",
@@ -941,24 +1798,20 @@ mod tests {
 
     fn entry() -> impl Strategy<Value = PolicySpec> {
         let subject = prop_oneof![
-            some(&USERS).prop_map(user),
-            Just(Subject::Group(name("crew"))),
-            Just(Subject::Token(name("ci"))),
-            Just(Subject::Service {
+            3 => some(&USERS).prop_map(user),
+            1 => Just(Subject::Group(name("crew"))),
+            1 => Just(Subject::Token(name("ci"))),
+            1 => Just(Subject::Service {
                 name: name("nix"),
                 node: name("attic")
             }),
         ];
-        (some(&PATHS), subject, some(&ROLES), any::<bool>()).prop_map(
-            |(path, subject, role, propagate)| {
-                PolicySpec::Acl(AclSpec {
-                    path: path.parse().unwrap(),
-                    subject,
-                    role: name(role),
-                    propagate,
-                })
-            },
-        )
+        given_to(subject)
+    }
+
+    fn given_to(subject: impl Strategy<Value = Subject>) -> impl Strategy<Value = PolicySpec> {
+        (some(&PATHS), subject, some(&ROLES), any::<bool>())
+            .prop_map(|(path, subject, role, propagate)| acl(path, subject, role, propagate))
     }
 
     fn token_roles() -> impl Strategy<Value = Vec<TokenRole>> {
@@ -971,6 +1824,10 @@ mod tests {
                 }
             });
         prop::collection::vec(role, 0..3)
+    }
+
+    fn some_end() -> impl Strategy<Value = Option<UnixMillis>> {
+        prop::option::of((0..3u64).prop_map(|late| UnixMillis(NOW.0 + late)))
     }
 
     /// Every kind that can give rights, under names that are already in use.
@@ -1001,32 +1858,49 @@ mod tests {
                 )
             },
         );
-        let token = (some(&USERS), token_roles(), prop::option::of(0..2u64)).prop_map(
-            |(owner, roles, late)| {
+        // Some take over the name of a key from before.
+        let another = || prop::bool::weighted(0.2).prop_map(|other| if other { 50 } else { 0 });
+        let token = (
+            some(&["ci", "spare"]),
+            some(&USERS),
+            token_roles(),
+            some_end(),
+            another(),
+        )
+            .prop_map(|(called, owner, roles, expires_at, another)| {
+                let token = |token: &mut TokenSpec| {
+                    (token.roles, token.expires_at) = (roles, expires_at);
+                };
+                (called, token_of(owner, token_key(called) + another, token))
+            });
+        let ceiling = prop::option::of(some(&ROLES));
+        let device = (
+            some(&["alice", "bob", "eve", "phone"]),
+            some(&USERS),
+            ceiling,
+            some_end(),
+            another(),
+        )
+            .prop_map(|(called, user, ceiling, expires_at, another)| {
+                let device = |device: &mut DeviceSpec| {
+                    device.roles_ceiling = ceiling.map(name);
+                    device.expires_at = expires_at;
+                };
+                let user = if called == "phone" { user } else { called };
                 (
-                    "ci",
-                    PolicySpec::Token(TokenSpec {
-                        owner: name(owner),
-                        public_key: public(token_key("ci")),
-                        roles,
-                        expires_at: late.map(|late| UnixMillis(NOW.0 + late)),
-                    }),
+                    called,
+                    device_of(user, device_key(called) - another, device),
                 )
-            },
-        );
-        let device = (some(&USERS), prop::option::of(some(&ROLES))).prop_map(|(of, ceiling)| {
-            (
-                of,
-                PolicySpec::Device(DeviceSpec {
-                    user: name(of),
-                    public_key: public(device_key(of)),
-                    roles_ceiling: ceiling.map(name),
-                    expires_at: None,
-                }),
-            )
-        });
+            });
         let entry = (some(&["one", "two", "three"]), entry());
-        prop_oneof![role, members, person, token, device, entry]
+        prop_oneof![
+            1 => role,
+            1 => members,
+            1 => person,
+            1 => token,
+            1 => device,
+            2 => entry,
+        ]
     }
 
     /// Places as they are in the fleet, built the way the server builds them.
@@ -1049,64 +1923,196 @@ mod tests {
         targets
     }
 
+    /// Everybody who could ask for something, if the key has not ended.
     fn callers(world: &World) -> Vec<Principal> {
+        let policy = &world.policy;
         let accounts = (1..4u32).filter_map(|uid| {
-            let user = world.policy.local_user(&name("attic"), uid)?.clone();
             Some(Principal::User {
-                user,
+                user: policy.local_user(&name("attic"), uid)?.clone(),
                 via: UserVia::LocalSocket { node: node(2), uid },
             })
         });
-        let ci = &world.policy.tokens[&name("ci")].spec;
-        let token = Principal::Token {
-            id: ci.id(),
-            name: name("ci"),
-            owner: ci.owner.clone(),
-        };
+        let devices = policy.devices.values().map(|device| Principal::User {
+            user: device.spec.user.clone(),
+            via: UserVia::Device(device.spec.id()),
+        });
+        let tokens = policy.tokens.iter().map(|(name, token)| Principal::Token {
+            id: token.spec.id(),
+            name: name.clone(),
+            owner: token.spec.owner.clone(),
+        });
         let service = Principal::Service {
             name: name("nix"),
             node: node(2),
         };
-        USERS
-            .map(on_device)
-            .into_iter()
-            .chain([token, service])
+        devices
+            .chain(tokens)
+            .chain([service])
             .chain(accounts)
             .collect()
     }
 
-    /// The same caller before the change. A local account may have been somebody else.
-    fn earlier(world: &World, now: &Principal) -> Option<Principal> {
-        match now {
-            Principal::User {
-                via: via @ UserVia::LocalSocket { uid, .. },
-                ..
-            } => {
-                let user = world.policy.local_user(&name("attic"), *uid)?.clone();
-                Some(Principal::User { user, via: *via })
+    /// The key or the account, whoever it is for.
+    fn credential(of: &Principal) -> String {
+        match of {
+            Principal::User { via, .. } => format!("{via:?}"),
+            Principal::Token { id, .. } => format!("{id:?}"),
+            other => format!("{other:?}"),
+        }
+    }
+
+    fn acts_for(who: &Principal) -> Option<&Name> {
+        match who {
+            Principal::User { user, .. } => Some(user),
+            Principal::Token { owner, .. } => Some(owner),
+            _ => None,
+        }
+    }
+
+    #[derive(Clone, Debug)]
+    enum Step {
+        Put(&'static str, PolicySpec),
+        Delete(PolicyKind, &'static str),
+        Pool(bool),
+    }
+
+    fn step() -> impl Strategy<Value = Step> {
+        let gone = [
+            (PolicyKind::User, "eve"),
+            (PolicyKind::Group, "crew"),
+            (PolicyKind::Role, "narrow"),
+            (PolicyKind::Acl, "one"),
+            (PolicyKind::Token, "ci"),
+            (PolicyKind::Token, "spare"),
+            (PolicyKind::Device, "eve"),
+            (PolicyKind::Device, "phone"),
+        ];
+        prop_oneof![
+            8 => object().prop_map(|(called, spec)| Step::Put(called, spec)),
+            1 => prop::sample::select(gone.to_vec())
+                .prop_map(|(kind, called)| Step::Delete(kind, called)),
+            1 => any::<bool>().prop_map(Step::Pool),
+        ]
+    }
+
+    impl World {
+        fn attic(&self, in_ssd: bool) -> NodeFacts {
+            let mut attic = self.nodes[&node(2)].clone();
+            attic.pools = if in_ssd { ["ssd"] } else { ["rack"] }.map(name).into();
+            attic
+        }
+
+        /// Does what the writer asks for, if he may.
+        fn attempt(&mut self, by: &Principal, step: &Step) {
+            match step {
+                Step::Put(called, spec) => {
+                    if check(self, by, &put(called, spec)).is_ok() {
+                        self.put(called, spec.clone());
+                    }
+                }
+                Step::Delete(kind, called) => {
+                    let (kind, name) = (*kind, name(called));
+                    let change = PolicyChange::Delete {
+                        kind,
+                        name: name.clone(),
+                    };
+                    if check(self, by, &change).is_ok() {
+                        self.policy.delete(kind, &name);
+                    }
+                }
+                Step::Pool(in_ssd) => {
+                    let (before, after) = (self.nodes[&node(2)].clone(), self.attic(*in_ssd));
+                    if check_node_change(&self.cx(), by, &before, &after).is_ok() {
+                        self.nodes.insert(after.id, after);
+                    }
+                }
             }
-            Principal::Token {
-                id, name: called, ..
-            } => {
-                let owner = world.policy.tokens[called].spec.owner.clone();
-                Some(Principal::Token {
-                    id: *id,
-                    name: called.clone(),
-                    owner,
-                })
+        }
+    }
+
+    /// What somebody does who may do everything, and who does not look for what it wakes up.
+    #[derive(Clone, Debug)]
+    enum Wake {
+        EnableAll,
+        AllJoin,
+        AllLeave,
+        TakeAway(&'static str),
+        /// To a user who can use it, and not on a pool. A right for a group or a token is meant for
+        /// whoever that is by now, and one on a pool for all nodes that are in it by now.
+        Give(&'static str, PolicySpec),
+        Prolong,
+        Pool(bool),
+    }
+
+    fn wake() -> impl Strategy<Value = Wake> {
+        let given = some(&USERS).prop_flat_map(|to| (Just(to), given_to(Just(user(to)))));
+        let given = given.prop_filter("not on a pool", |(_, entry)| {
+            !matches!(entry, PolicySpec::Acl(acl) if matches!(acl.path, ScopePath::Pool(_)))
+        });
+        prop_oneof![
+            Just(Wake::EnableAll),
+            Just(Wake::AllJoin),
+            Just(Wake::AllLeave),
+            some(&["one", "two", "three"]).prop_map(Wake::TakeAway),
+            given.prop_map(|(to, entry)| Wake::Give(to, entry)),
+            Just(Wake::Prolong),
+            any::<bool>().prop_map(Wake::Pool),
+        ]
+    }
+
+    fn wake_up(world: &mut World, nth: usize, wake: &Wake) {
+        // What is not there any more cannot be woken up.
+        match wake {
+            Wake::EnableAll => {
+                for user in world.policy.users.values_mut() {
+                    user.spec.disabled = false;
+                }
             }
-            other => Some(other.clone()),
+            Wake::AllJoin => {
+                // Whoever lets somebody in by name wants him to be able to come in.
+                wake_up(world, nth, &Wake::EnableAll);
+                let Policy { users, groups, .. } = &mut world.policy;
+                if let Some(crew) = groups.get_mut(&name("crew")) {
+                    crew.spec.members.extend(users.keys().cloned());
+                }
+            }
+            Wake::AllLeave => {
+                if let Some(crew) = world.policy.groups.get_mut(&name("crew")) {
+                    crew.spec.members.clear();
+                }
+            }
+            Wake::TakeAway(entry) => world.policy.delete(PolicyKind::Acl, &name(entry)),
+            Wake::Give(to, entry) => {
+                if let Some(user) = world.policy.users.get_mut(&name(to)) {
+                    user.spec.disabled = false;
+                }
+                // One that replaces another takes a right away.
+                let _ = world.try_put(&format!("later-{nth}"), entry.clone());
+            }
+            Wake::Prolong => {
+                for token in world.policy.tokens.values_mut() {
+                    token.spec.expires_at = None;
+                }
+                for device in world.policy.devices.values_mut() {
+                    device.spec.expires_at = None;
+                }
+            }
+            Wake::Pool(in_ssd) => drop(world.nodes.insert(node(2), world.attic(*in_ssd))),
         }
     }
 
     proptest! {
-        #![proptest_config(ProptestConfig::with_cases(512))]
+        #![proptest_config(ProptestConfig::with_cases(256))]
 
+        /// The same happens afterwards, with and without what the writer did before. Whatever
+        /// somebody can do only because of him, he could do himself.
         #[test]
-        fn nobody_gives_more_than_they_hold(
+        fn nobody_ever_gets_more_than_the_writer_held(
             setup in prop::collection::vec(object(), 0..12),
-            (called, spec) in object(),
-            writer in some(&USERS),
+            helper in some(&["bob", "eve"]),
+            writer in prop::option::of(any::<prop::sample::Index>()),
+            steps in prop::collection::vec(step(), 1..6),
+            wakes in prop::collection::vec(wake(), 0..6),
         ) {
             let mut world = World::new();
             world.role("clerk", &[Privilege::AccessModify]);
@@ -1115,24 +2121,52 @@ mod tests {
                 // Some accounts collide; those objects are left out.
                 let _ = world.try_put(called, spec);
             }
-            let by = on_device(writer);
-            let change = put(called, &spec);
-            if check(&world, &by, &change).is_ok() {
-                let before = world.clone();
-                world.put(called, spec);
-                for who in callers(&world) {
-                    for place in real_targets(&world) {
-                        let had = earlier(&before, &who).map(|who| {
-                            crate::effective_on(&before.cx(), &who, &place)
-                        }).unwrap_or_default();
-                        let has = crate::effective_on(&world.cx(), &who, &place);
-                        let own = crate::effective_on(&before.cx(), &by, &place);
-                        let gain: PrivilegeSet = has.difference(&had).copied().collect();
-                        prop_assert!(
-                            gain.is_subset(&own),
-                            "{who:?} gained {gain:?} on {place:?} from {by:?}"
-                        );
+            // Many of the others may change nothing, or may do everything.
+            world.role("helper", &[Privilege::AccessModify, Privilege::KeyManage]);
+            world.allow("helper", "/access", user(helper), "helper");
+            world.policy.users.get_mut(&name(helper)).unwrap().spec.disabled = false;
+            let by = writer.map_or_else(
+                || on_device(helper),
+                |writer| writer.get(&callers(&world)).clone(),
+            );
+            let (mut without, mut with) = (world.clone(), world.clone());
+            for step in &steps {
+                with.attempt(&by, step);
+            }
+            for (nth, wake) in wakes.iter().enumerate() {
+                wake_up(&mut without, nth, wake);
+                wake_up(&mut with, nth, wake);
+            }
+            let before = callers(&without);
+            let places = [&world, &without, &with].map(real_targets);
+            let can = |policy: &World, (nodes, at): (&World, usize), who: &Principal, place: usize, now| {
+                let cx = AuthContext { now, nodes: &nodes.nodes, ..policy.cx() };
+                crate::effective_on(&cx, who, &places[at][place])
+            };
+            for (who, now) in callers(&with).iter().flat_map(|who| {
+                [NOW, UnixMillis(NOW.0 + 1), UnixMillis(u64::MAX)].map(|now| (who, now))
+            }) {
+                let earlier = before.iter().find(|other| credential(other) == credential(who));
+                let is_his = acts_for(who).is_some() && acts_for(who) == acts_for(&by);
+                for (place, target) in places[2].iter().enumerate() {
+                    let mut gain = can(&with, (&with, 2), who, place, now);
+                    // Most of it is there anyway, so the first reason saves the time for the others.
+                    for (other, policy, nodes, now) in [
+                        (earlier, &without, (&without, 1), now),
+                        (Some(&by), &world, (&world, 0), NOW),
+                        (Some(&by), &world, (&without, 1), NOW),
+                        // His own keys may use what somebody gives to him later.
+                        (is_his.then_some(&by), &without, (&without, 1), now),
+                    ] {
+                        if let Some(other) = other && !gain.is_empty() {
+                            let reason = can(policy, nodes, other, place, now);
+                            gain.retain(|had| !reason.contains(had));
+                        }
                     }
+                    prop_assert!(
+                        gain.is_empty(),
+                        "{who:?} has {gain:?} on {target:?} at {now:?} because of {by:?}"
+                    );
                 }
             }
         }

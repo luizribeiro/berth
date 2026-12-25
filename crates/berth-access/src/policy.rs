@@ -4,9 +4,10 @@ use std::{collections::BTreeMap, sync::Arc};
 
 use berth_api::{Applied, Problem, ProblemCode, RevokedKey};
 use berth_auth::{
-    AuthContext, BuiltinRole, Creator, DeviceSpec, GrantResolved, GrantSpec, Permit, Policy,
-    PolicyChange, PolicyEntry, PolicyKind, PolicyObject, PolicySpec, Principal, Privilege,
-    RoleSpec, Signed, SignerId, Target, TokenSpec, check_policy_change, effective_on,
+    Approval, AuthContext, BuiltinRole, Creator, DenyCode, DeviceSpec, GrantResolved, GrantSpec,
+    Permit, Policy, PolicyChange, PolicyEntry, PolicyKind, PolicyObject, PolicySpec, Principal,
+    Privilege, RoleSpec, Signed, SignerId, Target, TokenSpec, UserVia, check_policy_change,
+    effective_on,
 };
 use berth_fleet_core::{
     Assurance, KeyBinding, KeyEvidence, KeyGrant, KeyOwner, Origin, Roster, RosterOp,
@@ -176,6 +177,20 @@ impl Wanted {
             && self.managed_by == current.entry.managed_by
     }
 
+    /// Whether it has a key that the fleet does not know as this user's yet.
+    fn needs_approval(&self, policy: &Policy) -> bool {
+        let owner_stays = match &self.spec {
+            PolicySpec::Token(new) => {
+                (policy.tokens.get(&self.name)).is_some_and(|old| old.spec.owner == new.owner)
+            }
+            PolicySpec::Device(new) => {
+                (policy.devices.get(&self.name)).is_some_and(|old| old.spec.user == new.user)
+            }
+            _ => return false,
+        };
+        !owner_stays || policy.introduces_key(&self.name, &self.spec)
+    }
+
     fn object(&self) -> Result<PolicyObject, Problem> {
         let (name, labels) = (self.name.clone(), self.labels.clone());
         PolicyObject::new(name, labels, self.managed_by.clone(), &self.spec).map_err(internal)
@@ -186,6 +201,51 @@ fn require(permit: &Permit, kind: PolicyKind, verb: PolicyVerb) -> Result<(), Pr
     let op = policy_op(kind, verb);
     let op = op.ok_or_else(|| internal(format!("nobody can do this to a {kind}")))?;
     Ok(permit.require(op.id)?)
+}
+
+/// The same change for a key of the writer's own user that ends together with the one that he uses.
+fn ending_as_well(policy: &Policy, by: &Principal, change: &PolicyChange) -> Option<PolicyChange> {
+    let (who, end) = match by {
+        Principal::User { user, via } => match via {
+            UserVia::Device(id) => (user, policy.device(id)?.1.spec.expires_at?),
+            UserVia::LocalSocket { .. } => return None,
+        },
+        Principal::Token { id, owner, .. } => (owner, policy.token(id)?.1.spec.expires_at?),
+        _ => return None,
+    };
+    let mut change = change.clone();
+    let PolicyChange::Put { object, .. } = &mut change else {
+        return None;
+    };
+    let mut spec = object.spec().ok()?;
+    match &mut spec {
+        PolicySpec::Token(token) if token.owner == *who => token.expires_at = Some(end),
+        PolicySpec::Device(device) if device.user == *who => device.expires_at = Some(end),
+        _ => return None,
+    }
+    let (name, labels) = (object.name.clone(), object.labels.clone());
+    **object = PolicyObject::new(name, labels, object.managed_by.clone(), &spec).ok()?;
+    Some(change)
+}
+
+/// How a change that gives too much can still be made.
+fn way_out(cx: &AuthContext<'_>, by: &Principal, change: &PolicyChange) -> &'static str {
+    let ending = ending_as_well(cx.policy, by, change);
+    if ending.is_some_and(|change| check_policy_change(cx, by, &change).is_ok()) {
+        return "the key that you use ends, so give this one an end that is no later";
+    }
+    let mut signed = change.clone();
+    if let PolicyChange::Put {
+        approval: approval @ Approval::Missing,
+        ..
+    } = &mut signed
+    {
+        *approval = Approval::Given;
+        if check_policy_change(cx, by, &signed).is_ok() {
+            return "let an authority or another device of the user approve the key";
+        }
+    }
+    "somebody who has this right there can do it, such as an administrator"
 }
 
 /// Who answers for what the holders of a grant do.
@@ -226,7 +286,14 @@ impl Access {
         };
         let everything = Target::access(None);
         if effective_on(&context, by, &everything).contains(&Privilege::AccessRead) {
-            return Err(problem.map_or_else(invalid, |()| denied.into()));
+            problem.map_err(invalid)?;
+            let gives_too_much = denied.code == DenyCode::Escalation;
+            let refused = Problem::from(denied);
+            return Err(if gives_too_much {
+                refused.with_hint(way_out(&context, by, change))
+            } else {
+                refused
+            });
         }
         // Which of the two it is would tell what exists, and the reason names it.
         let detail = "it refers to something that does not exist, or gives or takes rights that you may \
@@ -341,6 +408,12 @@ impl Access {
         let change = PolicyChange::Put {
             object: Box::new(object.clone()),
             projects: wanted.projects.clone(),
+            approval: match &binding {
+                _ if !wanted.needs_approval(roster.policy()) => Approval::NotNeeded,
+                // Whether it holds is checked with the key, before anything is written.
+                Some(_) => Approval::Given,
+                None => Approval::Missing,
+            },
         };
         let problem = roster.policy().check(name, &wanted.spec, roster.facts());
         let problem = problem.map_err(|error| error.to_string());
@@ -365,25 +438,14 @@ impl Access {
         after(self.roster()?.policy(), kind, name)
     }
 
-    /// The operation that admits the key of a token or a device, if the fleet does not know it as
-    /// this user's yet.
+    /// The operation that admits the key of a token or a device, if it needs one.
     fn new_key(
         &self,
         roster: &Roster,
         wanted: &Wanted,
         binding: Option<Signed<KeyBinding>>,
     ) -> Result<Option<RosterOp>, Problem> {
-        let policy = roster.policy();
-        let owner_stays = match &wanted.spec {
-            PolicySpec::Token(new) => {
-                (policy.tokens.get(&wanted.name)).is_some_and(|old| old.spec.owner == new.owner)
-            }
-            PolicySpec::Device(new) => {
-                (policy.devices.get(&wanted.name)).is_some_and(|old| old.spec.user == new.user)
-            }
-            _ => return Ok(None),
-        };
-        if owner_stays && !policy.introduces_key(&wanted.name, &wanted.spec) {
+        if !wanted.needs_approval(roster.policy()) {
             return Ok(None);
         }
         let approved = match &binding {
@@ -549,12 +611,14 @@ fn after(policy: &Policy, kind: PolicyKind, name: &Name) -> Result<Applied<Named
 
 #[cfg(test)]
 mod tests {
-    use berth_auth::{GroupSpec, ProjectSpec, Signer as _, Subject, TokenRole, UserSpec};
+    use berth_auth::{
+        GroupSpec, ProjectSpec, ScopePath, Signer as _, Subject, TokenRole, UserSpec,
+    };
     use berth_service::{AccessService as _, testing::key};
-    use berth_types::TokenId;
+    use berth_types::{Millis, TokenId};
 
     use super::*;
-    use crate::testing::{Setup, acl, device, name, setup, user, user_with_account};
+    use crate::testing::{Setup, acl, device, name, on_device, setup, user, user_with_account};
 
     fn role(privileges: &[Privilege]) -> PolicySpec {
         PolicySpec::Role(RoleSpec {
@@ -837,6 +901,251 @@ mod tests {
         setup.fleet.put("starter", &role(&[Privilege::VmPower]));
         let entry = acl("/projects/lab", user("mallory"), "starter");
         setup.put(&mallory, "x", entry, options()).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_refusal_says_who_would_get_a_right_and_who_can_give_it() {
+        let setup = setup().await;
+        setup.fleet.trust_home();
+        setup.add_user("alice", 20, "/", "admin");
+        let rights = [
+            Privilege::AccessRead,
+            Privilege::AccessModify,
+            Privilege::KeyRead,
+            Privilege::KeyManage,
+        ];
+        setup.fleet.put("helper", &role(&rights));
+        let helper = setup.add_user("helper", 21, "/access", "helper");
+        let disabled = UserSpec {
+            disabled: true,
+            ..UserSpec::default()
+        };
+        setup.fleet.put("carol", &PolicySpec::User(disabled));
+        setup.fleet.put("crew", &members(&[]));
+        let phone = device("carol", "phone", 31);
+        let root = setup.root();
+        for (called, spec, to) in [
+            (
+                "carol",
+                acl("/", user("carol"), "viewer"),
+                "the user carol, who is disabled now",
+            ),
+            (
+                "crew",
+                acl("/", Subject::Group(name("crew")), "viewer"),
+                "whoever joins the group crew",
+            ),
+            (
+                "starter",
+                role(&[Privilege::VmPower]),
+                "whoever is given the role starter there",
+            ),
+            (
+                "dave",
+                user_with_account("home", 1001),
+                "the account 1001 on home, now or later",
+            ),
+            ("phone", device_spec(&phone), "of carol, now or later"),
+        ] {
+            let refused = setup.put(&helper, called, spec.clone(), options()).await;
+            let refused = refused.map(drop).unwrap_err();
+            assert_eq!(refused.code, ProblemCode::Forbidden, "{called}");
+            assert!(refused.detail.contains(to), "{}", refused.detail);
+            let hint = refused.hint.unwrap();
+            let who = if called == "phone" {
+                "approve the key"
+            } else {
+                "an administrator"
+            };
+            assert!(hint.contains(who), "{called}: {hint}");
+            if called != "phone" {
+                setup.put(&root, called, spec, options()).await.unwrap();
+            }
+        }
+        let permit = setup.permit(&helper, PolicyVerb::Put, PolicyKind::Device, "phone");
+        let permit = permit.await.unwrap();
+        let approved = Some(setup.fleet.approve(&phone));
+        let (labels, phone) = (Labels::default(), device_spec(&phone));
+        let put = (setup.access).put(&permit, labels, phone, approved, options());
+        assert!(put.await.unwrap().changed);
+    }
+
+    #[tokio::test]
+    async fn a_key_that_ends_makes_none_that_lasts_longer() {
+        // Nobody asks for an approval of a key that the fleet knows.
+        let setup = setup().await;
+        let rights = [
+            Privilege::AccessRead,
+            Privilege::KeyRead,
+            Privilege::KeyManage,
+        ];
+        setup.fleet.put("keys", &role(&rights));
+        let soon = setup.access.deps.clock.now().after(Millis(3_600_000));
+        for user in ["alice", "bob"] {
+            setup
+                .fleet
+                .put(user, &PolicySpec::User(UserSpec::default()));
+        }
+        setup.fleet.put("alice", &acl("/", user("alice"), "admin"));
+        setup.fleet.put("bob", &acl("/", user("bob"), "keys"));
+        let tablet = KeyGrant {
+            not_after: Some(soon),
+            ..device("alice", "tablet", 31)
+        };
+        setup.fleet.add_key(tablet);
+        let ci = KeyGrant {
+            owner: KeyOwner::Token { user: name("bob") },
+            not_after: Some(soon),
+            ..device("bob", "ci", 32)
+        };
+        setup.fleet.add_key(ci);
+        let device = |expires_at| {
+            PolicySpec::Device(DeviceSpec {
+                user: name("alice"),
+                public_key: key(31).public(),
+                roles_ceiling: None,
+                expires_at,
+            })
+        };
+        let token = |expires_at| {
+            PolicySpec::Token(TokenSpec {
+                owner: name("bob"),
+                public_key: key(32).public(),
+                roles: vec![TokenRole {
+                    path: ScopePath::Root,
+                    role: name("keys"),
+                    propagate: true,
+                }],
+                expires_at,
+            })
+        };
+        setup.fleet.put("ci", &token(Some(soon)));
+        let on_token = Principal::Token {
+            id: TokenId::from_digest(&key(32).public().digest()),
+            name: name("ci"),
+            owner: name("bob"),
+        };
+        let kinds: [(_, _, &dyn Fn(_) -> PolicySpec); 2] = [
+            (on_device("alice", 31), "tablet", &device),
+            (on_token, "ci", &token),
+        ];
+        for (by, called, spec) in kinds {
+            for end in [None, Some(soon.after(Millis(1)))] {
+                let longer = setup.put(&by, called, spec(end), options()).await;
+                let refused = longer.map(drop).unwrap_err();
+                assert_eq!(refused.code, ProblemCode::Forbidden, "{called}");
+                let hint = refused.hint.unwrap();
+                assert!(hint.contains("give this one an end"), "{called}: {hint}");
+                assert!(
+                    refused.detail.ends_with("ends sooner"),
+                    "{}",
+                    refused.detail
+                );
+            }
+            let as_long = setup.put(&by, called, spec(Some(soon)), options()).await;
+            assert!(!as_long.unwrap().changed, "{called}");
+        }
+        let root = setup.root();
+        let longer = setup.put(&root, "tablet", device(None), options());
+        assert!(longer.await.unwrap().changed);
+    }
+
+    #[tokio::test]
+    async fn who_uses_a_key_that_ends_hears_what_a_new_one_needs() {
+        let setup = setup().await;
+        setup.fleet.trust_home();
+        setup.add_user("alice", 20, "/", "admin");
+        let rights = [
+            Privilege::AccessRead,
+            Privilege::KeyRead,
+            Privilege::KeyManage,
+        ];
+        setup.fleet.put("keys", &role(&rights));
+        setup
+            .fleet
+            .put("carol", &PolicySpec::User(UserSpec::default()));
+        setup
+            .fleet
+            .put("eve", &PolicySpec::User(UserSpec::default()));
+        setup.fleet.put("carol", &acl("/", user("carol"), "keys"));
+        let soon = setup.access.deps.clock.now().after(Millis(3_600_000));
+        let laptop = KeyGrant {
+            not_after: Some(soon),
+            ..device("carol", "laptop", 23)
+        };
+        setup.fleet.add_key(laptop);
+        let carol = on_device("carol", 23);
+        let phone = |of: &str, expires_at| {
+            PolicySpec::Device(DeviceSpec {
+                user: name(of),
+                public_key: key(24).public(),
+                roles_ceiling: None,
+                expires_at,
+            })
+        };
+        for (of, says) in [("carol", "no later"), ("eve", "approve the key")] {
+            let refused = setup.put(&carol, "phone", phone(of, None), options()).await;
+            let hint = refused.map(drop).unwrap_err().hint.unwrap();
+            assert!(hint.contains(says), "{of}: {hint}");
+        }
+        let done = setup.put(&carol, "phone", phone("carol", Some(soon)), options());
+        assert!(done.await.unwrap().changed);
+        // An earlier end than now is no way to give somebody else a later one.
+        let tablet = KeyGrant {
+            not_after: Some(soon.after(Millis(3_600_000))),
+            ..device("eve", "tablet", 25)
+        };
+        let forever = device_spec(&tablet);
+        setup.fleet.add_key(tablet);
+        let refused = setup.put(&carol, "tablet", forever, options()).await;
+        let hint = refused.map(drop).unwrap_err().hint.unwrap();
+        assert!(hint.contains("an administrator"), "{hint}");
+    }
+
+    #[tokio::test]
+    async fn an_approval_counts_only_where_it_is_checked() {
+        let setup = setup().await;
+        setup.fleet.trust_home();
+        setup.add_user("alice", 20, "/", "admin");
+        // What she already may do would need no approval to be refused.
+        setup
+            .fleet
+            .put("carol", &PolicySpec::User(UserSpec::default()));
+        let keys = [Privilege::KeyRead, Privilege::KeyManage];
+        setup.fleet.put("porter", &role(&keys));
+        let porter = setup.add_user("porter", 21, "/", "porter");
+        let limited = |n, ceiling: Option<&str>| {
+            PolicySpec::Device(DeviceSpec {
+                user: name("carol"),
+                public_key: key(n).public(),
+                roles_ceiling: ceiling.map(name),
+                expires_at: None,
+            })
+        };
+        let known = limited(31, Some("viewer"));
+        (setup.put(&setup.root(), "phone", known, options()).await).unwrap();
+        let before = head(&setup);
+        // The fleet knows the key of the phone, so it asks for no approval and looks at none.
+        for (called, n) in [("phone", 31), ("tablet", 32)] {
+            let binding = KeyBinding {
+                fleet: setup.roster().fleet_id(),
+                grant: device("carol", called, n),
+                not_after: None,
+            };
+            let forged = Signed::sign(&binding, &key(99)).unwrap();
+            for dry_run in [false, true] {
+                let options = WriteOptions {
+                    dry_run,
+                    ..options()
+                };
+                let permit = setup.permit(&porter, PolicyVerb::Put, PolicyKind::Device, called);
+                let permit = permit.await.unwrap();
+                let (labels, approval) = (Labels::default(), Some(forged.clone()));
+                let put = (setup.access).put(&permit, labels, limited(n, None), approval, options);
+                put.await.map(drop).unwrap_err();
+            }
+        }
+        assert_eq!(head(&setup), before);
     }
 
     #[tokio::test]

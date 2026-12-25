@@ -33,9 +33,9 @@ pub use key::{PublicKey, SignError, Signature, Signer, SoftwareKey};
 pub use lease::{LEASE_LIFETIME, Lease, LeaseAsk, LeaseBook, LeaseEntry, Usage};
 pub use node::{NodeFacts, Nodes};
 pub use policy::{
-    AclSpec, DeviceSpec, GrantEntry, GrantResolved, GrantSpec, GroupSpec, Policy, PolicyChange,
-    PolicyEntry, PolicyError, PolicyKind, PolicyObject, PolicySpec, ProjectSpec, RoleSpec, Subject,
-    TokenRole, TokenSpec, UserSpec,
+    AclSpec, Approval, DeviceSpec, GrantEntry, GrantResolved, GrantSpec, GroupSpec, Policy,
+    PolicyChange, PolicyEntry, PolicyError, PolicyKind, PolicyObject, PolicySpec, ProjectSpec,
+    RoleSpec, Subject, TokenRole, TokenSpec, UserSpec,
 };
 pub use principal::{Creator, OwnerChain, OwnerLink, Principal, UserVia, WorkloadId};
 pub use privilege::{BuiltinRole, GUEST_GRANTABLE, Privilege, PrivilegeSet, guards_manager};

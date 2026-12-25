@@ -3,8 +3,8 @@ use std::collections::BTreeSet;
 use berth_types::{Name, NodeId, TokenId, UnixMillis};
 
 use crate::{
-    AllowReason, AuthContext, BuiltinRole, Creator, Denied, DenyCode, Policy, Principal, Privilege,
-    PrivilegeSet, ScopePath, Subject, Target, TargetKind, UserVia,
+    AllowReason, AuthContext, BuiltinRole, Creator, Denied, DenyCode, Policy, PolicyEntry,
+    Principal, Privilege, PrivilegeSet, ScopePath, Subject, Target, TargetKind, TokenSpec, UserVia,
 };
 
 /// The one service that has a role without an ACL entry, on the node it runs on.
@@ -19,6 +19,10 @@ pub(crate) fn is_service(name: &Name) -> bool {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Holding {
     pub source: Name,
+    /// Whom the entry names. A user can have it through a group. None for a role of a token.
+    pub to: Option<Subject>,
+    /// The role, if somebody can change what is in it.
+    pub role: Option<Name>,
     pub path: ScopePath,
     pub propagate: bool,
     pub privileges: PrivilegeSet,
@@ -40,7 +44,11 @@ pub(crate) enum Rights {
     },
 }
 
-fn live(revoked: bool, expires_at: Option<UnixMillis>, now: UnixMillis) -> Result<(), Denied> {
+pub(crate) fn live(
+    revoked: bool,
+    expires_at: Option<UnixMillis>,
+    now: UnixMillis,
+) -> Result<(), Denied> {
     if revoked {
         return Err(Denied::new(DenyCode::Revoked, "the key was revoked"));
     }
@@ -203,11 +211,18 @@ impl Rights {
     }
 }
 
-fn entries(policy: &Policy, matches: impl Fn(&Subject) -> bool) -> Vec<Holding> {
+/// The name of a role that is not built in.
+pub(crate) fn own_role(role: &Name) -> Option<Name> {
+    BuiltinRole::named(role).is_none().then(|| role.clone())
+}
+
+pub(crate) fn entries(policy: &Policy, matches: impl Fn(&Subject) -> bool) -> Vec<Holding> {
     (policy.acl.iter())
         .filter(|(_, acl)| matches(&acl.spec.subject))
         .map(|(name, acl)| Holding {
             source: name.clone(),
+            to: Some(acl.spec.subject.clone()),
+            role: own_role(&acl.spec.role),
             path: acl.spec.path.clone(),
             propagate: acl.spec.propagate,
             privileges: policy.role(&acl.spec.role),
@@ -223,13 +238,39 @@ fn of_user(policy: &Policy, user: &Name) -> Result<Vec<Holding>, Denied> {
             format!("the user {user} is disabled or gone"),
         ));
     }
-    Ok(entries(policy, |subject| match subject {
+    Ok(entries_for_user(policy, user))
+}
+
+/// What a user has been given, also through groups.
+pub(crate) fn entries_for_user(policy: &Policy, user: &Name) -> Vec<Holding> {
+    entries(policy, |subject| match subject {
         Subject::User(name) => name == user,
         Subject::Group(name) => {
             (policy.groups.get(name)).is_some_and(|group| group.spec.members.contains(user))
         }
         Subject::Token(_) | Subject::Service { .. } => false,
-    }))
+    })
+}
+
+/// What a token has been given. It can do the part of this that its owner can do.
+pub(crate) fn given_to_token(
+    policy: &Policy,
+    name: &Name,
+    token: &PolicyEntry<TokenSpec>,
+) -> Vec<Holding> {
+    let mut given = entries(
+        policy,
+        |subject| matches!(subject, Subject::Token(token) if token == name),
+    );
+    given.extend(token.spec.roles.iter().map(|role| Holding {
+        source: name.clone(),
+        to: None,
+        role: own_role(&role.role),
+        path: role.path.clone(),
+        propagate: role.propagate,
+        privileges: policy.role(&role.role),
+    }));
+    given
 }
 
 fn of_token(cx: &AuthContext<'_>, id: &TokenId, owner: Option<&Name>) -> Result<Rights, Denied> {
@@ -237,18 +278,9 @@ fn of_token(cx: &AuthContext<'_>, id: &TokenId, owner: Option<&Name>) -> Result<
         .filter(|(_, token)| owner.is_none_or(|owner| *owner == token.spec.owner))
         .ok_or_else(|| Denied::new(DenyCode::Revoked, "the token is gone"))?;
     live(token.revoked, token.spec.expires_at, cx.now)?;
-    let mut own = entries(
-        cx.policy,
-        |subject| matches!(subject, Subject::Token(token) if token == name),
-    );
-    own.extend(token.spec.roles.iter().map(|role| Holding {
-        source: name.clone(),
-        path: role.path.clone(),
-        propagate: role.propagate,
-        privileges: cx.policy.role(&role.role),
-    }));
+    let given = given_to_token(cx.policy, name, token);
     Ok(Rights::Held {
-        layers: vec![of_user(cx.policy, &token.spec.owner)?, own],
+        layers: vec![of_user(cx.policy, &token.spec.owner)?, given],
         ceiling: None,
     })
 }
@@ -262,6 +294,8 @@ fn of_service(cx: &AuthContext<'_>, name: &Name, node: &NodeId) -> Rights {
     if is_service(name) && *node == cx.me {
         held.push(Holding {
             source: name.clone(),
+            to: None,
+            role: None,
             path: ScopePath::Root,
             propagate: true,
             privileges: BuiltinRole::Converger.privileges(),

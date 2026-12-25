@@ -223,12 +223,23 @@ pub struct PolicyObject {
     pub resolved_json: Vec<u8>,
 }
 
+/// Whether an authority or a device of the same user signed that a key is that user's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Approval {
+    /// The change has no key, or one that the user has already.
+    NotNeeded,
+    Missing,
+    /// Whoever says so has to check the signature before the change is made.
+    Given,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PolicyChange {
     Put {
         object: Box<PolicyObject>,
         /// The project of each VM that a grant binds, from the VMs' own records.
         projects: BTreeMap<VmId, Name>,
+        approval: Approval,
     },
     Delete {
         kind: PolicyKind,

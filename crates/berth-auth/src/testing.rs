@@ -117,11 +117,11 @@ pub fn user(text: &str) -> Subject {
 
 /// The number of the key of a user's only device.
 pub fn device_key(of: &str) -> u8 {
-    100 + of.as_bytes()[0] - b'a'
+    100 + (of.as_bytes()[0] - b'a')
 }
 
 pub fn token_key(of: &str) -> u8 {
-    150 + of.as_bytes()[0] - b'a'
+    150 + (of.as_bytes()[0] - b'a')
 }
 
 pub fn device_id(of: &str) -> DeviceId {
