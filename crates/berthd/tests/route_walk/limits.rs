@@ -1,11 +1,12 @@
 use std::time::{Duration, Instant};
 
 use berth_api::{AuthKind, List, Method, OPS, ProblemCode, Verdict, Vm, ops};
+use berth_auth::{PolicySpec, Privilege, RoleSpec};
 use berth_types::UnixMillis;
 use http::{StatusCode, header::IF_MATCH};
 use serde_json::{Value, json};
 
-use crate::world::{Caller, World, code, is_unwritten, present, request, root};
+use crate::world::{Caller, World, acl, code, is_unwritten, present, request, root, user};
 
 #[tokio::test]
 async fn broken_requests_are_refused_with_a_problem() {
@@ -162,6 +163,45 @@ async fn a_change_is_allowed_for_the_version_that_it_changes() {
     let after = answer.body["object"].clone();
     assert_eq!(after["metadata"]["labels"]["is"], "theirs");
     assert_eq!(after["spec"]["cpu"]["vcpus"], 3);
+}
+
+/// Repeating what is there already takes no right on the network, unless somebody takes it away
+/// between the decision and the change.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_right_is_not_saved_by_a_race() {
+    let world = World::new().await;
+    let role = RoleSpec {
+        privileges: [Privilege::VmRead, Privilege::VmConfigure].into(),
+        ..RoleSpec::default()
+    };
+    world.fleet.put("tuner", &PolicySpec::Role(role));
+    let entry = acl("/projects/lab", user("oscar"), "tuner");
+    world.fleet.put("oscar-lab", &entry);
+    let web = world.vm("web").await;
+    let path = format!("/v1/vms/{}", web.metadata.id);
+    let as_root = async |method, path: &str, body: &Value| {
+        let answer = world.send(root(), request(method, path, body)).await;
+        assert!(answer.status.is_success(), "{}", answer.body);
+        world.idle(&web).await
+    };
+    as_root("POST", &format!("{path}/stop?force=true"), &Value::Null).await;
+    let nic = json!({ "spec": { "nics": { "lan": {} } } });
+    let ask = async || {
+        let patch = request("PATCH", &path, &nic);
+        world
+            .ask(Caller::ForeignOperator, ops::VM_PATCH.spec, patch)
+            .await
+    };
+    assert_eq!(ask().await.status, StatusCode::FORBIDDEN);
+    as_root("PATCH", &path, &nic).await;
+    let same = ask().await;
+    assert_eq!(same.status, StatusCode::OK, "{}", same.body);
+
+    let taken = json!({ "spec": { "nics": { "lan": null } } });
+    *world.rival.lock().unwrap() = Some(serde_json::from_value(taken).unwrap());
+    let raced = ask().await;
+    assert_eq!(raced.status, StatusCode::FORBIDDEN, "{}", raced.body);
+    assert!(world.idle(&web).await.spec.nics.is_empty());
 }
 
 /// A clock that is ahead makes proofs that are newer than the next start of this node.
