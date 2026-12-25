@@ -1,6 +1,7 @@
 use std::{
-    collections::HashMap,
-    sync::{Arc, Mutex, PoisonError},
+    collections::{BTreeMap, HashMap},
+    net::IpAddr,
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::{Duration, Instant},
 };
 
@@ -13,7 +14,7 @@ use iroh::{
     endpoint::{Connection, IncomingAddr, WeakConnectionHandle},
 };
 use tokio::{
-    sync::{Semaphore, mpsc, watch},
+    sync::{mpsc, oneshot, watch},
     task::JoinSet,
     time::{MissedTickBehavior, interval, timeout},
 };
@@ -25,7 +26,7 @@ use crate::{
 };
 
 /// Connections whose peer has not introduced itself yet. A flood of them must not take much.
-const STRANGERS: usize = 256;
+pub(crate) const STRANGERS: usize = 256;
 
 /// From here on a peer first has to show that it receives at the address it claims.
 const CROWDED: usize = STRANGERS / 4;
@@ -58,9 +59,102 @@ impl Listener for Door {
     }
 }
 
+/// Where a peer can have any number of endpoint keys for nothing.
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub(crate) enum Source {
+    V4([u8; 4]),
+    /// The part of an address that a host does not choose by itself.
+    V6([u8; 8]),
+    Relay(String),
+    Other,
+}
+
+impl From<&IncomingAddr> for Source {
+    fn from(address: &IncomingAddr) -> Self {
+        match address {
+            IncomingAddr::Ip(address) => match address.ip().to_canonical() {
+                IpAddr::V4(ip) => Self::V4(ip.octets()),
+                IpAddr::V6(ip) => {
+                    let [a, b, c, d, e, f, g, h, ..] = ip.octets();
+                    Self::V6([a, b, c, d, e, f, g, h])
+                }
+            },
+            IncomingAddr::Relay { url, .. } => Self::Relay(url.to_string()),
+            _ => Self::Other,
+        }
+    }
+}
+
+/// The peers that have not said who they are, in the order in which they came.
+#[derive(Default)]
+pub(crate) struct Strangers(Mutex<Waiting>);
+
+#[derive(Default)]
+struct Waiting {
+    next: u64,
+    /// Dropping the sender sends the peer away.
+    peers: BTreeMap<u64, (Source, oneshot::Sender<()>)>,
+}
+
+impl Strangers {
+    fn waiting(&self) -> MutexGuard<'_, Waiting> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn len(&self) -> usize {
+        self.waiting().peers.len()
+    }
+
+    /// If there are too many, the oldest one of the source that has most of them has to go. A peer
+    /// that means it says who it is within moments.
+    pub(crate) fn enter(self: &Arc<Self>, source: Source) -> Stranger {
+        let mut waiting = self.waiting();
+        if waiting.peers.len() >= STRANGERS {
+            let mut sources = HashMap::<_, (usize, u64)>::new();
+            for (number, (source, _)) in waiting.peers.iter().rev() {
+                let (count, oldest) = sources.entry(source).or_default();
+                *count += 1;
+                *oldest = *number;
+            }
+            let most = (sources.into_values()).max_by_key(|(count, _)| *count);
+            if let Some((_, oldest)) = most {
+                waiting.peers.remove(&oldest);
+            }
+        }
+        let number = waiting.next;
+        waiting.next += 1;
+        let (keep, gone) = oneshot::channel();
+        waiting.peers.insert(number, (source, keep));
+        Stranger {
+            strangers: self.clone(),
+            number,
+            gone,
+        }
+    }
+}
+
+pub(crate) struct Stranger {
+    strangers: Arc<Strangers>,
+    number: u64,
+    gone: oneshot::Receiver<()>,
+}
+
+impl Stranger {
+    /// Ends when somebody else needs the place.
+    pub(crate) async fn gone(&mut self) {
+        let _ = (&mut self.gone).await;
+    }
+}
+
+impl Drop for Stranger {
+    fn drop(&mut self) {
+        self.strangers.waiting().peers.remove(&self.number);
+    }
+}
+
 /// Accepts connections until the endpoint closes.
 pub(crate) async fn run(endpoint: Endpoint, only_relayed: bool, host: Arc<Host>) {
-    let strangers = Arc::new(Semaphore::new(STRANGERS));
+    let strangers = Arc::<Strangers>::default();
     let mut connections = JoinSet::new();
     loop {
         let incoming = tokio::select! {
@@ -73,24 +167,29 @@ pub(crate) async fn run(endpoint: Endpoint, only_relayed: bool, host: Arc<Host>)
             incoming.ignore();
             continue;
         }
-        if strangers.available_permits() < STRANGERS - CROWDED && !incoming.remote_addr_validated()
-        {
+        if strangers.len() >= CROWDED && !incoming.remote_addr_validated() {
             // Fails only for an address that is validated.
             let _ = incoming.retry();
             continue;
         }
-        let Ok(permit) = strangers.clone().try_acquire_owned() else {
-            incoming.refuse();
-            continue;
-        };
+        let mut stranger = strangers.enter(Source::from(&incoming.remote_addr()));
         let host = host.clone();
         connections.spawn(async move {
-            let handshake = timeout(HANDSHAKE_TIMEOUT, incoming).await;
+            let handshake = tokio::select! {
+                handshake = timeout(HANDSHAKE_TIMEOUT, incoming) => handshake,
+                () = stranger.gone() => return,
+            };
             let Ok(Ok(connection)) = handshake else {
                 return;
             };
-            let greeting = greeting::receive(&connection, &host.key, &*host.admit).await;
-            drop(permit);
+            let greeting = tokio::select! {
+                greeting = greeting::receive(&connection, &host.key, &*host.admit) => greeting,
+                () = stranger.gone() => {
+                    connection.close(DONE, b"too many others wait to say who they are");
+                    return;
+                }
+            };
+            drop(stranger);
             let end = match greeting {
                 Ok(visit) => host.receive(&connection, &visit).await,
                 Err(reason) => Err(reason),

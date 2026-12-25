@@ -11,6 +11,7 @@ use berth_fleet_core::{Admitted, HelloAudience, InviteGrant, NodeAddr, Removed};
 use berth_transport::{
     ALPN, Connection, DialError, HelloSource, Incoming, NoHello, PathInfo, PeerIdentity,
 };
+use futures_util::FutureExt as _;
 use iroh::{Endpoint, EndpointAddr, RelayMode, TransportAddr, endpoint::presets};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -19,7 +20,7 @@ use tokio::{
 
 use crate::{
     IrohConfig, IrohTransport, PathPolicy, endpoint_key, greeting,
-    listen::{Door, Host},
+    listen::{Door, Host, STRANGERS, Source, Strangers},
 };
 
 #[path = "../../berth-transport/tests/fleet/mod.rs"]
@@ -537,6 +538,52 @@ async fn relay_only_uses_no_address_of_the_node() {
         matches!(dialed, Err(DialError::Unreachable(_))),
         "{dialed:?}"
     );
+}
+
+#[test]
+fn the_source_with_most_strangers_makes_room() {
+    let strangers = Arc::<Strangers>::default();
+    let first = strangers.enter(Source::V4([10, 0, 0, 1]));
+    let mut flood: Vec<_> = (1..STRANGERS)
+        .map(|_| strangers.enter(Source::V6([1; 8])))
+        .collect();
+    let is_gone = |stranger: &mut crate::listen::Stranger| stranger.gone().now_or_never().is_some();
+    assert!(!flood.iter_mut().any(is_gone));
+    let mut late: Vec<_> = (0..3)
+        .map(|n| strangers.enter(Source::V4([10, 0, 1, n])))
+        .collect();
+    let gone: Vec<_> = flood.iter_mut().map(is_gone).collect();
+    assert_eq!(gone.iter().position(|gone| !gone), Some(3), "the oldest go");
+    assert_eq!(gone.iter().filter(|gone| **gone).count(), 3);
+    late.push(first);
+    assert!(!late.iter_mut().any(is_gone));
+
+    // Whoever has introduced itself takes no room.
+    drop(flood);
+    let mut more: Vec<_> = (0..STRANGERS - 4)
+        .map(|_| strangers.enter(Source::V6([2; 8])))
+        .collect();
+    assert!(!more.iter_mut().chain(&mut late).any(is_gone));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn connections_that_never_say_who_they_are_keep_nobody_out() {
+    let fleet = new_fleet();
+    let home = start(&fleet, HOME).await;
+    let direct = home.addr.direct.iter().copied().map(TransportAddr::Ip);
+    let key = iroh::PublicKey::from_bytes(&home.addr.transport_key).unwrap();
+    let to = EndpointAddr::from_parts(key, direct);
+    let flood = endpoint(98).await;
+    let mut mute = Vec::new();
+    for _ in 0..STRANGERS + 20 {
+        mute.push(flood.connect(to.clone(), ALPN).await.unwrap());
+    }
+    let laptop = client(fleet.device(LAPTOP)).await;
+    echo(&*dial(&laptop, &home.addr).await.unwrap())
+        .await
+        .unwrap();
+    let left = (mute.iter()).filter(|connection| connection.close_reason().is_none());
+    assert!(left.count() < STRANGERS);
 }
 
 #[tokio::test]
