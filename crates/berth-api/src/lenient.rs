@@ -1,9 +1,10 @@
 //! Lets a client read the replies of a newer server. What a caller sends stays strict, because
 //! there a field that nobody knows is a mistake.
 
-use schemars::{JsonSchema, SchemaGenerator};
+use berth_auth::lenient;
+use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer, de::DeserializeOwned};
-use serde_json::{Map, Value};
+use serde_json::Value;
 
 /// Reads a spec inside a reply. Specs refuse unknown fields, so the ones that this release does not
 /// know are removed first.
@@ -12,76 +13,9 @@ where
     S: DeserializeOwned + JsonSchema,
     D: Deserializer<'de>,
 {
-    let mut value = Value::deserialize(deserializer)?;
-    if let Ok(spec) = S::deserialize(&value) {
-        return Ok(spec);
-    }
-    let schema = SchemaGenerator::default().into_root_schema_for::<S>();
-    let schema = schema.as_value();
-    prune(&mut value, schema, &schema["$defs"]);
-    S::deserialize(value).map_err(serde::de::Error::custom)
-}
-
-fn prune(value: &mut Value, schema: &Value, definitions: &Value) {
-    if let Some(name) = schema["$ref"]
-        .as_str()
-        .and_then(|reference| reference.strip_prefix("#/$defs/"))
-    {
-        prune(value, &definitions[name], definitions);
-    }
-    for alternatives in ["anyOf", "oneOf", "allOf"] {
-        for alternative in schema[alternatives].as_array().into_iter().flatten() {
-            if describes(alternative, value, definitions) {
-                prune(value, alternative, definitions);
-            }
-        }
-    }
-    match value {
-        Value::Object(fields) => prune_fields(fields, schema, definitions),
-        Value::Array(items) => {
-            for item in items {
-                prune(item, &schema["items"], definitions);
-            }
-        }
-        _ => {}
-    }
-}
-
-fn prune_fields(fields: &mut Map<String, Value>, schema: &Value, definitions: &Value) {
-    let known = schema["properties"].as_object();
-    // A map whose keys have a pattern. Parsing checks the keys, so pruning need not.
-    let entries = schema["patternProperties"]
-        .as_object()
-        .and_then(|patterns| patterns.values().next());
-    let others = entries.unwrap_or(&schema["additionalProperties"]);
-    if *others == Value::Bool(false) {
-        fields.retain(|name, _| known.is_some_and(|known| known.contains_key(name)));
-    }
-    for (name, field) in fields {
-        let schema = known.and_then(|known| known.get(name)).unwrap_or(others);
-        prune(field, schema, definitions);
-    }
-}
-
-/// Whether an alternative can be meant for this value: a variant with data is an object with the
-/// variant's name as its only required field.
-fn describes(alternative: &Value, value: &Value, definitions: &Value) -> bool {
-    if let Some(name) = alternative["$ref"]
-        .as_str()
-        .and_then(|reference| reference.strip_prefix("#/$defs/"))
-    {
-        return describes(&definitions[name], value, definitions);
-    }
-    let required = alternative["required"].as_array().into_iter().flatten();
-    match value {
-        Value::Object(fields) => {
-            alternative["type"] != "null"
-                && required
-                    .filter_map(Value::as_str)
-                    .all(|name| fields.contains_key(name))
-        }
-        _ => true,
-    }
+    let read = lenient::read(Value::deserialize(deserializer)?);
+    read.map(|read| read.value)
+        .map_err(serde::de::Error::custom)
 }
 
 /// Serde for enums with data in replies: a variant from a newer release reads as `Unknown`. The enum

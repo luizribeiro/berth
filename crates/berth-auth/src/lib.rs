@@ -6,6 +6,7 @@ mod demand;
 mod handout;
 mod key;
 mod lease;
+pub mod lenient;
 mod node;
 mod policy;
 mod principal;
