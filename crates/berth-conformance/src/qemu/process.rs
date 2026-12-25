@@ -333,10 +333,9 @@ impl World<QemuTranslate> for Process {
         }
     }
 
-    fn vsock(&mut self) -> anyhow::Result<UnixStream> {
-        let mut socket = self.connect(SocketFile::VsockBase)?;
-        socket.write_all(b"CONNECT 1024\n")?;
-        Ok(socket)
+    fn dial_vsock(&mut self) -> anyhow::Result<()> {
+        self.connect(SocketFile::VsockBase)?;
+        Ok(())
     }
 
     fn kill_vsock_sidecar(&mut self) -> anyhow::Result<()> {

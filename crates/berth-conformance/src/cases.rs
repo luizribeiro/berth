@@ -1,10 +1,7 @@
 //! What every backend must do. A case plays a short story with one VM, and the reference model of
 //! `berth_vmm_proto` watches every message on the way.
 
-use std::{
-    io::Read,
-    time::{Duration, Instant},
-};
+use std::time::{Duration, Instant};
 
 use anyhow::{bail, ensure};
 use berth_translate::{EndpointIn, campaign::Act};
@@ -347,22 +344,16 @@ fn vm_survives_garbage_on_the_control_channel<B: Bench>() -> anyhow::Result<()> 
     vm.finish()
 }
 
-/// The proxy holds a connection to the guest's agent through the sidecar, which is how it notices.
+/// The proxy reaches the guest's agent through the sidecar, and finds out when nobody answers there.
 fn vm_survives_its_vsock_sidecar<B: Bench>() -> anyhow::Result<()> {
     let mut vm = running::<B>()?;
-    let mut channel = vm.campaign.vmm().vsock()?;
-    channel.set_read_timeout(Some(Duration::from_millis(500)))?;
-    ensure!(
-        channel.read(&mut [0]).is_err(),
-        "the channel closed before the sidecar did"
-    );
+    vm.campaign.vmm().dial_vsock()?;
     vm.campaign.vmm().kill_vsock_sidecar()?;
-    channel.set_read_timeout(Some(ANSWER))?;
-    let left = channel.read(&mut [0]);
-    ensure!(
-        matches!(left, Ok(0)),
-        "nobody noticed the end of the sidecar: {left:?}"
-    );
+    let start = Instant::now();
+    while vm.campaign.vmm().dial_vsock().is_ok() {
+        ensure!(start.elapsed() < ANSWER, "somebody still serves the ports");
+        vm.wait(Millis(20))?;
+    }
     vm.step(EndpointIn::Agent(AgentEvent::lost(
         "the vsock sidecar ended",
     )))?;
@@ -371,15 +362,6 @@ fn vm_survives_its_vsock_sidecar<B: Bench>() -> anyhow::Result<()> {
             .iter()
             .any(|event| matches!(event, VmmEvent::Agent(AgentEvent::Lost { .. })))
     })?;
-    // A process that dies closes one descriptor after the other.
-    let start = Instant::now();
-    while vm.campaign.vmm().vsock().is_ok() {
-        ensure!(
-            start.elapsed() < ANSWER,
-            "somebody still serves the channel"
-        );
-        vm.wait(Millis(20))?;
-    }
 
     vm.wait(QUIET)?;
     observed(&mut vm)?;

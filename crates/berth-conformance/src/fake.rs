@@ -95,7 +95,6 @@ impl Bench for FakeBench {
                 hangs: AtomicBool::new(false),
             }),
             streams: BTreeMap::new(),
-            vsock: Vec::new(),
             has_sidecar: true,
         };
         let endpoint = FakeEndpoint::new(plan, &runtime, info, []);
@@ -144,8 +143,6 @@ pub struct FakeWorld {
     plan: FakePlan,
     guest: Arc<Guest>,
     streams: BTreeMap<FdToken, UnixStream>,
-    /// The sidecar's ends.
-    vsock: Vec<UnixStream>,
     has_sidecar: bool,
 }
 
@@ -162,7 +159,6 @@ impl FakeWorld {
         self.guest.runs.store(runs, Ordering::SeqCst);
         if run.is_none() {
             self.streams.clear();
-            self.vsock.clear();
         }
         result
     }
@@ -230,16 +226,13 @@ impl World<FakeTranslate> for FakeWorld {
         self.vmm.say(now, ChannelId::Control, nonsense);
     }
 
-    fn vsock(&mut self) -> anyhow::Result<UnixStream> {
+    fn dial_vsock(&mut self) -> anyhow::Result<()> {
         anyhow::ensure!(self.has_sidecar, "nobody listens");
-        let (ours, theirs) = UnixStream::pair()?;
-        self.vsock.push(theirs);
-        Ok(ours)
+        Ok(())
     }
 
     fn kill_vsock_sidecar(&mut self) -> anyhow::Result<()> {
         self.has_sidecar = false;
-        self.vsock.clear();
         Ok(())
     }
 

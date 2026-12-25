@@ -177,8 +177,9 @@ pub trait World<T: Translate>: Simulation<T> {
     fn close_streams(&mut self);
     /// Something that no VMM would say, on the control connection.
     fn garble(&mut self, now: Millis);
-    /// A connection to the guest's vsock ports. It closes when nobody serves them any more.
-    fn vsock(&mut self) -> anyhow::Result<UnixStream>;
+    /// Fails when nobody serves the guest's vsock ports any more. The guest has no driver for them, so
+    /// whoever does serve them hangs up at once.
+    fn dial_vsock(&mut self) -> anyhow::Result<()>;
     fn kill_vsock_sidecar(&mut self) -> anyhow::Result<()>;
     fn hardware(&mut self) -> anyhow::Result<Hardware>;
     /// What the VMM and its launcher printed.
