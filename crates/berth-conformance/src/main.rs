@@ -32,6 +32,9 @@ enum Backend {
 }
 
 fn main() -> ExitCode {
+    if let Some(ended) = net::serve() {
+        return ended;
+    }
     let cli = Cli::parse();
     let (cases, at_once) = match cli.backend {
         Backend::Fake => (cases::catalogue::<fake::FakeBench>(), None),

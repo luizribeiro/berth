@@ -9,6 +9,8 @@ mod common;
 
 use std::{
     hash::{BuildHasher, Hasher, RandomState},
+    io,
+    net::{IpAddr, Ipv4Addr, Ipv6Addr, TcpListener, UdpSocket},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
@@ -318,5 +320,53 @@ async fn guest_that_ignores_the_power_button_is_stopped_in_time() {
     let query = DeleteVmQuery::default();
     let operation = client.call(&ops::VM_DELETE, path, query, NoBody).await;
     finished(&node, &operation.unwrap()).await;
+    leaves_nothing(node).await;
+}
+
+/// Services of the host that nobody but the host itself should reach, all on one port.
+fn loopback_services() -> (u16, Vec<TcpListener>, Vec<UdpSocket>) {
+    let addresses: [IpAddr; 2] = [Ipv4Addr::LOCALHOST.into(), Ipv6Addr::LOCALHOST.into()];
+    let open = || {
+        let first = TcpListener::bind((addresses[0], 0))?;
+        let port = first.local_addr()?.port();
+        let second = TcpListener::bind((addresses[1], port))?;
+        let datagrams: Vec<_> = addresses
+            .iter()
+            .map(|address| UdpSocket::bind((*address, port)))
+            .collect::<io::Result<_>>()?;
+        io::Result::Ok((port, vec![first, second], datagrams))
+    };
+    // Somebody may use the port for something else.
+    let (port, connections, datagrams) = (0..20).find_map(|_| open().ok()).unwrap();
+    for listener in &connections {
+        listener.set_nonblocking(true).unwrap();
+    }
+    for socket in &datagrams {
+        socket.set_nonblocking(true).unwrap();
+    }
+    (port, connections, datagrams)
+}
+
+/// `berth-conformance` tries more addresses, without a guest and away from the host's own network.
+#[tokio::test]
+#[ignore = "e2e"]
+async fn guest_cannot_reach_the_loopback_of_its_host() {
+    let (port, connections, datagrams) = loopback_services();
+    let node = start(false).await;
+    let script = include_str!("guest/loopback.py").replace("PORT", &port.to_string());
+    let extra = json!({ "cloudInit": { "hostname": "web", "userData": script } });
+    let vm = boot(&node, "debian-cloud-image", extra).await;
+    node.wait_console(&vm, "berth-test-sent").await.unwrap();
+    for listener in connections {
+        let heard = listener.accept().map(|(_, from)| from);
+        assert!(heard.is_err(), "a connection to {listener:?}: {heard:?}");
+    }
+    for socket in datagrams {
+        let heard = socket.recv_from(&mut [0; 64]);
+        assert!(heard.is_err(), "a datagram to {socket:?}: {heard:?}");
+    }
+    let connected = "berth-test-still-connected";
+    node.wait_console(&vm, connected).await.unwrap();
+    ok(&node, &["vm", "delete", "web", "--force"]).await;
     leaves_nothing(node).await;
 }

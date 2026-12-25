@@ -7,13 +7,23 @@
       berthBuild,
       ...
     }:
+    let
+      # Before this version, a guest reaches the host's 127.0.0.1 through ::ffff:127.0.0.1.
+      passt =
+        if lib.versionAtLeast pkgs.passt.version "2026_12_04" then
+          pkgs.passt
+        else
+          pkgs.passt.overrideAttrs (old: {
+            patches = (old.patches or [ ]) ++ [ ./patches/passt-v4-mapped.patch ];
+          });
+    in
     {
       packages = lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
         berth-bundle = (pkgs.formats.toml { }).generate "bundle.toml" {
           qemu = lib.getExe' pkgs.qemu_kvm "qemu-system-${pkgs.stdenv.hostPlatform.qemuArch}";
           qemu-img = lib.getExe' pkgs.qemu_kvm "qemu-img";
           vhost-device-vsock = lib.getExe' pkgs.vhost-device-vsock "vhost-device-vsock";
-          passt = lib.getExe' pkgs.passt "passt";
+          passt = lib.getExe' passt "passt";
           # A running VM keeps the proxy it was started with. Not from berth-node, whose programs
           # refer to this bundle.
           vmm-proxy = lib.getExe' (berthBuild { crates = [ "berth-vmm-proxy" ]; }) "berth-vmm-proxy";
