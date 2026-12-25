@@ -24,6 +24,25 @@ const REFCOUNT_ORDER: u32 = 4;
 const NO_COMPRESSION: [u8; 8] = [0; 8];
 const END_OF_EXTENSIONS: [u8; 8] = [0; 8];
 
+fn virtual_bytes(size: GiB) -> Result<u64, HostError> {
+    size.checked_bytes()
+        .filter(|&bytes| bytes > 0 && size <= MAX_SIZE)
+        .ok_or_else(|| HostError::Invalid(format!("a volume cannot have {size} GiB")))
+}
+
+fn l1_entries(virtual_bytes: u64) -> u64 {
+    virtual_bytes.div_ceil(CLUSTER * (CLUSTER / ENTRY))
+}
+
+fn clusters(l1_entries: u64) -> u64 {
+    FIXED_CLUSTERS + (l1_entries * ENTRY).div_ceil(CLUSTER)
+}
+
+/// The bytes of an empty overlay. One that a VMM wrote to only has more.
+pub(crate) fn overlay_length(size: GiB) -> Result<u64, HostError> {
+    virtual_bytes(size).map(|bytes| clusters(l1_entries(bytes)) * CLUSTER)
+}
+
 /// Writes an empty overlay into an empty file.
 ///
 /// `qemu-img` could do it, but then root would run a large C program for the sake of 200 bytes. The
@@ -35,13 +54,9 @@ pub(crate) fn write_overlay(
     base_format: ImageFormat,
     size: GiB,
 ) -> Result<(), HostError> {
-    let bytes = size
-        .checked_bytes()
-        .filter(|&bytes| bytes > 0 && size <= MAX_SIZE)
-        .ok_or_else(|| HostError::Invalid(format!("a volume cannot have {size} GiB")))?;
-    let l1_entries = bytes.div_ceil(CLUSTER * (CLUSTER / ENTRY));
-    let l1_clusters = (l1_entries * ENTRY).div_ceil(CLUSTER);
-    let clusters = FIXED_CLUSTERS + l1_clusters;
+    let bytes = virtual_bytes(size)?;
+    let l1_entries = l1_entries(bytes);
+    let clusters = clusters(l1_entries);
 
     let header = header(base, base_format, bytes, l1_entries);
     let refcount_table = (2 * CLUSTER).to_be_bytes();

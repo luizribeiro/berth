@@ -670,15 +670,102 @@ fn a_hostile_volume_header_changes_nothing() {
     assert_eq!(std::fs::read(&victim).unwrap(), b"precious");
 }
 
+/// The file of a volume with data of a guest, and its record.
+fn with_data(host: &Host, volume: u8) -> (PathBuf, PathBuf) {
+    use std::io::Write;
+    let path = host.paths().volume(&pool(), &id(volume));
+    let mut file = File::options().append(true).open(&path).unwrap();
+    file.write_all(b"precious").unwrap();
+    (path.clone(), path.with_extension("toml"))
+}
+
+#[test]
+fn a_volume_that_lost_its_record_keeps_its_data() {
+    for mode in [HostMode::User, HostMode::System] {
+        let host = Host::new(mode);
+        host.define(1);
+        host.ok(CoreRequest::AllocateUid { vm: vm(2) });
+        let copy = VolumeOp::Copy {
+            from: id(1),
+            id: id(2),
+            vm: vm(2),
+            pool: pool(),
+        };
+        host.ok(copy.clone());
+        for (volume, create) in [(1, overlay(1, 1)), (2, copy)] {
+            let (path, record) = with_data(&host, volume);
+            let written = std::fs::read_to_string(&record).unwrap();
+            std::fs::remove_file(&record).unwrap();
+            host.ok(create.clone());
+            assert!(std::fs::read(&path).unwrap().ends_with(b"precious"));
+            assert_eq!(std::fs::read_to_string(&record).unwrap(), written);
+
+            std::fs::write(&record, "damaged").unwrap();
+            assert_eq!(host.refused(create), RefusalKind::Invalid);
+            assert!(std::fs::read(&path).unwrap().ends_with(b"precious"));
+            std::fs::write(&record, written).unwrap();
+        }
+    }
+}
+
+#[test]
+fn a_file_that_is_no_volume_is_left_alone() {
+    let host = Host::new(HostMode::System);
+    host.define(1);
+    host.define(2);
+    let refused = |volume: u8, create: VolumeOp| {
+        let path = host.paths().volume(&pool(), &id(volume));
+        let content = std::fs::read(&path).unwrap();
+        std::fs::remove_file(path.with_extension("toml")).unwrap();
+        assert_eq!(host.refused(create), RefusalKind::Exists);
+        assert_eq!(std::fs::read(&path).unwrap(), content);
+    };
+    let nvram = VolumeOp::CreateNvram {
+        id: id(101),
+        vm: vm(1),
+        pool: pool(),
+    };
+    with_data(&host, 101);
+    refused(101, nvram);
+    std::fs::write(host.paths().volume(&pool(), &id(1)), b"short").unwrap();
+    refused(1, overlay(1, 1));
+    // It belongs to the account of another VM.
+    refused(2, overlay(2, 1));
+}
+
+#[test]
+fn a_copy_stays_when_its_source_is_in_use_or_gone() {
+    let host = Host::new(HostMode::User);
+    host.define(1);
+    host.ok(host.apply(host.launch(1, 1)));
+    host.ok(CoreRequest::AllocateUid { vm: vm(2) });
+    let copy = VolumeOp::Copy {
+        from: id(1),
+        id: id(2),
+        vm: vm(2),
+        pool: pool(),
+    };
+    host.ok(copy.clone());
+    host.ok(host.unit(1, UnitVerb::Start));
+    host.ok(copy.clone());
+    host.ok(host.unit(1, UnitVerb::Kill));
+    host.call(VolumeOp::Remove { id: id(1) }).unwrap();
+    host.ok(copy);
+}
+
 #[test]
 fn an_interrupted_volume_is_made_again() {
     let host = Host::new(HostMode::User);
     host.define(1);
     let volume = host.paths().volume(&pool(), &id(1));
     std::fs::remove_file(volume.with_extension("toml")).unwrap();
-    std::fs::write(&volume, b"half").unwrap();
+    // A crash in the middle leaves this one, and never half a file with the final name.
+    let half = volume.with_file_name(format!(".{}.new", id(1)));
+    std::fs::rename(&volume, &half).unwrap();
+    std::fs::write(&half, b"half").unwrap();
     host.ok(overlay(1, 1));
     assert!(std::fs::read(&volume).unwrap().starts_with(b"QFI\xfb"));
+    assert!(!half.exists());
 
     let blank = |size| VolumeOp::CreateBlank {
         id: id(70),

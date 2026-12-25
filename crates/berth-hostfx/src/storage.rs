@@ -59,6 +59,22 @@ pub struct ImageRecord {
     pub virtual_size: u64,
 }
 
+/// How many bytes a volume has. Only the VMM may look inside one that grows.
+#[derive(Clone, Copy)]
+enum Length {
+    Fixed(u64),
+    AtLeast(u64),
+}
+
+impl Length {
+    fn allows(self, bytes: u64) -> bool {
+        match self {
+            Self::Fixed(expected) => bytes == expected,
+            Self::AtLeast(least) => bytes >= least,
+        }
+    }
+}
+
 fn refuse(kind: RefusalKind, message: impl Into<String>) -> HostRefusal {
     HostRefusal::new(kind, message)
 }
@@ -126,8 +142,8 @@ fn write_record<T: Record>(object: &Path, record: &T) -> Result<(), HostError> {
 
 type Found = (PathBuf, Option<VolumeRecord>);
 
-/// Where a volume is, in whichever pool. Its record is absent if a crash cut its creation short.
-/// Fails when the volume may be on a disk that is not there.
+/// Where a volume is, in whichever pool. Its record is absent if a crash cut its creation short, or
+/// if something removed it. Fails when the volume may be on a disk that is not there.
 pub fn find_volume(paths: &Paths, id: &VolumeId) -> Result<Option<Found>, HostError> {
     let found = find_volume_now(paths, id)?;
     if found.is_none() {
@@ -412,6 +428,7 @@ impl<U: UnitManager> Executor<U> {
                     &pool,
                     &id,
                     new_record(Some(vm), Purpose::Disk, format),
+                    Length::AtLeast(qcow2::overlay_length(size)?),
                     |file| {
                         let (_, image) = find_image(self.paths(), &base)?
                             .ok_or_else(|| HostError::Missing(format!("no image {base}")))?;
@@ -430,10 +447,10 @@ impl<U: UnitManager> Executor<U> {
             }
             VolumeOp::CreateBlank { id, vm, pool, size } => {
                 let record = new_record(vm, Purpose::Disk, VolumeFormat::Raw);
-                match self.create(&pool, &id, record, |file| set_size(file, size))? {
-                    HostReply::Volume(VolumeReply::Created { bytes })
-                        if size.checked_bytes() != Some(bytes) =>
-                    {
+                let length = blank_length(size)?;
+                let fill = |file: &File| file.set_len(length).context("sizing", "a volume");
+                match self.create(&pool, &id, record, Length::Fixed(length), fill)? {
+                    HostReply::Volume(VolumeReply::Created { bytes }) if bytes != length => {
                         Err(refuse(
                             RefusalKind::Exists,
                             format!("volume {id} exists and has {bytes} bytes"),
@@ -444,9 +461,11 @@ impl<U: UnitManager> Executor<U> {
             }
             VolumeOp::CreateNvram { id, vm, pool } => {
                 let record = new_record(Some(vm), Purpose::Nvram, VolumeFormat::Raw);
-                self.create(&pool, &id, record, |mut file| {
-                    let template = self.bundle().ovmf_vars();
-                    let mut source = File::open(template).context("opening", template.display())?;
+                let template = self.bundle().ovmf_vars();
+                let mut source = File::open(template).context("opening", template.display())?;
+                let metadata = source.metadata().context("reading", template.display())?;
+                let length = Length::Fixed(metadata.len());
+                self.create(&pool, &id, record, length, |mut file| {
                     io::copy(&mut source, &mut file)
                         .map(|_| ())
                         .context("copying", template.display())
@@ -457,7 +476,8 @@ impl<U: UnitManager> Executor<U> {
                     return Err(refuse(RefusalKind::Invalid, "the seed is too large"));
                 }
                 let record = new_record(Some(vm), Purpose::Seed, VolumeFormat::Raw);
-                self.create(&pool, &id, record, |mut file| {
+                let length = Length::Fixed(iso.len() as u64);
+                self.create(&pool, &id, record, length, |mut file| {
                     file.write_all(&iso).context("writing", "a seed")
                 })
             }
@@ -489,13 +509,15 @@ impl<U: UnitManager> Executor<U> {
         }
     }
 
-    /// Fills a temporary file and renames it. The record comes last, so a volume with a record is
-    /// complete, and one without is made again.
+    /// Fills a temporary file and renames it, so a file with its final name is complete. The record
+    /// comes last. A volume that has none may hold the data of a guest all the same, and gets its
+    /// record back.
     fn create(
         &self,
         pool: &PoolId,
         id: &VolumeId,
         record: VolumeRecord,
+        length: Length,
         fill: impl FnOnce(&File) -> Result<(), HostError>,
     ) -> HostResult {
         self.check_pool(pool)?;
@@ -520,6 +542,9 @@ impl<U: UnitManager> Executor<U> {
                     format!("volume {id} exists in another pool"),
                 ));
             }
+            Some((_, None)) if record.purpose != Purpose::Seed => {
+                return self.record_again(id, &path, owner, &record, length);
+            }
             _ => {}
         }
         let temporary = files::temporary(&path)?;
@@ -534,8 +559,45 @@ impl<U: UnitManager> Executor<U> {
         created(&path)
     }
 
+    fn record_again(
+        &self,
+        id: &VolumeId,
+        path: &Path,
+        owner: Owner,
+        record: &VolumeRecord,
+        length: Length,
+    ) -> HostResult {
+        let _lock = self.lock_owner(owner, record)?;
+        let metadata = path.symlink_metadata().context("reading", path.display())?;
+        let is_that_volume = metadata.is_file()
+            && length.allows(metadata.len())
+            && self.ownership.is_owner(owner, &metadata);
+        if !is_that_volume {
+            return Err(refuse(
+                RefusalKind::Exists,
+                format!(
+                    "{} has no record and is not what volume {id} should be, so it is left alone",
+                    path.display()
+                ),
+            ));
+        }
+        write_record(path, record)?;
+        created(path)
+    }
+
     /// Filling a volume can take minutes, in which the VM may be gone and its account belong to
     /// another one.
+    fn lock_owner(&self, owner: Owner, record: &VolumeRecord) -> Result<Option<File>, HostError> {
+        let lock = |vm| {
+            let lock = accounts::lock_vm(self.paths(), &vm)?;
+            match accounts::vm_owner(self.paths(), &vm)? == owner {
+                true => Ok(lock),
+                false => Err(HostError::Missing(format!("VM {vm} has another account"))),
+            }
+        };
+        record.vm.map(lock).transpose()
+    }
+
     fn finish(
         &self,
         file: &File,
@@ -544,16 +606,7 @@ impl<U: UnitManager> Executor<U> {
         owner: Owner,
         record: &VolumeRecord,
     ) -> Result<(), HostError> {
-        let _lock = record
-            .vm
-            .map(|vm| {
-                let lock = accounts::lock_vm(self.paths(), &vm)?;
-                match accounts::vm_owner(self.paths(), &vm)? == owner {
-                    true => Ok(lock),
-                    false => Err(HostError::Missing(format!("VM {vm} has another account"))),
-                }
-            })
-            .transpose()?;
+        let _lock = self.lock_owner(owner, record)?;
         self.ownership.give(file, owner, temporary)?;
         std::fs::rename(temporary, path).context("creating", path.display())?;
         write_record(path, record)
@@ -571,7 +624,14 @@ impl<U: UnitManager> Executor<U> {
         let (source, record) = self.known_volume(from)?;
         let last_run = self.check_unused(from, &record)?;
         let copy = new_record(Some(vm), record.purpose, record.format);
-        self.create(pool, id, copy, |target| {
+        let length = match record.format {
+            VolumeFormat::Raw => {
+                let metadata = source.symlink_metadata();
+                Length::Fixed(metadata.context("reading", source.display())?.len())
+            }
+            VolumeFormat::Overlay { size, .. } => Length::AtLeast(qcow2::overlay_length(size)?),
+        };
+        self.create(pool, id, copy, length, |target| {
             copy_bytes(&source, target)?;
             // A lock would have kept the owner from starting for as long as the copy took.
             if self.check_unused(from, &record)? == last_run {
@@ -780,12 +840,10 @@ fn created(path: &Path) -> HostResult {
     }))
 }
 
-fn set_size(file: &File, size: GiB) -> Result<(), HostError> {
-    let bytes = size
-        .checked_bytes()
+fn blank_length(size: GiB) -> Result<u64, HostError> {
+    size.checked_bytes()
         .filter(|&bytes| bytes > 0)
-        .ok_or_else(|| HostError::Invalid(format!("a volume cannot have {size} GiB")))?;
-    file.set_len(bytes).context("sizing", "a volume")
+        .ok_or_else(|| HostError::Invalid(format!("a volume cannot have {size} GiB")))
 }
 
 fn open_volume(path: &Path) -> Result<File, HostError> {

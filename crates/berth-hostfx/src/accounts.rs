@@ -91,6 +91,10 @@ impl Ownership {
             .context("changing the owner of", name.display())
     }
 
+    pub fn is_owner(&self, owner: Owner, metadata: &Metadata) -> bool {
+        self.mode == HostMode::User || self.owners.get(metadata) == owner
+    }
+
     /// Creates a directory if needed. In user mode only the user may enter.
     pub fn make_dir(&self, path: &Path, mode: u32, owner: Owner) -> Result<File, HostError> {
         let (directory, _) = files::create_dir_in(CWD, path, path, self.mode_of(mode))?;
