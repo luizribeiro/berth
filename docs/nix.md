@@ -214,6 +214,12 @@ through the manifest.
     projects.lab.spec = { };
     vms.web = { project = "lab"; spec = { }; };
   });
+
+  # The disk of a NixOS guest that has the guest agent, for `services.berth.images`.
+  image = berth.lib.mkGuestImage {
+    system = "x86_64-linux";
+    modules = [ { services.nginx.enable = true; } ];
+  };
 }
 ```
 

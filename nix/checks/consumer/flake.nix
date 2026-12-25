@@ -60,6 +60,10 @@
       };
 
       packages.${system} = {
+        image = berth.lib.mkGuestImage {
+          inherit system;
+          modules = [ { services.nginx.enable = true; } ];
+        };
         vm = pkgs.writeText "web.json" (berth.lib.mkVm web);
         manifest = pkgs.writeText "manifest.json" (
           berth.lib.mkManifest {

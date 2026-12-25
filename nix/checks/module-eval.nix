@@ -93,7 +93,10 @@ lib.throwIfNot (wrong == [ ]) (lib.concatStringsSep "\n" wrong) (
     {
       nativeBuildInputs = [ pkgs.check-jsonschema ];
       # Evaluated only: it needs no more than what other checks and tests build.
-      evaluated = builtins.unsafeDiscardStringContext attic.system.build.toplevel.drvPath;
+      evaluated = map (drv: builtins.unsafeDiscardStringContext drv.drvPath) [
+        attic.system.build.toplevel
+        consumer.packages.x86_64-linux.image
+      ];
       manifests = [
         attic.environment.etc."berth/manifest.json".source
         consumer.packages.x86_64-linux.manifest

@@ -1,4 +1,4 @@
-{ self, inputs, ... }:
+{ self, ... }:
 {
   flake.nixosModules.berth-guest =
     { lib, pkgs, ... }:
@@ -48,15 +48,7 @@
           meta.mainProgram = "berth-agent";
         };
 
-        guest-image =
-          import ./guest/image.nix
-            {
-              inherit (inputs) nixpkgs;
-              guestModule = self.nixosModules.berth-guest;
-            }
-            {
-              inherit (pkgs.stdenv.hostPlatform) system;
-            };
+        guest-image = self.lib.mkGuestImage { inherit (pkgs.stdenv.hostPlatform) system; };
       };
     };
 }
