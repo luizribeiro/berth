@@ -49,6 +49,10 @@ impl Running {
             format!("starting {}", program.display())
         })?))
     }
+
+    pub fn child(&mut self) -> &mut Child {
+        &mut self.0
+    }
 }
 
 impl Drop for Running {

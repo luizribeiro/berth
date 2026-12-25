@@ -27,7 +27,10 @@ use crate::{
     cases::{ANSWER, Case, QUIET, boots_become, observed, quits, running},
     guest,
     namespace::namespace,
-    net::{guest_cannot_reach_the_hosts_loopback, guest_reaches_the_hosts_resolver},
+    net::{
+        guest_cannot_reach_the_hosts_loopback, guest_has_a_network_before_its_host,
+        guest_learns_nothing_about_its_host, guest_reaches_the_hosts_resolver,
+    },
 };
 
 pub fn catalogue() -> Vec<Case> {
@@ -54,6 +57,8 @@ pub fn catalogue() -> Vec<Case> {
         statistics [],
         guest_cannot_reach_the_hosts_loopback [],
         guest_reaches_the_hosts_resolver [],
+        guest_learns_nothing_about_its_host [],
+        guest_has_a_network_before_its_host [],
     ];
     cases
 }

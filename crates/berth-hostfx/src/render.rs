@@ -326,7 +326,7 @@ impl Render<'_> {
              {LAUNCH_REFUSED}\
              RestartSec=1\n",
             if self.system {
-                "# passt copies the addresses and routes of the host once, when it starts.\n\
+                "# passt looks once, when it starts, whether the host has a network and a resolver.\n\
                  After=network-online.target\n"
             } else {
                 ""

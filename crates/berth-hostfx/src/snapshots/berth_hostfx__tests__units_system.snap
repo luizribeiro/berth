@@ -131,7 +131,7 @@ SystemCallFilter=@system-service
 Description=berth user-mode network of VM %i
 StopWhenUnneeded=yes
 StartLimitIntervalSec=0
-# passt copies the addresses and routes of the host once, when it starts.
+# passt looks once, when it starts, whether the host has a network and a resolver.
 After=network-online.target
 
 [Service]
