@@ -466,5 +466,7 @@ fn describe_disk(name: &Name, disk: &berth_spec::DiskSpec) -> String {
         DiskSource::Volume(volume) => format!("volume {volume}"),
     };
     let size = disk.size.map(|size| format!(", {size} GiB"));
-    format!("{name}: {source}{}", size.unwrap_or_default())
+    let order = disk.boot_order.map(|order| format!(", boot order {order}"));
+    let (size, order) = (size.unwrap_or_default(), order.unwrap_or_default());
+    format!("{name}: {source}{size}{order}")
 }

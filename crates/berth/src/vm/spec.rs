@@ -1,6 +1,11 @@
 //! A VM's spec from the options of the command line.
 
-use std::{collections::BTreeMap, path::Path, str::FromStr, time::Duration};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+    str::FromStr,
+    time::Duration,
+};
 
 use anyhow::Context as _;
 use berth_caps::CapKey;
@@ -34,6 +39,8 @@ pub struct SpecOptions {
     /// NAME=volume:VOLUME, or NAME=image:IMAGE.
     #[arg(long, value_name = "SIZE|NAME=SOURCE")]
     disk: Vec<DiskOption>,
+    #[command(flatten)]
+    boot: BootOption,
     /// The file of a public key that may log in, such as ~/.ssh/id_ed25519.pub. The image needs
     /// cloud-init for that.
     #[arg(long, value_name = "FILE")]
@@ -62,6 +69,40 @@ pub struct SpecOptions {
     placement: PlacementOptions,
     #[command(flatten)]
     file: SpecFile,
+}
+
+#[derive(Debug, Default, clap::Args)]
+pub struct BootOption {
+    /// Boot from this disk, or from the first of several that has a system, as cd,root. Without
+    /// this, a VM boots from the disk `root`.
+    #[arg(long, value_name = "DISK", value_delimiter = ',')]
+    boot: Vec<Name>,
+}
+
+impl BootOption {
+    pub fn is_given(&self) -> bool {
+        !self.boot.is_empty()
+    }
+
+    /// The boot order of each of the disks that the VM has. Nothing if nobody asked for one.
+    pub fn orders<'a>(
+        &self,
+        disks: impl Iterator<Item = &'a Name>,
+    ) -> anyhow::Result<Vec<(&'a Name, Option<u8>)>> {
+        if !self.is_given() {
+            return Ok(Vec::new());
+        }
+        let disks: BTreeSet<_> = disks.collect();
+        if let Some(unknown) = self.boot.iter().find(|name| !disks.contains(name)) {
+            return Err(usage(format!("--boot: the VM has no disk {unknown}")));
+        }
+        if self.boot.iter().collect::<BTreeSet<_>>().len() != self.boot.len() {
+            return Err(usage("--boot names a disk twice"));
+        }
+        let place = |disk| self.boot.iter().zip(1..).find(|(name, _)| *name == disk);
+        let order = |disk| (disk, place(disk).map(|(_, place)| place));
+        Ok(disks.into_iter().map(order).collect())
+    }
 }
 
 #[derive(Debug, Default, clap::Args)]
@@ -234,6 +275,12 @@ impl SpecOptions {
             put_disk(&mut spec, Name::root_disk(), DiskSource::Image(image), None);
         }
         disks(&mut spec, self.disk)?;
+        let names: Vec<_> = spec.disks.keys().cloned().collect();
+        for (name, order) in self.boot.orders(names.iter())? {
+            if let Some(disk) = spec.disks.get_mut(name) {
+                disk.boot_order = order;
+            }
+        }
         nics(&mut spec, self.network, self.forward)?;
         if self.user.is_some() || !self.ssh_key.is_empty() || self.user_data.is_some() {
             cloud_init(&mut spec, self.user, &self.ssh_key, self.user_data)?;
@@ -427,6 +474,27 @@ mod tests {
         assert_eq!((disk("old").source, disk("old").size), (backup, None));
         assert!(build(None, &["--disk", "20G"]).is_err());
         assert!(build(None, &["--disk", "data=tape:x"]).is_err());
+    }
+
+    #[test]
+    fn the_disks_to_boot_from_are_numbered_and_the_others_are_not() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("spec.json");
+        let blank = |order| json!({ "source": "blank", "size": 1, "bootOrder": order });
+        let text = json!({ "disks": { "cd": blank(9), "old": blank(1), "root": blank(2) } });
+        std::fs::write(&file, text.to_string()).unwrap();
+        let file = ["--file", file.to_str().unwrap()];
+        let orders = |boot: &[&str]| {
+            let spec = build(None, &[&file, boot].concat())?;
+            anyhow::Ok(spec.disks.values().map(|disk| disk.boot_order).collect())
+        };
+        let same: Vec<_> = orders(&[]).unwrap();
+        assert_eq!(same, [Some(9), Some(1), Some(2)]);
+        let chosen: Vec<_> = orders(&["--boot", "cd,root"]).unwrap();
+        assert_eq!(chosen, [Some(1), None, Some(2)]);
+        for bad in ["tape", "cd,cd"] {
+            assert!(orders(&["--boot", bad]).is_err(), "{bad}");
+        }
     }
 
     #[test]

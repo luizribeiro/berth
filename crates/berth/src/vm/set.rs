@@ -4,14 +4,14 @@ use anyhow::Context as _;
 use berth_api::{MAX_JSON_BODY, PatchVm, ProblemCode, Vm, ops};
 use berth_caps::CapKey;
 use berth_client::ClientError;
-use berth_spec::PlacementRequire;
+use berth_spec::{PlacementRequire, VmSpec};
 use berth_types::{MiB, OnExpire};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
 use super::{
     Which,
-    spec::{CpuOptions, EndOptions, RunStrategyOption, Switch},
+    spec::{BootOption, CpuOptions, EndOptions, RunStrategyOption, Switch},
 };
 use crate::{
     app::App,
@@ -32,6 +32,8 @@ pub struct Set {
     /// For example 512M or 2G.
     #[arg(long, value_parser = parse::memory)]
     memory: Option<MiB>,
+    #[command(flatten)]
+    boot: BootOption,
     /// What happens when the VM stops by itself.
     #[arg(long, value_enum)]
     run_strategy: Option<RunStrategyOption>,
@@ -110,6 +112,27 @@ impl Set {
         field(spec, &path, serde_json::to_value(all)?)
     }
 
+    /// Whoever chooses what to boot from means it instead of what was chosen before, so the other
+    /// disks lose their numbers.
+    fn add_boot(&self, patch: &mut Value, current: &VmSpec) -> anyhow::Result<()> {
+        if !self.boot.is_given() {
+            return Ok(());
+        }
+        let mut disks: BTreeSet<_> = current.disks.keys().cloned().collect();
+        for (name, disk) in patch["disks"].as_object().into_iter().flatten() {
+            let name = name.parse()?;
+            match disk {
+                Value::Null => disks.remove(&name),
+                _ => disks.insert(name),
+            };
+        }
+        let spec = patch.as_object_mut().context("a patch is an object")?;
+        for (name, order) in self.boot.orders(disks.iter())? {
+            field(spec, &["disks", name.as_str(), "bootOrder"], json!(order))?;
+        }
+        Ok(())
+    }
+
     /// What a person says counts from now, and the lifetime of a VM from its creation.
     fn add_age(&self, patch: &mut Value, age: Duration) {
         if let Some((after, _)) = self.end.end() {
@@ -151,7 +174,8 @@ pub async fn set(app: &App, options: Set) -> anyhow::Result<()> {
     let patch = options.patch()?;
     let relabels = !(options.write.labels.label.is_empty() && options.write.unlabel.is_empty());
     let respecs = patch.as_object().is_some_and(|patch| !patch.is_empty())
-        || !options.require_capability.is_empty();
+        || !options.require_capability.is_empty()
+        || options.boot.is_given();
     if !relabels && !respecs && !options.write.adopt {
         return Err(usage("nothing to change was given"));
     }
@@ -166,6 +190,7 @@ pub async fn set(app: &App, options: Set) -> anyhow::Result<()> {
         // refuses a request that was signed at another time.
         let age = (parse::now().0).saturating_sub(current.metadata.created_at.0);
         options.add_age(&mut patch, Duration::from_millis(age));
+        options.add_boot(&mut patch, &current.spec)?;
         let labels = options.write.relabel(Some(&current));
         let body = PatchVm {
             labels: relabels.then_some(labels),
@@ -293,6 +318,40 @@ mod tests {
     fn no_option_promises_that_a_disk_grows() {
         let error = patch(&["--disk-size", "data=50G"]).unwrap_err();
         assert!(error.to_string().contains("unexpected argument"), "{error}");
+    }
+
+    #[test]
+    fn another_disk_to_boot_from_replaces_the_one_before() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("patch.json");
+        let text = json!({ "disks": { "cd": { "source": "blank" }, "old": null } });
+        std::fs::write(&file, text.to_string()).unwrap();
+        let spec = json!({ "disks": {
+            "old": { "source": "blank", "bootOrder": 2 },
+            "root": { "source": "blank", "bootOrder": 1 },
+        } });
+        let spec = serde_json::from_value(spec).unwrap();
+        let patch = |args: &[&str]| {
+            let set = Line::try_parse_from([&["set", "web"], args].concat())?.set;
+            let mut patch = set.patch()?;
+            set.add_boot(&mut patch, &spec)?;
+            anyhow::Ok(patch["disks"].take())
+        };
+        assert_eq!(
+            patch(&["--boot", "old"]).unwrap(),
+            json!({ "old": { "bootOrder": 1 }, "root": { "bootOrder": null } })
+        );
+        assert!(patch(&["--boot", "cd"]).is_err());
+        let file = ["--file", file.to_str().unwrap()];
+        assert_eq!(
+            patch(&[&file[..], &["--boot", "cd"]].concat()).unwrap(),
+            json!({
+                "cd": { "source": "blank", "bootOrder": 1 },
+                "old": null,
+                "root": { "bootOrder": null },
+            })
+        );
+        assert!(patch(&[&file[..], &["--boot", "old"]].concat()).is_err());
     }
 
     #[test]
