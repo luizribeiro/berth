@@ -1325,6 +1325,16 @@
             }
           ],
           "default": null
+        },
+        "shutdownTimeoutSeconds": {
+          "description": "How long the VMs together may take to shut down when the node does, whatever each may take\notherwise. At most 1500, and 600 when absent. Only for a node that runs as a system service.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "default": null,
+          "minimum": 0
         }
       },
       "additionalProperties": false

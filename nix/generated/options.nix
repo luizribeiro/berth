@@ -709,6 +709,11 @@ let
           default = null;
           description = "Runs a relay on this node when set.";
         };
+        shutdownTimeoutSeconds = mkOption {
+          type = nullOr (ints.between 0 4294967295);
+          default = null;
+          description = "How long the VMs together may take to shut down when the node does, whatever each may take\notherwise. At most 1500, and 600 when absent. Only for a node that runs as a system service.";
+        };
       };
     };
     NodeSpec = submodule {

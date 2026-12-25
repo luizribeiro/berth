@@ -3111,6 +3111,16 @@
             ],
             "default": null,
             "description": "Runs a relay on this node when set."
+          },
+          "shutdownTimeoutSeconds": {
+            "default": null,
+            "description": "How long the VMs together may take to shut down when the node does, whatever each may take\notherwise. At most 1500, and 600 when absent. Only for a node that runs as a system service.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
           }
         },
         "type": "object"
@@ -12743,6 +12753,7 @@
             }
           },
           {
+            "description": "How long the guest may take to shut down, from 0 to 3600, instead of what the VM says. It\nalso shortens a stop that is under way, and never makes one longer.",
             "in": "query",
             "name": "timeoutSeconds",
             "schema": {
@@ -12816,6 +12827,7 @@
             }
           },
           {
+            "description": "How long the guest may take to shut down, from 0 to 3600, instead of what the VM says. It\nalso shortens a stop that is under way, and never makes one longer.",
             "in": "query",
             "name": "timeoutSeconds",
             "schema": {
@@ -12889,6 +12901,7 @@
             }
           },
           {
+            "description": "How long the guest may take to shut down, from 0 to 3600, instead of what the VM says. It\nalso shortens a stop that is under way, and never makes one longer.",
             "in": "query",
             "name": "timeoutSeconds",
             "schema": {
@@ -12962,6 +12975,7 @@
             }
           },
           {
+            "description": "How long the guest may take to shut down, from 0 to 3600, instead of what the VM says. It\nalso shortens a stop that is under way, and never makes one longer.",
             "in": "query",
             "name": "timeoutSeconds",
             "schema": {
