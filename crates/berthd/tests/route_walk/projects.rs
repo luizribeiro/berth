@@ -1,12 +1,13 @@
 //! A project is there for as long as anything is in it, and nothing comes into one that is not there.
 
 use berth_api::{AuditRecord, ProblemCode, ProjectContents, Verdict, Vm, ops};
-use berth_auth::{PolicySpec, ProjectSpec};
+use berth_auth::{PolicySpec, Privilege, ProjectSpec, RoleSpec};
+use berth_fleet_core::RosterOp;
 use berth_service::FleetService as _;
 use http::StatusCode;
 use serde_json::{Value, json};
 
-use crate::world::{Answer, Caller, World, code, name, request, root};
+use crate::world::{ATTIC, Answer, Caller, World, acl, code, name, request, root, user};
 
 const NOTHING: ProjectContents = ProjectContents { vms: 0, volumes: 0 };
 
@@ -160,4 +161,86 @@ async fn a_node_that_answered_takes_nothing_new() {
     assert_eq!(refused(&world.new_volume("late").await), closed);
     assert_eq!(world.asked_by_attic("open").await.body, empty);
     world.vm("web").await;
+}
+
+/// Rights that wait for a project would give away whatever the next one of that name has.
+#[tokio::test(flavor = "multi_thread")]
+async fn nobody_gets_rights_in_a_project_that_is_gone() {
+    let world = World::new().await;
+    let entry = json!({ "spec": {
+        "path": "/projects/lab", "subject": { "user": "oscar" }, "role": "operator",
+    } });
+    let put = async || {
+        let put = world.as_root("PUT", "/v1/access/acl/late", &entry).await;
+        (put.status, put.body)
+    };
+    let (status, body) = put().await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let gone = world.delete_lab("").await;
+    assert_eq!(gone.status, StatusCode::NO_CONTENT, "{}", gone.body);
+    let (status, body) = put().await;
+    assert!(status.is_client_error(), "{body}");
+    let detail = body["detail"].as_str().unwrap();
+    assert!(
+        detail.contains("project") && detail.contains("lab"),
+        "{detail}"
+    );
+
+    let new = json!({ "spec": {} });
+    let new = world.as_root("PUT", "/v1/access/projects/lab", &new).await;
+    assert_eq!(new.status, StatusCode::OK, "{}", new.body);
+    let web = world.vm("web").await;
+    let get = request("GET", &format!("/v1/vms/{}", web.metadata.id), &Value::Null);
+    let oscar = Caller::ForeignOperator;
+    let get = world.ask(oscar, ops::VM_GET.spec, get).await;
+    assert_eq!(get.status, StatusCode::FORBIDDEN, "{}", get.body);
+}
+
+/// A node has its id before it joins, and keeps it if it is removed.
+#[tokio::test(flavor = "multi_thread")]
+async fn nobody_gets_rights_on_a_node_that_is_not_there() {
+    let world = World::new().await;
+    let clerk = RoleSpec {
+        privileges: [Privilege::AccessModify].into(),
+        ..RoleSpec::default()
+    };
+    world.fleet.put("clerk", &PolicySpec::Role(clerk));
+    let clerk = acl("/access", user("oscar"), "clerk");
+    world.fleet.put("oscar-access", &clerk);
+    let on_attic = format!("/nodes/{}", world.attic);
+    world
+        .fleet
+        .put("by-id", &acl(&on_attic, user("vera"), "admin"));
+    let put = async |caller, path: &str| {
+        let entry = json!({ "spec": {
+            "path": path, "subject": { "user": "oscar" }, "role": "admin",
+        } });
+        let request = request("PUT", "/v1/access/acl/late", &entry);
+        let put = world.ask(caller, ops::ACL_PUT.spec, request).await;
+        (put.status, put.body["detail"].to_string())
+    };
+    let clerk = Caller::ForeignOperator;
+    // He hears the same whether or not there is such a thing.
+    let there = put(clerk, "/nodes/attic").await;
+    assert_eq!(there.0, StatusCode::FORBIDDEN);
+    for path in [
+        &on_attic,
+        "/nodes/cellar",
+        "/projects/lab",
+        "/projects/none",
+    ] {
+        assert_eq!(put(clerk, path).await, there, "{path}");
+    }
+
+    world
+        .fleet
+        .apply(RosterOp::RemoveNode { node: world.attic });
+    assert_eq!(put(clerk, &on_attic).await, there);
+    let (status, detail) = put(Caller::Root, &on_attic).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{detail}");
+    assert!(detail.contains("no node"), "{detail}");
+    let back = world.fleet.add_node("attic", ATTIC);
+    assert_eq!(back, world.attic);
+    let roster = world.fleet.roster();
+    assert!(!roster.policy().acl.contains_key(&name("by-id")));
 }

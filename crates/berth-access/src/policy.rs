@@ -224,15 +224,13 @@ impl Access {
         let Err(denied) = check_policy_change(&context, by, change) else {
             return Ok(());
         };
-        let Err(detail) = problem else {
-            return Err(denied.into());
-        };
-        // The reason names objects that not everybody may know about.
         let everything = Target::access(None);
         if effective_on(&context, by, &everything).contains(&Privilege::AccessRead) {
-            return Err(invalid(detail));
+            return Err(problem.map_or_else(invalid, |()| denied.into()));
         }
-        let detail = "it refers to something that does not exist or that you may not hand out";
+        // Which of the two it is would tell what exists, and the reason names it.
+        let detail = "it refers to something that does not exist, or gives or takes rights that you may \
+                      not hand out";
         Err(Problem::new(ProblemCode::Forbidden, detail))
     }
 

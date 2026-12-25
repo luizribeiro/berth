@@ -610,7 +610,7 @@ impl State {
         };
         self.facts.remove(node);
         self.relays.retain(|_, relay| relay.node != Some(*node));
-        self.policy.forget_node(&record.name);
+        self.policy.forget_node(record.id, &record.name);
         true
     }
 

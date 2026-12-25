@@ -474,6 +474,12 @@ mod tests {
         world
     }
 
+    /// Puts an entry past [`Policy::check`], which lets nobody say anything about a node to come.
+    fn wait_for_den(world: &mut World, entry: &PolicySpec) {
+        let object = PolicyObject::new(name("den"), Labels::default(), None, entry).unwrap();
+        world.policy.put(&object, entry.clone(), NOW);
+    }
+
     fn user_spec(change: impl FnOnce(&mut UserSpec)) -> PolicySpec {
         let mut spec = UserSpec::default();
         change(&mut spec);
@@ -788,7 +794,8 @@ mod tests {
         assert_eq!(check(&world, &bob, &wider), Err(DenyCode::Escalation));
         assert_eq!(check(&world, &on_device("alice"), &wider), Ok(()));
 
-        world.put("eve", acl("/nodes/den", user("eve"), "admin", true));
+        let on_den = acl("/nodes/den", user("eve"), "admin", true);
+        wait_for_den(&mut world, &on_den);
         let before = world.nodes[&node(2)].clone();
         let after = NodeFacts {
             name: name("den"),
@@ -874,7 +881,8 @@ mod tests {
     fn a_pool_or_a_name_hands_out_a_node() {
         let mut world = clerk();
         world.allow("ssd", "/pools/ssd", user("eve"), "operator");
-        world.allow("den", "/nodes/den", user("eve"), "operator");
+        let on_den = acl("/nodes/den", user("eve"), "operator", true);
+        wait_for_den(&mut world, &on_den);
         world.allow("bob", "/nodes/attic", user("bob"), "viewer");
         let before = world.nodes[&node(2)].clone();
         let change = |by: &Principal, change: fn(&mut NodeFacts)| {

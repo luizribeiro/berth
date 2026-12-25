@@ -416,6 +416,25 @@ impl Policy {
                 .then_some(())
                 .ok_or_else(|| PolicyError::unknown("node", name))
         };
+        let project = |name: &Name| {
+            (self.projects.contains_key(name))
+                .then_some(())
+                .ok_or_else(|| PolicyError::unknown("project", name))
+        };
+        // Rights in a project or on a node that is not there would wait for the next one of that
+        // name, which may be of somebody else. The id of a node comes from its key, so it is known
+        // before the node joins, and comes back with it.
+        let place = |path: &ScopePath| match path {
+            ScopePath::Project(name) => project(name),
+            ScopePath::Node(NodeRef::Name(name)) => node(name),
+            ScopePath::Node(NodeRef::Id(id)) if !nodes.contains_key(id) => {
+                Err(PolicyError::Invalid {
+                    field: "path",
+                    reason: "there is no node with this id",
+                })
+            }
+            _ => Ok(()),
+        };
         match spec {
             PolicySpec::Project(_) => Ok(()),
             PolicySpec::User(spec) => spec.local_uids.iter().try_for_each(|(on, uid)| {
@@ -443,6 +462,7 @@ impl Policy {
             }
             PolicySpec::Acl(spec) => {
                 role(&spec.role)?;
+                place(&spec.path)?;
                 match &spec.subject {
                     Subject::User(name) => user(name),
                     Subject::Group(name) => (self.groups.contains_key(name))
@@ -456,7 +476,10 @@ impl Policy {
             }
             PolicySpec::Token(spec) => {
                 user(&spec.owner)?;
-                spec.roles.iter().try_for_each(|entry| role(&entry.role))
+                spec.roles.iter().try_for_each(|entry| {
+                    role(&entry.role)?;
+                    place(&entry.path)
+                })
             }
             PolicySpec::Device(spec) => {
                 user(&spec.user)?;
@@ -617,17 +640,20 @@ impl Policy {
     }
 
     /// Drops everything that is said about a removed node. Its name may be given to another
-    /// machine, which must not inherit any of it.
-    pub fn forget_node(&mut self, name: &Name) {
+    /// machine, and the machine itself may join again. Neither must inherit any of it.
+    pub fn forget_node(&mut self, id: NodeId, name: &Name) {
         for user in self.users.values_mut() {
             user.spec.local_uids.remove(name);
         }
-        self.drop_path(&ScopePath::Node(NodeRef::Name(name.clone())));
+        for node in [NodeRef::Name(name.clone()), NodeRef::Id(id)] {
+            self.drop_path(&ScopePath::Node(node));
+        }
         let is_its_service =
             |subject: &Subject| matches!(subject, Subject::Service { node, .. } if node == name);
         (self.acl).retain(|_, acl| !is_its_service(&acl.spec.subject));
-        (self.grants).retain(|_, grant| {
-            !matches!(&grant.resolved.creator, Creator::Subject(author) if is_its_service(author))
+        (self.grants).retain(|_, grant| match &grant.resolved.creator {
+            Creator::Subject(author) => !is_its_service(author),
+            Creator::LocalAdmin { node, .. } => *node != id,
         });
         for grant in self.grants.values_mut() {
             if let NodeCeiling::Named(names) = &mut grant.entry.spec.ceilings.nodes {
@@ -721,6 +747,19 @@ mod tests {
                 ..Default::default()
             })
         };
+        let nowhere = format!("/nodes/{}", node(99));
+        let token_on = |path: &str| {
+            PolicySpec::Token(TokenSpec {
+                owner: name("bob"),
+                public_key: public(10),
+                roles: vec![TokenRole {
+                    path: path.parse().unwrap(),
+                    role: name("viewer"),
+                    propagate: true,
+                }],
+                expires_at: None,
+            })
+        };
         let mut world = World::new();
         let cases: Vec<(&str, PolicySpec, Expect)> = vec![
             (
@@ -780,6 +819,28 @@ mod tests {
                 ),
                 Box::new(unknown("node")),
             ),
+            (
+                "a",
+                acl("/projects/none", user("bob"), "viewer", true),
+                Box::new(unknown("project")),
+            ),
+            (
+                "a",
+                acl("/nodes/nowhere", user("bob"), "viewer", true),
+                Box::new(unknown("node")),
+            ),
+            (
+                "t",
+                token_on("/projects/none"),
+                Box::new(unknown("project")),
+            ),
+            ("t", token_on("/nodes/nowhere"), Box::new(unknown("node"))),
+            (
+                "a",
+                acl(&nowhere, user("bob"), "viewer", true),
+                Box::new(invalid("path")),
+            ),
+            ("t", token_on(&nowhere), Box::new(invalid("path"))),
             (
                 "g",
                 grant_with(|spec, _| spec.project = name("none")),
@@ -952,20 +1013,28 @@ mod tests {
     }
 
     #[test]
-    fn a_removed_node_leaves_nothing_to_its_name() {
+    fn a_removed_node_leaves_nothing_behind() {
         let mut world = World::new();
+        let id = node(1);
+        assert_eq!(world.nodes[&id].name, name("home"));
         let service = Subject::Service {
             name: name("nix"),
             node: name("home"),
         };
         world.allow("on-home", "/nodes/home", user("eve"), "operator");
+        world.allow("on-id", &format!("/nodes/{id}"), user("eve"), "operator");
         world.allow("service", "/", service.clone(), "viewer");
         world.put("by-service", grant(Creator::Subject(service)));
-        world.policy.forget_node(&name("home"));
+        let root = Creator::LocalAdmin { node: id, uid: 0 };
+        world.put("by-root", grant(root));
+        world.policy.forget_node(id, &name("home"));
         assert_eq!(world.policy.local_user(&name("home"), 1000), None);
-        assert!(!world.policy.acl.contains_key(&name("on-home")));
-        assert!(!world.policy.acl.contains_key(&name("service")));
-        assert!(!world.policy.grants.contains_key(&name("by-service")));
+        for gone in ["on-home", "on-id", "service"] {
+            assert!(!world.policy.acl.contains_key(&name(gone)), "{gone}");
+        }
+        for gone in ["by-service", "by-root"] {
+            assert!(!world.policy.grants.contains_key(&name(gone)), "{gone}");
+        }
         let ceilings = &world.policy.grants[&name("agents")].entry.spec.ceilings;
         assert_eq!(ceilings.nodes, NodeCeiling::Named([name("attic")].into()));
     }

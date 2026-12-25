@@ -166,7 +166,11 @@ impl TestFleet {
         let name: Name = name.parse().expect("a valid name");
         let own = key(n);
         let record = record(&name, &own, [n; 32], self.clock.now());
-        let once = key(n.wrapping_add(100));
+        // Each invite counts once, also for a node that comes back.
+        let mut once = [n.wrapping_add(100); 32];
+        let changes = lock(&self.chain).changes().len() as u64;
+        once[..8].copy_from_slice(&changes.to_le_bytes());
+        let once = SoftwareKey::from_secret(&once).expect("every secret is a key");
         let id = InviteGrant::id_of(&once.public());
         let invite = InviteGrant {
             fleet: self.roster().fleet_id(),
