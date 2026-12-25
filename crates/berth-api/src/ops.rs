@@ -647,6 +647,11 @@ ops! {
         [NodeRpc, Node, Never, Local] { node_only: true }
         "Ask a node which VMs it holds under an id or a name";
 
+    NODERPC_PROJECT: "noderpc.project" Post "/v1/node/project"
+        (NoPath, NoQuery, AskProject) -> ProjectContents
+        [NodeRpc, Node, Never, Local] { node_only: true }
+        "Ask a node what it has in a project that is about to be deleted";
+
     NODERPC_LEASE: "noderpc.lease" Post "/v1/node/lease"
         (NoPath, NoQuery, LeaseRequest) -> LeaseReply
         [NodeRpc, Grant, Never, Home] { node_only: true }

@@ -5,11 +5,14 @@ mod accounts;
 mod audit;
 mod grants;
 mod policy;
+mod projects;
 
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use berth_api::{Applied, AuditQuery, AuditRecord, Problem, ProblemCode, RevokedKey};
+use berth_api::{
+    Applied, AskProject, AuditQuery, AuditRecord, Problem, ProblemCode, ProjectContents, RevokedKey,
+};
 use berth_auth::{
     KeyDirectory, KeyRecord, ObjectRef, Permit, Policy, PolicyKind, PolicySpec, Principal, Signed,
     SignerId, Target,
@@ -21,25 +24,31 @@ use tokio::sync::Mutex;
 
 use accounts::Accounts;
 use audit::AuditLog;
+use projects::{Holdings, Services};
 
 struct Access {
     deps: Deps,
     accounts: Accounts,
     log: AuditLog,
+    holdings: Box<dyn Holdings>,
     /// What a change may do depends on the policy, so nobody may change that in between.
     changing: Mutex<()>,
+    /// Held while the other nodes are asked about a project that is to be deleted.
+    clearing: Mutex<()>,
 }
 
 pub fn new(deps: Deps) -> Arc<dyn AccessService> {
     let accounts = Accounts::of_host(&deps);
-    Arc::new(Access::new(deps, accounts))
+    let holdings = Box::new(Services(deps.clone()));
+    Arc::new(Access::new(deps, accounts, holdings))
 }
 
 /// Tests cannot be the accounts that a node in system mode knows.
 #[cfg(feature = "testing")]
 pub fn with_converger(deps: Deps, uid: u32) -> Arc<dyn AccessService> {
     let accounts = Accounts::new(0, &deps.config.local_admins.clone(), Some(uid));
-    Arc::new(Access::new(deps, accounts))
+    let holdings = Box::new(Services(deps.clone()));
+    Arc::new(Access::new(deps, accounts, holdings))
 }
 
 /// Until there is a roster, nobody has a key.
@@ -64,13 +73,15 @@ impl KeyDirectory for NoKeys {
 }
 
 impl Access {
-    fn new(deps: Deps, accounts: Accounts) -> Self {
+    fn new(deps: Deps, accounts: Accounts, holdings: Box<dyn Holdings>) -> Self {
         let log = AuditLog::new(deps.store.clone(), deps.clock.clone());
         Self {
             deps,
             accounts,
             log,
+            holdings,
             changing: Mutex::default(),
+            clearing: Mutex::default(),
         }
     }
 
@@ -158,6 +169,14 @@ impl AccessService for Access {
         dry_run: bool,
     ) -> Result<Applied<RevokedKey>, Problem> {
         self.revoke(permit, dry_run).await
+    }
+
+    async fn answer_project(
+        &self,
+        permit: &Permit,
+        ask: AskProject,
+    ) -> Result<ProjectContents, Problem> {
+        self.answer(permit, ask).await
     }
 
     async fn audit(&self, record: AuditRecord) -> Result<(), Problem> {

@@ -1,8 +1,10 @@
 //! What this service asks the others.
 
+use std::sync::Arc;
+
 use async_trait::async_trait;
 use berth_api::{Problem, Vm};
-use berth_auth::{Principal, Privilege, PrivilegeSet, Target, effective_on};
+use berth_auth::{Policy, Principal, Privilege, PrivilegeSet, Target, effective_on};
 use berth_service::{Deps, ImageContent};
 use berth_types::{Name, NodeId, Sha256};
 
@@ -12,6 +14,7 @@ pub trait World: Send + Sync {
     async fn vms(&self) -> Result<Vec<Vm>, Problem>;
     fn privileges(&self, who: &Principal, target: &Target) -> Result<PrivilegeSet, Problem>;
     fn pool_target(&self, pool: Name) -> Result<Target, Problem>;
+    fn policy(&self) -> Result<Arc<Policy>, Problem>;
     /// An image of another node. Nobody has checked its digest yet.
     async fn peer_image(
         &self,
@@ -43,6 +46,10 @@ impl World for Services {
     fn pool_target(&self, pool: Name) -> Result<Target, Problem> {
         let nodes = self.0.late.fleet()?.node_facts();
         Ok(Target::storage(pool, self.0.node.id, &nodes))
+    }
+
+    fn policy(&self) -> Result<Arc<Policy>, Problem> {
+        Ok(self.0.late.access()?.policy())
     }
 
     async fn peer_image(

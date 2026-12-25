@@ -1,14 +1,17 @@
 //! A fleet for the tests of other crates. Its roster is a real one, so a test cannot give anybody a
 //! right that the fleet would not.
 
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
+};
 
 use async_trait::async_trait;
 use berth_api::{
-    AcceptInvite, AppendChange, Applied, ClaimFleet, CreateInvite, CreateVm, Fleet, Invite,
-    JoinFleet, Node, NodeSettings, NodeSettingsObject, NodeSpec, PlanReply, PlanRequest, Problem,
-    ProblemCode, PutRequest, Relay, RelaySpec, RosterHead, RosterPage, RosterQuery, RosterSync,
-    VmCreated,
+    AcceptInvite, AppendChange, Applied, AskProject, ClaimFleet, CreateInvite, CreateVm, Fleet,
+    Invite, JoinFleet, Node, NodeSettings, NodeSettingsObject, NodeSpec, PlanReply, PlanRequest,
+    Problem, ProblemCode, ProjectContents, PutRequest, Relay, RelaySpec, RosterHead, RosterPage,
+    RosterQuery, RosterSync, VmCreated,
 };
 use berth_auth::{
     NodeRef, Nodes, Permit, PolicyObject, PolicySpec, Principal, Signed, Signer, SoftwareKey,
@@ -45,13 +48,18 @@ pub struct TestFleet {
     settings: Mutex<Arc<NodeSettings>>,
     /// What [`FleetService::locate`] finds.
     pub records: Mutex<Vec<Signed<VmRecord>>>,
-    /// As long as this is set, nobody answers [`FleetService::locate`].
+    /// As long as this is set, nobody answers [`FleetService::locate`] and
+    /// [`FleetService::ask_project`].
     pub silent: watch::Sender<bool>,
     /// The answers to the next [`FleetService::fanout`].
     pub replies: Mutex<Vec<FanoutReply>>,
     /// What this node asked others.
     pub forwarded: Mutex<Vec<ForwardRequest>>,
     pub asked: Mutex<Vec<(String, FanoutCaller)>>,
+    pub asked_projects: Mutex<Vec<AskProject>>,
+    /// What the other nodes have in a project. Without an entry a node has nothing, and with `None`
+    /// it does not answer.
+    pub contents: Mutex<BTreeMap<NodeId, Option<ProjectContents>>>,
 }
 
 fn lock<T>(of: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -107,6 +115,8 @@ impl TestFleet {
             replies: Mutex::default(),
             forwarded: Mutex::default(),
             asked: Mutex::default(),
+            asked_projects: Mutex::default(),
+            contents: Mutex::default(),
         })
     }
 
@@ -397,6 +407,28 @@ impl FleetService for TestFleet {
     ) -> Result<Vec<FanoutReply>, Problem> {
         lock(&self.asked).push((path_and_query.to_owned(), caller));
         Ok(std::mem::take(&mut *lock(&self.replies)))
+    }
+
+    async fn ask_project(
+        &self,
+        ask: AskProject,
+    ) -> Result<Vec<FanoutReply<ProjectContents>>, Problem> {
+        lock(&self.asked_projects).push(ask);
+        let mut silent = self.silent.subscribe();
+        let _ = silent.wait_for(|silent| !silent).await;
+        let contents = lock(&self.contents);
+        let roster = self.roster();
+        let others = roster.nodes().filter(|node| node.id != self.me.id);
+        let reply = |node: &NodeRecord| FanoutReply {
+            node: node.id,
+            name: node.name.clone(),
+            reply: match contents.get(&node.id) {
+                None => Ok(ProjectContents::default()),
+                Some(Some(contents)) => Ok(*contents),
+                Some(None) => Err(Problem::new(ProblemCode::Unreachable, "no answer in time")),
+            },
+        };
+        Ok(others.map(reply).collect())
     }
 
     async fn open_image(

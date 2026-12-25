@@ -81,11 +81,13 @@ async fn no_service_takes_the_permit_of_another_operation() {
     let before = world.fleet.roster().head();
     let project = PolicySpec::Project(Default::default());
     let get = &permit(&world, ops::PROJECT_GET.spec, &Target::project(lab.clone()));
+    let ask = json(json!({ "project": "lab", "createdAt": 0, "askedAt": 0, "step": "close" }));
     refuses!(get:
         access.put(get, Labels::default(), project, None, options()),
         access.delete(get, options()),
         access.revoke_key(get, false),
         access.audit_list(get, Default::default()),
+        access.answer_project(get, ask),
     );
     let delete = &permit(&world, ops::PROJECT_DELETE.spec, &Target::project(lab));
     refuses!(delete: access.get(delete));

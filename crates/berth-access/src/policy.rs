@@ -419,7 +419,37 @@ impl Access {
     pub async fn remove(&self, permit: &Permit, options: WriteOptions) -> Result<(), Problem> {
         let (kind, name) = permit.policy()?;
         require(permit, kind, PolicyVerb::Delete)?;
+        if kind != PolicyKind::Project {
+            return self.remove_now(permit, &options).await;
+        }
+        // Two that delete the same project would open it for each other. This takes other nodes,
+        // for which nobody who wants to revoke a key has to wait.
+        let _clearing = self.clearing.lock().await;
+        self.removal(permit, &options)?;
+        let ask = self.clear_project(name, options.dry_run).await?;
+        let removed = self.remove_now(permit, &options).await;
+        // The change may be in the roster although something failed after that.
+        if self.roster()?.policy().projects.contains_key(name) {
+            self.reopen_project(&ask).await;
+        }
+        removed
+    }
+
+    async fn remove_now(&self, permit: &Permit, options: &WriteOptions) -> Result<(), Problem> {
         let _changing = self.changing.lock().await;
+        match self.removal(permit, options)? {
+            Some(op) if !options.dry_run => self.submit(permit, op, options).await,
+            _ => Ok(()),
+        }
+    }
+
+    /// What removes the object, unless that has happened. Fails if it has to stay.
+    fn removal(
+        &self,
+        permit: &Permit,
+        options: &WriteOptions,
+    ) -> Result<Option<RosterOp>, Problem> {
+        let (kind, name) = permit.policy()?;
         let roster = self.roster()?;
         let current = object(roster.policy(), kind, name);
         let current = current.ok_or_else(|| unknown(kind, name))?;
@@ -431,7 +461,7 @@ impl Access {
         };
         deletes.manager_after(Some(current.entry.managed_by.as_ref()))?;
         let op = match &current.entry.spec {
-            _ if current.entry.revoked => return Ok(()),
+            _ if current.entry.revoked => return Ok(None),
             PolicySpec::Token(token) => RosterOp::RevokeKey {
                 id: SignerId::Token(token.id()),
             },
@@ -444,10 +474,7 @@ impl Access {
             },
         };
         self.check_removal(&roster, asks(permit)?, kind, name)?;
-        if options.dry_run {
-            return Ok(());
-        }
-        self.submit(permit, op, &options).await
+        Ok(Some(op))
     }
 
     fn check_removal(

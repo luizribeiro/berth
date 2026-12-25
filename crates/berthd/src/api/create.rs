@@ -11,7 +11,7 @@ use berth_auth::{
     RequestProof, RequestTarget, Signed, SignerId, Target, WorkloadId, grant_of, headers_digest,
 };
 use berth_fleet_core::CallerEvidence;
-use berth_service::{Ask, Needs, UNKNOWN_IMAGE};
+use berth_service::{Ask, Needs, UNKNOWN_IMAGE, projects::unknown};
 use berth_spec::{DiskSource, ImageRef, PlacementTarget, VmSpec};
 use berth_types::{Blake3, GiB, Labels, Name, NodeId, Sha256, UnixMillis, VmId, VolumeRef};
 
@@ -279,6 +279,13 @@ impl Call {
         body: Vec<u8>,
         evidence: CallerEvidence,
     ) -> Result<VmCreated, Problem> {
+        let target = permit.target();
+        let project = target.project.as_ref();
+        let roster = self.roster()?;
+        let known = &roster.policy().projects;
+        if let Some(project) = project.filter(|name| !known.contains_key(*name)) {
+            return Err(unknown(project));
+        }
         let asked = create.id.map(|id| id.to_string());
         let manager = self.manager()?;
         let placement = self.deps().late.placement()?;
@@ -287,7 +294,6 @@ impl Call {
         if self.guest()?.is_some() {
             return Ok(created);
         }
-        let target = permit.target();
         let rights = self.privileges(target)?;
         let is_new = asked.as_ref() == Some(&created.vm.metadata.id);
         if !is_new && !rights.contains(&Privilege::VmRead) {

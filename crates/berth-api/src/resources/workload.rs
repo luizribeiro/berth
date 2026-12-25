@@ -104,6 +104,39 @@ pub struct LocateReply {
     pub records: Vec<Signed<VmRecord>>,
 }
 
+/// The home node asks what is in a project before it deletes that.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AskProject {
+    pub project: Name,
+    /// When the project was made. A later one of the same name is not meant.
+    pub created_at: UnixMillis,
+    /// When the home node began to delete the project. What it said before that, but arrives later,
+    /// changes nothing.
+    pub asked_at: UnixMillis,
+    pub step: ProjectStep,
+}
+
+/// What a node does with a project besides saying what it has there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum ProjectStep {
+    Look,
+    /// A node that has nothing in the project takes nothing new for it until it hears of the
+    /// deletion, or for some minutes.
+    Close,
+    /// Takes that back.
+    Open,
+}
+
+/// What a node has in a project.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectContents {
+    pub vms: u64,
+    pub volumes: u64,
+}
+
 /// Tells the home node where a child landed. The child can act only from there.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -117,12 +150,14 @@ pub struct SettleRequest {
 
 json_payload!(
     AdvertReply,
+    AskProject,
     CommitRequest,
     LeaseReply,
     LeaseRequest,
     LocateReply,
     LocateRequest,
     OutcomeRequest,
+    ProjectContents,
     Quota,
     ReleaseRequest,
     SelfInfo,

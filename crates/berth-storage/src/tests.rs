@@ -15,8 +15,9 @@ use std::{
 use async_trait::async_trait;
 use berth_api::{Problem, ProblemCode, PutRequest, Vm};
 use berth_auth::{
-    AccessRequest, AuthContext, GuestExposure, NodeFacts, Nodes, Permit, Policy, Principal,
-    Privilege, PrivilegeSet, ScopePath, SoftwareKey, Target, authorize, effective_on,
+    AccessRequest, AuthContext, GuestExposure, NodeFacts, Nodes, Permit, Policy, PolicyKind,
+    PolicyObject, PolicySpec, Principal, Privilege, PrivilegeSet, ProjectSpec, ScopePath,
+    SoftwareKey, Target, authorize, effective_on,
 };
 use berth_host::FakeEffects;
 use berth_hostfx::{Env, Paths};
@@ -61,6 +62,7 @@ impl Clock for TestClock {
 struct TestWorld {
     vms: Arc<Mutex<Vec<Vm>>>,
     rights: Arc<Mutex<Vec<(Privilege, ScopePath)>>>,
+    policy: Arc<Mutex<Policy>>,
     peer: Arc<Mutex<Option<Peer>>>,
 }
 
@@ -122,6 +124,10 @@ impl World for TestWorld {
 
     fn pool_target(&self, pool: Name) -> Result<Target, Problem> {
         Ok(Target::storage(pool, ME, &nodes()))
+    }
+
+    fn policy(&self) -> Result<Arc<Policy>, Problem> {
+        Ok(Arc::new(lock(&self.policy).clone()))
     }
 
     async fn peer_image(
@@ -225,6 +231,9 @@ impl Fixture {
         let host = Arc::new(FakeEffects::new(paths(&directory)).unwrap());
         let clock = Arc::new(TestClock(AtomicU64::new(NOW)));
         let world = TestWorld::default();
+        let lab = PolicySpec::Project(ProjectSpec::default());
+        let object = PolicyObject::new(name("lab"), Labels::default(), None, &lab).unwrap();
+        lock(&world.policy).put(&object, lab, UnixMillis(NOW));
         let store = Store::in_memory().unwrap();
         let server = Server::start().await;
         let service = service(&host, &clock, &world, &store, &server);

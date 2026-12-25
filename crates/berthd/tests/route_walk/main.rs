@@ -8,6 +8,7 @@ mod images;
 mod limits;
 mod manifest;
 mod permits;
+mod projects;
 mod silence;
 mod streams;
 mod visibility;
@@ -57,7 +58,9 @@ fn passes(caller: Caller, spec: &OpSpec) -> bool {
         return caller == Caller::Root;
     }
     if spec.node_only {
-        return caller == Caller::Node && spec.id != "noderpc.lease";
+        // A guest asks for the one, and the home node for the other.
+        let is_for_others = ["noderpc.lease", "noderpc.project"].contains(&spec.id);
+        return caller == Caller::Node && !is_for_others;
     }
     if spec.target == TargetKind::Workload {
         return false;

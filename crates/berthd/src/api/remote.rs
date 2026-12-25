@@ -4,9 +4,10 @@
 use std::time::Duration;
 
 use berth_api::{
-    AdvertReply, CommitRequest, LeaseReply, LeaseRequest, LocateReply, LocateRequest, NoBody,
-    NoPath, NoQuery, OutcomeRequest, PayloadKind, Problem, ProblemCode, ReleaseRequest, RosterPage,
-    RosterSync, SettleRequest, UnleaseRequest, UnreachableNode, Verdict, VmCreated, ops,
+    AdvertReply, AskProject, CommitRequest, LeaseReply, LeaseRequest, LocateReply, LocateRequest,
+    NoBody, NoPath, NoQuery, OutcomeRequest, PayloadKind, Problem, ProblemCode, ProjectContents,
+    ReleaseRequest, RosterPage, RosterSync, SettleRequest, UnleaseRequest, UnreachableNode,
+    Verdict, VmCreated, ops,
 };
 use berth_auth::{COVERED_HEADERS, DenyCode, Permit, RequestTarget, Signed, Target};
 use berth_fleet_core::{
@@ -38,6 +39,7 @@ pub fn add(routes: &mut Routes) {
     routes.add(&ops::NODERPC_CREATED, created);
     routes.add(&ops::NODERPC_ROSTER, roster);
     routes.add(&ops::NODERPC_LOCATE, locate);
+    routes.add(&ops::NODERPC_PROJECT, project);
     routes.add(&ops::NODERPC_LEASE, lease);
     routes.add(&ops::NODERPC_SETTLE, settle);
     routes.add(&ops::NODERPC_UNLEASE, unlease);
@@ -345,6 +347,17 @@ async fn locate(
 ) -> Result<LocateReply, Problem> {
     let permit = call.permit_node().await?;
     call.deps().late.vms()?.held(&permit, request).await
+}
+
+async fn project(
+    call: Call,
+    _: NoPath,
+    _: NoQuery,
+    ask: AskProject,
+) -> Result<ProjectContents, Problem> {
+    let permit = call.permit_node().await?;
+    let access = call.deps().late.access()?;
+    access.answer_project(&permit, ask).await
 }
 
 async fn lease(

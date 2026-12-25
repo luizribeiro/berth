@@ -132,6 +132,28 @@ async fn a_grant_that_waits_for_other_nodes_delays_no_revocation() {
     );
 }
 
+/// Nor does a project, which is deleted only when every node has answered.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_project_that_waits_for_other_nodes_delays_no_revocation() {
+    let world = World::new().await;
+    world.fleet.silent.send_replace(true);
+    let path = "/v1/access/projects/yard";
+    let delete = world.send(root(), request("DELETE", path, &Value::Null));
+    let revoke = async {
+        while world.fleet.asked_projects.lock().unwrap().is_empty() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let path = "/v1/access/devices/oscar-laptop";
+        let revoke = world.send(root(), request("DELETE", path, &Value::Null));
+        let revoked = timeout(Duration::from_secs(3), revoke).await;
+        world.fleet.silent.send_replace(false);
+        revoked
+    };
+    let (deleted, revoked) = tokio::join!(delete, revoke);
+    assert_eq!(revoked.unwrap().status, StatusCode::NO_CONTENT);
+    assert_eq!(deleted.status, StatusCode::NO_CONTENT, "{}", deleted.body);
+}
+
 /// Two records with the same time are on the same page, because the next one starts after it.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_page_of_the_audit_log_never_ends_between_records_of_one_time() {

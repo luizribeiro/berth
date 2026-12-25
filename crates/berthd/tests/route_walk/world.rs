@@ -635,6 +635,9 @@ impl World {
                 "networks": [], "storage": [], "hostForwards": 0, "exposes": false,
                 "nodes": [self.attic], "sandbox": true, "delegate": null,
             } }),
+            "noderpc.project" => json!({
+                "project": "lab", "createdAt": 0, "askedAt": 0, "step": "close",
+            }),
             _ => Value::Null,
         }
     }

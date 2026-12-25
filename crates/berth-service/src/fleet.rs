@@ -2,9 +2,10 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use berth_api::{
-    AcceptInvite, AppendChange, Applied, ClaimFleet, CreateInvite, Fleet, Invite, JoinFleet,
-    Method, Node, NodeSettings, NodeSettingsObject, NodeSpec, Problem, ProblemCode, PutRequest,
-    Relay, RelaySpec, RosterHead, RosterPage, RosterQuery, RosterSync, VmCreated,
+    AcceptInvite, AppendChange, Applied, AskProject, ClaimFleet, CreateInvite, Fleet, Invite,
+    JoinFleet, Method, Node, NodeSettings, NodeSettingsObject, NodeSpec, Problem, ProblemCode,
+    ProjectContents, PutRequest, Relay, RelaySpec, RosterHead, RosterPage, RosterQuery, RosterSync,
+    VmCreated,
 };
 use berth_auth::{
     ChannelPrincipal, KeyDirectory, NodeRef, Nodes, Permit, Principal, RequestProof, Signed,
@@ -55,10 +56,10 @@ pub enum ForwardReply {
     Upgraded(BoxIo),
 }
 
-pub struct FanoutReply {
+pub struct FanoutReply<T = serde_json::Value> {
     pub node: NodeId,
     pub name: Name,
-    pub reply: Result<serde_json::Value, Problem>,
+    pub reply: Result<T, Problem>,
 }
 
 /// Membership, the roster, and everything that involves another node.
@@ -137,6 +138,18 @@ pub trait FleetService: Send + Sync {
         path_and_query: &str,
         caller: FanoutCaller,
     ) -> Result<Vec<FanoutReply>, Problem>;
+    /// Asks every other node with `noderpc.project`, as this node itself. A node that does not answer
+    /// is reported, not skipped.
+    async fn ask_project(
+        &self,
+        _ask: AskProject,
+    ) -> Result<Vec<FanoutReply<ProjectContents>>, Problem> {
+        if self.roster().nodes().count() == 1 {
+            return Ok(Vec::new());
+        }
+        let what = "asking other nodes what they have in a project";
+        Err(Problem::not_implemented(what))
+    }
     /// An image of another node, which sends it only if it knows the content by the same name.
     /// Whoever reads the bytes has to check the digest.
     async fn open_image(

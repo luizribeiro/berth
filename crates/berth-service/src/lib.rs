@@ -12,6 +12,7 @@ pub mod failpoint;
 mod fleet;
 mod needs;
 mod placement;
+pub mod projects;
 mod storage;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;

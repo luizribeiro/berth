@@ -1,4 +1,5 @@
-use berth_api::{StoragePool, StoragePoolSpec, Volume, VolumeSpec};
+use berth_api::{AskProject, ProjectStep, StoragePool, StoragePoolSpec, Volume, VolumeSpec};
+use berth_service::projects::close_project;
 use berth_types::{GiB, VolumeRef};
 
 use super::*;
@@ -91,6 +92,36 @@ async fn a_volume_stays_as_it_was_made() {
     assert_eq!(node.files("volumes"), 0);
     let missing = node.delete_volume("data").await.unwrap_err();
     assert_eq!(missing.code, ProblemCode::NotFound);
+}
+
+#[tokio::test]
+async fn a_new_volume_needs_a_project_that_stays() {
+    let node = Fixture::new().await;
+    let old = node.put_volume("old", 1).await.unwrap();
+    let ask = |step| AskProject {
+        project: name("lab"),
+        created_at: UnixMillis(NOW),
+        asked_at: UnixMillis(NOW),
+        step,
+    };
+    let close = async |ask| {
+        let write = node
+            .store
+            .write(move |tx| close_project(tx, &ask, UnixMillis(NOW)));
+        write.await.unwrap();
+    };
+    close(ask(ProjectStep::Close)).await;
+    let refused = node.put_volume("new", 1).await.unwrap_err();
+    assert_eq!(refused.code, ProblemCode::Conflict);
+    // What is there already can still be declared again.
+    assert_eq!(node.put_volume("old", 1).await.unwrap(), old);
+    close(ask(ProjectStep::Open)).await;
+    node.put_volume("new", 1).await.unwrap();
+
+    lock(&node.world.policy).delete(PolicyKind::Project, &name("lab"));
+    let refused = node.put_volume("late", 1).await.unwrap_err();
+    assert_eq!(refused.code, ProblemCode::NotFound);
+    assert_eq!(node.service.volumes(&user(0)).await.unwrap().len(), 2);
 }
 
 #[tokio::test]

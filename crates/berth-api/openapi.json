@@ -567,6 +567,33 @@
         ],
         "type": "string"
       },
+      "AskProject": {
+        "additionalProperties": false,
+        "description": "The home node asks what is in a project before it deletes that.",
+        "properties": {
+          "askedAt": {
+            "$ref": "#/components/schemas/UnixMillis",
+            "description": "When the home node began to delete the project. What it said before that, but arrives later,\nchanges nothing."
+          },
+          "createdAt": {
+            "$ref": "#/components/schemas/UnixMillis",
+            "description": "When the project was made. A later one of the same name is not meant."
+          },
+          "project": {
+            "$ref": "#/components/schemas/Name"
+          },
+          "step": {
+            "$ref": "#/components/schemas/ProjectStep"
+          }
+        },
+        "required": [
+          "project",
+          "createdAt",
+          "askedAt",
+          "step"
+        ],
+        "type": "object"
+      },
       "Assurance": {
         "description": "How well a key is protected.",
         "oneOf": [
@@ -3995,6 +4022,26 @@
         ],
         "type": "object"
       },
+      "ProjectContents": {
+        "description": "What a node has in a project.",
+        "properties": {
+          "vms": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "volumes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "vms",
+          "volumes"
+        ],
+        "type": "object"
+      },
       "ProjectSpec": {
         "additionalProperties": false,
         "properties": {
@@ -4050,6 +4097,27 @@
           "items"
         ],
         "type": "object"
+      },
+      "ProjectStep": {
+        "description": "What a node does with a project besides saying what it has there.",
+        "oneOf": [
+          {
+            "enum": [
+              "look"
+            ],
+            "type": "string"
+          },
+          {
+            "const": "close",
+            "description": "A node that has nothing in the project takes nothing new for it until it hears of the\ndeletion, or for some minutes.",
+            "type": "string"
+          },
+          {
+            "const": "open",
+            "description": "Takes that back.",
+            "type": "string"
+          }
+        ]
       },
       "Protocol": {
         "enum": [
@@ -10383,6 +10451,46 @@
           }
         },
         "summary": "Ask what became of a commit",
+        "tags": [
+          "noderpc"
+        ],
+        "x-berth-auth": "node",
+        "x-berth-guest": "never",
+        "x-berth-privilege": "node.rpc",
+        "x-berth-runs-on": "any",
+        "x-berth-target": "node"
+      }
+    },
+    "/v1/node/project": {
+      "post": {
+        "operationId": "noderpc.project",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AskProject"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectContents"
+                }
+              }
+            },
+            "description": "The result"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "summary": "Ask a node what it has in a project that is about to be deleted",
         "tags": [
           "noderpc"
         ],

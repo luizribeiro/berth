@@ -1,6 +1,10 @@
-use std::{collections::BTreeMap, sync::Arc};
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, Mutex},
+};
 
-use berth_api::{Applied, Problem};
+use async_trait::async_trait;
+use berth_api::{Applied, Problem, ProjectContents};
 use berth_auth::{
     AccessRequest, AclSpec, GuestExposure, Permit, PolicyKind, PolicySpec, Principal, Privilege,
     Signer as _, Subject, Target, UserSpec, UserVia, authorize,
@@ -18,12 +22,27 @@ use berth_store::Store;
 use berth_types::{DeviceId, Labels, Name, NodeId};
 use tempfile::TempDir;
 
-use crate::{Access, accounts::Accounts};
+use crate::{Access, accounts::Accounts, projects::Holdings};
 
 pub struct Setup {
     _root: TempDir,
     pub access: Access,
     pub fleet: Arc<TestFleet>,
+    /// What this node has in every project.
+    pub holdings: Arc<Mutex<ProjectContents>>,
+}
+
+struct TestHoldings(Arc<Mutex<ProjectContents>>);
+
+#[async_trait]
+impl Holdings for TestHoldings {
+    async fn vms(&self, _project: &Name) -> Result<u64, Problem> {
+        Ok(self.0.lock().unwrap().vms)
+    }
+
+    async fn volumes(&self, _project: &Name) -> Result<u64, Problem> {
+        Ok(self.0.lock().unwrap().volumes)
+    }
 }
 
 pub fn name(name: &str) -> Name {
@@ -101,10 +120,14 @@ pub async fn setup() -> Setup {
         fleet: Some(fleet.clone()),
         ..SomeServices::default()
     });
+    let holdings = Arc::<Mutex<ProjectContents>>::default();
+    let accounts = Accounts::new(0, &[].into(), None);
+    let ours = Box::new(TestHoldings(holdings.clone()));
     Setup {
         _root: root,
-        access: Access::new(deps, Accounts::new(0, &[].into(), None)),
+        access: Access::new(deps, accounts, ours),
         fleet,
+        holdings,
     }
 }
 

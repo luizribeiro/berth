@@ -7,7 +7,7 @@ use berth_api::{
 };
 use berth_auth::{OwnerChain, Permit, Target};
 use berth_privd_proto::{PoolId, VolumeOp};
-use berth_service::{About, KeptVolume, VolumeBase, WriteOptions};
+use berth_service::{About, KeptVolume, VolumeBase, WriteOptions, projects::check_project};
 use berth_spec::{DiskSource, code};
 use berth_store::{Expect, Record, StoreError, Versioned};
 use berth_types::{Generation, ImageFormat, Labels, Name, Sha256, VmId, VolumeId, VolumeRef};
@@ -176,13 +176,17 @@ impl Storage {
             self.known_pool(&put.spec.storage).await?;
         }
         let vms = self.vms().await?;
+        let policy = self.world.policy()?;
 
         let dry_run = options.dry_run;
         let now = self.now();
         let new = VolumeId::new(now, rand::random());
         let (key, write) = (key(&project, &name), options.clone());
-        let applied = objects::put(&self.deps.store, key, options, now, move |_, current| {
+        let applied = objects::put(&self.deps.store, key, options, now, move |tx, current| {
             let current: Option<&VolumeRow> = current;
+            if current.is_none() {
+                check_project(tx, &policy, &project, now)?;
+            }
             let same = match current {
                 Some(current) if current.spec.size != put.spec.size => {
                     let message = "the size of a volume cannot change yet";

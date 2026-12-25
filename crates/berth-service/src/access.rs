@@ -1,7 +1,9 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use berth_api::{Applied, AuditQuery, AuditRecord, OPS, OpSpec, Problem, RevokedKey};
+use berth_api::{
+    Applied, AskProject, AuditQuery, AuditRecord, OPS, OpSpec, Problem, ProjectContents, RevokedKey,
+};
 use berth_auth::{
     GrantResolved, KeyDirectory, Permit, Policy, PolicyEntry, PolicyKind, PolicySpec, Principal,
     Signed, SignerId, Target,
@@ -83,13 +85,24 @@ pub trait AccessService: Send + Sync {
         binding: Option<Signed<KeyBinding>>,
         options: WriteOptions,
     ) -> Result<Applied<NamedPolicy>, Problem>;
-    /// Revokes a token or a device, like [`Self::revoke_key`]: the roster never forgets a key.
+    /// Revokes a token or a device, like [`Self::revoke_key`]: the roster never forgets a key. A
+    /// project goes only once every node said that it has nothing in it.
     async fn delete(&self, permit: &Permit, options: WriteOptions) -> Result<(), Problem>;
     async fn revoke_key(
         &self,
         permit: &Permit,
         dry_run: bool,
     ) -> Result<Applied<RevokedKey>, Problem>;
+
+    /// Answers the home node that wants to delete a project.
+    async fn answer_project(
+        &self,
+        permit: &Permit,
+        _ask: AskProject,
+    ) -> Result<ProjectContents, Problem> {
+        permit.require("noderpc.project")?;
+        Err(Problem::not_implemented("looking into a project"))
+    }
 
     /// Must succeed before a mutation has any effect.
     async fn audit(&self, record: AuditRecord) -> Result<(), Problem>;
