@@ -23,8 +23,8 @@ use berth_api::{
 };
 use berth_auth::{
     AccessRequest, AuthContext, BodyDigest, ChannelPrincipal, Demand, Lease, MAX_PROOF_LIFETIME,
-    Permit, Principal, RequestProof, RequestTarget, Signed, Signer, SignerId, SoftwareKey,
-    SystemAuthority, Target, Use, WorkloadId, authorize, headers_digest,
+    Permit, Principal, Privilege, RequestProof, RequestTarget, Signed, Signer, SignerId,
+    SoftwareKey, SystemAuthority, Target, Use, WorkloadId, authorize, headers_digest,
 };
 use berth_caps::CapSet;
 use berth_fleet_core::{
@@ -41,8 +41,8 @@ use berth_privd_proto::{
 };
 use berth_service::{
     Admission, Backend, BoxRead, Clock, Deps, GuestRefusals, ImageContent, ImageSource,
-    ImportImage, KeptVolume, Late, Needs, NodeConfig, NodeIdentity, PowerOptions, PowerVerb,
-    Services, StorageService, SystemClock, VmService, VolumeBase, WorkloadService, WriteOptions,
+    ImportImage, KeptVolume, Late, NodeConfig, NodeIdentity, PowerOptions, PowerVerb, Services,
+    StorageService, SystemClock, VmService, VolumeBase, WorkloadService, WriteOptions,
 };
 use berth_spec::{CloudInitSpec, ImageRef, VmPhase};
 use berth_store::{Expect, Record, Store};
@@ -397,7 +397,7 @@ impl Node {
     pub fn permit(&self, op: &str, target: &Target) -> Permit {
         let roster = self.deps.late.fleet().unwrap().roster();
         let context = roster.auth(self.me(), self.deps.clock.now());
-        self.permit_for(&context, &self.admin(), op, target, None)
+        self.permit_for(&context, &self.admin(), op, target, &[], None)
     }
 
     pub fn permit_for(
@@ -406,10 +406,10 @@ impl Node {
         principal: &Principal,
         op: &str,
         target: &Target,
-        needs: Option<&Needs>,
+        uses: &[(Privilege, Target)],
+        demand: Option<&Demand>,
     ) -> Permit {
         let spec = find(op).unwrap();
-        let uses = needs.map_or(&[][..], |needs| &needs.uses);
         let uses: Vec<_> = (uses.iter())
             .map(|(privilege, target)| Use {
                 privilege: *privilege,
@@ -423,7 +423,7 @@ impl Node {
             principal,
             target,
             uses: &uses,
-            demand: needs.map(|needs| &needs.demand),
+            demand,
             grant: None,
             manager: target.managed_by.as_ref(),
         };
@@ -433,6 +433,16 @@ impl Node {
     pub async fn on(&self, op: &str, vm: VmId) -> Permit {
         let target = self.vms.target(&VmRef::Id(vm), &name("default")).await;
         self.permit(op, &target.unwrap())
+    }
+
+    /// Like the API asks for it when a request decides who gets into the guest.
+    pub async fn on_credentials(&self, op: &str, vm: VmId) -> Permit {
+        let target = self.vms.target(&VmRef::Id(vm), &name("default")).await;
+        let target = target.unwrap();
+        let roster = self.deps.late.fleet().unwrap().roster();
+        let context = roster.auth(self.me(), self.deps.clock.now());
+        let uses = [(Privilege::VmCredentials, target.clone())];
+        self.permit_for(&context, &self.admin(), op, &target, &uses, None)
     }
 
     pub fn evidence(&self, who: ChannelPrincipal, body: &[u8], path: &str) -> CallerEvidence {
@@ -477,7 +487,7 @@ impl Node {
             uid,
             manifest: None,
         };
-        let permit = self.permit_for(&context, &admin, "vm.create", &target, None);
+        let permit = self.permit_for(&context, &admin, "vm.create", &target, &[], None);
         let who = ChannelPrincipal::LocalAdmin {
             uid,
             manifest: None,
@@ -566,7 +576,7 @@ impl Node {
             labels: None,
             spec: Some(spec),
         };
-        let permit = self.on("vm.patch", vm).await;
+        let permit = self.on_credentials("vm.patch", vm).await;
         self.vms.patch(&permit, patch, options).await
     }
 

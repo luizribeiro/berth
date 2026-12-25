@@ -3,7 +3,7 @@
 use std::{sync::Arc, time::Duration};
 
 use berth_api::{Applied, CloneVm, DesiredPower, EventAction, Problem, ProblemCode, Vm, VmCreated};
-use berth_auth::{OwnerChain, Permit};
+use berth_auth::{OwnerChain, Permit, Privilege};
 use berth_fleet_core::VmRecord;
 use berth_node_core::{Ledger, LedgerState};
 use berth_ops::{Define, OwnVolume, VmOp};
@@ -175,6 +175,9 @@ impl Node {
             row.manager = options.manager.clone().or(row.manager);
             row.labels = labels.unwrap_or(row.labels);
             let spec = change(old.spec())?;
+            if !spec.same_credentials(old.spec()) {
+                permit.require_also(Privilege::VmCredentials)?;
+            }
             if spec != *old.spec() {
                 validate(&spec).map_err(Problem::unprocessable)?;
                 self.redefine(&mut row, spec, unit).await?;
@@ -337,6 +340,7 @@ impl Node {
         clone: CloneVm,
     ) -> Result<VmCreated, Problem> {
         let source = permit.vm_id()?;
+        permit.require_also(Privilege::VmCredentials)?;
         let vm = clone
             .id
             .ok_or_else(|| internal("a clone reached the node without an id"))?;

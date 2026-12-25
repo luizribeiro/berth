@@ -294,12 +294,14 @@ async fn a_guest_gets_what_was_set_aside_for_it_and_no_more() {
     let mut context = roster.auth(node.me(), node.deps.clock.now());
     let policy = with_grant(context.policy, parent, node.me());
     context.policy = &policy;
+    let small = needs(&node, 256);
     let permit = node.permit_for(
         &context,
         &Principal::Workload(who.clone()),
         "vm.create",
         &Target::new_vm(name("lab"), node.me()),
-        Some(&needs(&node, 256)),
+        &small.uses,
+        Some(&small.demand),
     );
 
     let ask = async |vm, body: serde_json::Value, lease| {

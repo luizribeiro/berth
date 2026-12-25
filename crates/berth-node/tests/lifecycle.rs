@@ -30,7 +30,7 @@ impl Node {
     }
 
     async fn try_clone(&self, vm: VmId, clone: CloneVm) -> Result<Vm, Problem> {
-        let permit = self.on("vm.clone", vm).await;
+        let permit = self.on_credentials("vm.clone", vm).await;
         let created = self.vms.clone_vm(&permit, clone).await?;
         let operation = self.finished(&created.operation).await;
         assert_eq!(operation.error, None);
@@ -278,6 +278,58 @@ async fn a_write_respects_versions_managers_and_dry_runs() {
         Some(90),
         "only the manager changed"
     );
+}
+
+/// The node compares the change with what it has stored, so it finds out by itself what the API
+/// should have asked for.
+#[tokio::test]
+async fn who_gets_into_a_vm_changes_only_with_a_permit_for_it() {
+    let world = World::new();
+    let node = world.boot().await;
+    let spec = json!({
+        "runStrategy": "manual",
+        "cloudInit": { "user": "ops", "sshAuthorizedKeys": ["ssh-ed25519 AAAA vera"] },
+    });
+    let vm = id(&node.create("web", spec).await);
+    let before = node.vm(vm).await;
+    let patch = async |permit, spec| {
+        let labels = None;
+        let patch = PatchVm {
+            labels,
+            spec: Some(spec),
+        };
+        node.vms
+            .patch(&permit, patch, WriteOptions::default())
+            .await
+    };
+    let keys = json!({ "sshAuthorizedKeys": ["ssh-ed25519 AAAA oscar"] });
+    for change in [
+        keys.clone(),
+        json!({ "user": "root" }),
+        json!({ "user": null, "sshAuthorizedKeys": [], "userData": "#cloud-config" }),
+    ] {
+        let permit = node.on("vm.patch", vm).await;
+        let refused = patch(permit, json!({ "cloudInit": change })).await;
+        assert_eq!(refused.unwrap_err().code, ProblemCode::Forbidden);
+    }
+    let put = PutVm {
+        labels: Labels::default(),
+        spec: VmSpec::default(),
+    };
+    let permit = node.on("vm.put", vm).await;
+    let refused = node.vms.put(&permit, put, WriteOptions::default()).await;
+    assert_eq!(refused.unwrap_err().code, ProblemCode::Forbidden);
+    let permit = node.on("vm.clone", vm).await;
+    let refused = node.vms.clone_vm(&permit, node.a_clone("copy")).await;
+    assert_eq!(refused.unwrap_err().code, ProblemCode::Forbidden);
+    assert_eq!(node.vm(vm).await, before);
+
+    let permit = node.on("vm.patch", vm).await;
+    let changed = patch(permit, json!({ "cpu": { "vcpus": 3 } })).await;
+    assert!(changed.unwrap().changed);
+    let permit = node.on_credentials("vm.patch", vm).await;
+    let changed = patch(permit, json!({ "cloudInit": keys })).await;
+    assert!(changed.unwrap().changed);
 }
 
 #[tokio::test]
@@ -559,7 +611,7 @@ async fn a_node_tells_others_which_vms_it_has() {
     let peer = Principal::Node { node: node.me() };
     let context = roster.auth(node.me(), node.deps.clock.now());
     let target = Target::node(node.me(), roster.facts());
-    let permit = node.permit_for(&context, &peer, "noderpc.locate", &target, None);
+    let permit = node.permit_for(&context, &peer, "noderpc.locate", &target, &[], None);
     for (vm, project, held) in [
         ("web", "default", 1),
         ("web", "lab", 0),
@@ -597,7 +649,7 @@ async fn a_permit_reaches_only_its_own_vm_and_operation() {
     let itself = Target::workload(vm, node.me(), target.incarnation, VmClassTag::Sandbox);
     let roster = node.deps.late.fleet().unwrap().roster();
     let context = roster.auth(node.me(), node.deps.clock.now());
-    let permit = node.permit_for(&context, &guest, "self.delete", &itself, None);
+    let permit = node.permit_for(&context, &guest, "self.delete", &itself, &[], None);
     let operation = node
         .vms
         .delete(&permit, DeleteOptions::default())

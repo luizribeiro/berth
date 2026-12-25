@@ -201,7 +201,7 @@ fn a_clone_survives_a_crash_at_any_point() {
             vm
         },
         async |node, vm| {
-            let permit = node.on("vm.clone", vm).await;
+            let permit = node.on_credentials("vm.clone", vm).await;
             let clone = node.vms.clone_vm(&permit, node.a_clone("copy"));
             clone.await.unwrap().operation
         },
