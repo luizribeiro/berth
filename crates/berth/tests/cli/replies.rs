@@ -8,6 +8,8 @@ use crate::server::{Answer, Seen, ok, status};
 pub const VM: &str = "018bcfe5-6800-7000-8000-000000000001";
 pub const OPERATION: &str = "018bcfe5-6800-7000-8000-000000000002";
 pub const NODE: &str = "n_aaaaaaaaaaaaaaaaaaaaaaaaaa";
+pub const DIGEST: &str = "0000000000000000000000000000000000000000000000000000000000000000";
+
 fn resource(kind: &str, name: &str, spec: Value, status: Value) -> Value {
     json!({
         "kind": kind,
@@ -56,6 +58,19 @@ pub fn operation(state: &str) -> Value {
     })
 }
 
+fn plan() -> Value {
+    json!({
+        "decision": {
+            "chosen": [{
+                "node": NODE, "name": "attic", "total": 900, "headroom": 800, "cached": 1000,
+                "near": 1000, "history": 1000,
+            }],
+            "rejected": [{ "node": NODE, "name": "cellar", "reasons": ["wrong pool"] }],
+        },
+        "pins": { "debian-13": DIGEST },
+    })
+}
+
 /// The object that `get`, `put` and `list` of a kind return.
 fn object(kind: &str) -> Option<Value> {
     Some(match kind {
@@ -70,7 +85,11 @@ fn other(op: &str) -> Value {
         "vm.start" | "vm.stop" | "vm.restart" | "vm.reset" | "vm.delete" | "operation.get" => {
             operation("succeeded")
         }
+        "vm.create" | "vm.clone" | "sandbox.run" => {
+            json!({ "vm": vm(), "operation": operation("succeeded") })
+        }
         "vm.unlock" => vm(),
+        "placement.plan" => plan(),
         "operation.list" => json!({ "items": [operation("running")] }),
         _ => panic!("no reply for {op}"),
     }

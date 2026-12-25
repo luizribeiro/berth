@@ -4,8 +4,10 @@ use std::process::Stdio;
 
 use berth_api::{Problem, ProblemCode};
 
+use serde_json::json;
+
 use crate::{
-    replies::{NODE, OPERATION, everything, operation},
+    replies::{NODE, OPERATION, VM, everything, operation, vm},
     server::{Answer, Node, isolated, ok, problem, status},
 };
 
@@ -50,6 +52,26 @@ async fn waiting_ends_in_time() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_vm_that_nobody_waited_for_can_be_found() {
+    let node = Node::start(|seen| match seen.op.id {
+        "vm.create" | "sandbox.run" => status(
+            202,
+            &json!({ "vm": vm(), "operation": operation("running") }),
+        ),
+        "operation.get" => ok(&operation("running")),
+        _ => everything(seen),
+    });
+    for command in [&["vm", "create", "--image", "debian-13"][..]] {
+        let args = [&["--timeout", "1s"], command].concat();
+        let error = node.fails(&args, 5).await;
+        let how = format!("berth op wait {OPERATION} --node {NODE}");
+        for known in ["web", VM, &how] {
+            assert!(error.contains(known), "{known}: {error}");
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_failed_operation_fails_the_command() {
     let node = Node::start(|_| {
         let mut failed = operation("failed");
@@ -62,6 +84,24 @@ async fn a_failed_operation_fails_the_command() {
     });
     let error = node.fails(&["vm", "start", "web"], 1).await;
     assert!(error.contains("the disk is full"), "{error}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn arguments_that_make_no_sense_are_not_sent() {
+    let node = Node::start(everything);
+    let secret = node.write("id", "BEGIN OPENSSH PRIVATE KEY");
+    for args in [
+        &["vm", "create", "web", "--class", "sandbox"][..],
+        &["vm", "create", "web", "--on", "attic", "--somewhere"],
+        &["vm", "create", "web", "--ssh-key", &secret],
+        &["vm", "create", "web", "--memory", "2"],
+        &["vm", "exec", "web", "--tty", "sh"],
+        &["vm", "exec", "web"],
+        &["vm", "connect", "web", "0"],
+    ] {
+        node.fails(args, 2).await;
+        assert!(node.seen().is_empty(), "{args:?}");
+    }
 }
 
 /// The message of a problem can repeat what somebody else wrote.

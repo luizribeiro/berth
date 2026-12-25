@@ -1,6 +1,9 @@
+mod create;
+mod spec;
+
 use berth_api::{
-    DeleteVmQuery, ListQuery, NoBody, NoPath, Op, Operation, PowerQuery, ProjectQuery, Vm, VmPath,
-    ops,
+    CloneVm, DeleteVmQuery, ListQuery, NoBody, NoPath, Op, Operation, PowerQuery, ProjectQuery, Vm,
+    VmPath, ops,
 };
 use berth_client::{Client, ClientError};
 use berth_types::{Name, VmRef};
@@ -9,11 +12,15 @@ use crate::{
     app::App,
     history::print_operation,
     output::{self, Format, Row},
-    parse,
+    parse::{self, LabelOptions},
 };
+
+use create::created_vm;
 
 #[derive(Debug, clap::Subcommand)]
 pub enum Command {
+    /// Create a VM and wait until it runs.
+    Create(Box<create::Create>),
     /// List the VMs that you may see.
     List {
         /// Only those in this project.
@@ -55,6 +62,21 @@ pub enum Command {
         /// Delete it even if something else manages it, such as a Nix configuration.
         #[arg(long)]
         override_manager: bool,
+        /// Return at once.
+        #[arg(long)]
+        no_wait: bool,
+    },
+    /// Copy a stopped VM under a new identity.
+    Clone {
+        #[command(flatten)]
+        which: Which,
+        /// The name of the copy.
+        name: Name,
+        /// The project of the copy, if it is another one.
+        #[arg(long)]
+        to_project: Option<Name>,
+        #[command(flatten)]
+        labels: LabelOptions,
         /// Return at once.
         #[arg(long)]
         no_wait: bool,
@@ -103,6 +125,7 @@ type PowerOp = Op<VmPath, PowerQuery, NoBody, Operation>;
 
 pub async fn run(app: &App, command: Command) -> anyhow::Result<()> {
     match command {
+        Command::Create(options) => create::create(app, *options).await,
         Command::List { project } => {
             let query = ListQuery {
                 project,
@@ -135,6 +158,26 @@ pub async fn run(app: &App, command: Command) -> anyhow::Result<()> {
                 override_manager,
             };
             delete(app, &which, query, no_wait).await
+        }
+        Command::Clone {
+            which,
+            name,
+            to_project,
+            labels,
+            no_wait,
+        } => {
+            let body = CloneVm {
+                id: None,
+                name,
+                project: to_project,
+                labels: labels.labels(),
+            };
+            let query = ProjectQuery {
+                project: which.project.clone(),
+            };
+            let client = app.client().await?;
+            let created = client.call(&ops::VM_CLONE, which.path(), query, body);
+            created_vm(app, &client, created.await?, !no_wait).await
         }
         Command::Unlock(which) => {
             let query = ProjectQuery {

@@ -1,6 +1,12 @@
 //! How values are written on the command line.
 
-use std::time::Duration;
+use std::{fs, io::Read, path::Path, str::FromStr, time::Duration};
+
+use anyhow::Context;
+use berth_types::{GiB, LabelKey, LabelValue, Labels, MiB};
+use serde::de::DeserializeOwned;
+
+use crate::exit::usage;
 
 /// A whole number and a unit, such as `512M`.
 fn quantity(text: &str, units: &[(&str, u64)], expected: &str) -> Result<u64, String> {
@@ -14,21 +20,102 @@ fn quantity(text: &str, units: &[(&str, u64)], expected: &str) -> Result<u64, St
         .ok_or_else(|| format!("expected {expected}"))
 }
 
+pub fn memory(text: &str) -> Result<MiB, String> {
+    let units = [("M", 1), ("G", 1024)];
+    quantity(text, &units, "a whole number followed by M or G").map(MiB)
+}
+
+pub fn disk(text: &str) -> Result<GiB, String> {
+    let units = [("G", 1), ("T", 1024)];
+    quantity(text, &units, "a whole number followed by G or T").map(GiB)
+}
+
 pub fn duration(text: &str) -> Result<Duration, String> {
     let units = [("s", 1), ("m", 60), ("h", 60 * 60), ("d", 24 * 60 * 60)];
     let expected = "a whole number followed by s, m, h or d";
     quantity(text, &units, expected).map(Duration::from_secs)
 }
 
+/// `key=value`
+pub fn pair<K, V>(text: &str) -> Result<(K, V), String>
+where
+    K: FromStr<Err: ToString>,
+    V: FromStr<Err: ToString>,
+{
+    let (key, value) = text.split_once('=').ok_or("expected key=value")?;
+    let key = key.parse().map_err(|error: K::Err| error.to_string())?;
+    let value = value.parse().map_err(|error: V::Err| error.to_string())?;
+    Ok((key, value))
+}
+
+pub type Label = (LabelKey, LabelValue);
+
+#[derive(Clone, Debug, Default, clap::Args)]
+pub struct LabelOptions {
+    /// Add a label.
+    #[arg(long, value_name = "KEY=VALUE", value_parser = pair::<LabelKey, LabelValue>)]
+    pub label: Vec<Label>,
+}
+
+impl LabelOptions {
+    /// For something new.
+    pub fn labels(&self) -> Labels {
+        Labels(self.label.iter().cloned().collect())
+    }
+}
+
+/// Reads a JSON document from a file, or from standard input when the path is `-`.
+pub fn json_file<T: DeserializeOwned>(path: &Path, max: u64) -> anyhow::Result<T> {
+    let text = read(path, max)?;
+    serde_json::from_str(&text).with_context(|| format!("reading {}", path.display()))
+}
+
+pub fn read(path: &Path, max: u64) -> anyhow::Result<String> {
+    let reading = || format!("reading {}", path.display());
+    let mut text = String::new();
+    let source: Box<dyn Read> = if path == Path::new("-") {
+        Box::new(std::io::stdin())
+    } else {
+        Box::new(fs::File::open(path).with_context(reading)?)
+    };
+    let read = source.take(max + 1).read_to_string(&mut text);
+    if read.with_context(reading)? as u64 > max {
+        return Err(usage(format!(
+            "{} is larger than {max} bytes",
+            path.display()
+        )));
+    }
+    Ok(text)
+}
+
 #[cfg(test)]
 mod tests {
+    use berth_types::Name;
 
     use super::*;
 
     #[test]
     fn sizes_and_durations_need_a_unit() {
+        assert_eq!(memory("512M"), Ok(MiB(512)));
+        assert_eq!(memory("2G"), Ok(MiB(2048)));
+        assert_eq!(disk("20G"), Ok(GiB(20)));
+        assert_eq!(disk("1T"), Ok(GiB(1024)));
         assert_eq!(duration("90s"), Ok(Duration::from_secs(90)));
         assert_eq!(duration("2d"), Ok(Duration::from_secs(172_800)));
+        for text in ["", "2", "G", "-1G", "1.5G", "2Gi", "18446744073709551615G"] {
+            assert!(memory(text).is_err(), "{text}");
+        }
         assert!(duration("1 h").is_err());
+    }
+
+    #[test]
+    fn a_pair_says_which_half_is_wrong() {
+        assert_eq!(
+            pair::<Name, u32>("attic=1000"),
+            Ok(("attic".parse().unwrap(), 1000))
+        );
+        assert!(pair::<Name, u32>("attic").is_err());
+        assert!(pair::<Name, u32>("Attic=1").is_err());
+        assert!(pair::<Name, u32>("attic=x").is_err());
     }
 }

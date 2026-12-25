@@ -1,0 +1,220 @@
+use std::time::Duration;
+
+use anyhow::Context as _;
+use berth_api::{CreateVm, NoPath, NoQuery, PlanReply, PlanRequest, VmCreated, VmPath, ops};
+use berth_client::Client;
+use berth_spec::{ImageRef, VmClass};
+use berth_types::{Name, VmRef};
+use clap::ValueEnum;
+
+use super::spec::{SpecOptions, live_for};
+use crate::{
+    app::App,
+    exit::{failed, usage},
+    output::{self, Row},
+    parse::{self, LabelOptions},
+};
+
+#[derive(Debug, clap::Args)]
+pub struct Create {
+    /// A name is made up when you give none.
+    #[arg(value_name = "NAME")]
+    positional: Option<Name>,
+    #[arg(long, value_name = "NAME", conflicts_with = "positional")]
+    name: Option<Name>,
+    #[arg(long)]
+    project: Option<Name>,
+    /// Start the root disk from this image: a name, or sha256:DIGEST.
+    #[arg(long)]
+    image: Option<ImageRef>,
+    #[arg(long, value_enum)]
+    class: Option<ClassOption>,
+    /// Delete the VM after this time, such as 2h.
+    #[arg(long, value_parser = parse::duration)]
+    ttl: Option<Duration>,
+    #[command(flatten)]
+    spec: SpecOptions,
+    #[command(flatten)]
+    labels: LabelOptions,
+    /// Show where the VM would run, and why, and create nothing.
+    #[arg(long)]
+    dry_run: bool,
+    /// Return as soon as a node has accepted the VM.
+    #[arg(long)]
+    no_wait: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+enum ClassOption {
+    Pet,
+    Sandbox,
+}
+
+/// Unlikely to be taken, and easy to type.
+pub fn made_up_name(prefix: &str) -> anyhow::Result<Name> {
+    const LETTERS: &[u8] = b"bcdfghjkmnpqrstvwxz23456789";
+    let random = rand::random::<[u8; 6]>();
+    let suffix = random.map(|byte| char::from(LETTERS[usize::from(byte) % LETTERS.len()]));
+    let suffix: String = suffix.iter().collect();
+    (format!("{prefix}-{suffix}").parse()).context("a name that berth made up")
+}
+
+pub async fn create(app: &App, options: Create) -> anyhow::Result<()> {
+    let name = match options.positional.or(options.name) {
+        Some(name) => name,
+        None => made_up_name("vm")?,
+    };
+    let mut spec = options.spec.spec(&name, options.image)?;
+    let class = options.class.map(|class| match class {
+        ClassOption::Pet => VmClass::Pet,
+        ClassOption::Sandbox => VmClass::Sandbox,
+    });
+    live_for(&mut spec, class, options.ttl);
+    if spec.class == VmClass::Sandbox && spec.ttl_seconds.is_none() {
+        return Err(usage("a sandbox needs --ttl"));
+    }
+    let project = options.project.unwrap_or_else(Name::default_project);
+    let client = app.client().await?;
+    if options.dry_run {
+        return plan(app, &client, PlanRequest { project, spec }).await;
+    }
+    let body = CreateVm {
+        id: None,
+        name,
+        project,
+        labels: options.labels.labels(),
+        spec,
+        // The client fills them in from the plan that it makes before it signs the request.
+        pins: [].into(),
+    };
+    let created = client.call(&ops::VM_CREATE, NoPath {}, NoQuery {}, body);
+    created_vm(app, &client, created.await?, !options.no_wait).await
+}
+
+/// Waits for a new VM if asked, and prints it.
+pub async fn created_vm(
+    app: &App,
+    client: &Client,
+    created: VmCreated,
+    wait: bool,
+) -> anyhow::Result<()> {
+    if !wait {
+        return super::print(app, &created.vm);
+    }
+    let metadata = &created.vm.metadata;
+    output::note(format!("creating {} ({})", metadata.name, metadata.id));
+    app.finish_operation(client, &created.operation).await?;
+    let id = created.vm.metadata.id.parse();
+    let path = VmPath {
+        vm: VmRef::Id(id.context("the id of the new VM")?),
+    };
+    super::print(app, &super::get(client, path, None).await?)
+}
+
+struct Offer([String; 7]);
+
+impl Row for Offer {
+    const HEADER: &'static [&'static str] = &[
+        "NODE", "SCORE", "HEADROOM", "CACHED", "NEAR", "HISTORY", "WHY NOT",
+    ];
+
+    fn cells(&self) -> Vec<String> {
+        self.0.to_vec()
+    }
+}
+
+fn offers(plan: &PlanReply) -> Vec<Offer> {
+    let chosen = plan.decision.chosen.iter().map(|node| {
+        let scores = [
+            node.total,
+            node.headroom,
+            node.cached,
+            node.near,
+            node.history,
+        ];
+        let [total, headroom, cached, near, history] = scores.map(|score| score.to_string());
+        let name = node.name.to_string();
+        Offer([name, total, headroom, cached, near, history, String::new()])
+    });
+    let rejected = plan.decision.rejected.iter().map(|node| {
+        let empty = String::new;
+        Offer([
+            node.name.to_string(),
+            "-".into(),
+            empty(),
+            empty(),
+            empty(),
+            empty(),
+            node.reasons.join("; "),
+        ])
+    });
+    chosen.chain(rejected).collect()
+}
+
+pub async fn plan(app: &App, client: &Client, request: PlanRequest) -> anyhow::Result<()> {
+    let plan = client.call(&ops::PLACEMENT_PLAN, NoPath {}, NoQuery {}, request);
+    let plan = plan.await?;
+    if app.is_json() {
+        output::json(&plan)?;
+    } else {
+        output::rows(&offers(&plan))?;
+        for (image, digest) in &plan.pins {
+            output::line(format!("image {image} is sha256:{digest}"))?;
+        }
+        if let Some(best) = plan.decision.chosen.first() {
+            output::line(format!("the VM would run on {}", best.name))?;
+        }
+    }
+    if plan.decision.chosen.is_empty() {
+        output::warn("no node can take this VM");
+        return Err(failed());
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use berth_fleet_core::{Decision, RejectedNode, ScoredNode};
+    use berth_types::NodeId;
+
+    use super::*;
+
+    #[test]
+    fn a_made_up_name_is_a_name() {
+        let names = [(); 50].map(|()| made_up_name("vm").unwrap());
+        assert_ne!(names[0], names[1]);
+    }
+
+    #[test]
+    fn a_plan_says_why_a_node_was_not_chosen() {
+        let node = NodeId::new([1; 16]);
+        let plan = PlanReply {
+            decision: Decision {
+                chosen: vec![ScoredNode {
+                    node,
+                    name: "attic".parse().unwrap(),
+                    total: 900,
+                    headroom: 800,
+                    cached: 1000,
+                    near: 0,
+                    history: 1000,
+                }],
+                rejected: vec![RejectedNode {
+                    node,
+                    name: "cellar".parse().unwrap(),
+                    reasons: vec!["needs 2 GiB more".into(), "wrong pool".into()],
+                }],
+            },
+            pins: [].into(),
+        };
+        let table = output::table(Offer::HEADER, offers(&plan).iter().map(Row::cells));
+        assert_eq!(
+            table.lines().collect::<Vec<_>>(),
+            [
+                "NODE    SCORE  HEADROOM  CACHED  NEAR  HISTORY  WHY NOT",
+                "attic   900    800       1000    0     1000",
+                "cellar  -                                       needs 2 GiB more; wrong pool",
+            ]
+        );
+    }
+}

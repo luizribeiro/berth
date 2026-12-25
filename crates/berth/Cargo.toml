@@ -19,11 +19,13 @@ anyhow.workspace = true
 berth-api.workspace = true
 berth-auth.workspace = true
 berth-client.workspace = true
+berth-fleet-core.workspace = true
 berth-spec.workspace = true
 berth-types.workspace = true
 clap.workspace = true
 clap_complete.workspace = true
 jiff.workspace = true
+rand.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tokio = { workspace = true, features = [

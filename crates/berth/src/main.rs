@@ -3,6 +3,7 @@
 mod app;
 mod exit;
 mod history;
+mod object;
 mod output;
 mod parse;
 mod vm;

@@ -4,13 +4,15 @@ use berth_api::ProblemCode;
 use serde_json::json;
 
 use crate::{
-    replies::{NODE, OPERATION, everything, vm},
+    replies::{NODE, OPERATION, VM, everything, vm},
     server::{Node, ok, problem},
 };
 
 /// Every command that calls the API and ends by itself, and the operation that it is for.
 fn commands() -> Vec<(Vec<String>, &'static str)> {
     let lines = [
+        ("vm create web --image debian-13", "vm.create"),
+        ("vm create --image debian-13 --dry-run", "placement.plan"),
         ("vm list --project default", "vm.list"),
         ("vm show web", "vm.get"),
         ("vm start web", "vm.start"),
@@ -18,6 +20,7 @@ fn commands() -> Vec<(Vec<String>, &'static str)> {
         ("vm restart web --force", "vm.restart"),
         ("vm reset web --no-wait", "vm.reset"),
         ("vm delete web --keep-volumes", "vm.delete"),
+        ("vm clone web copy", "vm.clone"),
         ("vm unlock web", "vm.unlock"),
         ("op list", "operation.list"),
         (&format!("op show {OPERATION}"), "operation.get"),
@@ -46,6 +49,81 @@ async fn every_command_works_and_its_json_parses() {
             "{table}"
         );
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_vm_is_planned_and_gets_what_the_options_say() {
+    let node = Node::start(everything);
+    let key = node.write("id.pub", "ssh-ed25519 AAAA ana\n");
+    let args = [
+        "vm",
+        "create",
+        "--name",
+        "web",
+        "--image",
+        "debian-13",
+        "--cpus",
+        "4",
+        "--memory",
+        "4G",
+        "--disk",
+        "20G",
+        "--ssh-key",
+        &key,
+        "--user",
+        "ana",
+        "--project",
+        "lab",
+        "--ttl",
+        "2h",
+        "--require",
+        "disk=nvme",
+        "--pool",
+        "fast",
+        "--label",
+        "tier=front",
+    ];
+    let created = node.json(&args).await;
+    assert_eq!(created["metadata"]["id"], VM);
+    let sent = node.last("vm.create").json();
+    assert_eq!(sent["name"], "web");
+    assert_eq!(sent["project"], "lab");
+    assert_eq!(sent["labels"], json!({ "tier": "front" }));
+    assert_eq!(sent["pins"].as_object().unwrap().len(), 1);
+    let spec = &sent["spec"];
+    assert_eq!(spec["cpu"]["vcpus"], 4);
+    assert_eq!(spec["memory"]["mib"], 4096);
+    assert_eq!(spec["ttlSeconds"], 7200);
+    assert_eq!(spec["disks"]["root"]["size"], 20);
+    assert_eq!(spec["placement"]["target"], json!({ "pool": "fast" }));
+    let labels = &spec["placement"]["require"]["nodeLabels"];
+    assert_eq!(labels, &json!({ "disk": "nvme" }));
+    let keys = &spec["cloudInit"]["sshAuthorizedKeys"];
+    assert_eq!(keys, &json!(["ssh-ed25519 AAAA ana"]));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_dry_run_shows_the_decision_and_creates_nothing() {
+    let node = Node::start(everything);
+    let args = ["vm", "create", "web", "--image", "debian-13", "--dry-run"];
+    let table = node.ok(&args).await;
+    for shown in [
+        "NODE",
+        "SCORE",
+        "attic",
+        "900",
+        "cellar",
+        "wrong pool",
+        "would run on attic",
+    ] {
+        assert!(table.contains(shown), "{shown}: {table}");
+    }
+    assert!(node.seen().iter().all(|seen| seen.op.id != "vm.create"));
+
+    let node =
+        Node::start(|_| ok(&json!({ "decision": { "chosen": [], "rejected": [] }, "pins": {} })));
+    let error = node.fails(&args, 1).await;
+    assert!(error.contains("no node can take this VM"), "{error}");
 }
 
 #[tokio::test(flavor = "multi_thread")]

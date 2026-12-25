@@ -48,6 +48,14 @@ impl std::error::Error for Usage {}
 impl std::error::Error for NotFound {}
 impl std::error::Error for Exit {}
 
+pub fn usage(why: impl Into<String>) -> anyhow::Error {
+    Usage(why.into()).into()
+}
+
+pub fn failed() -> anyhow::Error {
+    Exit(FAILED).into()
+}
+
 pub fn report(error: &anyhow::Error) -> ExitCode {
     if output::is_closed_pipe(error) {
         return ExitCode::SUCCESS;
@@ -120,6 +128,7 @@ mod tests {
         }
         assert_eq!(code(&ClientError::Timeout.into()), UNKNOWN_OUTCOME);
         assert_eq!(code(&ClientError::UnknownOutcome.into()), UNKNOWN_OUTCOME);
+        assert_eq!(code(&usage("no")), USAGE);
         let refused = DialError::NotAdmitted("revoked".into());
         assert_eq!(code(&ClientError::from(refused).into()), DENIED);
         assert_eq!(code(&ClientError::from(DialError::Timeout).into()), FAILED);

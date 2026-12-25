@@ -1,0 +1,462 @@
+//! A VM's spec from the options of the command line.
+
+use std::{collections::BTreeMap, path::Path, str::FromStr, time::Duration};
+
+use anyhow::Context as _;
+use berth_spec::{
+    CloudInitSpec, DiskSource, DiskSpec, ImageRef, NicSpec, PlacementTarget, PortForward,
+    RunStrategy, VmClass, VmSpec,
+};
+use berth_types::{GiB, MiB, Name, NetworkName};
+use clap::ValueEnum;
+
+use crate::{
+    exit::usage,
+    object::SpecFile,
+    parse::{self, Label},
+};
+
+const SSH_PORT: u16 = 22;
+/// The server refuses more user data than this.
+const MAX_USER_DATA: u64 = 64 << 10;
+
+#[derive(Debug, Default, clap::Args)]
+pub struct SpecOptions {
+    /// How many virtual CPUs the VM gets.
+    #[arg(long)]
+    pub cpus: Option<u16>,
+    /// For example 512M or 2G.
+    #[arg(long, value_parser = parse::memory)]
+    pub memory: Option<MiB>,
+    /// The size of the root disk, as 20G. Or another disk, as NAME=20G for a blank one, or
+    /// NAME=volume:VOLUME, or NAME=image:IMAGE.
+    #[arg(long, value_name = "SIZE|NAME=SOURCE")]
+    disk: Vec<DiskOption>,
+    /// The file of a public key that may log in, such as ~/.ssh/id_ed25519.pub.
+    #[arg(long, value_name = "FILE")]
+    ssh_key: Vec<String>,
+    /// The user that the image creates for you.
+    #[arg(long)]
+    user: Option<Name>,
+    /// A cloud-init file that is passed on as it is.
+    #[arg(long, value_name = "FILE", conflicts_with_all = ["ssh_key", "user"])]
+    user_data: Option<std::path::PathBuf>,
+    /// `user` reaches the internet, the host's network and the host. `none` reaches nothing. A VM
+    /// with an image gets `user` unless you choose.
+    #[arg(long)]
+    network: Option<NetworkName>,
+    /// Make a port of the guest a port of the host, as 8080:80, or 80 for any free port. The host
+    /// listens on 127.0.0.1 unless you put an address in front, as 0.0.0.0:8080:80.
+    #[arg(long, value_name = "[[ADDRESS:]HOST:]GUEST")]
+    forward: Vec<ForwardOption>,
+    /// What happens when the VM stops by itself.
+    #[arg(long, value_enum)]
+    run_strategy: Option<RunStrategyOption>,
+    #[command(flatten)]
+    placement: PlacementOptions,
+    #[command(flatten)]
+    file: SpecFile,
+}
+
+#[derive(Debug, Default, clap::Args)]
+#[command(next_help_heading = "Placement")]
+struct PlacementOptions {
+    /// Run on this node and no other.
+    #[arg(long, value_name = "NODE", group = "place")]
+    on: Option<Name>,
+    /// Run on whichever node fits best. This is the default.
+    #[arg(long, group = "place")]
+    somewhere: bool,
+    /// Run on a node of this pool.
+    #[arg(long, group = "place")]
+    pool: Option<Name>,
+    /// Run only on nodes that have this label.
+    #[arg(long, value_name = "KEY=VALUE", value_parser = parse::pair::<berth_types::LabelKey, berth_types::LabelValue>)]
+    require: Vec<Label>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum RunStrategyOption {
+    Always,
+    RerunOnFailure,
+    Manual,
+    Halted,
+}
+
+impl From<RunStrategyOption> for RunStrategy {
+    fn from(option: RunStrategyOption) -> Self {
+        match option {
+            RunStrategyOption::Always => Self::Always,
+            RunStrategyOption::RerunOnFailure => Self::RerunOnFailure,
+            RunStrategyOption::Manual => Self::Manual,
+            RunStrategyOption::Halted => Self::Halted,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum DiskOption {
+    RootSize(GiB),
+    Blank(Name, GiB),
+    From(Name, DiskSource),
+}
+
+impl FromStr for DiskOption {
+    type Err = String;
+
+    fn from_str(text: &str) -> Result<Self, String> {
+        let Some((name, source)) = text.split_once('=') else {
+            return parse::disk(text).map(Self::RootSize);
+        };
+        let name: Name = name.parse().map_err(|error| format!("{error}"))?;
+        let error = |error: berth_types::ParseError| error.to_string();
+        let source = match source.split_once(':') {
+            Some(("volume", volume)) => DiskSource::Volume(volume.parse().map_err(error)?),
+            Some(("image", image)) => DiskSource::Image(image.parse().map_err(error)?),
+            _ => return parse::disk(source).map(|size| Self::Blank(name, size)),
+        };
+        Ok(Self::From(name, source))
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ForwardOption(PortForward);
+
+impl FromStr for ForwardOption {
+    type Err = String;
+
+    fn from_str(text: &str) -> Result<Self, String> {
+        let port = |port: &str| port.parse::<u16>().ok().filter(|port| *port != 0);
+        let expected = || "expected [[ADDRESS:]HOST:]GUEST, such as 8080:80".to_owned();
+        let (host, guest) = match text.rsplit_once(':') {
+            Some((host, guest)) => (Some(host), guest),
+            None => (None, text),
+        };
+        let (address, host) = match host.and_then(|host| host.rsplit_once(':')) {
+            Some((address, host)) => (Some(address), Some(host)),
+            None => (None, host),
+        };
+        let address = address.map_or(Ok(std::net::Ipv4Addr::LOCALHOST), str::parse);
+        Ok(Self(PortForward {
+            protocol: berth_types::Protocol::default(),
+            host_address: address.map_err(|_| expected())?,
+            host_port: match host {
+                Some(host) => Some(port(host).ok_or_else(expected)?),
+                None => None,
+            },
+            guest_port: port(guest).ok_or_else(expected)?,
+        }))
+    }
+}
+
+impl SpecOptions {
+    /// The spec that the options ask for. `image` becomes the root disk.
+    pub fn spec(self, name: &Name, image: Option<ImageRef>) -> anyhow::Result<VmSpec> {
+        let from_file = self.file.read::<VmSpec>()?;
+        let plain = from_file.is_none();
+        let mut spec = from_file.unwrap_or_default();
+        spec.cpu.vcpus = self.cpus.unwrap_or(spec.cpu.vcpus);
+        spec.memory.mib = self.memory.unwrap_or(spec.memory.mib);
+        spec.run_strategy = self.run_strategy.map_or(spec.run_strategy, Into::into);
+        let has_image = image.is_some();
+        if let Some(image) = image {
+            put_disk(&mut spec, Name::root_disk(), DiskSource::Image(image), None);
+        }
+        disks(&mut spec, self.disk)?;
+        let network = self
+            .network
+            .or_else(|| (plain && has_image).then(NetworkName::user));
+        nics(&mut spec, network, self.forward)?;
+        if self.user.is_some() || !self.ssh_key.is_empty() || self.user_data.is_some() {
+            cloud_init(&mut spec, self.user, &self.ssh_key, self.user_data)?;
+        }
+        if plain && has_image {
+            let cloud_init = spec.cloud_init.get_or_insert_default();
+            cloud_init.hostname = Some(name.to_string());
+        }
+        self.placement.apply(&mut spec);
+        Ok(spec)
+    }
+}
+
+impl PlacementOptions {
+    fn apply(self, spec: &mut VmSpec) {
+        let placement = &mut spec.placement;
+        if let Some(node) = self.on {
+            placement.target = PlacementTarget::Node(node);
+        } else if let Some(pool) = self.pool {
+            placement.target = PlacementTarget::Pool(pool);
+        } else if self.somewhere {
+            placement.target = PlacementTarget::Auto;
+        }
+        placement.require.node_labels.0.extend(self.require);
+    }
+}
+
+fn put_disk(spec: &mut VmSpec, name: Name, source: DiskSource, size: Option<GiB>) {
+    let disk = spec
+        .disks
+        .entry(name)
+        .or_insert_with(|| DiskSpec::new(source.clone()));
+    disk.source = source;
+    disk.size = size.or(disk.size);
+}
+
+fn disks(spec: &mut VmSpec, disks: Vec<DiskOption>) -> anyhow::Result<()> {
+    for disk in disks {
+        match disk {
+            DiskOption::RootSize(size) => {
+                let root = spec.disks.get_mut(&Name::root_disk());
+                let missing = || usage("--disk with a size alone needs --image");
+                root.ok_or_else(missing)?.size = Some(size);
+            }
+            DiskOption::Blank(name, size) => put_disk(spec, name, DiskSource::Blank, Some(size)),
+            DiskOption::From(name, source) => put_disk(spec, name, source, None),
+        }
+    }
+    Ok(())
+}
+
+fn nics(
+    spec: &mut VmSpec,
+    network: Option<NetworkName>,
+    forwards: Vec<ForwardOption>,
+) -> anyhow::Result<()> {
+    if network.as_ref().is_some_and(|name| name.as_str() == "none") {
+        if !forwards.is_empty() {
+            return Err(usage("a VM without a network has no ports to forward"));
+        }
+        spec.nics.clear();
+        return Ok(());
+    }
+    if let Some(network) = network {
+        let ssh = PortForward {
+            protocol: berth_types::Protocol::default(),
+            host_address: std::net::Ipv4Addr::LOCALHOST,
+            host_port: None,
+            guest_port: SSH_PORT,
+        };
+        let nic = NicSpec {
+            network,
+            mac: None,
+            forwards: BTreeMap::from([(name("ssh")?, ssh)]),
+        };
+        spec.nics.insert(name("lan")?, nic);
+    }
+    if forwards.is_empty() {
+        return Ok(());
+    }
+    let nic = match spec.nics.first_entry() {
+        Some(nic) => nic.into_mut(),
+        None => spec.nics.entry(name("lan")?).or_default(),
+    };
+    for ForwardOption(forward) in forwards {
+        let key = name(&format!("port-{}", forward.guest_port))?;
+        nic.forwards.insert(key, forward);
+    }
+    Ok(())
+}
+
+fn name(text: &str) -> anyhow::Result<Name> {
+    text.parse().context("a name that berth chose")
+}
+
+fn cloud_init(
+    spec: &mut VmSpec,
+    user: Option<Name>,
+    ssh_keys: &[String],
+    user_data: Option<std::path::PathBuf>,
+) -> anyhow::Result<()> {
+    let cloud_init: &mut CloudInitSpec = spec.cloud_init.get_or_insert_default();
+    cloud_init.user = user.or(cloud_init.user.take());
+    for key in ssh_keys {
+        let keys = public_keys(key)?;
+        cloud_init.ssh_authorized_keys.extend(keys);
+    }
+    if let Some(path) = user_data {
+        cloud_init.user_data = Some(parse::read(&path, MAX_USER_DATA)?);
+    }
+    Ok(())
+}
+
+/// Reads public keys from a `.pub` file. No other file is opened, so a private key that is named
+/// by mistake is not even read.
+fn public_keys(path: &str) -> anyhow::Result<Vec<String>> {
+    if !path.ends_with(".pub") {
+        return Err(usage(format!(
+            "--ssh-key takes the file of a public key, such as {path}.pub; {path} was not read"
+        )));
+    }
+    let text = parse::read(Path::new(path), MAX_USER_DATA)?;
+    if text.contains("PRIVATE KEY") {
+        return Err(usage(format!("{path} holds a private key")));
+    }
+    let keys: Vec<_> = text
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .map(str::to_owned)
+        .collect();
+    if keys.is_empty() {
+        return Err(usage(format!("{path} holds no public key")));
+    }
+    Ok(keys)
+}
+
+/// Adds the limit of its life to a spec, which every sandbox needs.
+pub fn live_for(spec: &mut VmSpec, class: Option<VmClass>, ttl: Option<Duration>) {
+    spec.class = class.unwrap_or(spec.class);
+    spec.ttl_seconds = ttl.map(|ttl| ttl.as_secs()).or(spec.ttl_seconds);
+}
+
+#[cfg(test)]
+mod tests {
+    use berth_spec::validate;
+    use clap::Parser;
+    use serde_json::json;
+
+    use super::*;
+
+    #[derive(Parser)]
+    struct Line {
+        #[command(flatten)]
+        options: SpecOptions,
+    }
+
+    fn build(image: Option<&str>, args: &[&str]) -> anyhow::Result<VmSpec> {
+        let line = Line::try_parse_from([&["vm"], args].concat())?;
+        let image = image.map(|image| image.parse().unwrap());
+        line.options.spec(&"web".parse().unwrap(), image)
+    }
+
+    fn spec(image: Option<&str>, args: &[&str]) -> VmSpec {
+        let spec = build(image, args).unwrap();
+        assert_eq!(validate(&spec), Ok(()));
+        spec
+    }
+
+    #[test]
+    fn a_vm_without_options_is_the_default() {
+        assert_eq!(spec(None, &[]), VmSpec::default());
+    }
+
+    #[test]
+    fn a_vm_with_an_image_can_be_reached_and_knows_its_name() {
+        let json = serde_json::to_value(spec(Some("debian-13"), &["--disk", "20G"])).unwrap();
+        assert_eq!(
+            json["disks"]["root"]["source"],
+            json!({ "image": "debian-13" })
+        );
+        assert_eq!(json["disks"]["root"]["size"], 20);
+        assert_eq!(json["nics"]["lan"]["network"], "user");
+        assert_eq!(json["nics"]["lan"]["forwards"]["ssh"]["guestPort"], 22);
+        assert_eq!(json["cloudInit"]["hostname"], "web");
+    }
+
+    #[test]
+    fn disks_come_from_nothing_from_a_volume_or_from_an_image() {
+        let args = ["--disk", "data=1T", "--disk", "old=volume:backup"];
+        let spec = spec(Some("debian-13"), &args);
+        let disk = |name: &str| spec.disks[&name.parse::<Name>().unwrap()].clone();
+        assert_eq!(disk("data").source, DiskSource::Blank);
+        assert_eq!(disk("data").size, Some(GiB(1024)));
+        let backup = DiskSource::Volume("backup".parse().unwrap());
+        assert_eq!((disk("old").source, disk("old").size), (backup, None));
+        assert!(build(None, &["--disk", "20G"]).is_err());
+        assert!(build(None, &["--disk", "data=tape:x"]).is_err());
+    }
+
+    #[test]
+    fn ports_are_forwarded_from_the_loopback_address_unless_asked() {
+        let args = ["--forward", "8080:80", "--forward", "0.0.0.0:53:53"];
+        let vm = spec(
+            Some("debian-13"),
+            &[&args[..], &["--forward", "443"]].concat(),
+        );
+        let forwards: Vec<_> = vm
+            .forwards()
+            .map(|(_, name, f)| {
+                format!(
+                    "{name} {} {:?} {}",
+                    f.host_address, f.host_port, f.guest_port
+                )
+            })
+            .collect();
+        assert_eq!(
+            forwards,
+            [
+                "port-443 127.0.0.1 None 443",
+                "port-53 0.0.0.0 Some(53) 53",
+                "port-80 127.0.0.1 Some(8080) 80",
+                "ssh 127.0.0.1 None 22",
+            ]
+        );
+        for bad in ["", "0", "x:80", "80:", "::1:80:80", "70000"] {
+            assert!(build(None, &["--forward", bad]).is_err(), "{bad}");
+        }
+        assert!(
+            spec(Some("debian-13"), &["--network", "none"])
+                .nics
+                .is_empty()
+        );
+        assert!(build(None, &["--network", "none", "--forward", "80"]).is_err());
+    }
+
+    #[test]
+    fn options_win_over_the_file_and_leave_the_rest() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("spec.json");
+        let text = json!({ "cpu": { "vcpus": 8 }, "memory": { "mib": 512 } });
+        std::fs::write(&file, text.to_string()).unwrap();
+        let args = ["--file", file.to_str().unwrap(), "--memory", "1G"];
+        let spec = spec(None, &args);
+        assert_eq!((spec.cpu.vcpus, spec.memory.mib), (8, MiB(1024)));
+        assert!(spec.nics.is_empty());
+    }
+
+    #[test]
+    fn placement_has_one_target() {
+        let target = |args: &[&str]| spec(None, args).placement.target;
+        let name = |name: &str| name.parse::<Name>().unwrap();
+        assert_eq!(
+            target(&["--on", "attic"]),
+            PlacementTarget::Node(name("attic"))
+        );
+        assert_eq!(
+            target(&["--pool", "fast"]),
+            PlacementTarget::Pool(name("fast"))
+        );
+        assert_eq!(target(&["--somewhere"]), PlacementTarget::Auto);
+        assert!(build(None, &["--on", "attic", "--somewhere"]).is_err());
+        let spec = spec(None, &["--require", "disk=nvme"]);
+        assert_eq!(spec.placement.require.node_labels.0.len(), 1);
+    }
+
+    #[test]
+    fn only_a_public_key_is_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let write = |name: &str, text: &str| {
+            let path = dir.path().join(name);
+            std::fs::write(&path, text).unwrap();
+            path.to_str().unwrap().to_owned()
+        };
+        let good = write("id.pub", "# mine\nssh-ed25519 AAAA me\n");
+        let args = ["--ssh-key", &good, "--user", "ana"];
+        let cloud_init = spec(None, &args).cloud_init.unwrap();
+        assert_eq!(cloud_init.ssh_authorized_keys, ["ssh-ed25519 AAAA me"]);
+        assert_eq!(cloud_init.user, Some("ana".parse().unwrap()));
+
+        let secret = "-----BEGIN OPENSSH PRIVATE KEY-----\n";
+        for path in [
+            write("id", secret),
+            write("fake.pub", secret),
+            write("empty.pub", ""),
+        ] {
+            let error = build(None, &["--ssh-key", &path]).unwrap_err();
+            assert!(error.is::<crate::exit::Usage>(), "{error}");
+        }
+        let missing = dir.path().join("never-opened");
+        let error = build(None, &["--ssh-key", missing.to_str().unwrap()]).unwrap_err();
+        assert!(error.to_string().contains("was not read"), "{error}");
+    }
+}

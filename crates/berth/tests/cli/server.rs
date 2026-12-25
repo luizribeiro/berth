@@ -2,7 +2,7 @@
 
 use std::{
     ffi::OsStr,
-    path::Path,
+    path::{Path, PathBuf},
     process::{Output, Stdio},
     sync::{Arc, Mutex},
 };
@@ -11,7 +11,7 @@ use berth_api::{Method, OPS, OpSpec, Problem, ProblemCode};
 use berth_transport::{Listener, ServerLimits, UnixTransport, serve};
 use bytes::Bytes;
 use http::{Request, Response};
-use http_body_util::Full;
+use http_body_util::{BodyExt, Full};
 use hyper::{body::Incoming, service::service_fn};
 use serde::Serialize;
 use serde_json::Value;
@@ -26,9 +26,14 @@ pub struct Seen {
     pub op: &'static OpSpec,
     /// Decoded, as pairs.
     pub query: Vec<(String, String)>,
+    pub body: Bytes,
 }
 
 impl Seen {
+    pub fn json(&self) -> Value {
+        serde_json::from_slice(&self.body).unwrap()
+    }
+
     pub fn query(&self, name: &str) -> Option<&str> {
         let found = self.query.iter().find(|(key, _)| key == name);
         found.map(|(_, value)| value.as_str())
@@ -87,6 +92,16 @@ impl Node {
             let never = std::future::pending();
             serve(&listener, service, ServerLimits::default(), never).await;
         });
+    }
+
+    pub fn path(&self, name: &str) -> PathBuf {
+        self.dir.path().join(name)
+    }
+
+    pub fn write(&self, name: &str, text: &str) -> String {
+        let path = self.path(name);
+        std::fs::write(&path, text).unwrap();
+        path.to_str().unwrap().to_owned()
     }
 
     /// Every request so far.
@@ -184,11 +199,13 @@ async fn handle(
     log: Arc<Mutex<Vec<Seen>>>,
     request: Request<Incoming>,
 ) -> Result<Response<Full<Bytes>>, std::io::Error> {
-    let (head, _) = request.into_parts();
+    let (head, body) = request.into_parts();
+    let body = body.collect().await.map_err(std::io::Error::other)?;
     let query = head.uri.query().unwrap_or_default();
     let seen = Seen {
         op: operation(&head.method, head.uri.path()),
         query: serde_urlencoded::from_str(query).unwrap(),
+        body: body.to_bytes(),
     };
     log.lock().unwrap().push(seen.clone());
     match script(&seen) {
