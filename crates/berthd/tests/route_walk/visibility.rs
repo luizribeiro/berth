@@ -1,0 +1,339 @@
+//! What somebody hears about things that are none of their business.
+
+use berth_api::{List, OpScope, Operation, PayloadKind, Verdict, Vm, ops};
+use berth_auth::{DenyCode, PolicySpec, Principal};
+use berth_service::FleetService as _;
+use http::StatusCode;
+use serde_json::{Value, json};
+
+use crate::fakes::SECRET;
+use crate::world::{Caller, World, acl, name, request, root, user};
+
+/// The answer without what every answer has of its own.
+fn text(mut body: Value) -> String {
+    body.as_object_mut().unwrap().remove("requestId");
+    body.to_string()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_foreign_object_looks_like_none() {
+    let world = World::new().await;
+    let web = world.vm("web").await;
+    world.fleet.put(
+        "secret",
+        &PolicySpec::Grant {
+            spec: Box::new(serde_json::from_value(json!({ "project": "lab" })).unwrap()),
+            resolved: berth_auth::GrantResolved {
+                creator: berth_auth::Creator::Subject(user("alice")),
+                bound: [].into(),
+                images: [].into(),
+            },
+        },
+    );
+    let id = &web.metadata.id;
+    let guess = "01900000-0000-7000-8000-00000000abcd";
+    let mut pairs = Vec::new();
+    for spec in berth_api::OPS {
+        let about_a_vm = spec.path_params.contains(&"vm") && spec.scope != OpScope::Local;
+        let is_stream = spec.reply == PayloadKind::Upgrade;
+        if !is_stream && (about_a_vm || spec.id == "vm.locate") {
+            let of = |vm: &str| {
+                let request = world.call(spec, &web);
+                let path = request.uri().to_string().replace(id.as_str(), vm);
+                let (mut parts, body) = request.into_parts();
+                parts.uri = path.parse().unwrap();
+                http::Request::from_parts(parts, body)
+            };
+            pairs.push((
+                *spec,
+                of(id),
+                of(guess),
+                vec![(id.clone(), guess.to_owned())],
+            ));
+            // By name in a project that the caller may not see into.
+            let path = |vm: &str| {
+                let path = world.call(spec, &web).uri().to_string();
+                let more = if path.contains('?') { '&' } else { '?' };
+                format!("{}{more}project=lab", path.replace(id.as_str(), vm))
+            };
+            let of = |vm: &str| {
+                let (mut parts, body) = world.call(spec, &web).into_parts();
+                parts.uri = path(vm).parse().unwrap();
+                http::Request::from_parts(parts, body)
+            };
+            pairs.push((
+                *spec,
+                of("web"),
+                of("other"),
+                vec![("web".into(), "other".into())],
+            ));
+        }
+    }
+    for op in [ops::GRANT_GET.spec, ops::GRANT_DELETE.spec] {
+        let of = |grant| {
+            request(
+                op.method.key(),
+                &format!("/v1/access/grants/{grant}"),
+                &Value::Null,
+            )
+        };
+        pairs.push((
+            op,
+            of("secret"),
+            of("absent"),
+            vec![("secret".into(), "absent".into())],
+        ));
+    }
+    for (spec, exists, absent, names) in pairs {
+        for caller in [Caller::ForeignOperator, Caller::Node] {
+            let there = world.ask(caller, spec, exists.clone()).await;
+            let not = world.ask(caller, spec, absent.clone()).await;
+            assert_eq!(
+                there.status,
+                StatusCode::FORBIDDEN,
+                "{} {}",
+                spec.id,
+                there.body
+            );
+            assert_eq!(
+                not.status,
+                StatusCode::FORBIDDEN,
+                "{} {}",
+                spec.id,
+                not.body
+            );
+            let mut there = text(there.body);
+            for (from, to) in &names {
+                there = there.replace(from, to);
+            }
+            assert_eq!(there, text(not.body), "{caller:?} {}", spec.id);
+        }
+        // Whoever may look is told.
+        let not = world.ask(Caller::Admin, spec, absent).await;
+        assert_eq!(
+            not.status,
+            StatusCode::NOT_FOUND,
+            "{} {}",
+            spec.id,
+            not.body
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_list_has_only_what_the_caller_may_read() {
+    let world = World::new().await;
+    let web = world.vm("web").await;
+    let vms = async |caller| {
+        let request = request("GET", "/v1/vms", &Value::Null);
+        let answer = world.ask(caller, ops::VM_LIST.spec, request).await;
+        assert_eq!(answer.status, StatusCode::OK, "{caller:?} {}", answer.body);
+        serde_json::from_value::<List<Vm>>(answer.body)
+            .unwrap()
+            .items
+    };
+    let operations = async |caller| {
+        let request = request("GET", "/v1/operations", &Value::Null);
+        let answer = world.ask(caller, ops::OPERATION_LIST.spec, request).await;
+        serde_json::from_value::<List<Operation>>(answer.body)
+            .unwrap()
+            .items
+    };
+    for (caller, sees) in [
+        (Caller::Root, true),
+        (Caller::Admin, true),
+        (Caller::Viewer, true),
+        (Caller::Ceiling, true),
+        (Caller::ForeignOperator, false),
+        (Caller::Service, true),
+        (Caller::Node, false),
+    ] {
+        assert_eq!(vms(caller).await.len(), usize::from(sees), "{caller:?}");
+        assert_eq!(operations(caller).await.is_empty(), !sees, "{caller:?}");
+    }
+    // User data is for those who could change it.
+    let path = format!("/v1/vms/{}", web.metadata.id);
+    for (caller, sees) in [
+        (Caller::Admin, true),
+        (Caller::Viewer, false),
+        (Caller::Ceiling, false),
+        (Caller::LocalViewer, false),
+    ] {
+        let get = request("GET", &path, &Value::Null);
+        let answer = world.ask(caller, ops::VM_GET.spec, get).await;
+        assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
+        assert_eq!(answer.body.to_string().contains(SECRET), sees, "{caller:?}");
+        let listed = serde_json::to_string(&vms(caller).await).unwrap();
+        assert_eq!(listed.contains(SECRET), sees, "{caller:?}");
+    }
+    // Another project than the one that is asked for.
+    let request = request("GET", "/v1/vms?project=yard", &Value::Null);
+    let answer = world.send(root(), request).await;
+    assert_eq!(answer.body["items"], json!([]));
+}
+
+/// A role can cover one VM, and then nothing else of its project.
+#[tokio::test(flavor = "multi_thread")]
+async fn rights_on_one_vm_are_about_that_vm() {
+    let world = World::new().await;
+    let (web, db) = (world.vm("web").await, world.vm("db").await);
+    let path = format!("/vms/{}", web.metadata.id);
+    world
+        .fleet
+        .put("oscar-web", &acl(&path, user("oscar"), "viewer"));
+    let get = async |vm: &Vm| {
+        let call = world.call(ops::VM_GET.spec, vm);
+        world
+            .ask(Caller::ForeignOperator, ops::VM_GET.spec, call)
+            .await
+            .status
+    };
+    assert_eq!(get(&web).await, StatusCode::OK);
+    assert_eq!(get(&db).await, StatusCode::FORBIDDEN);
+    let start = world.call(ops::VM_START.spec, &web);
+    let start = world
+        .ask(Caller::ForeignOperator, ops::VM_START.spec, start)
+        .await;
+    assert_eq!(start.status, StatusCode::FORBIDDEN);
+}
+
+/// What a spec names has to be allowed as well.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_vm_needs_rights_on_all_that_it_uses() {
+    let world = World::new().await;
+    let create = async |spec: Value| {
+        let id = berth_types::VmId::new(world.deps.clock.now(), rand::random());
+        let body = json!({
+            "id": id, "name": format!("vm-{}", rand::random::<u16>()), "project": "yard",
+            "spec": spec,
+        });
+        let op = ops::VM_CREATE.spec;
+        let answer = world.ask(
+            Caller::ForeignOperator,
+            op,
+            request("POST", "/v1/vms", &body),
+        );
+        answer.await
+    };
+    let open = json!({ "nics": { "web": { "forwards": {
+        "http": { "guestPort": 80, "hostAddress": "0.0.0.0" },
+    } } } });
+    let refused = create(open.clone()).await;
+    assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.body);
+    // Rights in a project say nothing about the nodes and what they have.
+    let here = json!({ "memory": { "mib": 128 }, "placement": { "target": { "node": "home" } } });
+    let disk = json!({ "disks": { "root": { "source": "blank", "size": 1 } } });
+    for needs_more in [here.clone(), disk] {
+        let refused = create(needs_more).await;
+        assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.body);
+    }
+    world.fleet.put(
+        "oscar-nodes",
+        &acl("/nodes/home", user("oscar"), "operator"),
+    );
+    let made = create(here).await;
+    assert_eq!(made.status, StatusCode::ACCEPTED, "{}", made.body);
+    let refused = create(open).await;
+    assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.body);
+}
+
+/// The policy that decides is the one of this moment.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_right_ends_with_the_change_that_takes_it() {
+    let world = World::new().await;
+    let web = world.vm("web").await;
+    let get = async |caller| {
+        let call = world.call(ops::VM_GET.spec, &web);
+        world.ask(caller, ops::VM_GET.spec, call).await.status
+    };
+    assert_eq!(get(Caller::Viewer).await, StatusCode::OK);
+    let delete = request("DELETE", "/v1/access/acl/vera", &Value::Null);
+    let deleted = world.send(root(), delete).await;
+    assert_eq!(deleted.status, StatusCode::NO_CONTENT, "{}", deleted.body);
+    assert_eq!(get(Caller::Viewer).await, StatusCode::FORBIDDEN);
+
+    // A token does no more than its owner, and nothing once that one is disabled.
+    assert_eq!(get(Caller::Token).await, StatusCode::OK);
+    let disabled = json!({ "spec": { "disabled": true } });
+    world.fleet.put(
+        "alices-yard",
+        &acl("/projects/yard", user("alice"), "viewer"),
+    );
+    world.fleet.apply(berth_fleet_core::RosterOp::DeletePolicy {
+        kind: berth_auth::PolicyKind::Acl,
+        name: name("alice"),
+    });
+    assert_eq!(get(Caller::Token).await, StatusCode::FORBIDDEN);
+    world.fleet.put("alice", &acl("/", user("alice"), "admin"));
+    assert_eq!(get(Caller::Token).await, StatusCode::OK);
+    world.fleet.put("oscar", &acl("/", user("oscar"), "admin"));
+    let put = request("PUT", "/v1/access/users/alice", &disabled);
+    let put = world.send(root(), put).await;
+    assert_eq!(put.status, StatusCode::OK, "{}", put.body);
+    for caller in [Caller::Token, Caller::Admin, Caller::Ceiling] {
+        assert_eq!(get(caller).await, StatusCode::FORBIDDEN, "{caller:?}");
+    }
+}
+
+/// The log says who did what, also when a service finds the reason to refuse.
+#[tokio::test(flavor = "multi_thread")]
+async fn every_decision_is_in_the_log() {
+    let world = World::new().await;
+    let web = world.vm("web").await;
+    let guest = world.guest_is(&web).await;
+    let stop = world.call(ops::VM_STOP.spec, &web);
+    let refused = world.ask(Caller::Viewer, ops::VM_STOP.spec, stop).await;
+    assert_eq!(refused.status, StatusCode::FORBIDDEN);
+    let start = world.call(ops::VM_START.spec, &web);
+    let refused = world.send(guest, start).await;
+    assert_eq!(refused.status, StatusCode::FORBIDDEN);
+    // The last administrator, whom only the service knows to be the last one.
+    let last = request("DELETE", "/v1/access/acl/alice", &Value::Null);
+    let refused = world.send(root(), last).await;
+    assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.body);
+
+    let log = world.audit().await;
+    let of = |op: &str| {
+        let records = log.iter().filter(|record| record.op == op);
+        records.collect::<Vec<_>>()
+    };
+    let create = of("vm.create");
+    assert!(matches!(create[0].verdict, Verdict::Allow { .. }));
+    assert_eq!(create[0].target, "/projects/lab");
+    assert!(matches!(
+        create[0].principal,
+        Some(Principal::LocalAdmin { uid: 0, .. })
+    ));
+    let stop = of("vm.stop");
+    let [stop] = stop[..] else {
+        panic!("{stop:?}");
+    };
+    assert_eq!(
+        stop.verdict,
+        Verdict::Deny {
+            code: DenyCode::NoRole
+        }
+    );
+    assert!(stop.target.contains(&web.metadata.id));
+    assert!(stop.proof.is_some());
+    let Some(Principal::User { user, .. }) = &stop.principal else {
+        panic!("{stop:?}");
+    };
+    assert_eq!(user.as_str(), "vera");
+    let start = of("vm.start");
+    let Some(Principal::Workload(who)) = &start[0].principal else {
+        panic!("{start:?}");
+    };
+    // The chain says who made the guest.
+    assert_eq!(who.vm.to_string(), web.metadata.id);
+    let last = of("acl.delete");
+    let [allowed, refused] = last[..] else {
+        panic!("{last:?}");
+    };
+    assert!(matches!(allowed.verdict, Verdict::Allow { .. }));
+    let Verdict::Refused { reason } = &refused.verdict else {
+        panic!("{refused:?}");
+    };
+    assert!(reason.contains("administer"), "{reason}");
+    assert_eq!(world.fleet.roster().policy().acl.len(), 3);
+}

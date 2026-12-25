@@ -1,0 +1,402 @@
+//! Services of which a test decides what they say.
+
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::{Arc, Mutex},
+};
+
+use async_trait::async_trait;
+use berth_api::{
+    Applied, CloneVm, Event, EventQuery, Image, ImageSpec, ImageState, ImageStatus, Kind,
+    LeaseReply, LeaseRequest, LocateReply, LocateRequest, Metadata, Operation, PatchVm, Problem,
+    ProblemCode, PutRequest, PutVm, Quota, SelfInfo, SelfMetadata, SettleRequest, StoragePool,
+    StoragePoolSpec, UnleaseRequest, Vm, VmCreated, Volume, VolumeSpec,
+};
+use berth_auth::{Demand, Lease, Permit, Principal, Signed, Target, WorkloadId};
+use berth_fleet_core::{ImageFacts, VmRecord};
+use berth_service::{
+    BoxRead, DeleteOptions, GuestRefusals, ImageContent, ImageSource, ImportImage, PowerOptions,
+    PowerVerb, StorageService, StreamRequest, VmService, VmStream, WorkloadService, WriteOptions,
+};
+use berth_spec::{CloudInitSpec, ImageRef};
+use berth_transport::BoxIo;
+use berth_types::{
+    Generation, GuestMetadata, ImageFormat, Incarnation, Labels, Name, NodeId, OperationId, Sha256,
+    UnixMillis, VmId, VmRef, VolumeRef,
+};
+use tokio::sync::{mpsc, watch};
+
+/// Knows one guest.
+#[derive(Default)]
+pub struct OneGuest(pub Mutex<Option<WorkloadId>>);
+
+fn unsupported<T>() -> Result<T, Problem> {
+    Err(Problem::not_implemented("this fake"))
+}
+
+#[async_trait]
+impl WorkloadService for OneGuest {
+    async fn attach(&self, _vm: VmId, _incarnation: Incarnation, _conn: BoxIo) {}
+
+    async fn identity(&self, vm: VmId, incarnation: Incarnation) -> Result<WorkloadId, Problem> {
+        let guest = self.0.lock().unwrap().clone();
+        let guest = guest.filter(|who| (who.vm, who.incarnation) == (vm, incarnation));
+        guest.ok_or_else(|| Problem::new(ProblemCode::Unauthenticated, "the VM is gone"))
+    }
+
+    async fn refused(&self, _refusals: GuestRefusals) -> Result<(), Problem> {
+        Ok(())
+    }
+
+    async fn self_info(&self, permit: &Permit) -> Result<SelfInfo, Problem> {
+        permit.require("self.get")?;
+        unsupported()
+    }
+
+    async fn metadata(&self, permit: &Permit) -> Result<SelfMetadata, Problem> {
+        permit.require("self.metadata")?;
+        unsupported()
+    }
+
+    async fn quota(&self, permit: &Permit) -> Result<Quota, Problem> {
+        permit.require("self.quota")?;
+        unsupported()
+    }
+
+    async fn ready(&self, permit: &Permit) -> Result<(), Problem> {
+        permit.require("self.ready")?;
+        Ok(())
+    }
+
+    async fn delete_self(&self, permit: &Permit) -> Result<Operation, Problem> {
+        permit.require("self.delete")?;
+        unsupported()
+    }
+
+    async fn lease(
+        &self,
+        _who: &WorkloadId,
+        _grant: Option<&Name>,
+        _demand: &Demand,
+    ) -> Result<Signed<Lease>, Problem> {
+        unsupported()
+    }
+
+    async fn settle(&self, _record: Signed<VmRecord>) -> Result<(), Problem> {
+        Ok(())
+    }
+
+    async fn release(&self, _vm: VmId) -> Result<(), Problem> {
+        Ok(())
+    }
+
+    async fn grant_lease(
+        &self,
+        permit: &Permit,
+        _request: LeaseRequest,
+    ) -> Result<LeaseReply, Problem> {
+        permit.require("noderpc.lease")?;
+        unsupported()
+    }
+
+    async fn settle_lease(&self, permit: &Permit, _request: SettleRequest) -> Result<(), Problem> {
+        permit.require("noderpc.settle")?;
+        Ok(())
+    }
+
+    async fn end_lease(&self, permit: &Permit, _request: UnleaseRequest) -> Result<(), Problem> {
+        permit.require("noderpc.unlease")?;
+        Ok(())
+    }
+}
+
+/// The real VMs, each with a secret, and with streams that repeat what they get. The fake backend has
+/// no guest to talk to.
+pub struct Echo {
+    pub vms: Arc<dyn VmService>,
+    /// Streams that the guest has open.
+    pub open: watch::Sender<usize>,
+}
+
+/// In the user data of every VM, as whoever may see it reads it.
+pub const SECRET: &str = "password: secret";
+
+fn with_secret(mut vm: Vm) -> Vm {
+    let cloud_init = vm.spec.cloud_init.get_or_insert_default();
+    cloud_init.user_data = Some(SECRET.to_owned());
+    vm
+}
+
+#[async_trait]
+impl VmService for Echo {
+    async fn list(&self, principal: &Principal) -> Result<Vec<Vm>, Problem> {
+        let vms = self.vms.list(principal).await?;
+        Ok(vms.into_iter().map(with_secret).collect())
+    }
+
+    async fn target(&self, vm: &VmRef, project: &Name) -> Result<Target, Problem> {
+        self.vms.target(vm, project).await
+    }
+
+    async fn get(&self, permit: &Permit) -> Result<Vm, Problem> {
+        self.vms.get(permit).await.map(with_secret)
+    }
+
+    async fn put(
+        &self,
+        permit: &Permit,
+        vm: PutVm,
+        options: WriteOptions,
+    ) -> Result<Applied<Vm>, Problem> {
+        self.vms.put(permit, vm, options).await
+    }
+
+    async fn patch(
+        &self,
+        permit: &Permit,
+        patch: PatchVm,
+        options: WriteOptions,
+    ) -> Result<Applied<Vm>, Problem> {
+        self.vms.patch(permit, patch, options).await
+    }
+
+    async fn delete(&self, permit: &Permit, options: DeleteOptions) -> Result<Operation, Problem> {
+        self.vms.delete(permit, options).await
+    }
+
+    async fn power(
+        &self,
+        permit: &Permit,
+        verb: PowerVerb,
+        options: PowerOptions,
+    ) -> Result<Operation, Problem> {
+        self.vms.power(permit, verb, options).await
+    }
+
+    async fn unlock(&self, permit: &Permit) -> Result<Vm, Problem> {
+        self.vms.unlock(permit).await.map(with_secret)
+    }
+
+    async fn clone_vm(&self, permit: &Permit, clone: CloneVm) -> Result<VmCreated, Problem> {
+        self.vms.clone_vm(permit, clone).await
+    }
+
+    async fn stream(&self, permit: &Permit, request: StreamRequest) -> Result<VmStream, Problem> {
+        permit.require(match request {
+            StreamRequest::Console { .. } => "vm.console",
+            StreamRequest::Exec(_) => "vm.exec",
+            StreamRequest::Connect { .. } => "vm.connect",
+        })?;
+        let (input, mut said) = mpsc::channel(16);
+        let (answer, output) = mpsc::channel(16);
+        self.open.send_modify(|open| *open += 1);
+        let open = self.open.clone();
+        tokio::spawn(async move {
+            while let Some(frame) = said.recv().await {
+                if answer.send(frame).await.is_err() {
+                    break;
+                }
+            }
+            open.send_modify(|open| *open -= 1);
+        });
+        Ok(VmStream { input, output })
+    }
+
+    async fn operations(&self, principal: &Principal) -> Result<Vec<Operation>, Problem> {
+        self.vms.operations(principal).await
+    }
+
+    async fn operation_target(&self, operation: OperationId) -> Result<Target, Problem> {
+        self.vms.operation_target(operation).await
+    }
+
+    async fn operation(&self, permit: &Permit) -> Result<Operation, Problem> {
+        self.vms.operation(permit).await
+    }
+
+    async fn events(
+        &self,
+        principal: &Principal,
+        query: EventQuery,
+    ) -> Result<mpsc::Receiver<Event>, Problem> {
+        self.vms.events(principal, query).await
+    }
+
+    async fn records(&self) -> Result<Vec<Signed<VmRecord>>, Problem> {
+        self.vms.records().await
+    }
+
+    async fn held(&self, permit: &Permit, request: LocateRequest) -> Result<LocateReply, Problem> {
+        self.vms.held(permit, request).await
+    }
+}
+
+/// Knows images, and nothing else that storage does.
+#[derive(Default)]
+pub struct Pictures(Mutex<Vec<Image>>);
+
+fn picture(node: NodeId, called: Name, size: u64, used_by: Vec<VmId>) -> Image {
+    Image {
+        kind: Kind::Image,
+        metadata: Metadata {
+            id: called.to_string(),
+            name: called,
+            project: None,
+            labels: Labels::default(),
+            generation: Generation(1),
+            resource_version: "1".to_owned(),
+            managed_by: None,
+            created_at: UnixMillis(0),
+            owner: None,
+        },
+        spec: ImageSpec {
+            url: None,
+            sha256: Sha256::new([0; 32]),
+            format: ImageFormat::Raw,
+            arch: None,
+            storage: Name::default_storage(),
+        },
+        status: ImageStatus {
+            state: ImageState::Ready,
+            node,
+            size,
+            virtual_size: size,
+            imported_at: None,
+            used_by,
+        },
+    }
+}
+
+impl Pictures {
+    pub fn add(&self, node: NodeId, called: &str, used_by: Vec<VmId>) {
+        let image = picture(node, called.parse().unwrap(), 1, used_by);
+        self.0.lock().unwrap().push(image);
+    }
+}
+
+#[async_trait]
+impl StorageService for Pictures {
+    async fn image_target(&self, image: &ImageRef) -> Result<Target, Problem> {
+        match image {
+            ImageRef::Name(name) => Ok(Target::image(name.clone(), NodeId::new([0; 16]))),
+            ImageRef::Digest(_) => unsupported(),
+        }
+    }
+
+    async fn images(&self, _principal: &Principal) -> Result<Vec<Image>, Problem> {
+        Ok(self.0.lock().unwrap().clone())
+    }
+
+    async fn image(&self, permit: &Permit) -> Result<Image, Problem> {
+        permit.require("image.get")?;
+        Ok(self.0.lock().unwrap()[0].clone())
+    }
+
+    async fn put_image(
+        &self,
+        _permit: &Permit,
+        _image: PutRequest<ImageSpec>,
+        _options: WriteOptions,
+    ) -> Result<Applied<Image>, Problem> {
+        unsupported()
+    }
+
+    async fn import_image(
+        &self,
+        permit: &Permit,
+        _import: ImportImage,
+        mut bytes: BoxRead,
+        _options: WriteOptions,
+    ) -> Result<Image, Problem> {
+        permit.require("image.import")?;
+        let read = tokio::io::copy(&mut bytes, &mut tokio::io::sink()).await;
+        let size = read.map_err(|error| Problem::new(ProblemCode::Invalid, error.to_string()))?;
+        let called = "uploaded".parse().unwrap();
+        Ok(picture(NodeId::new([0; 16]), called, size, Vec::new()))
+    }
+
+    async fn delete_image(&self, _permit: &Permit, _options: WriteOptions) -> Result<(), Problem> {
+        unsupported()
+    }
+
+    async fn pin_images(&self, _names: &BTreeSet<Name>) -> Result<BTreeMap<Name, Sha256>, Problem> {
+        unsupported()
+    }
+
+    async fn ensure_image(
+        &self,
+        _image: &ImageRef,
+        _pin: Sha256,
+        _storage: &Name,
+        _sources: &[ImageSource],
+    ) -> Result<ImageFacts, Problem> {
+        unsupported()
+    }
+
+    async fn open_content(
+        &self,
+        _permit: &Permit,
+        _digest: &Sha256,
+        _name: Option<&Name>,
+    ) -> Result<ImageContent, Problem> {
+        unsupported()
+    }
+
+    async fn volume_target(&self, _volume: &VolumeRef, _project: &Name) -> Result<Target, Problem> {
+        unsupported()
+    }
+
+    async fn volumes(&self, _principal: &Principal) -> Result<Vec<Volume>, Problem> {
+        unsupported()
+    }
+
+    async fn volume(&self, _permit: &Permit) -> Result<Volume, Problem> {
+        unsupported()
+    }
+
+    async fn put_volume(
+        &self,
+        _permit: &Permit,
+        _volume: PutRequest<VolumeSpec>,
+        _options: WriteOptions,
+    ) -> Result<Applied<Volume>, Problem> {
+        unsupported()
+    }
+
+    async fn delete_volume(&self, _permit: &Permit, _options: WriteOptions) -> Result<(), Problem> {
+        unsupported()
+    }
+
+    async fn pool_target(&self, _pool: &Name) -> Result<Target, Problem> {
+        unsupported()
+    }
+
+    async fn pools(&self, _principal: &Principal) -> Result<Vec<StoragePool>, Problem> {
+        unsupported()
+    }
+
+    async fn pool(&self, _permit: &Permit) -> Result<StoragePool, Problem> {
+        unsupported()
+    }
+
+    async fn put_pool(
+        &self,
+        _permit: &Permit,
+        _pool: PutRequest<StoragePoolSpec>,
+        _options: WriteOptions,
+    ) -> Result<Applied<StoragePool>, Problem> {
+        unsupported()
+    }
+
+    async fn delete_pool(&self, _permit: &Permit, _options: WriteOptions) -> Result<(), Problem> {
+        unsupported()
+    }
+
+    async fn build_seed(
+        &self,
+        _metadata: &GuestMetadata,
+        _cloud_init: &CloudInitSpec,
+    ) -> Result<Vec<u8>, Problem> {
+        unsupported()
+    }
+}

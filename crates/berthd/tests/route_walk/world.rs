@@ -1,0 +1,632 @@
+//! One daemon in this process, in a fleet of two nodes with all kinds of callers.
+
+use std::{
+    collections::BTreeMap,
+    convert::Infallible,
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
+
+use berth_api::{
+    AuditRecord, List, OpScope, OpSpec, PROOF_HEADER, PayloadKind, Problem, ProblemCode, Vm,
+    VmCreated,
+};
+use berth_auth::{
+    AclSpec, BodyDigest, ChannelPrincipal, PolicySpec, ProjectSpec, RequestProof, RequestTarget,
+    Signed, Signer as _, SignerId, SoftwareKey, Subject, TokenRole, TokenSpec, UserSpec,
+    WorkloadId, headers_digest,
+};
+use berth_fleet_core::{Admitted, Assurance, InviteGrant, InviteKind, KeyGrant, KeyOwner};
+use berth_host::FakeEffects;
+use berth_hostfx::Paths;
+use berth_privd_proto::HostMode;
+use berth_service::{
+    Backend, Deps, FleetService as _, Late, NodeConfig, NodeIdentity, StorageService, SystemClock,
+    testing::{TestFleet, TestPlacement, key},
+};
+use berth_store::Store;
+use berth_transport::{Incoming, MemoryTransport, PeerIdentity, ServerLimits, send, serve_stream};
+use berth_types::{
+    Blake3, DeviceId, InviteId, Name, NodeId, Sha256, TokenId, UnixMillis, VmId, VmRef,
+};
+use berthd::{api::Api, wiring::services};
+use bytes::Bytes;
+use http::{HeaderMap, Method, Request, StatusCode};
+use http_body_util::{BodyExt, Full};
+use hyper::service::service_fn;
+use serde_json::{Value, json};
+use tempfile::TempDir;
+use tokio::sync::watch;
+
+use crate::fakes::{Echo, OneGuest};
+
+pub const ATTIC: u8 = 2;
+const ALICE: u8 = 20;
+const VERA: u8 = 21;
+const OSCAR: u8 = 22;
+/// A device of alice that may only look.
+const PHONE: u8 = 23;
+/// A token of alice that may only look.
+const CI: u8 = 24;
+const LOST: u8 = 25;
+pub const NOBODY: u8 = 99;
+
+/// The account of the converger. Nobody else in the tests has it.
+const CONVERGER: u32 = 4_000_000;
+
+pub struct World {
+    _root: TempDir,
+    pub deps: Deps,
+    pub fleet: Arc<TestFleet>,
+    pub guest: Arc<OneGuest>,
+    pub api: Mutex<Arc<Api>>,
+    pub attic: NodeId,
+}
+
+pub fn name(name: &str) -> Name {
+    name.parse().unwrap()
+}
+
+fn local(uid: u32) -> PeerIdentity {
+    PeerIdentity::Unix {
+        uid,
+        gid: uid,
+        pid: None,
+    }
+}
+
+/// Root administers every node.
+pub fn root() -> PeerIdentity {
+    local(0)
+}
+
+pub fn stranger() -> PeerIdentity {
+    local(CONVERGER + 1)
+}
+
+pub fn converger() -> PeerIdentity {
+    local(CONVERGER)
+}
+
+/// Vera's account on this node.
+pub fn local_vera() -> PeerIdentity {
+    local(CONVERGER + 2)
+}
+
+/// Everybody whose key or channel is good.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Caller {
+    Root,
+    Admin,
+    Viewer,
+    /// The device of an administrator, limited to looking.
+    Ceiling,
+    Token,
+    LocalViewer,
+    /// May do everything in the project `yard`. Everything in the walk is in `lab`.
+    ForeignOperator,
+    Service,
+    Node,
+    Guest,
+}
+
+impl Caller {
+    pub const ALL: [Self; 10] = [
+        Self::Root,
+        Self::Admin,
+        Self::Viewer,
+        Self::Ceiling,
+        Self::Token,
+        Self::LocalViewer,
+        Self::ForeignOperator,
+        Self::Service,
+        Self::Node,
+        Self::Guest,
+    ];
+
+    pub fn signer(self) -> Option<SignerId> {
+        let digest = |n: u8| key(n).public().digest();
+        let device = |n| Some(SignerId::Device(DeviceId::from_digest(&digest(n))));
+        match self {
+            Self::Admin => device(ALICE),
+            Self::Viewer => device(VERA),
+            Self::Ceiling => device(PHONE),
+            Self::ForeignOperator => device(OSCAR),
+            Self::Token => Some(SignerId::Token(TokenId::from_digest(&digest(CI)))),
+            Self::Node => Some(SignerId::Node(NodeId::from_digest(&digest(ATTIC)))),
+            Self::Root | Self::LocalViewer | Self::Service | Self::Guest => None,
+        }
+    }
+
+    pub fn key(self) -> Option<SoftwareKey> {
+        Some(key(match self {
+            Self::Admin => ALICE,
+            Self::Viewer => VERA,
+            Self::Ceiling => PHONE,
+            Self::ForeignOperator => OSCAR,
+            Self::Token => CI,
+            Self::Node => ATTIC,
+            Self::Root | Self::LocalViewer | Self::Service | Self::Guest => return None,
+        }))
+    }
+}
+
+pub fn acl(path: &str, subject: Subject, role: &str) -> PolicySpec {
+    PolicySpec::Acl(AclSpec {
+        path: path.parse().unwrap(),
+        subject,
+        role: name(role),
+        propagate: true,
+    })
+}
+
+pub fn user(user: &str) -> Subject {
+    Subject::User(name(user))
+}
+
+fn device(user: &str, called: &str, n: u8) -> KeyGrant {
+    KeyGrant {
+        name: name(called),
+        key: key(n).public(),
+        owner: KeyOwner::Device { user: name(user) },
+        assurance: Assurance::Software,
+        roles_ceiling: None,
+        not_after: None,
+    }
+}
+
+pub fn deps(root: &TempDir, config: NodeConfig) -> Deps {
+    let home = root.path().to_str().unwrap().to_owned();
+    let env = ["HOME", "XDG_RUNTIME_DIR"].map(|name| (name.to_owned(), home.clone()));
+    let paths = Paths::new(HostMode::User, None, &BTreeMap::from(env)).unwrap();
+    let own = SoftwareKey::generate(&mut rand::rng());
+    Deps {
+        store: Store::in_memory().unwrap(),
+        host: Arc::new(FakeEffects::new(paths).unwrap()),
+        clock: Arc::new(SystemClock::default()),
+        node: NodeIdentity {
+            id: NodeId::from_digest(&own.public().digest()),
+            name: name("home"),
+            signer: Arc::new(own),
+            transport_key: [1; 32],
+        },
+        config: Arc::new(config),
+        backend: Backend::Fake,
+        late: Late::default(),
+    }
+}
+
+pub fn directory() -> TempDir {
+    tempfile::Builder::new()
+        .prefix("berth-test-")
+        .tempdir_in("/tmp")
+        .unwrap()
+}
+
+pub fn request(method: &str, path: &str, body: &Value) -> Request<Bytes> {
+    let body = if body.is_null() {
+        Bytes::new()
+    } else {
+        body.to_string().into()
+    };
+    let mut request = Request::new(body);
+    *request.method_mut() = Method::from_bytes(method.as_bytes()).unwrap();
+    *request.uri_mut() = path.parse().unwrap();
+    request
+}
+
+/// Whether another part of berth has to be written first. What does not exist does nothing for
+/// anybody.
+pub fn is_unwritten(answer: &Answer) -> bool {
+    code(&answer.body) == Some(ProblemCode::NotImplemented)
+}
+
+pub fn code(body: &Value) -> Option<ProblemCode> {
+    let problem = serde_json::from_value::<Problem>(body.clone()).ok()?;
+    Some(problem.code)
+}
+
+pub struct Answer {
+    pub status: StatusCode,
+    pub headers: HeaderMap,
+    pub body: Value,
+}
+
+impl World {
+    pub async fn new() -> Self {
+        Self::with(NodeConfig::default()).await
+    }
+
+    pub async fn with(config: NodeConfig) -> Self {
+        Self::build(config, None).await
+    }
+
+    pub async fn build(config: NodeConfig, storage: Option<Arc<dyn StorageService>>) -> Self {
+        let root = directory();
+        let deps = deps(&root, config);
+        let fleet = TestFleet::new(&deps);
+        let guest = Arc::new(OneGuest::default());
+        let (mut services, _) = services(&deps, Arc::new(MemoryTransport::default()))
+            .await
+            .unwrap();
+        services.vms = Arc::new(Echo {
+            vms: services.vms,
+            open: watch::Sender::new(0),
+        });
+        services.fleet = fleet.clone();
+        services.placement = Arc::new(TestPlacement(deps.clone()));
+        services.access = berth_access::with_converger(deps.clone(), CONVERGER);
+        services.workload = guest.clone();
+        services.storage = storage.unwrap_or(services.storage);
+        deps.late.fill(services);
+        let api = Arc::new(Api::new(deps.clone()).await.unwrap());
+        let attic = fleet.add_node("attic", ATTIC);
+        let world = Self {
+            _root: root,
+            deps,
+            fleet,
+            guest,
+            api: Mutex::new(api),
+            attic,
+        };
+        world.populate();
+        world
+    }
+
+    fn populate(&self) {
+        let fleet = &self.fleet;
+        for project in ["default", "lab", "yard"] {
+            fleet.put(project, &PolicySpec::Project(ProjectSpec::default()));
+        }
+        for (called, device_name, n) in [
+            ("alice", "alice-laptop", ALICE),
+            ("vera", "vera-laptop", VERA),
+            ("oscar", "oscar-laptop", OSCAR),
+        ] {
+            let mut spec = UserSpec::default();
+            if let ("vera", PeerIdentity::Unix { uid, .. }) = (called, local_vera()) {
+                spec.local_uids.insert(name("home"), uid);
+            }
+            fleet.put(called, &PolicySpec::User(spec));
+            fleet.add_key(device(called, device_name, n));
+        }
+        fleet.put("alice", &acl("/", user("alice"), "admin"));
+        fleet.put("vera", &acl("/", user("vera"), "viewer"));
+        fleet.put("oscar", &acl("/projects/yard", user("oscar"), "operator"));
+        fleet.add_key(KeyGrant {
+            roles_ceiling: Some(name("viewer")),
+            ..device("alice", "alice-phone", PHONE)
+        });
+        fleet.add_key(KeyGrant {
+            owner: KeyOwner::Token {
+                user: name("alice"),
+            },
+            ..device("alice", "ci", CI)
+        });
+        fleet.put(
+            "ci",
+            &PolicySpec::Token(TokenSpec {
+                owner: name("alice"),
+                public_key: key(CI).public(),
+                roles: vec![TokenRole {
+                    path: "/".parse().unwrap(),
+                    role: name("viewer"),
+                    propagate: true,
+                }],
+                expires_at: None,
+            }),
+        );
+        let lost = device("alice", "lost", LOST);
+        let id = lost.id();
+        fleet.add_key(lost);
+        fleet.apply(berth_fleet_core::RosterOp::RevokeKey { id });
+    }
+
+    pub fn me(&self) -> NodeId {
+        self.deps.node.id
+    }
+
+    /// Like a new process with the same state.
+    pub async fn restart(&self) {
+        let api = Arc::new(Api::new(self.deps.clone()).await.unwrap());
+        *self.api.lock().unwrap() = api;
+    }
+
+    pub async fn vm(&self, called: &str) -> Vm {
+        self.vm_in("lab", called).await
+    }
+
+    pub async fn vm_in(&self, project: &str, called: &str) -> Vm {
+        let body = json!({
+            "name": called,
+            "project": project,
+            "spec": { "memory": { "mib": 128 } },
+        });
+        let answer = self.send(root(), request("POST", "/v1/vms", &body)).await;
+        assert_eq!(answer.status, StatusCode::ACCEPTED, "{}", answer.body);
+        let created: VmCreated = serde_json::from_value(answer.body).unwrap();
+        self.idle(&created.vm).await
+    }
+
+    /// The VM once no operation runs on it.
+    pub async fn idle(&self, vm: &Vm) -> Vm {
+        let path = format!("/v1/vms/{}", vm.metadata.id);
+        for _ in 0..1000 {
+            let answer = self.send(root(), request("GET", &path, &Value::Null)).await;
+            let vm: Vm = serde_json::from_value(answer.body).unwrap();
+            if vm.status.lock.is_none() {
+                return vm;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        panic!("the VM stays locked");
+    }
+
+    pub async fn guest_is(&self, vm: &Vm) -> PeerIdentity {
+        let id: VmId = vm.metadata.id.parse().unwrap();
+        let incarnation = vm.status.incarnation.unwrap();
+        let vms = self.deps.late.vms().unwrap();
+        let target = vms.target(&VmRef::Id(id), &name("lab")).await.unwrap();
+        *self.guest.0.lock().unwrap() = Some(WorkloadId {
+            vm: id,
+            incarnation,
+            node: self.me(),
+            project: name("lab"),
+            chain: target.chain.unwrap(),
+        });
+        PeerIdentity::Guest {
+            vm: id,
+            incarnation,
+        }
+    }
+
+    pub fn peer(&self, caller: Caller) -> PeerIdentity {
+        match caller {
+            Caller::Root => root(),
+            Caller::LocalViewer => local_vera(),
+            Caller::Service => converger(),
+            Caller::Guest => {
+                let guest = self.guest.0.lock().unwrap().clone().unwrap();
+                PeerIdentity::Guest {
+                    vm: guest.vm,
+                    incarnation: guest.incarnation,
+                }
+            }
+            Caller::Node => PeerIdentity::Endpoint {
+                key: [ATTIC; 32],
+                admitted: Admitted::Node(self.attic),
+            },
+            _ => PeerIdentity::Memory,
+        }
+    }
+
+    /// What a client would sign for this request.
+    pub fn proof(&self, signer: SignerId, spec: &OpSpec, request: &Request<Bytes>) -> RequestProof {
+        let headers: Vec<_> = (request.headers().iter())
+            .map(|(name, value)| (name.as_str(), value.as_bytes()))
+            .collect();
+        let now = self.deps.clock.now();
+        let via = self.me();
+        let body = request.body();
+        RequestProof {
+            fleet: self.fleet.roster().fleet_id(),
+            signer,
+            on_behalf: None,
+            target: match spec.scope {
+                OpScope::Place => RequestTarget::Place {
+                    via,
+                    nodes: vec![via],
+                },
+                OpScope::Fanout => RequestTarget::Fanout {
+                    // A node only passes on what somebody asked it.
+                    via: match signer {
+                        SignerId::Node(node) => node,
+                        _ => via,
+                    },
+                },
+                _ => RequestTarget::Node(via),
+            },
+            method: request.method().to_string(),
+            path_and_query: request.uri().path_and_query().unwrap().to_string(),
+            headers: headers_digest(&headers),
+            body: if spec.body == PayloadKind::Bytes {
+                BodyDigest::Streamed(Sha256::new([0; 32]))
+            } else if body.is_empty() {
+                BodyDigest::Empty
+            } else {
+                BodyDigest::Blake3(Blake3::of(body))
+            },
+            nonce: rand::random(),
+            iat: now,
+            exp: UnixMillis(now.0 + 10_000),
+            roster_head: None,
+        }
+    }
+
+    pub async fn ask(&self, caller: Caller, spec: &OpSpec, mut request: Request<Bytes>) -> Answer {
+        if let (Some(signer), Some(key)) = (caller.signer(), caller.key()) {
+            let proof = self.proof(signer, spec, &request);
+            present(&mut request, &proof, &key);
+        }
+        let since = Instant::now();
+        loop {
+            let answer = self.send(self.peer(caller), request.clone()).await;
+            // The walk has more questions than a guest may ask at once.
+            let may_pass =
+                caller == Caller::Guest && answer.status == StatusCode::TOO_MANY_REQUESTS;
+            if !may_pass || since.elapsed() > Duration::from_secs(10) {
+                return answer;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+
+    pub async fn send(&self, peer: PeerIdentity, request: Request<Bytes>) -> Answer {
+        let reply = send(self.connect(peer), request.map(Full::new))
+            .await
+            .unwrap();
+        let (parts, body) = reply.into_parts();
+        // A stream of events has no end.
+        let is_json = (parts.headers.get(http::header::CONTENT_TYPE))
+            .is_some_and(|kind| kind.to_str().unwrap().ends_with("json"));
+        let is_endless = (parts.headers.get(http::header::CONTENT_TYPE))
+            .is_some_and(|kind| kind == "application/x-ndjson");
+        let body = if is_json && !is_endless {
+            body.collect().await.unwrap().to_bytes()
+        } else {
+            Bytes::new()
+        };
+        Answer {
+            status: parts.status,
+            headers: parts.headers,
+            body: serde_json::from_slice(&body).unwrap_or_default(),
+        }
+    }
+
+    pub fn connect(&self, peer: PeerIdentity) -> berth_transport::BoxIo {
+        let (ours, theirs) = tokio::io::duplex(1 << 16);
+        let api = self.api.lock().unwrap().clone();
+        let service = service_fn(move |request| {
+            let api = api.clone();
+            async move { Ok::<_, Infallible>(api.respond(request).await) }
+        });
+        let incoming = Incoming {
+            io: Box::new(theirs),
+            peer,
+        };
+        tokio::spawn(async move {
+            let forever = std::future::pending();
+            serve_stream(incoming, service, ServerLimits::default(), forever).await;
+        });
+        Box::new(ours)
+    }
+
+    pub async fn audit(&self) -> Vec<AuditRecord> {
+        let request = request("GET", "/v1/audit", &Value::Null);
+        let answer = self.send(root(), request).await;
+        assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
+        let list: List<AuditRecord> = serde_json::from_value(answer.body).unwrap();
+        list.items
+    }
+
+    /// A request that is well formed for the operation, about the VM and the project `lab`.
+    pub fn call(&self, spec: &OpSpec, vm: &Vm) -> Request<Bytes> {
+        let digest = "0".repeat(64);
+        let operation = "01900000-0000-7000-8000-000000000000";
+        let revoked = SignerId::Device(DeviceId::from_digest(&key(NOBODY).public().digest()));
+        let revoked = revoked.to_string();
+        let invite = InviteId::from_digest(&Blake3::of(b"some")).to_string();
+        let mut path = (spec.path_params.iter()).fold(spec.path.to_owned(), |path, name| {
+            let value = match *name {
+                "sha256" => &digest,
+                "operation" => operation,
+                "invite" => &invite,
+                "node" => "home",
+                "key" => &revoked,
+                "vm" => &vm.metadata.id,
+                _ => "some",
+            };
+            path.replace(&format!("{{{name}}}"), value)
+        });
+        path.push_str(match spec.id {
+            "volume.get" | "volume.put" | "volume.delete" => "?project=lab",
+            "vm.exec" => "?request=%7B%22argv%22%3A%5B%22true%22%5D%7D",
+            "vm.connect" => "?port=22",
+            "access.effective" => "?path=/projects/lab",
+            "image.import" => {
+                "?format=raw&sha256=0000000000000000000000000000000000000000000000000000000000000000"
+            }
+            _ => "",
+        });
+        let body = self.body(spec);
+        let mut request = request(spec.method.key(), &path, &body);
+        if spec.reply == PayloadKind::Upgrade {
+            let headers = request.headers_mut();
+            for (name, value) in [
+                ("connection", "Upgrade"),
+                ("upgrade", "websocket"),
+                ("sec-websocket-version", "13"),
+                ("sec-websocket-key", "dGhlIHNhbXBsZSBub25jZQ=="),
+            ] {
+                headers.insert(name, value.parse().unwrap());
+            }
+        }
+        request
+    }
+
+    fn body(&self, spec: &OpSpec) -> Value {
+        let digest = "0".repeat(64);
+        let spec_of = |spec: Value| json!({ "spec": spec });
+        match spec.id {
+            "vm.create" => json!({ "name": "new", "project": "lab", "spec": {} }),
+            "sandbox.run" => json!({
+                "name": "new", "project": "lab", "image": "debian", "ttlSeconds": 60,
+                "spec": { "disks": { "root": { "source": { "image": "debian" }, "size": 1 } } },
+            }),
+            "vm.put" => spec_of(json!({})),
+            "vm.patch" => spec_of(json!({ "cpu": { "vcpus": 2 } })),
+            "vm.clone" => json!({ "name": "copy" }),
+            "placement.plan" => json!({ "project": "lab", "spec": {} }),
+            "image.put" => spec_of(json!({
+                "url": "https://example.net/x.img", "sha256": digest, "format": "raw",
+            })),
+            "volume.put" => spec_of(json!({ "size": 1 })),
+            "storage.put" => spec_of(json!({ "path": "/srv/berth" })),
+            "node.put" | "node.settings.put" => spec_of(json!({})),
+            "project.put" | "user.put" | "group.put" => spec_of(json!({})),
+            "role.put" => spec_of(json!({ "privileges": ["vm.read"] })),
+            "acl.put" => spec_of(json!({
+                "path": "/projects/lab", "subject": { "user": "vera" }, "role": "viewer",
+            })),
+            "token.put" => spec_of(json!({
+                "owner": "alice", "publicKey": key(50).public(), "roles": [],
+            })),
+            "device.put" => spec_of(json!({
+                "user": "alice", "publicKey": key(51).public(),
+            })),
+            "grant.put" => spec_of(json!({ "project": "lab" })),
+            "relay.put" => spec_of(json!({ "url": "https://relay.example.net" })),
+            "invite.create" => {
+                let once = key(52).public();
+                let invite = InviteGrant {
+                    fleet: self.fleet.roster().fleet_id(),
+                    id: InviteGrant::id_of(&once),
+                    kind: InviteKind::Device {
+                        user: name("alice"),
+                        roles_ceiling: None,
+                    },
+                    key: once,
+                    not_after: UnixMillis(u64::MAX),
+                };
+                json!({ "invite": Signed::sign(&invite, &key(ALICE)).unwrap() })
+            }
+            "noderpc.lease" => json!({ "request": "", "demand": {
+                "vcpus": 1, "memory": 128, "disk": 0, "ttlSeconds": 60, "images": {},
+                "networks": [], "storage": [], "hostForwards": 0, "exposes": false,
+                "nodes": [self.attic], "sandbox": true, "delegate": null,
+            } }),
+            _ => Value::Null,
+        }
+    }
+}
+
+pub fn present(request: &mut Request<Bytes>, proof: &RequestProof, key: &SoftwareKey) {
+    let token = Signed::sign(proof, key).unwrap().to_token();
+    let headers = request.headers_mut();
+    headers.insert(PROOF_HEADER, token.parse().unwrap());
+}
+
+/// What a node says about somebody on one of its channels.
+pub fn for_root() -> ChannelPrincipal {
+    ChannelPrincipal::LocalAdmin {
+        uid: 0,
+        manifest: None,
+    }
+}
+
+/// Lost devices, whose key everybody remembers.
+pub fn lost() -> (SignerId, SoftwareKey) {
+    let key = key(LOST);
+    let id = DeviceId::from_digest(&key.public().digest());
+    (SignerId::Device(id), key)
+}

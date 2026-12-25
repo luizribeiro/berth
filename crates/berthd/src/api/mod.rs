@@ -1,55 +1,83 @@
 //! Every request takes the same way: who asks, which operation, about what, may they, and only
 //! then a service. Services want a [`berth_auth::Permit`], which only `Call::permit` hands out.
 
+mod access;
 mod authenticate;
+mod budget;
 mod call;
+mod create;
+mod fleet;
+mod floor;
+mod guests;
 mod meta;
+mod nodes;
+mod remote;
+mod reply;
+mod resolve;
 mod routes;
+mod storage;
 mod vms;
 
 use std::{
     collections::BTreeMap,
     sync::{Arc, Mutex},
+    time::Duration,
 };
 
-use berth_api::{AuthKind, MAX_JSON_BODY, OPS, OpSpec, PayloadKind, Problem, ProblemCode};
-use berth_auth::ReplayCache;
+use berth_api::{AuthKind, MAX_JSON_BODY, OPS, OpSpec, PayloadKind, Problem, ProblemCode, Verdict};
+use berth_auth::{GuestExposure, ReplayCache};
+use berth_fleet_core::Admitted;
 use berth_service::Deps;
 use berth_transport::PeerIdentity;
-use berth_types::UnixMillis;
 use bytes::Bytes;
-use http::{
-    HeaderValue, Request, Response, StatusCode,
-    header::{CONTENT_TYPE, ETAG},
-};
-use http_body_util::{BodyExt, Full, LengthLimitError, Limited};
+use http::{Request, request::Parts};
+use http_body_util::{BodyExt, LengthLimitError, Limited};
 use hyper::body::Incoming;
-use serde_json::Value;
+use tokio::time::timeout;
 
+use authenticate::Caller;
+use budget::Budget;
 use call::Call;
+use floor::Floor;
 use routes::Routes;
 
-pub type Reply = Response<Full<Bytes>>;
+pub use budget::Spender;
+pub use reply::Reply;
+
+/// How long a JSON document may take to arrive.
+const BODY_TIMEOUT: Duration = Duration::from_secs(30);
 
 pub struct Api {
     deps: Deps,
     routes: Routes,
-    /// Proofs that were signed earlier may have been used before the replay cache was empty.
-    started: UnixMillis,
+    floor: Floor,
     replay: Mutex<ReplayCache>,
+    budget: Arc<Budget>,
+}
+
+fn handlers() -> Routes {
+    let mut routes = Routes::default();
+    meta::add(&mut routes);
+    vms::add(&mut routes);
+    create::add(&mut routes);
+    storage::add(&mut routes);
+    nodes::add(&mut routes);
+    fleet::add(&mut routes);
+    access::add(&mut routes);
+    guests::add(&mut routes);
+    remote::add(&mut routes);
+    routes
 }
 
 impl Api {
-    pub fn new(deps: Deps) -> Self {
-        let mut routes = Routes::default();
-        meta::add(&mut routes);
-        vms::add(&mut routes);
-        Self {
-            started: deps.clock.now(),
+    pub async fn new(deps: Deps) -> Result<Self, Problem> {
+        Ok(Self {
+            floor: Floor::load(deps.clone()).await?,
             replay: Mutex::default(),
-            routes,
+            budget: Arc::default(),
+            routes: handlers(),
             deps,
-        }
+        })
     }
 
     pub async fn respond(self: Arc<Self>, request: Request<Incoming>) -> Reply {
@@ -68,7 +96,7 @@ impl Api {
                     tracing::error!(request = id, what, detail = problem.detail, "failed");
                 }
                 problem.request_id = id;
-                refusal(&problem)
+                reply::refusal(&problem)
             }
         }
     }
@@ -84,22 +112,51 @@ impl Api {
         })?;
         let (parts, body) = request.into_parts();
         let (spec, params) = find(parts.method.as_str(), parts.uri.path())?;
+        if let Err((verdict, problem)) = check_peer(spec, &peer) {
+            self.audit_early(spec, &parts, &id, None, verdict).await?;
+            return Err(problem);
+        }
+        let now = self.deps.clock.monotonic();
+        let spender = Spender::peer(&peer);
+        let arriving = self.budget.enter(spender.clone(), now);
+        let arriving = self
+            .within_budget(spec, &parts, &id, None, arriving)
+            .await?;
         // Uploads are for a handler that can check them while it reads.
-        let body = match spec.body {
-            PayloadKind::Bytes => None,
-            _ => Some(read(body).await?),
+        let (body, upload) = match spec.body {
+            PayloadKind::Bytes => (None, Some(body)),
+            _ => (Some(read(body).await?), None),
         };
-        let caller = match spec.auth {
-            AuthKind::Public => None,
+        let (caller, slot) = match spec.auth {
+            AuthKind::Public => (None, arriving),
+            // Signatures are checked for whoever asks, so asking costs something.
             AuthKind::Invite | AuthKind::Authority => {
-                return Err(Problem::not_implemented(spec.id));
+                self.budget.charge(&spender, now);
+                (None, arriving)
             }
             AuthKind::LocalAdmin | AuthKind::Principal => {
                 let caller = self.authenticate(&parts, body.as_deref(), &peer).await;
-                if let Err(problem) = &caller {
-                    self.audit_stranger(spec, &peer, &id, problem).await?;
+                // What goes wrong in here says nothing about the caller.
+                if let Err(problem) = caller.as_ref()
+                    && problem.status < 500
+                {
+                    self.budget.charge(&spender, now);
+                    let reason = problem.detail.clone();
+                    let verdict = Verdict::Unauthenticated { reason };
+                    self.audit_early(spec, &parts, &id, None, verdict).await?;
                 }
-                Some(caller?)
+                let caller = caller?;
+                let slot = match Spender::of(&caller.principal, self.deps.node.id) {
+                    Some(spender) => {
+                        // The request has arrived, so it is the caller's from now on.
+                        drop(arriving);
+                        let slot = self.budget.spend(spender, now);
+                        self.within_budget(spec, &parts, &id, Some(&caller), slot)
+                            .await?
+                    }
+                    None => arriving,
+                };
+                (Some(caller), slot)
             }
         };
         let call = Call {
@@ -109,16 +166,61 @@ impl Api {
             params,
             parts,
             body: body.unwrap_or_default(),
+            upload,
             id,
+            found: None,
+            trail: Arc::default(),
+            slot,
         };
-        call.check_kind().await?;
         self.routes.run(call).await
+    }
+
+    async fn within_budget<T>(
+        &self,
+        spec: &OpSpec,
+        parts: &Parts,
+        id: &str,
+        caller: Option<&Caller>,
+        spent: Result<T, Problem>,
+    ) -> Result<T, Problem> {
+        if spent.is_err() {
+            let reason = "over budget".to_owned();
+            let verdict = Verdict::Refused { reason };
+            self.audit_early(spec, parts, id, caller, verdict).await?;
+        }
+        spent
     }
 }
 
-/// Reads no more than a JSON document may take.
+/// What some peers may never call, for the operations that nobody asks who calls.
+fn check_peer(spec: &OpSpec, peer: &PeerIdentity) -> Result<(), (Verdict, Problem)> {
+    let asks_who = matches!(spec.auth, AuthKind::Principal | AuthKind::LocalAdmin);
+    let detail = match peer {
+        PeerIdentity::Guest { .. } if spec.guest == GuestExposure::Never && !asks_who => {
+            format!("no guest may call {}", spec.id)
+        }
+        // An invite is for joining. Whoever joined comes back with its own key.
+        PeerIdentity::Endpoint {
+            admitted: Admitted::Invite(_),
+            ..
+        } if !matches!(spec.auth, AuthKind::Public | AuthKind::Invite) => {
+            format!("an invite does not allow {}", spec.id)
+        }
+        _ => return Ok(()),
+    };
+    let verdict = Verdict::Refused {
+        reason: detail.clone(),
+    };
+    Err((verdict, Problem::new(ProblemCode::Forbidden, detail)))
+}
+
+/// Reads no more than a JSON document may take, in space and in time.
 async fn read(body: Incoming) -> Result<Bytes, Problem> {
-    let body = Limited::new(body, MAX_JSON_BODY).collect().await;
+    let body = timeout(BODY_TIMEOUT, Limited::new(body, MAX_JSON_BODY).collect());
+    let Ok(body) = body.await else {
+        let detail = "the request took too long to arrive";
+        return Err(Problem::new(ProblemCode::Invalid, detail));
+    };
     let body = body.map_err(|error| {
         if error.is::<LengthLimitError>() {
             let detail = format!("a request may have {MAX_JSON_BODY} bytes");
@@ -169,42 +271,6 @@ fn matches(template: &'static str, path: &str) -> Option<Params> {
         }
     }
     parts.next().is_none().then_some(params)
-}
-
-fn json(status: StatusCode, kind: &'static str, value: &Value) -> Reply {
-    let mut reply = Response::new(Full::new(value.to_string().into()));
-    *reply.status_mut() = status;
-    let headers = reply.headers_mut();
-    headers.insert(CONTENT_TYPE, HeaderValue::from_static(kind));
-    reply
-}
-
-fn refusal(problem: &Problem) -> Reply {
-    let status = StatusCode::from_u16(problem.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
-    let body = serde_json::to_value(problem).unwrap_or_default();
-    json(status, "application/problem+json", &body)
-}
-
-/// The version of the object in the reply, or of the object that a write returns, is its ETag.
-fn success(spec: &OpSpec, value: &Value) -> Reply {
-    let status = StatusCode::from_u16(spec.success).unwrap_or(StatusCode::OK);
-    if spec.reply == PayloadKind::Empty {
-        let mut reply = Response::new(Full::default());
-        *reply.status_mut() = status;
-        return reply;
-    }
-    let mut reply = json(status, "application/json", value);
-    let version = [
-        "/metadata/resourceVersion",
-        "/object/metadata/resourceVersion",
-    ]
-    .iter()
-    .find_map(|path| value.pointer(path)?.as_str());
-    let etag = version.and_then(|version| HeaderValue::from_str(&format!("\"{version}\"")).ok());
-    if let Some(etag) = etag {
-        reply.headers_mut().insert(ETAG, etag);
-    }
-    reply
 }
 
 #[cfg(test)]

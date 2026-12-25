@@ -1,0 +1,101 @@
+use berth_api::{
+    Applied, DeleteQuery, List, ListQuery, NoBody, NoPath, NoQuery, Node, NodePath, NodeSettings,
+    NodeSettingsObject, NodeSpec, Problem, ProjectQuery, PutQuery, PutRequest, ops,
+};
+use berth_auth::Target;
+
+use super::{
+    call::{Also, Call, validated},
+    routes::Routes,
+};
+
+pub fn add(routes: &mut Routes) {
+    routes.add(&ops::NODE_LIST, list);
+    routes.add(&ops::NODE_GET, get);
+    routes.add(&ops::NODE_PUT, put);
+    routes.add(&ops::NODE_DELETE, delete);
+    routes.add(&ops::NODE_SETTINGS_GET, settings);
+    routes.add(&ops::NODE_SETTINGS_PUT, put_settings);
+}
+
+async fn list(call: Call, _: NoPath, query: ListQuery, _: NoBody) -> Result<List<Node>, Problem> {
+    call.audit_list().await?;
+    let fleet = call.deps().late.fleet()?;
+    let nodes = fleet.node_facts();
+    let local = query.local || call.caller()?.local_only;
+    let mut items = fleet.nodes(call.principal()?, local).await?;
+    items.retain(|node| call.may(&Target::node(node.status.id, &nodes)));
+    // What a node says about itself is newer than what this one heard of it.
+    let mut own = Vec::new();
+    let is_from = |node: &Node, from| node.status.id == from;
+    let unreachable = call.ask_others(query.local, &mut own, is_from).await?;
+    for node in own {
+        let heard = items
+            .iter_mut()
+            .find(|item| item.status.id == node.status.id);
+        if let Some(heard) = heard {
+            *heard = node;
+        }
+    }
+    Ok(List { items, unreachable })
+}
+
+async fn get(call: Call, path: NodePath, _: ProjectQuery, _: NoBody) -> Result<Node, Problem> {
+    let target = call.node(&path.node).await?;
+    let permit = call.permit(&target, Also::NOTHING).await?;
+    call.deps().late.fleet()?.node(&permit).await
+}
+
+async fn put(
+    call: Call,
+    path: NodePath,
+    query: PutQuery,
+    node: PutRequest<NodeSpec>,
+) -> Result<Applied<Node>, Problem> {
+    validated(&node)?;
+    let target = call.node(&path.node).await?;
+    let permit = call.permit(&target, Also::NOTHING).await?;
+    let options = call.put_options(&query)?;
+    let fleet = call.deps().late.fleet()?;
+    fleet.put_node(&permit, node, options).await
+}
+
+async fn delete(
+    call: Call,
+    path: NodePath,
+    query: DeleteQuery,
+    _: NoBody,
+) -> Result<NoBody, Problem> {
+    let target = call.node(&path.node).await?;
+    let permit = call.permit(&target, Also::NOTHING).await?;
+    let options = call.delete_options(query.dry_run, query.force)?;
+    call.deps()
+        .late
+        .fleet()?
+        .remove_node(&permit, options)
+        .await?;
+    Ok(NoBody)
+}
+
+async fn settings(
+    call: Call,
+    _: NodePath,
+    _: NoQuery,
+    _: NoBody,
+) -> Result<NodeSettingsObject, Problem> {
+    let permit = call.permit_found().await?;
+    call.deps().late.fleet()?.settings(&permit).await
+}
+
+async fn put_settings(
+    call: Call,
+    _: NodePath,
+    query: PutQuery,
+    settings: PutRequest<NodeSettings>,
+) -> Result<Applied<NodeSettingsObject>, Problem> {
+    validated(&settings)?;
+    let permit = call.permit_found().await?;
+    let options = call.put_options(&query)?;
+    let fleet = call.deps().late.fleet()?;
+    fleet.put_settings(&permit, settings, options).await
+}

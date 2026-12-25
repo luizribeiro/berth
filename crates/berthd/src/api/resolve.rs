@@ -1,0 +1,360 @@
+//! Finds what a request is about, and the node that has to answer.
+
+use berth_api::{
+    NodePath, OpScope, OperationPath, OperationQuery, Problem, ProblemCode, VmPath,
+    ops::{NODE_SETTINGS_PUT, OPERATION_GET, VM_PUT},
+};
+use berth_auth::{NodeRef, PolicyKind, Privilege, ScopePath, Signed, Target};
+use berth_fleet_core::VmRecord;
+use berth_service::{any_image, own_record};
+use berth_spec::ImageRef;
+use berth_types::{InviteId, Name, NodeId, OperationId, VmRef, VolumeRef};
+
+use super::{
+    call::{Also, Call},
+    routes::invalid,
+};
+
+/// Where a request runs.
+pub enum Place {
+    /// With what its path is about, if finding the place meant finding that.
+    Here(Option<Box<Target>>),
+    Node(NodeId),
+}
+
+impl Call {
+    fn query_value(&self, name: &str) -> Result<Option<String>, Problem> {
+        let query = self.parts.uri.query().unwrap_or_default();
+        let pairs: Vec<(String, String)> = serde_urlencoded::from_str(query).map_err(invalid)?;
+        let mut values = pairs.into_iter().filter(|(key, _)| key == name);
+        Ok(values.next().map(|(_, value)| value))
+    }
+
+    pub fn project(&self) -> Result<Name, Problem> {
+        let project = self.query_value("project")?;
+        let project = project.map(|name| name.parse().map_err(invalid));
+        Ok(project.transpose()?.unwrap_or_else(Name::default_project))
+    }
+
+    /// Whether this node is the whole fleet.
+    pub fn is_alone(&self) -> Result<bool, Problem> {
+        Ok(self.roster()?.facts().len() == 1)
+    }
+
+    /// The operation table says what decides about the node.
+    pub(super) async fn place(&self) -> Result<Place, Problem> {
+        let me = self.me();
+        let at = |node: NodeId, target: Option<Target>| {
+            if node == me {
+                Place::Here(target.map(Box::new))
+            } else {
+                Place::Node(node)
+            }
+        };
+        match self.spec.scope {
+            OpScope::Home => Ok(at(self.roster()?.home(), None)),
+            OpScope::Host if self.spec.id == OPERATION_GET.spec.id => {
+                let path: OperationPath = self.path()?;
+                let query: OperationQuery = self.query()?;
+                let node = match query.node {
+                    Some(node) => self.operation_node(&node, path.operation).await?,
+                    None => me,
+                };
+                Ok(at(node, None))
+            }
+            OpScope::Host if self.params.contains_key("vm") => {
+                let path: VmPath = self.path()?;
+                let target = self.vm_anywhere(&path.vm, self.project()?).await?;
+                let node = target.node.unwrap_or(me);
+                if node != me {
+                    self.screen(&target).await?;
+                }
+                Ok(at(node, Some(target)))
+            }
+            OpScope::Host => {
+                let path: NodePath = self.path()?;
+                let target = self.node(&path.node).await?;
+                self.screen(&target).await?;
+                Ok(at(target.node.unwrap_or(me), Some(target)))
+            }
+            OpScope::Local | OpScope::Place | OpScope::Fanout => Ok(Place::Here(None)),
+        }
+    }
+
+    /// What [`Self::place`] found.
+    pub fn found(&self) -> Result<&Target, Problem> {
+        self.found
+            .as_ref()
+            .ok_or_else(|| Problem::new(ProblemCode::Internal, "nobody looked for the target"))
+    }
+
+    /// Only a caller who may do this to `instead` learns why it cannot be done. Everybody else gets
+    /// the answer that an object of somebody else gives.
+    pub async fn hide(&self, problem: Problem, instead: &Target) -> Problem {
+        let about_the_object = matches!(
+            problem.code,
+            ProblemCode::NotFound
+                | ProblemCode::ClaimedTwice
+                | ProblemCode::ExistsUnmanaged
+                | ProblemCode::HostUnreachable
+                | ProblemCode::Unreachable
+        );
+        if !about_the_object {
+            return problem;
+        }
+        match self.screen(instead).await {
+            Ok(()) => problem,
+            Err(denied) => denied,
+        }
+    }
+
+    fn missing_vm(&self, vm: &VmRef, project: &Name) -> Target {
+        match vm {
+            VmRef::Id(id) => Target::missing_vm(*id, self.me()),
+            VmRef::Name(_) => Target::new_vm(project.clone(), self.me()),
+        }
+    }
+
+    /// A VM of any node. A request that another node passed on is about this one, because that node
+    /// has looked already.
+    async fn vm_anywhere(&self, vm: &VmRef, project: Name) -> Result<Target, Problem> {
+        let here = self.deps().late.vms()?.target(vm, &project).await;
+        let problem = match here {
+            Ok(target) => return Ok(target),
+            Err(problem) => problem,
+        };
+        let passed_on = self.caller()?.via.is_some();
+        if problem.code != ProblemCode::NotFound || passed_on || self.is_alone()? {
+            return Err(self.hide(problem, &self.missing_vm(vm, &project)).await);
+        }
+        let elsewhere = match (vm, self.manager()?) {
+            (VmRef::Name(name), Some(manager)) if self.spec.id == VM_PUT.spec.id => {
+                let placement = self.deps().late.placement()?;
+                match placement.managed(&manager, &project, name).await {
+                    Ok(node) if node == self.me() => Err(problem),
+                    Ok(node) => Ok(Target::new_vm(project.clone(), node)),
+                    Err(problem) => Err(problem),
+                }
+            }
+            _ => match self.deps().late.fleet()?.locate(vm, &project).await {
+                Ok(signed) => self.record(&signed).map(|record| target_of(&record)),
+                Err(problem) => Err(problem),
+            },
+        };
+        match elsewhere {
+            Ok(target) => Ok(target),
+            Err(problem) => Err(self.hide(problem, &self.missing_vm(vm, &project)).await),
+        }
+    }
+
+    pub fn record(&self, signed: &Signed<VmRecord>) -> Result<VmRecord, Problem> {
+        own_record(&*self.roster()?, signed)
+    }
+
+    /// The signed record of a VM, from the node that has it.
+    pub async fn locate(
+        &self,
+        vm: &VmRef,
+        project: Option<Name>,
+    ) -> Result<(Target, Signed<VmRecord>), Problem> {
+        let project = project.unwrap_or_else(Name::default_project);
+        let late = &self.deps().late;
+        let here = late.vms()?.target(vm, &project).await;
+        let found = match here {
+            Ok(target) => {
+                self.screen(&target).await?;
+                let records = late.vms()?.records().await?;
+                let own = records.into_iter().find(|signed| {
+                    (self.record(signed)).is_ok_and(|record| Some(record.vm) == target.vm)
+                });
+                own.map(|signed| (target, signed))
+                    .ok_or_else(|| Problem::new(ProblemCode::NotFound, "the VM is being created"))
+            }
+            Err(problem) if problem.code == ProblemCode::NotFound && !self.is_alone()? => {
+                match late.fleet()?.locate(vm, &project).await {
+                    Ok(signed) => (self.record(&signed)).map(|record| (target_of(&record), signed)),
+                    Err(problem) => Err(problem),
+                }
+            }
+            Err(problem) => Err(problem),
+        };
+        match found {
+            Ok(found) => Ok(found),
+            Err(problem) => Err(self.hide(problem, &self.missing_vm(vm, &project)).await),
+        }
+    }
+
+    pub async fn operation(&self, id: OperationId) -> Result<Target, Problem> {
+        match self.deps().late.vms()?.operation_target(id).await {
+            Ok(target) => Ok(target),
+            Err(problem) => Err(self.hide(problem, &self.missing_operation(id)).await),
+        }
+    }
+
+    /// Nobody knows which project it would be in, so only rights on everything cover it.
+    fn missing_operation(&self, id: OperationId) -> Target {
+        let nobody = berth_types::VmId::new(berth_types::UnixMillis(0), [0; 10]);
+        Target::operation(id, Target::missing_vm(nobody, self.me()))
+    }
+
+    /// The id of a node comes with an operation. A name tells whoever may not read nodes nothing.
+    async fn operation_node(&self, node: &NodeRef, id: OperationId) -> Result<NodeId, Problem> {
+        let nodes = self.deps().late.fleet()?.node_facts();
+        let found = match node {
+            NodeRef::Id(id) => nodes.get(id),
+            NodeRef::Name(name) => (nodes.values())
+                .find(|facts| facts.name == *name)
+                .filter(|facts| self.has(Privilege::NodeRead, &Target::node(facts.id, &nodes))),
+        };
+        match found {
+            Some(facts) => Ok(facts.id),
+            None => {
+                let problem = Problem::new(ProblemCode::NotFound, "there is no such node");
+                Err(self.hide(problem, &self.missing_operation(id)).await)
+            }
+        }
+    }
+
+    /// Only an operation that writes has to know the manager, and finding out takes a list.
+    fn needs_manager(&self) -> bool {
+        self.spec.guards_manager()
+    }
+
+    pub async fn node_and_manager(&self, node: &NodeRef) -> Result<Target, Problem> {
+        let fleet = self.deps().late.fleet()?;
+        let mut target = fleet.node_target(node).await?;
+        if self.spec.id != NODE_SETTINGS_PUT.spec.id && target.managed_by.is_none() {
+            let nodes = fleet.nodes(self.principal()?, false).await?;
+            let known = nodes.into_iter();
+            let mut known = known.filter(|known| Some(known.status.id) == target.node);
+            target.managed_by = known.next().and_then(|node| node.metadata.managed_by);
+        }
+        Ok(target)
+    }
+
+    pub async fn relay_and_manager(&self, relay: &Name) -> Result<Target, Problem> {
+        let fleet = self.deps().late.fleet()?;
+        let mut target = fleet.relay_target(relay).await?;
+        if target.managed_by.is_none() {
+            let relays = fleet.relays(self.principal()?).await?;
+            let mut known = relays
+                .into_iter()
+                .filter(|known| known.metadata.name == *relay);
+            target.managed_by = known.next().and_then(|relay| relay.metadata.managed_by);
+        }
+        Ok(target)
+    }
+
+    pub async fn node(&self, node: &NodeRef) -> Result<Target, Problem> {
+        let fleet = self.deps().late.fleet()?;
+        let target = if self.needs_manager() {
+            self.node_and_manager(node).await
+        } else {
+            fleet.node_target(node).await
+        };
+        match target {
+            Ok(target) => Ok(target),
+            // Rights on a pool or on one node say nothing about a node that does not exist.
+            Err(problem) => {
+                let nobody = NodeId::new([0; 16]);
+                let missing = Target::node(nobody, &fleet.node_facts());
+                Err(self.hide(problem, &missing).await)
+            }
+        }
+    }
+
+    pub async fn image(&self, image: &ImageRef) -> Result<Target, Problem> {
+        match self.deps().late.storage()?.image_target(image).await {
+            Ok(target) => Ok(target),
+            Err(problem) => {
+                let missing = match image {
+                    ImageRef::Name(name) => Target::image(name.clone(), self.me()),
+                    ImageRef::Digest(_) => any_image(self.me()),
+                };
+                Err(self.hide(problem, &missing).await)
+            }
+        }
+    }
+
+    pub async fn volume(
+        &self,
+        volume: &VolumeRef,
+        project: Option<Name>,
+    ) -> Result<Target, Problem> {
+        let project = project.unwrap_or_else(Name::default_project);
+        let missing = match volume {
+            VolumeRef::Id(id) => Target::missing_volume(*id, self.me()),
+            VolumeRef::Name(_) => Target::volume(volume.clone(), self.me(), project.clone()),
+        };
+        match self
+            .deps()
+            .late
+            .storage()?
+            .volume_target(volume, &project)
+            .await
+        {
+            // Storage has names for all its volumes, so nobody knows one that has only its id. The
+            // project of the request says nothing about it.
+            Ok(target) if matches!(target.own, ScopePath::Volume(VolumeRef::Id(_))) => Ok(missing),
+            Ok(target) => Ok(target),
+            Err(problem) => Err(self.hide(problem, &missing).await),
+        }
+    }
+
+    pub async fn pool(&self, pool: &Name) -> Result<Target, Problem> {
+        match self.deps().late.storage()?.pool_target(pool).await {
+            Ok(target) => Ok(target),
+            Err(problem) => {
+                let nodes = self.deps().late.fleet()?.node_facts();
+                let missing = Target::storage(pool.clone(), self.me(), &nodes);
+                Err(self.hide(problem, &missing).await)
+            }
+        }
+    }
+
+    pub async fn policy(&self, kind: PolicyKind, name: &Name) -> Result<Target, Problem> {
+        match self.deps().late.access()?.target(kind, name).await {
+            Ok(target) => Ok(target),
+            // Its project is not known, but rights on all of the policy cover every grant.
+            Err(problem) => {
+                let missing = Target::missing_grant(Some(name.clone()));
+                Err(self.hide(problem, &missing).await)
+            }
+        }
+    }
+
+    pub async fn relay(&self, relay: &Name) -> Result<Target, Problem> {
+        let target = if self.needs_manager() {
+            self.relay_and_manager(relay).await
+        } else {
+            self.deps().late.fleet()?.relay_target(relay).await
+        };
+        match target {
+            Ok(target) => Ok(target),
+            Err(problem) => Err(self.hide(problem, &Target::relay(relay.clone())).await),
+        }
+    }
+
+    pub async fn invite(&self, invite: InviteId) -> Result<Target, Problem> {
+        match self.deps().late.fleet()?.invite_target(invite).await {
+            Ok(target) => Ok(target),
+            Err(problem) => Err(self.hide(problem, &Target::fleet()).await),
+        }
+    }
+
+    pub async fn permit_found(&self) -> Result<berth_auth::Permit, Problem> {
+        self.permit(self.found()?, Also::NOTHING).await
+    }
+}
+
+/// The VM as its record describes it. The node that has it decides again with what it knows.
+pub fn target_of(record: &VmRecord) -> Target {
+    let VmRecord {
+        vm,
+        node,
+        project,
+        chain,
+        ..
+    } = record;
+    Target::vm(*vm, *node, project.clone(), chain.clone())
+}

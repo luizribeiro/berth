@@ -9,7 +9,6 @@ description = "The berth daemon: one API for VMs, storage, access and the fleet"
 [dependencies]
 anyhow.workspace = true
 async-trait.workspace = true
-axum.workspace = true
 berth-access.workspace = true
 berth-api.workspace = true
 berth-auth.workspace = true
@@ -40,6 +39,7 @@ sd-notify.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 serde_urlencoded.workspace = true
+sha2.workspace = true
 tokio = { workspace = true, features = [
   "fs",
   "io-util",
@@ -53,7 +53,6 @@ tokio = { workspace = true, features = [
 ] }
 tokio-tungstenite.workspace = true
 tokio-util.workspace = true
-tower.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 zeroize.workspace = true
@@ -62,8 +61,11 @@ zeroize.workspace = true
 failpoints = ["berth-service/failpoints"]
 
 [dev-dependencies]
+berth-access = { workspace = true, features = ["testing"] }
 berth-client.workspace = true
+berth-service = { workspace = true, features = ["testing"] }
 tempfile.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
 
 [lints]
 workspace = true

@@ -133,7 +133,7 @@ async fn run(paths: Paths, config: NodeConfig, backend: Backend) -> anyhow::Resu
     let mut terminate = signal(SignalKind::terminate())?;
     let mut interrupt = signal(SignalKind::interrupt())?;
     wiring::wire(&deps, Arc::new(Alone)).await?;
-    let api = Arc::new(Api::new(deps));
+    let api = Arc::new(Api::new(deps).await?);
     let socket = paths.api_socket();
     let listener = UnixTransport::bind(&socket, 0o600)
         .with_context(|| format!("listening on {}", socket.display()))?;

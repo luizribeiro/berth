@@ -81,6 +81,19 @@ impl OpSpec {
         self.method != Method::Get && self.privilege.is_some_and(guards)
     }
 
+    /// Whether `If-Match` can hold the operation to one version of its object. Everywhere else the
+    /// header is an error, because nobody would look at it.
+    pub fn takes_version(&self) -> bool {
+        match self.method {
+            Method::Put | Method::Patch | Method::Delete => {
+                !matches!(self.id, "invite.delete" | "self.delete")
+            }
+            // An upload replaces the image of that name.
+            Method::Post => self.id == "image.import",
+            Method::Get => false,
+        }
+    }
+
     /// `None` when the operation is never about that kind.
     pub fn privilege_for(&self, target: TargetKind) -> Option<Privilege> {
         if target == self.target {

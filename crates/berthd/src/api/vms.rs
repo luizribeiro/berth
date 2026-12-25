@@ -1,48 +1,67 @@
+use std::future::Future;
+
 use berth_api::{
-    CreateVm, DeleteVmQuery, List, ListQuery, NoBody, NoPath, NoQuery, Operation, OperationPath,
-    OperationQuery, PlanReply, PlanRequest, PowerQuery, Problem, ProblemCode, ProjectQuery, Vm,
-    VmCreated, VmPath, ops,
+    Applied, CloneVm, CreateVm, DeleteVmQuery, List, ListQuery, NoBody, NoPath, Operation,
+    OperationPath, OperationQuery, PatchVm, PowerQuery, Problem, ProblemCode, ProjectQuery,
+    PutQuery, PutVm, Validate, Vm, VmCreated, VmPath, ops,
 };
-use berth_auth::{Privilege, Target};
-use berth_service::{Ask, DeleteOptions, Needs, PowerOptions, PowerVerb, WriteOptions};
-use berth_types::{Millis, Name, NodeId, VmId, VmRef};
+use berth_auth::{Denied, DenyCode, Permit, Privilege, Signed, Target};
+use berth_fleet_core::VmRecord;
+use berth_service::{DeleteOptions, PowerOptions, PowerVerb, UNKNOWN_IMAGE, WriteOptions};
+use berth_spec::{PlacementSpec, VmSpec};
+use berth_types::{Labels, Millis, Name, VmId, VmRef};
+use serde_json::Value;
 
 use super::{
-    call::{Call, validated},
+    call::{Also, Call, validated},
     routes::{Routes, invalid},
 };
 
 pub fn add(routes: &mut Routes) {
     routes.add(&ops::VM_LIST, list);
-    routes.add(&ops::VM_CREATE, create);
     routes.add(&ops::VM_GET, get);
+    routes.add(&ops::VM_LOCATE, locate);
+    routes.add(&ops::VM_PUT, put);
+    routes.add(&ops::VM_PATCH, patch);
     routes.add(&ops::VM_DELETE, delete);
-    routes.add(&ops::VM_START, |call, path, query, _| {
-        power(call, path, query, PowerVerb::Start)
+    routes.add(&ops::VM_START, |call, _, query, _| {
+        power(call, query, PowerVerb::Start)
     });
-    routes.add(&ops::VM_STOP, |call, path, query, _| {
-        power(call, path, query, PowerVerb::Stop)
+    routes.add(&ops::VM_STOP, |call, _, query, _| {
+        power(call, query, PowerVerb::Stop)
     });
-    routes.add(&ops::VM_RESTART, |call, path, query, _| {
-        power(call, path, query, PowerVerb::Restart)
+    routes.add(&ops::VM_RESTART, |call, _, query, _| {
+        power(call, query, PowerVerb::Restart)
     });
-    routes.add(&ops::VM_RESET, |call, path, query, _| {
-        power(call, path, query, PowerVerb::Reset)
+    routes.add(&ops::VM_RESET, |call, _, query, _| {
+        power(call, query, PowerVerb::Reset)
     });
-    routes.add(&ops::PLACEMENT_PLAN, plan);
+    routes.add(&ops::VM_UNLOCK, unlock);
+    routes.add(&ops::VM_CLONE, clone);
     routes.add(&ops::OPERATION_LIST, operations);
     routes.add(&ops::OPERATION_GET, operation);
 }
 
 /// User data often holds passwords, so only those who may change it can read it.
-fn redacted(call: &Call, vm: Vm, target: &Target) -> Result<Vm, Problem> {
-    let may_read = call.privileges(target)?.contains(&Privilege::VmConfigure);
-    Ok(if may_read { vm } else { vm.without_user_data() })
+fn redacted(call: &Call, vm: Vm, target: &Target) -> Vm {
+    if call.has(Privilege::VmConfigure, target) {
+        vm
+    } else {
+        vm.without_user_data()
+    }
+}
+
+/// The object may be gone by the time that somebody asks what it was.
+fn unless_gone<T>(found: Result<T, Problem>) -> Result<Option<T>, Problem> {
+    match found {
+        Ok(found) => Ok(Some(found)),
+        Err(problem) if problem.code == ProblemCode::NotFound => Ok(None),
+        Err(problem) => Err(problem),
+    }
 }
 
 async fn list(call: Call, _: NoPath, query: ListQuery, _: NoBody) -> Result<List<Vm>, Problem> {
     call.audit_list().await?;
-    call.check_alone(query.local)?;
     let vms = call.deps().late.vms()?;
     let mut items = Vec::new();
     for vm in vms.list(call.principal()?).await? {
@@ -50,146 +69,255 @@ async fn list(call: Call, _: NoPath, query: ListQuery, _: NoBody) -> Result<List
             continue;
         }
         let id: VmId = vm.metadata.id.parse().map_err(internal)?;
-        let target = match vms.target(&VmRef::Id(id), &Name::default_project()).await {
-            Ok(target) => target,
-            Err(problem) if problem.code == ProblemCode::NotFound => continue,
-            Err(problem) => return Err(problem),
-        };
-        if call.may(&target) {
-            items.push(redacted(&call, vm, &target)?);
+        let target = vms.target(&VmRef::Id(id), &Name::default_project()).await;
+        if let Some(target) = unless_gone(target)?
+            && call.may(&target)
+        {
+            items.push(redacted(&call, vm, &target));
         }
     }
-    Ok(List {
-        items,
-        unreachable: Vec::new(),
-    })
+    let is_from = |vm: &Vm, node| vm.status.node.id == node;
+    let unreachable = call.ask_others(query.local, &mut items, is_from).await?;
+    Ok(List { items, unreachable })
 }
 
-fn internal(error: impl std::fmt::Display) -> Problem {
+pub fn internal(error: impl std::fmt::Display) -> Problem {
     Problem::new(ProblemCode::Internal, error.to_string())
 }
 
-fn needs(call: &Call, create: &CreateVm, candidates: &[NodeId]) -> Result<Needs, Problem> {
-    let nodes = call.deps().late.fleet()?.node_facts();
-    Needs::of(&Ask {
-        create,
-        me: call.me(),
-        nodes: &nodes,
-        candidates,
-        image_sizes: &[].into(),
-        volumes: &[].into(),
-    })
-}
-
-/// Images and volumes decide what else a caller needs, and nobody here knows them yet.
-fn check_sources(create: &CreateVm) -> Result<(), Problem> {
-    let sources = create.spec.disks.values().map(|disk| &disk.source);
-    if sources
-        .into_iter()
-        .all(|source| *source == berth_spec::DiskSource::Blank)
-    {
-        return Ok(());
-    }
-    Err(Problem::not_implemented("disks from images and volumes"))
-}
-
-async fn create(
-    call: Call,
-    _: NoPath,
-    _: NoQuery,
-    mut create: CreateVm,
-) -> Result<VmCreated, Problem> {
-    validated(&create)?;
-    // A signature covers the body as it came, so only a caller without one can leave the id out.
-    let body = if create.id.is_some() {
-        call.body.to_vec()
-    } else if call.is_signed()? {
-        return Err(invalid("a signed create has to choose the id of the VM"));
-    } else {
-        create.id = Some(VmId::new(call.deps().clock.now(), rand::random()));
-        serde_json::to_vec(&create).map_err(internal)?
-    };
-    let target = Target::new_vm(create.project.clone(), call.me());
-    if let Err(problem) = check_sources(&create) {
-        call.permit(target, None).await?;
-        return Err(problem);
-    }
-    let candidates = call.candidates()?;
-    let needs = needs(&call, &create, &candidates)?;
-    let permit = call.permit(target, Some(&needs)).await?;
-    let evidence = call.evidence(&body, candidates)?;
-    let placement = call.deps().late.placement()?;
-    placement
-        .create(&permit, create, body, evidence, call.manager()?)
-        .await
-}
-
-async fn plan(
-    call: Call,
-    _: NoPath,
-    _: NoQuery,
-    request: PlanRequest,
-) -> Result<PlanReply, Problem> {
-    validated(&request)?;
-    let create = CreateVm {
-        id: None,
-        name: Name::root_disk(),
-        project: request.project.clone(),
-        labels: berth_types::Labels::default(),
-        spec: request.spec.clone(),
-        pins: [].into(),
-    };
-    let target = Target::new_vm(create.project.clone(), call.me());
-    if let Err(problem) = check_sources(&create) {
-        call.permit(target, None).await?;
-        return Err(problem);
-    }
-    let needs = needs(&call, &create, &[call.me()])?;
-    let permit = call.permit(target, Some(&needs)).await?;
-    call.deps().late.placement()?.plan(&permit, request).await
-}
-
-async fn get(call: Call, path: VmPath, query: ProjectQuery, _: NoBody) -> Result<Vm, Problem> {
-    let target = call.vm(&path.vm, query.project).await?;
-    let permit = call.permit(target, None).await?;
+async fn get(call: Call, _: VmPath, _: ProjectQuery, _: NoBody) -> Result<Vm, Problem> {
+    let permit = call.permit_found().await?;
     let vm = call.deps().late.vms()?.get(&permit).await?;
-    redacted(&call, vm, permit.target())
+    Ok(redacted(&call, vm, permit.target()))
+}
+
+async fn locate(
+    call: Call,
+    path: VmPath,
+    query: ProjectQuery,
+    _: NoBody,
+) -> Result<Signed<VmRecord>, Problem> {
+    let (target, record) = call.locate(&path.vm, query.project).await?;
+    call.permit(&target, Also::NOTHING).await?;
+    Ok(record)
 }
 
 async fn delete(
     call: Call,
-    path: VmPath,
+    _: VmPath,
     query: DeleteVmQuery,
     _: NoBody,
 ) -> Result<Operation, Problem> {
-    let target = call.vm(&path.vm, query.project).await?;
-    let permit = call.permit(target, None).await?;
+    let permit = call.permit_found().await?;
     let options = DeleteOptions {
         power_off: query.force,
         keep_volumes: query.keep_volumes,
-        write: WriteOptions {
-            force: query.override_manager,
-            if_match: call.if_match()?,
-            manager: call.manager()?,
-            ..WriteOptions::default()
-        },
+        write: call.delete_options(false, query.override_manager)?,
     };
     call.deps().late.vms()?.delete(&permit, options).await
 }
 
-async fn power(
-    call: Call,
-    path: VmPath,
-    query: PowerQuery,
-    verb: PowerVerb,
-) -> Result<Operation, Problem> {
-    let target = call.vm(&path.vm, query.project).await?;
-    let permit = call.permit(target, None).await?;
+async fn power(call: Call, query: PowerQuery, verb: PowerVerb) -> Result<Operation, Problem> {
+    let permit = call.permit_found().await?;
     let options = PowerOptions {
         force: query.force,
         graceful: (query.timeout_seconds).map(|seconds| Millis(u64::from(seconds) * 1_000)),
     };
     call.deps().late.vms()?.power(&permit, verb, options).await
+}
+
+async fn unlock(call: Call, _: VmPath, _: ProjectQuery, _: NoBody) -> Result<Vm, Problem> {
+    let permit = call.permit_found().await?;
+    let vm = call.deps().late.vms()?.unlock(&permit).await?;
+    Ok(redacted(&call, vm, permit.target()))
+}
+
+/// What a change adds. Somebody who may use none of what a VM has can still change the rest.
+fn added(current: &VmSpec, new: &VmSpec) -> VmSpec {
+    let mut added = new.clone();
+    (added.disks).retain(|name, disk| current.disks.get(name) != Some(disk));
+    (added.nics).retain(|name, nic| current.nics.get(name) != Some(nic));
+    if added.placement == current.placement {
+        added.placement = PlacementSpec::default();
+    }
+    added
+}
+
+/// A JSON merge patch (RFC 7396).
+fn merge(target: &mut Value, patch: Value) {
+    let Value::Object(patch) = patch else {
+        *target = patch;
+        return;
+    };
+    if !target.is_object() {
+        *target = Value::Object(serde_json::Map::new());
+    }
+    let Value::Object(target) = target else {
+        return;
+    };
+    for (name, value) in patch {
+        if value.is_null() {
+            target.remove(&name);
+        } else {
+            merge(target.entry(name).or_insert(Value::Null), value);
+        }
+    }
+}
+
+impl Call {
+    async fn current(&self) -> Result<Vm, Problem> {
+        let id = self.found()?.vm.map(|id| id.to_string());
+        let vms = self.deps().late.vms()?.list(self.principal()?).await?;
+        let mut vms = vms.into_iter();
+        vms.find(|vm| Some(&vm.metadata.id) == id.as_ref())
+            .ok_or_else(|| Problem::new(ProblemCode::NotFound, "there is no such VM"))
+    }
+
+    async fn permit_change(&self, current: &VmSpec, new: &VmSpec) -> Result<Permit, Problem> {
+        let target = self.found()?;
+        if new.delegate != current.delegate && new.delegate.is_some() {
+            let detail = "only a guest can pass a grant on; bind a grant to the VM instead";
+            return Err(self
+                .deny(target, Denied::new(DenyCode::Escalation, detail))
+                .await?);
+        }
+        let project = target.project.clone();
+        let spec = added(current, new);
+        let named: Vec<_> = spec.image_names().cloned().collect();
+        let create = CreateVm {
+            id: None,
+            name: Name::root_disk(),
+            project: project.unwrap_or_else(Name::default_project),
+            labels: Labels::default(),
+            spec,
+            // The node finds out what they mean. Here they only need a right.
+            pins: (named.into_iter())
+                .map(|name| (name, UNKNOWN_IMAGE))
+                .collect(),
+        };
+        let needs = self.needs(&create, &[self.me()]).await?;
+        self.permit(target, Also::uses(&needs.uses)).await
+    }
+
+    /// Runs `apply` for the version of the VM that was looked at, so nobody can change in between
+    /// what the decision depends on.
+    async fn change<F, Fut>(
+        &self,
+        options: WriteOptions,
+        new: impl Fn(&Vm) -> Result<VmSpec, Problem>,
+        apply: F,
+    ) -> Result<Applied<Vm>, Problem>
+    where
+        F: Fn(Permit, WriteOptions) -> Fut,
+        Fut: Future<Output = Result<Applied<Vm>, Problem>>,
+    {
+        const ATTEMPTS: u32 = 5;
+        for attempt in 1.. {
+            let current = self.current().await?;
+            let permit = if options.release {
+                self.permit_found().await?
+            } else {
+                let new = new(&current)?;
+                self.permit_change(&current.spec, &new).await?
+            };
+            let mut seen = options.clone();
+            (seen.if_match).get_or_insert(current.metadata.resource_version);
+            match apply(permit, seen).await {
+                Err(problem)
+                    if problem.code == ProblemCode::PreconditionFailed
+                        && options.if_match.is_none()
+                        && attempt < ATTEMPTS => {}
+                result => return result,
+            }
+        }
+        Err(internal("no attempt was made"))
+    }
+}
+
+async fn put(call: Call, _: VmPath, query: PutQuery, vm: PutVm) -> Result<Applied<Vm>, Problem> {
+    if !query.release {
+        validated(&vm)?;
+    }
+    call.screen(call.found()?).await?;
+    let options = call.put_options(&query)?;
+    let vms = call.deps().late.vms()?;
+    let apply = |permit: Permit, options| {
+        let (vms, vm) = (vms.clone(), vm.clone());
+        async move { vms.put(&permit, vm, options).await }
+    };
+    call.change(options, |_| Ok(vm.spec.clone()), apply).await
+}
+
+async fn patch(
+    call: Call,
+    _: VmPath,
+    query: PutQuery,
+    patch: PatchVm,
+) -> Result<Applied<Vm>, Problem> {
+    call.screen(call.found()?).await?;
+    let options = call.put_options(&query)?;
+    let patched = |current: &Vm| {
+        let mut spec = serde_json::to_value(&current.spec).map_err(internal)?;
+        if let Some(patch) = patch.spec.clone() {
+            merge(&mut spec, patch);
+        }
+        let spec: VmSpec = serde_json::from_value(spec).map_err(invalid)?;
+        let labels = patch.labels.clone();
+        let vm = PutVm {
+            labels: labels.unwrap_or_else(|| current.metadata.labels.clone()),
+            spec,
+        };
+        vm.validate().map_err(Problem::unprocessable)?;
+        Ok(vm.spec)
+    };
+    let vms = call.deps().late.vms()?;
+    let apply = |permit: Permit, options| {
+        let (vms, patch) = (vms.clone(), patch.clone());
+        async move { vms.patch(&permit, patch, options).await }
+    };
+    call.change(options, patched, apply).await
+}
+
+async fn clone(
+    call: Call,
+    _: VmPath,
+    _: ProjectQuery,
+    mut clone: CloneVm,
+) -> Result<VmCreated, Problem> {
+    validated(&clone)?;
+    call.screen(call.found()?).await?;
+    let source = call.found()?;
+    let current = call.current().await?;
+    let project = (clone.project.clone()).or_else(|| source.project.clone());
+    let project = project.unwrap_or_else(Name::default_project);
+    let copy = CreateVm {
+        id: None,
+        name: clone.name.clone(),
+        project: project.clone(),
+        labels: Labels::default(),
+        spec: current.spec.for_clone(),
+        pins: (current.spec.image_names())
+            .map(|name| (name.clone(), UNKNOWN_IMAGE))
+            .collect(),
+    };
+    let needs = call.needs(&copy, &[call.me()]).await?;
+    let mut uses = needs.uses;
+    // The copy takes its data and its node from the source, and not from what the source was made of
+    // and how its node was chosen.
+    uses.retain(|(privilege, _)| {
+        !matches!(
+            privilege,
+            Privilege::ImageUse | Privilege::VolumeUse | Privilege::NodeTarget
+        )
+    });
+    uses.push((Privilege::VmConfigure, source.clone()));
+    uses.push((Privilege::VmCreate, Target::new_vm(project, call.me())));
+    let permit = call.permit(source, Also::uses(&uses)).await?;
+    let now = call.deps().clock.now();
+    clone
+        .id
+        .get_or_insert_with(|| VmId::new(now, rand::random()));
+    call.deps().late.vms()?.clone_vm(&permit, clone).await
 }
 
 async fn operations(
@@ -199,35 +327,87 @@ async fn operations(
     _: NoBody,
 ) -> Result<List<Operation>, Problem> {
     call.audit_list().await?;
-    call.check_alone(query.local)?;
     let vms = call.deps().late.vms()?;
     let mut items = Vec::new();
     for operation in vms.operations(call.principal()?).await? {
-        let target = vms.operation_target(operation.id).await?;
+        let target = unless_gone(vms.operation_target(operation.id).await)?;
+        let Some(target) = target else {
+            continue;
+        };
         let in_project = query.project.is_none() || target.project == query.project;
         if in_project && call.may(&target) {
             items.push(operation);
         }
     }
-    Ok(List {
-        items,
-        unreachable: Vec::new(),
-    })
+    let is_from = |operation: &Operation, node| operation.node == node;
+    let unreachable = call.ask_others(query.local, &mut items, is_from).await?;
+    Ok(List { items, unreachable })
 }
 
 async fn operation(
     call: Call,
     path: OperationPath,
-    query: OperationQuery,
+    _: OperationQuery,
     _: NoBody,
 ) -> Result<Operation, Problem> {
-    if let Some(node) = &query.node {
-        let target = call.deps().late.fleet()?.node_target(node).await;
-        if target.is_ok_and(|target| target.node != Some(call.me())) {
-            return Err(Problem::not_implemented("operations of other nodes"));
+    let target = call.operation(path.operation).await?;
+    let permit = call.permit(&target, Also::NOTHING).await?;
+    call.deps().late.vms()?.operation(&permit).await
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    fn spec(json: Value) -> VmSpec {
+        serde_json::from_value(json).unwrap()
+    }
+
+    #[test]
+    fn a_change_needs_rights_only_for_what_it_adds() {
+        let current = spec(json!({
+            "disks": { "root": { "source": { "image": "debian" } } },
+            "nics": { "lan": {}, "web": { "forwards": {
+                "http": { "guestPort": 80, "hostAddress": "0.0.0.0" },
+            } } },
+            "placement": { "target": { "node": "attic" } },
+        }));
+        let mut new = current.clone();
+        new.cpu.vcpus = 8;
+        let nothing = added(&current, &new);
+        assert!(nothing.disks.is_empty() && nothing.nics.is_empty());
+        assert_eq!(nothing.placement, PlacementSpec::default());
+
+        // Another port on an interface that is open already is as good as a new interface.
+        let mut json = serde_json::to_value(&current).unwrap();
+        json["nics"]["web"]["forwards"]["ssh"] =
+            json!({ "guestPort": 22, "hostAddress": "0.0.0.0" });
+        let more = added(&current, &spec(json));
+        assert_eq!(more.nics.len(), 1);
+        assert_eq!(more.forwards().count(), 2);
+    }
+
+    #[test]
+    fn a_patch_replaces_and_removes_and_leaves_the_rest() {
+        let cases = [
+            (
+                json!({"a": 1, "b": {"c": 2, "d": 3}}),
+                json!({"b": {"c": null}}),
+                json!({"a": 1, "b": {"d": 3}}),
+            ),
+            (json!({"a": [1, 2]}), json!({"a": [3]}), json!({"a": [3]})),
+            (
+                json!({"a": 1}),
+                json!({"a": {"b": null, "c": 1}}),
+                json!({"a": {"c": 1}}),
+            ),
+            (json!({"a": 1}), json!(null), json!(null)),
+        ];
+        for (mut document, patch, expected) in cases {
+            merge(&mut document, patch);
+            assert_eq!(document, expected);
         }
     }
-    let target = call.operation(path.operation).await?;
-    let permit = call.permit(target, None).await?;
-    call.deps().late.vms()?.operation(&permit).await
 }

@@ -9096,14 +9096,6 @@
             "schema": {
               "type": "string"
             }
-          },
-          {
-            "description": "Refuse if the object has another version",
-            "in": "header",
-            "name": "if-match",
-            "schema": {
-              "type": "string"
-            }
           }
         ],
         "requestBody": {
@@ -9185,14 +9177,6 @@
             "schema": {
               "type": "string"
             }
-          },
-          {
-            "description": "Refuse if the object has another version",
-            "in": "header",
-            "name": "if-match",
-            "schema": {
-              "type": "string"
-            }
           }
         ],
         "requestBody": {
@@ -9254,14 +9238,6 @@
             "schema": {
               "type": "string"
             }
-          },
-          {
-            "description": "Refuse if the object has another version",
-            "in": "header",
-            "name": "if-match",
-            "schema": {
-              "type": "string"
-            }
           }
         ],
         "responses": {
@@ -9295,14 +9271,6 @@
             "description": "Whoever manages the object, such as `nix`",
             "in": "header",
             "name": "berth-manager",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "description": "Refuse if the object has another version",
-            "in": "header",
-            "name": "if-match",
             "schema": {
               "type": "string"
             }

@@ -151,9 +151,11 @@ fn parameters(op: &OpSpec, generator: &mut SchemaGenerator) -> Vec<Value> {
     };
     if op.guards_manager() {
         header(MANAGER_HEADER, "Whoever manages the object, such as `nix`");
-        header("if-match", "Refuse if the object has another version");
     } else if op.scope == OpScope::Place {
         header(MANAGER_HEADER, "Whoever will manage the VM, such as `nix`");
+    }
+    if op.takes_version() {
+        header("if-match", "Refuse if the object has another version");
     }
     parameters
 }

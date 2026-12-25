@@ -1,24 +1,30 @@
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use berth_api::{
-    AuditRecord, AuthKind, MANAGER_HEADER, OpSpec, PeerKind, Problem, ProblemCode, Validate,
-    Verdict,
+    AuditRecord, AuthKind, MANAGER_HEADER, OpSpec, PeerKind, Problem, ProblemCode, PutQuery,
+    Validate, Verdict,
+    ops::{NODERPC_LEASE, WHOAMI_GET},
 };
 use berth_auth::{
-    AccessRequest, AllowReason, AuthContext, BodyDigest, ChannelPrincipal, Denied, DenyCode,
-    MAX_PROOF_LIFETIME, Permit, PolicyKind, Principal, PrivilegeSet, RequestProof, RequestTarget,
-    ScopePath, Signed, SignerId, Target, TargetKind, Use, UserVia, authorize, authorize_open,
-    covered_headers, effective, effective_on, headers_digest,
+    AccessRequest, AllowReason, AuthContext, Denied, DenyCode, GuestExposure, ObjectRef, Permit,
+    Principal, Privilege, PrivilegeSet, ScopePath, Target, TargetKind, Use, WorkloadId, authorize,
+    authorize_lease, authorize_open, effective, effective_on,
 };
-use berth_fleet_core::{CallerEvidence, Roster};
-use berth_service::{Deps, Needs};
-use berth_types::{Blake3, Name, NodeId, UnixMillis, VmRef};
+use berth_fleet_core::Roster;
+use berth_service::{Deps, Needs, WriteOptions};
+use berth_types::{Name, NodeId};
 use bytes::Bytes;
 use http::{header::IF_MATCH, request::Parts};
+use hyper::body::Incoming;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
-use super::{Api, Params, authenticate::Caller, routes::invalid};
+use super::{
+    Api, Params,
+    authenticate::{Caller, peer_kind},
+    budget::Slot,
+    routes::invalid,
+};
 
 /// One request, on its way to the service that answers it.
 pub struct Call {
@@ -29,7 +35,91 @@ pub struct Call {
     pub(super) params: Params,
     pub(super) parts: Parts,
     pub(super) body: Bytes,
+    /// A body that is too long to be read at once.
+    pub(super) upload: Option<Incoming>,
     pub(super) id: String,
+    /// What the path is about, for operations that run where their object is.
+    pub(super) found: Option<Target>,
+    pub(super) trail: Arc<Trail>,
+    #[expect(dead_code, reason = "counts as running until the call is dropped")]
+    pub(super) slot: Slot,
+}
+
+/// What the audit log says about a request so far.
+#[derive(Default)]
+pub struct Trail(Mutex<Option<AuditRecord>>);
+
+impl Trail {
+    fn follow(&self, record: &AuditRecord) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(record.clone());
+    }
+
+    /// The record that is missing when a service refuses what was allowed so far, because it looked
+    /// at more than the target.
+    pub fn refused(&self, problem: &Problem) -> Option<AuditRecord> {
+        let forbidden = matches!(
+            problem.code,
+            ProblemCode::Forbidden | ProblemCode::ManagedByOther
+        );
+        let last = self.0.lock().unwrap_or_else(PoisonError::into_inner).take();
+        let last = last.filter(|last| forbidden && last.is_allowed());
+        last.map(|last| AuditRecord {
+            verdict: Verdict::Refused {
+                reason: problem.detail.clone(),
+            },
+            ..last
+        })
+    }
+}
+
+/// What a request needs besides the privilege of its operation.
+#[derive(Clone, Copy, Default)]
+pub struct Also<'a> {
+    pub uses: &'a [(Privilege, Target)],
+    pub needs: Option<&'a Needs>,
+}
+
+impl<'a> Also<'a> {
+    pub const NOTHING: Self = Self {
+        uses: &[],
+        needs: None,
+    };
+
+    pub fn uses(uses: &'a [(Privilege, Target)]) -> Self {
+        Self { uses, needs: None }
+    }
+
+    /// Compares what the VM needs with the grant of a guest as well.
+    pub fn needs(needs: &'a Needs) -> Self {
+        Self {
+            uses: &needs.uses,
+            needs: Some(needs),
+        }
+    }
+}
+
+/// What the audit log calls a target. Several kinds share a path, so those also have their name.
+pub fn describe(target: &Target) -> String {
+    let own = &target.own;
+    match &target.object {
+        Some(ObjectRef::Policy { kind, name }) => format!("{own} {kind} {name}"),
+        Some(ObjectRef::Key(key)) => format!("{own} {key}"),
+        Some(ObjectRef::Relay(name)) => format!("{own} relay {name}"),
+        Some(ObjectRef::Invite(invite)) => format!("{own} {invite}"),
+        Some(ObjectRef::Operation(operation)) => format!("{own} {operation}"),
+        None => own.to_string(),
+    }
+}
+
+fn verdict_of(decision: &Result<Permit, Denied>) -> Verdict {
+    match decision {
+        Ok(permit) => Verdict::Allow {
+            reason: permit.reason().clone(),
+        },
+        Err(denied) => Verdict::Deny {
+            code: denied.code.clone(),
+        },
+    }
 }
 
 impl Call {
@@ -52,7 +142,11 @@ impl Call {
     }
 
     fn header(&self, name: impl http::header::AsHeaderName) -> Result<Option<&str>, Problem> {
-        let value = self.parts.headers.get(name);
+        let mut values = self.parts.headers.get_all(name).iter();
+        let value = values.next();
+        if values.next().is_some() {
+            return Err(invalid("a header occurs twice"));
+        }
         value
             .map(|value| value.to_str().map_err(invalid))
             .transpose()
@@ -65,8 +159,17 @@ impl Call {
             .transpose()
     }
 
+    /// Nobody may believe that a version was compared when it was not.
+    pub(super) fn check_conditions(&self) -> Result<(), Problem> {
+        if self.if_match()?.is_some() && !self.spec.takes_version() {
+            let detail = format!("{} cannot depend on a version", self.spec.id);
+            return Err(invalid(detail));
+        }
+        Ok(())
+    }
+
     /// The version that the caller expects, without the quotes of an ETag.
-    pub fn if_match(&self) -> Result<Option<String>, Problem> {
+    fn if_match(&self) -> Result<Option<String>, Problem> {
         let version = self.header(IF_MATCH)?.map(|tag| {
             let version = tag.strip_prefix('"').and_then(|tag| tag.strip_suffix('"'));
             version
@@ -76,7 +179,38 @@ impl Call {
         version.transpose()
     }
 
-    fn caller(&self) -> Result<&Caller, Problem> {
+    /// What the headers and the proof say about a write. The rest is in its query.
+    pub fn write_options(&self) -> Result<WriteOptions, Problem> {
+        Ok(WriteOptions {
+            if_match: self.if_match()?,
+            manager: self.manager()?,
+            proof: self.caller()?.proof.clone(),
+            ..WriteOptions::default()
+        })
+    }
+
+    pub fn put_options(&self, query: &PutQuery) -> Result<WriteOptions, Problem> {
+        if query.release && query.adopt {
+            return Err(invalid("an object is either adopted or released"));
+        }
+        Ok(WriteOptions {
+            dry_run: query.dry_run,
+            force: query.force,
+            adopt: query.adopt,
+            release: query.release,
+            ..self.write_options()?
+        })
+    }
+
+    pub fn delete_options(&self, dry_run: bool, force: bool) -> Result<WriteOptions, Problem> {
+        Ok(WriteOptions {
+            dry_run,
+            force,
+            ..self.write_options()?
+        })
+    }
+
+    pub fn caller(&self) -> Result<&Caller, Problem> {
         self.caller
             .as_ref()
             .ok_or_else(|| Problem::new(ProblemCode::Internal, "nobody was asked who calls"))
@@ -86,14 +220,30 @@ impl Call {
         Ok(&self.caller()?.principal)
     }
 
+    pub fn guest(&self) -> Result<Option<&WorkloadId>, Problem> {
+        Ok(match self.principal()? {
+            Principal::Workload(who) => Some(who),
+            _ => None,
+        })
+    }
+
     /// Some operations are only for one kind of caller, whatever its privileges.
     pub(super) async fn check_kind(&self) -> Result<(), Problem> {
         let Some(caller) = &self.caller else {
             return Ok(());
         };
         let principal = &caller.principal;
-        let (fits, who) = if self.spec.auth == AuthKind::LocalAdmin {
-            let is_local = caller.proof.is_none() && caller.peer == PeerKind::LocalSocket;
+        let code = match principal {
+            Principal::Workload(_) if self.is_lease_for_a_guest() => return Ok(()),
+            Principal::Workload(_) if self.spec.guest == GuestExposure::Never => {
+                Some(DenyCode::GuestNever)
+            }
+            _ => None,
+        };
+        let (fits, who) = if code.is_some() {
+            (false, "somebody who is not a guest")
+        } else if self.spec.auth == AuthKind::LocalAdmin {
+            let is_local = caller.proof.is_none();
             (
                 is_local && matches!(principal, Principal::LocalAdmin { .. }),
                 "an administrator of this node, on its own socket",
@@ -104,50 +254,55 @@ impl Call {
                 "another node of the fleet",
             )
         } else if self.spec.target == TargetKind::Workload {
-            (matches!(principal, Principal::Workload(_)), "a guest")
+            (
+                matches!(principal, Principal::Workload(_)) && caller.via.is_none(),
+                "a guest of this node",
+            )
         } else {
             return Ok(());
         };
         if fits {
             return Ok(());
         }
-        let code = DenyCode::NoRole;
+        let code = code.unwrap_or(DenyCode::NoRole);
         let kind = self.spec.target.to_string();
         self.audit(kind, Verdict::Deny { code }).await?;
         let detail = format!("only {who} may call {}", self.spec.id);
         Err(Problem::new(ProblemCode::Forbidden, detail))
     }
 
-    fn roster(&self) -> Result<Arc<Roster>, Problem> {
+    /// The home node gives capacity to a guest that its own node vouches for.
+    fn is_lease_for_a_guest(&self) -> bool {
+        self.spec.id == NODERPC_LEASE.spec.id
+            && (self.caller.as_ref()).is_some_and(|caller| caller.via.is_some())
+    }
+
+    pub fn roster(&self) -> Result<Arc<Roster>, Problem> {
         Ok(self.deps().late.fleet()?.roster())
     }
 
-    fn context<'a>(&self, roster: &'a Roster) -> AuthContext<'a> {
+    pub fn context<'a>(&self, roster: &'a Roster) -> AuthContext<'a> {
         roster.auth(self.me(), self.deps().clock.now())
     }
 
-    fn decide(&self, target: &Target, needs: Option<&Needs>) -> Result<Permit, Problem> {
-        self.judge(target, needs)?.map_err(Problem::from)
-    }
-
+    /// Asks [`authorize`] and tells nobody. Only for operations that have a privilege.
     fn judge(
         &self,
+        spec: &'static OpSpec,
         target: &Target,
-        needs: Option<&Needs>,
+        also: Also<'_>,
     ) -> Result<Result<Permit, Denied>, Problem> {
         let roster = self.roster()?;
         let context = self.context(&roster);
         let principal = self.principal()?;
-        if self.spec.privilege.is_none() {
-            return Ok(authorize_open(&context, self.spec.id, principal, target));
+        if spec.privilege.is_none() {
+            return Ok(authorize_open(&context, spec.id, principal, target));
         }
-        let privilege = self.spec.privilege_for(target.kind).ok_or_else(|| {
-            let detail = format!("{} is not about a {}", self.spec.id, target.kind);
+        let privilege = spec.privilege_for(target.kind).ok_or_else(|| {
+            let detail = format!("{} is not about a {}", spec.id, target.kind);
             Problem::new(ProblemCode::Internal, detail)
         })?;
-        let uses = needs.map_or(&[][..], |needs| &needs.uses);
-        let uses: Vec<_> = uses
-            .iter()
+        let uses: Vec<_> = (also.uses.iter())
             .map(|(privilege, target)| Use {
                 privilege: *privilege,
                 target,
@@ -155,13 +310,13 @@ impl Call {
             .collect();
         let manager = self.manager()?;
         let request = AccessRequest {
-            op: self.spec.id,
+            op: spec.id,
             privilege,
-            guest: self.spec.guest,
+            guest: spec.guest,
             principal,
             target,
             uses: &uses,
-            demand: needs.map(|needs| &needs.demand),
+            demand: also.needs.map(|needs| &needs.demand),
             grant: None,
             manager: manager.as_ref(),
         };
@@ -169,17 +324,65 @@ impl Call {
     }
 
     /// Decides, and has the decision in the audit log before anything can happen.
-    pub async fn permit(&self, target: Target, needs: Option<&Needs>) -> Result<Permit, Problem> {
-        let decision = self.judge(&target, needs)?;
-        let verdict = match &decision {
-            Ok(permit) => Verdict::Allow {
-                reason: permit.reason().clone(),
-            },
-            Err(denied) => Verdict::Deny {
-                code: denied.code.clone(),
-            },
+    pub async fn permit(&self, target: &Target, also: Also<'_>) -> Result<Permit, Problem> {
+        self.permit_for(self.spec, target, also).await
+    }
+
+    /// For another operation that this one consists of. The caller must be allowed to do it alone.
+    pub async fn permit_for(
+        &self,
+        spec: &'static OpSpec,
+        target: &Target,
+        also: Also<'_>,
+    ) -> Result<Permit, Problem> {
+        let decision = self.judge(spec, target, also)?;
+        let verdict = verdict_of(&decision);
+        self.audit_op(spec, describe(target), verdict).await?;
+        Ok(decision?)
+    }
+
+    /// Like [`Self::permit`], with something in the audit log that the target does not say.
+    pub async fn permit_noting(&self, target: &Target, note: &str) -> Result<Permit, Problem> {
+        let decision = self.judge(self.spec, target, Also::NOTHING)?;
+        let what = format!("{}: {note}", describe(target));
+        self.audit(what, verdict_of(&decision)).await?;
+        Ok(decision?)
+    }
+
+    /// For what [`authorize`] does not decide. Returns what the caller gets to see.
+    pub async fn deny(&self, target: &Target, denied: Denied) -> Result<Problem, Problem> {
+        let code = denied.code.clone();
+        self.audit(describe(target), Verdict::Deny { code }).await?;
+        Ok(denied.into())
+    }
+
+    /// Refuses whoever could not do this whatever else the request says, so that later errors tell
+    /// them nothing. A refusal is in the audit log, and the final decision will be.
+    pub async fn screen(&self, target: &Target) -> Result<(), Problem> {
+        if self.may(target) {
+            return Ok(());
+        }
+        self.permit(target, Also::NOTHING).await.map(drop)
+    }
+
+    /// For the capacity that a guest of another node asks for.
+    pub async fn permit_lease(&self, grant: Option<&Name>) -> Result<Permit, Problem> {
+        let not_a_guest = || {
+            let detail = "a node asks for capacity only for its guests";
+            Denied::new(DenyCode::NoRole, detail)
         };
-        self.audit(target.own.to_string(), verdict).await?;
+        let decision = match (self.guest()?, self.caller()?.via) {
+            (Some(who), Some(via)) => {
+                let roster = self.roster()?;
+                authorize_lease(&self.context(&roster), via, who, grant)
+            }
+            _ => Err(not_a_guest()),
+        };
+        let target = decision.as_ref().map_or_else(
+            |_| self.spec.target.to_string(),
+            |permit| describe(permit.target()),
+        );
+        self.audit(target, verdict_of(&decision)).await?;
         Ok(decision?)
     }
 
@@ -191,7 +394,34 @@ impl Call {
     }
 
     pub fn may(&self, target: &Target) -> bool {
-        self.decide(target, None).is_ok()
+        let decision = self.judge(self.spec, target, Also::NOTHING);
+        decision.is_ok_and(|decision| decision.is_ok())
+    }
+
+    /// Whether the caller's key, account or VM is still one that may ask anything.
+    pub async fn is_live(&self) -> bool {
+        let Ok(caller) = self.caller() else {
+            return false;
+        };
+        let Ok(roster) = self.roster() else {
+            return false;
+        };
+        let spoken_for = (caller.via).is_none_or(|node| roster.facts().contains_key(&node));
+        let live = match &caller.principal {
+            Principal::Workload(who) if caller.via.is_none() => {
+                let Ok(workload) = self.deps().late.workload() else {
+                    return false;
+                };
+                let now = workload.identity(who.vm, who.incarnation).await;
+                now.is_ok_and(|now| now == *who)
+            }
+            Principal::Workload(_) => true,
+            who => {
+                let target = Target::of_node(TargetKind::System, self.me());
+                authorize_open(&self.context(&roster), WHOAMI_GET.spec.id, who, &target).is_ok()
+            }
+        };
+        spoken_for && live
     }
 
     pub fn privileges(&self, target: &Target) -> Result<PrivilegeSet, Problem> {
@@ -200,219 +430,45 @@ impl Call {
         Ok(effective_on(&context, self.principal()?, target))
     }
 
+    pub fn has(&self, privilege: Privilege, target: &Target) -> bool {
+        (self.privileges(target)).is_ok_and(|privileges| privileges.contains(&privilege))
+    }
+
     pub fn privileges_at(&self, path: &ScopePath) -> Result<PrivilegeSet, Problem> {
         let roster = self.roster()?;
         Ok(effective(&self.context(&roster), self.principal()?, path))
     }
 
-    pub fn is_signed(&self) -> Result<bool, Problem> {
-        Ok(self.caller()?.proof.is_some())
+    pub async fn audit(&self, target: String, verdict: Verdict) -> Result<(), Problem> {
+        self.audit_op(self.spec, target, verdict).await
     }
 
-    async fn audit(&self, target: String, verdict: Verdict) -> Result<(), Problem> {
-        let caller = self.caller()?;
+    async fn audit_op(
+        &self,
+        spec: &OpSpec,
+        target: String,
+        verdict: Verdict,
+    ) -> Result<(), Problem> {
+        let caller = self.caller.as_ref();
         let record = AuditRecord {
             at: self.deps().clock.now(),
             node: self.me(),
             request_id: self.id.clone(),
-            principal: Some(caller.principal.clone()),
-            op: self.spec.id.to_owned(),
+            principal: caller.map(|caller| caller.principal.clone()),
+            op: spec.id.to_owned(),
             target,
             verdict,
-            peer: caller.peer,
-            proof: caller.proof.as_ref().map(Signed::digest),
+            peer: self.peer(),
+            proof: caller.and_then(|caller| Some(caller.proof.as_ref()?.digest())),
             count: 1,
         };
-        self.deps().late.access()?.audit(record).await
+        self.trail.follow(&record);
+        self.api.audit(record).await
     }
 
-    /// Only a caller who may do this in the project learns that there is no such object.
-    async fn hide(&self, missing: Problem, instead: Target) -> Problem {
-        if missing.code != ProblemCode::NotFound {
-            return missing;
-        }
-        match self.permit(instead, None).await {
-            Ok(_) => missing,
-            Err(denied) => denied,
-        }
-    }
-
-    pub async fn vm(&self, vm: &VmRef, project: Option<Name>) -> Result<Target, Problem> {
-        let project = project.unwrap_or_else(Name::default_project);
-        match self.deps().late.vms()?.target(vm, &project).await {
-            Ok(target) => Ok(target),
-            Err(missing) => {
-                let instead = Target::new_vm(project, self.me());
-                Err(self.hide(missing, instead).await)
-            }
-        }
-    }
-
-    pub async fn operation(&self, id: berth_types::OperationId) -> Result<Target, Problem> {
-        match self.deps().late.vms()?.operation_target(id).await {
-            Ok(target) => Ok(target),
-            Err(missing) => {
-                let vm = Target::new_vm(Name::default_project(), self.me());
-                Err(self.hide(missing, Target::operation(id, vm)).await)
-            }
-        }
-    }
-
-    /// What the path is about, for the operations that have no handler yet.
-    pub(super) async fn target(&self) -> Result<Target, Problem> {
-        let late = &self.deps().late;
-        let me = self.me();
-        let project = || {
-            let query = self.parts.uri.query().unwrap_or_default();
-            let pairs: Vec<(String, String)> =
-                serde_urlencoded::from_str(query).unwrap_or_default();
-            let project = pairs.into_iter().find(|(name, _)| name == "project");
-            project
-                .map(|(_, project)| project.parse().map_err(invalid))
-                .transpose()
-        };
-        if let Some((name, value)) = self.params.first_key_value() {
-            return match *name {
-                "vm" => self.vm(&value.parse().map_err(invalid)?, project()?).await,
-                "operation" => self.operation(value.parse().map_err(invalid)?).await,
-                "node" => {
-                    let node = value.parse().map_err(invalid)?;
-                    let target = late.fleet()?.node_target(&node).await;
-                    match target {
-                        Ok(target) => Ok(target),
-                        Err(missing) => {
-                            let nodes = late.fleet()?.node_facts();
-                            Err(self.hide(missing, Target::node(me, &nodes)).await)
-                        }
-                    }
-                }
-                "image" => {
-                    let image = berth_spec::ImageRef::Name(value.parse().map_err(invalid)?);
-                    late.storage()?.image_target(&image).await
-                }
-                "sha256" => {
-                    let image = berth_spec::ImageRef::Digest(value.parse().map_err(invalid)?);
-                    late.storage()?.image_target(&image).await
-                }
-                "volume" => {
-                    let project = project()?.unwrap_or_else(Name::default_project);
-                    let volume = value.parse().map_err(invalid)?;
-                    late.storage()?.volume_target(&volume, &project).await
-                }
-                "pool" => {
-                    let pool = value.parse().map_err(invalid)?;
-                    late.storage()?.pool_target(&pool).await
-                }
-                "key" => {
-                    let key = value.parse().map_err(invalid)?;
-                    late.access()?.key_target(key).await
-                }
-                "invite" => {
-                    let invite = value.parse().map_err(invalid)?;
-                    late.fleet()?.invite_target(invite).await
-                }
-                "name" => {
-                    let name = value.parse().map_err(invalid)?;
-                    if self.spec.target == TargetKind::Relay {
-                        return late.fleet()?.relay_target(&name).await;
-                    }
-                    let kind = PolicyKind::ALL
-                        .iter()
-                        .find(|kind| self.spec.id.split('.').next() == Some(kind.key()));
-                    match kind {
-                        Some(kind) => match late.access()?.target(*kind, &name).await {
-                            Ok(target) => Ok(target),
-                            Err(missing) => {
-                                let instead = Target::grant(name, Name::default_project());
-                                Err(self.hide(missing, instead).await)
-                            }
-                        },
-                        None => Err(Problem::not_implemented(self.spec.id)),
-                    }
-                }
-                _ => Err(Problem::not_implemented(self.spec.id)),
-            };
-        }
-        match self.spec.target {
-            TargetKind::Fleet => Ok(Target::fleet()),
-            TargetKind::Audit | TargetKind::System => Ok(Target::of_node(self.spec.target, me)),
-            TargetKind::Node if self.spec.node_only => {
-                Ok(Target::node(me, &late.fleet()?.node_facts()))
-            }
-            // The target is in the body, or there is one for each item of a list.
-            _ => Err(Problem::not_implemented(self.spec.id)),
-        }
-    }
-
-    /// What another node needs to believe that this caller asks for a VM. The body is the one that
-    /// the node which runs the VM will read.
-    pub fn evidence(&self, body: &[u8], nodes: Vec<NodeId>) -> Result<CallerEvidence, Problem> {
-        let caller = self.caller()?;
-        let headers: Vec<_> = (self.parts.headers.iter())
-            .map(|(name, value)| (name.as_str(), value.as_bytes()))
-            .collect();
-        let evidence = |proof| CallerEvidence {
-            proof,
-            headers: covered_headers(&headers),
-            lease: None,
-        };
-        if let Some(proof) = caller.proof.clone() {
-            return Ok(evidence(proof));
-        }
-        let on_behalf = match &caller.principal {
-            Principal::LocalAdmin { uid, manifest, .. } => ChannelPrincipal::LocalAdmin {
-                uid: *uid,
-                manifest: manifest.clone(),
-            },
-            Principal::User {
-                user,
-                via: UserVia::LocalSocket { uid, .. },
-            } => ChannelPrincipal::LocalUser {
-                uid: *uid,
-                user: user.clone(),
-            },
-            _ => return Err(Problem::not_implemented("VMs for this kind of caller")),
-        };
-        let now = self.deps().clock.now();
-        let proof = RequestProof {
-            fleet: self.roster()?.fleet_id(),
-            signer: SignerId::Node(self.me()),
-            on_behalf: Some(on_behalf),
-            target: RequestTarget::Place {
-                via: self.me(),
-                nodes,
-            },
-            method: self.parts.method.to_string(),
-            path_and_query: self.spec.path.to_owned(),
-            headers: headers_digest(&headers),
-            body: BodyDigest::Blake3(Blake3::of(body)),
-            nonce: rand::random(),
-            iat: now,
-            exp: UnixMillis(now.0.saturating_add(MAX_PROOF_LIFETIME.0)),
-            roster_head: None,
-        };
-        let proof = Signed::sign(&proof, &*self.deps().node.signer)
-            .map_err(|error| Problem::new(ProblemCode::Internal, error.to_string()))?;
-        Ok(evidence(proof))
-    }
-
-    /// The nodes that the caller's own proof allows, or else this one.
-    pub fn candidates(&self) -> Result<Vec<NodeId>, Problem> {
-        let Some(proof) = &self.caller()?.proof else {
-            return Ok(vec![self.me()]);
-        };
-        match proof.peek_unverified()?.target {
-            RequestTarget::Place { nodes, .. } => Ok(nodes),
-            _ => Err(invalid("the proof names no nodes that may run the VM")),
-        }
-    }
-
-    /// Lists come from this node alone, so a fleet with more nodes must not take one for complete.
-    pub fn check_alone(&self, local: bool) -> Result<(), Problem> {
-        if local || self.roster()?.facts().len() == 1 {
-            return Ok(());
-        }
-        Err(Problem::not_implemented("asking every node of the fleet"))
+    fn peer(&self) -> PeerKind {
+        let peer = self.parts.extensions.get();
+        peer.map_or(PeerKind::Unknown, peer_kind)
     }
 }
 

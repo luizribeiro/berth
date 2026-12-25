@@ -1,0 +1,239 @@
+use std::time::{Duration, Instant};
+
+use berth_api::{AuthKind, List, Method, OPS, ProblemCode, Verdict, Vm, ops};
+use berth_types::UnixMillis;
+use http::{StatusCode, header::IF_MATCH};
+use serde_json::{Value, json};
+
+use crate::world::{Caller, World, code, is_unwritten, present, request, root};
+
+#[tokio::test]
+async fn broken_requests_are_refused_with_a_problem() {
+    let world = World::new().await;
+    world.vm("web").await;
+    let long = json!({ "name": "x".repeat(2 << 20) });
+    for (request, expected) in [
+        (
+            request("POST", "/v1/vms", &json!({ "name": "web" })),
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            request(
+                "POST",
+                "/v1/vms",
+                &json!({ "name": "a", "spec": {}, "x": 1 }),
+            ),
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            request("GET", "/v1/vms?colour=red", &Value::Null),
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            request("GET", "/v1/vms/not%20a%20name", &Value::Null),
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            request("GET", "/v1/vms", &json!({})),
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            request("POST", "/v1/vms", &long),
+            StatusCode::PAYLOAD_TOO_LARGE,
+        ),
+        (
+            request("PUT", "/v1/vms", &Value::Null),
+            StatusCode::METHOD_NOT_ALLOWED,
+        ),
+        (
+            request("GET", "/v2/vms", &Value::Null),
+            StatusCode::NOT_FOUND,
+        ),
+    ] {
+        let what = format!("{} {}", request.method(), request.uri());
+        let what = &what[..what.len().min(80)];
+        let answer = world.send(root(), request).await;
+        assert_eq!(answer.status, expected, "{what}: {}", answer.body);
+        assert!(code(&answer.body).is_some(), "{what}");
+        let kind = answer.headers["content-type"].to_str().unwrap();
+        assert_eq!(kind, "application/problem+json", "{what}");
+        assert!(!answer.body["requestId"].as_str().unwrap().is_empty());
+    }
+}
+
+#[tokio::test]
+async fn the_document_describes_the_operations() {
+    let world = World::new().await;
+    let request = request("GET", "/v1/openapi.json", &Value::Null);
+    let answer = world.send(root(), request).await;
+    assert_eq!(answer.status, StatusCode::OK);
+    assert_eq!(answer.body, berth_api::openapi());
+}
+
+/// Between two writers, the second one notices that it looked at something old.
+#[tokio::test]
+async fn a_change_can_ask_for_the_version_that_was_read() {
+    let world = World::new().await;
+    let path = "/v1/access/projects/shop";
+    let put = |text: &str, version: Option<&str>, query: &str| {
+        let body = json!({ "spec": { "description": text } });
+        let mut request = request("PUT", &format!("{path}{query}"), &body);
+        if let Some(version) = version {
+            let headers = request.headers_mut();
+            headers.insert("if-match", version.parse().unwrap());
+        }
+        world.send(root(), request)
+    };
+    let created = put("one", None, "").await;
+    assert_eq!(created.status, StatusCode::OK, "{}", created.body);
+    let first = created.headers["etag"].to_str().unwrap().to_owned();
+    let read = world.send(root(), request("GET", path, &Value::Null)).await;
+    assert_eq!(read.headers["etag"], first);
+
+    let dry = put("two", Some(&first), "?dryRun=true").await;
+    assert_eq!(dry.status, StatusCode::OK, "{}", dry.body);
+    assert_eq!(dry.body["changed"], true);
+    assert_eq!(dry.body["object"]["spec"]["description"], "two");
+    let read = world.send(root(), request("GET", path, &Value::Null)).await;
+    assert_eq!(read.body["spec"]["description"], "one");
+
+    assert_eq!(put("two", Some(&first), "").await.status, StatusCode::OK);
+    let late = put("three", Some(&first), "").await;
+    assert_eq!(late.status, StatusCode::PRECONDITION_FAILED);
+    let bare = put("three", Some("1"), "").await;
+    assert_eq!(bare.status, StatusCode::BAD_REQUEST);
+}
+
+/// A clock that is ahead makes proofs that are newer than the next start of this node.
+#[tokio::test]
+async fn a_proof_is_used_once_even_across_a_restart() {
+    let world = World::new().await;
+    let spec = ops::PROJECT_PUT.spec;
+    let path = "/v1/access/projects/shop";
+    for ahead in [0, 20_000] {
+        let mut request = request("PUT", path, &json!({ "spec": {} }));
+        let mut proof = world.proof(Caller::Admin.signer().unwrap(), spec, &request);
+        proof.iat = UnixMillis(proof.iat.0 + ahead);
+        proof.exp = UnixMillis(proof.exp.0 + ahead);
+        present(&mut request, &proof, &Caller::Admin.key().unwrap());
+        let peer = world.peer(Caller::Admin);
+        let first = world.send(peer, request.clone()).await;
+        assert_eq!(first.status, StatusCode::OK, "{}", first.body);
+        world.restart().await;
+        let again = world.send(peer, request).await;
+        assert_eq!(again.status, StatusCode::UNAUTHORIZED, "{ahead}");
+        assert_eq!(code(&again.body), Some(ProblemCode::ProofStale), "{ahead}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_guest_that_asks_too_much_waits_and_nobody_else_does() {
+    let world = World::new().await;
+    let web = world.vm("web").await;
+    let guest = world.guest_is(&web).await;
+    let whoami = || request("GET", "/v1/whoami", &Value::Null);
+    let mut slowed = 0;
+    for _ in 0..200 {
+        let answer = world.send(guest, whoami()).await;
+        if answer.status == StatusCode::TOO_MANY_REQUESTS {
+            slowed += 1;
+            assert_eq!(code(&answer.body), Some(ProblemCode::RateLimited));
+            assert!(answer.headers.contains_key("retry-after"));
+        } else {
+            assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
+        }
+    }
+    assert!(slowed > 50, "{slowed}");
+    for caller in [Caller::Root, Caller::Viewer, Caller::LocalViewer] {
+        let answer = world.ask(caller, ops::WHOAMI_GET.spec, whoami()).await;
+        assert_eq!(answer.status, StatusCode::OK, "{caller:?}");
+    }
+    // The log has one record as soon as the first is refused, and one that counts the others.
+    let refused = world.audit().await.into_iter();
+    let refused: Vec<_> = refused
+        .filter(|record| matches!(&record.verdict, Verdict::Refused { .. }))
+        .collect();
+    assert!(refused.len() <= 2, "{refused:?}");
+    let counted: u32 = refused.iter().map(|record| record.count).sum();
+    assert_eq!(counted, slowed);
+}
+
+/// Somebody without a key is not worth much work either.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_peer_that_fails_to_sign_is_slowed_down() {
+    let world = World::new().await;
+    let peer = world.peer(Caller::Admin);
+    let mut statuses = Vec::new();
+    for _ in 0..200 {
+        let answer = world.send(peer, request("GET", "/v1/vms", &Value::Null));
+        statuses.push(answer.await.status);
+    }
+    assert!(statuses.contains(&StatusCode::TOO_MANY_REQUESTS));
+    let records = world.audit().await;
+    assert!(records.len() < 10, "{}", records.len());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_caller_who_hangs_up_leaves_no_vm_locked() {
+    let world = World::new().await;
+    for attempt in 0..60 {
+        let body = json!({ "name": format!("vm{attempt}"), "spec": { "memory": { "mib": 128 } } });
+        let create = world.send(root(), request("POST", "/v1/vms", &body));
+        let patience = Duration::from_micros(attempt * 100);
+        let _ = tokio::time::timeout(patience, create).await;
+    }
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let answer = world
+            .send(root(), request("GET", "/v1/vms", &Value::Null))
+            .await;
+        assert_eq!(answer.status, StatusCode::OK);
+        let list: List<Vm> = serde_json::from_value(answer.body).unwrap();
+        let busy = list.items.iter().filter(|vm| vm.status.lock.is_some());
+        let busy = busy.count();
+        if busy == 0 {
+            return;
+        }
+        assert!(Instant::now() < deadline, "{busy} VMs are still locked");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// A client that asks for a version and gets a change anyway would overwrite what it never saw.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_version_is_compared_or_refused() {
+    let world = World::new().await;
+    let web = world.vm("web").await;
+    let changes = OPS.iter().filter(|spec| {
+        spec.method != Method::Get
+            && matches!(spec.auth, AuthKind::LocalAdmin | AuthKind::Principal)
+    });
+    for spec in changes {
+        let caller = if spec.node_only {
+            Caller::Node
+        } else {
+            Caller::Root
+        };
+        let mut request = world.call(spec, &web);
+        let stale = "\"0-0\"".parse().unwrap();
+        request.headers_mut().insert(IF_MATCH, stale);
+        let answer = world.ask(caller, spec, request).await;
+        let expected = match answer.status {
+            // What only a guest has.
+            StatusCode::FORBIDDEN => true,
+            // Nobody can change what does not exist.
+            StatusCode::NOT_FOUND | StatusCode::PRECONDITION_FAILED => spec.takes_version(),
+            StatusCode::BAD_REQUEST => {
+                answer
+                    .body
+                    .to_string()
+                    .contains("cannot depend on a version")
+                    && !spec.takes_version()
+            }
+            _ => is_unwritten(&answer),
+        };
+        assert!(expected, "{}: {} {}", spec.id, answer.status, answer.body);
+    }
+    let after = world.idle(&web).await;
+    assert_eq!(after.metadata.generation, web.metadata.generation);
+}
