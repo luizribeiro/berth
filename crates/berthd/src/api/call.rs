@@ -364,10 +364,15 @@ impl Call {
     /// Refuses whoever could not do this whatever else the request says, so that later errors tell
     /// them nothing. A refusal is in the audit log, and the final decision will be.
     pub async fn screen(&self, target: &Target) -> Result<(), Problem> {
-        if self.may(target) {
-            return Ok(());
+        self.screen_with(target, Also::NOTHING).await
+    }
+
+    /// Like [`Self::screen`], when what the request says is known already.
+    pub async fn screen_with(&self, target: &Target, also: Also<'_>) -> Result<(), Problem> {
+        match self.judge(self.spec, target, also)? {
+            Ok(_) => Ok(()),
+            Err(denied) => Err(self.deny(target, denied).await?),
         }
-        self.permit(target, Also::NOTHING).await.map(drop)
     }
 
     /// For the capacity that a guest of another node asks for.

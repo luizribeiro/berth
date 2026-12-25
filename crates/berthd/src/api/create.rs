@@ -25,6 +25,12 @@ pub fn add(routes: &mut Routes) {
     routes.add(&ops::PLACEMENT_PLAN, plan);
 }
 
+/// Capacity from a guest's grant, for the VM with this id and no other.
+struct Borrowed {
+    lease: Signed<Lease>,
+    child: VmId,
+}
+
 impl Call {
     /// Every node on which the VM may run, before anybody asks whether it can.
     fn eligible(&self, spec: &VmSpec) -> Result<Vec<NodeId>, Problem> {
@@ -135,16 +141,21 @@ impl Call {
         settings::complete_for(&self.context(&roster), by, &create.spec, &create.project)
     }
 
-    /// Asks where the VM could run and what its images mean. That needs no more than the create
-    /// itself, but it is an operation of its own.
-    async fn plan_for(&self, create: &CreateVm) -> Result<PlanReply, Problem> {
+    /// What the caller needs before anybody has said where the VM could run.
+    async fn needs_anywhere(&self, create: &CreateVm) -> Result<Needs, Problem> {
         let mut unpinned = create.clone();
         for (name, digest) in self.known_pins(&create.spec)? {
             unpinned.pins.entry(name).or_insert(digest);
         }
         let completed = self.completed(create)?;
         let candidates = self.eligible(&create.spec)?;
-        let needs = self.needs(&unpinned, &completed.spec, &candidates).await?;
+        self.needs(&unpinned, &completed.spec, &candidates).await
+    }
+
+    /// Asks where the VM could run and what its images mean. That needs no more than the create
+    /// itself, but it is an operation of its own.
+    async fn plan_for(&self, create: &CreateVm) -> Result<PlanReply, Problem> {
+        let needs = self.needs_anywhere(create).await?;
         let target = Target::new_vm(create.project.clone(), self.me());
         let spec = ops::PLACEMENT_PLAN.spec;
         let permit = (self.permit_for(spec, &target, Also::needs(&needs))).await?;
@@ -153,6 +164,27 @@ impl Call {
             spec: create.spec.clone(),
         };
         self.deps().late.placement()?.plan(&permit, request).await
+    }
+
+    /// Sets capacity aside for a guest that wants a VM. Only the home node knows whether there is any
+    /// and whether the guest's parent passed the grant on. Until it has agreed, no other node is
+    /// asked, and the guest hears nothing about them.
+    async fn borrow(&self, create: &CreateVm, who: &WorkloadId) -> Result<Borrowed, Problem> {
+        let needs = self.needs_anywhere(create).await?;
+        let target = Target::new_vm(create.project.clone(), self.me());
+        self.screen_with(&target, Also::needs(&needs)).await?;
+        let workload = self.deps().late.workload()?;
+        let lease = workload.lease(who, None, &needs.demand).await?;
+        let child = lease.peek_unverified()?.child;
+        Ok(Borrowed { lease, child })
+    }
+
+    /// For capacity that no VM will use. The home node also finds out by itself after a while.
+    async fn give_back(&self, child: VmId) {
+        let given = async { self.deps().late.workload()?.release(child).await };
+        if let Err(problem) = given.await {
+            tracing::warn!(vm = %child, detail = %problem.detail, "cannot give a lease back");
+        }
     }
 
     /// Lets the node that will run the VM check who asked for it.
@@ -306,10 +338,34 @@ async fn place_unsigned(
     guest: Option<&WorkloadId>,
     target: &Target,
 ) -> Result<VmCreated, Problem> {
-    if guest.is_some() && create.id.is_some() {
+    let Some(who) = guest else {
+        let vm = (create.id).unwrap_or_else(|| VmId::new(call.deps().clock.now(), rand::random()));
+        let (permit, evidence, body) = signed_here(call, &mut create, vm, None, target).await?;
+        return call.create(&permit, create, body, evidence).await;
+    };
+    if create.id.is_some() {
         return Err(invalid("a guest cannot choose the id of a VM"));
     }
-    let plan = call.plan_for(&create).await?;
+    let Borrowed { lease, child } = call.borrow(&create, who).await?;
+    match signed_here(call, &mut create, child, Some(lease), target).await {
+        // Whoever places the VM gives the lease back if that fails.
+        Ok((permit, evidence, body)) => call.create(&permit, create, body, evidence).await,
+        Err(problem) => {
+            call.give_back(child).await;
+            Err(problem)
+        }
+    }
+}
+
+/// Finds nodes for the VM, and decides and signs for exactly those.
+async fn signed_here(
+    call: &Call,
+    create: &mut CreateVm,
+    vm: VmId,
+    lease: Option<Signed<Lease>>,
+    target: &Target,
+) -> Result<(Permit, CallerEvidence, Vec<u8>), Problem> {
+    let plan = call.plan_for(create).await?;
     if plan.decision.chosen.is_empty() {
         return Err(Problem::no_candidate(&plan.decision));
     }
@@ -318,25 +374,13 @@ async fn place_unsigned(
     for (name, digest) in &plan.pins {
         create.pins.entry(name.clone()).or_insert(*digest);
     }
-    let completed = call.completed(&create)?;
-    let needs = call.needs(&create, &completed.spec, &candidates).await?;
+    create.id = Some(vm);
+    let completed = call.completed(create)?;
+    let needs = call.needs(create, &completed.spec, &candidates).await?;
     let permit = call.permit(target, Also::needs(&needs)).await?;
-    let late = &call.deps().late;
-    let lease = match guest {
-        Some(who) => {
-            let lease = late.workload()?.lease(who, None, &needs.demand).await?;
-            create.id = Some(lease.peek_unverified()?.child);
-            Some(lease)
-        }
-        None => {
-            let now = call.deps().clock.now();
-            (create.id).get_or_insert_with(|| VmId::new(now, rand::random()));
-            None
-        }
-    };
-    let body = serde_json::to_vec(&create).map_err(internal)?;
+    let body = serde_json::to_vec(create).map_err(internal)?;
     let evidence = call.evidence(&body, candidates, lease)?;
-    call.create(&permit, create, body, evidence).await
+    Ok((permit, evidence, body))
 }
 
 async fn plan(
@@ -354,5 +398,11 @@ async fn plan(
         spec: request.spec,
         pins: BTreeMap::new(),
     };
-    call.plan_for(&create).await
+    let Some(who) = call.guest()? else {
+        return call.plan_for(&create).await;
+    };
+    let Borrowed { child, .. } = call.borrow(&create, who).await?;
+    let planned = call.plan_for(&create).await;
+    call.give_back(child).await;
+    planned
 }

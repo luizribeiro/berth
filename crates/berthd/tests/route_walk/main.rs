@@ -4,6 +4,7 @@
 
 mod credentials;
 mod fakes;
+mod guests;
 mod images;
 mod limits;
 mod manifest;

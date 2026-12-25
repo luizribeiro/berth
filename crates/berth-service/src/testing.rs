@@ -570,6 +570,7 @@ impl PlacementService for TestPlacement {
         }
         let vm = request.id.ok_or_else(|| refused("the VM has no id"))?;
         let admission = self.0.late.admission()?;
+        let is_leased = evidence.lease.is_some();
         let reserve = ReserveRequest {
             vm,
             create: Bytes64(body),
@@ -578,7 +579,12 @@ impl PlacementService for TestPlacement {
         };
         match admission.reserve(permit, reserve).await? {
             ReserveReply::Reserved(reservation) => match admission.commit(reservation).await? {
-                CommitReply::Committed(_) => admission.created(vm).await,
+                CommitReply::Committed(record) => {
+                    if is_leased {
+                        self.0.late.workload()?.settle(record).await?;
+                    }
+                    admission.created(vm).await
+                }
                 other => Err(refused(format!("{other:?}"))),
             },
             ReserveReply::Existing(_) => admission.created(vm).await,

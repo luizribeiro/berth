@@ -260,6 +260,19 @@ impl World {
     }
 
     pub async fn build(config: NodeConfig, storage: Option<Arc<dyn StorageService>>) -> Self {
+        Self::assemble(config, storage, false).await
+    }
+
+    /// With the real service for guests, so that a grant is worth what it says.
+    pub async fn with_ledger() -> Self {
+        Self::assemble(NodeConfig::default(), None, true).await
+    }
+
+    async fn assemble(
+        config: NodeConfig,
+        storage: Option<Arc<dyn StorageService>>,
+        with_ledger: bool,
+    ) -> Self {
         let root = directory();
         let host = host(&root);
         let deps = deps(host.clone(), config);
@@ -280,7 +293,9 @@ impl World {
         services.fleet = fleet.clone();
         services.placement = Arc::new(TestPlacement(deps.clone()));
         services.access = berth_access::with_converger(deps.clone(), CONVERGER);
-        services.workload = guest.clone();
+        if !with_ledger {
+            services.workload = guest.clone();
+        }
         services.storage = storage.unwrap_or(services.storage);
         deps.late.fill(services);
         let api = Arc::new(Api::new(deps.clone()).await.unwrap());
