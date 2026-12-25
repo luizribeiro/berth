@@ -255,6 +255,22 @@ impl Roster {
         self.view.open_invite(invite, now)
     }
 
+    /// An invite and who joined with it. The answer to that one can get lost, so it may ask again
+    /// until the invite expires, but not once it was removed.
+    pub fn usable_invite(
+        &self,
+        invite: &Signed<InviteGrant>,
+        now: UnixMillis,
+    ) -> Result<(InviteGrant, Option<SignerId>), RosterError> {
+        let grant = self.view.valid_invite(invite, now)?;
+        let joined = match self.view.invites.get(&grant.id) {
+            None => None,
+            Some(Spent::By(joined)) if self.still_has(joined, now) => Some(*joined),
+            Some(_) => return Err(RosterError::InviteSpent),
+        };
+        Ok((grant, joined))
+    }
+
     pub fn invite_is_spent(&self, id: &InviteId) -> bool {
         self.view.invites.contains_key(id)
     }
@@ -285,7 +301,7 @@ impl Roster {
             HelloSigner::Key(SignerId::Node(_)) => return Err(RosterError::NotAdmitted),
             HelloSigner::Key(id) => (self.live_key(id, now)?, Admitted::Signer(*id)),
             HelloSigner::Invite(invite) => {
-                let grant = self.view.open_invite(invite, now)?;
+                let (grant, _) = self.usable_invite(invite, now)?;
                 let for_home = match audience {
                     HelloAudience::Relay(_) => true,
                     HelloAudience::Node(node) => *node == self.view.home,
@@ -318,9 +334,16 @@ impl Roster {
             Admitted::Signer(id) => self.live_key(id, now).is_ok(),
             // Whoever used the invite may still need the connection on which it did.
             Admitted::Invite(id) => match self.joined_with(id) {
-                Some(joined) => self.key(&joined).is_some_and(|key| !key.revoked),
+                Some(joined) => self.still_has(&joined, now),
                 None => !self.invite_is_spent(id),
             },
+        }
+    }
+
+    fn still_has(&self, joined: &SignerId, now: UnixMillis) -> bool {
+        match joined {
+            SignerId::Node(node) => self.view.nodes.contains_key(node),
+            key => self.live_key(key, now).is_ok(),
         }
     }
 
@@ -745,11 +768,6 @@ mod tests {
             "{result:?}"
         );
 
-        let used = node_invite(lab.fleet(), 40, &record(ATTIC, "attic"));
-        assert_eq!(
-            invited(ROOT, &used, &to_home),
-            Err(RosterError::InviteSpent)
-        );
         let old = InviteGrant {
             not_after: NOW,
             ..grant.clone()
@@ -762,6 +780,28 @@ mod tests {
             Err(VerifyError::WrongKey.into())
         );
         assert!(LATER > NOW);
+    }
+
+    #[test]
+    fn whoever_joined_may_ask_again_until_its_invite_ends() {
+        let mut lab = Lab::new();
+        let used = node_invite(lab.fleet(), 40, &record(ATTIC, "attic"));
+        let again = |lab: &Lab, grant: &InviteGrant| {
+            let hello = hello(lab, HelloSigner::Invite(sign(ROOT, grant)));
+            admit(lab, 40, &hello)
+        };
+        assert_eq!(again(&lab, &used), Ok(Admitted::Invite(invite_id(40))));
+        assert_eq!(
+            lab.roster().open_invite(&sign(ROOT, &used), NOW),
+            Err(RosterError::InviteSpent)
+        );
+        let late = InviteGrant {
+            not_after: NOW,
+            ..used.clone()
+        };
+        assert_eq!(again(&lab, &late), Err(RosterError::InviteSpent));
+        lab.bury(Removed::Node(node(ATTIC)));
+        assert_eq!(again(&lab, &used), Err(RosterError::InviteSpent));
     }
 
     proptest! {

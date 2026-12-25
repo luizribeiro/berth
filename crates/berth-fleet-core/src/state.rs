@@ -630,6 +630,19 @@ impl State {
         invite: &Signed<InviteGrant>,
         at: UnixMillis,
     ) -> Result<InviteGrant, RosterError> {
+        let grant = self.valid_invite(invite, at)?;
+        if self.invites.contains_key(&grant.id) {
+            return Err(RosterError::InviteSpent);
+        }
+        Ok(grant)
+    }
+
+    /// Whether somebody has used the invite is for the caller to check.
+    pub fn valid_invite(
+        &self,
+        invite: &Signed<InviteGrant>,
+        at: UnixMillis,
+    ) -> Result<InviteGrant, RosterError> {
         let grant = invite
             .verify(invite.claimed_key())
             .map_err(outdated)?
@@ -655,7 +668,7 @@ impl State {
         if grant.id != InviteGrant::id_of(&grant.key) {
             return Err(RosterError::BadEvidence("the id is not that of the key"));
         }
-        if grant.not_after <= at || self.invites.contains_key(&grant.id) {
+        if grant.not_after <= at {
             return Err(RosterError::InviteSpent);
         }
         Ok(grant)
