@@ -3,6 +3,7 @@
 
 mod accounts;
 mod bundle;
+mod config;
 mod error;
 mod executor;
 mod facts;
@@ -19,6 +20,7 @@ mod units;
 
 pub use accounts::{daemon_uid, prepare_runtime, prepare_user, vm_uid};
 pub use bundle::Bundle;
+pub use config::storage_roots;
 pub use error::HostError;
 pub use executor::Executor;
 pub use paths::{Env, INSTANCE_VAR, MODE_VAR, Paths, ProcessEnv};

@@ -5,27 +5,30 @@ use std::{
     fs::File,
     io::{self, Read, Write},
     os::{fd::AsFd, unix::fs::MetadataExt},
-    path::{Component, Path, PathBuf},
+    path::{Path, PathBuf},
 };
 
 use berth_privd_proto::{
-    AdmitImage, HostMode, HostRefusal, HostReply, HostResult, LaunchResourceKind, MAX_SEED, PoolId,
+    AdmitImage, HostRefusal, HostReply, HostResult, LaunchResourceKind, MAX_SEED, PoolId,
     RefusalKind, RenderedLaunch, StorageRequest, VolumeFormat, VolumeOp, VolumeReply,
 };
 use berth_types::{GiB, ImageFormat, Name, Sha256, VmId, VolumeId};
-use rustix::fs::{Mode, OFlags, ResolveFlags, SeekFrom};
+use rustix::fs::{Mode, OFlags, SeekFrom};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sha2::Digest as _;
 
 use crate::{
     Executor, HostError, Paths, UnitManager,
     accounts::{self, Owner, me},
+    config::is_plain,
     error::Context,
     files, qcow2,
 };
 
 const RECORD_VERSION: u16 = 1;
 const COPY_BUFFER: usize = 1 << 20;
+/// berthd has to get to the files that it stages.
+const POOL_MODE: u32 = 0o755;
 
 /// What berth knows about a volume without opening it. Lies next to it, where only berth writes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -239,19 +242,19 @@ impl<U: UnitManager> Executor<U> {
                 }
             }
         }
-        if let Some(target) = &target {
-            self.create_below_root(target)?;
-        }
-        let directory = target.as_deref().unwrap_or(&place);
-        self.ownership.make_dir(directory, 0o755, me())?;
+        let (path, directory) = match &target {
+            Some(target) => (target, self.create_below_root(target)?),
+            None => (&place, self.ownership.make_dir(&place, POOL_MODE, me())?),
+        };
         let daemon = accounts::daemon(paths)?;
         for (name, mode, owner) in [
             ("volumes", 0o700, me()),
             ("images", 0o750, for_daemon(daemon)),
             ("staging", 0o700, daemon),
         ] {
-            self.ownership
-                .make_dir(&directory.join(name), mode, owner)?;
+            let path = path.join(name);
+            let (part, _) = files::create_dir_in(&directory, Path::new(name), &path, mode)?;
+            self.ownership.settle(&part, &path, mode, owner)?;
         }
         if let Some(target) = &target {
             files::link_atomic(target, &place)?;
@@ -260,10 +263,7 @@ impl<U: UnitManager> Executor<U> {
     }
 
     fn root_of(&self, path: &Path) -> Result<&PathBuf, HostRefusal> {
-        let plain = path.is_absolute()
-            && path
-                .components()
-                .all(|part| matches!(part, Component::RootDir | Component::Normal(_)));
+        let plain = is_plain(path);
         self.storage_roots
             .iter()
             .find(|root| plain && path != root.as_path() && path.starts_with(root))
@@ -280,44 +280,38 @@ impl<U: UnitManager> Executor<U> {
         self.root_of(&path).map(|_| path.clone())
     }
 
-    /// One component at a time, so a link inside the root cannot lead out of it.
-    fn create_below_root(&self, path: &Path) -> Result<(), HostRefusal> {
+    /// One component at a time, so a link inside the root cannot lead out of it. Someone who can
+    /// write to any of them could put a link in the place of the next one later.
+    fn create_below_root(&self, path: &Path) -> Result<File, HostRefusal> {
         let root = self.root_of(path)?;
-        self.check_root(root)?;
-        let flags = OFlags::PATH | OFlags::DIRECTORY | OFlags::CLOEXEC;
-        let mut directory =
-            rustix::fs::open(root, flags, Mode::empty()).context("opening", root.display())?;
-        for part in path.strip_prefix(root).unwrap_or(path).components() {
-            match rustix::fs::mkdirat(&directory, part.as_os_str(), Mode::from_raw_mode(0o755)) {
-                Ok(()) | Err(rustix::io::Errno::EXIST) => {}
-                Err(error) => return Err(error).context("creating", path.display())?,
+        let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC;
+        let mut place = root.clone();
+        let mut directory = rustix::fs::open(root, flags, Mode::empty())
+            .map(File::from)
+            .context("opening", root.display())?;
+        self.check_ours_alone(&directory, &place)?;
+        for part in path.strip_prefix(root).unwrap_or(path) {
+            place.push(part);
+            let (next, created) =
+                files::create_dir_in(&directory, Path::new(part), &place, POOL_MODE)?;
+            if created {
+                self.ownership.settle(&next, &place, POOL_MODE, me())?;
             }
-            directory = rustix::fs::openat2(
-                &directory,
-                part.as_os_str(),
-                flags,
-                Mode::empty(),
-                ResolveFlags::BENEATH | ResolveFlags::NO_SYMLINKS,
-            )
-            .context("opening", path.display())?;
+            self.check_ours_alone(&next, &place)?;
+            directory = next;
         }
-        Ok(())
+        self.ownership.settle(&directory, path, POOL_MODE, me())?;
+        Ok(directory)
     }
 
-    /// Someone who can write to the root could swap a directory for a link to anywhere.
-    fn check_root(&self, root: &Path) -> Result<(), HostRefusal> {
-        let metadata = root.metadata().context("reading", root.display())?;
-        let foreign_writers = match self.paths().mode() {
-            HostMode::User => 0o002,
-            HostMode::System => 0o022,
-        };
-        if metadata.uid() != me().uid || metadata.mode() & foreign_writers != 0 {
-            return Err(refuse(
-                RefusalKind::NotOwned,
-                format!("others can write to the storage root {}", root.display()),
-            ));
+    fn check_ours_alone(&self, directory: &File, path: &Path) -> Result<(), HostRefusal> {
+        if self.ownership.is_ours_alone(directory, path)? {
+            return Ok(());
         }
-        Ok(())
+        Err(refuse(
+            RefusalKind::NotOwned,
+            format!("others can change what is in {}", path.display()),
+        ))
     }
 
     fn drop_pool(&self, pool: &PoolId) -> HostResult {

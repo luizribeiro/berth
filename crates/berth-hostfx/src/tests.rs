@@ -24,7 +24,7 @@ use tempfile::TempDir;
 use crate::{
     Bundle, Executor, MemoryUnits, Paths, Programs, StartRecord, UnitKind, accounts,
     accounts::{Chown, Owner, Ownership},
-    read_launch, read_stop_request, render_units, runtime, write_exit, write_start,
+    read_launch, read_stop_request, render_units, runtime, storage_roots, write_exit, write_start,
 };
 
 const IMAGE: &[u8] = b"pretend this is a disk image";
@@ -732,12 +732,29 @@ fn pools_stay_inside_the_storage_roots() {
             path.display()
         );
     }
-    std::fs::set_permissions(&srv, std::fs::Permissions::from_mode(0o777)).unwrap();
-    assert_eq!(
-        host.refused(put("big", &srv.join("a"))),
-        RefusalKind::NotOwned
-    );
-    std::fs::set_permissions(&srv, std::fs::Permissions::from_mode(0o755)).unwrap();
+    // Whoever can write to one of them could swap the next one for a link, also later.
+    let pool = srv.join("x/y/z");
+    std::fs::create_dir_all(&pool).unwrap();
+    let ours = accounts::me();
+    let stranger = Owner { uid: 1234, ..ours };
+    for open in pool.ancestors().take(4) {
+        let allow = |mode| {
+            std::fs::set_permissions(open, std::fs::Permissions::from_mode(mode)).unwrap();
+        };
+        let give = |owner| {
+            let open = File::open(open).unwrap();
+            host.executor.ownership.give(&open, owner, &pool).unwrap();
+        };
+        for change in [0o777, 0o775] {
+            allow(change);
+            assert_eq!(host.refused(put("big", &pool)), RefusalKind::NotOwned);
+        }
+        allow(0o755);
+        give(stranger);
+        assert_eq!(host.refused(put("big", &pool)), RefusalKind::NotOwned);
+        give(ours);
+    }
+    assert!(!pool.join("volumes").exists());
 
     host.ok(put("big", &srv.join("a/b")));
     assert!(srv.join("a/b/volumes").is_dir());
@@ -1064,5 +1081,29 @@ fn unit_files_are_as_reviewed() {
             .collect();
         let name = format!("units_{mode:?}").to_lowercase();
         insta::assert_snapshot!(name, all.replace(&real, "/nix/store/bundle"));
+    }
+}
+
+#[test]
+fn storage_roots_come_from_the_configuration_of_the_node() {
+    let root = tempfile::tempdir().unwrap();
+    let paths = paths(HostMode::System, root.path());
+    assert_eq!(storage_roots(&paths).unwrap(), Vec::<PathBuf>::new());
+
+    let write = |text: &str| {
+        let file = paths.node_config();
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, text).unwrap();
+    };
+    write("name = \"home\"\nstorageRoots = [\"/srv/berth\"]\n[listen]\niroh = \"0.0.0.0:1\"\n");
+    assert_eq!(storage_roots(&paths).unwrap(), [Path::new("/srv/berth")]);
+    for text in [
+        "storageRoots = [\"srv\"]",
+        "storageRoots = [\"/srv/../etc\"]",
+        "secret",
+    ] {
+        write(text);
+        let error = storage_roots(&paths).unwrap_err().to_string();
+        assert!(!error.contains("secret"), "{error}");
     }
 }

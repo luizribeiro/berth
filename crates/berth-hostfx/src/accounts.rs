@@ -16,7 +16,7 @@ use std::{
 use berth_privd_proto::HostMode;
 use berth_types::{VmId, VolumeId};
 use rustix::{
-    fs::{Gid, Uid},
+    fs::{CWD, Gid, Uid},
     process::{getegid, geteuid},
 };
 
@@ -92,19 +92,34 @@ impl Ownership {
     }
 
     /// Creates a directory if needed. In user mode only the user may enter.
-    pub fn make_dir(&self, path: &Path, mode: u32, owner: Owner) -> Result<(), HostError> {
-        let mode = match self.mode {
+    pub fn make_dir(&self, path: &Path, mode: u32, owner: Owner) -> Result<File, HostError> {
+        let (directory, _) = files::create_dir_in(CWD, path, path, self.mode_of(mode))?;
+        self.settle(&directory, path, mode, owner)?;
+        Ok(directory)
+    }
+
+    fn mode_of(&self, mode: u32) -> u32 {
+        match self.mode {
             HostMode::User => 0o700,
             HostMode::System => mode & self.allowed_bits,
-        };
-        files::make_dir(path, mode)?;
-        let directory = File::from(files::open_dir(path)?);
+        }
+    }
+
+    /// Gives a directory this owner and exactly these permissions, whatever the umask was.
+    pub fn settle(
+        &self,
+        directory: &File,
+        path: &Path,
+        mode: u32,
+        owner: Owner,
+    ) -> Result<(), HostError> {
+        let mode = self.mode_of(mode);
         let current = directory.metadata().context("reading", path.display())?;
         // A change of owner drops the setgid bit for a moment, in which a file created by a process
         // that is already running would get the wrong group. So nothing that is right is touched.
         let to_give = self.mode == HostMode::System && self.owners.get(&current) != owner;
         if to_give {
-            self.give(&directory, owner, path)?;
+            self.give(directory, owner, path)?;
         }
         if to_give || current.mode() & 0o7777 != mode {
             directory
@@ -112,6 +127,16 @@ impl Ownership {
                 .context("setting the permissions of", path.display())?;
         }
         Ok(())
+    }
+
+    /// Whether anybody else could put something else in the place of what is in a directory.
+    pub fn is_ours_alone(&self, directory: &File, path: &Path) -> Result<bool, HostError> {
+        let foreign_writers = match self.mode {
+            HostMode::User => 0o002,
+            HostMode::System => 0o022,
+        };
+        let metadata = directory.metadata().context("reading", path.display())?;
+        Ok(self.owners.get(&metadata).uid == me().uid && metadata.mode() & foreign_writers == 0)
     }
 }
 
@@ -252,5 +277,6 @@ pub(crate) fn prepare_with(
     }
     ownership.make_dir(&paths.vm_record(vm), 0o755, me())?;
     ownership.make_dir(&paths.vm_private(vm), 0o700, owner)?;
-    ownership.make_dir(&paths.vm_shared(vm), 0o2750, shared)
+    ownership.make_dir(&paths.vm_shared(vm), 0o2750, shared)?;
+    Ok(())
 }

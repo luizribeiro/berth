@@ -1,7 +1,7 @@
 use std::io;
 
 use async_trait::async_trait;
-use berth_hostfx::{Executor, HostError, Paths, Systemctl, prepare_user};
+use berth_hostfx::{Executor, HostError, Paths, Systemctl, prepare_user, storage_roots};
 use berth_privd_proto::{HostRequest, HostResult};
 use berth_types::VmId;
 use tokio::net::UnixStream;
@@ -16,8 +16,9 @@ pub struct UserEffects {
 impl UserEffects {
     pub fn new(executor: Executor<Systemctl>) -> Result<Self, HostError> {
         prepare_user(executor.paths())?;
+        let roots = storage_roots(executor.paths())?;
         Ok(Self {
-            local: Local::new(executor),
+            local: Local::new(executor.with_storage_roots(roots)),
         })
     }
 }

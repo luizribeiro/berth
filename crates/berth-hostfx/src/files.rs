@@ -2,13 +2,16 @@ use std::{
     fs::{self, File, OpenOptions, Permissions},
     io::{self, Read, Write},
     os::{
-        fd::{AsFd, OwnedFd},
-        unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt},
+        fd::AsFd,
+        unix::fs::{OpenOptionsExt, PermissionsExt},
     },
     path::Path,
 };
 
-use rustix::fs::{Mode, OFlags, ResolveFlags};
+use rustix::{
+    fs::{CWD, Mode, OFlags, ResolveFlags},
+    io::Errno,
+};
 
 use crate::{HostError, error::Context};
 
@@ -17,26 +20,38 @@ const MAX_RECORD: u64 = 1 << 20;
 
 /// Creates the directory if needed and gives it exactly these permissions, whatever the umask.
 pub(crate) fn make_dir(path: &Path, mode: u32) -> Result<(), HostError> {
-    match fs::DirBuilder::new().mode(mode).create(path) {
-        Err(error) if error.kind() != io::ErrorKind::AlreadyExists => {
-            return Err(error).context("creating", path.display());
-        }
-        _ => {}
-    }
-    let directory = open_dir(path)?;
-    fs::File::from(directory)
+    let (directory, _) = create_dir_in(CWD, path, path, mode)?;
+    directory
         .set_permissions(Permissions::from_mode(mode))
         .context("setting the permissions of", path.display())
 }
 
+/// Opens `name` in `parent`, and says whether it had to be created. The umask applies to `mode`, and
+/// what is there already stays as it is. `path` is for messages.
+pub(crate) fn create_dir_in(
+    parent: impl AsFd,
+    name: &Path,
+    path: &Path,
+    mode: u32,
+) -> Result<(File, bool), HostError> {
+    let created = match rustix::fs::mkdirat(&parent, name, Mode::from_raw_mode(mode)) {
+        Ok(()) => true,
+        Err(Errno::EXIST) => false,
+        Err(error) => return Err(error).context("creating", path.display()),
+    };
+    Ok((open_dir_in(parent, name, path)?, created))
+}
+
+pub(crate) fn open_dir(path: &Path) -> Result<File, HostError> {
+    open_dir_in(CWD, path, path)
+}
+
 /// Refuses a symbolic link in the last component.
-pub(crate) fn open_dir(path: &Path) -> Result<OwnedFd, HostError> {
-    rustix::fs::open(
-        path,
-        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-        Mode::empty(),
-    )
-    .context("opening", path.display())
+fn open_dir_in(parent: impl AsFd, name: &Path, path: &Path) -> Result<File, HostError> {
+    let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    rustix::fs::openat(parent, name, flags, Mode::empty())
+        .map(File::from)
+        .context("opening", path.display())
 }
 
 /// Opens `name` without ever leaving `directory` or following a link, because someone less
