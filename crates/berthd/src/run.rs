@@ -10,7 +10,7 @@ use berth_privd_proto::HostMode;
 use berth_service::{Backend, Deps, Late, NodeConfig, NodeIdentity, SystemClock};
 use berth_store::Store;
 use berth_transport::{Connection, DialError, Dialer, ServerLimits, UnixTransport, serve};
-use berth_types::{InstanceName, Name, NodeId};
+use berth_types::{InstanceName, Name, NodeId, VmId};
 use clap::ValueEnum;
 use hyper::service::service_fn;
 use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
@@ -161,12 +161,33 @@ fn trusted(config: &NodeConfig) -> BTreeSet<u32> {
     trusted
 }
 
+/// An empty database in place of a lost one would forget every VM, and leave their disks behind.
+fn check_database(paths: &Paths) -> anyhow::Result<()> {
+    let database = paths.database();
+    if database.try_exists().unwrap_or(true) {
+        return Ok(());
+    }
+    let vms = paths.vms();
+    let entries = std::fs::read_dir(&vms).into_iter().flatten().flatten();
+    let known = entries.filter_map(|entry| entry.file_name().to_str()?.parse::<VmId>().ok());
+    match known.count() {
+        0 => Ok(()),
+        count => bail!(
+            "the database {database} is gone, and {vms} holds {count} VMs that only it knows; put \
+             it back from a copy, or give them up with `touch {database}`",
+            database = database.display(),
+            vms = vms.display()
+        ),
+    }
+}
+
 async fn run(
     paths: Paths,
     config: NodeConfig,
     backend: Backend,
     host: Arc<dyn HostEffects>,
 ) -> anyhow::Result<()> {
+    check_database(&paths)?;
     // Also keeps a second daemon away from this state.
     let store = Store::open(&paths.database())
         .with_context(|| format!("opening {}", paths.database().display()))?;
@@ -251,6 +272,23 @@ mod tests {
         ] {
             assert!(check_config(&NodeConfig::parse(text).unwrap()).is_err());
         }
+    }
+
+    #[test]
+    fn a_lost_database_is_not_replaced_while_there_are_vms() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::new(HostMode::System, None, &ProcessEnv).unwrap();
+        let paths = paths.under(dir.path());
+        check_database(&paths).unwrap();
+        let vm = VmId::new(berth_types::UnixMillis(0), [0; 10]);
+        std::fs::create_dir_all(paths.vm_state(&vm)).unwrap();
+        let error = check_database(&paths).unwrap_err().to_string();
+        assert!(error.contains("holds 1 VMs"), "{error}");
+
+        std::fs::create_dir_all(paths.daemon()).unwrap();
+        std::fs::write(paths.database(), "").unwrap();
+        check_database(&paths).unwrap();
+        drop(Store::open(&paths.database()).unwrap());
     }
 
     #[test]

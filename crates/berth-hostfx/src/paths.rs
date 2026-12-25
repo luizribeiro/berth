@@ -268,7 +268,8 @@ impl Paths {
         &self.gc_roots
     }
 
-    pub(crate) fn vms(&self) -> PathBuf {
+    /// Has a directory for each VM.
+    pub fn vms(&self) -> PathBuf {
         self.state.join("vm")
     }
 
