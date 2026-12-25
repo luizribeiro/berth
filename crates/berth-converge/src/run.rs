@@ -44,6 +44,10 @@ pub(crate) struct Run<'a> {
     pub report: Report,
 }
 
+pub async fn fleet(client: &Client) -> Result<Fleet, ClientError> {
+    patiently(async || client.call(&FLEET_GET, NoPath {}, NoQuery {}, NoBody).await).await
+}
+
 /// Applies the manifest with the client's manager.
 pub async fn run(
     client: &Client,
@@ -62,8 +66,7 @@ pub async fn run(
         false => ledger.declare(manifest),
     });
 
-    let fleet: Fleet =
-        patiently(async || client.call(&FLEET_GET, NoPath {}, NoQuery {}, NoBody).await).await?;
+    let fleet = fleet(client).await?;
     let on_one_node = client.context().is_none();
     let mut run = Run {
         client,

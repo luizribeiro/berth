@@ -69,7 +69,12 @@ pub async fn run(app: &App, options: Apply) -> anyhow::Result<()> {
     let client = app.client().await?.managed_by(source.manager);
     let state_dir = match source.state_dir {
         Some(directory) => directory,
-        None => directory("XDG_STATE_HOME", ".local/state")?.join("berth/apply"),
+        None => {
+            // Another fleet can have a VM of the same name.
+            let fleet = berth_converge::fleet(&client).await?;
+            let own = directory("XDG_STATE_HOME", ".local/state")?;
+            own.join("berth/apply").join(fleet.id.to_string())
+        }
     };
     let options = ApplyOptions {
         prune: source.prune,

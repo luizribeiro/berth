@@ -13,7 +13,7 @@ use berth_api::FieldError;
 use berth_client::ClientError;
 
 pub use report::{ObjectReport, Outcome, Report};
-pub use run::{ApplyOptions, run};
+pub use run::{ApplyOptions, fleet, run};
 
 #[derive(Debug, thiserror::Error)]
 pub enum ApplyError {

@@ -7,6 +7,7 @@ use std::{
 };
 
 use berth_api::ProblemCode;
+use berth_types::FleetId;
 use serde_json::{Value, json};
 
 use crate::{
@@ -25,9 +26,8 @@ impl Store {
         match seen.op.id.rsplit_once('.').unwrap() {
             ("fleet", "get") => {
                 let head = berth_types::Blake3::of(b"");
-                let fleet = berth_types::FleetId::new([9; 16]);
                 ok(&json!({
-                    "id": fleet, "node": NODE, "home": NODE, "claimed": true, "authorities": [],
+                    "id": FLEET, "node": NODE, "home": NODE, "claimed": true, "authorities": [],
                     "epoch": 0, "seq": 1, "head": head,
                 }))
             }
@@ -81,6 +81,7 @@ impl Store {
     }
 }
 
+const FLEET: FleetId = FleetId::new([9; 16]);
 const LAB: &str = "/v1/access/projects/lab";
 
 fn projects(names: &[&str]) -> String {
@@ -109,6 +110,9 @@ async fn applying_a_file_twice_changes_nothing_the_second_time() {
     assert_eq!(outcomes(&done), [("projects.lab", &json!("created"))]);
     assert_eq!(store.paths(), [LAB]);
     assert_eq!(node.last("project.put").headers["berth-manager"], "cli");
+    // What it remembers about names is about those of this fleet.
+    let ledger = format!("state/berth/apply/{FLEET}/cli.json");
+    assert!(node.path(&ledger).exists());
 
     let table = node.ok(&["apply", "--file", &file]).await;
     let lines: Vec<Vec<_>> = table
