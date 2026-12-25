@@ -68,6 +68,10 @@ impl HostPort {
                 || self.address.is_unspecified()
                 || other.address.is_unspecified())
     }
+
+    fn conflicts_with_any(&self, others: &[Self]) -> bool {
+        others.iter().any(|other| self.conflicts(other))
+    }
 }
 
 impl fmt::Display for HostPort {
@@ -231,7 +235,8 @@ impl Ledger {
         Ok(held)
     }
 
-    /// Checks a demand against everything that other VMs hold.
+    /// Checks a demand against everything that other VMs hold. What the VM has already stays its own,
+    /// also if the node has less by now: its owner could change nothing about it any more.
     fn fit(
         &self,
         vm: &VmId,
@@ -241,12 +246,24 @@ impl Ledger {
     ) -> Result<Holding, LedgerError> {
         let free = self.free_without(Some(vm), now);
         let wanted = demand.capacity;
-        for (what, wanted, free) in [
-            ("vCPUs", wanted.vcpus.into(), free.vcpus.into()),
-            ("MiB of memory", wanted.memory.0, free.memory.0),
-            ("GiB of disk", wanted.disk.0, free.disk.0),
+        let has = self.holding(vm).map(|holding| holding.capacity);
+        let has = has.unwrap_or_default();
+        for (what, wanted, free, has) in [
+            (
+                "vCPUs",
+                wanted.vcpus.into(),
+                free.vcpus.into(),
+                has.vcpus.into(),
+            ),
+            (
+                "MiB of memory",
+                wanted.memory.0,
+                free.memory.0,
+                has.memory.0,
+            ),
+            ("GiB of disk", wanted.disk.0, free.disk.0, has.disk.0),
         ] {
-            if wanted > free {
+            if wanted > free.max(has) {
                 return Err(LedgerError::Capacity { what, wanted, free });
             }
         }
@@ -263,41 +280,44 @@ impl Ledger {
         demand: &[PortDemand],
         now: Millis,
     ) -> Result<Vec<HostPort>, LedgerError> {
-        let mut taken: Vec<HostPort> = self
+        let of_others: Vec<HostPort> = self
             .live(now)
             .filter(|(other, _)| *other != vm)
             .flat_map(|(_, entry)| entry.holding.ports.iter().copied())
             .collect();
+        // A VM keeps the ports it has, so clients find it where it was.
+        let mut own = self
+            .entries
+            .get(vm)
+            .map_or_else(Vec::new, |entry| entry.holding.ports.clone());
+        let mut given = Vec::new();
         let mut chosen = vec![None; demand.len()];
         // Chosen by somebody, so they go before those that can be any port.
         for (slot, want) in chosen.iter_mut().zip(demand) {
             let Some(port) = want.port.map(|port| want.at(port)) else {
                 continue;
             };
-            if taken.iter().any(|other| other.conflicts(&port)) {
+            let of_another = port.conflicts_with_any(&of_others) && !own.contains(&port);
+            if of_another || port.conflicts_with_any(&given) {
                 return Err(LedgerError::PortTaken(port));
             }
-            taken.push(port);
+            given.push(port);
             *slot = Some(port);
         }
-        // A VM keeps the ports it has, so clients find it where it was.
-        let mut own = self
-            .entries
-            .get(vm)
-            .map_or_else(Vec::new, |entry| entry.holding.ports.clone());
         for (slot, want) in chosen.iter_mut().zip(demand) {
             if slot.is_some() {
                 continue;
             }
-            let is_free = |port: &HostPort| {
+            let is_usable = |port: &HostPort| {
                 !self.foreign.contains(&(port.protocol, port.port))
-                    && !taken.iter().any(|other| other.conflicts(port))
+                    && !port.conflicts_with_any(&given)
             };
             let is_ours = |port: &HostPort| {
                 (port.protocol, port.address) == (want.protocol, want.address)
                     && self.dynamic.contains(&port.port)
-                    && is_free(port)
+                    && is_usable(port)
             };
+            let is_free = |port: &HostPort| is_usable(port) && !port.conflicts_with_any(&of_others);
             let port = match own.iter().position(is_ours) {
                 Some(index) => own.remove(index),
                 None => self
@@ -307,7 +327,7 @@ impl Ledger {
                     .find(is_free)
                     .ok_or(LedgerError::NoFreePort)?,
             };
-            taken.push(port);
+            given.push(port);
             *slot = Some(port);
         }
         Ok(chosen.into_iter().flatten().collect())
@@ -521,6 +541,37 @@ mod tests {
         ledger.commit(&vm(1), &reservation(1), Millis(1)).unwrap();
         assert_eq!(ledger.free(Millis(1)).vcpus, 0);
         assert!(ledger.holding(&vm(1)).is_some());
+    }
+
+    #[test]
+    fn a_vm_can_always_be_changed_to_need_no_more_than_it_has() {
+        let mut ledger = ledger();
+        let (chosen, any) = (
+            port(Ipv4Addr::LOCALHOST, Some(443)),
+            port(Ipv4Addr::LOCALHOST, None),
+        );
+        let has = demand(4, vec![chosen, any]);
+        for n in [1, 2] {
+            // Both, as after a change that failed when the other one had its port already.
+            let ports = [443, 20_000].map(|number| chosen.at(number));
+            let holding = Holding {
+                origin: origin("a"),
+                capacity: has.capacity,
+                ports: ports.to_vec(),
+            };
+            ledger.adopt(vm(n), holding);
+        }
+        ledger.set_capacity(Capacity::default());
+        let mut resize = |vcpus, ports| ledger.resize(&vm(1), &demand(vcpus, ports), Millis(0));
+        let same = resize(4, vec![chosen, any]).unwrap();
+        assert_eq!(numbers(&same), [443, 20_000]);
+        let more = resize(5, vec![chosen, any]);
+        assert!(matches!(more, Err(LedgerError::Capacity { .. })));
+        assert_eq!(numbers(&resize(1, vec![any]).unwrap()), [20_000]);
+        // It gave that up.
+        assert!(resize(4, vec![any]).is_err());
+        let again = resize(1, vec![chosen]);
+        assert!(matches!(again, Err(LedgerError::PortTaken(_))));
     }
 
     #[test]
