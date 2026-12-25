@@ -1,7 +1,6 @@
 use std::{
     collections::BTreeMap,
     io,
-    os::fd::OwnedFd,
     pin::{Pin, pin},
     sync::{Arc, Mutex, PoisonError},
     time::Duration,
@@ -21,7 +20,9 @@ use tokio::{
 };
 
 use super::{
-    CtlStream, FrameReader, FrameWriter, LinkError, link,
+    CtlStream, FrameReader, FrameWriter, LinkError, ReceivedFd,
+    fds::Closer,
+    link,
     queue::{CtlEvents, EventQueue, Overflow, queue},
 };
 use crate::{HostEffects, peer};
@@ -89,6 +90,8 @@ pub(super) struct Target {
     pub vm: VmId,
     pub role: ClientRole,
     pub dial: Box<dyn Fn() -> Dial + Send + Sync>,
+    /// Shared by all connections, so that a proxy gains nothing by breaking them.
+    pub closer: Closer,
 }
 
 impl Target {
@@ -102,6 +105,7 @@ impl Target {
                 let paths = own.clone();
                 Box::pin(async move { peer::connect_ctl(&paths, &vm).await })
             }),
+            closer: Closer::default(),
         }
     }
 }
@@ -115,11 +119,22 @@ pub struct CtlClient {
 }
 
 impl CtlClient {
-    /// Returns once the proxy has said hello.
+    /// Returns once the proxy has said hello. Whoever tries again and again uses
+    /// [`Self::connect_with`].
     pub async fn connect(
         host: Arc<dyn HostEffects>,
         vm: VmId,
         role: ClientRole,
+    ) -> Result<(Self, CtlEvents), CtlError> {
+        Self::connect_with(host, vm, role, Closer::default()).await
+    }
+
+    /// With the same `closer` for all attempts, a proxy gains nothing by breaking them.
+    pub async fn connect_with(
+        host: Arc<dyn HostEffects>,
+        vm: VmId,
+        role: ClientRole,
+        closer: Closer,
     ) -> Result<(Self, CtlEvents), CtlError> {
         Self::open(Target {
             paths: host.paths().clone(),
@@ -129,6 +144,7 @@ impl CtlClient {
                 let host = Arc::clone(&host);
                 Box::pin(async move { host.connect_ctl(vm).await })
             }),
+            closer,
         })
         .await
     }
@@ -271,7 +287,8 @@ async fn greet(target: &Target) -> Result<Connection, CtlError> {
         return Err(CtlError::NotStarted);
     };
     let handshake = async {
-        let (mut reader, mut writer) = link::split((target.dial)().await?);
+        let (mut reader, mut writer) =
+            link::split_with((target.dial)().await?, target.closer.clone());
         let hello = ToBackend::Hello {
             proto: PROTO,
             client: target.role,
@@ -506,7 +523,7 @@ impl Driver {
         &mut self,
         connection: &mut Connection,
         frame: &Decoded,
-        fds: Vec<OwnedFd>,
+        fds: Vec<ReceivedFd>,
     ) -> Result<(), CtlError> {
         if !connection.meter.start(millis(connection.since.elapsed())) {
             return Err(CtlError::Protocol("too many messages"));
@@ -556,7 +573,7 @@ impl Driver {
     fn guest(
         &self,
         connection: &Connection,
-        fds: Vec<OwnedFd>,
+        fds: Vec<ReceivedFd>,
     ) -> Result<Option<CtlStream>, CtlError> {
         let run = connection.hello.incarnation;
         let allowed = self
@@ -575,7 +592,7 @@ impl Driver {
         &mut self,
         id: CmdId,
         result: Result<Ack, BackendError>,
-        fds: Vec<OwnedFd>,
+        fds: Vec<ReceivedFd>,
     ) -> Result<(), CtlError> {
         // Its caller may have given up. The descriptor closes, which tells the proxy.
         let Some(pending) = self.pending.remove(&id) else {

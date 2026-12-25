@@ -2,6 +2,7 @@
 
 pub mod blocking;
 mod client;
+mod fds;
 mod link;
 mod queue;
 mod stream;
@@ -9,6 +10,7 @@ mod stream;
 mod tests;
 
 pub use client::{CtlClient, CtlError, CtlEvent};
+pub use fds::{Closer, ReceivedFd};
 pub use link::{FrameReader, FrameWriter, LinkError, split};
 pub use queue::CtlEvents;
 pub use stream::CtlStream;

@@ -9,7 +9,7 @@ use std::{
 };
 
 use berth_api::{AgentState, AgentStatus, Condition, StopReason};
-use berth_host::ctl::{CtlClient, CtlEvent, CtlEvents};
+use berth_host::ctl::{Closer, CtlClient, CtlEvent, CtlEvents};
 use berth_privd_proto::{ExitRecord, UnitState};
 use berth_service::{Backend, GuestRefusals};
 use berth_types::{Incarnation, Millis, UnixMillis, VmId};
@@ -118,8 +118,10 @@ impl Node {
         let host = self.deps.host.clone();
         let node = Arc::downgrade(self);
         task.spawn(async move {
+            let closer = Closer::default();
             let (client, events) = loop {
-                match CtlClient::connect(host.clone(), vm, ClientRole::Controller).await {
+                let role = ClientRole::Controller;
+                match CtlClient::connect_with(host.clone(), vm, role, closer.clone()).await {
                     Ok(connected) => break connected,
                     Err(error) => tracing::debug!(%vm, %error, "no answer from the proxy"),
                 }
