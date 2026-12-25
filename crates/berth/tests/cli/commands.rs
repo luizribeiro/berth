@@ -526,6 +526,51 @@ async fn what_a_vm_does_without_is_shown() {
     assert!(line.ends_with("a.new.one: the backend small cannot do that"));
 }
 
+/// Whoever looks at a VM has to see what changes with the defaults of its project, and whom to ask.
+#[tokio::test(flavor = "multi_thread")]
+async fn values_that_nobody_chose_say_where_they_come_from() {
+    let node = Node::start(|_| {
+        let mut vm = vm();
+        vm["metadata"]["project"] = "lab".into();
+        vm["spec"] = json!({
+            "cpu": { "vcpus": 2, "model": "host" }, "memory": { "mib": 2048 },
+            "nics": { "lan": {} }, "runStrategy": "rerunOnFailure",
+            "autostart": { "enabled": false }, "stop": { "gracefulTimeoutSeconds": 600 },
+            "onExpire": "delete", "ttlSeconds": 60, "protected": false,
+        });
+        vm["status"]["expiresAt"] = 1_700_000_000_000_u64.into();
+        vm["status"]["origins"] = json!({
+            "cpu.vcpus": { "from": "builtIn" }, "cpu.model": { "from": "builtIn" },
+            "nics": { "from": "builtIn" }, "runStrategy": { "from": "builtIn" },
+            "autostart.enabled": { "from": "fleet" }, "protected": { "from": "builtIn" },
+            "stop.gracefulTimeoutSeconds": { "from": "project" },
+            "ttlSeconds": { "from": "builtIn", "cutBy": "grant" },
+            "onExpire": { "from": "project" },
+        });
+        ok(&vm)
+    });
+    let shown = node.ok(&["vm", "show", "web"]).await;
+    for (name, value) in [
+        ("vcpus", "2 (default of berth)"),
+        ("cpu type", "host (default of berth)"),
+        ("memory", "2048 MiB"),
+        ("network", "user (lan) (default of berth)"),
+        ("run strategy", "rerun-on-failure (default of berth)"),
+        ("autostart", "no (default)"),
+        ("stop timeout", "600 s (default of project lab)"),
+        ("protected", "no (default of berth)"),
+        (
+            "is deleted at",
+            "2023-11-14T22:13:20Z (default of berth, cut to what the grant allows)",
+        ),
+        ("on expiry", "delete (default of project lab)"),
+    ] {
+        let line = shown.lines().find(|line| line.starts_with(name));
+        let line = line.unwrap_or_else(|| panic!("no {name}: {shown}"));
+        assert_eq!(line[name.len()..].trim(), value, "{shown}");
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_vm_says_how_its_agent_is() {
     let shows = async |agent: Value| {

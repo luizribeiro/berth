@@ -61,7 +61,7 @@ async fn guest_debian_runs_vms_only_if_somebody_said_so() {
     let web: Vm = read(&node, &[&create[..], &["web"]].concat()).await;
     let id = web.metadata.id.parse().unwrap();
     node.wait_console(&id, NO).await.unwrap();
-    assert_eq!(shown(&node).await, "impossible");
+    assert_eq!(shown(&node).await, "impossible (default of berth)");
 
     if host_allows_it() {
         ok(&node, &["vm", "set", "web", "--nested"]).await;

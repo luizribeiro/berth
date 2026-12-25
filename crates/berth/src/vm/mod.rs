@@ -14,8 +14,8 @@ use berth_api::{
     PowerQuery, ProblemCode, ProjectQuery, Vm, VmPath, ops,
 };
 use berth_client::{Client, ClientError};
-use berth_spec::VmSpec;
-use berth_types::{Name, NetworkName, OnExpire, VmRef};
+use berth_spec::{RunStrategy, VmSpec};
+use berth_types::{CutBy, Name, NetworkName, OnExpire, SettingOrigin, VmRef};
 
 use crate::{
     app::App,
@@ -394,20 +394,47 @@ pub fn print(app: &App, vm: &Vm) -> anyhow::Result<()> {
     }
 }
 
+/// Says after a value whose it is, if nobody chose it for this VM.
+fn with_origin(vm: &Vm, path: &str, value: String) -> String {
+    let Some(origin) = vm.status.origins.get(path) else {
+        return value;
+    };
+    let whose = match (origin.from, &vm.metadata.project) {
+        (SettingOrigin::Project, Some(project)) => format!("default of project {project}"),
+        (SettingOrigin::Project, None) => "default of its project".to_owned(),
+        (SettingOrigin::BuiltIn, _) => "default of berth".to_owned(),
+        // A newer node knows more places.
+        (SettingOrigin::Unknown, _) => "default".to_owned(),
+    };
+    let cut = match origin.cut_by {
+        Some(CutBy::Grant) => ", cut to what the grant allows",
+        Some(CutBy::Unknown) => ", cut to what is allowed",
+        None => "",
+    };
+    format!("{value} ({whose}{cut})")
+}
+
 fn lines(vm: &Vm) -> Vec<(&'static str, String)> {
     let (metadata, spec, status) = (&vm.metadata, &vm.spec, &vm.status);
+    let from = |path, value: Option<String>| value.map(|value| with_origin(vm, path, value));
     let mut lines = vec![
         ("name", metadata.name.to_string()),
         ("id", metadata.id.clone()),
         ("phase", status.phase.to_string()),
         ("wanted", status.desired_power.to_string()),
         ("node", status.node.name.to_string()),
-        ("vcpus", output::maybe(spec.cpu.vcpus.as_ref())),
-        ("memory", memory(spec)),
-        ("cpu type", output::maybe(spec.cpu.model.as_ref())),
-        ("VMs inside", nesting(vm).to_owned()),
     ];
     let mut add = |name, value: Option<String>| lines.extend(value.map(|value| (name, value)));
+    let vcpus = spec.cpu.vcpus.map(|vcpus| vcpus.to_string());
+    add("vcpus", from("cpu.vcpus", vcpus));
+    let model = spec.cpu.model.as_ref().map(ToString::to_string);
+    add("cpu type", from("cpu.model", model));
+    add(
+        "VMs inside",
+        from("cpu.nested", Some(nesting(vm).to_owned())),
+    );
+    let memory = Some(memory(spec)).filter(|memory| !memory.is_empty());
+    add("memory", from("memory.mib", memory));
     add("project", metadata.project.as_ref().map(Name::to_string));
     let labels = output::pairs(&metadata.labels.0);
     add("labels", Some(labels).filter(|labels| !labels.is_empty()));
@@ -424,7 +451,8 @@ fn lines(vm: &Vm) -> Vec<(&'static str, String)> {
         add("disk", Some(disk));
     }
     for (name, nic) in spec.nics.iter().flatten() {
-        add("network", Some(format!("{} ({name})", nic.network)));
+        let network = format!("{} ({name})", nic.network);
+        add("network", from("nics", Some(network)));
     }
     for forward in &status.forwards {
         let port = format!(
@@ -448,13 +476,28 @@ fn lines(vm: &Vm) -> Vec<(&'static str, String)> {
         Some(OnExpire::Delete) => "is deleted at",
         Some(OnExpire::Stop) | None => "is stopped at",
     };
-    add(end, status.expires_at.map(output::time));
+    let time = status.expires_at.map(output::time);
+    add(end, from("ttlSeconds", time));
+    let on_expiry = spec.on_expire.filter(|_| status.expires_at.is_some());
+    let on_expiry = on_expiry.map(|action| action.to_string());
+    add("on expiry", from("onExpire", on_expiry));
     let restarts_in =
         (status.restart_at).map(|at| at.saturating_sub(parse::now()).0.div_ceil(1000));
     add(
         "restarts",
         restarts_in.map(|seconds| format!("in {seconds} s")),
     );
+    let strategy = spec
+        .run_strategy
+        .map(|strategy| run_strategy(strategy).to_owned());
+    add("run strategy", from("runStrategy", strategy));
+    let autostart = spec.autostart.enabled.map(output::yes);
+    add("autostart", from("autostart.enabled", autostart));
+    let seconds = spec.stop.graceful_timeout_seconds;
+    let seconds = seconds.map(|seconds| format!("{seconds} s"));
+    add("stop timeout", from("stop.gracefulTimeoutSeconds", seconds));
+    let protected = spec.protected.map(output::yes);
+    add("protected", from("protected", protected));
     let pending = output::joined(&status.pending_restart);
     add(
         "at restart",
@@ -497,6 +540,16 @@ fn describe_agent(agent: &AgentStatus) -> String {
             )
         }
         state => format!("{state}{version}"),
+    }
+}
+
+/// As the options of the command line spell it.
+const fn run_strategy(strategy: RunStrategy) -> &'static str {
+    match strategy {
+        RunStrategy::Always => "always",
+        RunStrategy::RerunOnFailure => "rerun-on-failure",
+        RunStrategy::Manual => "manual",
+        RunStrategy::Halted => "halted",
     }
 }
 
