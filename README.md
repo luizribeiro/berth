@@ -62,6 +62,35 @@ berthd user down --stop-vms --purge
 
 `berth --help` shows what else there is.
 
+## Guests with berth's agent
+
+A guest that runs berth's agent can be reached without a network and without a
+forwarded port. The image of a small NixOS has it:
+
+```sh
+nix build github:luizribeiro/berth#guest-image --out-link nixos.qcow2
+berth image import nixos nixos.qcow2
+berth vm create box --image nixos --cpus 1 --memory 1G --disk 8G \
+  --ssh-key ~/.ssh/id_ed25519.pub
+```
+
+When `berth vm show box` says `agent ready`, you can run commands in it, log in, and
+reach its ports, also those that listen only inside the guest:
+
+```sh
+berth vm exec box -- uname -a
+berth vm ssh box
+berth vm connect box 8080
+```
+
+A NixOS guest of your own gets the agent from the module `berth-guest`, with
+`services.berth-guest.enable = true`. In a guest without it, such as the Debian above,
+berth cannot run commands, and `berth vm ssh` and `berth vm connect` reach only the
+ports that are forwarded, like port 22 there.
+
+Inside such a guest `berth` asks the guest's own host, which gives it the rights of
+the VM. Only root and the members of the guest's group `berth` can use it.
+
 ## On NixOS
 
 The module runs berth as a service of the system, in which each VM has an account
@@ -80,14 +109,9 @@ of its own:
 
 ## What does not work yet
 
-The commands for these exist, and answer that they are not implemented yet or that
-the guest's agent does not answer:
-
-- More than one machine, and more than one person: `berth fleet`, `berth login` and
-  `berth node`, and every change to users, groups, roles, projects, tokens and grants.
-- `berth vm exec`. It needs berth's agent in the guest, and no image has it yet.
-  Without the agent, `berth vm ssh` and `berth vm connect` reach only the ports of a
-  VM that are forwarded, like port 22 above.
+The commands for more than one machine and more than one person exist, and answer
+that they are not implemented yet: `berth fleet`, `berth login` and `berth node`, and
+every change to users, groups, roles, projects, tokens and grants.
 
 And these do not exist yet: networks other than the user-mode one, through which
 a VM reaches the internet, your network and your machine; guests without UEFI;
