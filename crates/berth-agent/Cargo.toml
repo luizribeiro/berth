@@ -11,7 +11,7 @@ description = "Runs inside a guest: shutdown, commands, ports and the guest API 
 anyhow.workspace = true
 berth-agent-proto.workspace = true
 berth-types.workspace = true
-nix = { workspace = true, features = ["socket"] }
+nix = { workspace = true, features = ["net", "socket"] }
 rustix = { workspace = true, features = ["fs", "net"] }
 sd-notify.workspace = true
 serde.workspace = true

@@ -38,6 +38,7 @@ pub async fn serve(stream: UnixStream, mut boot: watch::Receiver<bool>) -> io::R
 async fn answer<E: std::fmt::Display>(request: Result<ToAgent, E>) -> FromAgent {
     let done = match request {
         Ok(ToAgent::Hello { .. }) => Ok(()),
+        Ok(ToAgent::Report) => return FromAgent::Report(Box::new(report::gather())),
         Ok(ToAgent::Shutdown { reboot }) => system::shutdown(reboot).await,
         Ok(_) => Err(agent_error(
             AgentErrorCode::Unsupported,
@@ -126,6 +127,12 @@ mod tests {
                 let done = host.ask(encode_message(&hello).unwrap()).await;
                 assert_eq!(done, FromAgent::Done);
                 assert_eq!(host.next().await, FromAgent::Ready);
+
+                let report = host.ask(encode_message(&ToAgent::Report).unwrap()).await;
+                let FromAgent::Report(report) = report else {
+                    panic!("{report:?}");
+                };
+                assert!(report.cpus > 0 && report.memory.0 > 0 && report.uptime_ms > 0);
 
                 let newer = encode(FrameKind::Json, br#"{"t":"freeze","c":{"ms":5}}"#).unwrap();
                 assert_eq!(code(host.ask(newer).await), AgentErrorCode::Unsupported);
