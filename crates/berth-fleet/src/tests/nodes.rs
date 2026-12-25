@@ -5,10 +5,12 @@ use berth_api::{
     RelayTls,
 };
 use berth_auth::{NodeRef, Principal};
+use berth_privd_proto::{CoreRequest, HostRequest};
 use berth_service::WriteOptions;
+use berth_transport::RelayConfig;
 use berth_types::{Labels, MiB, Reach};
 
-use super::world::{TestNode, World, name};
+use super::world::{TestNode, World, eventually, name};
 
 fn labels(role: &str) -> Labels {
     serde_json::from_value(serde_json::json!({ "role": role })).unwrap()
@@ -121,6 +123,46 @@ fn relay_server() -> Option<RelayServerSpec> {
     })
 }
 
+/// What the node asked of its relay: to run or not to run.
+fn relay_requests(node: &TestNode) -> Vec<bool> {
+    let requests = node.host.requests();
+    let relay = requests.iter().filter_map(|request| match request {
+        HostRequest::Core(CoreRequest::Relay { run }) => Some(*run),
+        _ => None,
+    });
+    relay.collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_relay_starts_again_when_its_node_joins_another_fleet() {
+    let world = World::new(&["berth-1", "berth-2"]).await;
+    world.claim(0).await.unwrap();
+    let node = &world.nodes[1];
+    let settings = NodeSettings {
+        relay: relay_server(),
+        ..NodeSettings::default()
+    };
+    let permit = node.as_root("node.settings.put", &node.node_target(node.id()));
+    let put =
+        (node.fleet.fleet).put_settings(&permit, with_labels(settings), WriteOptions::default());
+    put.await.unwrap();
+    eventually("the relay runs", async || {
+        relay_requests(node).ends_with(&[true])
+    })
+    .await;
+
+    world.join(1).await.unwrap();
+    eventually("the relay starts again", async || {
+        relay_requests(node).ends_with(&[true, false, true])
+    })
+    .await;
+    let config = node.deps.host.paths().relay().join("config.toml");
+    assert_eq!(
+        RelayConfig::read(&config).unwrap().fleet,
+        world.nodes[0].roster().fleet_id()
+    );
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_node_keeps_its_settings_itself() {
     let mut world = World::fleet(&["berth-1", "berth-2"]).await;
@@ -148,6 +190,14 @@ async fn a_node_keeps_its_settings_itself() {
     assert!(!again.await.unwrap().changed);
     let stale = fleet.put_settings(&permit, with_labels(NodeSettings::default()), new);
     assert_eq!(stale.await.unwrap_err().status, 412);
+
+    // The settings ask for a relay, which has to know the fleet before it starts.
+    let directory = node.deps.host.paths().relay();
+    eventually("the relay is told to run", async || {
+        relay_requests(node).ends_with(&[true])
+    })
+    .await;
+    assert!(directory.join("config.toml").exists());
 
     let elsewhere = &world.nodes[0];
     let permit = node_permit(elsewhere, "node.settings.get", &World::alice(), "berth-2").await;

@@ -136,6 +136,14 @@ pub struct SettingsRecord {
 
 record!(SettingsRecord, "nodeSettings", |_record| ONLY.to_owned());
 
+/// How much of the relay's log is in the audit log.
+#[derive(Serialize, Deserialize)]
+pub struct RelayLogRecord {
+    pub read: u64,
+}
+
+record!(RelayLogRecord, "relayLog", |_record| ONLY.to_owned());
+
 /// Who manages a node or a relay. The chain has no place for it, so only the home node knows it.
 #[derive(Serialize, Deserialize)]
 pub struct ManagerRecord {

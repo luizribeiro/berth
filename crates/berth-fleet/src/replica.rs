@@ -143,6 +143,10 @@ impl Replica {
         self.settings.borrow().clone()
     }
 
+    pub fn settings_changes(&self) -> watch::Receiver<Arc<NodeSettings>> {
+        self.settings.subscribe()
+    }
+
     pub fn set_settings(&self, settings: NodeSettings) {
         self.settings.send_replace(Arc::new(settings));
     }
