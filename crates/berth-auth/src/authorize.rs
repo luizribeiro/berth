@@ -589,7 +589,9 @@ pub fn grant_of<'a>(
     match (live.next(), live.next()) {
         (Some(grant), None) => Ok(grant),
         (None, _) => Err(no_grant("no live grant is bound to the caller")),
-        (Some(_), Some(_)) => Err(no_grant("several grants are bound to the caller; name one")),
+        (Some(_), Some(_)) => Err(no_grant(
+            "several grants are bound to the caller, which can only use one; unbind the others",
+        )),
     }
 }
 
