@@ -128,6 +128,16 @@ impl VmOp {
         }
     }
 
+    /// How long the guest may take in the step `stop`.
+    pub const fn graceful(&self) -> Option<Millis> {
+        match self {
+            Self::Stop { graceful, .. }
+            | Self::Restart { graceful, .. }
+            | Self::Delete { graceful, .. } => Some(*graceful),
+            _ => None,
+        }
+    }
+
     /// Another VM that must not change while the operation runs.
     pub const fn source(&self) -> Option<VmId> {
         match self {

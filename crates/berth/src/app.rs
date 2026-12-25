@@ -1,13 +1,19 @@
 //! What every command needs: whom to talk to, and how to print.
 
-use std::{path::PathBuf, sync::OnceLock, time::Duration};
+use std::{
+    path::PathBuf,
+    sync::OnceLock,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
 
 use anyhow::Context as _;
-use berth_api::{NoBody, NoPath, NoQuery, OpState, Operation, Problem, ProblemCode, Version, ops};
+use berth_api::{
+    NoBody, NoPath, NoQuery, OpKind, OpState, Operation, Problem, ProblemCode, Version, ops,
+};
 use berth_client::{
     Client, ClientError, ConnectOptions, ContextStore, Selection, SelectionInput, select,
 };
-use berth_types::Name;
+use berth_types::{Millis, Name, UnixMillis};
 use serde::Serialize;
 
 use crate::{
@@ -21,6 +27,8 @@ const CONTEXT_AGE: Duration = Duration::from_secs(60 * 60);
 const REFRESH_LIMIT: Duration = Duration::from_secs(5);
 /// How long one node may delay it. Nodes are asked in two rounds, and both have to fit.
 const NODE_LIMIT: Duration = Duration::from_secs(2);
+/// Most guests are down by then. After that, whoever waits wants to know for how long.
+const USUAL_SHUTDOWN: Millis = Millis(10_000);
 
 pub struct App {
     pub global: Global,
@@ -90,10 +98,23 @@ impl App {
         operation: &Operation,
     ) -> anyhow::Result<Operation> {
         let mut progress = Progress::new();
+        let mut said = false;
         let done = client.wait_with(operation, self.global.timeout, |operation| {
             let running = |step: &&berth_api::Step| step.state == OpState::Running;
-            if let Some(step) = operation.steps.iter().find(running) {
-                progress.show(&describe(step));
+            let Some(step) = operation.steps.iter().find(running) else {
+                return;
+            };
+            match waits_for_guest(operation.kind, step, wall_clock()) {
+                // Whoever reads a pipe or a log needs to know it as well.
+                Some(why) if !progress.show(&why) => {
+                    if !std::mem::replace(&mut said, true) {
+                        output::note(why);
+                    }
+                }
+                Some(_) => {}
+                None => {
+                    progress.show(&describe(step));
+                }
             }
         });
         let done = done.await;
@@ -140,6 +161,30 @@ impl App {
         let survey = client.within(NODE_LIMIT).survey().await?;
         self.contexts.refresh(context, survey.chain.roster())
     }
+}
+
+/// What to say to somebody who waits longer than most guests need to shut down.
+fn waits_for_guest(kind: OpKind, step: &berth_api::Step, now: UnixMillis) -> Option<String> {
+    // Afterwards the power goes, and nobody has to ask for that again.
+    let gives_up_at = step.gives_up_at.filter(|until| now < *until)?;
+    if now < step.started_at.after(USUAL_SHUTDOWN) {
+        return None;
+    }
+    let left = gives_up_at.0.saturating_sub(now.0).div_ceil(1_000);
+    // A deletion goes on once the VM is down, whoever saw to that.
+    let verb = match kind {
+        OpKind::Restart => OpKind::Restart,
+        _ => OpKind::Stop,
+    };
+    Some(format!(
+        "waiting for the guest to shut down, {left} s left; `berth vm {verb} --force` cuts the power"
+    ))
+}
+
+fn wall_clock() -> UnixMillis {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH);
+    let millis = now.unwrap_or_default().as_millis();
+    UnixMillis(u64::try_from(millis).unwrap_or(u64::MAX))
 }
 
 fn describe(step: &berth_api::Step) -> String {

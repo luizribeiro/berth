@@ -386,6 +386,7 @@ impl Node {
         let (now, record) = (self.deps.clock.now(), record.clone());
         let write = move |tx: &mut Tx<'_>| {
             change(tx, id, |row| {
+                let graceful = row.op.graceful().filter(|_| record.step == "stop");
                 let steps = &mut row.operation.steps;
                 match &record.state {
                     StepState::Intent => {
@@ -395,6 +396,7 @@ impl Node {
                             state: OpState::Running,
                             started_at: now,
                             finished_at: None,
+                            gives_up_at: graceful.map(|graceful| now.after(graceful)),
                             progress: None,
                         });
                     }

@@ -328,11 +328,13 @@ impl Progress {
         }
     }
 
-    pub fn show(&mut self, text: &str) {
+    /// Whether anybody can see it.
+    pub fn show(&mut self, text: &str) -> bool {
         if self.enabled && text != self.shown {
             text.clone_into(&mut self.shown);
             eprint!("\r\x1b[K{}", clean(text).replace('\n', " "));
         }
+        self.enabled
     }
 }
 

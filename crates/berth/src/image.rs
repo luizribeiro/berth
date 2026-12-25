@@ -256,7 +256,9 @@ async fn ready(
             ImageState::Failed { reason } => {
                 return Err(Problem::new(ProblemCode::Unprocessable, reason).into());
             }
-            other => progress.show(&state(other)),
+            other => {
+                progress.show(&state(other));
+            }
         }
         if Instant::now() >= deadline {
             return Err(ClientError::Timeout);

@@ -8,7 +8,7 @@ use serde_json::json;
 
 use crate::{
     replies::{NODE, OPERATION, VM, everything, operation, vm},
-    server::{Answer, Node, isolated, ok, problem, status},
+    server::{Answer, Node, Seen, isolated, ok, problem, status},
 };
 
 #[tokio::test(flavor = "multi_thread")]
@@ -53,6 +53,33 @@ async fn waiting_ends_in_time() {
     assert!(error.contains(&how), "{error}");
     let left = node.json(&["vm", "start", "web", "--no-wait"]).await;
     assert_eq!(left["state"], "running");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn whoever_waits_for_a_guest_hears_for_how_long() {
+    let stopping = |ago: u64, patience: u64| {
+        move |_: &Seen| {
+            let now = std::time::UNIX_EPOCH.elapsed().unwrap().as_millis();
+            let started = u64::try_from(now).unwrap() - ago;
+            let mut stop = operation("running");
+            stop["kind"] = "stop".into();
+            stop["steps"] = json!([{
+                "name": "stop", "state": "running", "startedAt": started, "finishedAt": null,
+                "givesUpAt": started + patience, "progress": null,
+            }]);
+            status(202, &stop)
+        }
+    };
+    let args = ["--timeout", "1s", "vm", "stop", "web"];
+    let error = Node::start(stopping(20_000, 90_000)).fails(&args, 5).await;
+    let said = "s left; `berth vm stop --force` cuts the power";
+    assert_eq!(error.matches(said).count(), 1, "{error}");
+    assert!(error.contains("70 s left") || error.contains("69 s left"));
+    // The second one is `--force` itself.
+    for (ago, patience) in [(0, 90_000), (20_000, 0)] {
+        let error = Node::start(stopping(ago, patience)).fails(&args, 5).await;
+        assert!(!error.contains("--force"), "{error}");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

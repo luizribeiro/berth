@@ -48,6 +48,8 @@ pub struct Step {
     pub state: OpState,
     pub started_at: UnixMillis,
     pub finished_at: Option<UnixMillis>,
+    /// When berth stops waiting for the guest, and cuts its power. Only for steps that wait for one.
+    pub gives_up_at: Option<UnixMillis>,
     /// Only for steps that move a known amount of data.
     pub progress: Option<Progress>,
 }

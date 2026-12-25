@@ -834,6 +834,22 @@ async fn an_operation_locks_its_vm() {
 }
 
 #[tokio::test]
+async fn a_stop_says_until_when_it_waits() {
+    let world = World::new();
+    let node = world.boot().await;
+    let spec = json!({ "stop": { "gracefulTimeoutSeconds": 30 } });
+    let vm = id(&node.create("web", spec).await);
+    let permit = node.on("vm.stop", vm).await;
+    let stop = (node.vms).power(&permit, PowerVerb::Stop, PowerOptions::default());
+    let stop = node.finished(&stop.await.unwrap()).await;
+    let [step] = &stop.steps[..] else {
+        panic!("{stop:?}");
+    };
+    let until = step.started_at.after(Millis(30_000));
+    assert_eq!(step.gives_up_at, Some(until));
+}
+
+#[tokio::test]
 async fn an_operation_says_which_steps_it_took() {
     let world = World::new();
     let node = world.boot().await;
