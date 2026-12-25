@@ -331,8 +331,8 @@ impl Completed {
     /// had from a default, except that the copy belongs to a person, also if a guest made the
     /// original.
     #[must_use]
-    pub fn for_clone(&self, source: &Name) -> Self {
-        let mut spec = CompleteSpec(self.spec.for_clone(source));
+    pub fn for_clone(&self) -> Self {
+        let mut spec = CompleteSpec(self.spec.for_clone());
         if self.origins.contains_key(path::PROTECTED) {
             let protected = built_in::protected(Asker::Person, spec.on_expire());
             spec.0.protected = Some(protected);

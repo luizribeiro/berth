@@ -15,7 +15,7 @@ use berth_spec::{
     SpecChange, VmSpec, code, mint,
 };
 use berth_store::{Expect, StoreError, Version, Versioned};
-use berth_types::{Blake3, Generation, Labels, Name};
+use berth_types::{Blake3, Generation, Labels};
 use serde_json::{Value, json};
 
 use crate::{
@@ -547,7 +547,7 @@ impl Node {
         let project = clone.project.unwrap_or_else(|| original.project.clone());
         hear_of_project(&self.deps, &project).await?;
         let (roster, at) = (self.deps.late.fleet()?.roster(), self.deps.clock.now());
-        let definition = self.duplicate(&original.name, &original.definition);
+        let definition = self.duplicate(&original.definition);
         if let Err(refusal) = self.check_storage(&definition.spec).await? {
             return Err(Problem::new(ProblemCode::NoCapacity, refusal.reason));
         }
@@ -599,8 +599,8 @@ impl Node {
     }
 
     /// The same disks with the same content, and nothing that tells one guest from another.
-    fn duplicate(&self, name: &Name, original: &Definition) -> Definition {
-        let Completed { mut spec, origins } = original.completed().for_clone(name);
+    fn duplicate(&self, original: &Definition) -> Definition {
+        let Completed { mut spec, origins } = original.completed().for_clone();
         let mut disks = original.disks.clone();
         for (name, row) in &mut disks {
             let from = std::mem::replace(&mut row.volume, self.new_volume());

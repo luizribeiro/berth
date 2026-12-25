@@ -346,6 +346,32 @@ async fn guest_with_an_agent_lets_the_keys_of_its_spec_in() {
 
 #[tokio::test]
 #[ignore = "e2e"]
+async fn guest_copy_has_a_name_of_its_own() {
+    let node = start(false).await;
+    let file = fixture("debian-cloud-image");
+    let import = ["image", "import", "debian", file.to_str().unwrap()];
+    ok(&node, &[&import[..], &["--format", "qcow2"]].concat()).await;
+    let options = ["--image", "debian", "--memory", "1G", "--protected", "off"];
+    let create = [&["vm", "create", "first"][..], &options].concat();
+    let first: Vm = read(&node, &create).await;
+    let id = |vm: &Vm| vm.metadata.id.parse().unwrap();
+    node.wait_console(&id(&first), "first login:")
+        .await
+        .unwrap();
+
+    ok(&node, &["vm", "stop", "first"]).await;
+    let second: Vm = read(&node, &["vm", "clone", "first", "second"]).await;
+    ok(&node, &["vm", "start", "second"]).await;
+    let greets = node.wait_console(&id(&second), "second login:").await;
+    greets.unwrap();
+    for vm in ["first", "second"] {
+        ok(&node, &["vm", "delete", vm, "--force"]).await;
+    }
+    leaves_nothing(node).await;
+}
+
+#[tokio::test]
+#[ignore = "e2e"]
 async fn guest_that_ignores_the_power_button_is_stopped_in_time() {
     let node = start(false).await;
     let user_data = "#cloud-config\nruncmd:\n\

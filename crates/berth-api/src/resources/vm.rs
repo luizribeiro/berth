@@ -256,6 +256,7 @@ pub struct PatchVm {
 pub struct CloneVm {
     #[serde(default)]
     pub id: Option<VmId>,
+    /// Also the host name of the copy, if its image has cloud-init.
     pub name: Name,
     /// The source's project when absent.
     #[serde(default)]
