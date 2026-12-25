@@ -2,7 +2,7 @@ use std::{collections::BTreeMap, net::SocketAddrV4};
 
 use berth_caps::{Cap, CapSet};
 use berth_types::{
-    Arch, DeviceSlot, Generation, GiB, ImageFormat, Mac, MiB, Name, Protocol, Sha256, VmId,
+    Arch, DeviceSlot, Generation, GiB, ImageFormat, Mac, MiB, Name, Protocol, Reach, Sha256, VmId,
     VolumeId,
 };
 use data_encoding::BASE32_NOPAD;
@@ -86,6 +86,7 @@ pub struct ResolvedDisk {
 #[serde(deny_unknown_fields)]
 pub struct ResolvedNic {
     pub slot: DeviceSlot,
+    pub reach: Reach,
     pub forwards: Vec<ResolvedForward>,
 }
 

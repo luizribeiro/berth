@@ -68,7 +68,7 @@ pub fn run(launcher: &Launcher) -> anyhow::Result<()> {
     drop(lock);
 
     privileges::drop_to_vm(&launcher.paths, &launcher.vm)?;
-    umask(Mode::XUSR | Mode::RWXG | Mode::RWXO);
+    own_files_only();
     for socket in STALE {
         remove_socket(&launcher.socket(socket))?;
     }
@@ -102,6 +102,11 @@ fn mint() -> anyhow::Result<Incarnation> {
     let now = SystemTime::now().duration_since(UNIX_EPOCH)?;
     let now = UnixMillis(now.as_millis().try_into()?);
     Ok(Incarnation::new(now, random))
+}
+
+/// A socket gets its mode when it is made.
+pub fn own_files_only() {
+    umask(Mode::XUSR | Mode::RWXG | Mode::RWXO);
 }
 
 /// A program cannot bind a socket where one is left over.

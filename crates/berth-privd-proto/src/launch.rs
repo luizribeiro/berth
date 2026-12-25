@@ -1,7 +1,7 @@
 use std::{fmt, net::SocketAddrV4, str::FromStr};
 
 use berth_types::{
-    Blake3, Generation, GiB, ImageFormat, Mac, MiB, Millis, ParseError, Protocol, RuntimeId,
+    Blake3, Generation, GiB, ImageFormat, Mac, MiB, Millis, ParseError, Protocol, Reach, RuntimeId,
     Sha256, VmId, VolumeId,
 };
 use serde::{Deserialize, Serialize};
@@ -230,10 +230,12 @@ impl SocketFile {
     }
 }
 
-/// berth-hostfx builds passt's arguments from this; the caller never supplies them.
+/// berth-launch builds passt's arguments from this; the caller never supplies them.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NetProcess {
     pub mac: Mac,
+    /// berth-launch passes nothing on that goes further.
+    pub reach: Reach,
     pub forwards: Vec<HostForward>,
 }
 

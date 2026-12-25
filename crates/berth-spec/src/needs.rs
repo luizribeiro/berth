@@ -176,7 +176,11 @@ impl ResolvedVmSpec {
             );
         }
         for nic in nics {
-            let ResolvedNic { slot, forwards: _ } = nic;
+            let ResolvedNic {
+                slot,
+                reach: _,
+                forwards: _,
+            } = nic;
             add_nic(&mut needs, name_of(slot));
         }
         needs.keep(has);

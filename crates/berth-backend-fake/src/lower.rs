@@ -236,6 +236,7 @@ impl Lower for FakeLower {
             });
             Some(NetProcess {
                 mac: *identity.macs.get(&nic.slot)?,
+                reach: nic.reach,
                 forwards: forwards.collect(),
             })
         });

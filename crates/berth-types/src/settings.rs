@@ -90,6 +90,18 @@ crate::keyed_enum!(
     }
 );
 
+crate::keyed_enum!(
+    /// What a guest reaches over a network of its host. Each value includes the ones before it.
+    Reach {
+        /// Public addresses, and the resolver of the host.
+        Internet => "internet",
+        /// The network that the host is in, and private ones behind its router.
+        Lan => "lan",
+        /// Whatever the host reaches, and its own services unless they only listen on loopback.
+        All => "all",
+    }
+);
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -15,7 +15,7 @@ use berth_hostfx::vm_uid;
 use berth_lower::{Arg, SocketFile};
 use berth_spec::CpuModel;
 use berth_translate::EndpointIn;
-use berth_types::{DeviceSlot, ImageFormat, Millis};
+use berth_types::{DeviceSlot, ImageFormat, Millis, Reach};
 use berth_vmm_proto::{
     Ack, AgentEvent, Hint, PauseReason, RunClass, RunState, StopMode, VmmCommand, VmmEvent,
 };
@@ -28,8 +28,12 @@ use crate::{
     guest,
     namespace::namespace,
     net::{
-        guest_cannot_reach_the_hosts_loopback, guest_has_a_network_before_its_host,
-        guest_learns_nothing_about_its_host, guest_reaches_the_hosts_resolver,
+        guest_answers_whoever_calls_it, guest_cannot_end_its_network,
+        guest_cannot_reach_the_hosts_loopback,
+        guest_does_not_reach_what_is_behind_a_vpn_of_its_host, guest_has_a_network_before_its_host,
+        guest_keeps_its_connections_when_the_way_is_back, guest_learns_nothing_about_its_host,
+        guest_reaches_no_more_when_its_host_changes, guest_reaches_only_what_its_vm_may,
+        guest_reaches_the_hosts_resolver, guest_reaches_the_internet_through_a_vpn_of_its_host,
     },
 };
 
@@ -59,6 +63,13 @@ pub fn catalogue() -> Vec<Case> {
         guest_reaches_the_hosts_resolver [],
         guest_learns_nothing_about_its_host [],
         guest_has_a_network_before_its_host [],
+        guest_reaches_only_what_its_vm_may [],
+        guest_reaches_no_more_when_its_host_changes [],
+        guest_keeps_its_connections_when_the_way_is_back [],
+        guest_reaches_the_internet_through_a_vpn_of_its_host [],
+        guest_does_not_reach_what_is_behind_a_vpn_of_its_host [],
+        guest_answers_whoever_calls_it [],
+        guest_cannot_end_its_network [],
     ];
     cases
 }
@@ -69,7 +80,7 @@ const REFUSED: Option<i32> = Some(78);
 /// QEMU is built with hardly anything else, so what it lacks shows only when a VM asks for it.
 fn vmm_has_every_part_that_berth_asks_for() -> anyhow::Result<()> {
     let qcow2 = Disk::Guest(ImageFormat::Qcow2);
-    let shape = Shape::new(&[qcow2, Disk::Blank, Disk::ReadOnly]).with_nic();
+    let shape = Shape::new(&[qcow2, Disk::Blank, Disk::ReadOnly]).reaching(Reach::Internet);
     let mut bench = QemuBench::new(&shape)?;
     let args = &bench.plan.native.args;
     let asked = args.windows(2).filter_map(|pair| {

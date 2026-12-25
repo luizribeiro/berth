@@ -24,7 +24,7 @@ use berth_privd_proto::{
     VolumeFormat, VolumeOp,
 };
 use berth_types::{
-    Blake3, Generation, GiB, Mac, MiB, Millis, Name, Protocol, UnixMillis, VmId, VolumeId,
+    Blake3, Generation, GiB, Mac, MiB, Millis, Name, Protocol, Reach, UnixMillis, VmId, VolumeId,
 };
 use rustix::io::{FdFlags, fcntl_setfd};
 use tempfile::TempDir;
@@ -471,6 +471,7 @@ fn the_network_serves_the_forwards_of_the_launch_file() {
     let mut host = Host::new();
     host.launch.net = Some(NetProcess {
         mac: Mac::new([2, 0, 0, 0, 0, 1]),
+        reach: Reach::Lan,
         forwards: vec![HostForward {
             protocol: Protocol::Tcp,
             host: "127.0.0.1:2222".parse().unwrap(),
@@ -478,9 +479,15 @@ fn the_network_serves_the_forwards_of_the_launch_file() {
         }],
     });
     host.apply();
-    host.succeeds("net");
+    // It has no reason to run without passt, and to end before the VM is a failure.
+    let output = host.launch("net");
+    let errors = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), FAILED, "{errors}");
+    assert!(errors.contains("passt ended"), "{errors}");
     let seen = host.seen("passt");
     let args = seen.all("arg ");
+    // The guest cannot go past the launcher, which has the socket that the VMM knows.
+    assert!(!args.contains(&"--socket"), "{args:?}");
     assert!(args.contains(&"127.0.0.1/2222:22"), "{args:?}");
     assert!(args.contains(&"--no-map-gw"), "{args:?}");
     assert_eq!(seen.all("env "), [""; 0]);

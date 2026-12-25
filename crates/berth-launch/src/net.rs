@@ -1,16 +1,46 @@
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+//! The network of a VM. passt makes connections of the host out of the frames of a guest, wherever they
+//! go, so this program stays between the two and passes on only what the VM may reach.
+
+mod frames;
+mod judge;
+mod place;
+mod relay;
+mod routes;
+
+use std::{
+    net::{IpAddr, Ipv4Addr, Ipv6Addr},
+    os::{
+        fd::AsRawFd,
+        unix::net::{UnixListener, UnixStream},
+    },
+    path::Path,
+};
 
 use anyhow::Context;
 use berth_privd_proto::{BundleProgram, NetProcess, SocketFile};
 use berth_types::Protocol;
+use rustix::io::{FdFlags, fcntl_setfd};
 
-use crate::{Launcher, become_program, privileges, refused, vmm::remove_socket};
+use self::{
+    judge::{Limits, Rules},
+    routes::Routes,
+};
+use crate::{
+    Launcher, privileges, refused,
+    vmm::{own_files_only, remove_socket},
+};
 
 /// What the guest is told about its network is the same on every host. passt would give it the address
 /// of the host, and none at all on a host that has no default route yet.
 const GUEST: Ipv4Addr = Ipv4Addr::new(10, 0, 2, 15);
 const NETMASK: Ipv4Addr = Ipv4Addr::new(255, 255, 255, 0);
 const GATEWAY: Ipv4Addr = Ipv4Addr::new(10, 0, 2, 2);
+/// passt does not use it on a host that has no IPv4 address when the network starts. The guest is
+/// 169.254.2.1 then, and its router the second of these.
+const ROUTERS: [IpAddr; 2] = [
+    IpAddr::V4(GATEWAY),
+    IpAddr::V4(Ipv4Addr::new(169, 254, 2, 2)),
+];
 
 /// Queries that the guest sends here go to the host's own resolver, which may listen on an address
 /// that only the host can reach.
@@ -18,7 +48,10 @@ const RESOLVER: Ipv4Addr = Ipv4Addr::new(169, 254, 1, 1);
 /// The same for a host that knows its resolver by an IPv6 address. passt only passes queries on within
 /// one address family.
 const RESOLVER6: Ipv6Addr = Ipv6Addr::new(0xfd62, 0x6572, 0x7468, 0, 0, 0, 0, 0x53);
+const RESOLVERS: [IpAddr; 2] = [IpAddr::V4(RESOLVER), IpAddr::V6(RESOLVER6)];
 const RESOLV_CONF: &str = "/etc/resolv.conf";
+/// Where the kernel has the settings of its firewall, if it uses that.
+const FIREWALL: &str = "/proc/sys/net/netfilter";
 
 pub fn run(launcher: &Launcher) -> anyhow::Result<()> {
     let Some(net) = &launcher.launch.net else {
@@ -26,16 +59,49 @@ pub fn run(launcher: &Launcher) -> anyhow::Result<()> {
     };
     check_ports(net, first_free_port()?)?;
     privileges::drop_to_vm(&launcher.paths, &launcher.vm)?;
+    own_files_only();
     let socket = launcher.paths.vm_socket(&launcher.vm, SocketFile::Net);
     remove_socket(&socket)?;
-    let mut command = launcher.command(BundleProgram::Passt)?;
     let resolv_conf = std::fs::read_to_string(RESOLV_CONF);
     let resolvers = resolvers(&resolv_conf.unwrap_or_default());
+    let limits = Limits::read(Path::new(FIREWALL));
+    let routes = Routes::new().context("asking for the routes of this host")?;
+
+    // It has no name, so nobody can go past this program.
+    let (ours, passts) = UnixStream::pair()?;
+    fcntl_setfd(&passts, FdFlags::empty())?;
+    let mut command = launcher.command(BundleProgram::Passt)?;
     command
-        .arg("--socket")
-        .arg(&socket)
+        .args(["--fd", &passts.as_raw_fd().to_string()])
         .args(arguments(net, &resolvers));
-    become_program(command)
+    let passt = command.spawn().context("starting passt")?;
+    // Otherwise nobody would notice when passt closes it. passt also ends when `ours` is closed.
+    drop(passts);
+
+    let listener =
+        UnixListener::bind(&socket).with_context(|| format!("binding {}", socket.display()))?;
+    relay::run(
+        &listener,
+        passt,
+        &ours,
+        rules(net, &resolvers),
+        limits,
+        routes,
+    )
+}
+
+fn rules(net: &NetProcess, resolvers: &[Resolver]) -> Rules {
+    let ports = |protocol| {
+        let forwards = net.forwards.iter();
+        let forwards = forwards.filter(move |forward| forward.protocol == protocol);
+        forwards.map(|forward| forward.guest_port).collect()
+    };
+    Rules {
+        reach: net.reach,
+        resolvers: resolvers.iter().map(|resolver| resolver.guest).collect(),
+        tcp: ports(Protocol::Tcp),
+        udp: ports(Protocol::Udp),
+    }
 }
 
 /// From here on, a port needs no privileges.
@@ -81,10 +147,7 @@ fn resolvers(resolv_conf: &str) -> Vec<Resolver> {
             .find(|host| host.is_ipv4() == guest.is_ipv4());
         host.map(|&host| Resolver { guest, host })
     };
-    [first(RESOLVER.into()), first(RESOLVER6.into())]
-        .into_iter()
-        .flatten()
-        .collect()
+    RESOLVERS.into_iter().filter_map(first).collect()
 }
 
 fn arguments(net: &NetProcess, resolvers: &[Resolver]) -> Vec<String> {
@@ -128,7 +191,7 @@ fn arguments(net: &NetProcess, resolvers: &[Resolver]) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use berth_privd_proto::HostForward;
-    use berth_types::Mac;
+    use berth_types::{Mac, Reach};
 
     use super::*;
 
@@ -136,6 +199,7 @@ mod tests {
     fn a_port_that_needs_privileges_is_refused() {
         let net = NetProcess {
             mac: Mac::new([2, 0, 0, 0, 0, 1]),
+            reach: Reach::Lan,
             forwards: vec![HostForward {
                 protocol: Protocol::Tcp,
                 host: "0.0.0.0:80".parse().unwrap(),
@@ -155,6 +219,7 @@ mod tests {
         };
         let net = NetProcess {
             mac: Mac::new([2, 0, 0, 0, 0, 1]),
+            reach: Reach::Lan,
             forwards: vec![
                 forward(Protocol::Tcp, "127.0.0.1:2222", 22),
                 forward(Protocol::Udp, "0.0.0.0:5353", 53),

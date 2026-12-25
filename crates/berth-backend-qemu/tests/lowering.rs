@@ -8,7 +8,7 @@ use berth_backend_qemu::{QemuArgv, QemuFacts, QemuLower};
 use berth_caps::{Cap, Need, PlatformFacts};
 use berth_lower::{Arg, LaunchPlan, Lower, LowerInput, SocketFile, props};
 use berth_spec::{ResolvedForward, ResolvedNic, ResolvedVmSpec};
-use berth_types::{Arch, DeviceSlot, ImageFormat, Mac, MiB, Protocol, UnixMillis, VmId};
+use berth_types::{Arch, DeviceSlot, ImageFormat, Mac, MiB, Protocol, Reach, UnixMillis, VmId};
 use common::{QCOW2, bare, facts, lower, name, next_port, volume, with_disk};
 use proptest::prelude::*;
 use uuid::Uuid;
@@ -32,6 +32,7 @@ fn with_nic(mut spec: ResolvedVmSpec, forwards: &[(Protocol, u16, u16)]) -> Reso
     });
     spec.nics.push(ResolvedNic {
         slot: slot.clone(),
+        reach: Reach::Lan,
         forwards: forwards.collect(),
     });
     let identity = &mut spec.identity;

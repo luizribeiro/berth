@@ -15,8 +15,8 @@ use berth_spec::{
 };
 use berth_store::Expect;
 use berth_types::{
-    Arch, DeviceSlot, Generation, GiB, GuestMetadata, ImageFormat, Millis, Name, Sha256, VmId,
-    VolumeId,
+    Arch, DeviceSlot, Generation, GiB, GuestMetadata, ImageFormat, Millis, Name, Reach, Sha256,
+    VmId, VolumeId,
 };
 
 use crate::{
@@ -193,6 +193,7 @@ impl Definition {
             });
             ResolvedNic {
                 slot: DeviceSlot::nic(name),
+                reach: Reach::Lan,
                 forwards: forwards.collect(),
             }
         });

@@ -662,6 +662,7 @@ fn net(spec: &ResolvedVmSpec) -> Option<NetProcess> {
     });
     Some(NetProcess {
         mac: *spec.identity.macs.get(&nic.slot)?,
+        reach: nic.reach,
         forwards: forwards.collect(),
     })
 }

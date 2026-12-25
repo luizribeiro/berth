@@ -25,7 +25,7 @@ pub use names::{DEFAULT_PROJECT, InstanceName, LabelKey, LabelValue, Labels, Nam
 pub use net::{Mac, PciAddr, Protocol};
 pub use platform::{Arch, Autostart, DeviceSlot, ImageFormat, MachineType, SemVer};
 pub use settings::{
-    CutBy, FieldOrigin, MAX_GRACEFUL_SECONDS, MAX_SHUTDOWN_SECONDS, OnExpire, Origins,
+    CutBy, FieldOrigin, MAX_GRACEFUL_SECONDS, MAX_SHUTDOWN_SECONDS, OnExpire, Origins, Reach,
     SHUTDOWN_SECONDS, SettingOrigin, StopDefaults, VmDefaults,
 };
 pub use units::{Epoch, Generation, GiB, MiB, Millis, UnixMillis};

@@ -19,7 +19,7 @@ use berth_translate::{
     campaign::{Act, Campaign, Simulation},
 };
 use berth_types::{
-    Arch, DeviceSlot, Generation, GiB, ImageFormat, Mac, MiB, Millis, Name, PciAddr, Sha256,
+    Arch, DeviceSlot, Generation, GiB, ImageFormat, Mac, MiB, Millis, Name, PciAddr, Reach, Sha256,
     UnixMillis, VmId, VolumeId,
 };
 use berth_vmm_proto::{
@@ -48,7 +48,8 @@ pub enum Disk {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Shape {
     pub disks: Vec<Disk>,
-    pub nic: bool,
+    pub nic: Option<Reach>,
+    pub forwards: Vec<ResolvedForward>,
     /// Whether the guest gets a disk with what cloud-init should do.
     pub seed: bool,
     /// Whether the guest may run VMs of its own.
@@ -73,7 +74,8 @@ impl Shape {
     pub fn new(disks: &[Disk]) -> Self {
         Self {
             disks: disks.to_vec(),
-            nic: false,
+            nic: None,
+            forwards: Vec::new(),
             seed: false,
             nested: false,
             cpu_model: CpuModel::Host,
@@ -107,8 +109,11 @@ impl Shape {
         }
     }
 
-    pub fn with_nic(self) -> Self {
-        Self { nic: true, ..self }
+    pub fn reaching(self, reach: Reach) -> Self {
+        Self {
+            nic: Some(reach),
+            ..self
+        }
     }
 
     /// Two disks and a network interface, or as much of it as the backend offers.
@@ -127,7 +132,7 @@ impl Shape {
         let disks = [Disk::Guest(ImageFormat::Raw), Disk::ReadOnly, Disk::Blank];
         let shape = Self::new(&disks).within(offer);
         Self {
-            nic: false,
+            nic: None,
             seed: true,
             ..shape
         }
@@ -160,7 +165,8 @@ impl Shape {
 
     fn within(mut self, offer: &Offer) -> Self {
         self.disks.truncate(offer.limits.max_disks.into());
-        self.nic = offer.limits.max_nics > 0 && offer.has(Cap::StableMac).is_ok();
+        let nic = offer.limits.max_nics > 0 && offer.has(Cap::StableMac).is_ok();
+        self.nic = nic.then_some(Reach::Internet);
         self
     }
 
@@ -204,7 +210,7 @@ impl Shape {
             }
         });
         let disks: Vec<_> = disks.collect();
-        let nic = self.nic.then(|| DeviceSlot::nic(&Name::default_project()));
+        let nic = self.nic.map(|_| DeviceSlot::nic(&Name::default_project()));
         let mut slots: Vec<_> = disks.iter().map(|disk| disk.slot.clone()).collect();
         // As for every new VM.
         slots.sort_by_key(|slot| !slot.is_root());
@@ -248,9 +254,11 @@ impl Shape {
             disks,
             nics: nic
                 .into_iter()
-                .map(|slot| ResolvedNic {
+                .zip(self.nic)
+                .map(|(slot, reach)| ResolvedNic {
                     slot,
-                    forwards: Vec::<ResolvedForward>::new(),
+                    reach,
+                    forwards: self.forwards.clone(),
                 })
                 .collect(),
             has: CapSet::new(),

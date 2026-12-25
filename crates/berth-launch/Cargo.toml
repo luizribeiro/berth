@@ -12,7 +12,13 @@ anyhow.workspace = true
 berth-hostfx.workspace = true
 berth-privd-proto.workspace = true
 berth-types.workspace = true
-rustix = { workspace = true, features = ["fs", "process", "rand", "thread"] }
+rustix = { workspace = true, features = [
+  "fs",
+  "net",
+  "process",
+  "rand",
+  "thread",
+] }
 
 [dev-dependencies]
 postcard.workspace = true

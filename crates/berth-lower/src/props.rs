@@ -12,14 +12,15 @@ use berth_spec::{
     ResolvedVmSpec, SEED_SERIAL,
 };
 use berth_types::{
-    Arch, DeviceSlot, Generation, GiB, ImageFormat, Mac, MiB, Millis, Name, Protocol, RuntimeId,
-    SemVer, Sha256, UnixMillis, VmId, VolumeId,
+    Arch, DeviceSlot, Generation, GiB, ImageFormat, Mac, MiB, Millis, Name, Protocol, Reach,
+    RuntimeId, SemVer, Sha256, UnixMillis, VmId, VolumeId,
 };
 use proptest::{
     array::uniform10,
     collection::{btree_map, vec},
     option,
     prelude::*,
+    sample::select,
 };
 use uuid::Uuid;
 
@@ -111,12 +112,15 @@ pub fn spec(arch: Arch) -> impl Strategy<Value = ResolvedVmSpec> {
     );
     let seed = (any::<[u8; 16]>(), any::<[u8; 16]>(), any::<[u8; 5]>());
     let granted = any::<u32>();
-    (shape, devices, seed, granted).prop_map(move |(shape, devices, seed, granted)| {
+    let reach = select(Reach::ALL);
+    (shape, devices, seed, granted, reach).prop_map(move |all| {
+        let (shape, devices, seed, granted, reach) = all;
         let (smbios, vmgenid, mac) = seed;
         let (vcpus, cpu_model, nested, memory, generation) = shape;
         let (disk_names, disks, nic, forwards, nvram, seed) = devices;
         let nic = nic.map(|name| ResolvedNic {
             slot: DeviceSlot::nic(&name),
+            reach,
             forwards: forwards.into_iter().map(forward).collect(),
         });
         let disks: Vec<_> = disk_names.keys().zip(disks).map(resolve_disk).collect();
@@ -313,6 +317,7 @@ pub fn example(arch: Arch) -> ResolvedVmSpec {
         disks,
         nics: vec![ResolvedNic {
             slot: nic,
+            reach: Reach::Lan,
             forwards: vec![forward((2222, 22))],
         }],
     };
@@ -411,7 +416,12 @@ fn variations(spec: &ResolvedVmSpec, cpu: &CpuModel) -> Vec<Variation> {
             boot_order: _,
         } = disk;
     }
-    for ResolvedNic { slot: _, forwards } in nics {
+    for ResolvedNic {
+        slot: _,
+        reach: _,
+        forwards,
+    } in nics
+    {
         for forward in forwards {
             let ResolvedForward {
                 protocol: _,
@@ -486,6 +496,14 @@ fn variations(spec: &ResolvedVmSpec, cpu: &CpuModel) -> Vec<Variation> {
             }),
         ),
         ("nics", both, with(spec, |spec| spec.nics.clear())),
+        (
+            "nics.reach",
+            host,
+            with(spec, |spec| {
+                let reach = |nic: &mut ResolvedNic| nic.reach = Reach::Internet;
+                spec.nics.iter_mut().for_each(reach);
+            }),
+        ),
         (
             "nics.forwards.protocol",
             host,

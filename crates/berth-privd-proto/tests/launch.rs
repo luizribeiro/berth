@@ -7,7 +7,7 @@ use berth_privd_proto::{
     encode,
 };
 use berth_types::{
-    Blake3, Generation, GiB, ImageFormat, Mac, MiB, Millis, Protocol, RuntimeId, Sha256,
+    Blake3, Generation, GiB, ImageFormat, Mac, MiB, Millis, Protocol, Reach, RuntimeId, Sha256,
     UnixMillis, VmId, VolumeId,
 };
 use proptest::prelude::*;
@@ -60,6 +60,7 @@ fn launch() -> RenderedLaunch {
         }],
         net: Some(NetProcess {
             mac: Mac::local_from([2, 0, 0, 0, 0, 1]),
+            reach: Reach::Lan,
             forwards: vec![HostForward {
                 protocol: Protocol::Tcp,
                 host: "127.0.0.1:2222".parse().unwrap(),
