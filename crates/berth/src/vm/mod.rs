@@ -77,6 +77,10 @@ pub enum Command {
         no_wait: bool,
     },
     /// Copy a stopped VM under a new identity.
+    ///
+    /// The copy has its own addresses and its own host name. What its system wrote on its disks is
+    /// the same, such as the machine id. The images of most distributions make new keys for the
+    /// ssh server of a copy, but Alpine keeps those of the original.
     Clone {
         #[command(flatten)]
         which: Which,

@@ -243,7 +243,7 @@ fn a_patch_that_makes_no_spec_is_refused() {
 fn a_clone_has_its_values_from_where_the_original_has_them() {
     let then = stops_after(600);
     let vm = resolve(&parse(json!({ "cpu": { "vcpus": 4 } })), &project(&then)).unwrap();
-    let clone = vm.for_clone();
+    let clone = vm.for_clone(&"web".parse().unwrap());
     assert_eq!(clone.origins, vm.origins);
     assert_eq!(clone.spec.graceful_timeout_seconds(), 600);
 }
@@ -381,11 +381,16 @@ fn only_a_vm_of_a_person_that_stays_is_protected() {
     assert_eq!(is_protected(chosen, Asker::Person), (false, None));
 
     let child = berth_spec::resolve(&VmSpec::default(), guest, &[]).unwrap();
-    assert!(!child.spec.protected() && child.for_clone().spec.protected());
+    assert!(!child.spec.protected() && child.for_clone(&"web".parse().unwrap()).spec.protected());
     let temporary = resolve(&parse(delete), &[]).unwrap();
-    assert!(!temporary.for_clone().spec.protected());
+    assert!(
+        !temporary
+            .for_clone(&"web".parse().unwrap())
+            .spec
+            .protected()
+    );
     let chosen = berth_spec::resolve(&parse(json!({ "protected": false })), guest, &[]).unwrap();
-    assert!(!chosen.for_clone().spec.protected());
+    assert!(!chosen.for_clone(&"web".parse().unwrap()).spec.protected());
 }
 
 #[test]

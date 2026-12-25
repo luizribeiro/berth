@@ -304,7 +304,7 @@ async fn clone(
     let current = call.current().await?;
     let project = (clone.project.clone()).or_else(|| source.project.clone());
     let project = project.unwrap_or_else(Name::default_project);
-    let copied = settings::of_vm(&current)?.for_clone();
+    let copied = settings::of_vm(&current)?.for_clone(&current.metadata.name);
     let copy = CreateVm {
         id: None,
         name: clone.name.clone(),

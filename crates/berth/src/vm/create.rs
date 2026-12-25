@@ -52,7 +52,7 @@ pub async fn create(app: &App, options: Create) -> anyhow::Result<()> {
         Some(name) => name,
         None => made_up_name("vm")?,
     };
-    let mut spec = options.spec.spec(&name, options.image)?;
+    let mut spec = options.spec.spec(options.image)?;
     options.end.add_to(&mut spec);
     let body = CreateVm {
         id: None,

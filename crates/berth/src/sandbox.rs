@@ -56,7 +56,7 @@ pub async fn run(app: &App, command: Command) -> anyhow::Result<()> {
     let name = options
         .name
         .map_or_else(|| vm::made_up_name("sandbox"), Ok)?;
-    let mut spec = options.spec.spec(&name, Some(options.image))?;
+    let mut spec = options.spec.spec(Some(options.image))?;
     short_lived(&mut spec, options.delete_after);
     let body = CreateVm {
         id: None,

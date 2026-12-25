@@ -49,9 +49,13 @@ pub struct VmSpec {
 impl VmSpec {
     /// The spec for a copy of the VM, without what only one VM can have.
     #[must_use]
-    pub fn for_clone(&self) -> Self {
+    pub fn for_clone(&self, source: &Name) -> Self {
         let mut spec = self.clone();
         spec.delegate = None;
+        if let Some(cloud_init) = &mut spec.cloud_init {
+            let own = |hostname: &String| hostname != source.as_str();
+            cloud_init.hostname = cloud_init.hostname.take().filter(own);
+        }
         for nic in spec.nics.iter_mut().flat_map(BTreeMap::values_mut) {
             nic.mac = None;
             for forward in nic.forwards.values_mut() {
@@ -346,9 +350,16 @@ mod tests {
                 "forwards": { "ssh": { "hostPort": 2222, "guestPort": 22 } },
             } },
             "delegate": { "privileges": ["vm.create"] },
+            "cloudInit": { "hostname": "web", "user": "ops" },
         }))
         .unwrap();
-        let clone = spec.for_clone();
+        let source: Name = "web".parse().unwrap();
+        let clone = spec.for_clone(&source);
+        let cloud_init = clone.cloud_init.clone().unwrap();
+        assert_eq!(cloud_init.hostname, None);
+        assert_eq!(cloud_init.user, spec.cloud_init.clone().unwrap().user);
+        let other: Name = "db".parse().unwrap();
+        assert_eq!(spec.for_clone(&other).cloud_init, spec.cloud_init);
         let (_, _, ssh) = clone.forwards().next().unwrap();
         assert_eq!((ssh.host_port, ssh.guest_port), (None, 22));
         assert_eq!(clone.nics.unwrap()[&"lan".parse().unwrap()].mac, None);

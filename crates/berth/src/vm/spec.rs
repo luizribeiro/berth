@@ -189,7 +189,7 @@ impl FromStr for ForwardOption {
 
 impl SpecOptions {
     /// The spec that the options ask for. `image` becomes the root disk.
-    pub fn spec(self, name: &Name, image: Option<ImageRef>) -> anyhow::Result<VmSpec> {
+    pub fn spec(self, image: Option<ImageRef>) -> anyhow::Result<VmSpec> {
         let from_file = self.file.read::<VmSpec>()?;
         let plain = from_file.is_none();
         let mut spec = from_file.unwrap_or_default();
@@ -208,8 +208,8 @@ impl SpecOptions {
             cloud_init(&mut spec, self.user, &self.ssh_key, self.user_data)?;
         }
         if plain && has_image {
-            let cloud_init = spec.cloud_init.get_or_insert_default();
-            cloud_init.hostname = Some(name.to_string());
+            // An image takes the name of its VM from cloud-init, even if there is nothing else.
+            spec.cloud_init.get_or_insert_default();
         }
         self.placement.apply(&mut spec);
         Ok(spec)
@@ -355,7 +355,7 @@ mod tests {
     fn build(image: Option<&str>, args: &[&str]) -> anyhow::Result<VmSpec> {
         let line = Line::try_parse_from([&["vm"], args].concat())?;
         let image = image.map(|image| image.parse().unwrap());
-        line.options.spec(&"web".parse().unwrap(), image)
+        line.options.spec(image)
     }
 
     fn spec(image: Option<&str>, args: &[&str]) -> VmSpec {
@@ -370,7 +370,7 @@ mod tests {
     }
 
     #[test]
-    fn a_vm_with_an_image_knows_its_name_and_the_server_chooses_its_network() {
+    fn a_vm_with_an_image_learns_its_name_and_the_server_chooses_its_network() {
         let json = serde_json::to_value(spec(Some("debian-13"), &["--disk", "20G"])).unwrap();
         assert_eq!(
             json["disks"]["root"]["source"],
@@ -380,7 +380,9 @@ mod tests {
         assert_eq!(json.get("nics"), None);
         let own = serde_json::to_value(spec(None, &["--network", "user"])).unwrap();
         assert_eq!(own["nics"]["lan"]["network"], "user");
-        assert_eq!(json["cloudInit"]["hostname"], "web");
+        // A name here would stay when the VM is copied.
+        assert_eq!(json["cloudInit"]["hostname"], json!(null));
+        assert!(json["cloudInit"].is_object());
     }
 
     #[test]
