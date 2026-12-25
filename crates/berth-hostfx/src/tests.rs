@@ -1142,6 +1142,18 @@ fn units_are_reloaded_only_when_a_limit_changes() {
 }
 
 #[test]
+fn limits_that_systemd_did_not_read_before_a_crash_are_read_later() {
+    let host = Host::new(HostMode::User);
+    host.define(1);
+    host.ok(host.apply(host.launch(1, 1)));
+    let unit = UnitKind::Vmm.name(host.paths(), &vm(1));
+    let unread = host.paths().units().join(format!("{unit}.d/unread"));
+    std::fs::write(unread, b"").unwrap();
+    host.ok(host.apply(host.launch(1, 1)));
+    assert_eq!(host.executor.units().calls(), ["reload", "reload"]);
+}
+
+#[test]
 fn a_stop_never_waits_longer_than_systemd_does() {
     let host = Host::new(HostMode::User);
     host.define(1);

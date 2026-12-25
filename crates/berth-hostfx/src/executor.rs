@@ -256,15 +256,20 @@ impl<U: UnitManager> Executor<U> {
     /// Writes the limits of every VM again. They live in a runtime directory, which a reboot empties.
     fn restore_drop_ins(&self) -> Result<(), HostError> {
         let mut changed = false;
-        for vm in files::entries::<VmId>(&self.paths.vms())? {
+        let vms = files::entries::<VmId>(&self.paths.vms())?;
+        for vm in &vms {
             // One damaged VM must not keep every other one down. Its own start will say what is wrong.
-            if let Ok(Some(launch)) = runtimes::current_launch(&self.paths, &vm) {
+            if let Ok(Some(launch)) = runtimes::current_launch(&self.paths, vm) {
                 // What failed may have written it all the same.
                 changed |= self.write_drop_in(&launch).unwrap_or(true);
             }
         }
         if changed {
             self.units.reload()?;
+            for vm in &vms {
+                // If this fails, systemd only reads them once more.
+                let _ = files::remove_file(&self.unread_file(vm));
+            }
         }
         Ok(())
     }
@@ -273,8 +278,14 @@ impl<U: UnitManager> Executor<U> {
     fn apply_drop_in(&self, launch: &RenderedLaunch) -> Result<(), HostError> {
         if self.write_drop_in(launch)? {
             self.units.reload()?;
+            files::remove_file(&self.unread_file(&launch.vm))?;
         }
         Ok(())
+    }
+
+    /// Exists while systemd may not have read the limits, also when a crash came between.
+    fn unread_file(&self, vm: &VmId) -> PathBuf {
+        self.drop_in_directory(vm).join("unread")
     }
 
     fn drop_in_directory(&self, vm: &VmId) -> PathBuf {
@@ -282,15 +293,20 @@ impl<U: UnitManager> Executor<U> {
         self.paths.units().join(format!("{unit}.d"))
     }
 
-    /// Whether that changed anything.
+    /// Whether systemd has to read it.
     fn write_drop_in(&self, launch: &RenderedLaunch) -> Result<bool, HostError> {
         let directory = self.drop_in_directory(&launch.vm);
         std::fs::create_dir_all(&directory).map_err(|source| HostError::Io {
             context: format!("creating {}", directory.display()),
             source,
         })?;
-        let text = drop_in(launch);
-        files::write_if_changed(&directory.join("berth.conf"), text.as_bytes(), 0o644)
+        let (path, text) = (directory.join("berth.conf"), drop_in(launch));
+        let unread = self.unread_file(&launch.vm);
+        if files::read_text(&path)?.as_deref() != Some(&text) {
+            files::write_atomic(&unread, b"", 0o644)?;
+            files::write_atomic(&path, text.as_bytes(), 0o644)?;
+        }
+        Ok(unread.exists())
     }
 
     /// Keeps the generation that a running VM was started from, because its proxy still needs it.
