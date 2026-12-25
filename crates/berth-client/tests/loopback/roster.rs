@@ -161,6 +161,25 @@ fn a_removal_outlives_the_authority_that_signed_it() {
 }
 
 #[test]
+fn a_way_that_only_this_device_knows_survives_a_refresh() {
+    let chain = verify_roster(None, page(0)).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let store = ContextStore::new(dir.path());
+    let mut context = Fleet::default().context([1]);
+    context.fleet = chain.roster().fleet_id();
+    store.put(&context).unwrap();
+    let forwarded = "127.0.0.1:40000".parse().unwrap();
+    for _ in 0..2 {
+        let name = &context.name;
+        store.add_addresses(name, node(1), &[forwarded]).unwrap();
+    }
+    store.refresh(&context.name, chain.roster()).unwrap();
+    let nodes = store.get(&context.name).unwrap().nodes;
+    let public = "192.0.2.7:7000".parse().unwrap();
+    assert_eq!(nodes[0].direct, [public, forwarded]);
+}
+
+#[test]
 fn a_context_takes_over_newer_rosters_only() {
     let roster = |relays| verify_roster(None, page(relays)).unwrap().roster().clone();
     let dir = tempfile::tempdir().unwrap();

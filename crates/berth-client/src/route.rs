@@ -1,4 +1,4 @@
-use std::{collections::BTreeMap, sync::Arc};
+use std::{collections::BTreeMap, net::SocketAddr, sync::Arc};
 
 use berth_api::RosterPage;
 use berth_auth::RequestTarget;
@@ -62,6 +62,15 @@ impl Destination {
             target: Some(RequestTarget::Node(node.node)),
             node,
             remembered: false,
+        }
+    }
+}
+
+/// Adds the addresses that are missing.
+pub(crate) fn extend(known: &mut Vec<SocketAddr>, more: &[SocketAddr]) {
+    for address in more {
+        if !known.contains(address) {
+            known.push(*address);
         }
     }
 }

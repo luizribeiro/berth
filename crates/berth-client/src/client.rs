@@ -31,7 +31,7 @@ use crate::{
     Upload,
     draft::{Content, Draft, Extras, Hosted},
     place::{Placed, candidates, learn, verify_record},
-    route::{Destination, Learned, Route, node_address, verify_since},
+    route::{Destination, Learned, Route, extend, node_address, verify_since},
     sign::{InviteHello, ProofScope},
 };
 
@@ -668,17 +668,18 @@ impl Client {
 
     async fn address(&self, node: NodeId) -> Result<NodeAddr, ClientError> {
         let known = self.learned().roster.clone();
-        if let Some(address) = known.as_ref().and_then(|roster| lookup(roster, node)) {
+        let nodes = self.context().map_or(&[][..], |context| &context.nodes);
+        let saved = nodes.iter().find(|address| address.node == node);
+        if let Some(address) = known.and_then(|roster| lookup(&roster, node, saved)) {
             return Ok(address);
         }
-        let nodes = self.context().map_or(&[][..], |context| &context.nodes);
-        if let Some(address) = nodes.iter().find(|address| address.node == node) {
+        if let Some(address) = saved {
             return Ok(address.clone());
         }
         // Any node will do, because the one that is wanted cannot be asked yet.
         let from = Destination::node(self.any_node().await?);
         let chain = self.chain_from(from, self.seen).await?;
-        lookup(chain.roster(), node).ok_or(ClientError::UnknownNode(node))
+        lookup(chain.roster(), node, None).ok_or(ClientError::UnknownNode(node))
     }
 
     /// One request and its answer. A node that has just restarted refuses proofs from before,
@@ -777,8 +778,14 @@ fn nowhere() -> NodeAddr {
     }
 }
 
-fn lookup(roster: &Roster, node: NodeId) -> Option<NodeAddr> {
-    roster.node(&node).map(|node| node_address(roster, node))
+/// Also tries the addresses that this device knew before, because a node does not know every way
+/// to itself. The key decides who answers there.
+fn lookup(roster: &Roster, node: NodeId, saved: Option<&NodeAddr>) -> Option<NodeAddr> {
+    let mut address = node_address(roster, roster.node(&node)?);
+    if let Some(saved) = saved.filter(|saved| saved.transport_key == address.transport_key) {
+        extend(&mut address.direct, &saved.direct);
+    }
+    Some(address)
 }
 
 /// The other kinds are public, or carry their proof in the body.

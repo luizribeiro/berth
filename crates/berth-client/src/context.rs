@@ -1,6 +1,8 @@
 use std::{
+    collections::BTreeMap,
     fs::{self, DirBuilder, File},
     io::{self, Read, Write},
+    net::SocketAddr,
     os::unix::fs::{DirBuilderExt, PermissionsExt},
     path::{Path, PathBuf},
     sync::Arc,
@@ -9,12 +11,15 @@ use std::{
 
 use berth_auth::{PublicKey, SoftwareKey};
 use berth_fleet_core::{NodeAddr, RelayRecord, Roster};
-use berth_types::{Epoch, FleetId, Name};
+use berth_types::{Epoch, FleetId, Name, NodeId};
 use serde::{Deserialize, Serialize};
 use tempfile::NamedTempFile;
 use zeroize::Zeroizing;
 
-use crate::{ClientError, RequestSigner, route::rolled_back};
+use crate::{
+    ClientError, RequestSigner,
+    route::{extend, rolled_back},
+};
 
 /// Larger than any context or key, and small enough to read at once.
 const MAX_FILE: u64 = 1 << 20;
@@ -136,6 +141,9 @@ struct Stored {
     /// Epoch and sequence number of the newest roster that was taken over.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     roster: Option<(Epoch, u64)>,
+    /// Ways to a node that its fleet does not know of, such as a forwarded port.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    addresses: BTreeMap<NodeId, Vec<SocketAddr>>,
 }
 
 /// The contexts in the user's configuration directory.
@@ -169,7 +177,17 @@ impl ContextStore {
     }
 
     pub fn get(&self, name: &Name) -> Result<Context, ClientError> {
-        Ok(self.read(name)?.context)
+        let Stored {
+            mut context,
+            addresses,
+            ..
+        } = self.read(name)?;
+        for node in &mut context.nodes {
+            if let Some(more) = addresses.get(&node.node) {
+                extend(&mut node.direct, more);
+            }
+        }
+        Ok(context)
     }
 
     /// Epoch and sequence number of the newest roster that was stored.
@@ -203,6 +221,7 @@ impl ContextStore {
         self.write(&Stored {
             context: context.clone(),
             roster: None,
+            addresses: BTreeMap::new(),
         })
     }
 
@@ -222,6 +241,18 @@ impl ContextStore {
         }
         stored.context.update(roster)?;
         stored.roster = Some((epoch, seq));
+        self.write(&stored)
+    }
+
+    /// Remembers more ways to a node than its fleet knows of. A refresh keeps them.
+    pub fn add_addresses(
+        &self,
+        name: &Name,
+        node: NodeId,
+        more: &[SocketAddr],
+    ) -> Result<(), ClientError> {
+        let mut stored = self.read(name)?;
+        extend(stored.addresses.entry(node).or_default(), more);
         self.write(&stored)
     }
 
@@ -275,7 +306,6 @@ impl ContextStore {
 #[cfg(test)]
 mod tests {
     use berth_auth::{Signer, SignerId};
-    use berth_types::NodeId;
     use tempfile::TempDir;
 
     use super::*;
