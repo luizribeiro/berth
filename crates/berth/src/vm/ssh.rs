@@ -1,6 +1,7 @@
 use std::{fs, os::unix::process::CommandExt as _, path::PathBuf, process::Command};
 
 use anyhow::Context as _;
+use berth_api::{AgentState, Vm};
 use berth_client::Selection;
 use berth_types::VmId;
 
@@ -14,7 +15,8 @@ use crate::{
 pub struct Ssh {
     #[command(flatten)]
     which: Which,
-    /// The user to log in as. The one that cloud-init created when absent.
+    /// The user to log in as. When absent, the one that was created with the VM, or root if the
+    /// guest has berth's agent.
     #[arg(long, short)]
     user: Option<String>,
     /// The port of the guest's ssh server.
@@ -40,10 +42,7 @@ pub async fn ssh(app: &App, options: Ssh) -> anyhow::Result<()> {
     let berth = std::env::current_exe().context("finding this program")?;
     let berth = berth.to_str().context("the path of this program")?;
     let known_hosts = known_hosts.to_str().context("the path of the host keys")?;
-    let created = vm.spec.cloud_init.and_then(|cloud_init| cloud_init.user);
-    let user = options
-        .user
-        .or_else(|| created.map(|user| user.to_string()));
+    let user = options.user.or_else(|| login(&vm));
 
     let mut ssh = Command::new("ssh");
     ssh.args([
@@ -64,6 +63,20 @@ pub async fn ssh(app: &App, options: Ssh) -> anyhow::Result<()> {
     ssh.args(&options.ssh_arg);
     ssh.arg("--").arg(id.to_string()).args(&options.command);
     Err(ssh.exec()).context("running ssh")
+}
+
+/// Who has the keys of the VM. Without a user in the spec the agent gives them to root, and
+/// cloud-init to a user that only the image knows.
+fn login(vm: &Vm) -> Option<String> {
+    let created = vm.spec.cloud_init.as_ref();
+    if let Some(user) = created.and_then(|cloud_init| cloud_init.user.as_ref()) {
+        return Some(user.to_string());
+    }
+    let has_agent = matches!(
+        vm.status.agent.state,
+        AgentState::Connected | AgentState::Ready
+    );
+    has_agent.then(|| "root".to_owned())
 }
 
 /// One file for each VM, because names are used again and ids are not.

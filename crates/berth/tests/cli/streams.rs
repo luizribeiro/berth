@@ -246,6 +246,32 @@ async fn ssh_gets_a_proxy_command_and_host_keys_of_this_vm() {
         "{text}"
     );
 
+    // Nobody was created with this VM, so its agent has given the keys to root.
+    let without = |ready: bool| {
+        let node = Node::start(move |seen| {
+            let mut vm = vm();
+            vm["spec"]["cloudInit"] = json!({});
+            if !ready {
+                vm["status"]["agent"]["state"] = "absent".into();
+            }
+            if seen.op.id == "vm.get" {
+                ok(&vm)
+            } else {
+                everything(seen)
+            }
+        });
+        fs::create_dir(node.path("bin")).unwrap();
+        fs::copy(&ssh, node.path("bin/ssh")).unwrap();
+        node
+    };
+    for (ready, words) in [(true, &["-l", "root", "--", VM][..]), (false, &["--", VM])] {
+        let output = without(ready).berth(&["vm", "ssh", "web"]).await;
+        let text = String::from_utf8(output.stdout).unwrap();
+        let lines: Vec<_> = text.lines().collect();
+        assert!(lines.ends_with(words), "{text}");
+        assert_eq!(lines.contains(&"-l"), ready, "{text}");
+    }
+
     // The keys of a VM go with it.
     let hosts = node.write(&format!("state/berth/known_hosts/{VM}"), "a key");
     node.ok(&["vm", "delete", "web"]).await;
