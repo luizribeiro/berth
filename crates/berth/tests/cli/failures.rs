@@ -95,6 +95,7 @@ async fn arguments_that_make_no_sense_are_not_sent() {
         &["vm", "create", "web", "--on", "attic", "--somewhere"],
         &["vm", "create", "web", "--ssh-key", &secret],
         &["vm", "create", "web", "--memory", "2"],
+        &["vm", "set", "web"],
         &["vm", "exec", "web", "--tty", "sh"],
         &["vm", "exec", "web"],
         &["vm", "connect", "web", "0"],

@@ -15,6 +15,8 @@ fn commands() -> Vec<(Vec<String>, &'static str)> {
         ("vm create --image debian-13 --dry-run", "placement.plan"),
         ("vm list --project default", "vm.list"),
         ("vm show web", "vm.get"),
+        ("vm set web --cpus 4 --label a=b", "vm.patch"),
+        ("vm set web --memory 1G --dry-run", "vm.patch"),
         ("vm start web", "vm.start"),
         ("vm stop web --grace 10s", "vm.stop"),
         ("vm restart web --force", "vm.restart"),

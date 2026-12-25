@@ -1,4 +1,5 @@
 mod create;
+mod set;
 mod spec;
 
 use berth_api::{
@@ -29,6 +30,8 @@ pub enum Command {
     },
     /// Show one VM.
     Show(Which),
+    /// Change a VM. Some changes apply when it restarts.
+    Set(Box<set::Set>),
     /// Start a VM.
     Start {
         #[command(flatten)]
@@ -136,6 +139,7 @@ pub async fn run(app: &App, command: Command) -> anyhow::Result<()> {
             output::list(&list, app.format())
         }
         Command::Show(which) => print(app, &which.get(&app.client().await?).await?),
+        Command::Set(options) => set::set(app, *options).await,
         Command::Start { which, no_wait } => {
             power(app, &ops::VM_START, &which, PowerQuery::default(), no_wait).await
         }

@@ -28,6 +28,7 @@ jiff.workspace = true
 rand.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+similar.workspace = true
 tokio = { workspace = true, features = [
   "io-std",
   "fs",
