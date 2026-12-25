@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::{collections::BTreeMap, sync::Arc};
 
 use async_trait::async_trait;
 use berth_api::{
@@ -14,7 +14,7 @@ use berth_service::{
 };
 use berth_spec::RunStrategy;
 use berth_store::Version;
-use berth_types::{Generation, Millis, Name, OperationId, VmRef};
+use berth_types::{Generation, Millis, Name, OperationId, VmId, VmRef};
 use tokio::sync::mpsc;
 
 use crate::{
@@ -225,6 +225,12 @@ impl VmService for Handle {
         let mut units = units.iter().filter(|unit| is_up(unit));
         let unit = units.find(|unit| unit.vm == row.id);
         Ok(row.target(self.deps.node.id, unit.and_then(|unit| unit.incarnation)))
+    }
+
+    async fn targets(&self) -> Result<BTreeMap<VmId, Target>, Problem> {
+        let rows = self.rows().await?.into_iter().map(|stored| stored.record);
+        let targets = rows.map(|row| (row.id, row.target(self.deps.node.id, None)));
+        Ok(targets.collect())
     }
 
     async fn get(&self, permit: &Permit) -> Result<Vm, Problem> {

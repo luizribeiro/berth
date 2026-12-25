@@ -9,7 +9,7 @@ use berth_auth::{Denied, DenyCode, Permit, Privilege, Signed, Target};
 use berth_fleet_core::VmRecord;
 use berth_service::{DeleteOptions, PowerOptions, PowerVerb, UNKNOWN_IMAGE, WriteOptions};
 use berth_spec::{PlacementSpec, VmSpec};
-use berth_types::{Labels, Millis, Name, VmId, VmRef};
+use berth_types::{Labels, Millis, Name, VmId};
 use serde_json::Value;
 
 use super::{
@@ -67,18 +67,18 @@ fn unless_gone<T>(found: Result<T, Problem>) -> Result<Option<T>, Problem> {
 
 async fn list(call: Call, _: NoPath, query: ListQuery, _: NoBody) -> Result<List<Vm>, Problem> {
     call.audit_list().await?;
-    let vms = call.deps().late.vms()?;
+    let service = call.deps().late.vms()?;
+    let vms = service.list(call.principal()?).await?;
+    // A VM may be gone by now.
+    let targets = service.targets().await?;
     let mut items = Vec::new();
-    for vm in vms.list(call.principal()?).await? {
+    for vm in vms {
         if query.project.is_some() && vm.metadata.project != query.project {
             continue;
         }
         let id: VmId = vm.metadata.id.parse().map_err(internal)?;
-        let target = vms.target(&VmRef::Id(id), &Name::default_project()).await;
-        if let Some(target) = unless_gone(target)?
-            && call.may(&target)
-        {
-            items.push(redacted(&call, vm, &target));
+        if let Some(target) = targets.get(&id).filter(|target| call.may(target)) {
+            items.push(redacted(&call, vm, target));
         }
     }
     let is_from = |vm: &Vm, node| vm.status.node.id == node;

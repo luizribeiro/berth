@@ -251,6 +251,12 @@ impl VmRow {
         self.last_run = up.and_then(|unit| unit.incarnation).or(self.last_run);
     }
 
+    /// Whether the end of the latest run that this node saw is written down.
+    pub fn knows_last_stop(&self) -> bool {
+        let stopped = self.last_stop.as_ref().map(|stop| stop.incarnation);
+        self.running.is_none() && stopped == self.last_run
+    }
+
     /// Makes the record agree with what an operation left on the host.
     pub fn settle(&mut self, done: &OperationRow) {
         // A deletion that got no further than the volumes did nothing to the VM.

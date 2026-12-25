@@ -199,7 +199,7 @@ impl Node {
         if let VmOp::Delete { volumes, .. } = &row.op
             && let Err(problem) = self.keep_disks(vm, volumes).await
         {
-            return self.finish(id, Err(problem)).await;
+            return self.finish(id, None, Err(problem)).await;
         }
         // The operation may have stopped the VM before a crash, and not said why yet.
         let mut was_stopped = row.has_stopped();
@@ -240,7 +240,10 @@ impl Node {
                     SagaIn::Tick
                 }
                 Effect::Vmm(command) => SagaIn::VmmReply(self.command(vm, command).await),
-                Effect::Finish(result) => return self.finish(id, result).await,
+                Effect::Finish(result) => {
+                    let started = has_started.then_some(vm);
+                    return self.finish(id, started, result).await;
+                }
             };
         }
     }
@@ -398,14 +401,22 @@ impl Node {
         Ok(self.deps.store.write(write).await.map(|_| ())?)
     }
 
+    /// `started` is the VM if the operation may have started it.
     async fn finish(
         self: &Arc<Self>,
         id: OperationId,
+        started: Option<VmId>,
         result: Result<(), Problem>,
     ) -> Result<(), Problem> {
         let failed = result.is_err();
         // Written together with the end, so that the version of the VM then stays what it is.
         let units = self.units().await.ok();
+        let is_down =
+            |vm: &VmId| (units.iter().flatten()).all(|unit| unit.vm != *vm || !is_up(unit));
+        if let Some(vm) = started.filter(|vm| units.is_some() && is_down(vm)) {
+            // Nobody else knows yet that there was another run.
+            warn_of_unknown_stop(vm, self.settle_stop(vm, false).await);
+        }
         let node = self.clone();
         let written = self.deps.store.write(move |tx| {
             let units = units.as_deref();
@@ -479,7 +490,7 @@ impl Node {
         // It may have ended just now.
         if self.operation_row(lock.operation).await?.operation.state == OpState::Running {
             let given_up = Problem::new(ProblemCode::Conflict, "somebody released the lock");
-            self.finish(lock.operation, Err(given_up)).await?;
+            self.finish(lock.operation, None, Err(given_up)).await?;
         }
         self.row(vm).await
     }

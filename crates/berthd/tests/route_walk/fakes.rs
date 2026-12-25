@@ -125,6 +125,15 @@ pub type Managers = Arc<Mutex<BTreeMap<VmId, Name>>>;
 /// What somebody else changes after the next patch was allowed and before it is stored.
 pub type Rival = Arc<Mutex<Option<PatchVm>>>;
 
+impl Echo {
+    fn manage(&self, target: &mut Target) {
+        let managers = self.managers.lock().unwrap();
+        if let Some(manager) = target.vm.and_then(|vm| managers.get(&vm)) {
+            target.managed_by = Some(manager.clone());
+        }
+    }
+}
+
 #[async_trait]
 impl VmService for Echo {
     async fn list(&self, principal: &Principal) -> Result<Vec<Vm>, Problem> {
@@ -133,11 +142,14 @@ impl VmService for Echo {
 
     async fn target(&self, vm: &VmRef, project: &Name) -> Result<Target, Problem> {
         let mut target = self.vms.target(vm, project).await?;
-        let managers = self.managers.lock().unwrap();
-        if let Some(manager) = target.vm.and_then(|vm| managers.get(&vm)) {
-            target.managed_by = Some(manager.clone());
-        }
+        self.manage(&mut target);
         Ok(target)
+    }
+
+    async fn targets(&self) -> Result<BTreeMap<VmId, Target>, Problem> {
+        let mut targets = self.vms.targets().await?;
+        targets.values_mut().for_each(|target| self.manage(target));
+        Ok(targets)
     }
 
     async fn get(&self, permit: &Permit) -> Result<Vm, Problem> {

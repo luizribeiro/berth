@@ -474,6 +474,122 @@ async fn a_stop_is_the_reason_also_if_the_host_did_not_answer_after_it() {
 }
 
 #[tokio::test]
+async fn a_vm_that_ends_during_an_operation_shows_why() {
+    let world = World::new();
+    let node = world.boot().await;
+    let (vm, mut proxy) = linked(&world, &node).await;
+    let is_apply =
+        |request: &HostRequest| matches!(request, HostRequest::Core(CoreRequest::Apply { .. }));
+    let apply = world.host.hold_next(is_apply);
+    let more = json!({ "memory": { "mib": 4096 } });
+    let during = async {
+        apply.reached.notified().await;
+        let cause = StopCause::GuestPanic { info: None };
+        proxy.tell(VmmEvent::Exited { cause }).await;
+        world.host.fake.exit(&vm, 0).unwrap();
+        drop(proxy);
+        let now = node.eventually("it has a reason", async || {
+            let now = node.vm(vm).await.status;
+            now.last_stop.map(|stop| (stop.reason, now.lock.is_some()))
+        });
+        let now = tokio::time::timeout(Duration::from_secs(10), now).await;
+        apply.open.notify_one();
+        now
+    };
+    let (patched, now) = tokio::join!(node.patch(vm, more, WriteOptions::default()), during);
+    patched.unwrap();
+    assert_eq!(now.unwrap(), (StopReason::GuestPanic, true));
+}
+
+/// A record is read first, and the host answers later, when it may be busy for long.
+#[tokio::test]
+async fn a_vm_that_is_down_never_shows_why_an_earlier_run_ended() {
+    let world = World::new();
+    let node = world.boot().await;
+    let manual = json!({ "runStrategy": "manual" });
+    let vm = id(&node.create("web", manual).await);
+    node.power(vm, PowerVerb::Start).await;
+    let first = node.power(vm, PowerVerb::Stop).await.status.last_stop;
+    node.power(vm, PowerVerb::Start).await;
+
+    let get = node.on("vm.get", vm).await;
+    let permit = node.on("vm.stop", vm).await;
+    let look = world.host.hold_a_look().await;
+    let is_stop = |request: &HostRequest| {
+        let HostRequest::Core(CoreRequest::Unit { verb, .. }) = request else {
+            return false;
+        };
+        matches!(verb, UnitVerb::Stop { .. })
+    };
+    let stops = world.host.hold_next(is_stop);
+    let stop = (node.vms).power(&permit, PowerVerb::Stop, PowerOptions::default());
+    let stop = stop.await.unwrap();
+    stops.reached.notified().await;
+    let answer = world.host.hold_next(is_look);
+    let (seen, ()) = tokio::join!(node.vms.get(&get), async {
+        answer.reached.notified().await;
+        stops.open.notify_one();
+        node.finished(&stop).await;
+        answer.open.notify_one();
+    });
+    look.open.notify_one();
+    let seen = seen.unwrap().status;
+    assert_eq!(seen.phase, VmPhase::Stopped);
+    let (seen, first) = (seen.last_stop.unwrap(), first.unwrap());
+    assert_ne!(seen.incarnation, first.incarnation);
+}
+
+/// Somebody started it past berth, and the node has not looked at the VM since.
+#[tokio::test]
+async fn a_failed_run_that_the_node_never_saw_shows_why() {
+    let world = World::new();
+    let node = world.boot().await;
+    let manual = json!({ "runStrategy": "manual" });
+    let vm = id(&node.create("web", manual).await);
+    let get = node.on("vm.get", vm).await;
+    let look = world.host.hold_a_look().await;
+    let verb = UnitVerb::Start;
+    let start = CoreRequest::Unit { vm, verb };
+    world.host.fake.call(start.into()).await.unwrap();
+    world.host.fake.exit(&vm, 1).unwrap();
+    let seen = node.vms.get(&get).await.unwrap().status;
+    look.open.notify_one();
+    assert_eq!(seen.last_stop.unwrap().reason, StopReason::Crashed);
+}
+
+/// The host lists no unit that ended well, and the node has not looked at the VM since.
+#[tokio::test]
+async fn a_run_that_ended_before_its_start_did_shows_why() {
+    let world = World::new();
+    let node = world.boot().await;
+    let manual = json!({ "runStrategy": "manual" });
+    let vm = id(&node.create("web", manual).await);
+    let get = node.on("vm.get", vm).await;
+    let permit = node.on("vm.start", vm).await;
+    let look = world.host.hold_a_look().await;
+    let begins = world.host.hold_next(is_start);
+    let start = (node.vms).power(&permit, PowerVerb::Start, PowerOptions::default());
+    let start = start.await.unwrap();
+    begins.reached.notified().await;
+    // The first one says that the VM is up, and the second one comes with the end of the start.
+    let [up, end] = [(); 2].map(|()| world.host.hold_next(is_look));
+    begins.open.notify_one();
+    up.reached.notified().await;
+    up.open.notify_one();
+    end.reached.notified().await;
+    let graceful = Millis(0);
+    let verb = UnitVerb::Stop { graceful };
+    let ends = CoreRequest::Unit { vm, verb };
+    world.host.fake.call(ends.into()).await.unwrap();
+    end.open.notify_one();
+    assert_eq!(node.finished(&start).await.error, None);
+    let seen = node.vms.get(&get).await.unwrap().status;
+    look.open.notify_one();
+    assert_eq!(seen.phase, VmPhase::Stopped);
+    assert_eq!(seen.last_stop.unwrap().reason, StopReason::Guest);
+}
+
+#[tokio::test]
 async fn a_copy_right_after_the_end_does_not_hide_the_reason() {
     let world = World::new();
     let node = world.boot().await;

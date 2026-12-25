@@ -61,6 +61,77 @@ fn applies(world: &World) -> usize {
     applies.count()
 }
 
+fn asked_for_ends(world: &World) -> usize {
+    let asked = world.host.fake.requests().into_iter();
+    let ends = asked
+        .filter(|request| matches!(request, HostRequest::Core(CoreRequest::ExitRecord { .. })));
+    ends.count()
+}
+
+#[tokio::test]
+async fn a_list_does_not_ask_again_why_a_vm_ended() {
+    let world = World::new();
+    let node = world.boot().await;
+    let stopped = id(&node.create("stopped", json!({})).await);
+    node.power(stopped, PowerVerb::Stop).await;
+    let manual = json!({ "runStrategy": "manual" });
+    let ended = id(&node.create("ended", manual.clone()).await);
+    node.power(ended, PowerVerb::Start).await;
+    world.host.fake.exit(&ended, 1).unwrap();
+    node.create("new", manual).await;
+    world.host.looked().await;
+
+    let look = world.host.hold_a_look().await;
+    let before = asked_for_ends(&world);
+    let all = node.vms.list(&node.admin()).await.unwrap();
+    assert_eq!(asked_for_ends(&world), before);
+    let ends = all.iter().map(|vm| vm.status.last_stop.as_ref());
+    let reasons: Vec<_> = ends.map(|end| end.map(|end| end.reason)).collect();
+    let expected = [Some(StopReason::Requested), Some(StopReason::Crashed), None];
+    assert_eq!(reasons, expected);
+    look.open.notify_one();
+}
+
+/// The host does one thing after the other, and may be away for a moment.
+#[tokio::test]
+async fn whose_vms_they_are_is_known_without_the_host() {
+    let world = World::new();
+    let node = world.boot().await;
+    let vm = id(&node.create("web", json!({})).await);
+    let one = (node.vms.target(&VmRef::Id(vm), &name("default")).await).unwrap();
+    assert!(one.incarnation.is_some());
+    let look = world.host.hold_a_look().await;
+    let before = world.host.fake.requests().len();
+    let all = node.vms.targets().await.unwrap();
+    assert_eq!(world.host.fake.requests().len(), before);
+    let expected = Target {
+        incarnation: None,
+        ..one
+    };
+    assert_eq!(all.into_iter().collect::<Vec<_>>(), [(vm, expected)]);
+    look.open.notify_one();
+}
+
+#[tokio::test]
+async fn nobody_waits_for_the_host_to_see_a_vm_that_is_worked_on() {
+    let world = World::new();
+    let node = world.boot().await;
+    let is_start = |request: &HostRequest| {
+        let HostRequest::Core(CoreRequest::Unit { verb, .. }) = request else {
+            return false;
+        };
+        *verb == UnitVerb::Start
+    };
+    let start = world.host.hold_next(is_start);
+    let created = node.begin(node.new_id(), create("web", json!({}))).await;
+    start.reached.notified().await;
+    let all = node.vms.list(&node.admin()).await.unwrap();
+    assert!(all[0].status.lock.is_some());
+    assert_eq!(asked_for_ends(&world), 0);
+    start.open.notify_one();
+    assert_eq!(node.finished(&created.operation).await.error, None);
+}
+
 #[tokio::test]
 async fn a_finished_operation_leaves_the_version_alone() {
     let world = World::new();

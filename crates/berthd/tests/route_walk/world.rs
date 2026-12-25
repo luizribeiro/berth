@@ -60,6 +60,7 @@ const CONVERGER: u32 = 4_000_000;
 
 pub struct World {
     _root: TempDir,
+    pub host: Arc<FakeEffects>,
     pub deps: Deps,
     pub fleet: Arc<TestFleet>,
     pub guest: Arc<OneGuest>,
@@ -188,14 +189,18 @@ fn device(user: &str, called: &str, n: u8) -> KeyGrant {
     }
 }
 
-pub fn deps(root: &TempDir, config: NodeConfig) -> Deps {
+fn host(root: &TempDir) -> Arc<FakeEffects> {
     let home = root.path().to_str().unwrap().to_owned();
     let env = ["HOME", "XDG_RUNTIME_DIR"].map(|name| (name.to_owned(), home.clone()));
     let paths = Paths::new(HostMode::User, None, &BTreeMap::from(env)).unwrap();
+    Arc::new(FakeEffects::new(paths).unwrap())
+}
+
+fn deps(host: Arc<FakeEffects>, config: NodeConfig) -> Deps {
     let own = SoftwareKey::generate(&mut rand::rng());
     Deps {
         store: Store::in_memory().unwrap(),
-        host: Arc::new(FakeEffects::new(paths).unwrap()),
+        host,
         clock: Arc::new(SystemClock::default()),
         node: NodeIdentity {
             id: NodeId::from_digest(&own.public().digest()),
@@ -256,7 +261,8 @@ impl World {
 
     pub async fn build(config: NodeConfig, storage: Option<Arc<dyn StorageService>>) -> Self {
         let root = directory();
-        let deps = deps(&root, config);
+        let host = host(&root);
+        let deps = deps(host.clone(), config);
         let fleet = TestFleet::new(&deps);
         let guest = Arc::new(OneGuest::default());
         let (mut services, _) = services(&deps, Arc::new(MemoryTransport::default()))
@@ -281,6 +287,7 @@ impl World {
         let attic = fleet.add_node("attic", ATTIC);
         let world = Self {
             _root: root,
+            host,
             deps,
             fleet,
             guest,

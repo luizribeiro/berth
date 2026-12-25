@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use async_trait::async_trait;
 use berth_api::{
     Applied, CloneVm, Event, EventQuery, LocateReply, LocateRequest, Operation, PatchVm, Problem,
@@ -5,7 +7,7 @@ use berth_api::{
 };
 use berth_auth::{Permit, Principal, Signed, Target};
 use berth_fleet_core::VmRecord;
-use berth_types::{ExecRequest, Millis, Name, OperationId, VmRef};
+use berth_types::{ExecRequest, Millis, Name, OperationId, VmId, VmRef};
 use bytes::Bytes;
 use tokio::sync::mpsc;
 
@@ -82,6 +84,9 @@ pub trait VmService: Send + Sync {
     /// Resolves a reference before authorization. `NotFound` must not reach a caller that may not
     /// read the path.
     async fn target(&self, vm: &VmRef, project: &Name) -> Result<Target, Problem>;
+    /// The target of every VM, without the run that it is in. Each call of `target` waits for the
+    /// host to say that one, and this never does.
+    async fn targets(&self) -> Result<BTreeMap<VmId, Target>, Problem>;
     async fn get(&self, permit: &Permit) -> Result<Vm, Problem>;
     /// Replaces the spec. `NotFound` if there is no such VM, because a create needs a choice of node.
     async fn put(

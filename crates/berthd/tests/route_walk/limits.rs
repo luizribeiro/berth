@@ -273,6 +273,12 @@ async fn a_peer_that_fails_to_sign_is_slowed_down() {
     assert!(records.len() < 10, "{}", records.len());
 }
 
+async fn read(world: &World, path: &str) -> Value {
+    let answer = world.send(root(), request("GET", path, &Value::Null)).await;
+    assert_eq!(answer.status, StatusCode::OK);
+    answer.body
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_caller_who_hangs_up_leaves_no_vm_locked() {
     let world = World::new().await;
@@ -297,6 +303,22 @@ async fn a_caller_who_hangs_up_leaves_no_vm_locked() {
         assert!(Instant::now() < deadline, "{busy} VMs are still locked");
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
+}
+
+/// The host does one thing after the other, so every question waits for what all others ask.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_list_asks_the_host_about_all_vms_at_once() {
+    const VMS: usize = 12;
+    let world = World::new().await;
+    for n in 0..VMS {
+        world.vm(&format!("vm{n}")).await;
+    }
+    let before = world.host.requests().len();
+    let list: List<Vm> = serde_json::from_value(read(&world, "/v1/vms").await).unwrap();
+    let asked = world.host.requests().len() - before;
+    assert_eq!(list.items.len(), VMS);
+    // The node looks at its VMs by itself, too.
+    assert!(asked < VMS, "{asked}");
 }
 
 /// A client that asks for a version and gets a change anyway would overwrite what it never saw.

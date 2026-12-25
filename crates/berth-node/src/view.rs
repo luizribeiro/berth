@@ -29,7 +29,11 @@ impl Node {
         let row = stored.record;
         let unit = units.iter().find(|unit| unit.vm == row.id);
         let running = unit.filter(|unit| !unit.vmm.is_down());
-        let stop = if running.is_some() || self.is_heard(row.id) {
+        // A run that began and ended since the last look at the VM is not in its record yet.
+        let run = unit.and_then(|unit| unit.incarnation).or(row.last_run);
+        // Asking the host waits for everything that the operations of all VMs ask it.
+        let is_known = (row.knows_last_stop() && run == row.last_run) || self.is_heard(row.id);
+        let stop = if running.is_some() || is_known {
             Ok(row.last_stop.clone())
         } else {
             self.stop_of(&row, row.desired_power == DesiredPower::Stopped)
@@ -267,6 +271,9 @@ impl Node {
                 };
                 let mut row = stored.record;
                 row.running = None;
+                // A run that began and ended while nobody looked is news as well.
+                let run = last_stop.as_ref().map(|stop| stop.incarnation);
+                row.last_run = run.or(row.last_run);
                 row.last_stop = last_stop;
                 tx.put(&row, Expect::Version(version))?;
                 if let Some(stop) = &row.last_stop {
