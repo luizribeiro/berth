@@ -490,6 +490,12 @@ impl OperationRow {
         Target::operation(self.operation.id, vm)
     }
 
+    /// Whether the VM is down, if it is, because the operation stopped it. After a start of its own,
+    /// it is another run that ended.
+    pub fn has_stopped(&self) -> bool {
+        self.reached("stop", &StepState::Intent) && !self.reached("start", &StepState::Intent)
+    }
+
     pub fn reached(&self, step: &str, wanted: &StepState) -> bool {
         self.journal
             .iter()

@@ -5,7 +5,7 @@ use berth_api::{
 };
 use berth_fleet_core::ImageFacts;
 use berth_ops::{Effect, OwnVolume, Saga, SagaIn, StepRecord, StepState, VmOp, VmSaga};
-use berth_privd_proto::UnitState;
+use berth_privd_proto::{ActiveState, CoreRequest, HostRequest, UnitState, UnitVerb};
 use berth_service::{ImageSource, KeptVolume, VolumeBase, failpoint};
 use berth_spec::{DiskSource, ImageRef};
 use berth_store::{Expect, NewEvent, StoreError, Tx, Version, Versioned};
@@ -20,6 +20,10 @@ use crate::{
 
 /// Finished operations are for people who ask how something went, not a history.
 const KEPT_OPERATIONS: usize = 500;
+
+/// How long a start waits to hear why the run before it ended. The start is worth more.
+const START_WAITS: Millis = Millis(60_000);
+const POLL: Duration = Duration::from_millis(100);
 
 pub fn no_vm() -> Problem {
     Problem::new(ProblemCode::NotFound, "there is no such VM")
@@ -188,11 +192,18 @@ impl Node {
 
     async fn drive(self: &Arc<Self>, row: OperationRow) -> Result<(), Problem> {
         let (id, vm, kind) = (row.operation.id, row.op.vm(), row.op.kind());
+        if kind != OpKind::Create {
+            let settled = self.settle_before(&row).await;
+            warn_of_unknown_stop(row.op.source().unwrap_or(vm), settled);
+        }
         if let VmOp::Delete { volumes, .. } = &row.op
             && let Err(problem) = self.keep_disks(vm, volumes).await
         {
             return self.finish(id, Err(problem)).await;
         }
+        // The operation may have stopped the VM before a crash, and not said why yet.
+        let mut was_stopped = row.has_stopped();
+        let mut has_started = row.reached("start", &StepState::Intent);
         let mut saga = VmSaga::resume(&row.op, &row.journal);
         let mut input = SagaIn::Begin;
         loop {
@@ -201,15 +212,23 @@ impl Node {
                 return Err(internal("an operation waits for nothing"));
             };
             input = match effect {
-                Effect::Host(request) => SagaIn::Host(self.deps.host.call(request).await),
+                Effect::Host(request) => {
+                    if is_start(&request) {
+                        // A new VM has no run that the host could forget.
+                        if has_started || !row.makes_vm() {
+                            let settled = self.settle_before_start(vm, was_stopped).await;
+                            warn_of_unknown_stop(vm, settled);
+                        }
+                        has_started = true;
+                    }
+                    SagaIn::Host(self.deps.host.call(request).await)
+                }
                 Effect::Journal(record) => {
                     self.journal(id, &record).await?;
                     if (record.step.as_str(), &record.state) == ("stop", &StepState::Done) {
-                        // The next look at the VM tries again, and the operation cannot wait.
-                        let noted = async { self.note_stop(&self.row(vm).await?, true).await };
-                        if let Err(problem) = noted.await {
-                            tracing::warn!(%vm, %problem, "cannot tell why a VM ended");
-                        }
+                        was_stopped = true;
+                        let settled = self.settle_stop(vm, true).await;
+                        warn_of_unknown_stop(vm, settled);
                     }
                     reached(kind, &record).await;
                     SagaIn::Journaled
@@ -223,6 +242,40 @@ impl Node {
                 Effect::Vmm(command) => SagaIn::VmmReply(self.command(vm, command).await),
                 Effect::Finish(result) => return self.finish(id, result).await,
             };
+        }
+    }
+
+    /// Notes why the VM that an operation finds down has ended. Nobody else notes it as long as the
+    /// VM is locked.
+    async fn settle_before(self: &Arc<Self>, row: &OperationRow) -> Result<(), Problem> {
+        let vm = row.op.source().unwrap_or(row.op.vm());
+        if self.unit(vm).await?.is_some() {
+            return Ok(());
+        }
+        self.settle_stop(vm, row.has_stopped()).await
+    }
+
+    /// Notes why the last run ended while the host still knows it: the start replaces all of that.
+    /// The run may have ended since the operation began, and its unit may still be busy with that.
+    async fn settle_before_start(
+        self: &Arc<Self>,
+        vm: VmId,
+        requested: bool,
+    ) -> Result<(), Problem> {
+        let since = self.deps.clock.monotonic();
+        loop {
+            let settled = match self.unit(vm).await {
+                Ok(Some(unit)) if unit.vmm != ActiveState::Deactivating => return Ok(()),
+                Ok(Some(_)) => Err(internal("the unit of the VM does not go down")),
+                Ok(None) => self.settle_stop(vm, requested).await,
+                Err(problem) => Err(problem),
+            };
+            // berth-privd may be restarting.
+            let is_late = self.deps.clock.monotonic() > since.saturating_add(START_WAITS);
+            if settled.is_ok() || is_late {
+                return settled;
+            }
+            tokio::time::sleep(POLL).await;
         }
     }
 
@@ -454,6 +507,23 @@ impl Node {
         let write = move |tx: &mut Tx<'_>| tx.put(&released, Expect::Any);
         self.deps.store.write(write).await?;
         Ok(())
+    }
+}
+
+fn is_start(request: &HostRequest) -> bool {
+    matches!(
+        request,
+        HostRequest::Core(CoreRequest::Unit {
+            verb: UnitVerb::Start,
+            ..
+        })
+    )
+}
+
+/// The operation does not fail for that.
+fn warn_of_unknown_stop(vm: VmId, settled: Result<(), Problem>) {
+    if let Err(problem) = settled {
+        tracing::warn!(%vm, %problem, "cannot tell why a VM ended");
     }
 }
 

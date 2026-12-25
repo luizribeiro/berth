@@ -178,8 +178,8 @@ impl Node {
             (Some(lock), _) => self.pick_up(lock.operation).await,
             (None, Some(unit)) => self.note_run(stored, unit).await,
             (None, None) => {
-                let stop = self.note_stop(stored, false).await;
-                stop.map(|stop| last_stop = stop)
+                let noted = self.note_stop(stored, false).await;
+                noted.map(|noted| last_stop = noted.stop)
             }
         };
         let (wall, now) = (self.deps.clock.now(), self.deps.clock.monotonic());

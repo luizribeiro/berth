@@ -18,6 +18,12 @@ use crate::{
     records::{Definition, RunningAs, VmRow, needs, user_data_digest},
 };
 
+/// Why a VM is down, and whether its record says so.
+pub struct NotedStop {
+    pub stop: Option<StopRecord>,
+    pub is_written: bool,
+}
+
 impl Node {
     pub async fn view(&self, stored: Versioned<VmRow>, units: &[UnitState]) -> Result<Vm, Problem> {
         let row = stored.record;
@@ -229,6 +235,17 @@ impl Node {
         Ok(Some(self.stop_record(row.id, &exit, requested)))
     }
 
+    /// Writes down why a VM is down for the operation that holds its lock, so nobody starts the VM
+    /// meanwhile. Its labels can change, and the operation has no next look at the VM.
+    pub async fn settle_stop(self: &Arc<Self>, vm: VmId, requested: bool) -> Result<(), Problem> {
+        loop {
+            let seen = self.row(vm).await?;
+            if self.note_stop(&seen, requested).await?.is_written {
+                return Ok(());
+            }
+        }
+    }
+
     /// Writes down why a VM is down, because the host forgets it at the next start. Lets go of the
     /// VM's proxy after that. Nothing is written if the VM changed since it was `seen` to be down: it
     /// may run again.
@@ -236,7 +253,7 @@ impl Node {
         self: &Arc<Self>,
         seen: &Versioned<VmRow>,
         requested: bool,
-    ) -> Result<Option<StopRecord>, Problem> {
+    ) -> Result<NotedStop, Problem> {
         let (vm, version, row) = (seen.record.id, seen.version, &seen.record);
         self.hear_out(vm).await;
         let stop = self.stop_of(row, requested).await?;
@@ -261,13 +278,19 @@ impl Node {
             });
             if !write.await? {
                 // The next look at the VM finds the same, as long as the link is there.
-                return Ok(stop);
+                return Ok(NotedStop {
+                    stop,
+                    is_written: false,
+                });
             }
         }
         if let Some(run) = last_run {
             self.unlink(vm, run);
         }
-        Ok(stop)
+        Ok(NotedStop {
+            stop,
+            is_written: true,
+        })
     }
 
     fn stop_record(&self, vm: VmId, exit: &ExitRecord, requested: bool) -> StopRecord {

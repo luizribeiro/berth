@@ -3,10 +3,14 @@
 
 mod common;
 
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 use berth_api::{AgentState, OpState, ProblemCode, StopReason, StreamChannel};
-use berth_privd_proto::{CoreRequest, HostRequest};
+use berth_host::HostEffects;
+use berth_hostfx::UnitKind;
+use berth_privd_proto::{
+    ActiveState, CoreRequest, HostRefusal, HostRequest, RefusalKind, UnitVerb,
+};
 use berth_service::{PowerOptions, PowerVerb, StreamFrame, StreamRequest, WriteOptions};
 use berth_spec::VmPhase;
 use berth_types::{Millis, VmId};
@@ -20,7 +24,7 @@ use tokio::{
     net::UnixStream,
 };
 
-use common::{Gate, Node, Proxy, World, id};
+use common::{Gate, Node, Proxy, World, berthd, id};
 
 /// A VM and its proxy, which has heard what the guest may do.
 async fn linked(world: &World, node: &Node) -> (VmId, Proxy) {
@@ -219,6 +223,28 @@ async fn panics(world: &World, vm: VmId, mut proxy: Proxy) -> Arc<Gate> {
     gate
 }
 
+fn is_look(request: &HostRequest) -> bool {
+    matches!(request, HostRequest::Core(CoreRequest::UnitStates))
+}
+
+fn is_start(request: &HostRequest) -> bool {
+    matches!(
+        request,
+        HostRequest::Core(CoreRequest::Unit {
+            verb: UnitVerb::Start,
+            ..
+        })
+    )
+}
+
+/// Changes the record of a VM, also of one that is locked.
+async fn label(node: &Node, vm: VmId) {
+    let patch = serde_json::from_value(json!({ "labels": { "tier": "web" } })).unwrap();
+    let permit = node.on("vm.patch", vm).await;
+    let options = WriteOptions::default();
+    node.vms.patch(&permit, patch, options).await.unwrap();
+}
+
 #[tokio::test]
 async fn whoever_asks_while_the_end_is_written_down_hears_why_too() {
     let world = World::new();
@@ -247,14 +273,193 @@ async fn a_change_while_the_end_is_written_down_does_not_cost_the_reason() {
     let (vm, proxy) = linked(&world, &node).await;
     let write = panics(&world, vm, proxy).await;
 
-    let patch = serde_json::from_value(json!({ "labels": { "tier": "web" } })).unwrap();
-    let permit = node.on("vm.patch", vm).await;
-    let options = WriteOptions::default();
-    node.vms.patch(&permit, patch, options).await.unwrap();
+    label(&node, vm).await;
     write.open.notify_one();
     world.host.looked().await;
     let stop = node.vm(vm).await.status.last_stop.unwrap();
     assert_eq!(stop.reason, StopReason::GuestPanic);
+}
+
+#[tokio::test]
+async fn a_start_right_after_the_end_does_not_cost_the_reason() {
+    let world = World::new();
+    let node = world.boot().await;
+    let (vm, proxy) = linked(&world, &node).await;
+    let write = panics(&world, vm, proxy).await;
+    let write_again = world.host.hold_next(is_exit_record);
+    let permit = node.on("vm.start", vm).await;
+    let start = (node.vms).power(&permit, PowerVerb::Start, PowerOptions::default());
+    let start = start.await.unwrap();
+    let reached = write_again.reached.notified();
+    tokio::time::timeout(Duration::from_secs(10), reached)
+        .await
+        .expect("the start writes down why the VM was down");
+    label(&node, vm).await;
+    write_again.open.notify_one();
+    assert_eq!(node.finished(&start).await.error, None);
+    write.open.notify_one();
+    let up = node.vm(vm).await;
+    assert_eq!(up.status.phase, VmPhase::Running);
+    let stop = up.status.last_stop.unwrap();
+    assert_eq!(stop.reason, StopReason::GuestPanic);
+    assert_ne!(Some(stop.incarnation), up.status.incarnation);
+}
+
+/// After the VMM ended, systemd still cleans up, and only then the host knows how the run ended.
+#[tokio::test]
+async fn a_start_waits_until_the_unit_is_down_to_hear_why() {
+    let world = World::new();
+    let node = world.boot().await;
+    let (vm, mut proxy) = linked(&world, &node).await;
+    let before = world.host.starts();
+    let cause = StopCause::GuestPanic { info: None };
+    proxy.tell(VmmEvent::Exited { cause }).await;
+    let unit = UnitKind::Vmm.name(world.host.paths(), &vm);
+    let units = world.host.fake.executor().units();
+    units.set(&unit, ActiveState::Deactivating);
+
+    let permit = node.on("vm.start", vm).await;
+    let start = (node.vms).power(&permit, PowerVerb::Start, PowerOptions::default());
+    let start = start.await.unwrap();
+    reaches(&node, "start").await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(world.host.starts(), before);
+    world.host.fake.exit(&vm, 0).unwrap();
+    drop(proxy);
+    assert_eq!(node.finished(&start).await.error, None);
+    let up = node.vm(vm).await;
+    assert_eq!(up.status.phase, VmPhase::Running);
+    let stop = up.status.last_stop.unwrap();
+    assert_eq!(stop.reason, StopReason::GuestPanic);
+}
+
+#[tokio::test]
+async fn an_end_in_the_middle_of_a_start_keeps_its_reason() {
+    let world = World::new();
+    let node = world.boot().await;
+    let (vm, mut proxy) = linked(&world, &node).await;
+    let permit = node.on("vm.start", vm).await;
+    let look = world.host.hold_a_look().await;
+    // The start asks whether the VM is up when it is asked for, when it begins, and before it
+    // starts the unit.
+    let questions = [(); 3].map(|()| world.host.hold_next(is_look));
+    let start = (node.vms).power(&permit, PowerVerb::Start, PowerOptions::default());
+    let (start, ()) = tokio::join!(start, async {
+        for (n, question) in questions.iter().enumerate() {
+            question.reached.notified().await;
+            if n == 2 {
+                let cause = StopCause::GuestPanic { info: None };
+                proxy.tell(VmmEvent::Exited { cause }).await;
+                world.host.fake.exit(&vm, 0).unwrap();
+            }
+            question.open.notify_one();
+        }
+    });
+    drop(proxy);
+    let start = start.unwrap();
+    assert_eq!(node.finished(&start).await.error, None);
+    look.open.notify_one();
+    let up = node.vm(vm).await;
+    assert_eq!(up.status.phase, VmPhase::Running);
+    let stop = up.status.last_stop.unwrap();
+    assert_eq!(stop.reason, StopReason::GuestPanic);
+}
+
+/// berth-privd restarts, and the start waits for it anyway.
+#[tokio::test]
+async fn a_host_that_does_not_answer_at_once_does_not_cost_the_reason() {
+    let world = World::new();
+    let node = world.boot().await;
+    let (vm, proxy) = linked(&world, &node).await;
+    let write = panics(&world, vm, proxy).await;
+    for _ in 0..3 {
+        let restarts = HostRefusal::new(RefusalKind::Io, "it restarts");
+        world.host.fake.refuse_next(is_exit_record, restarts);
+    }
+    let up = node.power(vm, PowerVerb::Start).await;
+    write.open.notify_one();
+    let stop = up.status.last_stop.unwrap();
+    assert_eq!(stop.reason, StopReason::GuestPanic);
+}
+
+/// Waits until an operation works on the step.
+async fn reaches(node: &Node, step: &str) {
+    node.eventually("the operation gets there", async || {
+        let all = node.vms.operations(&node.admin()).await.unwrap();
+        let mut steps = all.iter().flat_map(|operation| &operation.steps);
+        let is_there = steps.any(|now| now.name == step && now.state == OpState::Running);
+        is_there.then_some(())
+    })
+    .await;
+}
+
+/// It was not the restart that ended the run which it began.
+#[test]
+fn a_vm_that_ends_well_after_a_restart_stays_down_although_berthd_crashed() {
+    let world = World::new();
+    let (vm, held) = berthd(async {
+        let node = world.boot().await;
+        let strategy = json!({ "runStrategy": "rerunOnFailure" });
+        let vm = id(&node.create("web", strategy).await);
+        let start = world.host.hold_next(is_start);
+        let permit = node.on("vm.restart", vm).await;
+        let restart = (node.vms).power(&permit, PowerVerb::Restart, PowerOptions::default());
+        restart.await.unwrap();
+        start.reached.notified().await;
+        // One is for the regular look, and the restart does not get beyond the other.
+        let held = [(); 2].map(|()| world.host.hold_next(is_look));
+        start.open.notify_one();
+        reaches(&node, "bringup").await;
+        for question in &held {
+            question.reached.notified().await;
+        }
+        (vm, held)
+    });
+    held.iter().for_each(|question| question.open.notify_one());
+    world.host.fake.exit(&vm, 0).unwrap();
+    let starts = world.host.starts();
+    berthd(async {
+        let node = world.boot().await;
+        // For the restart, which waits for the VM to come up, and for the next try.
+        node.eventually("the restart gives up", async || {
+            world.clock.pass(Millis(70_000));
+            let now = node.vm(vm).await;
+            now.status.lock.is_none().then_some(())
+        })
+        .await;
+        world.clock.pass(Millis(3_600_000));
+        world.host.looked().await;
+        let now = node.vm(vm).await.status;
+        assert_eq!(now.phase, VmPhase::Stopped);
+        assert_eq!(now.last_stop.unwrap().reason, StopReason::Guest);
+        assert_eq!(world.host.starts(), starts);
+    });
+}
+
+#[tokio::test]
+async fn a_copy_right_after_the_end_does_not_hide_the_reason() {
+    let world = World::new();
+    let node = world.boot().await;
+    let (vm, proxy) = linked(&world, &node).await;
+    let write = panics(&world, vm, proxy).await;
+    let makes = |request: &HostRequest| {
+        matches!(
+            request,
+            HostRequest::Core(CoreRequest::AllocateUid { .. } | CoreRequest::Apply { .. })
+        )
+    };
+    let copying = world.host.hold_next(makes);
+    let permit = node.on_credentials("vm.clone", vm).await;
+    let copy = node.vms.clone_vm(&permit, node.a_clone("copy")).await;
+    copying.reached.notified().await;
+    let during = node.vm(vm).await;
+    assert!(during.status.lock.is_some());
+    let stop = during.status.last_stop.unwrap();
+    assert_eq!(stop.reason, StopReason::GuestPanic);
+    write.open.notify_one();
+    copying.open.notify_one();
+    let copied = node.finished(&copy.unwrap().operation).await;
+    assert_eq!(copied.error, None);
 }
 
 /// The node looks at its VMs one after the other, and what it knows of the last one is old by then.
