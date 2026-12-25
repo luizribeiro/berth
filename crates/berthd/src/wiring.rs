@@ -7,6 +7,8 @@ use berth_auth::SystemAuthority;
 use berth_service::{Deps, Services};
 use berth_transport::{Dialer, Listener};
 
+pub use berth_fleet::with_hints;
+
 /// Builds every service and makes them known to each other. Returns where guests come in.
 pub async fn wire(deps: &Deps, dialer: Arc<dyn Dialer>) -> Result<Arc<dyn Listener>, Problem> {
     let (services, guests) = services(deps, dialer).await?;

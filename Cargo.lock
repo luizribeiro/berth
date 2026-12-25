@@ -1082,6 +1082,7 @@ dependencies = [
  "http-body-util",
  "hyper",
  "hyper-util",
+ "iroh",
  "rand",
  "rustix",
  "sd-notify",

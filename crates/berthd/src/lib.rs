@@ -2,6 +2,7 @@
 
 pub mod api;
 mod keys;
+mod network;
 pub mod run;
 mod seats;
 pub mod wiring;

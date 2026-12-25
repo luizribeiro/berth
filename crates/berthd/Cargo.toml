@@ -34,6 +34,7 @@ http.workspace = true
 http-body-util.workspace = true
 hyper.workspace = true
 hyper-util = { workspace = true, features = ["server"] }
+iroh.workspace = true
 rand.workspace = true
 rustix = { workspace = true, features = ["process", "system"] }
 sd-notify.workspace = true

@@ -1,8 +1,8 @@
 # berth
 
 berth is a virtualization platform written in Rust, inspired by Proxmox. It is
-at an early stage: it runs Linux VMs on one machine, and much of what is planned
-[does not work yet](#what-does-not-work-yet).
+at an early stage: it runs Linux VMs on one machine or on several, and much of
+what is planned [does not work yet](#what-does-not-work-yet).
 
 ## Quick start
 
@@ -152,13 +152,68 @@ of its own:
 }
 ```
 
+## More than one machine
+
+Nodes form a fleet, and `berth` reaches all of it from any of them, or from a
+laptop that runs no VMs. Begin on one node, and tell it where others reach it: a
+free UDP port in `~/.local/state/berth/default/node.toml`, which `berthd` reads
+when it starts, or `services.berth.node.listen.iroh` on NixOS.
+
+```toml
+listen.iroh = "192.0.2.10:7845"
+```
+
+Then become the administrator of a new fleet there, and let another node and a
+laptop in. An invite works once, and whoever has it can use it, so treat it like a
+password. `-` reads it from the terminal: paste it and press Ctrl-D.
+
+```sh
+berth fleet init            # on the first node
+berth fleet invite node     # there too; prints an invite for the other node
+berth fleet join -          # on the other node
+berth fleet invite device   # on the first node again
+berth login -               # on the laptop
+```
+
+From then on it does not matter where you are:
+
+```sh
+berth node list
+berth vm create web --image debian-13                # wherever it fits best
+berth vm create db --image debian-13 --on attic      # on this node
+berth vm list
+berth vm console db
+```
+
+Nodes and laptops that cannot reach each other meet at a relay, which sees who
+talks to whom and nothing of what they say. One of your nodes runs it, on an
+address that all of them reach. Give the node its settings with
+`berth node settings <node> --file relay.json`:
+
+```json
+{
+  "relay": {
+    "bind": "0.0.0.0:8443",
+    "url": "https://relay.example.org:8443",
+    "tls": { "files": { "cert": "/etc/relay/cert.pem", "key": "/etc/relay/key.pem" } }
+  }
+}
+```
+
+and tell the fleet about it, best before you make invites, because they carry the
+address:
+
+```sh
+berth fleet relay set main --url https://relay.example.org:8443 --node <node>
+```
+
+`berth fleet revoke` shuts a lost laptop or a stolen node out of all nodes at once.
+Whoever has a laptop can approve more devices with it. The command names those, and
+`--with-approved` shuts them out too.
+
 ## What does not work yet
 
-The commands for more than one machine and more than one person exist, and answer
-that they are not implemented yet: `berth fleet`, `berth login` and `berth node`, and
-every change to users, groups, roles, projects, tokens and grants.
-
-And these do not exist yet: networks between VMs, so a VM reaches another one of the
+These do not exist yet: networks between VMs, so a VM reaches another one of the
 same machine only with `--reach all` and through a forwarded port; guests without
 UEFI; snapshots, backups and migration; graphical consoles; passing devices through;
 backends other than QEMU; and the web UI.

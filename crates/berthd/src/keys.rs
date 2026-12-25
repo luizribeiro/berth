@@ -19,6 +19,7 @@ pub struct NodeKeys {
     pub signer: SoftwareKey,
     /// The public half of the transport's key.
     pub transport: [u8; 32],
+    pub secret: Zeroizing<[u8; 32]>,
 }
 
 pub fn load_or_create(paths: &Paths) -> anyhow::Result<NodeKeys> {
@@ -36,6 +37,7 @@ pub fn load_or_create(paths: &Paths) -> anyhow::Result<NodeKeys> {
     Ok(NodeKeys {
         signer: SoftwareKey::from_pem(pem)?,
         transport: berth_transport_iroh::endpoint_key(&secret),
+        secret,
     })
 }
 

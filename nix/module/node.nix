@@ -50,10 +50,11 @@ in
       listen.iroh = mkOption {
         type = types.nullOr types.str;
         default = null;
-        example = "0.0.0.0:8443";
+        example = "192.0.2.10:7845";
         description = ''
-          Address and port for other nodes and for clients. Without it the node only dials out, and
-          is reached through a relay.
+          Address and port for other nodes and for clients. The fleet tells them this address, so
+          with `0.0.0.0` they do not learn of any. Without it the node only dials out.
+          It is then reached through a relay, and by the nodes that it is connected to.
         '';
       };
       storageRoots = mkOption {

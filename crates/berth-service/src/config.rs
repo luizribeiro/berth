@@ -36,8 +36,8 @@ pub struct NodeConfig {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields, default)]
 pub struct ListenConfig {
-    /// For other nodes and for clients. Without it the node only dials out, and is reached through
-    /// a relay.
+    /// For other nodes and for clients. Without it the node only dials out. It is then reached
+    /// through a relay, and by the nodes that it is connected to.
     pub iroh: Option<SocketAddr>,
 }
 

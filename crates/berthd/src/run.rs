@@ -1,15 +1,13 @@
 use std::{collections::BTreeSet, convert::Infallible, path::Path, sync::Arc};
 
 use anyhow::{Context, bail};
-use async_trait::async_trait;
 use berth_auth::Signer as _;
-use berth_fleet_core::NodeAddr;
 use berth_host::{FakeEffects, HostEffects, PrivdClient, UserEffects};
 use berth_hostfx::{Bundle, Executor, Paths, ProcessEnv, Systemctl, prepare_user};
 use berth_privd_proto::HostMode;
 use berth_service::{Backend, Deps, Late, NodeConfig, NodeIdentity, SystemClock};
 use berth_store::Store;
-use berth_transport::{Connection, DialError, Dialer, ServerLimits, UnixTransport, serve};
+use berth_transport::{ServerLimits, UnixTransport, serve};
 use berth_types::{InstanceName, Name, NodeId, VmId};
 use clap::ValueEnum;
 use hyper::service::service_fn;
@@ -19,7 +17,7 @@ use tokio::signal::unix::{SignalKind, signal};
 use tokio_util::sync::CancellationToken;
 use tracing_subscriber::{EnvFilter, filter::LevelFilter};
 
-use crate::{api::Api, keys, seats::Seats, wiring};
+use crate::{api::Api, keys, network::Network, seats::Seats, wiring};
 
 #[derive(Debug, clap::Args)]
 pub struct RunArgs {
@@ -56,33 +54,6 @@ impl From<BackendArg> for Backend {
     }
 }
 
-/// Connects to no other node.
-struct Alone;
-
-#[async_trait]
-impl Dialer for Alone {
-    async fn dial(&self, _to: &NodeAddr) -> Result<Arc<dyn Connection>, DialError> {
-        let why = "this version of berthd reaches no other node";
-        Err(DialError::Unreachable(why.into()))
-    }
-}
-
-/// Settings without an effect would leave a node open, or closed, that its owner believes is not.
-fn check_config(config: &NodeConfig) -> anyhow::Result<()> {
-    let unsupported = [
-        (config.listen.iroh.is_some(), "listen.iroh"),
-        (!config.fleet.admins.is_empty(), "fleet.admins"),
-        (
-            config.fleet.join_token_file.is_some(),
-            "fleet.joinTokenFile",
-        ),
-    ];
-    match unsupported.into_iter().find(|(set, _)| *set) {
-        Some((_, name)) => bail!("{name} is not implemented yet"),
-        None => Ok(()),
-    }
-}
-
 /// The usual limit is far below the maximum for the sake of old programs that use `select`. A console,
 /// a port or a request of a guest takes a file each, for all VMs together.
 fn allow_many_files() {
@@ -113,7 +84,6 @@ pub fn main(args: RunArgs) -> anyhow::Result<()> {
     let paths = Paths::new(mode, args.instance.as_ref(), &ProcessEnv)?;
     let config = NodeConfig::load(&paths.node_config())
         .with_context(|| format!("reading {}", paths.node_config().display()))?;
-    check_config(&config)?;
     let backend = args.backend.into();
     let (store, host) = open(&paths, backend)?;
     #[cfg(feature = "failpoints")]
@@ -201,6 +171,7 @@ async fn run(
     host: Arc<dyn HostEffects>,
 ) -> anyhow::Result<()> {
     let keys = keys::load_or_create(&paths)?;
+    let network = Arc::new(Network::new(keys.secret, &config));
     let deps = Deps {
         store,
         host,
@@ -218,7 +189,7 @@ async fn run(
     let node = deps.node.id;
     let mut terminate = signal(SignalKind::terminate())?;
     let mut interrupt = signal(SignalKind::interrupt())?;
-    let guests = wiring::wire(&deps, Arc::new(Alone)).await?;
+    let guests = wiring::wire(&deps, network.clone()).await?;
     let api = Arc::new(Api::new(deps.clone()).await?);
     let service = service_fn(move |request| {
         let api = api.clone();
@@ -228,36 +199,58 @@ async fn run(
     let socket = paths.api_socket();
     let local = UnixTransport::bind(&socket, socket_mode(paths.mode()))
         .with_context(|| format!("listening on {}", socket.display()))?;
-    // Each has its own limit of connections, so guests cannot keep the administrator out.
+    // Each has its own limit of connections, so guests and other machines cannot keep the
+    // administrator out.
     let limits = ServerLimits::default();
     let local = Seats::new(Arc::new(local), trusted(&deps.config), limits);
     let guests = Seats::new(guests, BTreeSet::new(), limits);
     let stop = CancellationToken::new();
     let doors = async {
         let local = serve(&local, service.clone(), limits, stop.cancelled());
+        let remote = async {
+            let listener = tokio::select! {
+                listener = network.listener() => listener,
+                () = stop.cancelled() => None,
+            };
+            if let Some(listener) = listener {
+                let listener = Seats::new(listener, BTreeSet::new(), limits);
+                serve(&listener, service.clone(), limits, stop.cancelled()).await;
+            }
+        };
         let guests = serve(&guests, service.clone(), limits, stop.cancelled());
-        tokio::join!(local, guests);
+        tokio::join!(local, remote, guests);
     };
-    let ended = async {
+    let ready = async {
+        // Whoever waits for this node to be ready may want to connect from elsewhere.
+        if deps.config.listen.iroh.is_some() {
+            network.listener().await;
+        }
         tracing::info!(%node, socket = %socket.display(), "ready");
         if let Err(error) = sd_notify::notify(&[NotifyState::Ready]) {
             tracing::warn!(%error, "cannot tell systemd that berthd is ready");
         }
-        tokio::select! {
-            _ = terminate.recv() => {}
-            _ = interrupt.recv() => {}
-        }
+        std::future::pending::<()>().await;
+    };
+    let ended = async {
+        let ended = tokio::select! {
+            _ = terminate.recv() => Ok(()),
+            _ = interrupt.recv() => Ok(()),
+            ended = network.run(&deps) => ended,
+            () = ready => Ok(()),
+        };
         deps.late.leave();
         stop.cancel();
+        ended
     };
-    tokio::join!(doors, ended);
+    let ((), ended) = tokio::join!(doors, ended);
+    network.close().await;
     if let Err(problem) = deps.late.access()?.flush_audit().await {
         let detail = problem.detail;
         tracing::error!(detail, "the last refusals are not in the audit log");
     }
     drop(local);
     std::fs::remove_file(&socket).with_context(|| format!("removing {}", socket.display()))?;
-    Ok(())
+    ended
 }
 
 /// The first label of the host's name, as far as it can be a name in berth.
@@ -274,17 +267,6 @@ mod tests {
     use std::collections::BTreeMap;
 
     use super::*;
-
-    #[test]
-    fn a_setting_without_an_effect_is_refused() {
-        assert!(check_config(&NodeConfig::default()).is_ok());
-        for text in [
-            "listen = { iroh = \"127.0.0.1:0\" }",
-            "fleet = { joinTokenFile = \"/run/token\" }",
-        ] {
-            assert!(check_config(&NodeConfig::parse(text).unwrap()).is_err());
-        }
-    }
 
     #[test]
     fn a_lost_database_is_not_replaced_while_there_are_vms() {
