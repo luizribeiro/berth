@@ -22,6 +22,10 @@ pub struct Usage(pub String);
 #[derive(Debug)]
 pub struct NotFound(pub String);
 
+/// Nobody listens on the socket of this machine's node.
+#[derive(Debug)]
+pub struct NoDaemon(pub String);
+
 /// Ends the program with this code. Whoever returns it has said why.
 #[derive(Debug)]
 pub struct Exit(pub u8);
@@ -38,6 +42,12 @@ impl fmt::Display for NotFound {
     }
 }
 
+impl fmt::Display for NoDaemon {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
 impl fmt::Display for Exit {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "exit code {}", self.0)
@@ -46,6 +56,7 @@ impl fmt::Display for Exit {
 
 impl std::error::Error for Usage {}
 impl std::error::Error for NotFound {}
+impl std::error::Error for NoDaemon {}
 impl std::error::Error for Exit {}
 
 pub fn usage(why: impl Into<String>) -> anyhow::Error {
@@ -67,14 +78,32 @@ pub fn report(error: &anyhow::Error) -> ExitCode {
     if let Some(Exit(code)) = error.downcast_ref() {
         return (*code).into();
     }
-    output::warn(format!("{error:#}"));
+    output::warn(said(error));
     if let Some(hint) = hint(error) {
         output::hint(hint);
     }
     code(error).into()
 }
 
+/// The error and its causes. Many errors have the text of their cause in their own.
+pub fn said(error: &anyhow::Error) -> String {
+    let mut said = String::new();
+    for cause in error.chain() {
+        let cause = cause.to_string();
+        if said.is_empty() {
+            said = cause;
+        } else if !said.ends_with(&cause) {
+            said = format!("{said}: {cause}");
+        }
+    }
+    said
+}
+
 fn hint(error: &anyhow::Error) -> Option<String> {
+    if let Some(NoDaemon(_)) = error.downcast_ref() {
+        let hint = "`berthd user up` starts a node of your own, and `--instance` chooses it";
+        return Some(hint.to_owned());
+    }
     let error = error.downcast_ref::<ClientError>()?;
     if matches!(error, ClientError::UnknownOutcome) {
         return Some("it may have worked; look before you try again".to_owned());
@@ -112,6 +141,16 @@ mod tests {
     use berth_transport::DialError;
 
     use super::*;
+
+    #[test]
+    fn a_cause_is_said_once() {
+        let lost = ClientError::from(DialError::Unreachable("there is no way".into()));
+        let error = anyhow::Error::from(lost).context("reading the roster");
+        assert_eq!(
+            said(&error),
+            "reading the roster: cannot reach the node: no route to the node: there is no way"
+        );
+    }
 
     #[test]
     fn exit_codes_tell_what_kind_of_failure_it_was() {

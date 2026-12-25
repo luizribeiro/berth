@@ -235,6 +235,8 @@ fn its_own_version_is_known_without_a_node() {
 fn a_node_that_is_not_there_is_a_failure() {
     let (code, error) = alone(&["--instance", "nobody", "vm", "list"]);
     assert_eq!(code, Some(1), "{error}");
+    assert_eq!(error.matches("api.sock").count(), 1, "{error}");
+    assert!(error.contains("hint: `berthd user up`"), "{error}");
     assert!(error.contains("cannot reach the node"), "{error}");
     assert_eq!(error.matches("No such file").count(), 1, "{error}");
     // Not the exit code of a VM that does not exist.

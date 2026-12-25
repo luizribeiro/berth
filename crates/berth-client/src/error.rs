@@ -44,6 +44,11 @@ impl ClientError {
         }
     }
 
+    /// Whether there is nobody at the address, so that no request went out.
+    pub fn nobody_listens(&self) -> bool {
+        matches!(self, Self::Dial(DialError::Unreachable(_)))
+    }
+
     /// Whether the other side knows who asks, or asks who it is, and says no.
     pub fn is_denied(&self) -> bool {
         match self {

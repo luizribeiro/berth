@@ -203,7 +203,7 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
         }
     };
     app.finish().await;
-    result
+    result.map_err(|error| app.explain(error))
 }
 
 #[cfg(test)]

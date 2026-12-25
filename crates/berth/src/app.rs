@@ -18,7 +18,7 @@ use serde::Serialize;
 
 use crate::{
     Global,
-    exit::Exit,
+    exit::{self, Exit, NoDaemon},
     output::{self, Format, Progress},
 };
 
@@ -67,6 +67,15 @@ impl App {
             is_instance_typed: self.global.is_instance_typed,
             ..input
         })
+    }
+
+    /// Whoever talks to a node on this machine can start it, if that is what is missing.
+    pub fn explain(&self, error: anyhow::Error) -> anyhow::Error {
+        let nobody_listens = (error.downcast_ref()).is_some_and(ClientError::nobody_listens);
+        match self.selection() {
+            Ok(Selection::Socket(_)) if nobody_listens => NoDaemon(exit::said(&error)).into(),
+            _ => error,
+        }
     }
 
     pub fn options(&self) -> ConnectOptions {
