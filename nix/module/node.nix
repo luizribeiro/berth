@@ -127,6 +127,13 @@ in
         assertion = cfg.openFirewall -> cfg.node.listen.iroh != null;
         message = "services.berth.openFirewall needs services.berth.node.listen.iroh.";
       }
+      {
+        # NixOS lends each of them 65536 ids, one after the other from 100000 on.
+        assertion =
+          100000 + 65536 * lib.count (user: user.autoSubUidGidRange) (lib.attrValues config.users.users)
+          <= firstVmUid;
+        message = "Too many users have autoSubUidGidRange. The last ones would get ids that are for VMs of berth.";
+      }
     ]
     ++ lib.mapAttrsToList (name: user: {
       assertion = lib.all (

@@ -1220,6 +1220,14 @@ fn every_vm_gets_an_account_of_its_own() {
     )
     .unwrap();
     assert_eq!(uid(4), 900_010);
+    let [passwd, group] = host.paths().users_and_groups();
+    std::fs::write(
+        passwd,
+        "root:x:0:0::/:/bin/sh\nana:x:900011:100::/:/bin/sh\n",
+    )
+    .unwrap();
+    std::fs::write(group, "root:x:0:\nana:x:900012:\n").unwrap();
+    assert_eq!(uid(5), 900_013);
 
     let user = Host::new(HostMode::User);
     let own = rustix::process::geteuid().as_raw();
@@ -1227,6 +1235,33 @@ fn every_vm_gets_an_account_of_its_own() {
         user.ok(CoreRequest::AllocateUid { vm: vm(1) }),
         HostReply::Uid(own)
     );
+}
+
+/// The host can get a user, or lend more ids, long after a VM was made.
+#[test]
+fn a_vm_does_not_start_when_somebody_else_has_its_account() {
+    let host = Host::new(HostMode::System);
+    host.define(1);
+    host.ok(host.apply(host.launch(1, 1)));
+    let [passwd, group] = host.paths().users_and_groups();
+    let [subuid, subgid] = host.paths().subordinate_ids();
+    std::fs::create_dir_all(passwd.parent().unwrap()).unwrap();
+    for (file, text) in [
+        (passwd, "ana:x:900000:100::/:/bin/sh\n"),
+        (group, "ana:x:900000:\n"),
+        (subuid, "ana:886432:65536\n"),
+        (subgid, "ana:886432:65536\n"),
+    ] {
+        std::fs::write(&file, text).unwrap();
+        assert_eq!(
+            host.refused(host.unit(1, UnitVerb::Start)),
+            RefusalKind::NotOwned,
+            "{}",
+            file.display()
+        );
+        std::fs::remove_file(file).unwrap();
+    }
+    host.ok(host.unit(1, UnitVerb::Start));
 }
 
 #[test]

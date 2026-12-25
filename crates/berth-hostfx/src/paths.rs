@@ -277,6 +277,10 @@ impl Paths {
         self.vms().join("last-uid")
     }
 
+    pub(crate) fn users_and_groups(&self) -> [PathBuf; 2] {
+        ["passwd", "group"].map(|name| self.config.with_file_name(name))
+    }
+
     /// Where the host says which accounts its users may use in namespaces of their own.
     pub(crate) fn subordinate_ids(&self) -> [PathBuf; 2] {
         ["subuid", "subgid"].map(|name| self.config.with_file_name(name))

@@ -13,7 +13,7 @@ use std::{
     sync::Arc,
 };
 
-use berth_privd_proto::HostMode;
+use berth_privd_proto::{HostMode, HostRefusal, RefusalKind};
 use berth_types::{VmId, VolumeId};
 use rustix::{
     fs::{CWD, Gid, Uid},
@@ -299,9 +299,9 @@ fn free_uid(paths: &Paths, ownership: &Ownership) -> Result<Option<u32>, HostErr
             }
         }
     }
-    let lent = lent_ids(paths)?;
+    let used = used_ids(paths)?;
     let is_free =
-        |uid: &u32| !taken.contains(uid) && !lent.iter().any(|ids| ids.contains(&u64::from(*uid)));
+        |uid: &u32| !taken.contains(uid) && !used.iter().any(|ids| ids.contains(&u64::from(*uid)));
     let mut uids = ownership.vm_uids.clone();
     let last = read_uid(&paths.last_uid())?.unwrap_or(0);
     if let Some(uid) = uids.clone().find(|uid| *uid > last && is_free(uid)) {
@@ -311,21 +311,43 @@ fn free_uid(paths: &Paths, ownership: &Ownership) -> Result<Option<u32>, HostErr
     Ok(uids.find(is_free))
 }
 
-/// What the host lends its users for namespaces of their own. There they could become a VM's account.
-fn lent_ids(paths: &Paths) -> Result<Vec<Range<u64>>, HostError> {
-    let mut lent = Vec::new();
+/// Fails when somebody else could be the account of a VM. The host may have got a user since the VM
+/// was made.
+pub(crate) fn check_alone(paths: &Paths, vm: &VmId) -> Result<(), HostRefusal> {
+    let Some(uid) = vm_uid(paths, vm)?.filter(|_| paths.mode() == HostMode::System) else {
+        return Ok(());
+    };
+    let used = used_ids(paths)?;
+    if used.iter().any(|ids| ids.contains(&u64::from(uid))) {
+        return Err(HostRefusal::new(
+            RefusalKind::NotOwned,
+            format!(
+                "account {uid} of VM {vm} is also in /etc/passwd, /etc/group, /etc/subuid or \
+                 /etc/subgid, so it is not safe from whoever has it there"
+            ),
+        ));
+    }
+    Ok(())
+}
+
+/// The ids of the host's own users and groups, and those that it lends its users for namespaces of
+/// their own. There they could become a VM's account.
+fn used_ids(paths: &Paths) -> Result<Vec<Range<u64>>, HostError> {
+    let field = |line: &str, n| line.split(':').nth(n)?.trim().parse::<u64>().ok();
+    let mut used = Vec::new();
+    for path in paths.users_and_groups() {
+        let text = files::read_text(&path)?.unwrap_or_default();
+        let ids = text.lines().filter_map(|line| field(line, 2));
+        used.extend(ids.map(|id| id..id.saturating_add(1)));
+    }
     for path in paths.subordinate_ids() {
         let text = files::read_text(&path)?.unwrap_or_default();
-        lent.extend(text.lines().filter_map(|line| {
-            let mut fields = line
-                .split(':')
-                .skip(1)
-                .map(|field| field.trim().parse().ok());
-            let (first, count): (u64, u64) = (fields.next()??, fields.next()??);
-            Some(first..first.saturating_add(count))
+        used.extend(text.lines().filter_map(|line| {
+            let first = field(line, 1)?;
+            Some(first..first.saturating_add(field(line, 2)?))
         }));
     }
-    Ok(lent)
+    Ok(used)
 }
 
 /// The directories that must exist before the first request. In system mode only root could make

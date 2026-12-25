@@ -351,6 +351,7 @@ impl<U: UnitManager> Executor<U> {
     fn start(&self, vm: &VmId) -> Result<String, HostRefusal> {
         // Until systemd knows of the start, the VM is down and its volumes may change hands.
         let _lock = accounts::lock_vm(&self.paths, vm)?;
+        accounts::check_alone(&self.paths, vm)?;
         let unit = self.prepare_start(vm)?;
         self.units.start(&unit)?;
         Ok(unit)
