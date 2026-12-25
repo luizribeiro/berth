@@ -331,6 +331,35 @@ impl Completed {
     }
 }
 
+/// Checks values that no VM has yet by the rules for those of a VM.
+pub fn validate_defaults(defaults: &VmDefaults) -> Result<(), Vec<FieldError>> {
+    let level = Level {
+        origin: SettingOrigin::Unknown,
+        defaults,
+    };
+    resolve(&VmSpec::default(), Asker::Person, &[level]).map(drop)
+}
+
+/// Takes out the defaults that no VM of this version may have, and names them. Otherwise whoever
+/// creates a VM would be refused for something that he did not say.
+pub fn drop_unusable(defaults: &mut VmDefaults) -> Vec<String> {
+    let Err(errors) = validate_defaults(defaults) else {
+        return Vec::new();
+    };
+    let paths: Vec<_> = errors.into_iter().map(|error| error.path).collect();
+    let mut kept = serde_json::to_value(*defaults).unwrap_or_default();
+    for path in &paths {
+        let pointer = format!("/{}", path.replace('.', "/"));
+        if let Some(value) = kept.pointer_mut(&pointer) {
+            *value = Value::Null;
+        }
+    }
+    let kept = serde_json::from_value(kept).ok();
+    let kept = kept.filter(|kept| validate_defaults(kept).is_ok());
+    *defaults = kept.unwrap_or_default();
+    paths
+}
+
 fn patched(stored: &VmSpec, patch: &Value) -> Result<VmSpec, FieldError> {
     let invalid = |error: serde_json::Error| FieldError {
         path: String::new(),

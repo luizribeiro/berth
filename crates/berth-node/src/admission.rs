@@ -367,7 +367,7 @@ impl Node {
             max_ttl_seconds: lease.demand.ttl_seconds.unwrap_or(u64::MAX),
         });
         // Once, so that the VM is the one that was compared with the lease.
-        let completed = settings::complete(&create.spec, asker)?;
+        let completed = settings::complete(&create.spec, asker, roster.policy(), &project)?;
         if let Some(lease) = &lease {
             self.check_demand(lease, &create, &completed.spec).await?;
         }

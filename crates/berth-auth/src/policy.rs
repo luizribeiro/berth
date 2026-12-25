@@ -1,7 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use berth_types::{
-    DeviceId, Generation, Labels, Name, NodeId, Sha256, TokenId, UnixMillis, VmId, VmRef,
+    DeviceId, Generation, Labels, Name, NodeId, Sha256, TokenId, UnixMillis, VmDefaults, VmId,
+    VmRef,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -16,6 +17,9 @@ use crate::{
 #[serde(rename_all = "camelCase", deny_unknown_fields, default)]
 pub struct ProjectSpec {
     pub description: String,
+    /// What new VMs of the project get if nobody says it for the VM.
+    #[serde(skip_serializing_if = "VmDefaults::is_empty")]
+    pub defaults: VmDefaults,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

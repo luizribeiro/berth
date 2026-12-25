@@ -7,7 +7,7 @@ use berth_auth::{
     AclSpec, DeviceSpec, GUEST_GRANTABLE, GrantSpec, GroupSpec, ProjectSpec, RoleSpec, TokenSpec,
     UserSpec,
 };
-use berth_spec::{FieldError, Issues, VmSpec, code};
+use berth_spec::{FieldError, Issues, VmSpec, code, validate_defaults};
 use berth_types::{GiB, Labels, Name, OnExpire};
 
 use crate::{
@@ -164,7 +164,10 @@ validate! {
         }
     }
 
-    ProjectSpec: |project, issues| { text(issues, "description", &project.description); }
+    ProjectSpec: |project, issues| {
+        text(issues, "description", &project.description);
+        prefixed(issues, "defaults", validate_defaults(&project.defaults));
+    }
 
     UserSpec: |user, issues| { text(issues, "displayName", &user.display_name); }
 
@@ -288,6 +291,17 @@ mod tests {
     }
 
     const NONE: [&str; 0] = [];
+
+    #[test]
+    fn a_project_cannot_give_its_vms_what_no_vm_may_have() {
+        let project =
+            |seconds: u32| json!({ "defaults": { "stop": { "gracefulTimeoutSeconds": seconds } } });
+        assert_eq!(problems::<ProjectSpec>(project(3600)), NONE);
+        assert_eq!(
+            problems::<ProjectSpec>(project(3601)),
+            ["defaults.stop.gracefulTimeoutSeconds out_of_range"]
+        );
+    }
 
     #[test]
     fn a_create_names_what_it_pins() {

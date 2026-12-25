@@ -4,6 +4,7 @@ use berth_auth::{
     CLOCK_SKEW, DeviceSpec, EVERYTHING, Nodes, Policy, PolicyError, PolicyKind, PolicyObject,
     PolicySpec, ProjectSpec, PublicKey, Signed, SignerId, TokenSpec, VerifyError, lenient::Read,
 };
+use berth_spec::drop_unusable;
 use berth_types::{Blake3, Epoch, FleetId, InviteId, Labels, Name, NodeId, UnixMillis};
 
 use crate::{
@@ -337,6 +338,12 @@ impl State {
 
     fn put_policy(&mut self, object: &PolicyObject, at: UnixMillis) -> Result<(), RosterError> {
         let mut read = object.read();
+        if let Some(PolicySpec::Project(project)) = &mut read.value {
+            // A newer version may allow more.
+            let unusable = drop_unusable(&mut project.defaults);
+            let unusable = unusable.iter().map(|path| format!("defaults.{path}"));
+            read.unknown.extend(unusable);
+        }
         if let Some(spec) = &read.value
             && let Err(error) = self.policy.check(&object.name, spec, &self.facts)
         {
@@ -1746,6 +1753,19 @@ mod tests {
             let roster = lab.roster();
             assert!(roster.policy().device(&id).unwrap().1.revoked);
         }
+    }
+
+    #[test]
+    fn a_default_that_only_a_newer_version_allows_is_not_used() {
+        let mut lab = Lab::new();
+        let defaults = r#"{"defaults":{"stop":{"gracefulTimeoutSeconds":7200}}}"#;
+        lab.push(HOME, raw(PolicyKind::Project, "lab", defaults));
+        let roster = lab.roster();
+        let (policy, lab) = (roster.policy(), name("lab"));
+        assert!(policy.projects[&lab].spec.defaults.is_empty());
+        let unread: Vec<_> = policy.unknown_in(PolicyKind::Project, &lab).collect();
+        assert_eq!(unread, ["defaults.stop.gracefulTimeoutSeconds"]);
+        assert_eq!(policy.unknown_limit(&lab), None);
     }
 
     #[test]

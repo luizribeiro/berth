@@ -5,7 +5,7 @@ mod common;
 
 use std::sync::atomic::Ordering;
 
-use berth_api::{AskProject, CloneVm, CreateVm, Problem, ProblemCode, ProjectStep, Vm};
+use berth_api::{AskProject, CloneVm, CreateVm, PatchVm, Problem, ProblemCode, ProjectStep, Vm};
 use berth_auth::{
     Ceilings, ChannelPrincipal, Creator, GrantResolved, GrantSpec, Lease, Nodes, OwnerChain,
     Policy, PolicyKind, PolicyObject, PolicySpec, Principal, Privilege, ProjectSpec, Signed,
@@ -24,7 +24,7 @@ use berth_service::{
 use berth_spec::{CompleteSpec, VmPhase};
 use berth_store::Tx;
 use berth_types::{
-    Bytes64, GiB, Incarnation, Labels, LeaseId, MiB, Millis, UnixMillis, VmId, VmRef,
+    Bytes64, GiB, Incarnation, Labels, LeaseId, MiB, Millis, SettingOrigin, UnixMillis, VmId, VmRef,
 };
 use serde_json::json;
 
@@ -642,6 +642,52 @@ async fn the_home_node_opens_a_project_by_itself() {
     world.clock.pass(CLOSED_FOR);
     *fleet.news.lock().unwrap() = None;
     reserve_in_lab(&node, "web").await.unwrap();
+}
+
+#[tokio::test]
+async fn a_project_says_what_its_new_vms_get() {
+    let world = World::new();
+    let (node, fleet) = world.boot_in_fleet().await;
+    let stops_after = |seconds: u32| {
+        let mut project = ProjectSpec::default();
+        project.defaults.stop.graceful_timeout_seconds = Some(seconds);
+        fleet.put("lab", &PolicySpec::Project(project));
+    };
+    let create = |called, spec| json!({ "name": called, "project": "lab", "spec": spec });
+    let made = async |called, spec| {
+        let made = node.begin(node.new_id(), create(called, spec)).await;
+        assert_eq!(node.finished(&made.operation).await.error, None);
+        id(&made.vm)
+    };
+    let stop = async |vm| {
+        let vm = node.vm(vm).await;
+        let origin = vm.status.origins.get("stop.gracefulTimeoutSeconds");
+        let seconds = vm.spec.stop.graceful_timeout_seconds;
+        (seconds.unwrap(), origin.map(|origin| origin.from))
+    };
+    let from_project = |seconds| (seconds, Some(SettingOrigin::Project));
+
+    stops_after(600);
+    let vm = made("web", json!({})).await;
+    assert_eq!(stop(vm).await, from_project(600));
+    let own = json!({ "stop": { "gracefulTimeoutSeconds": 5 } });
+    assert_eq!(stop(made("db", own).await).await, (5, None));
+
+    // The VMs that are there keep what they have, until somebody asks for the default.
+    stops_after(300);
+    let patch = async |spec| {
+        let permit = node.on("vm.patch", vm).await;
+        let patch = PatchVm {
+            labels: None,
+            spec: Some(spec),
+        };
+        let changed = node.vms.patch(&permit, patch, WriteOptions::default());
+        changed.await.unwrap();
+    };
+    patch(json!({ "memory": { "mib": 512 } })).await;
+    assert_eq!(stop(vm).await, from_project(600));
+    patch(json!({ "stop": { "gracefulTimeoutSeconds": null } })).await;
+    assert_eq!(stop(vm).await, from_project(300));
 }
 
 fn with_grant(policy: &Policy, holder: VmId, node: berth_types::NodeId) -> Policy {

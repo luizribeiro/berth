@@ -2,33 +2,54 @@
 //! decide about the same one.
 
 use berth_api::{Problem, Vm};
-use berth_auth::{AuthContext, OwnerChain, Principal, Privilege, grant_of};
-use berth_spec::{Asker, CompleteSpec, Completed, SpecChange, VmSpec, resolve, rewrite};
-use berth_types::OnExpire;
+use berth_auth::{AuthContext, OwnerChain, Policy, Principal, Privilege, grant_of};
+use berth_spec::{Asker, CompleteSpec, Completed, Level, SpecChange, VmSpec, resolve, rewrite};
+use berth_types::{Name, OnExpire, SettingOrigin};
 
 use crate::WriteOptions;
 
 /// The spec of a new VM with everything that nobody said.
-pub fn complete(asked: &VmSpec, asker: Asker) -> Result<Completed, Problem> {
-    resolve(asked, asker, &[]).map_err(Problem::unprocessable)
+pub fn complete(
+    asked: &VmSpec,
+    asker: Asker,
+    policy: &Policy,
+    project: &Name,
+) -> Result<Completed, Problem> {
+    resolve(asked, asker, &levels(policy, project)).map_err(Problem::unprocessable)
 }
 
-/// The same for whoever asks. For a guest, the grant is the one that its home node will find.
+fn levels<'a>(policy: &'a Policy, project: &Name) -> Vec<Level<'a>> {
+    let project = policy.projects.get(project).map(|project| Level {
+        origin: SettingOrigin::Project,
+        defaults: &project.spec.defaults,
+    });
+    project.into_iter().collect()
+}
+
+/// The same for whoever asks. For a guest, the grant is the one that its home node will find, and the
+/// VM belongs to the project of the grant, whatever the request says.
 pub fn complete_for(
     context: &AuthContext<'_>,
     by: &Principal,
     asked: &VmSpec,
+    project: &Name,
 ) -> Result<Completed, Problem> {
+    let policy = context.policy;
     let Principal::Workload(who) = by else {
-        return complete(asked, Asker::Person);
+        return complete(asked, Asker::Person, policy, project);
     };
     let grant = grant_of(context, who, None).ok();
     // Without a grant the create is refused for that.
-    let most = grant.map(|(_, grant)| grant.entry.spec.ceilings.max_ttl_seconds);
+    let grant = grant.map(|(_, grant)| &grant.entry.spec);
     let asker = Asker::Guest {
-        max_ttl_seconds: most.unwrap_or(u64::MAX),
+        max_ttl_seconds: grant.map_or(u64::MAX, |grant| grant.ceilings.max_ttl_seconds),
     };
-    complete(asked, asker)
+    complete(
+        asked,
+        asker,
+        policy,
+        grant.map_or(project, |grant| &grant.project),
+    )
 }
 
 /// What a change needs because of the end that it gives the VM, besides the right to change it.
@@ -68,6 +89,8 @@ pub fn changed(
     stored: &Completed,
     change: SpecChange<'_>,
     owner: Option<&OwnerChain>,
+    policy: &Policy,
+    project: &Name,
 ) -> Result<Completed, Problem> {
     let is_child = owner.is_some_and(|owner| owner.links().len() > 1);
     let asker = if is_child {
@@ -78,7 +101,8 @@ pub fn changed(
     } else {
         Asker::Person
     };
-    rewrite(stored, change, asker, &[]).map_err(Problem::unprocessable)
+    let levels = levels(policy, project);
+    rewrite(stored, change, asker, &levels).map_err(Problem::unprocessable)
 }
 
 /// What a whole new spec means. A manager writes what its manifest says and nothing that it read, so

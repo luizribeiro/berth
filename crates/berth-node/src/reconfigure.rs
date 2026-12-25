@@ -236,8 +236,10 @@ impl Node {
         } else {
             row.manager = options.manager.clone().or(row.manager);
             row.labels = labels.unwrap_or(row.labels);
+            let (roster, before) = (self.deps.late.fleet()?.roster(), old.definition.completed());
+            let policy = roster.policy();
             let completed =
-                settings::changed(&old.definition.completed(), change, Some(&old.chain))?;
+                settings::changed(&before, change, Some(&old.chain), policy, &old.project)?;
             if !completed.spec.same_credentials(old.spec()) {
                 permit.require_also(Privilege::VmCredentials)?;
             }

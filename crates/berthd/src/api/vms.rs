@@ -216,7 +216,10 @@ impl Call {
                 self.permit_found().await?
             } else {
                 let stored = settings::of_vm(&current)?;
-                let new = settings::changed(&stored, change, self.found()?.chain.as_ref())?;
+                let (roster, owner) = (self.roster()?, self.found()?.chain.as_ref());
+                let project = current.metadata.project.clone();
+                let project = project.unwrap_or_else(Name::default_project);
+                let new = settings::changed(&stored, change, owner, roster.policy(), &project)?;
                 self.permit_change(&stored.spec, &new.spec, names_user_data(change))
                     .await?
             };

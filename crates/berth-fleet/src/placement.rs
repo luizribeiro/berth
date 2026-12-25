@@ -25,7 +25,7 @@ impl PlacementService for FleetNode {
             self.deps.late.storage()?.pin_images(&names).await?
         };
         let candidate = self.candidate().await;
-        let requirements = self.requirements(permit, &request.spec)?;
+        let requirements = self.requirements(permit, &request.spec, &request.project)?;
         let candidates = [candidate];
         let decision = decide(
             &requirements,
@@ -60,7 +60,7 @@ impl PlacementService for FleetNode {
             ));
         };
         let create = Blake3::of(&body);
-        let requirements = self.requirements(permit, &request.spec)?;
+        let requirements = self.requirements(permit, &request.spec, &request.project)?;
         let ask = PlacementAsk {
             vm,
             create,
@@ -119,12 +119,17 @@ impl FleetNode {
         }
     }
 
-    fn requirements(&self, permit: &Permit, spec: &VmSpec) -> Result<Requirements, Problem> {
+    fn requirements(
+        &self,
+        permit: &Permit,
+        spec: &VmSpec,
+        project: &Name,
+    ) -> Result<Requirements, Problem> {
         if spec.placement.prefer.near.is_some() {
             return Err(Problem::not_implemented("placing a VM near another one"));
         }
         let context = (self.roster).auth(self.deps.node.id, self.deps.clock.now());
-        let completed = settings::complete_for(&context, caller(permit)?, spec)?;
+        let completed = settings::complete_for(&context, caller(permit)?, spec, project)?;
         Ok(requirements(&completed.spec, &BTreeMap::new()))
     }
 

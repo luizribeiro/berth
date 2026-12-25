@@ -15,7 +15,10 @@ pub use berth_auth::DelegateSpec;
 pub use cpu::{CommonCpu, CpuModel, CpuModelName};
 pub use merge::merge;
 pub use placement::{PlacementPrefer, PlacementRequire, PlacementSpec, PlacementTarget, Strategy};
-pub use resolve::{Asker, CompleteSpec, Completed, Level, SpecChange, built_in, resolve, rewrite};
+pub use resolve::{
+    Asker, CompleteSpec, Completed, Level, SpecChange, built_in, drop_unusable, resolve, rewrite,
+    validate_defaults,
+};
 pub use resolved::{
     GuestIdentity, ResolvedDisk, ResolvedForward, ResolvedNic, ResolvedVmSpec, mint,
 };

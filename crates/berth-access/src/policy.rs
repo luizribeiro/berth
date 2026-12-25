@@ -652,6 +652,7 @@ mod tests {
     fn project(description: &str) -> PolicySpec {
         PolicySpec::Project(ProjectSpec {
             description: description.to_owned(),
+            ..ProjectSpec::default()
         })
     }
 

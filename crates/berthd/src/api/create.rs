@@ -130,9 +130,9 @@ impl Call {
         Ok(allowed.is_some_and(|allowed| spec.image_names().all(|name| allowed.contains(name))))
     }
 
-    fn completed(&self, spec: &VmSpec) -> Result<Completed, Problem> {
-        let roster = self.roster()?;
-        settings::complete_for(&self.context(&roster), self.principal()?, spec)
+    fn completed(&self, create: &CreateVm) -> Result<Completed, Problem> {
+        let (roster, by) = (self.roster()?, self.principal()?);
+        settings::complete_for(&self.context(&roster), by, &create.spec, &create.project)
     }
 
     /// Asks where the VM could run and what its images mean. That needs no more than the create
@@ -142,7 +142,7 @@ impl Call {
         for (name, digest) in self.known_pins(&create.spec)? {
             unpinned.pins.entry(name).or_insert(digest);
         }
-        let completed = self.completed(&create.spec)?;
+        let completed = self.completed(create)?;
         let candidates = self.eligible(&create.spec)?;
         let needs = self.needs(&unpinned, &completed.spec, &candidates).await?;
         let target = Target::new_vm(create.project.clone(), self.me());
@@ -291,7 +291,7 @@ async fn place_signed(
     let RequestTarget::Place { nodes, .. } = allows else {
         return Err(invalid("the proof names no nodes that may run the VM"));
     };
-    let completed = call.completed(&create.spec)?;
+    let completed = call.completed(&create)?;
     let needs = call.needs(&create, &completed.spec, nodes).await?;
     let permit = call.permit(target, Also::needs(&needs)).await?;
     let evidence = call.evidence(&call.body, nodes.clone(), None)?;
@@ -318,7 +318,7 @@ async fn place_unsigned(
     for (name, digest) in &plan.pins {
         create.pins.entry(name.clone()).or_insert(*digest);
     }
-    let completed = call.completed(&create.spec)?;
+    let completed = call.completed(&create)?;
     let needs = call.needs(&create, &completed.spec, &candidates).await?;
     let permit = call.permit(target, Also::needs(&needs)).await?;
     let late = &call.deps().late;
