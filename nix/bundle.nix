@@ -19,6 +19,17 @@
             # berthd looks for this, because the date alone says that the patch is missing.
             makeFlags = old.makeFlags ++ [ "VERSION=${old.version}+drops-v4-mapped" ];
           });
+      vhost-device-vsock = pkgs.vhost-device-vsock.overrideAttrs (old: {
+        patches = (old.patches or [ ]) ++ [
+          # Whoever dials while the guest starts would end the helper's work for this VM.
+          ./patches/vhost-device-vsock-early-dials.patch
+        ];
+        # They need the kernel module vsock_loopback, which a builder may not have.
+        checkFlags = (old.checkFlags or [ ]) ++ [
+          "--skip=thread_backend::tests::test_vsock_thread_backend_vsock"
+          "--skip=vhu_vsock_thread::tests::test_vsock_thread_vsock_backend"
+        ];
+      });
       only = pkgs.callPackage ./bundle/only.nix { };
       qemu = pkgs.callPackage ./bundle/qemu.nix { };
       emulator = qemu.override { tcg = true; };
@@ -40,7 +51,7 @@
         berth-bundle = (pkgs.formats.toml { }).generate "bundle.toml" {
           qemu = lib.getExe config.packages.berth-qemu;
           vhost-device-vsock = lib.getExe (
-            only "vhost-device-vsock" pkgs.vhost-device-vsock [ "vhost-device-vsock" ]
+            only "vhost-device-vsock" vhost-device-vsock [ "vhost-device-vsock" ]
           );
           # It starts the other one, which has to be beside it, where the processor has AVX2.
           passt = lib.getExe (

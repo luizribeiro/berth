@@ -1,0 +1,54 @@
+Survive a host that connects before the guest listens.
+
+berth asks the guest's agent for an answer from the start of the VM on. A connection that arrives
+while the driver of the guest has not set up its queues yet, as after each restart of the guest,
+ended the worker of the device, and nothing reached the guest until the VM was stopped and started.
+The same happened when the host gave up waiting before the guest answered.
+
+--- a/vhost-device-vsock/src/vhu_vsock.rs
++++ b/vhost-device-vsock/src/vhu_vsock.rs
+@@ -10,11 +10,12 @@ use std::{
+ use log::warn;
+ use thiserror::Error as ThisError;
+ use vhost::vhost_user::message::{VhostUserProtocolFeatures, VhostUserVirtioFeatures};
+-use vhost_user_backend::{VhostUserBackend, VringRwLock};
++use vhost_user_backend::{VhostUserBackend, VringRwLock, VringT};
+ use virtio_bindings::bindings::{
+     virtio_config::{VIRTIO_F_NOTIFY_ON_EMPTY, VIRTIO_F_VERSION_1},
+     virtio_ring::VIRTIO_RING_F_EVENT_IDX,
+ };
++use virtio_queue::QueueT;
+ use vm_memory::{ByteValued, GuestMemoryAtomic, GuestMemoryMmap, Le64};
+ use vmm_sys_util::{
+     epoll::EventSet,
+@@ -347,6 +348,14 @@ impl VhostUserBackend for VhostUserVsockBackend {
+             }
+             BACKEND_EVENT => {
+                 thread.process_backend_evt(evset);
++                // Until the guest's driver has set up its queues, using them is an error, which would
++                // end this worker. What the host sent waits for the driver's first kick.
++                if ![vring_rx, vring_tx]
++                    .iter()
++                    .all(|vring| vring.get_ref().get_queue().ready())
++                {
++                    return Ok(());
++                }
+                 if let Err(e) = thread.process_tx(vring_tx, evt_idx) {
+                     match e {
+                         Error::NoMemoryConfigured => {
+--- a/vhost-device-vsock/src/vsock_conn.rs
++++ b/vhost-device-vsock/src/vsock_conn.rs
+@@ -235,7 +235,12 @@ impl<S: AsRawFd + ReadVolatile + Write + WriteVolatile + IsHybridVsock> VsockCon
+                     // Confirmation for a host initiated connection
+                     // TODO: Handle stream write error in a better manner
+                     let response = format!("OK {}\n", self.peer_port);
+-                    self.stream.write_all(response.as_bytes()).unwrap();
++                    if let Err(err) = self.stream.write_all(response.as_bytes()) {
++                        // The application on the host gave up waiting.
++                        log::debug!("cannot confirm the connection: {err:?}");
++                        self.rx_queue.enqueue(RxOps::Reset);
++                        return Ok(());
++                    }
+                 }
+                 self.connect = true;
+             }

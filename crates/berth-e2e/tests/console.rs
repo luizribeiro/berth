@@ -27,7 +27,7 @@ const EVERYTHING: u32 = 1 << 20;
 
 /// Runs in the guest and has its console and the ports of its agent.
 const PROGRAM: &str = r#"
-import os, socket, struct, threading, time, tty
+import os, socket, struct, subprocess, threading, time, tty
 
 console = os.open("/dev/ttyS0", os.O_RDWR | os.O_NOCTTY)
 tty.setraw(console)
@@ -106,6 +106,17 @@ while True:
         attack = rest
         sent = 0
         say(f"attacking with {rest}\n")
+    elif word == "restart":
+        # After the first restart both are the same file.
+        with open(__file__) as this:
+            program = this.read()
+        with open("/etc/berth-test.py", "w") as copy:
+            copy.write(program)
+        with open("/etc/systemd/system/berth-test-again.service", "w") as unit:
+            unit.write("[Service]\nExecStart=python3 /etc/berth-test.py\n")
+            unit.write("[Install]\nWantedBy=multi-user.target\n")
+        subprocess.run(["systemctl", "enable", "berth-test-again"], check=True)
+        subprocess.run(["systemctl", "reboot"], check=True)
     elif word == "sent":
         say(f"sent {sent} bytes\n")
     else:
@@ -465,5 +476,29 @@ async fn a_hostile_agent_costs_berthd_no_memory() {
         assert!(sent > 0, "{attack} sent nothing");
     }
     guest.still_runs().await;
+    guest.clean_up().await;
+}
+
+/// The host asks for an agent while the guest is in its firmware, which must not break the way to
+/// it.
+#[tokio::test]
+#[ignore = "e2e"]
+async fn a_guest_that_restarts_is_reached_again() {
+    let (guest, mut console) = Guest::boot().await;
+    for round in 1..=2 {
+        console.say("restart").await;
+        console.until("the test begins\n").await;
+        let deadline = Instant::now() + Duration::from_secs(60);
+        loop {
+            console.say("sent").await;
+            console.until("sent ").await;
+            if !console.until(" bytes\n").await.starts_with("0 ") {
+                break;
+            }
+            let late = Instant::now() > deadline;
+            assert!(!late, "nothing reaches the guest after restart {round}");
+            sleep(Duration::from_secs(1)).await;
+        }
+    }
     guest.clean_up().await;
 }
