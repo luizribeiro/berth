@@ -21,7 +21,7 @@ use anyhow::Context;
 use tokio::{net::UnixStream, sync::watch, task::spawn_local, time::sleep};
 
 use crate::{
-    metadata::Metadata, renewal::Streams, rules::Rules, sockets::Sockets, vsock::VsockListener,
+    metadata::Metadata, renewal::Work, rules::Rules, sockets::Sockets, vsock::VsockListener,
 };
 
 fn main() -> anyhow::Result<()> {
@@ -52,9 +52,9 @@ async fn run() -> anyhow::Result<()> {
     };
     // Those of an agent that ran before.
     withdraw_refused_keys();
-    let streams = Streams::new();
+    let (streams, answers) = (Work::new(), Work::new());
     let serve_stream = |stream| {
-        let (open, rules) = (streams.open(), rules.clone());
+        let (open, rules) = (streams.begin(), rules.clone());
         async move {
             let _open = open;
             stream::serve(stream, rules).await
@@ -67,7 +67,8 @@ async fn run() -> anyhow::Result<()> {
                 boot.clone(),
                 metadata.clone(),
                 key.clone(),
-                rules.clone()
+                rules.clone(),
+                answers.clone()
             )),
             serve(sockets.stream, "stream", serve_stream),
             guest_api::serve(sockets.guest_api, keys),
@@ -75,6 +76,7 @@ async fn run() -> anyhow::Result<()> {
     };
     tokio::select! {
         () = serve_all => Ok(()),
+        ended = system::wait_until_ended(&answers) => ended.context("waiting for the end"),
         error = renewal::run(&streams, withdraw_refused_keys) => Err(error).context("replacing the agent"),
     }
 }

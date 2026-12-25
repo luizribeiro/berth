@@ -1,9 +1,20 @@
-use std::{io, path::Path, time::Duration};
+use std::{io, os::unix::process::ExitStatusExt, path::Path, time::Duration};
 
 use berth_agent_proto::{AgentError, AgentErrorCode};
-use tokio::{process::Command, time::sleep};
+use rustix::process::Signal;
+use tokio::{
+    process::Command,
+    signal::unix::{SignalKind, signal},
+    time::{sleep, timeout},
+};
 
-use crate::wire::{agent_error, io_error};
+use crate::{
+    renewal::Work,
+    wire::{agent_error, io_error},
+};
+
+/// How long a guest that goes down waits for the agent.
+const LAST_ANSWERS: Duration = Duration::from_secs(5);
 
 fn has_systemd() -> bool {
     Path::new("/run/systemd/system").is_dir()
@@ -52,7 +63,9 @@ pub async fn shutdown(reboot: bool) -> Result<(), AgentError> {
         .output()
         .await
         .map_err(|error: io::Error| io_error(&format!("cannot run {verb}"), &error))?;
-    if output.status.success() {
+    // A guest that goes down ends this command too.
+    let ended = output.status.signal() == Some(Signal::TERM.as_raw());
+    if output.status.success() || ended {
         return Ok(());
     }
     let reason = String::from_utf8_lossy(&output.stderr);
@@ -62,9 +75,34 @@ pub async fn shutdown(reboot: bool) -> Result<(), AgentError> {
     ))
 }
 
+/// Returns when the guest wants the agent to end. The host may just be waiting to hear that its
+/// request to shut down, which is the cause, was heard, so `answers` come first.
+pub async fn wait_until_ended(answers: &Work) -> io::Result<()> {
+    signal(SignalKind::terminate())?.recv().await;
+    let _ = timeout(LAST_ANSWERS, answers.done()).await;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
+    use std::pin::pin;
+
+    use rustix::process::{getpid, kill_process};
+
     use super::*;
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn the_agent_ends_after_its_last_answer() {
+        let answers = Work::new();
+        let mut ended = pin!(wait_until_ended(&answers));
+        let mut has_ended = async || timeout(Duration::from_millis(100), ended.as_mut()).await;
+        assert!(has_ended().await.is_err());
+        let answer = answers.begin();
+        kill_process(getpid(), Signal::TERM).unwrap();
+        assert!(has_ended().await.is_err());
+        drop(answer);
+        has_ended().await.unwrap().unwrap();
+    }
 
     #[test]
     fn a_guest_with_failed_units_is_booted_and_one_that_starts_is_not() {

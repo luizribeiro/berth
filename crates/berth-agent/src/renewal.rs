@@ -5,24 +5,31 @@ use tokio::{
     sync::watch,
 };
 
-/// How many commands and connections the host has open.
-pub struct Streams(watch::Sender<usize>);
+/// Counts what the agent is busy with.
+#[derive(Clone)]
+pub struct Work(watch::Sender<usize>);
 
-/// One of them, until it is dropped.
-pub struct OpenStream(watch::Sender<usize>);
+/// One piece of it, until it is dropped.
+pub struct Task(watch::Sender<usize>);
 
-impl Streams {
+impl Work {
     pub fn new() -> Self {
         Self(watch::Sender::new(0))
     }
 
-    pub fn open(&self) -> OpenStream {
+    pub fn begin(&self) -> Task {
         self.0.send_modify(|open| *open += 1);
-        OpenStream(self.0.clone())
+        Task(self.0.clone())
+    }
+
+    /// Returns when nothing is left.
+    pub async fn done(&self) {
+        // This is one of the senders, so the channel is open.
+        let _ = self.0.subscribe().wait_for(|open| *open == 0).await;
     }
 }
 
-impl Drop for OpenStream {
+impl Drop for Task {
     fn drop(&mut self) {
         self.0.send_modify(|open| *open -= 1);
     }
@@ -31,27 +38,21 @@ impl Drop for OpenStream {
 /// On SIGHUP, runs the program that is installed now in the place of this one, as soon as the host
 /// has nothing open: the package manager that updates or removes the agent may itself be running
 /// through it, and would be killed in the middle. `asked` runs at once.
-pub async fn run(streams: &Streams, asked: impl FnOnce()) -> io::Error {
+pub async fn run(streams: &Work, asked: impl FnOnce()) -> io::Error {
     match renew(streams, asked, replace_program).await {
         Ok(error) | Err(error) => error,
     }
 }
 
 async fn renew<T>(
-    streams: &Streams,
+    streams: &Work,
     asked: impl FnOnce(),
     replace: impl FnOnce() -> T,
 ) -> io::Result<T> {
     signal(SignalKind::hangup())?.recv().await;
     asked();
-    let idle = streams
-        .0
-        .subscribe()
-        .wait_for(|open| *open == 0)
-        .await
-        .map(drop);
+    streams.done().await;
     // Nothing may wait from here on, or the host could open something new.
-    idle.map_err(io::Error::other)?;
     Ok(replace())
 }
 
@@ -77,14 +78,14 @@ mod tests {
 
     #[tokio::test(flavor = "current_thread")]
     async fn a_new_program_waits_until_the_host_has_nothing_open() {
-        let streams = Streams::new();
+        let streams = Work::new();
         let asked = Cell::new(false);
         let mut renewed = pin!(renew(&streams, || asked.set(true), || "renewed"));
         let mut is_renewed = async || timeout(Duration::from_millis(100), renewed.as_mut()).await;
         assert!(is_renewed().await.is_err());
         assert!(!asked.get());
 
-        let (first, second) = (streams.open(), streams.open());
+        let (first, second) = (streams.begin(), streams.begin());
         kill_process(getpid(), Signal::HUP).unwrap();
         assert!(is_renewed().await.is_err());
         assert!(asked.get());

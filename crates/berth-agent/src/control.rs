@@ -5,6 +5,7 @@ use tokio::{net::UnixStream, select, sync::watch};
 
 use crate::{
     metadata::Metadata,
+    renewal::Work,
     report,
     rules::Rules,
     system,
@@ -17,12 +18,14 @@ pub async fn serve(
     metadata: Rc<Metadata>,
     key: watch::Sender<Option<ApiKey>>,
     rules: Rc<Rules>,
+    answers: Work,
 ) -> io::Result<()> {
     let (reader, mut writer) = stream.into_split();
     let mut frames = Frames::new(reader);
     send(&mut writer, &FromAgent::Hello(report::hello())).await?;
     let (mut greeted, mut announced) = (false, false);
     loop {
+        let mut task = None;
         let answer = select! {
             booted = boot.wait_for(|booted| *booted), if greeted && !announced => {
                 announced = true;
@@ -33,6 +36,7 @@ pub async fn serve(
             }
             frame = frames.next() => match frame? {
                 Some(frame) => {
+                    task = Some(answers.begin());
                     let request = frame.message();
                     if let Ok(ToAgent::Hello { api_key, .. }) = &request {
                         greeted = true;
@@ -44,6 +48,7 @@ pub async fn serve(
             },
         };
         send(&mut writer, &answer).await?;
+        drop(task);
     }
 }
 
@@ -115,6 +120,7 @@ mod tests {
                     Rc::new(Metadata::system()),
                     told,
                     Rc::new(rules),
+                    Work::new(),
                 )),
                 boot,
                 key,
