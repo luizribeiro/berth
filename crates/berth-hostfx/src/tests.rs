@@ -1303,6 +1303,21 @@ fn autostart_needs_units_that_survive_a_reboot() {
     assert!(boot().iter().all(|(id, _)| *id != vm(2)));
     host.ok(host.unit(2, UnitVerb::Start));
 
+    let set = |n, order: Option<u16>| CoreRequest::SetAutostart {
+        vm: vm(n),
+        autostart: order.map(|order| Autostart {
+            order,
+            delay_seconds: 0,
+        }),
+    };
+    host.ok(set(1, None));
+    assert!(boot().iter().all(|(id, _)| *id != vm(1)));
+    host.ok(set(1, Some(20)));
+    assert!(boot().iter().any(|(id, _)| *id == vm(1)));
+    assert_eq!(host.refused(set(9, None)), RefusalKind::Missing);
+    assert_eq!(user.refused(set(1, Some(0))), RefusalKind::Unsupported);
+    user.ok(set(1, None));
+
     let limits = host.paths().units().join(format!(
         "{}.d/berth.conf",
         UnitKind::Vmm.name(host.paths(), &vm(1))

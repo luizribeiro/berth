@@ -50,9 +50,9 @@ use berth_spec::{CloudInitSpec, ImageRef, VmPhase};
 use berth_store::{Expect, Record, Store};
 use berth_transport::{BoxIo, MemoryTransport};
 use berth_types::{
-    Blake3, Bytes64, Epoch, Generation, GiB, GuestMetadata, ImageFormat, Incarnation, Labels,
-    Millis, Name, NodeId, OperationId, RuntimeId, Sha256, UnixMillis, VmId, VmRef, VolumeId,
-    VolumeRef,
+    Autostart, Blake3, Bytes64, Epoch, Generation, GiB, GuestMetadata, ImageFormat, Incarnation,
+    Labels, Millis, Name, NodeId, OperationId, RuntimeId, Sha256, UnixMillis, VmId, VmRef,
+    VolumeId, VolumeRef,
 };
 use berth_vmm_proto::{
     ClientRole, EndpointHello, FromBackend, Hosting, PROTO, ToBackend, VmmEvent,
@@ -100,6 +100,9 @@ pub struct TestHost {
     looks: AtomicU64,
     /// The runtime of another version of berth.
     update: Mutex<Option<RuntimeId>>,
+    /// Which VMs start with the host, for a host on which they can: the units of a user, which it
+    /// has otherwise, do not survive a reboot.
+    autostarts: Mutex<Option<BTreeMap<VmId, Autostart>>>,
 }
 
 type Matcher = Box<dyn Fn(&HostRequest) -> bool + Send>;
@@ -143,6 +146,31 @@ impl TestHost {
         while self.looks.load(Ordering::SeqCst) < enough {
             assert!(since.elapsed() < Duration::from_secs(30), "no look");
             tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
+
+    pub fn has_autostart(&self) {
+        *self.autostarts.lock().unwrap() = Some(BTreeMap::new());
+    }
+
+    pub fn starts_with_host(&self, vm: VmId) -> bool {
+        let autostarts = self.autostarts.lock().unwrap();
+        autostarts.as_ref().unwrap().contains_key(&vm)
+    }
+
+    /// Takes what the pretended host would refuse out of a request.
+    fn note_autostart(&self, request: &mut HostRequest) {
+        let mut autostarts = self.autostarts.lock().unwrap();
+        let (vm, autostart) = match request {
+            HostRequest::Core(CoreRequest::Apply { launch, autostart }) => (launch.vm, autostart),
+            HostRequest::Core(CoreRequest::SetAutostart { vm, autostart }) => (*vm, autostart),
+            _ => return,
+        };
+        if let Some(autostarts) = &mut *autostarts {
+            match autostart.take() {
+                Some(autostart) => autostarts.insert(vm, autostart),
+                None => autostarts.remove(&vm),
+            };
         }
     }
 
@@ -205,7 +233,7 @@ fn is_look(request: &HostRequest) -> bool {
 
 #[async_trait]
 impl HostEffects for TestHost {
-    async fn call(&self, request: HostRequest) -> HostResult {
+    async fn call(&self, mut request: HostRequest) -> HostResult {
         if is_look(&request) {
             self.looks.fetch_add(1, Ordering::SeqCst);
         }
@@ -232,6 +260,7 @@ impl HostEffects for TestHost {
             std::future::pending::<()>().await;
             unreachable!();
         }
+        self.note_autostart(&mut request);
         let mut reply = self.fake.call(request).await?;
         if let HostReply::Facts(facts) = &mut reply {
             facts.runtime = self.update.lock().unwrap().unwrap_or(facts.runtime);
@@ -285,6 +314,7 @@ impl World {
             holds: Mutex::default(),
             looks: AtomicU64::new(0),
             update: Mutex::default(),
+            autostarts: Mutex::default(),
         });
         let key = Arc::new(SoftwareKey::generate(&mut rand::rng()));
         Self {

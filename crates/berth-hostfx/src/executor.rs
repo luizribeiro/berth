@@ -121,6 +121,12 @@ impl<U: UnitManager> Executor<U> {
                 Ok(HostReply::Done)
             }
             CoreRequest::Forget { vm } => self.forget(&vm),
+            CoreRequest::SetAutostart { vm, autostart } => {
+                accounts::vm_owner(&self.paths, &vm)?;
+                self.check_autostart(autostart)?;
+                self.set_autostart(&vm, autostart)?;
+                Ok(HostReply::Done)
+            }
         }
     }
 

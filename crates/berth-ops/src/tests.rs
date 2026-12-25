@@ -620,6 +620,10 @@ fn operations_survive_storage() {
             define: define(),
         },
         VmOp::Reset { vm: vm(1) },
+        VmOp::Autostart {
+            vm: vm(1),
+            autostart: None,
+        },
     ] {
         let json = serde_json::to_string(&op).unwrap();
         assert_eq!(serde_json::from_str::<VmOp>(&json).unwrap(), op);

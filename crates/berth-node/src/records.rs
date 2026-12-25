@@ -219,14 +219,18 @@ impl VmRow {
         if done.op.kind() == OpKind::Delete && done.reached("stop", &StepState::Intent) {
             self.desired_power = DesiredPower::Stopped;
         }
+        let before = done.before.as_ref();
         let Some(define) = done.op.define() else {
+            if let (VmOp::Autostart { .. }, Some(before)) = (&done.op, before)
+                && !may_have_worked(VmOp::AUTOSTART, &done.journal)
+            {
+                self.go_back_to(before);
+            }
             return;
         };
-        let before = done.before.as_ref();
         match before.filter(|_| !may_have_worked("apply", &done.journal)) {
             Some(before) => {
-                self.definition = before.definition.clone();
-                self.signed = before.signed.clone();
+                self.go_back_to(before);
                 if !done.volumes_are_undone() {
                     self.drop.extend(&define.volumes);
                 }
@@ -238,6 +242,16 @@ impl VmRow {
         if done.reached("drop", &StepState::Done) {
             self.drop.retain(|own| !define.drop.contains(own));
         }
+    }
+
+    fn go_back_to(&mut self, before: &Before) {
+        self.definition = before.definition.clone();
+        self.signed = before.signed.clone();
+        // The definition has them again.
+        let used = self.definition.volumes();
+        let is_free = |own: &OwnVolume| !used.iter().any(|used| used.id == own.id);
+        self.unused.retain(is_free);
+        self.drop.retain(is_free);
     }
 
     pub fn holding(&self) -> Holding {

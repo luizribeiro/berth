@@ -50,6 +50,11 @@ pub enum CoreRequest {
     Forget {
         vm: VmId,
     },
+    /// Whether the VM starts with the host, without a new launch file.
+    SetAutostart {
+        vm: VmId,
+        autostart: Option<Autostart>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

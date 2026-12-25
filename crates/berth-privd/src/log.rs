@@ -82,6 +82,10 @@ fn describe_core(request: &CoreRequest) -> String {
         CoreRequest::ExitRecord { vm } => format!("exit-record vm={vm}"),
         CoreRequest::Relay { run } => format!("relay run={run}"),
         CoreRequest::Forget { vm } => format!("forget vm={vm}"),
+        CoreRequest::SetAutostart { vm, autostart } => {
+            let autostart = autostart.map_or_else(|| "no".into(), |a| a.order.to_string());
+            format!("set-autostart vm={vm} autostart={autostart}")
+        }
     }
 }
 

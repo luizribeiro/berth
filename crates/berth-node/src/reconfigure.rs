@@ -209,16 +209,21 @@ impl Node {
             return Err(locked(lock));
         }
 
-        let on_host = redefined && !row.definition.applied;
-        let (version, now) = (stored.version, self.deps.clock.now());
-        let begun = if on_host {
+        let autostart = row.spec().autostart;
+        let op = if redefined && !row.definition.applied {
             let is_down = unit.is_none();
             let define = Define {
                 undo: is_down && old.definition.applied,
                 drop: if is_down { row.to_drop() } else { Vec::new() },
                 ..row.definition.since(Some(&old.definition))
             };
-            let op = VmOp::Reconfigure { vm, define };
+            Some(VmOp::Reconfigure { vm, define })
+        } else {
+            let is_new = autostart != old.spec().autostart;
+            is_new.then_some(VmOp::Autostart { vm, autostart })
+        };
+        let (version, now) = (stored.version, self.deps.clock.now());
+        let begun = if let Some(op) = op {
             let before = Some(Before::of(old));
             let node = self.clone();
             let begun = self.begin(vm, Some(version), move |stored| {
@@ -273,7 +278,6 @@ impl Node {
             }
         }
         let hardware = !hardware_changes(&old.spec, &spec).is_empty();
-        let on_host = hardware || spec.autostart != old.spec.autostart;
         let expires = spec.ttl_seconds != old.spec.ttl_seconds;
         let volumes = self
             .existing_volumes(&spec, &row.project, Some(row.id))
@@ -282,8 +286,8 @@ impl Node {
         next.generation = Generation(old.generation.0 + 1);
         next.abi.clone_from(&old.abi);
         next.runtime = old.runtime;
-        next.applied = old.applied && !on_host;
-        if on_host {
+        next.applied = old.applied && !hardware;
+        if hardware {
             // One that never reached the host leaves its number free.
             next.launch = Generation(old.launch.0 + u64::from(old.applied));
             next.runtime = self.platform.runtime;

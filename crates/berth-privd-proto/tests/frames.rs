@@ -20,6 +20,11 @@ fn requests() -> Vec<HostRequest> {
         CoreRequest::AllocateUid { vm }.into(),
         CoreRequest::Unit { vm, verb }.into(),
         CoreRequest::Relay { run: true }.into(),
+        CoreRequest::SetAutostart {
+            vm,
+            autostart: None,
+        }
+        .into(),
         StorageRequest::PutPool {
             pool: pool.clone(),
             path: Some("/srv/vms".into()),

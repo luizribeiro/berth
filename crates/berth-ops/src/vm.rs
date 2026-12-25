@@ -76,9 +76,17 @@ pub enum VmOp {
     },
     /// A running VM uses the next generation from its next start.
     Reconfigure { vm: VmId, define: Define },
+    /// Only whether the VM starts with its host.
+    Autostart {
+        vm: VmId,
+        autostart: Option<Autostart>,
+    },
 }
 
 impl VmOp {
+    /// The only step of [`Self::Autostart`].
+    pub const AUTOSTART: &'static str = "autostart";
+
     pub const fn vm(&self) -> VmId {
         match self {
             Self::Create { vm, .. }
@@ -88,7 +96,8 @@ impl VmOp {
             | Self::Restart { vm, .. }
             | Self::Reset { vm }
             | Self::Delete { vm, .. }
-            | Self::Reconfigure { vm, .. } => *vm,
+            | Self::Reconfigure { vm, .. }
+            | Self::Autostart { vm, .. } => *vm,
         }
     }
 
@@ -101,7 +110,7 @@ impl VmOp {
             Self::Restart { .. } => OpKind::Restart,
             Self::Reset { .. } => OpKind::Reset,
             Self::Delete { .. } => OpKind::Delete,
-            Self::Reconfigure { .. } => OpKind::Reconfigure,
+            Self::Reconfigure { .. } | Self::Autostart { .. } => OpKind::Reconfigure,
         }
     }
 
@@ -112,7 +121,10 @@ impl VmOp {
             | Self::Clone { define, .. }
             | Self::Reconfigure { define, .. } => Some(define),
             Self::Start { define, .. } | Self::Restart { define, .. } => define.as_ref(),
-            Self::Stop { .. } | Self::Reset { .. } | Self::Delete { .. } => None,
+            Self::Stop { .. }
+            | Self::Reset { .. }
+            | Self::Delete { .. }
+            | Self::Autostart { .. } => None,
         }
     }
 
@@ -160,6 +172,11 @@ impl VmOp {
                 step("remove", calls(remove(*vm, volumes))),
             ],
             Self::Reconfigure { vm, define } => redefine(*vm, Some(define)),
+            Self::Autostart { vm, autostart } => {
+                let (vm, autostart) = (*vm, *autostart);
+                let set = CoreRequest::SetAutostart { vm, autostart };
+                vec![step(Self::AUTOSTART, calls([set.into()]))]
+            }
         }
     }
 }
