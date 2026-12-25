@@ -5,7 +5,7 @@ use async_trait::async_trait;
 use berth_auth::Signer as _;
 use berth_fleet_core::NodeAddr;
 use berth_host::{FakeEffects, HostEffects, PrivdClient, UserEffects};
-use berth_hostfx::{Bundle, Executor, Paths, ProcessEnv, Systemctl};
+use berth_hostfx::{Bundle, Executor, Paths, ProcessEnv, Systemctl, prepare_user};
 use berth_privd_proto::HostMode;
 use berth_service::{Backend, Deps, Late, NodeConfig, NodeIdentity, SystemClock};
 use berth_store::Store;
@@ -115,16 +115,28 @@ pub fn main(args: RunArgs) -> anyhow::Result<()> {
         .with_context(|| format!("reading {}", paths.node_config().display()))?;
     check_config(&config)?;
     let backend = args.backend.into();
-    let host = host(&paths, backend)?;
+    let (store, host) = open(&paths, backend)?;
     #[cfg(feature = "failpoints")]
     berth_service::failpoint::install(paths.state()).map_err(anyhow::Error::msg)?;
     tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()?
         .block_on(async {
-            run(paths, config, backend, host.clone()).await?;
+            run(paths, config, backend, store, host.clone()).await?;
             host.release().await.context("cleaning up")
         })
+}
+
+/// The store comes first, because it keeps a second daemon away, and that one must not touch the
+/// units of the first.
+fn open(paths: &Paths, backend: Backend) -> anyhow::Result<(Store, Arc<dyn HostEffects>)> {
+    check_database(paths)?;
+    if paths.mode() == HostMode::User {
+        prepare_user(paths)?;
+    }
+    let store = Store::open(&paths.database())
+        .with_context(|| format!("opening {}", paths.database().display()))?;
+    Ok((store, host(paths, backend)?))
 }
 
 /// The only choice of how this process changes the host.
@@ -185,12 +197,9 @@ async fn run(
     paths: Paths,
     config: NodeConfig,
     backend: Backend,
+    store: Store,
     host: Arc<dyn HostEffects>,
 ) -> anyhow::Result<()> {
-    check_database(&paths)?;
-    // Also keeps a second daemon away from this state.
-    let store = Store::open(&paths.database())
-        .with_context(|| format!("opening {}", paths.database().display()))?;
     let keys = keys::load_or_create(&paths)?;
     let deps = Deps {
         store,
@@ -261,6 +270,8 @@ fn host_name() -> Name {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
     use super::*;
 
     #[test]
@@ -307,6 +318,28 @@ mod tests {
         setrlimit(Resource::Nofile, low).unwrap();
         allow_many_files();
         assert_eq!(getrlimit(Resource::Nofile).current, maximum);
+    }
+
+    #[test]
+    fn a_second_daemon_changes_nothing_of_the_first() {
+        // The paths of sockets are limited, so it cannot be wherever TMPDIR points.
+        let dir = tempfile::tempdir_in("/tmp").unwrap();
+        let env = [("HOME", "h"), ("XDG_RUNTIME_DIR", "r")].map(|(name, place)| {
+            let place = dir.path().join(place);
+            (name.to_owned(), place.to_str().unwrap().to_owned())
+        });
+        let paths = Paths::new(HostMode::User, None, &BTreeMap::from(env)).unwrap();
+        let _first = open(&paths, Backend::Fake).unwrap();
+        // What the fake host puts there at its start.
+        let program = paths.daemon().join("qemu");
+        std::fs::write(&program, "of the first").unwrap();
+        let error = open(&paths, Backend::Fake).err().unwrap();
+        let in_use = error.downcast_ref::<berth_store::StoreError>();
+        assert!(
+            matches!(in_use, Some(berth_store::StoreError::InUse)),
+            "{error:#}"
+        );
+        assert_eq!(std::fs::read_to_string(&program).unwrap(), "of the first");
     }
 
     #[test]
