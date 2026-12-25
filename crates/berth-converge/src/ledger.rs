@@ -23,6 +23,9 @@ pub struct Declared {
     pub project: Name,
     pub name: Name,
     pub on_remove: OnRemove,
+    /// Of a VM, once it is there. Somebody else can delete it and make another one of that name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -70,9 +73,12 @@ impl Ledger {
                 project: vm.project.clone(),
                 name: name.clone(),
                 on_remove: vm.on_remove,
+                id: None,
             };
-            self.known.vms.retain(|old| !old.is(&new));
-            self.known.vms.push(new);
+            match self.known.vms.iter_mut().find(|old| old.is(&new)) {
+                Some(old) => old.on_remove = new.on_remove,
+                None => self.known.vms.push(new),
+            }
         }
         // The entry may be about another volume of that name. If it is about this one, the volume
         // must not go as an earlier entry said, even if this manifest gets no further than here.
@@ -96,9 +102,26 @@ impl Ledger {
         vms.filter(|old| !is_declared(old)).cloned().collect()
     }
 
-    pub fn has_vm(&self, project: &Name, name: &Name) -> bool {
+    pub fn has_vm(&self, vm: &Metadata) -> bool {
         let mut vms = self.known.vms.iter();
-        vms.any(|old| (&old.project, &old.name) == (project, name))
+        vms.any(|old| {
+            (Some(&old.project), &old.name) == (vm.project.as_ref(), &vm.name) && old.can_be(vm)
+        })
+    }
+
+    /// Remembers which VM the entry is about, or with `None` that this is open.
+    pub fn identify_vm(
+        &mut self,
+        project: &Name,
+        name: &Name,
+        id: Option<&str>,
+    ) -> Result<(), LedgerError> {
+        let mut vms = self.known.vms.iter_mut();
+        match vms.find(|old| (&old.project, &old.name) == (project, name)) {
+            Some(known) if known.id.as_deref() != id => known.id = id.map(ToOwned::to_owned),
+            _ => return Ok(()),
+        }
+        self.save()
     }
 
     pub fn forget_vm(&mut self, vm: &Declared) -> Result<(), LedgerError> {
@@ -132,6 +155,7 @@ impl Ledger {
             project: project.clone(),
             name: volume.name.clone(),
             on_remove,
+            id: None,
         };
         self.known.volumes.insert(volume.id.clone(), new);
         self.save()
@@ -157,6 +181,11 @@ impl Ledger {
 }
 
 impl Declared {
+    /// Whether the entry can have been about this one of the VMs that have its name.
+    pub fn can_be(&self, vm: &Metadata) -> bool {
+        self.id.as_ref().is_none_or(|id| *id == vm.id)
+    }
+
     fn is(&self, other: &Self) -> bool {
         (&self.project, &self.name) == (&other.project, &other.name)
     }
@@ -196,7 +225,6 @@ mod tests {
         let removed = open().removed_vms(&nothing);
         assert_eq!(removed.len(), 1);
         assert_eq!(removed[0].on_remove, OnRemove::DeleteData);
-        assert!(open().has_vm(&removed[0].project, &removed[0].name));
 
         // The same name in another project is another VM.
         let moved = vm(json!({ "spec": {}, "project": "lab" }));

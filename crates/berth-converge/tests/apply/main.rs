@@ -861,6 +861,56 @@ async fn the_last_wish_of_a_volume_is_not_that_of_another_one() {
     assert!(cellar.node.has(path));
 }
 
+/// The same for the disks of a VM.
+#[tokio::test]
+async fn the_last_wish_of_a_vm_is_not_that_of_another_one() {
+    let path = "/v1/vms/web";
+    let vm = |on_remove: &str| json!({ "vms": { "web": { "spec": {}, "onRemove": on_remove } } });
+    let bench = Bench::new();
+    let elsewhere = tempfile::tempdir().unwrap();
+    let another_machine = ApplyOptions {
+        state_dir: Some(elsewhere.path().to_owned()),
+        ..bench.options()
+    };
+
+    bench.apply(&vm("deleteData")).await;
+    let old = bench.node.id(path);
+    bench.node.state().objects.remove(path);
+    let made = bench.try_apply(&vm("keepData"), &another_machine).await;
+    assert!(made.unwrap().changed());
+    assert_ne!(bench.node.id(path), old);
+
+    let preview = ApplyOptions {
+        dry_run: true,
+        ..bench.options()
+    };
+    for options in [preview, bench.options()] {
+        let report = bench.try_apply(&json!({}), &options).await.unwrap();
+        assert!(!report.changed(), "{report}");
+        let [object] = &report.objects[..] else {
+            panic!("{report}");
+        };
+        assert!(matches!(object.outcome, Outcome::Kept(_)), "{report}");
+    }
+    assert!(bench.node.has(path));
+}
+
+#[tokio::test]
+async fn a_vm_that_was_made_again_goes_even_if_the_reply_got_lost() {
+    let path = "/v1/vms/web";
+    let manifest = json!({ "vms": { "web": { "spec": {} } } });
+    let bench = Bench::new();
+    bench.apply(&manifest).await;
+    bench.node.state().objects.remove(path);
+    bench.node.state().lose = Some("POST /v1/vms".into());
+    assert!(bench.apply(&manifest).await.failed());
+    assert!(bench.node.has(path));
+
+    let report = bench.apply(&json!({})).await;
+    assert!(!report.failed(), "{report}");
+    assert!(!bench.node.has(path));
+}
+
 /// A run can end anywhere, for example because the disk is full or the power fails.
 #[tokio::test]
 async fn a_volume_that_should_stay_is_safe_before_anything_else_is_done() {

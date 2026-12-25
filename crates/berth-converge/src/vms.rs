@@ -32,6 +32,13 @@ fn completed(vm: &Vm) -> Option<Completed> {
     })
 }
 
+struct Applied {
+    outcome: Outcome,
+    operation: Option<Operation>,
+    /// `None` if a dry run would have made it.
+    vm: Option<Metadata>,
+}
+
 /// The VM as a node would show it with the entry, as far as that can be told from here.
 fn expected(before: &Vm, entry: &VmEntry) -> Vm {
     let mut vm = before.clone();
@@ -66,16 +73,25 @@ fn changes(before: &Vm, after: &Vm) -> Vec<String> {
 impl Run<'_> {
     pub(crate) async fn vms(&mut self, vms: &BTreeMap<Name, VmEntry>) {
         let mut started = Vec::new();
-        for (name, vm) in vms {
-            let outcome = match self.vm(name, vm).await {
-                Ok((outcome, operation)) => {
+        for (name, entry) in vms {
+            let outcome = match self.vm(name, entry).await {
+                Ok(Applied {
+                    outcome,
+                    operation,
+                    vm,
+                }) => {
+                    if let Some(made) = vm {
+                        self.note(|ledger| {
+                            ledger.identify_vm(&entry.project, name, Some(&made.id))
+                        });
+                    }
                     started
                         .extend(operation.map(|operation| (self.report.objects.len(), operation)));
                     Ok(outcome)
                 }
                 Err(error) => Err(error),
             };
-            self.record_object(format!("vms.{name}"), Some(vm.project.clone()), outcome);
+            self.record_object(format!("vms.{name}"), Some(entry.project.clone()), outcome);
         }
         // Only now, so that the VMs of one manifest start together.
         for (index, operation) in started {
@@ -102,11 +118,7 @@ impl Run<'_> {
 
     /// Replaces the VM that this manager made under the name, wherever it runs. Only a clear
     /// answer that there is none leads to a new one: a node that is down may well have it.
-    async fn vm(
-        &self,
-        name: &Name,
-        entry: &VmEntry,
-    ) -> Result<(Outcome, Option<Operation>), ClientError> {
+    async fn vm(&mut self, name: &Name, entry: &VmEntry) -> Result<Applied, ClientError> {
         let put = async |dry_run| {
             let query = PutQuery {
                 project: Some(entry.project.clone()),
@@ -130,7 +142,11 @@ impl Run<'_> {
                     }
                     Ok(before) if self.lacks => {
                         let fields = changes(&before, &expected(&before, entry));
-                        Ok((Outcome::Updated { fields }, None))
+                        Ok(Applied {
+                            outcome: Outcome::Updated { fields },
+                            operation: None,
+                            vm: Some(before.metadata),
+                        })
                     }
                     found => found.and(Err(error)),
                 };
@@ -145,14 +161,16 @@ impl Run<'_> {
                 applied = put(false).await?;
             }
         }
-        let status = &applied.object.status;
+        let Vm {
+            metadata, status, ..
+        } = &applied.object;
         // A VM that is stopped gets its new shape when somebody starts it.
         let waits =
             !status.pending_restart.is_empty() && status.desired_power == DesiredPower::Running;
         if waits && fields.is_empty() {
             fields.clone_from(&status.pending_restart);
         }
-        Ok(match entry.restart {
+        let (outcome, operation) = match entry.restart {
             // A creation that failed late leaves such a VM, and nothing about it is different.
             _ if !waits
                 && status.phase == VmPhase::Failed
@@ -189,6 +207,11 @@ impl Run<'_> {
                 (Outcome::Restarted { fields }, operation)
             }
             RestartPolicy::Report => (Outcome::RestartRequired { fields }, None),
+        };
+        Ok(Applied {
+            outcome,
+            operation,
+            vm: Some(metadata.clone()),
         })
     }
 
@@ -200,14 +223,17 @@ impl Run<'_> {
             .await
     }
 
-    async fn create(
-        &self,
-        name: &Name,
-        entry: &VmEntry,
-    ) -> Result<(Outcome, Option<Operation>), ClientError> {
+    async fn create(&mut self, name: &Name, entry: &VmEntry) -> Result<Applied, ClientError> {
         if self.options.dry_run {
-            return Ok((Outcome::Created, None));
+            return Ok(Applied {
+                outcome: Outcome::Created,
+                operation: None,
+                vm: None,
+            });
         }
+        // This can end before the new id is known. The old one would then say that the new VM is
+        // somebody else's.
+        self.note(|ledger| ledger.identify_vm(&entry.project, name, None));
         let create = CreateVm {
             id: None,
             name: name.clone(),
@@ -224,7 +250,11 @@ impl Run<'_> {
         });
         let created = created.await?;
         failpoint::after_create();
-        Ok((Outcome::Created, Some(created.operation)))
+        Ok(Applied {
+            outcome: Outcome::Created,
+            operation: Some(created.operation),
+            vm: Some(created.vm.metadata),
+        })
     }
 
     pub(crate) async fn prune_vms(&mut self, manifest: &Manifest) {
@@ -234,8 +264,13 @@ impl Run<'_> {
         for vm in ledger.removed_vms(manifest) {
             let outcome = match self.show(&vm.name, &vm.project).await {
                 Err(error) if is_code(&error, ProblemCode::NotFound) => None,
-                // Somebody took it over, so it is no longer ours to remove.
-                Ok(found) if found.metadata.managed_by.as_ref() != Some(&self.manager) => None,
+                // Somebody took it over, or made another one, so it is not ours to remove.
+                Ok(found)
+                    if found.metadata.managed_by.as_ref() != Some(&self.manager)
+                        || !vm.can_be(&found.metadata) =>
+                {
+                    None
+                }
                 Ok(found) => match self.remove_vm(&vm, found).await {
                     // Something else may have deleted it in the meantime.
                     Err(error) if is_code(&error, ProblemCode::NotFound) => {
@@ -283,7 +318,7 @@ impl Run<'_> {
                 Ok(false) => {
                     let entry = manifest.vms.get(name);
                     let declared = entry.is_some_and(|entry| entry.project == *project);
-                    let is_known = |ledger: &crate::ledger::Ledger| ledger.has_vm(project, name);
+                    let is_known = |ledger: &crate::ledger::Ledger| ledger.has_vm(metadata);
                     if declared || self.ledger.as_ref().is_some_and(is_known) {
                         continue;
                     }
