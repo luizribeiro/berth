@@ -5,12 +5,20 @@ use std::{
     time::{Duration, Instant},
 };
 
-use nix::sys::socket::{VsockAddr, getpeername};
+use nix::sys::socket::{
+    AddressFamily, SockFlag, SockType, VsockAddr, connect as start_connect, getpeername, socket,
+};
 use rustix::net::{SocketFlags, accept_with};
-use tokio::{io::Interest, net::UnixStream, task::yield_now};
+use tokio::{
+    io::Interest,
+    net::UnixStream,
+    task::yield_now,
+    time::{error::Elapsed, timeout},
+};
 
 /// `VMADDR_CID_HOST`. The kernel stamps the address of a peer, so nothing in the guest can claim it.
 const HOST_CID: u32 = 2;
+const CONNECT_TIME: Duration = Duration::from_secs(5);
 /// Between two lines in the log about refused connections, which any user of the guest can cause.
 const LOG_INTERVAL: Duration = Duration::from_secs(60);
 
@@ -63,6 +71,27 @@ fn is_due(logged: Option<Instant>, now: Instant) -> bool {
 
 fn is_host(peer: &VsockAddr) -> bool {
     peer.cid() == HOST_CID
+}
+
+pub async fn connect_to_host(port: u32) -> io::Result<UnixStream> {
+    let socket = socket(
+        AddressFamily::Vsock,
+        SockType::Stream,
+        SockFlag::SOCK_CLOEXEC | SockFlag::SOCK_NONBLOCK,
+        None,
+    )?;
+    match start_connect(socket.as_raw_fd(), &VsockAddr::new(HOST_CID, port)) {
+        Ok(()) | Err(nix::Error::EINPROGRESS) => {}
+        Err(error) => return Err(error.into()),
+    }
+    let stream = UnixStream::from_std(socket.into())?;
+    timeout(CONNECT_TIME, stream.writable())
+        .await
+        .map_err(|_: Elapsed| io::ErrorKind::TimedOut)??;
+    match stream.take_error()? {
+        Some(error) => Err(error),
+        None => Ok(stream),
+    }
 }
 
 #[cfg(test)]

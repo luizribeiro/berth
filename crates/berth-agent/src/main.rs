@@ -4,6 +4,7 @@ mod accounts;
 mod connect;
 mod control;
 mod exec;
+mod guest_api;
 mod metadata;
 mod report;
 mod sockets;
@@ -45,6 +46,7 @@ async fn run() -> anyhow::Result<()> {
             metadata.clone()
         )),
         serve(sockets.stream, "stream", stream::serve),
+        guest_api::serve(sockets.guest_api),
     );
     Ok(())
 }
@@ -63,11 +65,13 @@ where
                     }
                 });
             }
-            Err(error) => {
-                eprintln!("cannot accept on the {name} socket: {error}");
-                // Without a pause, an agent that is out of descriptors would spin.
-                sleep(Duration::from_millis(200)).await;
-            }
+            Err(error) => back_off(name, &error).await,
         }
     }
+}
+
+/// Without a pause, an agent that is out of descriptors would spin.
+async fn back_off(name: &str, error: &io::Error) {
+    eprintln!("cannot accept on the {name} socket: {error}");
+    sleep(Duration::from_millis(200)).await;
 }
