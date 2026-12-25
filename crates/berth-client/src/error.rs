@@ -23,7 +23,7 @@ pub enum ClientError {
     /// Nothing was changed.
     #[error("the connection was lost: {0}")]
     Lost(String),
-    /// Nothing was changed.
+    /// A request that has not begun to change anything, or an operation that still goes on.
     #[error("no answer in time")]
     Timeout,
     #[error(transparent)]
@@ -38,6 +38,19 @@ impl ClientError {
         match self {
             Self::Api(problem) => Some(problem),
             _ => None,
+        }
+    }
+
+    /// Whether the other side knows who asks, or asks who it is, and says no.
+    pub fn is_denied(&self) -> bool {
+        match self {
+            // A key that is unknown or revoked does not get as far as a request.
+            Self::Dial(DialError::NotAdmitted(_)) => true,
+            Self::Api(problem) => matches!(
+                problem.code,
+                ProblemCode::Unauthenticated | ProblemCode::ProofStale | ProblemCode::Forbidden
+            ),
+            _ => false,
         }
     }
 
@@ -67,5 +80,20 @@ impl From<UpgradeError> for ClientError {
             UpgradeError::Http(error) => Self::Lost(error.to_string()),
             UpgradeError::Handshake(why) => Self::Reply(why.to_owned()),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_key_that_is_not_let_in_is_denied() {
+        let refused = DialError::NotAdmitted("revoked".into());
+        assert!(ClientError::from(refused).is_denied());
+        assert!(!ClientError::from(DialError::Timeout).is_denied());
+        let api = |code| ClientError::from(Problem::new(code, "no"));
+        assert!(api(ProblemCode::Forbidden).is_denied());
+        assert!(!api(ProblemCode::NotFound).is_denied());
     }
 }
