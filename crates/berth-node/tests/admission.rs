@@ -24,7 +24,8 @@ use berth_service::{
 use berth_spec::{CompleteSpec, VmPhase};
 use berth_store::Tx;
 use berth_types::{
-    Bytes64, GiB, Incarnation, Labels, LeaseId, MiB, Millis, SettingOrigin, UnixMillis, VmId, VmRef,
+    Bytes64, GiB, Incarnation, Labels, LeaseId, MiB, Millis, Name, SettingOrigin, UnixMillis, VmId,
+    VmRef,
 };
 use serde_json::json;
 
@@ -185,6 +186,8 @@ async fn nobody_gets_what_the_host_does_not_have() {
     let node = world.boot().await;
     let advert = node.admission.advert().await.unwrap();
     let facts = advert.peek_unverified().unwrap().facts().unwrap();
+    let default = &facts.storage[&Name::default_storage()];
+    assert_eq!(facts.free.disk, default.free);
     let most = facts.capacity.memory.0;
     let half = json!({ "memory": { "mib": most / 2 + 1 } });
     node.create("first", half.clone()).await;

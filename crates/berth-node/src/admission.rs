@@ -581,11 +581,11 @@ impl Admission for Handle {
             let mut state = self.state();
             state.last_advert = now.0.max(state.last_advert + 1);
             let mut free = state.ledger.free(self.deps.clock.monotonic());
+            // The ledger knows how much VMs may still write, and the host how much others have written.
             if let Some(default) = storage.get_mut(&Name::default_storage()) {
-                *default = (*default).min(free.disk);
+                free.disk = free.disk.min(*default);
+                *default = free.disk;
             }
-            // The largest pool, because each disk is compared with its own pool as well.
-            free.disk = storage.values().max().copied().unwrap_or_default();
             let pools = storage.into_iter();
             let facts = AdvertFacts {
                 version: env!("CARGO_PKG_VERSION").into(),

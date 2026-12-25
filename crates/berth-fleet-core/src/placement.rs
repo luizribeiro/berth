@@ -18,6 +18,7 @@ use crate::{AdvertFacts, NodeRecord, Roster};
 pub struct Capacity {
     pub vcpus: u32,
     pub memory: MiB,
+    /// In the storage pool `default`. Every other pool is counted by itself.
     pub disk: GiB,
 }
 
@@ -80,7 +81,7 @@ pub fn requirements(spec: &CompleteSpec, images: &BTreeMap<ImageRef, ImageFacts>
         capacity: Capacity {
             vcpus: spec.vcpus().into(),
             memory: spec.memory(),
-            disk: storage.values().copied().fold(GiB(0), GiB::saturating_add),
+            disk: (storage.get(&Name::default_storage()).copied()).unwrap_or_default(),
         },
         images: wanted,
         storage,
@@ -301,7 +302,6 @@ fn shortages(requirements: &Requirements, facts: &AdvertFacts) -> Vec<String> {
     let mut reasons = vec![
         short("vCPUs", needed.vcpus.into(), free.vcpus.into()),
         short("MiB of memory", needed.memory.0, free.memory.0),
-        short("GiB of disk", needed.disk.0, free.disk.0),
     ];
     reasons.extend(requirements.storage.iter().map(
         |(pool, needed)| match facts.storage.get(pool) {
@@ -331,15 +331,19 @@ fn score(
     record: &NodeRecord,
 ) -> ScoredNode {
     let (needed, free, all) = (&requirements.capacity, &facts.free, &facts.capacity);
-    let taken: [(u64, u64, u64); 3] = [
+    // Nobody says how large the other pools are, so all are measured by the size of the default one.
+    let pools = requirements.storage.iter().map(|(pool, needed)| {
+        let there = facts.storage.get(pool).copied().unwrap_or_default();
+        (needed.0, there.free.0, all.disk.0)
+    });
+    let taken: [(u64, u64, u64); 2] = [
         (needed.vcpus.into(), free.vcpus.into(), all.vcpus.into()),
         (needed.memory.0, free.memory.0, all.memory.0),
-        (needed.disk.0, free.disk.0, all.disk.0),
     ];
-    // A full disk says nothing about a VM that needs none.
-    let left = (taken.iter())
+    // A full pool says nothing about a VM that needs nothing there.
+    let left = (taken.into_iter().chain(pools))
         .filter(|(needed, ..)| *needed > 0)
-        .map(|(needed, free, all)| per_mille(free - needed, *all))
+        .map(|(needed, free, all)| per_mille(free - needed, all))
         .min()
         .unwrap_or(FULL);
     let headroom = match placement.prefer.strategy {
@@ -388,7 +392,7 @@ mod tests {
 
     use super::*;
     use crate::{
-        RosterOp,
+        PoolFacts, RosterOp,
         testing::{self, ATTIC, CELLAR, HOME, Lab, NOBODY, capacity, facts, name, node, pool},
     };
 
@@ -488,7 +492,7 @@ mod tests {
             &images,
         );
         assert_eq!(needs.needs.arch, Some(Arch::Aarch64));
-        assert_eq!(needs.capacity, capacity(4, 1024, 15));
+        assert_eq!(needs.capacity, capacity(4, 1024, 10));
         let storage: Vec<_> = (needs.storage.iter())
             .map(|(pool, needed)| (pool.as_str(), needed.0))
             .collect();
@@ -547,15 +551,11 @@ mod tests {
     #[test]
     fn a_node_that_lacks_something_is_rejected_with_the_reason() {
         type Bend = fn(&mut AdvertFacts);
-        let table: [(Bend, &str); 7] = [
+        let table: [(Bend, &str); 6] = [
             (|a| a.free.vcpus = 1, "needs 2 vCPUs and has 1 free"),
             (
                 |a| a.free.memory = MiB(2047),
                 "needs 2048 MiB of memory and has 2047 free",
-            ),
-            (
-                |a| a.free.disk = GiB(9),
-                "needs 10 GiB of disk and has 9 free",
             ),
             (
                 |a| a.storage = pool(9),
@@ -603,6 +603,37 @@ mod tests {
             ..candidate(ATTIC)
         });
         assert_eq!(exact.chosen[0].headroom, 0);
+    }
+
+    #[test]
+    fn each_disk_needs_space_in_its_own_pool_only() {
+        let disk = |pool: &str| json!({ "source": "blank", "size": 60, "storage": pool });
+        let two = json!({ "disks": { "root": disk("default"), "data": disk("fast") } });
+        let two = requirements(&spec(two), &BTreeMap::new());
+        let lab = lab();
+        let on = |default: u64, fast: u64| {
+            let mut candidate = candidate(ATTIC);
+            let facts = candidate.facts.as_mut().unwrap();
+            facts.free.disk = GiB(default);
+            facts.storage = [("default", default), ("fast", fast)]
+                .map(|(pool, free)| (name(pool), PoolFacts { free: GiB(free) }))
+                .into();
+            decide(&two, &placement(json!({})), &[candidate], lab.roster())
+        };
+        assert_eq!(on(100, 100).chosen[0].headroom, 400);
+        assert_eq!(on(100, 80).chosen[0].headroom, 200);
+        for (full, reason) in [
+            (
+                on(59, 4000),
+                "needs 60 GiB in the storage pool default and has 59 free",
+            ),
+            (
+                on(4000, 59),
+                "needs 60 GiB in the storage pool fast and has 59 free",
+            ),
+        ] {
+            assert_eq!(full.rejected[0].reasons, [reason]);
+        }
     }
 
     #[test]
@@ -717,6 +748,7 @@ mod tests {
         let mut attic = candidate(ATTIC);
         let facts = attic.facts.as_mut().unwrap();
         facts.free = capacity(6, 6144, 90);
+        facts.storage = pool(90);
         facts.offers[0].caps.remove(&Cap::VmGenId);
         attic.rtt = Some(Millis(25));
         attic.recent_failures = 2;
@@ -742,7 +774,7 @@ mod tests {
         diskless.capacity.disk = GiB(0);
         diskless.storage.clear();
         let facts = attic.facts.as_mut().unwrap();
-        (facts.free.memory, facts.free.disk) = (MiB(8192), GiB(0));
+        (facts.free, facts.storage) = (capacity(8, 8192, 0), pool(0));
         let decision = decide(&diskless, &placement(json!({})), &[attic], lab.roster());
         assert_eq!(decision.chosen[0].headroom, 750);
     }
@@ -756,6 +788,7 @@ mod tests {
             let mut facts = AdvertFacts {
                 free: capacity(free.0, free.1, free.2),
                 capacity: capacity(all.0, all.1, all.2),
+                storage: pool(free.2),
                 ..facts()
             };
             if cached {
