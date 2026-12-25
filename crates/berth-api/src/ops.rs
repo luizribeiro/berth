@@ -535,7 +535,7 @@ ops! {
 
     FLEET_JOIN: "fleet.join" Post "/v1/fleet/join"
         (NoPath, NoQuery, JoinFleet) -> Fleet
-        [NodeModify, Fleet, Never, Local] { auth: AuthKind::LocalAdmin }
+        [NodeModify, Node, Never, Local] { auth: AuthKind::LocalAdmin }
         "Move this node into the fleet that issued an invite";
 
     INVITE_LIST: "invite.list" Get "/v1/fleet/invites"

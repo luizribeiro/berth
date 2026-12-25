@@ -9552,7 +9552,7 @@
         "x-berth-guest": "never",
         "x-berth-privilege": "node.modify",
         "x-berth-runs-on": "any",
-        "x-berth-target": "fleet"
+        "x-berth-target": "node"
       }
     },
     "/v1/fleet/relays": {

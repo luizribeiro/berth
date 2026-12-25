@@ -3,7 +3,7 @@ use berth_api::{
     InvitePath, JoinFleet, List, ListQuery, NamePath, NoBody, NoPath, NoQuery, Problem, PutQuery,
     PutRequest, Relay, RelaySpec, RosterHead, RosterPage, RosterQuery, Verdict, ops,
 };
-use berth_auth::{AllowReason, ObjectRef, Target};
+use berth_auth::{AllowReason, NodeRef, ObjectRef, Target};
 use berth_fleet_core::InviteKind;
 use berth_transport::PeerIdentity;
 
@@ -93,8 +93,11 @@ async fn claim(call: Call, _: NoPath, _: NoQuery, claim: ClaimFleet) -> Result<F
 }
 
 async fn join(call: Call, _: NoPath, _: NoQuery, join: JoinFleet) -> Result<Fleet, Problem> {
-    let permit = call.permit(&Target::fleet(), Also::NOTHING).await?;
-    call.deps().late.fleet()?.join(&permit, join).await
+    let fleet = call.deps().late.fleet()?;
+    // Not the fleet, where the administrator of a node that was removed has no rights.
+    let target = fleet.node_target(&NodeRef::Id(call.me())).await?;
+    let permit = call.permit(&target, Also::NOTHING).await?;
+    fleet.join(&permit, join).await
 }
 
 async fn invites(call: Call, _: NoPath, _: NoQuery, _: NoBody) -> Result<List<Invite>, Problem> {
