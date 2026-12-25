@@ -75,6 +75,21 @@ fn plan() -> Value {
 fn object(kind: &str) -> Option<Value> {
     Some(match kind {
         "vm" => vm(),
+        "volume" => resource(
+            kind,
+            "data",
+            json!({ "size": 10 }),
+            json!({
+                "id": "018bcfe5-6800-7000-8000-000000000003", "node": NODE,
+                "attachedTo": null, "allocated": 4096,
+            }),
+        ),
+        "storage" => resource(
+            "storagePool",
+            "default",
+            json!({ "path": null }),
+            json!({ "node": NODE, "total": 3, "used": 1, "free": 2 }),
+        ),
         _ => return None,
     })
 }

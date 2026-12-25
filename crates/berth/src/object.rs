@@ -2,7 +2,11 @@
 
 use std::path::PathBuf;
 
-use berth_api::{Applied, MAX_JSON_BODY, PutQuery, Resource};
+use berth_api::{
+    Applied, DeleteQuery, List, ListQuery, MAX_JSON_BODY, NoBody, NoPath, NoQuery, Op, PathParams,
+    Payload, ProblemCode, ProjectQuery, PutKey, PutQuery, PutRequest, Resource,
+};
+use berth_client::{Client, ClientError};
 use berth_types::{LabelKey, Labels, Name};
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
@@ -10,9 +14,58 @@ use similar::TextDiff;
 
 use crate::{
     app::App,
-    output,
+    output::{self, Row},
     parse::{self, LabelOptions},
 };
+
+/// The operations of one kind of object. `P` is its path, `G` the query that shows one, and `B`
+/// the body that writes one.
+pub struct Kind<P, G, S, T, B> {
+    pub name: &'static str,
+    pub list: Op<NoPath, ListQuery, NoBody, List<Resource<S, T>>>,
+    pub get: Op<P, G, NoBody, Resource<S, T>>,
+    pub put: Op<P, PutQuery, B, Applied<Resource<S, T>>>,
+    pub delete: Op<P, DeleteQuery, NoBody, NoBody>,
+}
+
+/// The query that shows one object. Only some kinds are in a project.
+pub trait GetQuery: Serialize {
+    fn within(project: Option<Name>) -> Self;
+}
+
+impl GetQuery for NoQuery {
+    fn within(_: Option<Name>) -> Self {
+        Self {}
+    }
+}
+
+impl GetQuery for ProjectQuery {
+    fn within(project: Option<Name>) -> Self {
+        Self { project }
+    }
+}
+
+/// The body that writes an object.
+pub trait Body<S> {
+    fn of(labels: Labels, spec: S) -> Self;
+}
+
+impl<S> Body<S> for PutRequest<S> {
+    fn of(labels: Labels, spec: S) -> Self {
+        Self { labels, spec }
+    }
+}
+
+/// For changes that leave the key as it is, which need no approval.
+impl<S> Body<S> for PutKey<S> {
+    fn of(labels: Labels, spec: S) -> Self {
+        Self {
+            labels,
+            spec,
+            binding: None,
+        }
+    }
+}
 
 #[derive(Clone, Debug, Default, clap::Args)]
 #[command(next_help_heading = "Options for every change")]
@@ -70,6 +123,147 @@ impl SpecFile {
         path.map(|path| parse::json_file(path, MAX_JSON_BODY as u64))
             .transpose()
     }
+}
+
+#[derive(Clone, Debug, Default, clap::Args)]
+pub struct DeleteOptions {
+    /// Check that it can be deleted, and delete nothing.
+    #[arg(long)]
+    pub dry_run: bool,
+    /// Delete it even if something else manages it, such as a Nix configuration.
+    #[arg(long)]
+    pub force: bool,
+}
+
+/// `None` when the object does not exist.
+pub fn optional<T>(result: Result<T, ClientError>) -> Result<Option<T>, ClientError> {
+    match result {
+        Ok(value) => Ok(Some(value)),
+        Err(error) => match error.problem() {
+            Some(problem) if problem.code == ProblemCode::NotFound => Ok(None),
+            _ => Err(error),
+        },
+    }
+}
+
+impl<P, G, S, T, B> Kind<P, G, S, T, B>
+where
+    P: PathParams,
+    G: GetQuery,
+    S: Serialize,
+    T: Serialize,
+    Resource<S, T>: Payload + DeserializeOwned,
+{
+    pub async fn list(&self, app: &App, query: ListQuery) -> anyhow::Result<()>
+    where
+        Resource<S, T>: Row,
+        List<Resource<S, T>>: Payload + DeserializeOwned,
+    {
+        let client = app.client().await?;
+        let list = client.call(&self.list, NoPath {}, query, NoBody).await?;
+        output::list(&list, app.format())
+    }
+
+    pub async fn get(
+        &self,
+        client: &Client,
+        path: P,
+        project: Option<Name>,
+    ) -> Result<Resource<S, T>, ClientError> {
+        client
+            .call(&self.get, path, G::within(project), NoBody)
+            .await
+    }
+
+    pub async fn show(&self, app: &App, path: P, project: Option<Name>) -> anyhow::Result<()> {
+        let client = app.client().await?;
+        output::object(&self.get(&client, path, project).await?, app.format())
+    }
+
+    pub async fn delete(
+        &self,
+        app: &App,
+        path: P,
+        project: Option<Name>,
+        options: &DeleteOptions,
+    ) -> anyhow::Result<()> {
+        let which = identity(&path);
+        let query = DeleteQuery {
+            project,
+            dry_run: options.dry_run,
+            force: options.force,
+        };
+        let client = app.client().await?;
+        client.call(&self.delete, path, query, NoBody).await?;
+        deleted(app, self.name, &which, options.dry_run)
+    }
+
+    /// Reads the object, lets `edit` change it, and writes it back unless somebody else wrote it
+    /// in the meantime. `edit` gets `None` when there is no such object yet. The API cannot say
+    /// "only if there is none", so an object that appears just then is replaced.
+    pub async fn change<E>(
+        &self,
+        app: &App,
+        path: P,
+        project: Option<Name>,
+        write: &Write,
+        edit: E,
+    ) -> anyhow::Result<()>
+    where
+        P: Clone,
+        S: Clone,
+        B: Body<S> + Payload + Serialize,
+        Applied<Resource<S, T>>: Payload + DeserializeOwned,
+        E: FnOnce(Option<S>) -> anyhow::Result<S>,
+    {
+        let client = app.client().await?;
+        let current = optional(self.get(&client, path.clone(), project.clone()).await)?;
+        let spec = edit(current.as_ref().map(|current| current.spec.clone()))?;
+        let (which, body) = (
+            identity(&path),
+            B::of(write.relabel(current.as_ref()), spec),
+        );
+        let applied = self.store(&client, path, project, write, current.as_ref(), body);
+        let applied = applied.await?;
+        report(app, self.name, &which, current.as_ref(), &applied, write)
+    }
+
+    /// Writes an object, and fails if it is not `current` any more.
+    pub async fn store(
+        &self,
+        client: &Client,
+        path: P,
+        project: Option<Name>,
+        write: &Write,
+        current: Option<&Resource<S, T>>,
+        body: B,
+    ) -> Result<Applied<Resource<S, T>>, ClientError>
+    where
+        B: Payload + Serialize,
+        Applied<Resource<S, T>>: Payload + DeserializeOwned,
+    {
+        let writer = match current {
+            Some(current) => client.if_match(&current.metadata.resource_version)?,
+            None => client.clone(),
+        };
+        writer
+            .call(&self.put, path, write.query(project), body)
+            .await
+    }
+}
+
+/// What the path calls the object.
+fn identity<P: PathParams>(path: &P) -> String {
+    let mut values = path.values();
+    values.pop().map(|(_, value)| value).unwrap_or_default()
+}
+
+pub fn deleted(app: &App, kind: &str, which: &str, dry_run: bool) -> anyhow::Result<()> {
+    if app.is_json() {
+        return output::json(&json!({ "kind": kind, "name": which, "deleted": !dry_run }));
+    }
+    let done = if dry_run { "would delete" } else { "deleted" };
+    output::line(format!("{done} {kind} {which}"))
 }
 
 pub fn report<S: Serialize, T: Serialize>(

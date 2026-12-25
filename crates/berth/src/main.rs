@@ -7,8 +7,10 @@ mod object;
 mod output;
 mod parse;
 mod sandbox;
+mod storage;
 mod terminal;
 mod vm;
+mod volume;
 
 use std::{process::ExitCode, time::Duration};
 
@@ -71,6 +73,12 @@ enum Command {
     /// Run disposable VMs.
     #[command(subcommand)]
     Sandbox(sandbox::Command),
+    /// Manage disks that outlive a VM.
+    #[command(subcommand)]
+    Volume(volume::Command),
+    /// Manage the storage pools of a node.
+    #[command(subcommand)]
+    Storage(storage::Command),
     /// Show operations, or wait for one.
     #[command(subcommand)]
     Op(history::Operations),
@@ -104,6 +112,8 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
     let result = match cli.command {
         Command::Vm(command) => vm::run(&app, command).await,
         Command::Sandbox(command) => sandbox::run(&app, command).await,
+        Command::Volume(command) => volume::run(&app, command).await,
+        Command::Storage(command) => storage::run(&app, command).await,
         Command::Op(command) => history::operations(&app, command).await,
         Command::Version => app::version(&app).await,
         Command::Completions { shell } => {

@@ -7,11 +7,12 @@ use std::{
     io::{self, IsTerminal, Write as _},
 };
 
-use berth_api::{List, UnreachableNode};
-use berth_types::UnixMillis;
+use berth_api::{List, Resource, UnreachableNode};
+use berth_types::{Name, UnixMillis};
 use clap::ValueEnum;
 use jiff::Timestamp;
 use serde::Serialize;
+use serde_json::Value;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, ValueEnum)]
 pub enum Format {
@@ -192,6 +193,70 @@ pub fn fields(fields: &[(&str, String)]) -> anyhow::Result<()> {
     raw(text.as_bytes())
 }
 
+/// Everything about an object that has no view of its own, so nothing is left out.
+pub fn object<S: Serialize, T: Serialize>(
+    object: &Resource<S, T>,
+    format: Format,
+) -> anyhow::Result<()> {
+    if format == Format::Json {
+        return json(object);
+    }
+    let metadata = &object.metadata;
+    let mut lines = vec![("name".to_owned(), metadata.name.to_string())];
+    let mut add = |name: &str, value: Option<String>| {
+        lines.extend(value.map(|value| (name.to_owned(), value)));
+    };
+    let has_id = metadata.id != metadata.name.as_str();
+    add("id", has_id.then(|| metadata.id.clone()));
+    add("project", metadata.project.as_ref().map(Name::to_string));
+    let labels = pairs(&metadata.labels.0);
+    add("labels", Some(labels).filter(|labels| !labels.is_empty()));
+    add("manager", metadata.managed_by.as_ref().map(Name::to_string));
+    add("created", Some(time(metadata.created_at)));
+    flatten("", &serde_json::to_value(&object.spec)?, &mut lines);
+    flatten("status", &serde_json::to_value(&object.status)?, &mut lines);
+    let lines: Vec<_> = lines
+        .iter()
+        .map(|(name, value)| (name.as_str(), value.clone()))
+        .collect();
+    fields(&lines)
+}
+
+fn flatten(path: &str, value: &Value, lines: &mut Vec<(String, String)>) {
+    let below = |name: &str| match path {
+        "" => name.to_owned(),
+        path => format!("{path}.{name}"),
+    };
+    match value {
+        Value::Null => {}
+        Value::Object(fields) => {
+            for (name, value) in fields {
+                flatten(&below(name), value, lines);
+            }
+        }
+        Value::Array(items) if items.iter().all(|item| scalar(item).is_some()) => {
+            let items: Vec<_> = items.iter().filter_map(scalar).collect();
+            if !items.is_empty() {
+                lines.push((path.to_owned(), items.join(", ")));
+            }
+        }
+        Value::Array(items) => {
+            for (index, item) in items.iter().enumerate() {
+                flatten(&below(&index.to_string()), item, lines);
+            }
+        }
+        scalar_value => lines.extend(scalar(scalar_value).map(|value| (path.to_owned(), value))),
+    }
+}
+
+fn scalar(value: &Value) -> Option<String> {
+    match value {
+        Value::String(text) => Some(text.clone()),
+        Value::Number(_) | Value::Bool(_) => Some(value.to_string()),
+        Value::Null | Value::Array(_) | Value::Object(_) => None,
+    }
+}
+
 pub fn pairs<K: Display, V: Display>(pairs: impl IntoIterator<Item = (K, V)>) -> String {
     joined(
         pairs
@@ -294,6 +359,23 @@ mod tests {
         let text = serde_json::to_string_pretty(&value).unwrap();
         let clean = clean_json(&text);
         assert!(!clean.contains(|c| is_unsafe(c) && c != '\n'));
+        assert_eq!(serde_json::from_str::<Value>(&clean).unwrap(), value);
+    }
+
+    #[test]
+    fn an_object_is_shown_field_by_field() {
+        let value = json!({
+            "a": { "b": 1, "c": null, "d": [] },
+            "list": ["x", "y"],
+            "objects": [{ "on": true }],
+        });
+        let mut lines = Vec::new();
+        flatten("", &value, &mut lines);
+        let lines: Vec<_> = lines
+            .iter()
+            .map(|(name, value)| format!("{name}: {value}"))
+            .collect();
+        assert_eq!(lines, ["a.b: 1", "list: x, y", "objects.0.on: true"]);
     }
 
     #[test]
