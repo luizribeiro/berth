@@ -428,6 +428,8 @@ async fn an_image_goes_with_its_last_name_unless_it_is_used() {
     node.add_vm(NOW, json!({ "root": { "source": { "image": "alias" } } }));
     let used = node.delete("alias").await.unwrap_err();
     assert_eq!(used.code, ProblemCode::Conflict);
+    let vm = lock(&node.world.vms)[0].metadata.name.clone();
+    assert!(used.detail.ends_with(&format!(" {vm}")), "{used}");
     lock(&node.world.vms).clear();
     node.delete("alias").await.unwrap();
     assert_eq!(node.files("images"), 2);
@@ -496,8 +498,17 @@ async fn a_disk_can_outlive_its_vm_and_still_needs_its_image() {
     let used = node.delete_volume("web-root").await.unwrap_err();
     assert_eq!(used.code, ProblemCode::Conflict);
     node.world.vms.lock().unwrap().clear();
-    let used = node.delete("debian").await.unwrap_err();
-    assert_eq!(used.code, ProblemCode::Conflict);
+    let dry_run = WriteOptions {
+        dry_run: true,
+        ..WriteOptions::default()
+    };
+    for options in [dry_run, WriteOptions::default()] {
+        let permit = node.image_permit(0, "image.delete", "debian").await;
+        let used = node.service.delete_image(&permit, options).await;
+        let used = used.unwrap_err();
+        assert_eq!(used.code, ProblemCode::Conflict);
+        assert!(used.detail.contains("web-root"), "{used}");
+    }
     for volume in ["web-root", &other] {
         node.delete_volume(volume).await.unwrap();
     }

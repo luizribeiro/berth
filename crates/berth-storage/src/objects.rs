@@ -238,3 +238,15 @@ pub fn resource<R: Object, S, T>(stored: &Versioned<R>, spec: S, status: T) -> R
         status,
     }
 }
+
+/// The names of a few objects, and how many more there are.
+pub fn some_of(names: impl ExactSizeIterator<Item = Name>) -> String {
+    const SHOWN: usize = 5;
+    let more = names.len().saturating_sub(SHOWN);
+    let names: Vec<_> = names.take(SHOWN).map(|name| name.to_string()).collect();
+    let names = names.join(", ");
+    match more {
+        0 => names,
+        more => format!("{names} and {more} more"),
+    }
+}

@@ -523,15 +523,27 @@ impl Storage {
             return Err(StoreError::Stale.into());
         }
         objects::check(Some(&row), &options)?;
-        let users = row.record.used_by(&self.all_vms().await?);
+        let mut vms = self.all_vms().await?;
+        let users = row.record.used_by(&vms);
         if !users.is_empty() {
-            let count = users.len();
-            return Err(conflict(format!("the image is used by {count} VMs")));
+            vms.retain(|vm| vm.metadata.id.parse().is_ok_and(|id| users.contains(&id)));
+            let named = objects::some_of(vms.into_iter().map(|vm| vm.metadata.name));
+            return Err(conflict(format!("the image is used by the VMs {named}")));
+        }
+        let is_last = self.names_of(&digest).await? == [name.clone()].into();
+        if is_last {
+            let kept = self.volumes_on(&digest).await?;
+            if !kept.is_empty() {
+                let named = objects::some_of(kept.into_iter());
+                let detail =
+                    format!("the image is under the volumes {named}, which VMs left behind");
+                return Err(conflict(detail));
+            }
         }
         if options.dry_run {
             return Ok(());
         }
-        if self.names_of(&digest).await? == [name.clone()].into() {
+        if is_last {
             self.remove_content(&digest).await?;
         }
         objects::delete(&self.deps.store, row, self.now()).await?;

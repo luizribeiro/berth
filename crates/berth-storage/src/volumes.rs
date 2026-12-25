@@ -307,6 +307,16 @@ impl Storage {
         Ok(stored.await?)
     }
 
+    /// The disks that need this content although no VM may use them.
+    pub async fn volumes_on(&self, digest: &Sha256) -> Result<Vec<Name>, Problem> {
+        let rows = self.volume_rows().await?.into_iter().map(|row| row.record);
+        let needs = |row: &VolumeRow| {
+            let base = row.kept.as_ref().and_then(|kept| kept.base.as_ref());
+            base.is_some_and(|(base, _)| base == digest)
+        };
+        Ok(rows.filter(needs).map(|row| row.name).collect())
+    }
+
     pub async fn volume_base(&self, volume: VolumeId) -> Result<Option<VolumeBase>, Problem> {
         let mut rows = self.volume_rows().await?.into_iter().map(|row| row.record);
         let kept = rows.find(|row| row.id == volume).and_then(|row| row.kept);

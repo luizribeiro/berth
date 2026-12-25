@@ -64,7 +64,7 @@ pub enum Command {
         #[command(flatten)]
         write: Write,
     },
-    /// Delete an image. VMs that were made from it keep working.
+    /// Delete an image. Not possible while there are VMs or volumes that were made from it.
     Delete {
         image: Name,
         #[command(flatten)]
