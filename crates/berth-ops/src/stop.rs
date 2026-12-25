@@ -1,7 +1,11 @@
+use std::collections::VecDeque;
+
 use berth_api::OpKind;
 use berth_privd_proto::{CoreRequest, LaunchStop, UnitVerb};
 use berth_types::{Millis, VmId};
-use berth_vmm_proto::{AgentCommand, ErrorKind, RunState, StopMode, VmmCommand, VmmEvent};
+use berth_vmm_proto::{
+    AgentCommand, AgentEvent, ErrorKind, RunState, StopMode, VmmCommand, VmmEvent,
+};
 
 use crate::{Effect, Saga, SagaIn};
 
@@ -10,6 +14,9 @@ pub const QUIT_GRACE: Millis = Millis(5_000);
 /// How long an agent or a VMM may take to answer. Not how long the guest may take to stop.
 const ANSWER: Millis = Millis(2_000);
 const BETWEEN_PRESSES: Millis = Millis(500);
+/// A guest that is still booting loses every press until its system listens. One that is on its way
+/// down does not mind another.
+const PRESS_EVERY: Millis = Millis(5_000);
 
 /// The rungs in order. Pulling the power is always the last one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -36,10 +43,18 @@ pub struct StopLadder {
     graceful_until: Millis,
     /// The guest was told in at least one way.
     asked: bool,
+    /// The agent took it on itself to shut the guest down, so nobody has to press any more.
+    agent_acts: bool,
     /// Commands without an answer. Answers come in order, so one is for the current rung only if
     /// it is the last.
-    unanswered: u32,
+    unanswered: VecDeque<To>,
     finished: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum To {
+    Agent,
+    Vmm,
 }
 
 impl StopLadder {
@@ -52,7 +67,8 @@ impl StopLadder {
             until: Millis(0),
             graceful_until: Millis(0),
             asked: false,
-            unanswered: 0,
+            agent_acts: false,
+            unanswered: VecDeque::new(),
             finished: false,
         }
     }
@@ -61,44 +77,82 @@ impl StopLadder {
         self.rung
     }
 
+    /// Leaves the guest no longer than this from now on. More than it has left changes nothing.
+    pub fn hurry(&mut self, now: Millis, graceful: Millis) -> Vec<Effect> {
+        let until = now.saturating_add(graceful);
+        if self.finished || self.rung >= StopRung::Quit || until >= self.graceful_until {
+            return Vec::new();
+        }
+        self.graceful_until = until;
+        match graceful {
+            Millis(0) => self.climb(now, StopRung::Quit),
+            _ => self.climb(now, StopRung::Waiting),
+        }
+    }
+
+    fn send(&mut self, command: VmmCommand) -> Effect {
+        self.unanswered.push_back(match &command {
+            VmmCommand::Agent(_) => To::Agent,
+            _ => To::Vmm,
+        });
+        Effect::Vmm(command)
+    }
+
+    /// Asks the agent, unless it acts already or has not answered yet.
+    fn ask_agent(&mut self) -> Option<Effect> {
+        let shutdown = AgentCommand::Shutdown { reboot: false };
+        let is_new = !self.agent_acts && !self.unanswered.contains(&To::Agent);
+        is_new.then(|| self.send(VmmCommand::Agent(shutdown)))
+    }
+
+    fn press_again(&mut self) -> Vec<Effect> {
+        if self.agent_acts {
+            return Vec::new();
+        }
+        let agent = self.ask_agent();
+        let acpi = (self.stop.acpi).then(|| self.send(VmmCommand::Stop(StopMode::Acpi)));
+        agent.into_iter().chain(acpi).collect()
+    }
+
     fn climb(&mut self, now: Millis, rung: StopRung) -> Vec<Effect> {
         self.rung = rung;
         let left = self.graceful_until.saturating_sub(now);
-        let acpi = || Some(VmmCommand::Stop(StopMode::Acpi));
-        let (command, wait) = match rung {
+        let acpi = VmmCommand::Stop(StopMode::Acpi);
+        let (mut effects, wait) = match rung {
             StopRung::Kill => {
                 let (vm, verb) = (self.vm, UnitVerb::Kill);
                 return vec![Effect::Host(CoreRequest::Unit { vm, verb }.into())];
             }
-            StopRung::Quit => (Some(VmmCommand::Stop(StopMode::Quit)), self.stop.quit_grace),
+            StopRung::Quit => {
+                let quit = self.send(VmmCommand::Stop(StopMode::Quit));
+                (vec![quit], self.stop.quit_grace)
+            }
             _ if left == Millis(0) => return self.climb(now, StopRung::Quit),
             StopRung::Agent => {
-                let shutdown = AgentCommand::Shutdown { reboot: false };
                 // Without a power button nobody else can ask, so a slow agent gets all the time.
                 let wait = if self.stop.acpi { ANSWER } else { left };
-                (Some(VmmCommand::Agent(shutdown)), wait.min(left))
+                (self.ask_agent().into_iter().collect(), wait.min(left))
             }
             StopRung::Acpi | StopRung::AcpiAgain if !self.stop.acpi => {
                 return self.climb(now, StopRung::Waiting);
             }
-            StopRung::Acpi => (acpi(), BETWEEN_PRESSES.min(left)),
-            StopRung::AcpiAgain => (acpi(), ANSWER.min(left)),
+            StopRung::Acpi => (vec![self.send(acpi)], BETWEEN_PRESSES.min(left)),
+            StopRung::AcpiAgain => (vec![self.send(acpi)], ANSWER.min(left)),
             StopRung::Waiting if !self.asked => return self.climb(now, StopRung::Quit),
-            StopRung::Waiting => (None, left),
+            StopRung::Waiting => (self.press_again(), PRESS_EVERY.min(left)),
         };
         self.until = now.saturating_add(wait);
-        self.unanswered += u32::from(command.is_some());
-        let command = command.map(Effect::Vmm);
-        command.into_iter().chain([Effect::Wait(wait)]).collect()
+        effects.push(Effect::Wait(wait));
+        effects
     }
 
     fn answered(&mut self, now: Millis, ok: bool) -> Vec<Effect> {
-        self.unanswered = self.unanswered.saturating_sub(1);
-        let is_current = self.unanswered == 0;
-        match self.rung {
-            // Late ones too: the guest heard it all the same.
-            StopRung::Agent | StopRung::Acpi | StopRung::AcpiAgain if ok => self.asked = true,
-            _ => {}
+        let answered = self.unanswered.pop_front();
+        let is_current = self.unanswered.is_empty();
+        // Late ones too: the guest heard it all the same.
+        if ok && self.rung < StopRung::Quit {
+            self.asked = true;
+            self.agent_acts |= answered == Some(To::Agent);
         }
         match self.rung {
             StopRung::Agent => self.climb(now, StopRung::Acpi),
@@ -115,8 +169,8 @@ impl StopLadder {
         match self.rung {
             StopRung::Agent => StopRung::Acpi,
             StopRung::Acpi => StopRung::AcpiAgain,
-            StopRung::AcpiAgain => StopRung::Waiting,
-            StopRung::Waiting => StopRung::Quit,
+            // Until there is no time left.
+            StopRung::AcpiAgain | StopRung::Waiting => StopRung::Waiting,
             StopRung::Quit | StopRung::Kill => StopRung::Kill,
         }
     }
@@ -159,6 +213,12 @@ impl Saga for StopLadder {
                 self.climb(now, StopRung::Agent)
             }
             SagaIn::VmmReply(result) => self.answered(now, result.is_ok()),
+            // The guest has only just booted.
+            SagaIn::VmmEvent(VmmEvent::Agent(AgentEvent::Ready { .. }))
+                if self.rung < StopRung::Quit =>
+            {
+                self.ask_agent().into_iter().collect()
+            }
             SagaIn::Tick if now >= self.until && self.rung != StopRung::Kill => {
                 self.climb(now, self.next())
             }
@@ -310,6 +370,53 @@ mod tests {
         assert_eq!(end, BETWEEN_PRESSES);
     }
 
+    /// Its firmware and its boot loader take no notice of the button.
+    #[test]
+    fn a_guest_that_still_boots_is_asked_until_it_listens() {
+        let mut ladder = ladder(STOP);
+        let mut pressed = Vec::new();
+        let mut agent = Vec::new();
+        let mut inputs = VecDeque::from([(Millis(0), SagaIn::Begin)]);
+        while let Some((now, input)) = inputs.pop_front() {
+            for effect in ladder.step(now, input) {
+                match effect {
+                    Effect::Vmm(VmmCommand::Agent(_)) => {
+                        agent.push(now);
+                        inputs.push_back((now, error(ErrorKind::GuestUnresponsive)));
+                    }
+                    Effect::Vmm(VmmCommand::Stop(StopMode::Acpi)) => {
+                        pressed.push(now);
+                        inputs.push_back((now, SagaIn::VmmReply(Ok(Ack::Done))));
+                    }
+                    Effect::Wait(time) if now < Millis(20_000) => {
+                        inputs.push_back((now.saturating_add(time), SagaIn::Tick));
+                    }
+                    Effect::Wait(_) => {}
+                    other => panic!("{other:?}"),
+                }
+            }
+            inputs.make_contiguous().sort_by_key(|(at, _)| *at);
+        }
+        let every_five = [2_500, 7_500, 12_500, 17_500, 22_500].map(Millis);
+        assert_eq!(pressed[..2], [Millis(0), BETWEEN_PRESSES]);
+        assert_eq!(pressed[2..], every_five);
+        assert_eq!(agent[0], Millis(0));
+        assert_eq!(agent[1..], every_five);
+
+        // As soon as the agent is there, it does the rest.
+        let ready = AgentEvent::ready("1", "boot");
+        let ready = || SagaIn::VmmEvent(VmmEvent::Agent(ready.clone()));
+        let shutdown = AgentCommand::Shutdown { reboot: false };
+        let asked = ladder.step(Millis(23_000), ready());
+        assert_eq!(asked, [Effect::Vmm(VmmCommand::Agent(shutdown))]);
+        assert_eq!(ladder.step(Millis(23_000), ready()), []);
+        ladder.step(Millis(23_001), SagaIn::VmmReply(Ok(Ack::Done)));
+        assert_eq!(
+            ladder.step(Millis(27_500), SagaIn::Tick),
+            [Effect::Wait(PRESS_EVERY)]
+        );
+    }
+
     #[test]
     fn a_guest_that_ignores_everything_gets_its_time() {
         let deaf = Guest {
@@ -331,7 +438,7 @@ mod tests {
         ladder.step(Millis(0), SagaIn::Begin);
         assert_eq!(ladder.step(Millis(3_000), SagaIn::Tick), []);
         let effects = ladder.step(Millis(4_000), SagaIn::VmmReply(Ok(Ack::Done)));
-        assert_eq!(effects, [Effect::Wait(Millis(86_000))]);
+        assert_eq!(effects, [Effect::Wait(PRESS_EVERY)]);
         assert_eq!(ladder.rung(), StopRung::Waiting);
     }
 
@@ -373,8 +480,16 @@ mod tests {
             };
             let (said, end) = walk(stop, &guest);
             prop_assert!(end.0 <= graceful + quit_grace);
-            let order = |name| ["agent", "acpi", "quit", "kill"].iter().position(|n| *n == name);
-            prop_assert!(said.is_sorted_by_key(|(_, name)| order(*name)));
+            let order = ["agent", "acpi", "quit", "kill"];
+            let first = |name: &str| said.iter().position(|(_, said)| *said == name);
+            prop_assert!(order.iter().filter_map(|name| first(name)).is_sorted());
+            // Once the VMM is told to quit, nobody asks the guest any more.
+            let rest = said.iter().skip_while(|(_, name)| *name != "quit").skip(1);
+            prop_assert!(rest.clone().all(|(_, name)| *name == "kill"));
+            let asked: Vec<_> = said.iter().filter(|(_, name)| *name == "acpi").collect();
+            let pause = |pair: &[&(Millis, &str)]| pair[1].0.saturating_sub(pair[0].0);
+            let mut pauses = asked.windows(2).map(pause);
+            prop_assert!(pauses.all(|pause| pause >= BETWEEN_PRESSES && pause <= PRESS_EVERY));
             prop_assert_eq!(said.iter().any(|(_, name)| *name == "agent"), graceful > 0);
             if !acpi {
                 prop_assert!(said.iter().all(|(_, name)| *name != "acpi"));
