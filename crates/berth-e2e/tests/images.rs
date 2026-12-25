@@ -1,5 +1,5 @@
-//! Images from their upload to the disks of a VM, and what berth writes for guests.
-//! fixtures: xorriso
+//! Images from their upload to the guest that boots from them.
+//! fixtures: debian-cloud-image xorriso
 #![allow(clippy::unwrap_used)]
 
 use std::{
@@ -435,5 +435,74 @@ async fn other_programs_can_read_the_seed() {
     let content = |name: &str| std::fs::read_to_string(files.join(name)).unwrap();
     assert_eq!(content("user-data"), "#cloud-config\n{}\n");
     assert!(content("meta-data").contains("berth-test"));
+    delete_vm(&client, &vm, false).await;
+}
+
+fn ssh(key: &Path, port: u16, command: &str) -> Output {
+    Command::new("ssh")
+        .args(["-F", "/dev/null", "-o", "IdentitiesOnly=yes"])
+        .args(["-o", "StrictHostKeyChecking=no"])
+        .args(["-o", "UserKnownHostsFile=/dev/null"])
+        .args(["-o", "ConnectTimeout=3", "-o", "BatchMode=yes"])
+        .args(["-o", "LogLevel=ERROR", "-i"])
+        .arg(key)
+        .args(["-p", &port.to_string(), "debian@127.0.0.1", command])
+        .output()
+        .unwrap()
+}
+
+#[tokio::test]
+#[ignore = "e2e"]
+async fn a_debian_guest_lets_in_the_key_it_was_given() {
+    let (_node, client) = start(false).await;
+    let keys = tempfile::tempdir().unwrap();
+    let key = keys.path().join("id");
+    let made = Command::new("ssh-keygen")
+        .args(["-q", "-t", "ed25519", "-N", "", "-C", "berth-test", "-f"])
+        .arg(&key)
+        .status();
+    assert!(made.unwrap().success());
+    let mut public = String::new();
+    let mut file = File::open(key.with_extension("pub")).unwrap();
+    file.read_to_string(&mut public).unwrap();
+
+    let image = tokio::fs::File::open(fixture("debian-cloud-image")).await;
+    let upload = Upload::new(image.unwrap()).await.unwrap();
+    let (path, query) = (image_path("debian"), query(upload.sha256()));
+    let image = client.upload(&ops::IMAGE_IMPORT, path, query, upload).await;
+    assert_eq!(image.unwrap().status.state, ImageState::Ready);
+
+    let spec = json!({
+        "cpu": { "vcpus": 2 },
+        "memory": { "mib": 1024 },
+        "disks": {
+            "root": { "source": { "image": "debian" }, "size": 8, "bootOrder": 1 },
+        },
+        "nics": { "lan": { "forwards": { "ssh": { "guestPort": 22 } } } },
+        "cloudInit": { "hostname": "berth-test", "sshAuthorizedKeys": [public.trim()] },
+    });
+    let planned = plan(&client, &spec).await;
+    let vm = run(&client, create("web", spec, &planned)).await.unwrap();
+    let forward = vm.status.forwards.iter().find(|it| it.guest_port == 22);
+    let port = forward.unwrap().host.port();
+
+    let mut last = ssh(&key, port, "hostname");
+    for _ in 0..90 {
+        if last.status.success() {
+            break;
+        }
+        sleep(Duration::from_secs(1)).await;
+        last = ssh(&key, port, "hostname");
+    }
+    assert!(last.status.success(), "{last:?}");
+    assert_eq!(last.stdout, b"berth-test\n");
+    // The disk grew to what the spec says.
+    let size = ssh(
+        &key,
+        port,
+        "lsblk --bytes --nodeps --noheadings -o SIZE /dev/vda",
+    );
+    let size = String::from_utf8(size.stdout).unwrap();
+    assert_eq!(size.trim(), (8u64 << 30).to_string());
     delete_vm(&client, &vm, false).await;
 }
