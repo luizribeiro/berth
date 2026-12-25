@@ -5,7 +5,9 @@ use tokio::{net::UnixStream, select, sync::watch};
 
 use crate::{
     metadata::Metadata,
-    report, system,
+    report,
+    rules::Rules,
+    system,
     wire::{Frames, agent_error, send},
 };
 
@@ -14,6 +16,7 @@ pub async fn serve(
     mut boot: watch::Receiver<bool>,
     metadata: Rc<Metadata>,
     key: watch::Sender<Option<ApiKey>>,
+    rules: Rc<Rules>,
 ) -> io::Result<()> {
     let (reader, mut writer) = stream.into_split();
     let mut frames = Frames::new(reader);
@@ -35,7 +38,7 @@ pub async fn serve(
                         greeted = true;
                         key.send_replace(Some(api_key.clone()));
                     }
-                    answer(request, &metadata).await
+                    answer(request, &metadata, &rules).await
                 }
                 None => return Ok(()),
             },
@@ -47,12 +50,19 @@ pub async fn serve(
 async fn answer<E: std::fmt::Display>(
     request: Result<ToAgent, E>,
     metadata: &Metadata,
+    rules: &Rules,
 ) -> FromAgent {
     let done = match request {
         Ok(ToAgent::Hello { .. }) => Ok(()),
-        Ok(ToAgent::Report) => return FromAgent::Report(Box::new(report::gather())),
-        Ok(ToAgent::Shutdown { reboot }) => system::shutdown(reboot).await,
-        Ok(ToAgent::Metadata(new)) => metadata.apply(&new),
+        Ok(ToAgent::Report) => match rules.report() {
+            Ok(()) => return FromAgent::Report(Box::new(report::gather())),
+            Err(refused) => Err(refused),
+        },
+        Ok(ToAgent::Shutdown { reboot }) => match rules.shutdown() {
+            Ok(()) => system::shutdown(reboot).await,
+            Err(refused) => Err(refused),
+        },
+        Ok(ToAgent::Metadata(new)) => rules.ssh_keys().and_then(|()| metadata.apply(&new)),
         Ok(ToAgent::Unknown) => Err(agent_error(
             AgentErrorCode::Unsupported,
             "this agent does not know the request",
@@ -67,8 +77,8 @@ async fn answer<E: std::fmt::Display>(
 
 #[cfg(test)]
 mod tests {
-    use berth_agent_proto::{FrameKind, encode, encode_message};
-    use berth_types::{Incarnation, UnixMillis};
+    use berth_agent_proto::{FrameKind, GuestMetadata, encode, encode_message};
+    use berth_types::{Incarnation, UnixMillis, VmId};
     use tokio::{
         io::AsyncWriteExt,
         net::unix::OwnedWriteHalf,
@@ -76,6 +86,7 @@ mod tests {
     };
 
     use super::*;
+    use crate::rules::tests::rules;
 
     struct Host {
         frames: Frames,
@@ -87,6 +98,10 @@ mod tests {
 
     impl Host {
         fn new() -> Self {
+            Self::with(Rules::system())
+        }
+
+        fn with(rules: Rules) -> Self {
             let (host, agent) = UnixStream::pair().unwrap();
             let (boot, booted) = watch::channel(false);
             let (told, key) = watch::channel(None);
@@ -94,7 +109,13 @@ mod tests {
             Self {
                 frames: Frames::new(reader),
                 writer,
-                agent: spawn_local(serve(agent, booted, Rc::new(Metadata::system()), told)),
+                agent: spawn_local(serve(
+                    agent,
+                    booted,
+                    Rc::new(Metadata::system()),
+                    told,
+                    Rc::new(rules),
+                )),
                 boot,
                 key,
             }
@@ -164,6 +185,33 @@ mod tests {
 
                 drop((host.writer, host.frames));
                 host.agent.await.unwrap().unwrap();
+            })
+            .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn what_the_guest_does_not_allow_is_refused() {
+        let off = ["sshKeys", "shutdown", "report"].map(|part| format!("[{part}]\nenable=false\n"));
+        let (_directory, rules) = rules(&off.concat());
+        LocalSet::new()
+            .run_until(async {
+                let mut host = Host::with(rules);
+                host.next().await;
+                let metadata = GuestMetadata {
+                    vm: VmId::new(UnixMillis(1), [1; 10]),
+                    name: "web".parse().unwrap(),
+                    hostname: None,
+                    ssh_authorized_keys: Vec::new(),
+                    user: None,
+                };
+                for request in [
+                    ToAgent::Metadata(metadata),
+                    ToAgent::Shutdown { reboot: false },
+                    ToAgent::Report,
+                ] {
+                    let answer = host.ask(encode_message(&request).unwrap()).await;
+                    assert_eq!(code(answer), AgentErrorCode::Refused, "{request:?}");
+                }
             })
             .await;
     }

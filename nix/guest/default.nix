@@ -1,7 +1,13 @@
 # What a NixOS guest needs so that its host can reach it without a network.
-{ config, lib, ... }:
+{
+  config,
+  lib,
+  pkgs,
+  ...
+}:
 let
   cfg = config.services.berth-guest;
+  toml = pkgs.formats.toml { };
 in
 {
   options.services.berth-guest = {
@@ -14,10 +20,25 @@ in
       type = lib.types.package;
       description = "The `berth` command, which inside a guest talks to the guest's own host.";
     };
+    accept = lib.mkOption {
+      inherit (toml) type;
+      default = { };
+      example = {
+        exec.users = [ "deploy" ];
+        connect.ports = [ 22 ];
+        sshKeys.enable = false;
+        shutdown.enable = false;
+        report.enable = false;
+      };
+      description = "What the host may do through the agent. Whatever is absent is allowed.";
+    };
   };
 
   config = lib.mkIf cfg.enable {
-    environment.systemPackages = [ cfg.clientPackage ];
+    environment = {
+      systemPackages = [ cfg.clientPackage ];
+      etc."berth/agent.toml".source = toml.generate "agent.toml" cfg.accept;
+    };
 
     # Members may use the host's API with the rights of this VM.
     users.groups.berth = { };

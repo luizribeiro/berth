@@ -34,6 +34,14 @@ impl Metadata {
         }
     }
 
+    pub fn withdraw_ssh_keys(&self) {
+        if self.ssh_keys.exists()
+            && let Err(error) = replace_files(&self.ssh_keys, None)
+        {
+            eprintln!("cannot remove the host's SSH keys: {error}");
+        }
+    }
+
     pub fn apply(&self, metadata: &GuestMetadata) -> Result<(), AgentError> {
         let user = metadata.user.as_ref().map_or("root", |user| user.as_str());
         let have_keys = authorized_keys(&metadata.ssh_authorized_keys)

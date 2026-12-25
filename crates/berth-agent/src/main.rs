@@ -8,6 +8,7 @@ mod guest_api;
 mod metadata;
 mod renewal;
 mod report;
+mod rules;
 mod sockets;
 mod stream;
 mod system;
@@ -19,7 +20,9 @@ use std::{future::Future, io, rc::Rc, time::Duration};
 use anyhow::Context;
 use tokio::{net::UnixStream, sync::watch, task::spawn_local, time::sleep};
 
-use crate::{metadata::Metadata, renewal::Streams, sockets::Sockets, vsock::VsockListener};
+use crate::{
+    metadata::Metadata, renewal::Streams, rules::Rules, sockets::Sockets, vsock::VsockListener,
+};
 
 fn main() -> anyhow::Result<()> {
     if std::env::args().any(|argument| argument == "--version") {
@@ -41,12 +44,20 @@ async fn run() -> anyhow::Result<()> {
     });
     let metadata = Rc::new(Metadata::system());
     let (key, keys) = watch::channel(None);
+    let rules = Rc::new(Rules::system());
+    let withdraw_refused_keys = || {
+        if rules.ssh_keys().is_err() {
+            metadata.withdraw_ssh_keys();
+        }
+    };
+    // Those of an agent that ran before.
+    withdraw_refused_keys();
     let streams = Streams::new();
     let serve_stream = |stream| {
-        let open = streams.open();
+        let (open, rules) = (streams.open(), rules.clone());
         async move {
             let _open = open;
-            stream::serve(stream).await
+            stream::serve(stream, rules).await
         }
     };
     let serve_all = async {
@@ -55,7 +66,8 @@ async fn run() -> anyhow::Result<()> {
                 stream,
                 boot.clone(),
                 metadata.clone(),
-                key.clone()
+                key.clone(),
+                rules.clone()
             )),
             serve(sockets.stream, "stream", serve_stream),
             guest_api::serve(sockets.guest_api, keys),
@@ -63,7 +75,7 @@ async fn run() -> anyhow::Result<()> {
     };
     tokio::select! {
         () = serve_all => Ok(()),
-        error = renewal::run(&streams) => Err(error).context("replacing the agent"),
+        error = renewal::run(&streams, withdraw_refused_keys) => Err(error).context("replacing the agent"),
     }
 }
 

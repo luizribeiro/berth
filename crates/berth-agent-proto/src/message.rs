@@ -72,6 +72,8 @@ pub enum AgentErrorCode {
     PermissionDenied,
     /// Nothing listens on the port.
     ConnectionRefused,
+    /// The guest's administrator does not allow it.
+    Refused,
     #[serde(other)]
     Failed,
 }

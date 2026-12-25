@@ -1,27 +1,33 @@
-use std::{io, time::Duration};
+use std::{io, rc::Rc, time::Duration};
 
-use berth_agent_proto::{AgentErrorCode, StreamAnswer, StreamOpen};
-use tokio::{net::UnixStream, time::timeout};
+use berth_agent_proto::{AgentError, AgentErrorCode, ExecRequest, StreamAnswer, StreamOpen};
+use tokio::{
+    net::{TcpStream, UnixStream},
+    time::timeout,
+};
 
 use crate::{
     connect,
     exec::Process,
+    rules::Rules,
     wire::{Frames, agent_error, send},
 };
 
+/// Who runs a command that names nobody.
+const ROOT: &str = "root";
 const OPEN_TIME: Duration = Duration::from_secs(10);
 /// How long the host has to read the end of a stream. Closing earlier could cost it data that is
 /// still on its way.
 const CLOSE_TIME: Duration = Duration::from_secs(30);
 
-pub async fn serve(stream: UnixStream) -> io::Result<()> {
+pub async fn serve(stream: UnixStream, rules: Rc<Rules>) -> io::Result<()> {
     let (reader, mut writer) = stream.into_split();
     let mut frames = Frames::new(reader);
     let Some(first) = timeout(OPEN_TIME, frames.next()).await?? else {
         return Ok(());
     };
     let error = match first.message() {
-        Ok(StreamOpen::Exec(request)) => match Process::start(request).await {
+        Ok(StreamOpen::Exec(request)) => match start(request, &rules).await {
             Ok(process) => {
                 send(&mut writer, &StreamAnswer::Open).await?;
                 process.run(&mut frames, &mut writer).await?;
@@ -29,7 +35,7 @@ pub async fn serve(stream: UnixStream) -> io::Result<()> {
             }
             Err(error) => error,
         },
-        Ok(StreamOpen::Connect { port }) => match connect::dial(port).await {
+        Ok(StreamOpen::Connect { port }) => match dial(port, &rules).await {
             Ok(service) => {
                 send(&mut writer, &StreamAnswer::Open).await?;
                 return connect::run(service, &mut frames, &mut writer).await;
@@ -44,6 +50,16 @@ pub async fn serve(stream: UnixStream) -> io::Result<()> {
     };
     send(&mut writer, &StreamAnswer::Error(error)).await?;
     close(&mut frames).await
+}
+
+async fn start(request: ExecRequest, rules: &Rules) -> Result<Process, AgentError> {
+    rules.exec(request.user.as_deref().unwrap_or(ROOT))?;
+    Process::start(request).await
+}
+
+async fn dial(port: u16, rules: &Rules) -> Result<TcpStream, AgentError> {
+    rules.connect(port)?;
+    connect::dial(port).await
 }
 
 async fn close(frames: &mut Frames) -> io::Result<()> {
@@ -65,7 +81,7 @@ mod tests {
     };
 
     use super::*;
-    use crate::wire::CHUNK;
+    use crate::{rules::tests::rules, wire::CHUNK};
 
     const PATIENCE: Duration = Duration::from_secs(30);
 
@@ -85,12 +101,16 @@ mod tests {
 
     impl Host {
         async fn open(open: &StreamOpen) -> (Self, StreamAnswer) {
+            Self::open_by(open, Rules::system()).await
+        }
+
+        async fn open_by(open: &StreamOpen, rules: Rules) -> (Self, StreamAnswer) {
             let (host, agent) = UnixStream::pair().unwrap();
             let (reader, writer) = host.into_split();
             let mut host = Self {
                 frames: Frames::new(reader),
                 writer,
-                agent: spawn_local(serve(agent)),
+                agent: spawn_local(serve(agent, Rc::new(rules))),
             };
             send(&mut host.writer, open).await.unwrap();
             let answer = host.next().await.unwrap().message().unwrap();
@@ -499,6 +519,27 @@ mod tests {
     }
 
     #[tokio::test(flavor = "current_thread")]
+    async fn the_guest_decides_who_runs_commands_and_which_ports_are_open() {
+        local(async {
+            let service = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+            let port = service.local_addr().unwrap().port();
+            let connect = StreamOpen::Connect { port };
+            for (text, open) in [
+                ("[exec]\nusers = ['deploy']", StreamOpen::Exec(sh("true"))),
+                ("[connect]\nports = [1]", connect.clone()),
+            ] {
+                let (_directory, rules) = rules(text);
+                let (_, answer) = Host::open_by(&open, rules).await;
+                assert_eq!(error(answer), AgentErrorCode::Refused);
+            }
+            let (_directory, rules) = rules(&format!("[connect]\nports = [{port}]"));
+            let (_, answer) = Host::open_by(&connect, rules).await;
+            assert_eq!(answer, StreamAnswer::Open);
+        })
+        .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
     async fn unknown_and_broken_openings_are_refused() {
         local(async {
             for (opening, code) in [
@@ -509,7 +550,7 @@ mod tests {
                 (br#"{"t":"exec"}"#, AgentErrorCode::Invalid),
             ] {
                 let (host, agent) = UnixStream::pair().unwrap();
-                let agent = spawn_local(serve(agent));
+                let agent = spawn_local(serve(agent, Rc::new(Rules::system())));
                 let (reader, mut writer) = host.into_split();
                 let mut frames = Frames::new(reader);
                 let opening = encode(FrameKind::Json, opening).unwrap();
