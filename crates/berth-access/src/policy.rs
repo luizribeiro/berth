@@ -1,0 +1,947 @@
+//! Reads and writes one object of the policy.
+
+use std::{collections::BTreeMap, sync::Arc};
+
+use berth_api::{Applied, Problem, ProblemCode, RevokedKey};
+use berth_auth::{
+    AuthContext, BuiltinRole, Creator, DeviceSpec, GrantResolved, GrantSpec, Permit, Policy,
+    PolicyChange, PolicyEntry, PolicyKind, PolicyObject, PolicySpec, Principal, Privilege,
+    RoleSpec, Signed, SignerId, Target, TokenSpec, check_policy_change, effective_on,
+};
+use berth_fleet_core::{
+    Assurance, KeyBinding, KeyEvidence, KeyGrant, KeyOwner, Origin, Roster, RosterOp,
+};
+use berth_service::{About as _, NamedPolicy, PolicyVerb, WriteOptions, policy_op};
+use berth_types::{Generation, Labels, Name, UnixMillis, VmId};
+use tokio::sync::MutexGuard;
+
+use crate::{Access, grants::Meaning, internal, invalid};
+
+pub fn unknown(kind: PolicyKind, name: &Name) -> Problem {
+    Problem::new(ProblemCode::NotFound, format!("there is no {kind} {name}"))
+}
+
+fn named<S: Clone>(
+    name: &Name,
+    entry: &PolicyEntry<S>,
+    spec: impl FnOnce(S) -> PolicySpec,
+) -> NamedPolicy {
+    NamedPolicy {
+        name: name.clone(),
+        entry: PolicyEntry {
+            spec: spec(entry.spec.clone()),
+            labels: entry.labels.clone(),
+            managed_by: entry.managed_by.clone(),
+            generation: entry.generation,
+            created_at: entry.created_at,
+            updated_at: entry.updated_at,
+            revoked: entry.revoked,
+        },
+        resolved: None,
+    }
+}
+
+fn builtin(role: BuiltinRole) -> Option<NamedPolicy> {
+    let entry = PolicyEntry {
+        spec: RoleSpec {
+            description: "Comes with berth.".to_owned(),
+            privileges: role.privileges(),
+        },
+        labels: Labels::default(),
+        managed_by: None,
+        generation: Generation(1),
+        created_at: UnixMillis(0),
+        updated_at: UnixMillis(0),
+        revoked: false,
+    };
+    let name = role.to_string().parse().ok()?;
+    Some(named(&name, &entry, PolicySpec::Role))
+}
+
+/// By name, with the built-in roles first.
+pub fn objects(policy: &Policy, kind: PolicyKind) -> Vec<NamedPolicy> {
+    macro_rules! all {
+        ($map:ident, $spec:expr) => {
+            (policy.$map.iter())
+                .map(|(name, entry)| named(name, entry, $spec))
+                .collect()
+        };
+    }
+    match kind {
+        PolicyKind::Project => all!(projects, PolicySpec::Project),
+        PolicyKind::User => all!(users, PolicySpec::User),
+        PolicyKind::Group => all!(groups, PolicySpec::Group),
+        PolicyKind::Role => {
+            let own: Vec<_> = all!(roles, PolicySpec::Role);
+            let builtin = BuiltinRole::ALL.iter().copied().filter_map(builtin);
+            builtin.chain(own).collect()
+        }
+        PolicyKind::Acl => all!(acl, PolicySpec::Acl),
+        PolicyKind::Token => all!(tokens, PolicySpec::Token),
+        PolicyKind::Device => all!(devices, PolicySpec::Device),
+        PolicyKind::Grant => (policy.grants.iter())
+            .map(|(name, grant)| {
+                let resolved = grant.resolved.clone();
+                let object = named(name, &grant.entry, |spec| PolicySpec::Grant {
+                    spec: Box::new(spec),
+                    resolved,
+                });
+                NamedPolicy {
+                    resolved: Some(grant.resolved.clone()),
+                    ..object
+                }
+            })
+            .collect(),
+    }
+}
+
+pub fn object(policy: &Policy, kind: PolicyKind, name: &Name) -> Option<NamedPolicy> {
+    let mut objects = objects(policy, kind).into_iter();
+    objects.find(|object| object.name == *name)
+}
+
+/// The key of a token or a device, as an authority or the owner has to approve it.
+fn key_of(name: &Name, spec: &PolicySpec, assurance: Assurance) -> Option<KeyGrant> {
+    let name = name.clone();
+    match spec {
+        PolicySpec::Token(TokenSpec {
+            owner,
+            public_key,
+            expires_at,
+            ..
+        }) => Some(KeyGrant {
+            name,
+            key: *public_key,
+            owner: KeyOwner::Token {
+                user: owner.clone(),
+            },
+            assurance,
+            roles_ceiling: None,
+            not_after: *expires_at,
+        }),
+        PolicySpec::Device(DeviceSpec {
+            user,
+            public_key,
+            roles_ceiling,
+            expires_at,
+        }) => Some(KeyGrant {
+            name,
+            key: *public_key,
+            owner: KeyOwner::Device { user: user.clone() },
+            assurance,
+            roles_ceiling: roles_ceiling.clone(),
+            not_after: *expires_at,
+        }),
+        _ => None,
+    }
+}
+
+/// The beginning of a write. The policy stays as it is until this is dropped.
+struct Start<'a> {
+    _changing: MutexGuard<'a, ()>,
+    roster: Arc<Roster>,
+    meaning: Option<Meaning>,
+}
+
+/// Everything that a write says, before anybody decided about it.
+struct Wanted {
+    name: Name,
+    labels: Labels,
+    managed_by: Option<Name>,
+    spec: PolicySpec,
+    /// The projects of the VMs that a grant binds.
+    projects: BTreeMap<VmId, Name>,
+    /// Why the write fails even for somebody who may do it.
+    missing: Option<Problem>,
+}
+
+impl Wanted {
+    fn is(&self, current: &NamedPolicy) -> bool {
+        let same_spec = match (&self.spec, &current.entry.spec) {
+            // Whoever repeats a grant does not become its author.
+            (
+                PolicySpec::Grant { spec, resolved },
+                PolicySpec::Grant {
+                    spec: old,
+                    resolved: before,
+                },
+            ) => {
+                let GrantResolved { bound, images, .. } = resolved;
+                spec == old && (bound, images) == (&before.bound, &before.images)
+            }
+            (new, old) => new == old,
+        };
+        same_spec
+            && self.labels == current.entry.labels
+            && self.managed_by == current.entry.managed_by
+    }
+
+    fn object(&self) -> Result<PolicyObject, Problem> {
+        let (name, labels) = (self.name.clone(), self.labels.clone());
+        PolicyObject::new(name, labels, self.managed_by.clone(), &self.spec).map_err(internal)
+    }
+}
+
+fn require(permit: &Permit, kind: PolicyKind, verb: PolicyVerb) -> Result<(), Problem> {
+    let op = policy_op(kind, verb);
+    let op = op.ok_or_else(|| internal(format!("nobody can do this to a {kind}")))?;
+    Ok(permit.require(op.id)?)
+}
+
+/// Who answers for what the holders of a grant do.
+fn author(roster: &Roster, by: &Principal) -> Result<Creator, Problem> {
+    by.creator(roster.facts()).ok_or_else(|| {
+        let detail = "nobody would answer for the grant";
+        Problem::new(ProblemCode::Forbidden, detail)
+    })
+}
+
+fn asks(permit: &Permit) -> Result<&Principal, Problem> {
+    let who = permit.principal();
+    who.ok_or_else(|| internal("nobody asks for this change"))
+}
+
+impl Access {
+    fn context<'a>(&self, roster: &'a Roster) -> AuthContext<'a> {
+        roster.auth(self.deps.node.id, self.deps.clock.now())
+    }
+
+    pub fn read(&self, permit: &Permit) -> Result<NamedPolicy, Problem> {
+        let (kind, name) = permit.policy()?;
+        require(permit, kind, PolicyVerb::Get)?;
+        object(self.roster()?.policy(), kind, name).ok_or_else(|| unknown(kind, name))
+    }
+
+    /// Refuses what the policy cannot hold, and what `by` may not hand out or take away.
+    fn check(
+        &self,
+        roster: &Roster,
+        by: &Principal,
+        change: &PolicyChange,
+        problem: Result<(), String>,
+    ) -> Result<(), Problem> {
+        let context = self.context(roster);
+        let Err(denied) = check_policy_change(&context, by, change) else {
+            return Ok(());
+        };
+        let Err(detail) = problem else {
+            return Err(denied.into());
+        };
+        // The reason names objects that not everybody may know about.
+        let everything = Target::access(None);
+        if effective_on(&context, by, &everything).contains(&Privilege::AccessRead) {
+            return Err(invalid(detail));
+        }
+        let detail = "it refers to something that does not exist or that you may not hand out";
+        Err(Problem::new(ProblemCode::Forbidden, detail))
+    }
+
+    async fn submit(
+        &self,
+        permit: &Permit,
+        op: RosterOp,
+        options: &WriteOptions,
+    ) -> Result<(), Problem> {
+        let origin = match &options.proof {
+            Some(proof) => Origin::Request(proof.to_token().into_bytes()),
+            None => Origin::local(self.deps.node.id, asks(permit)?).map_err(internal)?,
+        };
+        let fleet = self.deps.late.fleet()?;
+        fleet.submit(permit, op, origin).await.map(drop)
+    }
+
+    /// Waits until nobody else changes the policy. Finding out what a grant means may take other
+    /// nodes, and nobody who wants to revoke a key waits for them, so it comes before.
+    async fn start(
+        &self,
+        by: &Principal,
+        name: &Name,
+        grant: Option<&GrantSpec>,
+    ) -> Result<Start<'_>, Problem> {
+        const ATTEMPTS: u32 = 5;
+        for _ in 0..ATTEMPTS {
+            let seen = self.roster()?;
+            let meaning = match grant {
+                Some(spec) => {
+                    let before = seen.policy().grants.get(name);
+                    Some(self.resolve(&seen, by, spec, before).await?)
+                }
+                None => None,
+            };
+            let changing = self.changing.lock().await;
+            let roster = self.roster()?;
+            if meaning.is_none() || roster.head() == seen.head() {
+                return Ok(Start {
+                    _changing: changing,
+                    roster,
+                    meaning,
+                });
+            }
+        }
+        let detail = "the policy changed whenever the VMs of the grant were found";
+        Err(Problem::new(ProblemCode::Conflict, detail))
+    }
+
+    pub async fn write(
+        &self,
+        permit: &Permit,
+        labels: Labels,
+        spec: PolicySpec,
+        binding: Option<Signed<KeyBinding>>,
+        options: WriteOptions,
+    ) -> Result<Applied<NamedPolicy>, Problem> {
+        let (kind, name) = permit.policy()?;
+        require(permit, kind, PolicyVerb::Put)?;
+        if spec.kind() != kind {
+            return Err(internal("the permit is for another kind of object"));
+        }
+        let by = asks(permit)?;
+        let grant = match &spec {
+            PolicySpec::Grant { spec, .. } if !options.release => Some(&**spec),
+            _ => None,
+        };
+        let Start {
+            _changing,
+            roster,
+            meaning,
+        } = self.start(by, name, grant).await?;
+        let current = object(roster.policy(), kind, name);
+        let version = current.as_ref().map(NamedPolicy::version);
+        options.check_version(version.as_deref())?;
+        let managed_by = current
+            .as_ref()
+            .map(|known| known.entry.managed_by.as_ref());
+        let managed_by = options.manager_after(managed_by)?;
+        let mut wanted = Wanted {
+            name: name.clone(),
+            labels,
+            managed_by,
+            spec,
+            projects: BTreeMap::new(),
+            missing: None,
+        };
+        if let (true, Some(current)) = (options.release, &current) {
+            wanted.labels = current.entry.labels.clone();
+            wanted.spec = current.entry.spec.clone();
+        } else if let (PolicySpec::Grant { resolved, .. }, Some(meaning)) =
+            (&mut wanted.spec, meaning)
+        {
+            *resolved = GrantResolved {
+                creator: author(&roster, by)?,
+                bound: meaning.bound,
+                images: meaning.images,
+            };
+            (wanted.projects, wanted.missing) = (meaning.projects, meaning.missing);
+        }
+        if let Some(current) = current.filter(|current| wanted.is(current)) {
+            return Ok(Applied {
+                object: current,
+                changed: false,
+            });
+        }
+        let object = wanted.object()?;
+        let change = PolicyChange::Put {
+            object: Box::new(object.clone()),
+            projects: wanted.projects.clone(),
+        };
+        let problem = roster.policy().check(name, &wanted.spec, roster.facts());
+        let problem = problem.map_err(|error| error.to_string());
+        self.check(&roster, by, &change, problem)?;
+        if let Some(missing) = wanted.missing {
+            return Err(missing);
+        }
+        let key = self.new_key(&roster, &wanted, binding)?;
+        if options.dry_run {
+            let mut policy = roster.policy().clone();
+            policy.put(&object, wanted.spec, self.deps.clock.now());
+            return after(&policy, kind, name);
+        }
+        if let Some(op) = key {
+            self.submit(permit, op, &options).await?;
+        }
+        let roster = self.roster()?;
+        if !(self::object(roster.policy(), kind, name)).is_some_and(|added| wanted.is(&added)) {
+            let op = RosterOp::PutPolicy(Box::new(object));
+            self.submit(permit, op, &options).await?;
+        }
+        after(self.roster()?.policy(), kind, name)
+    }
+
+    /// The operation that admits the key of a token or a device, if the fleet does not know it as
+    /// this user's yet.
+    fn new_key(
+        &self,
+        roster: &Roster,
+        wanted: &Wanted,
+        binding: Option<Signed<KeyBinding>>,
+    ) -> Result<Option<RosterOp>, Problem> {
+        let policy = roster.policy();
+        let owner_stays = match &wanted.spec {
+            PolicySpec::Token(new) => {
+                (policy.tokens.get(&wanted.name)).is_some_and(|old| old.spec.owner == new.owner)
+            }
+            PolicySpec::Device(new) => {
+                (policy.devices.get(&wanted.name)).is_some_and(|old| old.spec.user == new.user)
+            }
+            _ => return Ok(None),
+        };
+        if owner_stays && !policy.introduces_key(&wanted.name, &wanted.spec) {
+            return Ok(None);
+        }
+        let approved = match &binding {
+            Some(binding) => binding.peek_unverified()?.grant.assurance,
+            None => Assurance::Software,
+        };
+        let key = key_of(&wanted.name, &wanted.spec, approved);
+        let key = key.ok_or_else(|| internal("only tokens and devices have keys"))?;
+        let home = roster.node(&roster.home()).map(|home| home.sign_key);
+        let evidence = match binding {
+            Some(binding) => KeyEvidence::Binding(binding),
+            None if home.is_some_and(|home| roster.authorities().contains_key(&home)) => {
+                KeyEvidence::HomeAuthority
+            }
+            None => {
+                let detail = "an authority or a device of the same user has to approve the key";
+                return Err(invalid(detail).with_hint("binding"));
+            }
+        };
+        let op = RosterOp::AddKey { key, evidence };
+        let checked = roster.check(&op, self.deps.clock.now());
+        checked.map_err(|error| match error {
+            berth_fleet_core::RosterError::Exists(_) => {
+                Problem::new(ProblemCode::AlreadyExists, error.to_string())
+            }
+            _ => invalid(error.to_string()),
+        })?;
+        Ok(Some(op))
+    }
+
+    pub async fn remove(&self, permit: &Permit, options: WriteOptions) -> Result<(), Problem> {
+        let (kind, name) = permit.policy()?;
+        require(permit, kind, PolicyVerb::Delete)?;
+        let _changing = self.changing.lock().await;
+        let roster = self.roster()?;
+        let current = object(roster.policy(), kind, name);
+        let current = current.ok_or_else(|| unknown(kind, name))?;
+        options.check_version(Some(&current.version()))?;
+        // Whoever deletes an object need not take it over first.
+        let deletes = WriteOptions {
+            adopt: true,
+            ..options.clone()
+        };
+        deletes.manager_after(Some(current.entry.managed_by.as_ref()))?;
+        let op = match &current.entry.spec {
+            _ if current.entry.revoked => return Ok(()),
+            PolicySpec::Token(token) => RosterOp::RevokeKey {
+                id: SignerId::Token(token.id()),
+            },
+            PolicySpec::Device(device) => RosterOp::RevokeKey {
+                id: SignerId::Device(device.id()),
+            },
+            _ => RosterOp::DeletePolicy {
+                kind,
+                name: name.clone(),
+            },
+        };
+        self.check_removal(&roster, asks(permit)?, kind, name)?;
+        if options.dry_run {
+            return Ok(());
+        }
+        self.submit(permit, op, &options).await
+    }
+
+    fn check_removal(
+        &self,
+        roster: &Roster,
+        by: &Principal,
+        kind: PolicyKind,
+        name: &Name,
+    ) -> Result<(), Problem> {
+        let change = PolicyChange::Delete {
+            kind,
+            name: name.clone(),
+        };
+        let problem = roster.policy().check_delete(kind, name);
+        let problem = problem.map_err(|error| error.to_string());
+        self.check(roster, by, &change, problem)
+    }
+
+    pub async fn revoke(
+        &self,
+        permit: &Permit,
+        dry_run: bool,
+    ) -> Result<Applied<RevokedKey>, Problem> {
+        permit.require("key.revoke")?;
+        let key = permit.key()?;
+        let _changing = self.changing.lock().await;
+        let roster = self.roster()?;
+        let policy = roster.policy();
+        let known = match &key {
+            SignerId::Token(id) => {
+                (policy.token(id)).map(|(name, token)| (PolicyKind::Token, name, token.revoked))
+            }
+            SignerId::Device(id) => {
+                let device = policy.device(id);
+                device.map(|(name, device)| (PolicyKind::Device, name, device.revoked))
+            }
+            SignerId::Node(_) => {
+                return Err(invalid("remove the node instead of its key"));
+            }
+        };
+        let (kind, name, revoked) = known.ok_or_else(|| {
+            let detail = "the fleet does not know this key";
+            Problem::new(ProblemCode::NotFound, detail)
+        })?;
+        if !revoked {
+            self.check_removal(&roster, asks(permit)?, kind, name)?;
+            if !dry_run {
+                let op = RosterOp::RevokeKey { id: key };
+                self.submit(permit, op, &WriteOptions::default()).await?;
+            }
+        }
+        Ok(Applied {
+            object: RevokedKey { key },
+            changed: !revoked,
+        })
+    }
+}
+
+fn after(policy: &Policy, kind: PolicyKind, name: &Name) -> Result<Applied<NamedPolicy>, Problem> {
+    let object = object(policy, kind, name);
+    let object = object.ok_or_else(|| internal("the change is not in the roster"))?;
+    Ok(Applied {
+        object,
+        changed: true,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use berth_auth::{GroupSpec, ProjectSpec, Signer as _, Subject, TokenRole, UserSpec};
+    use berth_service::{AccessService as _, testing::key};
+    use berth_types::TokenId;
+
+    use super::*;
+    use crate::testing::{Setup, acl, device, name, setup, user, user_with_account};
+
+    fn role(privileges: &[Privilege]) -> PolicySpec {
+        PolicySpec::Role(RoleSpec {
+            description: String::new(),
+            privileges: privileges.iter().copied().collect(),
+        })
+    }
+
+    fn token(owner: &str, n: u8, role: &str) -> PolicySpec {
+        PolicySpec::Token(TokenSpec {
+            owner: name(owner),
+            public_key: key(n).public(),
+            roles: vec![TokenRole {
+                path: "/".parse().unwrap(),
+                role: name(role),
+                propagate: true,
+            }],
+            expires_at: None,
+        })
+    }
+
+    fn device_spec(grant: &KeyGrant) -> PolicySpec {
+        PolicySpec::Device(DeviceSpec {
+            user: grant.owner.user().clone(),
+            public_key: grant.key,
+            roles_ceiling: None,
+            expires_at: None,
+        })
+    }
+
+    fn project(description: &str) -> PolicySpec {
+        PolicySpec::Project(ProjectSpec {
+            description: description.to_owned(),
+        })
+    }
+
+    fn members(of: &[&str]) -> PolicySpec {
+        PolicySpec::Group(GroupSpec {
+            members: of.iter().map(|member| name(member)).collect(),
+        })
+    }
+
+    fn code<T: std::fmt::Debug>(result: Result<T, Problem>) -> ProblemCode {
+        result.unwrap_err().code
+    }
+
+    fn options() -> WriteOptions {
+        WriteOptions::default()
+    }
+
+    /// The version that everything in the setup has.
+    fn head(setup: &Setup) -> u64 {
+        setup.roster().head().1
+    }
+
+    #[tokio::test]
+    async fn an_object_is_written_once_and_read_as_it_was_written() {
+        let setup = setup().await;
+        let root = setup.root();
+        setup
+            .put(
+                &root,
+                "alice",
+                PolicySpec::User(UserSpec::default()),
+                options(),
+            )
+            .await
+            .unwrap();
+        for (called, spec) in [
+            ("lab", project("a")),
+            ("alice", user_with_account("home", 1001)),
+            ("staff", members(&["alice"])),
+            ("starter", role(&[Privilege::VmPower])),
+            (
+                "alice-starts",
+                acl("/projects/lab", user("alice"), "starter"),
+            ),
+        ] {
+            let kind = spec.kind();
+            let put = || setup.put(&root, called, spec.clone(), options());
+            let applied = put().await.unwrap();
+            assert!(applied.changed, "{kind}");
+            assert_eq!(applied.object.entry.spec, spec);
+            let before = head(&setup);
+            assert!(!put().await.unwrap().changed, "{kind}");
+            assert_eq!(head(&setup), before);
+
+            let permit = setup.permit(&root, PolicyVerb::Get, kind, called).await;
+            let read = setup.access.get(&permit.unwrap()).await.unwrap();
+            assert_eq!(read, applied.object);
+            let listed = setup.access.list(&root, kind).await.unwrap();
+            assert!(listed.contains(&read), "{kind}");
+        }
+        for (kind, called) in [
+            (PolicyKind::Acl, "alice-starts"),
+            (PolicyKind::Role, "starter"),
+            (PolicyKind::Group, "staff"),
+            (PolicyKind::User, "alice"),
+            (PolicyKind::Project, "lab"),
+        ] {
+            setup.delete(&root, kind, called).await.unwrap();
+            let again = setup.delete(&root, kind, called).await;
+            assert_eq!(code(again), ProblemCode::NotFound, "{kind}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_dry_run_and_a_stale_version_change_nothing() {
+        let setup = setup().await;
+        let root = setup.root();
+        let first = setup.put(&root, "lab", project("a"), options()).await;
+        let first = first.unwrap().object;
+        let before = head(&setup);
+        let dry = WriteOptions {
+            dry_run: true,
+            ..options()
+        };
+        let applied = setup.put(&root, "lab", project("b"), dry.clone()).await;
+        let applied = applied.unwrap();
+        assert!(applied.changed);
+        assert_eq!(applied.object.entry.spec, project("b"));
+        // A dry run finds the same mistakes.
+        let nobody = acl("/", user("nobody"), "viewer");
+        let refused = setup.put(&root, "x", nobody, dry).await;
+        assert_eq!(code(refused), ProblemCode::Unprocessable);
+        assert_eq!(head(&setup), before);
+
+        let expects = |version: &str| WriteOptions {
+            if_match: Some(version.to_owned()),
+            ..options()
+        };
+        let put = |version| setup.put(&root, "lab", project("c"), expects(version));
+        assert_eq!(code(put("1-1").await), ProblemCode::PreconditionFailed);
+        assert!(put(&first.version()).await.unwrap().changed);
+        // The version that it had before.
+        let again = setup.put(&root, "lab", project("d"), expects(&first.version()));
+        assert_eq!(code(again.await), ProblemCode::PreconditionFailed);
+        let new = setup.put(&root, "new", project("d"), expects("1-1"));
+        assert_eq!(code(new.await), ProblemCode::PreconditionFailed);
+    }
+
+    #[tokio::test]
+    async fn a_managed_object_belongs_to_its_manager() {
+        let setup = setup().await;
+        let root = setup.root();
+        let by = |manager: &str, force| WriteOptions {
+            manager: Some(name(manager)),
+            force,
+            ..options()
+        };
+        let put = |text: &str, options| setup.put(&root, "lab", project(text), options);
+        let applied = put("a", by("nix", false)).await.unwrap();
+        assert_eq!(applied.object.entry.managed_by, Some(name("nix")));
+        for refused in [options(), by("tofu", false)] {
+            let refused = put("b", refused).await;
+            assert_eq!(code(refused), ProblemCode::ManagedByOther);
+        }
+        let refused = setup.delete(&root, PolicyKind::Project, "lab").await;
+        assert_eq!(code(refused), ProblemCode::ManagedByOther);
+        let applied = put("b", by("tofu", true)).await.unwrap();
+        assert_eq!(applied.object.entry.managed_by, Some(name("tofu")));
+        // A release leaves everything else as it is.
+        let release = WriteOptions {
+            release: true,
+            ..by("tofu", false)
+        };
+        let released = put("ignored", release).await.unwrap().object;
+        assert_eq!(released.entry.managed_by, None);
+        assert_eq!(released.entry.spec, project("b"));
+        setup
+            .delete(&root, PolicyKind::Project, "lab")
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn builtin_roles_are_shown_and_stay_as_they_are() {
+        let setup = setup().await;
+        let root = setup.root();
+        let roles = setup.access.list(&root, PolicyKind::Role).await.unwrap();
+        assert_eq!(roles.len(), BuiltinRole::ALL.len());
+        let permit = setup.permit(&root, PolicyVerb::Get, PolicyKind::Role, "admin");
+        let admin = setup.access.get(&permit.await.unwrap()).await.unwrap();
+        assert!(roles.contains(&admin));
+        let changed = setup.put(&root, "viewer", role(&[Privilege::VmDelete]), options());
+        assert_eq!(code(changed.await), ProblemCode::Unprocessable);
+        let deleted = setup.delete(&root, PolicyKind::Role, "admin").await;
+        assert_eq!(code(deleted), ProblemCode::Unprocessable);
+    }
+
+    /// Mallory may change the whole policy, and can start VMs. That is all she may hand out.
+    #[tokio::test]
+    async fn nobody_hands_out_what_they_do_not_have() {
+        let setup = setup().await;
+        setup.add_user("alice", 20, "/", "admin");
+        setup.fleet.put(
+            "clerk",
+            &role(&[
+                Privilege::AccessRead,
+                Privilege::AccessModify,
+                Privilege::KeyRead,
+                Privilege::KeyManage,
+                Privilege::GrantRead,
+                Privilege::GrantModify,
+                Privilege::ProjectRead,
+                Privilege::ProjectModify,
+                Privilege::VmPower,
+            ]),
+        );
+        let mallory = setup.add_user("mallory", 21, "/", "clerk");
+        setup.fleet.put("lab", &project(""));
+        setup.fleet.put("admins", &members(&["alice"]));
+        let everything = acl("/", Subject::Group(name("admins")), "admin");
+        setup.fleet.put("admins", &everything);
+        let before = head(&setup);
+
+        let grant = GrantSpec {
+            privileges: [Privilege::VmExec].into(),
+            ..serde_json::from_value(serde_json::json!({ "project": "lab" })).unwrap()
+        };
+        let grant = PolicySpec::Grant {
+            spec: Box::new(grant),
+            resolved: GrantResolved {
+                creator: Creator::Subject(user("alice")),
+                bound: BTreeMap::new(),
+                images: BTreeMap::new(),
+            },
+        };
+        for (how, called, spec) in [
+            ("an ACL entry", "x", acl("/", user("mallory"), "admin")),
+            (
+                "an ACL entry of somebody else",
+                "alice-admin",
+                acl("/", user("mallory"), "admin"),
+            ),
+            ("a group", "admins", members(&["alice", "mallory"])),
+            (
+                "a role",
+                "clerk",
+                role(&[Privilege::AccessModify, Privilege::VmExec]),
+            ),
+            ("an account", "alice", user_with_account("home", 1001)),
+            (
+                "a token of an administrator",
+                "t",
+                token("alice", 30, "admin"),
+            ),
+            ("a grant", "g", grant),
+        ] {
+            let refused = setup.put(&mallory, called, spec, options()).await;
+            let refused = refused.map(drop).unwrap_err();
+            assert_eq!(
+                refused.code,
+                ProblemCode::Forbidden,
+                "{how}: {}",
+                refused.detail
+            );
+        }
+        let device = device("alice", "mine", 31);
+        let permit = setup.permit(&mallory, PolicyVerb::Put, PolicyKind::Device, "mine");
+        let permit = permit.await.unwrap();
+        let approved = Some(setup.fleet.approve(&device));
+        let put = setup.access.put(
+            &permit,
+            Labels::default(),
+            device_spec(&device),
+            approved,
+            options(),
+        );
+        assert_eq!(code(put.await), ProblemCode::Forbidden);
+        assert_eq!(head(&setup), before);
+
+        // What she has, she may give.
+        setup.fleet.put("starter", &role(&[Privilege::VmPower]));
+        let entry = acl("/projects/lab", user("mallory"), "starter");
+        setup.put(&mallory, "x", entry, options()).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn the_last_administrator_stays() {
+        let setup = setup().await;
+        setup.add_user("alice", 20, "/", "admin");
+        let root = setup.root();
+        let disabled = PolicySpec::User(UserSpec {
+            disabled: true,
+            ..UserSpec::default()
+        });
+        for refused in [
+            setup.delete(&root, PolicyKind::Acl, "alice-admin").await,
+            setup.delete(&root, PolicyKind::User, "alice").await,
+            (setup.put(&root, "alice", disabled, options()).await).map(drop),
+        ] {
+            assert_eq!(code(refused), ProblemCode::Forbidden);
+        }
+        // Root can approve another device, and nothing may delay that a lost one is locked out.
+        let lost = setup.delete(&root, PolicyKind::Device, "alice-laptop");
+        lost.await.unwrap();
+        setup.add_user("bob", 21, "/", "admin");
+        setup
+            .delete(&root, PolicyKind::Acl, "alice-admin")
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_mistake_is_explained_only_to_somebody_who_may_read_the_policy() {
+        let setup = setup().await;
+        setup.add_user("alice", 20, "/", "admin");
+        let keys = [Privilege::KeyRead, Privilege::KeyManage];
+        setup.fleet.put("porter", &role(&keys));
+        let porter = setup.add_user("porter", 21, "/", "porter");
+        let detail = |by: Principal, owner: &'static str| {
+            let setup = &setup;
+            async move {
+                let put = setup.put(&by, "t", token(owner, 30, "viewer"), options());
+                let problem = put.await.map(drop).unwrap_err();
+                (problem.code, problem.detail)
+            }
+        };
+        let (code, text) = detail(setup.root(), "nobody").await;
+        assert_eq!(code, ProblemCode::Unprocessable);
+        assert!(text.contains("nobody"), "{text}");
+        let (code, text) = detail(porter, "nobody").await;
+        assert_eq!(code, ProblemCode::Forbidden);
+        assert!(!text.contains("there is no"), "{text}");
+    }
+
+    #[tokio::test]
+    async fn a_key_needs_an_approval_and_stays_known_after_it_was_revoked() {
+        let setup = setup().await;
+        setup.add_user("alice", 20, "/", "admin");
+        setup.add_user("bob", 21, "/", "admin");
+        let root = setup.root();
+        // The home of this fleet is not an authority, so it cannot approve a key itself.
+        let spec = token("alice", 30, "viewer");
+        let refused = setup.put(&root, "ci", spec.clone(), options()).await;
+        assert_eq!(code(refused), ProblemCode::Unprocessable);
+
+        let grant = key_of(&name("ci"), &spec, Assurance::Software).unwrap();
+        let approved = Some(setup.fleet.approve(&grant));
+        let labels =
+            serde_json::from_value::<Labels>(serde_json::json!({ "for": "tests" })).unwrap();
+        let permit = (setup
+            .permit(&root, PolicyVerb::Put, PolicyKind::Token, "ci")
+            .await)
+            .unwrap();
+        let mut other = spec.clone();
+        if let PolicySpec::Token(token) = &mut other {
+            token.public_key = key(31).public();
+        }
+        let put = |spec: &PolicySpec, options| {
+            let (labels, spec) = (labels.clone(), spec.clone());
+            (setup.access).put(&permit, labels, spec, approved.clone(), options)
+        };
+        let mistaken = put(&other, options()).await;
+        assert_eq!(code(mistaken), ProblemCode::Unprocessable);
+        let dry = WriteOptions {
+            dry_run: true,
+            ..options()
+        };
+        let before = head(&setup);
+        assert_eq!(put(&spec, dry).await.unwrap().object.entry.spec, spec);
+        assert_eq!(head(&setup), before);
+        let added = put(&spec, options()).await.unwrap().object;
+        assert_eq!((&added.entry.spec, &added.entry.labels), (&spec, &labels));
+
+        let id = SignerId::Token(TokenId::from_digest(&key(30).public().digest()));
+        let revoke = |dry_run| {
+            let setup = &setup;
+            async move {
+                let target = setup.access.key_target(id).await.unwrap();
+                let root = setup.root();
+                let permit = setup.permit_for(&root, "key.revoke", Privilege::KeyManage, &target);
+                let revoked = setup.access.revoke_key(&permit.unwrap(), dry_run).await;
+                let now = setup.roster().policy().tokens[&name("ci")].revoked;
+                (revoked.unwrap().changed, now)
+            }
+        };
+        assert_eq!(revoke(true).await, (true, false));
+        assert_eq!(revoke(false).await, (true, true));
+        assert_eq!(revoke(false).await, (false, true));
+        // Deleting it says the same again, and writing it does not bring it back.
+        setup.delete(&root, PolicyKind::Token, "ci").await.unwrap();
+        let again = put(&spec, options()).await.unwrap();
+        assert!(!again.changed && again.object.entry.revoked);
+        let target = SignerId::Token(TokenId::from_digest(&key(99).public().digest()));
+        let target = setup.access.key_target(target).await.unwrap();
+        let permit = setup.permit_for(&root, "key.revoke", Privilege::KeyManage, &target);
+        let unknown = setup.access.revoke_key(&permit.unwrap(), false).await;
+        assert_eq!(code(unknown), ProblemCode::NotFound);
+    }
+
+    #[tokio::test]
+    async fn a_permit_is_for_one_operation() {
+        let setup = setup().await;
+        let root = setup.root();
+        setup.fleet.put("lab", &project(""));
+        let kind = PolicyKind::Project;
+        let get = (setup.permit(&root, PolicyVerb::Get, kind, "lab").await).unwrap();
+        let put = (setup.permit(&root, PolicyVerb::Put, kind, "lab").await).unwrap();
+        assert!(setup.access.get(&put).await.is_err());
+        assert!(setup.access.delete(&get, options()).await.is_err());
+        assert!(setup.access.revoke_key(&get, false).await.is_err());
+        let written = setup
+            .access
+            .put(&get, Labels::default(), project("x"), None, options());
+        assert!(written.await.is_err());
+        assert!(
+            setup
+                .access
+                .audit_list(&get, Default::default())
+                .await
+                .is_err()
+        );
+        // Nor for another kind of object.
+        let role = role(&[]);
+        let written = setup
+            .access
+            .put(&put, Labels::default(), role, None, options());
+        assert!(written.await.is_err());
+    }
+}

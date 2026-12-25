@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use berth_api::{CreateVm, Problem, ProblemCode};
 use berth_auth::{Demand, Nodes, Privilege, ScopePath, Target};
 use berth_spec::{DiskSource, FieldError, ImageRef, PlacementTarget, VmClass, code};
-use berth_types::{GiB, Name, NodeId, VolumeRef};
+use berth_types::{GiB, Name, NodeId, Sha256, VolumeRef};
 
 /// Everything that decides what a create needs.
 #[derive(Clone, Debug)]
@@ -122,9 +122,13 @@ impl Needs {
     }
 }
 
+/// In place of the digest of an image that nobody here knows. No content has it, so nothing can be
+/// allowed because of it.
+pub const UNKNOWN_IMAGE: Sha256 = Sha256::new([0; 32]);
+
 /// Content that has no name is covered only by rights on all images. No grant gives those, so a guest
 /// has to name its images.
-fn any_image(node: NodeId) -> Target {
+pub fn any_image(node: NodeId) -> Target {
     let mut target = Target::image(Name::default_storage(), node);
     target.own = ScopePath::Images;
     target.paths = vec![ScopePath::Images, ScopePath::Root];
@@ -141,7 +145,6 @@ fn unpinned(disk: &Name, image: &Name) -> Problem {
 
 #[cfg(test)]
 mod tests {
-    use berth_types::Sha256;
     use serde_json::{Value, json};
 
     use super::*;

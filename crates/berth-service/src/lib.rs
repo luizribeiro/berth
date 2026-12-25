@@ -27,7 +27,7 @@ pub use deps::{Backend, Clock, Deps, Late, NodeIdentity, Services, SystemClock};
 pub use fleet::{
     FanoutCaller, FanoutReply, FleetService, ForwardReply, ForwardRequest, own_record,
 };
-pub use needs::{Ask, Needs};
+pub use needs::{Ask, Needs, UNKNOWN_IMAGE, any_image};
 pub use placement::{Admission, ManagedBinding, PlacementService};
 pub use storage::{
     BoxRead, ImageContent, ImageSource, ImportImage, KeptVolume, StorageService, VolumeBase,

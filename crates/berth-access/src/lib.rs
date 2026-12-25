@@ -1,97 +1,124 @@
-//! The fleet's policy as API objects, and the audit log. Every change goes through the roster.
+//! The fleet's policy as API objects, the local accounts that may use it, and the audit log. Every
+//! change of the policy goes through the roster.
 
+mod accounts;
 mod audit;
+mod grants;
+mod policy;
 
 use std::sync::Arc;
 
 use async_trait::async_trait;
 use berth_api::{Applied, AuditQuery, AuditRecord, Problem, ProblemCode, RevokedKey};
 use berth_auth::{
-    KeyDirectory, ObjectRef, Permit, Policy, PolicyKind, PolicySpec, Principal, Signed, SignerId,
-    Target, UserVia,
+    KeyDirectory, KeyRecord, ObjectRef, Permit, Policy, PolicyKind, PolicySpec, Principal, Signed,
+    SignerId, Target,
 };
 use berth_fleet_core::{KeyBinding, Roster};
-use berth_privd_proto::HostMode;
 use berth_service::{AccessService, Deps, NamedPolicy, UnixPeer, WriteOptions};
-use berth_types::{Labels, Name};
+use berth_types::{FleetId, Labels, Name, NodeId};
+use tokio::sync::Mutex;
 
+use accounts::Accounts;
 use audit::AuditLog;
 
 struct Access {
     deps: Deps,
+    accounts: Accounts,
     log: AuditLog,
+    /// What a change may do depends on the policy, so nobody may change that in between.
+    changing: Mutex<()>,
 }
 
 pub fn new(deps: Deps) -> Arc<dyn AccessService> {
-    let log = AuditLog::new(deps.store.clone(), deps.clock.clone());
-    Arc::new(Access { deps, log })
+    let accounts = Accounts::of_host(&deps);
+    Arc::new(Access::new(deps, accounts))
+}
+
+/// Tests cannot be the accounts that a node in system mode knows.
+#[cfg(feature = "testing")]
+pub fn with_converger(deps: Deps, uid: u32) -> Arc<dyn AccessService> {
+    let accounts = Accounts::new(0, &deps.config.local_admins.clone(), Some(uid));
+    Arc::new(Access::new(deps, accounts))
+}
+
+/// Until there is a roster, nobody has a key.
+struct NoKeys(NodeId);
+
+impl KeyDirectory for NoKeys {
+    fn fleet(&self) -> FleetId {
+        FleetId::new([0; 16])
+    }
+
+    fn home(&self) -> NodeId {
+        self.0
+    }
+
+    fn key(&self, _id: &SignerId) -> Option<KeyRecord> {
+        None
+    }
+
+    fn local_user(&self, _node: &NodeId, _uid: u32) -> Option<Name> {
+        None
+    }
 }
 
 impl Access {
-    fn roster(&self) -> Arc<Roster> {
-        match self.deps.late.fleet() {
-            Ok(fleet) => fleet.roster(),
-            Err(_) => unreachable!("berthd accepts callers only after every service is wired"),
+    fn new(deps: Deps, accounts: Accounts) -> Self {
+        let log = AuditLog::new(deps.store.clone(), deps.clock.clone());
+        Self {
+            deps,
+            accounts,
+            log,
+            changing: Mutex::default(),
         }
     }
 
-    fn is_local_admin(&self, uid: u32) -> bool {
-        let runs_berth = match self.deps.host.mode() {
-            HostMode::User => rustix::process::geteuid().as_raw(),
-            HostMode::System => 0,
-        };
-        uid == runs_berth || self.deps.config.local_admins.contains(&uid)
+    fn roster(&self) -> Result<Arc<Roster>, Problem> {
+        Ok(self.deps.late.fleet()?.roster())
     }
 }
 
 #[async_trait]
 impl AccessService for Access {
     fn policy(&self) -> Arc<Policy> {
-        Arc::new(self.roster().policy().clone())
+        let roster = self.roster();
+        Arc::new(roster.map_or_else(|_| Policy::default(), |roster| roster.policy().clone()))
     }
 
     fn directory(&self) -> Arc<dyn KeyDirectory> {
-        self.roster()
+        match self.roster() {
+            Ok(roster) => roster,
+            Err(_) => Arc::new(NoKeys(self.deps.node.id)),
+        }
     }
 
     async fn local_principal(&self, peer: UnixPeer) -> Result<Principal, Problem> {
-        let (node, uid) = (self.deps.node.id, peer.uid);
-        if self.is_local_admin(uid) {
-            return Ok(Principal::LocalAdmin {
-                node,
-                uid,
-                manifest: None,
-            });
-        }
-        let user = self.directory().local_user(&node, uid).ok_or_else(|| {
-            let detail = format!("the Unix user {uid} may not use berth on this node");
-            Problem::new(ProblemCode::Forbidden, detail)
-        })?;
-        Ok(Principal::User {
-            user,
-            via: UserVia::LocalSocket { node, uid },
-        })
+        let node = self.deps.node.id;
+        self.accounts.principal(node, peer.uid, &*self.directory())
     }
 
     async fn target(&self, kind: PolicyKind, name: &Name) -> Result<Target, Problem> {
+        let roster = self.roster()?;
+        let known = policy::object(roster.policy(), kind, name);
         let object = ObjectRef::Policy {
             kind,
             name: name.clone(),
         };
-        Ok(match kind {
+        let mut target = match kind {
             PolicyKind::Project => Target::project(name.clone()),
             PolicyKind::Token | PolicyKind::Device => Target::key(object),
             PolicyKind::Grant => {
-                let roster = self.roster();
-                let grant = roster.policy().grants.get(name).ok_or_else(|| {
-                    Problem::new(ProblemCode::NotFound, format!("there is no grant {name}"))
-                })?;
+                let grant = roster.policy().grants.get(name);
+                let grant = grant.ok_or_else(|| policy::unknown(kind, name))?;
                 Target::grant(name.clone(), grant.entry.spec.project.clone())
             }
             PolicyKind::User | PolicyKind::Group | PolicyKind::Role | PolicyKind::Acl => {
                 Target::access(Some(object))
             }
-        })
+        };
+        target.managed_by = known.and_then(|known| known.entry.managed_by);
+        Ok(target)
     }
 
     async fn key_target(&self, key: SignerId) -> Result<Target, Problem> {
@@ -101,37 +128,36 @@ impl AccessService for Access {
     async fn list(
         &self,
         _principal: &Principal,
-        _kind: PolicyKind,
+        kind: PolicyKind,
     ) -> Result<Vec<NamedPolicy>, Problem> {
-        Err(Problem::not_implemented("access.list"))
+        Ok(policy::objects(self.roster()?.policy(), kind))
     }
 
-    async fn get(&self, _permit: &Permit) -> Result<NamedPolicy, Problem> {
-        Err(Problem::not_implemented("access.get"))
+    async fn get(&self, permit: &Permit) -> Result<NamedPolicy, Problem> {
+        self.read(permit)
     }
 
     async fn put(
         &self,
-        _permit: &Permit,
-        _labels: Labels,
-        _spec: PolicySpec,
-        _binding: Option<Signed<KeyBinding>>,
-        _options: WriteOptions,
+        permit: &Permit,
+        labels: Labels,
+        spec: PolicySpec,
+        binding: Option<Signed<KeyBinding>>,
+        options: WriteOptions,
     ) -> Result<Applied<NamedPolicy>, Problem> {
-        Err(Problem::not_implemented("access.put"))
+        self.write(permit, labels, spec, binding, options).await
     }
 
-    async fn delete(&self, _permit: &Permit, _options: WriteOptions) -> Result<(), Problem> {
-        Err(Problem::not_implemented("access.delete"))
+    async fn delete(&self, permit: &Permit, options: WriteOptions) -> Result<(), Problem> {
+        self.remove(permit, options).await
     }
 
     async fn revoke_key(
         &self,
         permit: &Permit,
-        _dry_run: bool,
+        dry_run: bool,
     ) -> Result<Applied<RevokedKey>, Problem> {
-        permit.require("key.revoke")?;
-        Err(Problem::not_implemented("access.revoke_key"))
+        self.revoke(permit, dry_run).await
     }
 
     async fn audit(&self, record: AuditRecord) -> Result<(), Problem> {
@@ -151,3 +177,14 @@ impl AccessService for Access {
         self.log.list(&query).await
     }
 }
+
+fn internal(error: impl std::fmt::Display) -> Problem {
+    Problem::new(ProblemCode::Internal, error.to_string())
+}
+
+fn invalid(detail: impl Into<String>) -> Problem {
+    Problem::new(ProblemCode::Unprocessable, detail)
+}
+
+#[cfg(test)]
+mod testing;
