@@ -515,6 +515,15 @@ impl OperationRow {
         self.operation.error = error;
     }
 
+    /// Until when the guest may take to shut down, while the operation does nothing but wait for
+    /// that.
+    pub fn waits_for_guest(&self) -> Option<UnixMillis> {
+        let steps = self.operation.steps.last()?;
+        let is_running = |state| state == OpState::Running;
+        let waits = is_running(self.operation.state) && is_running(steps.state);
+        steps.gives_up_at.filter(|_| waits)
+    }
+
     pub const fn makes_vm(&self) -> bool {
         matches!(self.op, VmOp::Create { .. } | VmOp::Clone { .. })
     }

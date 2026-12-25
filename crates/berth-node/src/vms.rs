@@ -15,13 +15,13 @@ use berth_service::{
 };
 use berth_spec::{RunStrategy, SpecChange};
 use berth_store::Version;
-use berth_types::{Millis, Name, OperationId, VmId, VmRef};
+use berth_types::{Millis, Name, OperationId, UnixMillis, VmId, VmRef};
 use tokio::sync::mpsc;
 
 use crate::{
     Handle, Node,
     definition::graceful,
-    operations::{Begun, Change, no_vm},
+    operations::{Begun, Change, Met, no_vm},
     platform::is_up,
     reconfigure::{check_manager, version},
     records::{Before, Definition, OperationRow, VmRow},
@@ -59,6 +59,15 @@ impl Node {
                 return Ok(running.operation);
             }
         }
+        // Nothing may give way to a request that is refused after that.
+        check_power(row, verb, true, self.deps.clock.now())?;
+        if verb == PowerVerb::Restart {
+            self.check_restart(row)?;
+        }
+        let wanted = power_op(vm, verb, patience(row, &options), None);
+        if let Met::Does(running) = self.meet(&stored, &wanted).await? {
+            return Ok(*running);
+        }
         let unit = self.unit(vm).await?;
         // Nobody is there to say that the VM may be cut off when its time is over.
         let is_system = permit.principal().is_none();
@@ -66,13 +75,9 @@ impl Node {
         let node = self.clone();
         let begun = self.begin(vm, if_match, move |row| {
             let is_up = unit.is_some();
-            check_power(row.spec().run_strategy(), verb, is_up)?;
-            let starts = matches!(verb, PowerVerb::Start | PowerVerb::Restart);
-            if starts && row.is_over(node.deps.clock.now()) {
-                return Err(Problem::new(ProblemCode::Conflict, row.time_is_over()));
-            }
+            check_power(row, verb, is_up, node.deps.clock.now())?;
             // Also if it is up, because its guest may be shutting down.
-            if starts {
+            if matches!(verb, PowerVerb::Start | PowerVerb::Restart) {
                 node.hold_all(row)?;
             }
             match (verb, &unit) {
@@ -111,9 +116,35 @@ impl Node {
         }
         let write = write.permitted_by(permit);
         let vm = permit.vm_id()?;
-        let expected = write.if_match.as_deref().map(version).transpose()?;
-        let unit = self.unit(vm).await?;
+        let mut expected = write.if_match.as_deref().map(version).transpose()?;
+        let graceful = move |row: &VmRow| match power_off {
+            true => Millis(0),
+            false => graceful(row.spec()),
+        };
+        let deletion = move |row: &VmRow| {
+            let mut volumes = row.volumes();
+            for volume in &mut volumes {
+                let mut disks = row.definition.disks.values();
+                volume.keep |= keep_volumes && disks.any(|disk| disk.volume == volume.id);
+            }
+            VmOp::Delete {
+                vm,
+                graceful: graceful(row),
+                volumes,
+            }
+        };
+        let stored = self.row(vm).await?;
+        check_manager(&stored.record, &write)?;
         let principal = permit.principal().cloned();
+        check_protection(&stored.record, principal.as_ref())?;
+        if expected.is_none_or(|expected| expected == stored.version) {
+            match self.meet(&stored, &deletion(&stored.record)).await? {
+                Met::Does(running) => return Ok(*running),
+                // The end of the operation that gave way is a change of its own.
+                Met::Nobody(now) => expected = expected.map(|_| now),
+            }
+        }
+        let unit = self.unit(vm).await?;
         // Nobody is there to say that the VM may be cut off when its time is over.
         let is_system = principal.is_none();
         let node = self.clone();
@@ -121,24 +152,10 @@ impl Node {
             .begin(vm, expected, move |row| {
                 check_manager(row, &write)?;
                 check_protection(row, principal.as_ref())?;
-                let graceful = if power_off {
-                    Millis(0)
-                } else {
-                    graceful(row.spec())
-                };
                 if let Some(unit) = unit.filter(|_| !is_system) {
-                    node.check_graceful(&unit, graceful)?;
+                    node.check_graceful(&unit, graceful(row))?;
                 }
-                let mut volumes = row.volumes();
-                for volume in &mut volumes {
-                    let mut disks = row.definition.disks.values();
-                    volume.keep |= keep_volumes && disks.any(|disk| disk.volume == volume.id);
-                }
-                Ok(Change::from(VmOp::Delete {
-                    vm,
-                    graceful,
-                    volumes,
-                }))
+                Ok(Change::from(deletion(row)))
             })
             .await?;
         Ok(begun.operation)
@@ -161,12 +178,14 @@ fn check_protection(row: &VmRow, by: Option<&Principal>) -> Result<(), Problem> 
     Err(Problem::new(ProblemCode::Conflict, detail))
 }
 
-fn check_power(strategy: RunStrategy, verb: PowerVerb, is_up: bool) -> Result<(), Problem> {
+fn check_power(row: &VmRow, verb: PowerVerb, is_up: bool, now: UnixMillis) -> Result<(), Problem> {
+    let starts = matches!(verb, PowerVerb::Start | PowerVerb::Restart);
     let detail = match verb {
         PowerVerb::Reset if !is_up => "the VM does not run",
-        PowerVerb::Start | PowerVerb::Restart if strategy == RunStrategy::Halted => {
+        _ if starts && row.spec().run_strategy() == RunStrategy::Halted => {
             "the run strategy of the VM is halted"
         }
+        _ if starts && row.is_over(now) => row.time_is_over(),
         _ => return Ok(()),
     };
     Err(Problem::new(ProblemCode::Conflict, detail))
@@ -178,6 +197,19 @@ fn patience(row: &VmRow, options: &PowerOptions) -> Millis {
         return Millis(0);
     }
     options.graceful.unwrap_or_else(|| graceful(row.spec()))
+}
+
+fn power_op(vm: VmId, verb: PowerVerb, graceful: Millis, define: Option<Define>) -> VmOp {
+    match verb {
+        PowerVerb::Start => VmOp::Start { vm, define },
+        PowerVerb::Stop => VmOp::Stop { vm, graceful },
+        PowerVerb::Restart => VmOp::Restart {
+            vm,
+            graceful,
+            define,
+        },
+        PowerVerb::Reset => VmOp::Reset { vm },
+    }
 }
 
 /// Changes the record to what the verb wants. `next` is the definition to start with, if that is
@@ -218,17 +250,7 @@ fn plan_power(
         ..row.definition.since(Some(&before.definition))
     });
     let before = define.is_some().then_some(before);
-    let graceful = patience(row, options);
-    let op = match verb {
-        PowerVerb::Start => VmOp::Start { vm, define },
-        PowerVerb::Stop => VmOp::Stop { vm, graceful },
-        PowerVerb::Restart => VmOp::Restart {
-            vm,
-            graceful,
-            define,
-        },
-        PowerVerb::Reset => VmOp::Reset { vm },
-    };
+    let op = power_op(vm, verb, patience(row, options), define);
     row.desired_power = match verb {
         PowerVerb::Start | PowerVerb::Restart => DesiredPower::Running,
         PowerVerb::Stop => DesiredPower::Stopped,

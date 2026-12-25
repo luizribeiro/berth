@@ -8,7 +8,7 @@ use std::{
     net::{SocketAddr, TcpListener},
     sync::{
         Arc, Mutex,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -107,6 +107,8 @@ pub struct TestHost {
     /// Which VMs start with the host, for a host on which they can: the units of a user, which it
     /// has otherwise, do not survive a reboot.
     autostarts: Mutex<Option<BTreeMap<VmId, Autostart>>>,
+    /// Guests do not shut down when they are asked.
+    pub deaf: AtomicBool,
 }
 
 type Matcher = Box<dyn Fn(&HostRequest) -> bool + Send>;
@@ -236,7 +238,7 @@ impl TestHost {
     }
 }
 
-fn is_look(request: &HostRequest) -> bool {
+pub fn is_look(request: &HostRequest) -> bool {
     matches!(request, HostRequest::Core(CoreRequest::UnitStates))
 }
 
@@ -273,6 +275,16 @@ impl HostEffects for TestHost {
             unreachable!();
         }
         self.note_autostart(&mut request);
+        if let HostRequest::Core(CoreRequest::Unit { vm, verb }) = &request
+            && let UnitVerb::Stop { graceful } = verb
+            && *graceful > Millis(0)
+            && self.deaf.load(Ordering::SeqCst)
+        {
+            let unit = UnitKind::Vmm.name(self.fake.paths(), vm);
+            let units = self.fake.executor().units();
+            units.set(&unit, ActiveState::Deactivating);
+            return Ok(HostReply::Done);
+        }
         let mut reply = self.fake.call(request).await?;
         if let HostReply::Facts(facts) = &mut reply {
             facts.runtime = self.update.lock().unwrap().unwrap_or(facts.runtime);
@@ -331,6 +343,7 @@ impl World {
             update: Mutex::default(),
             lacks: Mutex::default(),
             autostarts: Mutex::default(),
+            deaf: AtomicBool::new(false),
         });
         let key = Arc::new(SoftwareKey::generate(&mut rand::rng()));
         Self {
@@ -621,10 +634,16 @@ impl Node {
         self.vms.get(&permit).await.unwrap()
     }
 
+    /// The operation as it is now.
+    pub async fn now(&self, operation: &Operation) -> Operation {
+        let all = self.vms.operations(&self.admin()).await.unwrap();
+        let mut all = all.into_iter();
+        all.find(|now| now.id == operation.id).unwrap()
+    }
+
     pub async fn finished(&self, operation: &Operation) -> Operation {
         self.eventually("the operation ends", async || {
-            let all = self.vms.operations(&self.admin()).await.unwrap();
-            let now = all.into_iter().find(|now| now.id == operation.id).unwrap();
+            let now = self.now(operation).await;
             (now.state != OpState::Running).then_some(now)
         })
         .await

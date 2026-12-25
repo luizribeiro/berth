@@ -84,9 +84,11 @@ impl StopLadder {
             return Vec::new();
         }
         self.graceful_until = until;
-        match graceful {
-            Millis(0) => self.climb(now, StopRung::Quit),
-            _ => self.climb(now, StopRung::Waiting),
+        match self.rung {
+            _ if graceful == Millis(0) => self.climb(now, StopRung::Quit),
+            StopRung::Waiting => self.climb(now, StopRung::Waiting),
+            // The guest may just be asked, and that is over soon.
+            _ => Vec::new(),
         }
     }
 
@@ -415,6 +417,31 @@ mod tests {
             ladder.step(Millis(27_500), SagaIn::Tick),
             [Effect::Wait(PRESS_EVERY)]
         );
+    }
+
+    #[test]
+    fn only_less_time_counts() {
+        let mut ladder = ladder(STOP);
+        ladder.step(Millis(0), SagaIn::Begin);
+        let mut early = ladder.clone();
+        ladder.step(Millis(0), SagaIn::VmmReply(Ok(Ack::Done)));
+        ladder.step(Millis(500), SagaIn::Tick);
+        ladder.step(Millis(2_500), SagaIn::Tick);
+        assert_eq!(ladder.rung(), StopRung::Waiting);
+        assert_eq!(ladder.hurry(Millis(3_000), Millis(87_000)), []);
+        assert_eq!(
+            ladder.hurry(Millis(3_000), Millis(1_000)),
+            [Effect::Wait(Millis(1_000))]
+        );
+        let quit = Effect::Vmm(VmmCommand::Stop(StopMode::Quit));
+        let quit = [quit, Effect::Wait(QUIT_GRACE)];
+        assert_eq!(ladder.step(Millis(4_000), SagaIn::Tick), quit);
+
+        // The answer to the first request is still on its way.
+        assert_eq!(early.hurry(Millis(1), Millis(1_000)), []);
+        assert_eq!(early.rung(), StopRung::Agent);
+        assert_eq!(early.hurry(Millis(2), Millis(0)), quit);
+        assert_eq!(early.hurry(Millis(3), Millis(0)), []);
     }
 
     #[test]

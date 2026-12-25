@@ -138,6 +138,15 @@ impl VmOp {
         }
     }
 
+    pub const fn set_graceful(&mut self, time: Millis) {
+        if let Self::Stop { graceful, .. }
+        | Self::Restart { graceful, .. }
+        | Self::Delete { graceful, .. } = self
+        {
+            *graceful = time;
+        }
+    }
+
     /// Another VM that must not change while the operation runs.
     pub const fn source(&self) -> Option<VmId> {
         match self {
@@ -294,6 +303,17 @@ impl VmSaga {
             kind: op.kind(),
             runner: Runner::resume(op.steps(), journal),
         }
+    }
+
+    /// Whether the VM is on its way down, and nothing else happened to it yet.
+    pub fn is_stopping(&self) -> bool {
+        self.runner.is_stopping()
+    }
+
+    /// Gives the guest less time to shut down. What it returns takes the place of a wait, so it is
+    /// for whoever is about to answer one.
+    pub fn hurry(&mut self, now: Millis, graceful: Millis) -> Option<Effect> {
+        self.runner.hurry(now, graceful)
     }
 }
 

@@ -206,6 +206,18 @@ impl Runner {
         }
     }
 
+    /// Whether nothing happened yet but that the guest was asked to shut down.
+    pub fn is_stopping(&self) -> bool {
+        matches!(&self.phase, Phase::Working(_, Task::Down(_)))
+    }
+
+    pub fn hurry(&mut self, now: Millis, graceful: Millis) -> Option<Effect> {
+        match &mut self.phase {
+            Phase::Working(_, task) => task.hurry(now, graceful),
+            _ => None,
+        }
+    }
+
     fn journal(&self, step: usize, state: StepState) -> Effect {
         let step = self.steps[step].name.to_owned();
         Effect::Journal(StepRecord { step, state })

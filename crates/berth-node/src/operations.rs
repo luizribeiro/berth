@@ -18,6 +18,10 @@ use crate::{
     records::{Before, DiskRow, Made, OperationRow, Tombstone, VmRow},
 };
 
+/// How long an operation may take to notice that another one takes its place.
+const NOTICE: Duration = Duration::from_secs(10);
+const LOOK_AGAIN: Duration = Duration::from_millis(50);
+
 /// Finished operations are for people who ask how something went, not a history.
 const KEPT_OPERATIONS: usize = 500;
 
@@ -41,9 +45,61 @@ pub fn event(row: &VmRow, at: UnixMillis, action: EventAction, message: &str) ->
     }
 }
 
-pub fn locked(lock: &LockInfo) -> Problem {
-    let detail = format!("the operation {} is running", lock.operation);
+pub fn locked(lock: &LockInfo, now: UnixMillis) -> Problem {
+    let LockInfo {
+        operation, reason, ..
+    } = lock;
+    let since = now.0.saturating_sub(lock.since.0) / 1_000;
+    let mut detail = format!(
+        "a {reason} of the VM has been running for {since} s; `berth op wait {operation}` waits \
+         for it"
+    );
+    let stops = [OpKind::Stop, OpKind::Restart, OpKind::Delete].map(OpKind::key);
+    if stops.contains(&reason.as_str()) {
+        detail += "; `berth vm stop --force` ends a wait for the guest";
+    }
     Problem::new(ProblemCode::Locked, detail)
+}
+
+/// What somebody wants of an operation that waits for a guest to shut down.
+#[derive(Clone, Debug)]
+pub enum Hurry {
+    /// The guest has only this long from now on.
+    Sooner(Millis),
+    /// Another operation wants the VM down as well, and something else after that.
+    GiveWay(OpKind),
+}
+
+/// What became of a request to take a VM down that met another operation.
+pub enum Met {
+    /// This one does it already.
+    Does(Box<Operation>),
+    /// A new operation has to do it. Nothing but the end of one that gave way has changed the VM
+    /// since the request looked at it, if it is still at this version.
+    Nobody(Version),
+}
+
+/// The versions of a VM before and after an operation ended.
+#[derive(Clone, Copy)]
+pub struct Ended {
+    before: Version,
+    after: Version,
+}
+
+/// An operation must not give way to somebody who has stopped waiting for it.
+struct AsksForWay<'a> {
+    node: &'a Node,
+    operation: OperationId,
+}
+
+impl Drop for AsksForWay<'_> {
+    fn drop(&mut self) {
+        let mut state = self.node.state();
+        state.asked.remove(&self.operation);
+        if let Some(Hurry::GiveWay(_)) = state.hurries.get(&self.operation) {
+            state.hurries.remove(&self.operation);
+        }
+    }
 }
 
 /// An operation, and what it replaces.
@@ -67,7 +123,9 @@ pub struct Claim {
 
 impl Drop for Claim {
     fn drop(&mut self) {
-        self.node.state().running.remove(&self.operation);
+        let mut state = self.node.state();
+        state.running.remove(&self.operation);
+        state.hurries.remove(&self.operation);
     }
 }
 
@@ -141,7 +199,7 @@ impl Node {
             }
             let mut row = stored.record;
             if let Some(lock) = &row.lock {
-                return Err(locked(lock).into());
+                return Err(locked(lock, node.deps.clock.now()).into());
             }
             let change = change(&mut row)?;
             let (operation, claim) = node.operation(&mut row, change)?;
@@ -220,13 +278,11 @@ impl Node {
         let mut was_stopped = row.has_stopped();
         let mut has_started = row.reached("start", &StepState::Intent);
         let mut saga = VmSaga::resume(&row.op, &row.journal);
-        let mut input = SagaIn::Begin;
+        let now = || self.deps.clock.monotonic();
+        let mut effect = saga.step(now(), SagaIn::Begin).into_iter().next();
         loop {
-            let effects = saga.step(self.deps.clock.monotonic(), input);
-            let Some(effect) = effects.into_iter().next() else {
-                return Err(internal("an operation waits for nothing"));
-            };
-            input = match effect {
+            let next = effect.ok_or_else(|| internal("an operation waits for nothing"))?;
+            let input = match next {
                 Effect::Host(request) => {
                     if is_start(&request) {
                         // A new VM has no run that the host could forget.
@@ -252,6 +308,22 @@ impl Node {
                 Effect::EnsureImage(image) => SagaIn::Image(self.ensure_image(vm, &image).await),
                 Effect::Wait(time) => {
                     tokio::time::sleep(Duration::from_millis(time.0)).await;
+                    let hurry = self.state().hurries.remove(&id);
+                    match hurry.filter(|_| saga.is_stopping()) {
+                        Some(Hurry::GiveWay(to)) => {
+                            let detail = format!("a {to} took its place while the VM stopped");
+                            let problem = Problem::new(ProblemCode::Conflict, detail);
+                            let started = has_started.then_some(vm);
+                            return self.finish(id, started, Err(problem)).await;
+                        }
+                        Some(Hurry::Sooner(graceful)) => {
+                            if let Some(sooner) = saga.hurry(now(), graceful) {
+                                effect = Some(sooner);
+                                continue;
+                            }
+                        }
+                        None => {}
+                    }
                     SagaIn::Tick
                 }
                 Effect::Vmm(command) => SagaIn::VmmReply(self.command(vm, command).await),
@@ -260,6 +332,7 @@ impl Node {
                     return self.finish(id, started, result).await;
                 }
             };
+            effect = saga.step(now(), input).into_iter().next();
         }
     }
 
@@ -295,6 +368,95 @@ impl Node {
             }
             tokio::time::sleep(POLL).await;
         }
+    }
+
+    /// What becomes of a request to take a VM down while another operation waits for its guest.
+    /// Whoever leaves the guest less time gets their way. The request is refused later if the VM is
+    /// still locked.
+    pub async fn meet(
+        self: &Arc<Self>,
+        seen: &Versioned<VmRow>,
+        wanted: &VmOp,
+    ) -> Result<Met, Problem> {
+        let nobody = Met::Nobody(seen.version);
+        let (Some(lock), Some(graceful)) = (&seen.record.lock, wanted.graceful()) else {
+            return Ok(nobody);
+        };
+        let id = lock.operation;
+        let running = self.operation_row(id).await?;
+        let Some(gives_up_at) = running.waits_for_guest() else {
+            return Ok(nobody);
+        };
+        let is_sooner = self.deps.clock.now().after(graceful) < gives_up_at;
+        let does_it = match (wanted, &running.op) {
+            (VmOp::Stop { .. }, VmOp::Stop { .. })
+            | (VmOp::Restart { .. }, VmOp::Restart { .. }) => true,
+            (VmOp::Delete { volumes, .. }, VmOp::Delete { volumes: same, .. }) => volumes == same,
+            // The VM is down for a moment at least.
+            (VmOp::Stop { .. }, VmOp::Delete { .. }) => is_sooner,
+            _ => false,
+        };
+        if does_it {
+            if is_sooner {
+                self.hurry(id, graceful).await?;
+            }
+            let operation = self.operation_row(id).await?.operation;
+            return Ok(Met::Does(Box::new(operation)));
+        }
+        // What a deletion began cannot be taken back.
+        if is_sooner
+            && running.op.kind() != OpKind::Delete
+            && self.can_ask(seen.record.id, graceful).await?
+            && let Some(ended) = self.take_over(id, wanted.kind()).await?
+            && ended.before == seen.version
+        {
+            return Ok(Met::Nobody(ended.after));
+        }
+        Ok(nobody)
+    }
+
+    /// If not, the request will be refused, and nothing may give way to it.
+    async fn can_ask(&self, vm: VmId, graceful: Millis) -> Result<bool, Problem> {
+        let unit = self.unit(vm).await?;
+        Ok(unit.is_none_or(|unit| self.check_graceful(&unit, graceful).is_ok()))
+    }
+
+    async fn hurry(&self, id: OperationId, graceful: Millis) -> Result<(), Problem> {
+        let now = self.deps.clock.now();
+        let write = move |tx: &mut Tx<'_>| {
+            change(tx, id, |row| {
+                row.op.set_graceful(graceful);
+                let steps = row.operation.steps.iter_mut();
+                for step in steps.filter(|step| step.gives_up_at.is_some()) {
+                    step.gives_up_at = Some(now.after(graceful));
+                }
+            })
+        };
+        self.deps.store.write(write).await?;
+        self.state().hurries.insert(id, Hurry::Sooner(graceful));
+        Ok(())
+    }
+
+    /// Returns once the operation has ended, or does something else than to wait.
+    async fn take_over(&self, id: OperationId, by: OpKind) -> Result<Option<Ended>, Problem> {
+        {
+            let mut state = self.state();
+            state.asked.insert(id, None);
+            state.hurries.insert(id, Hurry::GiveWay(by));
+        }
+        let _asks = AsksForWay {
+            node: self,
+            operation: id,
+        };
+        let gone = async {
+            while self.operation_row(id).await?.waits_for_guest().is_some() {
+                tokio::time::sleep(LOOK_AGAIN).await;
+            }
+            Ok::<_, Problem>(())
+        };
+        // Whatever is wrong, a lock that is still there says more.
+        tokio::time::timeout(NOTICE, gone).await.unwrap_or(Ok(()))?;
+        Ok(self.state().asked.get(&id).copied().flatten())
     }
 
     /// Makes volumes out of the disks that a deletion keeps, before it stops the VM.
@@ -491,9 +653,14 @@ impl Node {
             }
             row.lock = None;
             row.failure = problem.map(|problem| failure(kind, &problem, now));
-            tx.put(&row, Expect::Version(stored.version))?;
+            let after = tx.put(&row, Expect::Version(stored.version))?;
             tx.append_event(event(&row, now, EventAction::Status, &message))?;
-            self.state().ledger.adopt(vm, row.holding());
+            let mut state = self.state();
+            state.ledger.adopt(vm, row.holding());
+            if let Some(asked) = state.asked.get_mut(&id) {
+                let before = stored.version;
+                *asked = Some(Ended { before, after });
+            }
         }
         Ok(Some((vm, kind, gone)))
     }
@@ -518,7 +685,9 @@ impl Node {
         let Some(lock) = &stored.record.lock else {
             return Ok(stored);
         };
-        let _claim = self.claim(lock.operation).ok_or_else(|| locked(lock))?;
+        let _claim = self
+            .claim(lock.operation)
+            .ok_or_else(|| locked(lock, self.deps.clock.now()))?;
         // It may have ended just now.
         if self.operation_row(lock.operation).await?.operation.state == OpState::Running {
             let given_up = Problem::new(ProblemCode::Conflict, "somebody released the lock");

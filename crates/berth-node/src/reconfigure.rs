@@ -272,7 +272,7 @@ impl Node {
             return Ok(Applied { changed, object });
         }
         if let Some(lock) = old.lock.as_ref().filter(|_| redefined) {
-            return Err(locked(lock));
+            return Err(locked(lock, self.deps.clock.now()));
         }
 
         // A definition that this host cannot run reaches it with the next start that works.
@@ -370,6 +370,17 @@ impl Node {
             self.hold_more(&mut self.state().ledger, row)?;
         }
         Ok(())
+    }
+
+    /// Whether a VM could start again as it is. Takes nothing for that yet.
+    pub fn check_restart(&self, row: &VmRow) -> Result<(), Problem> {
+        let mut row = row.clone();
+        if row.must_claim {
+            row.must_claim = false;
+            let mut ledger = self.state().ledger.clone();
+            self.hold_more(&mut ledger, &mut row)?;
+        }
+        self.refreshed(&mut row, false, None).map(drop)
     }
 
     async fn redefine(
@@ -514,7 +525,7 @@ impl Node {
         }
         let stored = self.row(source).await?;
         if let Some(lock) = &stored.record.lock {
-            return Err(locked(lock));
+            return Err(locked(lock, self.deps.clock.now()));
         }
         if self.unit(source).await?.is_some() {
             let detail = "only a stopped VM can be copied";

@@ -3,6 +3,8 @@
 
 mod common;
 
+use std::sync::atomic::Ordering;
+
 use berth_api::{AgentState, Condition, OpState, Problem, ProblemCode, StopReason};
 use berth_caps::{Cap, CapSet};
 use berth_fleet_core::{RefusalClass, ReserveReply};
@@ -11,7 +13,7 @@ use berth_service::{
     DeleteOptions, PowerOptions, PowerVerb, StorageService, StreamRequest, WriteOptions,
 };
 use berth_spec::VmPhase;
-use berth_types::{MiB, VmId};
+use berth_types::{MiB, Millis, VmId};
 use berth_vmm_proto::{AgentEvent, VmmEvent};
 use serde_json::{Value, json};
 
@@ -201,6 +203,43 @@ async fn an_agent_can_be_asked_instead_of_a_power_button_while_it_is_there() {
     node.try_power(vm, PowerVerb::Start, false).await.unwrap();
     let refused = node.try_power(vm, PowerVerb::Stop, false).await;
     is_unsupported(&refused.unwrap_err(), "force it");
+}
+
+#[tokio::test]
+async fn nothing_gives_way_to_a_request_that_is_refused() {
+    let (world, node) = world_without([Cap::AcpiShutdown]).await;
+    let vm = id(&node.create("web", json!({})).await);
+    let all: CapSet = Cap::ALL.iter().copied().collect();
+    let without = &all - &[Cap::AcpiShutdown].into();
+    let mut proxy = Proxy::with_caps(&world, vm, without).await;
+    let ready = VmmEvent::Agent(AgentEvent::ready("1.0", "boot"));
+    proxy.tell(ready).await;
+    let agent_is = async |state| {
+        let is_so = async || (node.vm(vm).await.status.agent.state == state).then_some(());
+        node.eventually("the state of the agent is known", is_so)
+            .await;
+    };
+    agent_is(AgentState::Ready).await;
+    world.host.deaf.store(true, Ordering::SeqCst);
+    let permit = node.on("vm.stop", vm).await;
+    let stop = (node.vms).power(&permit, PowerVerb::Stop, PowerOptions::default());
+    let stop = stop.await.unwrap();
+    let waits = async || {
+        let steps = node.now(&stop).await.steps;
+        steps.last()?.gives_up_at.map(drop)
+    };
+    node.eventually("the guest was asked", waits).await;
+
+    drop(proxy);
+    agent_is(AgentState::Lost).await;
+    let permit = node.on("vm.restart", vm).await;
+    let sooner = PowerOptions {
+        graceful: Some(Millis(10_000)),
+        ..PowerOptions::default()
+    };
+    let refused = node.vms.power(&permit, PowerVerb::Restart, sooner).await;
+    assert_eq!(refused.unwrap_err().code, ProblemCode::Locked);
+    assert_eq!(node.now(&stop).await.state, OpState::Running);
 }
 
 #[tokio::test]

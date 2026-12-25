@@ -3,11 +3,14 @@
 
 mod common;
 
-use std::net::{Ipv4Addr, TcpListener};
+use std::{
+    net::{Ipv4Addr, TcpListener},
+    sync::atomic::Ordering,
+};
 
 use berth_api::{
-    Applied, CloneVm, DesiredPower, EventAction, EventQuery, LocateRequest, OpState, PatchVm,
-    Problem, ProblemCode, PutVm, StopReason, Vm,
+    Applied, CloneVm, DesiredPower, EventAction, EventQuery, LocateRequest, OpKind, OpState,
+    Operation, PatchVm, Problem, ProblemCode, PutVm, StopReason, Vm,
 };
 use berth_auth::{Principal, Privilege, Target, WorkloadId};
 use berth_fleet_core::ReserveReply;
@@ -19,7 +22,7 @@ use berth_spec::{CompleteSpec, VmPhase, VmSpec, merge, spec_hash};
 use berth_types::{Blake3, Labels, MiB, Millis, VmId, VmRef};
 use serde_json::{Value, json};
 
-use common::{Node, World, create, id, name};
+use common::{Node, World, create, id, is_look, name};
 
 impl Node {
     async fn delete(&self, vm: VmId) {
@@ -831,6 +834,215 @@ async fn an_operation_locks_its_vm() {
         .find(|operation| operation.id == start.id)
         .unwrap();
     assert_eq!(running.state, OpState::Running);
+}
+
+/// A VM whose guest does not react, and the operation that waits for it.
+async fn waiting(world: &World, node: &Node, verb: PowerVerb) -> (VmId, Operation) {
+    waiting_as(world, node, verb, json!({ "runStrategy": "manual" })).await
+}
+
+async fn waiting_as(world: &World, node: &Node, verb: PowerVerb, spec: Value) -> (VmId, Operation) {
+    let vm = id(&node.create("web", spec).await);
+    node.power(vm, PowerVerb::Start).await;
+    (vm, wait_for_guest(world, node, vm, verb).await)
+}
+
+async fn wait_for_guest(world: &World, node: &Node, vm: VmId, verb: PowerVerb) -> Operation {
+    world.host.deaf.store(true, Ordering::SeqCst);
+    let begun = begin(node, vm, verb, PowerOptions::default()).await;
+    let waits = async || {
+        let steps = node.now(&begun).await.steps;
+        steps
+            .last()
+            .is_some_and(|step| step.gives_up_at.is_some())
+            .then_some(())
+    };
+    node.eventually("the guest was asked", waits).await;
+    begun
+}
+
+async fn begin(node: &Node, vm: VmId, verb: PowerVerb, options: PowerOptions) -> Operation {
+    let permit = node.on(verb.op(), vm).await;
+    let begun = node.vms.power(&permit, verb, options).await;
+    begun.unwrap()
+}
+
+const FORCED: PowerOptions = PowerOptions {
+    force: true,
+    graceful: None,
+};
+
+#[tokio::test]
+async fn a_stop_joins_one_that_waits_and_may_shorten_it() {
+    let world = World::new();
+    let node = world.boot().await;
+    let (vm, stop) = waiting(&world, &node, PowerVerb::Stop).await;
+    let gives_up_at = node.now(&stop).await.steps[0].gives_up_at;
+    for graceful in [None, Some(Millis(3_600_000))] {
+        let options = PowerOptions {
+            graceful,
+            force: false,
+        };
+        let again = begin(&node, vm, PowerVerb::Stop, options).await;
+        assert_eq!(again.id, stop.id);
+        assert_eq!(again.steps[0].gives_up_at, gives_up_at);
+    }
+    let permit = node.on("vm.start", vm).await;
+    let start = (node.vms).power(&permit, PowerVerb::Start, PowerOptions::default());
+    let refused = start.await.unwrap_err();
+    assert_eq!(refused.code, ProblemCode::Locked);
+    let how = format!("`berth op wait {}`", stop.id);
+    assert!(refused.detail.contains("a stop of the VM"), "{refused}");
+    assert!(refused.detail.contains(&how), "{refused}");
+
+    let forced = begin(&node, vm, PowerVerb::Stop, FORCED).await;
+    assert_eq!(forced.id, stop.id);
+    assert_eq!(node.finished(&stop).await.error, None);
+    let stopped = node.vm(vm).await.status;
+    assert_eq!(stopped.phase, VmPhase::Stopped);
+    assert_eq!(stopped.last_stop.unwrap().reason, StopReason::Forced);
+}
+
+#[tokio::test]
+async fn whoever_does_not_wait_for_the_guest_overtakes() {
+    for (waits, forced) in [
+        (PowerVerb::Stop, PowerVerb::Restart),
+        (PowerVerb::Restart, PowerVerb::Stop),
+    ] {
+        let world = World::new();
+        let node = world.boot().await;
+        let (vm, waiting) = waiting(&world, &node, waits).await;
+        let forced = begin(&node, vm, forced, FORCED).await;
+        assert_ne!(forced.id, waiting.id);
+        let problem = node.finished(&waiting).await.error.unwrap();
+        assert_eq!(problem.code, ProblemCode::Conflict);
+        let took = format!("a {} took its place", forced.kind);
+        assert!(problem.detail.contains(&took), "{problem}");
+        assert_eq!(node.finished(&forced).await.error, None);
+        let status = node.vm(vm).await.status;
+        let runs = forced.kind == OpKind::Restart;
+        let phase = if runs {
+            VmPhase::Running
+        } else {
+            VmPhase::Stopped
+        };
+        assert_eq!(status.phase, phase);
+        assert_eq!(status.desired_power == DesiredPower::Running, runs);
+        assert_eq!(status.conditions, []);
+    }
+}
+
+#[tokio::test]
+async fn a_deletion_that_does_not_wait_overtakes_everything() {
+    for waits in [None, Some(PowerVerb::Stop), Some(PowerVerb::Restart)] {
+        let world = World::new();
+        let node = world.boot().await;
+        let (vm, _) = match waits {
+            Some(verb) => waiting(&world, &node, verb).await,
+            None => {
+                let vm = id(&node.create("web", json!({})).await);
+                world.host.deaf.store(true, Ordering::SeqCst);
+                let permit = node.on("vm.delete", vm).await;
+                let patient = node.vms.delete(&permit, DeleteOptions::default());
+                let patient = patient.await.unwrap();
+                let waits = async || (!node.now(&patient).await.steps.is_empty()).then_some(());
+                node.eventually("the guest was asked", waits).await;
+                (vm, patient)
+            }
+        };
+        let options = DeleteOptions {
+            power_off: true,
+            ..DeleteOptions::default()
+        };
+        let permit = node.on("vm.delete", vm).await;
+        let deleted = node.vms.delete(&permit, options).await.unwrap();
+        assert_eq!(node.finished(&deleted).await.error, None);
+        assert_eq!(node.vms.list(&node.admin()).await.unwrap(), []);
+    }
+}
+
+#[tokio::test]
+async fn a_stop_goes_on_when_the_deletion_of_a_protected_vm_is_refused() {
+    let world = World::new();
+    let node = world.boot().await;
+    let spec = json!({ "runStrategy": "manual", "protected": true });
+    let (vm, stop) = waiting_as(&world, &node, PowerVerb::Stop, spec).await;
+    let options = DeleteOptions {
+        power_off: true,
+        ..DeleteOptions::default()
+    };
+    let permit = node.on("vm.delete", vm).await;
+    let refused = node.vms.delete(&permit, options).await.unwrap_err();
+    assert!(refused.detail.contains("protected"), "{refused:?}");
+    assert_eq!(node.now(&stop).await.state, OpState::Running);
+}
+
+#[tokio::test]
+async fn a_stop_goes_on_when_a_restart_is_refused() {
+    let world = World::new();
+    let old = world.boot().await;
+    let vm = id(&old.create("web", json!({ "runStrategy": "manual" })).await);
+    old.power(vm, PowerVerb::Start).await;
+    let another = |row: &mut Value| row["definition"]["abi"]["platformRev"] = json!(77);
+    old.rewrite(vm, another).await;
+    world.host.update();
+    let node = world.boot().await;
+    let stop = wait_for_guest(&world, &node, vm, PowerVerb::Stop).await;
+    let permit = node.on("vm.restart", vm).await;
+    let restart = node.vms.power(&permit, PowerVerb::Restart, FORCED).await;
+    assert_eq!(restart.unwrap_err().code, ProblemCode::AbiChanged);
+    assert_eq!(node.now(&stop).await.state, OpState::Running);
+}
+
+#[tokio::test]
+async fn a_deletion_that_overtakes_takes_only_the_vm_that_its_caller_saw() {
+    let labels: Labels = serde_json::from_value(json!({ "keep": "yes" })).unwrap();
+    for changed in [false, true] {
+        let world = World::new();
+        let node = world.boot().await;
+        let (vm, _) = waiting(&world, &node, PowerVerb::Stop).await;
+        let options = DeleteOptions {
+            power_off: true,
+            write: WriteOptions {
+                if_match: Some(node.vm(vm).await.metadata.resource_version),
+                ..WriteOptions::default()
+            },
+            ..DeleteOptions::default()
+        };
+        let permit = node.on("vm.delete", vm).await;
+        // One of them holds the look of the node, the other one the stop.
+        let gates = [(); 2].map(|()| world.host.hold_next(is_look));
+        for gate in &gates {
+            gate.reached.notified().await;
+        }
+        let deletion = tokio::spawn({
+            let vms = node.vms.clone();
+            async move { vms.delete(&permit, options).await }
+        });
+        // Long enough for the deletion to look at the VM and to ask the stop to give way.
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        if changed {
+            let labels = PatchVm {
+                labels: Some(labels.clone()),
+                ..PatchVm::default()
+            };
+            let permit = node.on("vm.patch", vm).await;
+            let patched = node.vms.patch(&permit, labels, WriteOptions::default());
+            patched.await.unwrap();
+        }
+        for gate in &gates {
+            gate.open.notify_one();
+        }
+        let deletion = deletion.await.unwrap();
+        if changed {
+            let refused = deletion.unwrap_err().code;
+            assert_eq!(refused, ProblemCode::PreconditionFailed);
+            assert_eq!(node.vm(vm).await.metadata.labels, labels);
+        } else {
+            let deletion = node.finished(&deletion.unwrap()).await;
+            assert_eq!(deletion.error, None);
+        }
+    }
 }
 
 #[tokio::test]

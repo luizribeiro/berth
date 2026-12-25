@@ -24,28 +24,36 @@ pub fn run(paths: &Paths, vm: VmId) -> anyhow::Result<()> {
     let Some(vmm) = Process::from_systemd()? else {
         return Ok(());
     };
-    let (stop, note) = prepare(paths, &vm);
+    let (stop, asked, note) = prepare(paths, &vm);
     account::enter(paths, &vm)?;
     let client =
         CtlClient::connect(paths, vm, ClientRole::Vmctl).context("connecting to the proxy")?;
-    climb(
-        StopLadder::new(vm, stop),
-        &mut Running { client, vmm, note },
-    );
+    let hurry = || read_stop_request(paths, &vm).ok().flatten();
+    let mut running = Running {
+        client,
+        vmm,
+        note,
+        asked,
+        hurry,
+    };
+    climb(StopLadder::new(vm, stop), &mut running);
     Ok(())
 }
 
-/// How long the guest may take, and where to note how the stop goes. Nothing here may end this program:
-/// systemd would then end the VMM before the guest was asked.
-fn prepare(paths: &Paths, vm: &VmId) -> (LaunchStop, Option<StopNote>) {
+/// How long the guest may take, what somebody asked for, and where to note how the stop goes. Nothing
+/// here may end this program: systemd would then end the VMM before the guest was asked.
+fn prepare(paths: &Paths, vm: &VmId) -> (LaunchStop, Option<Millis>, Option<StopNote>) {
     let mut stop = stop_of_run(paths, vm);
-    match read_stop_request(paths, vm) {
-        Ok(asked) => stop.graceful = asked.map_or(stop.graceful, |asked| stop.graceful.min(asked)),
-        Err(error) => eprintln!("berth-vmctl: cannot tell how long the stop may take: {error}"),
+    let asked = read_stop_request(paths, vm).unwrap_or_else(|error| {
+        eprintln!("berth-vmctl: cannot tell how long the stop may take: {error}");
+        None
+    });
+    if let Some(asked) = asked {
+        stop.graceful = stop.graceful.min(asked);
     }
     let note = StopNote::open(paths, vm)
         .inspect_err(|error| eprintln!("berth-vmctl: cannot note how the VM stops: {error}"));
-    (stop, note.ok())
+    (stop, asked, note.ok())
 }
 
 /// A VMM that is on its way out.
@@ -57,15 +65,20 @@ trait Vmm {
     fn kill(&self);
     /// Before it is done: afterwards the VMM may be gone, and this process with it.
     fn note(&mut self, step: StopStep);
+    /// How long the guest may still take, once for each time that somebody changed it.
+    fn hurried(&mut self) -> Option<Millis>;
 }
 
-struct Running {
+struct Running<H> {
     client: CtlClient,
     vmm: Process,
     note: Option<StopNote>,
+    /// The latest request that counts already.
+    asked: Option<Millis>,
+    hurry: H,
 }
 
-impl Vmm for Running {
+impl<H: Fn() -> Option<Millis>> Vmm for Running<H> {
     fn send(&mut self, command: VmmCommand) {
         self.client.send(command, ANSWER);
     }
@@ -92,6 +105,15 @@ impl Vmm for Running {
             eprintln!("berth-vmctl: cannot note how the VM stops: {error}");
         }
     }
+
+    fn hurried(&mut self) -> Option<Millis> {
+        let asked = (self.hurry)();
+        if asked == self.asked {
+            return None;
+        }
+        self.asked = asked;
+        asked
+    }
 }
 
 fn step_of(rung: StopRung) -> StopStep {
@@ -112,19 +134,19 @@ fn climb(mut ladder: StopLadder, vmm: &mut dyn Vmm) {
     let mut wake = Millis(u64::MAX);
     let mut noted = None;
     while !vmm.is_gone() {
-        let input = match inputs.pop_front() {
-            Some(input) => input,
-            None => match vmm.wait(wake.saturating_sub(now()).min(GLANCE)) {
-                Some(input) => input,
-                None if now() >= wake => SagaIn::Tick,
-                None => continue,
-            },
-        };
-        if matches!(input, SagaIn::Tick) {
-            wake = Millis(u64::MAX);
-        }
         let rung = ladder.rung();
-        let effects = ladder.step(now(), input);
+        let effects = if let Some(input) = inputs.pop_front() {
+            ladder.step(now(), input)
+        } else if let Some(graceful) = vmm.hurried() {
+            ladder.hurry(now(), graceful)
+        } else if let Some(input) = vmm.wait(wake.saturating_sub(now()).min(GLANCE)) {
+            ladder.step(now(), input)
+        } else if now() >= wake {
+            wake = Millis(u64::MAX);
+            ladder.step(now(), SagaIn::Tick)
+        } else {
+            continue;
+        };
         let step = Some(step_of(ladder.rung()));
         if noted != step && !effects.is_empty() {
             step.into_iter().for_each(|step| vmm.note(step));
@@ -163,6 +185,8 @@ mod tests {
         gone: bool,
         killed: Cell<bool>,
         noted: Vec<StopStep>,
+        /// Counts from when the guest is asked for the first time.
+        hurry: Option<Millis>,
     }
 
     impl Vmm for Guest {
@@ -191,9 +215,21 @@ mod tests {
         fn note(&mut self, step: StopStep) {
             self.noted.push(step);
         }
+
+        fn hurried(&mut self) -> Option<Millis> {
+            self.hurry.take_if(|_| !self.heard.is_empty())
+        }
     }
 
     fn stop(obeys: Option<VmmCommand>, graceful: u64) -> (Guest, Duration) {
+        stop_in_a_hurry(obeys, graceful, None)
+    }
+
+    fn stop_in_a_hurry(
+        obeys: Option<VmmCommand>,
+        graceful: u64,
+        hurry: Option<Millis>,
+    ) -> (Guest, Duration) {
         let stop = LaunchStop {
             acpi: true,
             graceful: Millis(graceful),
@@ -206,6 +242,7 @@ mod tests {
             gone: false,
             killed: Cell::new(false),
             noted: Vec::new(),
+            hurry,
         };
         let start = Instant::now();
         let ladder = StopLadder::new(VmId::new(UnixMillis(1), [1; 10]), stop);
@@ -227,13 +264,13 @@ mod tests {
         let request = paths.vm_record(&vm).join("stop");
         std::fs::create_dir_all(paths.vm_record(&vm).join("stopping")).unwrap();
         std::fs::write(&request, "700").unwrap();
-        let (stop, note) = prepare(&paths, &vm);
-        assert_eq!(stop.graceful, Millis(700));
+        let (stop, asked, note) = prepare(&paths, &vm);
+        assert_eq!((stop.graceful, asked), (Millis(700), Some(Millis(700))));
         assert!(note.is_none());
 
         std::fs::write(&request, [0xff]).unwrap();
-        let (stop, _) = prepare(&paths, &vm);
-        assert_eq!(stop, stop_of_run(&paths, &vm));
+        let (stop, asked, _) = prepare(&paths, &vm);
+        assert_eq!((stop, asked), (stop_of_run(&paths, &vm), None));
         assert!(stop.graceful > Millis(700));
     }
 
@@ -243,6 +280,17 @@ mod tests {
             let (guest, _) = stop(Some(obeys), 60_000);
             assert_eq!((guest.heard, guest.killed.get()), (expected, false));
             assert_eq!(guest.noted, [StopStep::Asked]);
+        }
+    }
+
+    #[test]
+    fn somebody_may_lose_patience() {
+        for (hurry, at_least) in [(0, 0), (900, 900)] {
+            let (guest, took) = stop_in_a_hurry(Some(QUIT), 60_000, Some(Millis(hurry)));
+            assert_eq!(guest.heard.last(), Some(&QUIT));
+            assert_eq!(guest.noted, [StopStep::Asked, StopStep::Quit]);
+            let took = took.as_millis();
+            assert!(at_least <= took && took < 30_000, "{took}");
         }
     }
 

@@ -57,6 +57,14 @@ impl Task {
         }
     }
 
+    /// What to do in place of the wait that is in flight.
+    pub fn hurry(&mut self, now: Millis, graceful: Millis) -> Option<Effect> {
+        match self {
+            Self::Down(task) => task.hurry(now, graceful),
+            _ => None,
+        }
+    }
+
     pub fn feed(&mut self, now: Millis, input: SagaIn) -> Progress {
         match (self, input) {
             (Self::Prepare(task), input) => task.feed(input),
@@ -357,6 +365,7 @@ fn start_failed(incarnation: Option<Incarnation>, result: HostResult) -> Problem
 pub struct Down {
     vm: VmId,
     graceful: Millis,
+    asked_at: Millis,
     until: Millis,
     /// Sent and not answered yet.
     request: Option<UnitVerb>,
@@ -368,9 +377,23 @@ impl Down {
         Self {
             vm,
             graceful,
+            asked_at: Millis(0),
             until: Millis(0),
             request: None,
             killed: false,
+        }
+    }
+
+    /// Leaves the guest no longer than this from now on. More than it has left changes nothing.
+    fn hurry(&mut self, now: Millis, graceful: Millis) -> Option<Effect> {
+        let sooner = now.saturating_add(graceful) < self.asked_at.saturating_add(self.graceful);
+        if self.killed || !sooner {
+            return None;
+        }
+        self.graceful = graceful;
+        match self.start(now) {
+            Progress::More(effect) => effect,
+            Progress::Done(_) | Progress::Failed(_) => None,
         }
     }
 
@@ -381,6 +404,7 @@ impl Down {
     }
 
     fn start(&mut self, now: Millis) -> Progress {
+        self.asked_at = now;
         // berth-vmctl walks the ladder inside the unit, so this only has to outlast it.
         self.until = now
             .saturating_add(self.graceful)

@@ -28,6 +28,7 @@ use tokio::sync::Notify;
 
 use admission::Pending;
 use link::Link;
+use operations::{Ended, Hurry};
 use platform::Platform;
 use reconcile::Watch;
 use records::VmRow;
@@ -50,6 +51,8 @@ pub async fn new(deps: Deps, authority: SystemAuthority) -> Result<NodeServices,
         state: Mutex::new(State {
             ledger,
             running: BTreeSet::new(),
+            hurries: BTreeMap::new(),
+            asked: BTreeMap::new(),
             pending: BTreeMap::new(),
             watches: BTreeMap::new(),
             links: BTreeMap::new(),
@@ -99,6 +102,10 @@ struct State {
     ledger: Ledger,
     /// The operations that this process drives.
     running: BTreeSet<OperationId>,
+    /// What somebody wants of an operation that waits for a guest to shut down.
+    hurries: BTreeMap<OperationId, Hurry>,
+    /// The operations that somebody asks to give way, and how each ended.
+    asked: BTreeMap<OperationId, Option<Ended>>,
     /// Creates that this node promised to accept.
     pending: BTreeMap<VmId, Pending>,
     watches: BTreeMap<VmId, Watch>,
