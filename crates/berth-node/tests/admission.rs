@@ -348,15 +348,25 @@ async fn a_guest_gets_what_was_set_aside_for_it_and_no_more() {
 
     let (child, other) = (node.new_id(), node.new_id());
     let refusals = [
-        ask(child, job(None, 256), None).await,
+        ask(child, job(Some(child), 256), None).await,
         ask(
             child,
-            job(Some(child), 256),
+            job(Some(other), 256),
             Some(lease(&node, &who, child, 256)),
         )
         .await,
-        ask(child, job(None, 256), Some(lease(&node, &who, other, 256))).await,
-        ask(child, job(None, 256), Some(lease(&node, &who, child, 128))).await,
+        ask(
+            child,
+            job(Some(child), 256),
+            Some(lease(&node, &who, other, 256)),
+        )
+        .await,
+        ask(
+            child,
+            job(Some(child), 256),
+            Some(lease(&node, &who, child, 128)),
+        )
+        .await,
     ];
     for refusal in refusals {
         let code = refusal.unwrap_err().code;
@@ -368,9 +378,16 @@ async fn a_guest_gets_what_was_set_aside_for_it_and_no_more() {
     let mut forged = lease(&node, &who, child, 256).peek_unverified().unwrap();
     forged.demand.memory = MiB(4096);
     let forged = Signed::sign(&forged, &SoftwareKey::generate(&mut rand::rng())).unwrap();
-    ask(child, job(None, 256), Some(forged)).await.unwrap_err();
+    ask(child, job(Some(child), 256), Some(forged))
+        .await
+        .unwrap_err();
 
-    let reply = ask(child, job(None, 256), Some(lease(&node, &who, child, 256))).await;
+    let reply = ask(
+        child,
+        job(Some(child), 256),
+        Some(lease(&node, &who, child, 256)),
+    )
+    .await;
     let ReserveReply::Reserved(reservation) = reply.unwrap() else {
         panic!("not reserved");
     };

@@ -171,10 +171,12 @@ impl Node {
         let principal = permit
             .principal()
             .ok_or_else(|| internal("nobody asks for this VM"))?;
+        // The node of a guest fills in the id from the lease, after it refused one of the guest's own.
+        if create.id.is_some_and(|id| id != request.vm) {
+            let detail = "the request is for another VM";
+            return Err(Problem::new(ProblemCode::Forbidden, detail));
+        }
         let Principal::Workload(who) = principal else {
-            if create.id.is_some_and(|id| id != request.vm) {
-                return Err(internal("the request is for another VM"));
-            }
             if create.spec.delegate.is_some() {
                 return Err(Problem::not_implemented(
                     "giving rights to a VM with its spec",
@@ -188,10 +190,6 @@ impl Node {
                 lease: None,
             });
         };
-        if create.id.is_some() {
-            let detail = "a guest cannot choose the id of a VM";
-            return Err(Problem::new(ProblemCode::Forbidden, detail));
-        }
         let lease = self.check_lease(request)?;
         if (&lease.chain, lease.child) != (&who.chain, request.vm) {
             return Err(VerifyError::Mismatch("lease").into());
