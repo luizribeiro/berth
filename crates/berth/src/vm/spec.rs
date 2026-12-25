@@ -32,10 +32,11 @@ pub struct SpecOptions {
     /// NAME=volume:VOLUME, or NAME=image:IMAGE.
     #[arg(long, value_name = "SIZE|NAME=SOURCE")]
     disk: Vec<DiskOption>,
-    /// The file of a public key that may log in, such as ~/.ssh/id_ed25519.pub.
+    /// The file of a public key that may log in, such as ~/.ssh/id_ed25519.pub. The image needs
+    /// cloud-init for that.
     #[arg(long, value_name = "FILE")]
     ssh_key: Vec<String>,
-    /// The user that the image creates for you.
+    /// The user that the image creates for you with cloud-init.
     #[arg(long)]
     user: Option<Name>,
     /// A cloud-init file that is passed on as it is.
