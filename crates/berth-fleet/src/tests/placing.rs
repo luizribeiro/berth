@@ -23,6 +23,7 @@ use berth_spec::PlacementTarget;
 use berth_types::{
     GiB, Incarnation, Labels, LeaseId, MiB, Millis, NodeId, ReservationId, UnixMillis, VmId, VmRef,
 };
+use serde_json::json;
 use tokio::time::sleep;
 
 use super::{
@@ -119,6 +120,62 @@ async fn constraints_come_before_free_memory() {
     let refused = world.create(0, &create).await.unwrap_err();
     assert_eq!(refused.code, ProblemCode::NoCapacity);
     assert!(refused.detail.contains("berth-2"), "{refused:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_node_with_a_later_berth_still_takes_what_others_understand() {
+    let world = World::fleet(&["berth-1", "berth-2"]).await;
+    with_memory(&world, &[256, 65536]);
+    world.nodes[1].fake.state().speaks = Some(|facts| {
+        facts["version"] = json!("9.0.0");
+        facts["agents"] = json!({ "isolation": "stronger" });
+        facts["storage"]["default"]["encrypted"] = json!(true);
+        facts["cpu"] = json!({ "name": "One", "commonTypes": ["x86-64-v2", "x86-64-v5"] });
+        let offers = facts["offers"].as_array_mut().unwrap();
+        offers[0]["caps"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!("gpu.share"));
+        offers[0]["queues"] = json!(8);
+        offers.insert(
+            0,
+            json!({ "backend": "later", "arch": ["any"], "caps": "all" }),
+        );
+    });
+    let created = world.create(0, &vm("web", 1024)).await.unwrap();
+    assert_eq!(place_of(&created), world.nodes[1].id());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_node_that_nobody_understands_gets_no_vm_and_stays_in_the_fleet() {
+    let world = World::fleet(&["berth-1", "berth-2"]).await;
+    with_memory(&world, &[256, 65536]);
+    let far = &world.nodes[1];
+    let fleet = &world.nodes[0].fleet.fleet;
+    let heard = async || {
+        let nodes = fleet.nodes(&World::alice(), false).await.unwrap();
+        let far = nodes.into_iter().find(|node| node.status.id == far.id());
+        far.unwrap().status
+    };
+    assert_eq!(
+        world
+            .create(0, &vm("one", 1024))
+            .await
+            .map(|vm| place_of(&vm))
+            .unwrap(),
+        far.id()
+    );
+    assert_eq!(heard().await.version, "test");
+    far.fake.state().speaks = Some(|facts| {
+        *facts = json!({ "version": "9.0.0", "free": "plenty" });
+    });
+    let refused = world.create(0, &vm("two", 1024)).await.unwrap_err();
+    assert_eq!(refused.code, ProblemCode::NoCapacity);
+    let why = "berth-2: runs berth 9.0.0, and this release of berth cannot read";
+    assert!(refused.detail.contains(why), "{refused:?}");
+    let heard = heard().await;
+    assert!(heard.online, "{heard:?}");
+    assert_eq!((heard.version.as_str(), heard.free.vcpus), ("9.0.0", 0));
 }
 
 #[tokio::test(flavor = "multi_thread")]

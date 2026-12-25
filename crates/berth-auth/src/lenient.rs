@@ -1,10 +1,10 @@
 //! Reads what a newer release of berth wrote. What a caller sends stays strict, because there a
 //! field that nobody knows is a mistake.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use schemars::{JsonSchema, SchemaGenerator};
-use serde::de::DeserializeOwned;
+use serde::{Deserialize as _, Deserializer, de::DeserializeOwned};
 use serde_json::{Map, Value};
 
 /// A value and what had to be left out of it.
@@ -28,6 +28,45 @@ pub fn read<T: DeserializeOwned + JsonSchema>(value: Value) -> serde_json::Resul
         value: T::deserialize(value)?,
         unknown,
     })
+}
+
+/// For `#[serde(deserialize_with)]`: reads a list or a set and leaves out the members that this
+/// release cannot read.
+pub fn items<'de, C, D>(deserializer: D) -> Result<C, D::Error>
+where
+    C: IntoIterator<Item: DeserializeOwned> + FromIterator<C::Item>,
+    D: Deserializer<'de>,
+{
+    let items = Vec::<Value>::deserialize(deserializer)?;
+    let known = items
+        .into_iter()
+        .filter_map(|item| C::Item::deserialize(item).ok());
+    Ok(known.collect())
+}
+
+/// Like [`items`], for a map: leaves out an entry if its key or its value cannot be read.
+pub fn entries<'de, K, V, D>(deserializer: D) -> Result<BTreeMap<K, V>, D::Error>
+where
+    K: DeserializeOwned + Ord,
+    V: DeserializeOwned,
+    D: Deserializer<'de>,
+{
+    let entries = Map::deserialize(deserializer)?.into_iter();
+    let known = entries.filter_map(|(key, value)| {
+        let key = K::deserialize(Value::String(key)).ok()?;
+        Some((key, V::deserialize(value).ok()?))
+    });
+    Ok(known.collect())
+}
+
+/// For something that only people read: `None` if this release cannot read it, so that the rest still
+/// counts.
+pub fn or_none<'de, T, D>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    T: DeserializeOwned,
+    D: Deserializer<'de>,
+{
+    Ok(T::deserialize(Value::deserialize(deserializer)?).ok())
 }
 
 /// Removes what the schema of `T` does not have, and names it.

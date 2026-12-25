@@ -38,6 +38,11 @@ pub enum Need {
 }
 
 impl Need {
+    /// Whether it is a matter of the host. Then no change to the VM helps, and the rest follows from it.
+    fn is_of_the_host(&self) -> bool {
+        matches!(self, Self::HostConfig(_) | Self::Arch(_))
+    }
+
     /// Whether something that lacks this lacks the other as well.
     fn covers(&self, other: &Self) -> bool {
         match (self, other) {
@@ -66,6 +71,18 @@ impl Rejections {
             needs,
             hint: hint.into(),
         });
+    }
+
+    pub fn are_of_the_host(&self) -> bool {
+        self.0.iter().any(|why| why.needs.is_of_the_host())
+    }
+
+    /// Leaves out what only follows from the host.
+    pub(crate) fn first_the_host(mut self) -> Self {
+        if self.are_of_the_host() {
+            self.0.retain(|why| why.needs.is_of_the_host());
+        }
+        self
     }
 
     /// Leaves only what `known` does not say already.

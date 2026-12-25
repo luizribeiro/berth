@@ -4,11 +4,11 @@ use berth_types::Arch;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    BackendId, Cap, CapSet, Limits, Need, Needs, Rejection, Rejections, catalogue::known_pairs,
-    known,
+    BackendId, Cap, CapSet, Limits, Need, Needs, Rejections, catalogue::known_pairs, known,
 };
 
-/// What a backend can do on one host, as every node of the fleet may know it.
+/// What a backend can do on one host, as every node of the fleet may know it. Nodes of other releases
+/// read this, so a field that comes later needs a default, and none ever changes its meaning.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Offer {
@@ -31,14 +31,7 @@ impl Offer {
     /// Everything that a VM needs and that is not there. Placement, the node and every backend ask
     /// this one question, so they cannot answer it differently.
     pub fn refuse(&self, needs: &Needs) -> Rejections {
-        let mut rejections = self.compare(needs);
-        // All the rest follows from these.
-        let is_of_the_host =
-            |why: &Rejection| matches!(why.needs, Need::HostConfig(_) | Need::Arch(_));
-        if rejections.0.iter().any(is_of_the_host) {
-            rejections.0.retain(is_of_the_host);
-        }
-        rejections
+        self.compare(needs).first_the_host()
     }
 
     /// What a change of a VM asks for on top of what the VM needed before, and that is not there. So
@@ -475,7 +468,7 @@ mod tests {
                 "caps": ["boot.uefi", "lifecycle.pause"],
                 "lacking": {"cpu.models": "the host has no KVM"},
                 "conflicts": [["boot.uefi", "lifecycle.pause"]],
-                "limits": {"max_vcpus": 8, "max_memory": 4096, "max_disks": 2, "max_nics": 1},
+                "limits": {"maxVcpus": 8, "maxMemory": 4096, "maxDisks": 2, "maxNics": 1},
                 "cpuModels": ["EPYC-v4"],
                 "blocked": []
             }"#,

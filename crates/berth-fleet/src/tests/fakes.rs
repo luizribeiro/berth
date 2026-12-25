@@ -14,9 +14,9 @@ use berth_auth::{
 };
 use berth_caps::{Cap, Limits, Offer};
 use berth_fleet_core::{
-    Capacity, CommitReply, ImageFacts, KeyBinding, NodeAdvert, OutcomeReply, QuoteReply,
-    QuoteRequest, RESERVATION_TTL, Refusal, RefusalClass, Reservation, ReserveReply,
-    ReserveRequest, VmRecord, offer_json,
+    AdvertFacts, Capacity, CommitReply, ImageFacts, KeyBinding, NodeAdvert, OutcomeReply,
+    PoolFacts, QuoteReply, QuoteRequest, RESERVATION_TTL, Refusal, RefusalClass, Reservation,
+    ReserveReply, ReserveRequest, VmRecord,
 };
 use berth_service::*;
 use berth_spec::{CompleteSpec, ImageRef, VmPhase, spec_hash};
@@ -63,6 +63,8 @@ fn offer() -> Offer {
 }
 
 pub struct State {
+    /// Another release of berth says other things about its node.
+    pub speaks: Option<fn(&mut serde_json::Value)>,
     pub capacity: Capacity,
     pub vms: BTreeMap<VmId, Guest>,
     pub held: BTreeMap<VmId, (ReservationId, Guest)>,
@@ -91,6 +93,7 @@ impl Fake {
         Arc::new(Self {
             deps,
             state: Mutex::new(State {
+                speaks: None,
                 capacity: Capacity {
                     vcpus: 64,
                     memory: berth_types::MiB(8 << 10),
@@ -247,18 +250,26 @@ impl Admission for Fake {
     async fn advert(&self) -> Result<Signed<NodeAdvert>, Problem> {
         let (now, free) = (self.deps.clock.now(), self.free());
         let state = self.state();
+        let pool = PoolFacts { free: free.disk };
+        let facts = AdvertFacts {
+            version: "test".into(),
+            capacity: state.capacity,
+            free,
+            storage: [(Name::default_storage(), pool)].into(),
+            images: state.images.iter().map(|(_, facts)| facts.digest).collect(),
+            offers: vec![offer()],
+            ..AdvertFacts::default()
+        };
+        let mut facts = serde_json::to_value(facts).unwrap();
+        if let Some(speak) = state.speaks {
+            speak(&mut facts);
+        }
         Ok(self.sign(&NodeAdvert {
             fleet: self.fleet(),
             seq: now.0,
             node: self.deps.node.id,
             at: now,
-            arch: berth_types::Arch::X86_64,
-            capacity: state.capacity,
-            free,
-            offer: offer_json(&offer()),
-            images: state.images.iter().map(|(_, facts)| facts.digest).collect(),
-            storage: [(Name::default_storage(), free.disk)].into(),
-            version: "test".into(),
+            facts_json: facts.to_string().into_bytes(),
         }))
     }
 

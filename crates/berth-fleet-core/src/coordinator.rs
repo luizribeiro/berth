@@ -290,14 +290,16 @@ impl Coordinator {
         node: NodeId,
         reply: Result<QuoteReply, Lost>,
     ) -> Vec<CoordinatorOut> {
-        let offer = match reply {
+        let facts = match reply {
             Ok(QuoteReply::Existing(record)) if self.may_have_it(node) => {
                 return self.existing(now, node, record);
             }
             // By its own word it would get VMs that are not meant for it.
             Ok(QuoteReply::Existing(_)) => Err("says that it has the VM already".to_owned()),
-            Ok(QuoteReply::Offer { advert }) => (self.trusted(node, &advert))
-                .ok_or_else(|| "sent an offer that this node cannot verify".to_owned()),
+            Ok(QuoteReply::Offer { advert }) => match self.trusted(node, &advert) {
+                Some(advert) => advert.facts().map_err(|unreadable| unreadable.to_string()),
+                None => Err("sent an offer that this node cannot verify".to_owned()),
+            },
             Ok(QuoteReply::Refuse(refusal)) => Err(refusal.reason),
             Err(Lost(why)) => Err(format!("did not answer: {why}")),
         };
@@ -315,7 +317,7 @@ impl Coordinator {
         };
         slot.get_or_insert(Candidate {
             node,
-            offer,
+            facts,
             rtt,
             recent_failures,
         });
@@ -335,7 +337,7 @@ impl Coordinator {
             .map(|(node, offer)| {
                 offer.unwrap_or_else(|| Candidate {
                     node,
-                    offer: Err("did not answer in time".to_owned()),
+                    facts: Err("did not answer in time".to_owned()),
                     rtt: None,
                     recent_failures: self.failures(node),
                 })
@@ -554,13 +556,14 @@ impl Issued for VmRecord {
 #[cfg(test)]
 mod tests {
     use berth_caps::Needs;
-    use berth_types::{Arch, GiB, MiB};
     use proptest::prelude::*;
 
     use super::*;
     use crate::{
-        Capacity, offer_json,
-        testing::{self, ATTIC, CELLAR, HOME, Lab, NOBODY, NOW, name, node, sign, vm, vm_record},
+        AdvertFacts, Capacity,
+        testing::{
+            self, ATTIC, CELLAR, HOME, Lab, NOBODY, NOW, capacity, name, node, sign, vm, vm_record,
+        },
     };
 
     const BODY: &[u8] = b"{}";
@@ -569,11 +572,7 @@ mod tests {
     const START: Millis = Millis(1_000);
 
     fn vcpus(vcpus: u32) -> Capacity {
-        Capacity {
-            vcpus,
-            memory: MiB(0),
-            disk: GiB(0),
-        }
+        capacity(vcpus, 0, 0)
     }
 
     fn ask(n: u8, nodes: &[u8]) -> PlacementAsk {
@@ -598,19 +597,12 @@ mod tests {
     }
 
     fn advert(on: u8, free: u32) -> NodeAdvert {
-        NodeAdvert {
-            fleet: Lab::new().fleet(),
-            seq: 1,
-            node: node(on),
-            at: NOW,
-            arch: Arch::X86_64,
+        let facts = AdvertFacts {
             capacity: vcpus(4),
             free: vcpus(free),
-            offer: offer_json(&testing::offer()),
-            images: [].into(),
-            storage: [].into(),
-            version: "0.1.0".into(),
-        }
+            ..testing::facts()
+        };
+        testing::advert(on, &facts)
     }
 
     fn offer(on: u8, free: u32) -> CoordinatorIn {
@@ -781,6 +773,34 @@ mod tests {
         let refuse = Ok(ReserveReply::Refuse(refusal(RefusalClass::Capacity)));
         let out = coordinator.step(START, CoordinatorIn::Reserve(node(ATTIC), refuse));
         assert!(matches!(finished(&out), PlacementOutcome::NoCandidate(_)));
+    }
+
+    #[test]
+    fn a_node_that_cannot_be_understood_says_which_release_it_runs() {
+        for (facts_json, reason) in [
+            (
+                r#"{"version":"9.0.0","free":"plenty"}"#,
+                "runs berth 9.0.0, and this release of berth cannot read what the node can do",
+            ),
+            (
+                "\u{1}",
+                "this release of berth cannot read what the node can do",
+            ),
+        ] {
+            let advert = NodeAdvert {
+                facts_json: facts_json.into(),
+                ..advert(ATTIC, 4)
+            };
+            let advert = sign(ATTIC, &advert);
+            let mut coordinator = Coordinator::new(ask(1, &[ATTIC]), roster());
+            coordinator.step(START, CoordinatorIn::Tick);
+            let offer = CoordinatorIn::Quote(node(ATTIC), Ok(QuoteReply::Offer { advert }));
+            let out = coordinator.step(START, offer);
+            let PlacementOutcome::NoCandidate(decision) = finished(&out) else {
+                panic!("{out:?}");
+            };
+            assert_eq!(decision.rejected[0].reasons, [reason]);
+        }
     }
 
     #[test]

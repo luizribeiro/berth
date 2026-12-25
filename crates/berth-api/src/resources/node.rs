@@ -3,13 +3,14 @@ use std::{
     net::{IpAddr, SocketAddr},
 };
 
+use berth_auth::lenient;
 use berth_caps::CapSet;
 use berth_fleet_core::Capacity;
 use berth_types::{Arch, GiB, MiB, Name, NodeId, Reach, UnixMillis};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::{NoStatus, Resource, lenient, payload::json_payload};
+use crate::{NoStatus, Resource, payload::json_payload};
 
 pub type Node = Resource<NodeSpec, NodeStatus>;
 pub type NodeSettingsObject = Resource<NodeSettings, NoStatus>;
@@ -34,11 +35,11 @@ pub struct NodeStatus {
     pub version: String,
     pub capacity: Capacity,
     pub free: Capacity,
-    #[serde(deserialize_with = "lenient::set")]
+    #[serde(deserialize_with = "lenient::items")]
     pub caps: CapSet,
     pub isolation: Isolation,
     /// What the `reach` of a network interface can be here. The node keeps a guest from the rest.
-    #[serde(deserialize_with = "lenient::set")]
+    #[serde(deserialize_with = "lenient::items")]
     pub guest_reach: BTreeSet<Reach>,
     /// The node follows an older policy, because it cannot read the newest change.
     pub outdated: bool,

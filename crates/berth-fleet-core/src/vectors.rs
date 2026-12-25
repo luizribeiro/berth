@@ -5,15 +5,15 @@ use std::fmt::{Debug, Write as _};
 
 use berth_auth::{Creator, OwnerChain, PolicyKind, Principal, Signed, SignedPayload, SignerId};
 use berth_types::{
-    Arch, Blake3, DeviceId, Epoch, FleetId, GiB, InviteId, Labels, MiB, Millis, ReservationId,
-    Sha256, TokenId, UnixMillis,
+    Arch, Blake3, DeviceId, Epoch, FleetId, InviteId, Labels, Millis, ReservationId, TokenId,
+    UnixMillis,
 };
 use data_encoding::HEXLOWER;
 
 use crate::{
-    Assurance, Capacity, Change, Genesis, HelloAudience, HelloSigner, InviteAccept, InviteGrant,
-    InviteKind, KeyBinding, KeyEvidence, KeyGrant, NodeAdvert, NodeRecord, Origin, PassiveObject,
-    PeerHello, RelayRecord, Removed, Reservation, RosterOp, Tombstone, VmRecord,
+    Assurance, Change, Genesis, HelloAudience, HelloSigner, InviteAccept, InviteGrant, InviteKind,
+    KeyBinding, KeyEvidence, KeyGrant, NodeAdvert, NodeRecord, Origin, PassiveObject, PeerHello,
+    RelayRecord, Removed, Reservation, RosterOp, Tombstone, VmRecord,
     testing::{
         ALICE, ATTIC, CI, HOME, LATER, NOW, ROOT, accept_node, add_key, device, invite, name, node,
         node_invite, public, put_user, record, sign, token, vm, vm_record,
@@ -296,28 +296,15 @@ fn placement() {
         body: Blake3::of(b"body"),
         ttl: Millis(15_000),
     };
-    let size = |n: u32| Capacity {
-        vcpus: n,
-        memory: MiB(u64::from(n) * 1024),
-        disk: GiB(u64::from(n) * 10),
-    };
     let advert = NodeAdvert {
         fleet: FLEET,
         seq: 77,
         node: node(ATTIC),
         at: NOW,
-        arch: Arch::X86_64,
-        capacity: size(16),
-        free: size(4),
-        offer: r#"{"backend":"qemu"}"#.into(),
-        images: [Sha256::of(b"debian")].into(),
-        storage: [(name("default"), GiB(40))].into(),
-        version: "0.1.0".into(),
+        facts_json: br#"{"version":"0.1.0"}"#.to_vec(),
     };
     let empty = NodeAdvert {
-        offer: String::new(),
-        images: [].into(),
-        storage: [].into(),
+        facts_json: Vec::new(),
         ..advert.clone()
     };
     let placed: VmRecord = vm_record(1, ATTIC, "web");

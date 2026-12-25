@@ -487,7 +487,8 @@ const HOUR: Millis = Millis(3_601_000);
 /// Returns a request for that one.
 async fn the_only_one(node: &Node) -> (VmId, Value) {
     let advert = node.admission.advert().await.unwrap();
-    let most = advert.peek_unverified().unwrap().capacity.memory.0;
+    let facts = advert.peek_unverified().unwrap().facts().unwrap();
+    let most = facts.capacity.memory.0;
     let mut spec = json!({ "memory": { "mib": most / 2 + 1 }, "ttlSeconds": 3600 });
     let vm = id(&node.create("first", spec.clone()).await);
     node.settled(vm, VmPhase::Running).await;

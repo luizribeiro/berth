@@ -3,62 +3,22 @@ use std::{
     collections::{BTreeMap, BTreeSet},
 };
 
-use berth_auth::SignedPayload;
 use berth_caps::{Needs, Offer};
 use berth_spec::{
     CompleteSpec, DiskSource, FieldError, ImageRef, PlacementSpec, PlacementTarget, Strategy,
 };
-use berth_types::{Arch, FleetId, GiB, ImageFormat, MiB, Millis, Name, NodeId, Sha256, UnixMillis};
+use berth_types::{Arch, GiB, ImageFormat, MiB, Millis, Name, NodeId, Sha256};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::{NodeRecord, Roster};
+use crate::{AdvertFacts, NodeRecord, Roster};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", default)]
 pub struct Capacity {
     pub vcpus: u32,
     pub memory: MiB,
     pub disk: GiB,
-}
-
-/// What a node says about itself, signed by it. Pools, labels and explicit-only come from the
-/// roster instead, so a node cannot attract VMs by claiming them.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct NodeAdvert {
-    pub fleet: FleetId,
-    /// Rises with every advert of the node, so an old one cannot replace a newer one.
-    pub seq: u64,
-    pub node: NodeId,
-    pub at: UnixMillis,
-    pub arch: Arch,
-    pub capacity: Capacity,
-    pub free: Capacity,
-    /// An [`Offer`] as JSON. A signed payload keeps its shape for good, and what a node can say about
-    /// its backend grows with every release.
-    pub offer: String,
-    pub images: BTreeSet<Sha256>,
-    /// Free space in each storage pool.
-    pub storage: BTreeMap<Name, GiB>,
-    pub version: String,
-}
-
-impl NodeAdvert {
-    /// What the node's backend can do there. `None` if this release cannot read it.
-    pub fn offer(&self) -> Option<Offer> {
-        serde_json::from_str(&self.offer).ok()
-    }
-}
-
-/// For [`NodeAdvert::offer`].
-pub fn offer_json(offer: &Offer) -> String {
-    serde_json::to_string(offer).unwrap_or_default()
-}
-
-impl SignedPayload for NodeAdvert {
-    const DOMAIN: &'static str = "berth/advert/v1";
-    const MAX_LEN: usize = 256 << 10;
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -130,8 +90,8 @@ pub fn requirements(spec: &CompleteSpec, images: &BTreeMap<ImageRef, ImageFacts>
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Candidate {
     pub node: NodeId,
-    /// The verified advert, or why there is none.
-    pub offer: Result<NodeAdvert, String>,
+    /// From its verified advert, or why there is none.
+    pub facts: Result<AdvertFacts, String>,
     /// How far the node is from the requester, or from the VM that `prefer.near` names.
     pub rtt: Option<Millis>,
     /// How often the node could not be reached lately.
@@ -252,21 +212,27 @@ pub fn decide(
         };
         let mut reasons = unsuitable(placement, record);
         let excluded = !reasons.is_empty();
-        let unsupported = unsupported(&requirements.needs, candidate, record);
-        match &candidate.offer {
-            Ok(offer) if offer.node == record.id => {
-                if offer.offer().is_none() {
-                    let why = "this version of berth cannot read what the node can do";
-                    reasons.push(why.to_owned());
-                }
-                reasons.extend(shortages(requirements, offer));
-                if reasons.is_empty() && unsupported.is_empty() {
-                    let scored = score(requirements, placement, candidate, offer, record);
-                    decision.chosen.push(scored);
-                    continue;
+        let mut unsupported: Vec<_> = wrong_arch(&requirements.needs, record)
+            .into_iter()
+            .collect();
+        match &candidate.facts {
+            Ok(facts) => {
+                reasons.extend(shortages(requirements, facts));
+                match facts.best_offer(&requirements.needs) {
+                    Some((offer, refused)) => {
+                        if unsupported.is_empty() {
+                            unsupported.extend(refused.0.into_iter().map(FieldError::from));
+                        }
+                        if reasons.is_empty() && unsupported.is_empty() {
+                            let scored =
+                                score(requirements, placement, candidate, facts, offer, record);
+                            decision.chosen.push(scored);
+                            continue;
+                        }
+                    }
+                    None => reasons.push(AdvertFacts::NO_OFFERS.to_owned()),
                 }
             }
-            Ok(_) => reasons.push("sent the offer of another node".to_owned()),
             Err(why) => reasons.push(why.clone()),
         }
         reasons.extend(unsupported.iter().map(ToString::to_string));
@@ -283,24 +249,11 @@ pub fn decide(
     decision
 }
 
-/// What the backend or the host cannot do. The roster knows the architecture, also of a node that does
-/// not answer.
-fn unsupported(needs: &Needs, candidate: &Candidate, record: &NodeRecord) -> Vec<FieldError> {
-    if let Some(arch) = needs.arch.filter(|arch| *arch != record.arch) {
-        let message = format!("the node is {} and not {arch}", record.arch);
-        return vec![FieldError::unsupported("arch", message)];
-    }
-    let advert = candidate.offer.as_ref().ok();
-    let Some(advert) = advert.filter(|advert| advert.node == record.id) else {
-        return Vec::new();
-    };
-    match advert.offer() {
-        Some(offer) => {
-            let refused = offer.refuse(needs).0.into_iter();
-            refused.map(FieldError::from).collect()
-        }
-        None => Vec::new(),
-    }
+/// The roster knows the architecture, also of a node that does not answer.
+fn wrong_arch(needs: &Needs, record: &NodeRecord) -> Option<FieldError> {
+    let arch = needs.arch.filter(|arch| *arch != record.arch)?;
+    let message = format!("the node is {} and not {arch}", record.arch);
+    Some(FieldError::unsupported("arch", message))
 }
 
 /// Why the VM may not go to the node, whatever the node offers.
@@ -340,21 +293,21 @@ pub fn unsuitable(placement: &PlacementSpec, record: &NodeRecord) -> Vec<String>
 }
 
 /// What the VM needs and the node does not offer.
-fn shortages(requirements: &Requirements, offer: &NodeAdvert) -> Vec<String> {
+fn shortages(requirements: &Requirements, facts: &AdvertFacts) -> Vec<String> {
     let short = |what: &str, needed: u64, free: u64| {
         (needed > free).then(|| format!("needs {needed} {what} and has {free} free"))
     };
-    let (needed, free) = (&requirements.capacity, &offer.free);
+    let (needed, free) = (&requirements.capacity, &facts.free);
     let mut reasons = vec![
         short("vCPUs", needed.vcpus.into(), free.vcpus.into()),
         short("MiB of memory", needed.memory.0, free.memory.0),
         short("GiB of disk", needed.disk.0, free.disk.0),
     ];
     reasons.extend(requirements.storage.iter().map(
-        |(pool, needed)| match offer.storage.get(pool) {
-            Some(free) => {
+        |(pool, needed)| match facts.storage.get(pool) {
+            Some(there) => {
                 let what = format!("GiB in the storage pool {pool}");
-                short(&what, needed.0, free.0)
+                short(&what, needed.0, there.free.0)
             }
             None => Some(format!("has no storage pool {pool}")),
         },
@@ -373,10 +326,11 @@ fn score(
     requirements: &Requirements,
     placement: &PlacementSpec,
     candidate: &Candidate,
-    offer: &NodeAdvert,
+    facts: &AdvertFacts,
+    offer: &Offer,
     record: &NodeRecord,
 ) -> ScoredNode {
-    let (needed, free, all) = (&requirements.capacity, &offer.free, &offer.capacity);
+    let (needed, free, all) = (&requirements.capacity, &facts.free, &facts.capacity);
     let taken: [(u64, u64, u64); 3] = [
         (needed.vcpus.into(), free.vcpus.into(), all.vcpus.into()),
         (needed.memory.0, free.memory.0, all.memory.0),
@@ -396,7 +350,7 @@ fn score(
     let images = &requirements.images;
     let held = images
         .iter()
-        .filter(|image| matches!(image, ImageRef::Digest(digest) if offer.images.contains(digest)));
+        .filter(|image| matches!(image, ImageRef::Digest(digest) if facts.images.contains(digest)));
     let cached = match images.len() {
         0 => FULL,
         all => per_mille(held.count() as u64, all as u64),
@@ -404,8 +358,7 @@ fn score(
     let near = (candidate.rtt).map_or(0, |rtt| FULL - per_mille(rtt.0, 100));
     let history = FULL.saturating_sub(candidate.recent_failures.saturating_mul(250));
     let wanted = &requirements.needs.wishes;
-    let granted = (offer.offer()).map(|offer| offer.grant(&requirements.needs));
-    let granted = granted.unwrap_or_default();
+    let granted = offer.grant(&requirements.needs);
     let granted = granted.iter().filter(|cap| wanted.contains_key(cap));
     let wishes = match wanted.len() {
         0 => FULL,
@@ -436,37 +389,13 @@ mod tests {
     use super::*;
     use crate::{
         RosterOp,
-        testing::{self, ATTIC, CELLAR, HOME, Lab, NOBODY, NOW, name, node},
+        testing::{self, ATTIC, CELLAR, HOME, Lab, NOBODY, capacity, facts, name, node, pool},
     };
-
-    fn capacity(vcpus: u32, memory: u64, disk: u64) -> Capacity {
-        Capacity {
-            vcpus,
-            memory: MiB(memory),
-            disk: GiB(disk),
-        }
-    }
-
-    fn advert(n: u8) -> NodeAdvert {
-        NodeAdvert {
-            fleet: Lab::new().fleet(),
-            seq: 1,
-            node: node(n),
-            at: NOW,
-            arch: Arch::X86_64,
-            capacity: capacity(8, 8192, 100),
-            free: capacity(8, 8192, 100),
-            offer: offer_json(&testing::offer()),
-            images: BTreeSet::new(),
-            storage: [(name("default"), GiB(100))].into(),
-            version: "0.1.0".into(),
-        }
-    }
 
     fn candidate(n: u8) -> Candidate {
         Candidate {
             node: node(n),
-            offer: Ok(advert(n)),
+            facts: Ok(facts()),
             rtt: Some(Millis(0)),
             recent_failures: 0,
         }
@@ -617,8 +546,8 @@ mod tests {
 
     #[test]
     fn a_node_that_lacks_something_is_rejected_with_the_reason() {
-        type Bend = fn(&mut NodeAdvert);
-        let table: [(Bend, &str); 8] = [
+        type Bend = fn(&mut AdvertFacts);
+        let table: [(Bend, &str); 7] = [
             (|a| a.free.vcpus = 1, "needs 2 vCPUs and has 1 free"),
             (
                 |a| a.free.memory = MiB(2047),
@@ -629,49 +558,48 @@ mod tests {
                 "needs 10 GiB of disk and has 9 free",
             ),
             (
-                |a| a.storage = [(name("default"), GiB(9))].into(),
+                |a| a.storage = pool(9),
                 "needs 10 GiB in the storage pool default and has 9 free",
             ),
             (|a| a.storage.clear(), "has no storage pool default"),
             (
                 |a| {
-                    let mut offer = testing::offer();
-                    offer.caps.remove(&Cap::StableMac);
-                    a.offer = offer_json(&offer);
+                    a.offers[0].caps.remove(&Cap::StableMac);
                 },
                 "nics.lan: the backend test cannot give a guest a MAC address that stays the same",
             ),
             (
-                |a| a.offer = "{}".into(),
-                "this version of berth cannot read what the node can do",
+                |a| a.offers.clear(),
+                "offers nothing that this release of berth can read",
             ),
-            (|a| a.node = node(CELLAR), "sent the offer of another node"),
         ];
         let lab = lab();
         let decide =
             |candidate| decide(&needs(), &placement(json!({})), &[candidate], lab.roster());
         for (bend, reason) in table {
-            let mut offer = advert(ATTIC);
-            bend(&mut offer);
+            let mut facts = facts();
+            bend(&mut facts);
             let decision = decide(Candidate {
-                offer: Ok(offer),
+                facts: Ok(facts),
                 ..candidate(ATTIC)
             });
             assert!(decision.chosen.is_empty(), "{reason}");
             assert_eq!(decision.rejected[0].reasons, [reason]);
         }
         let silent = decide(Candidate {
-            offer: Err("did not answer in time".into()),
+            facts: Err("did not answer in time".into()),
             ..candidate(ATTIC)
         });
         assert_eq!(silent.rejected[0].reasons, ["did not answer in time"]);
         assert_eq!(decide(candidate(NOBODY)), Decision::default());
 
-        let mut exact = advert(ATTIC);
-        exact.free = needs().capacity;
-        exact.storage = [(name("default"), GiB(10))].into();
+        let exact = AdvertFacts {
+            free: needs().capacity,
+            storage: pool(10),
+            ..facts()
+        };
         let exact = decide(Candidate {
-            offer: Ok(exact),
+            facts: Ok(exact),
             ..candidate(ATTIC)
         });
         assert_eq!(exact.chosen[0].headroom, 0);
@@ -693,12 +621,11 @@ mod tests {
             fields.map(|field| field.path).collect::<Vec<_>>()
         };
         let unable: Bend = |candidate| {
-            let mut offer = testing::offer();
-            offer.caps.remove(&Cap::StableMac);
-            candidate.offer.as_mut().unwrap().offer = offer_json(&offer);
+            let facts = candidate.facts.as_mut().unwrap();
+            facts.offers[0].caps.remove(&Cap::StableMac);
         };
-        let full: Bend = |candidate| candidate.offer.as_mut().unwrap().free.vcpus = 0;
-        let silent: Bend = |candidate| candidate.offer = Err("no answer".into());
+        let full: Bend = |candidate| candidate.facts.as_mut().unwrap().free.vcpus = 0;
+        let silent: Bend = |candidate| candidate.facts = Err("no answer".into());
         assert_eq!(decide([unable, unable]), ["nics.lan"]);
         for later in [full, silent, |_| {}] {
             assert_eq!(decide([unable, later]), [""; 0]);
@@ -706,35 +633,66 @@ mod tests {
     }
 
     #[test]
-    fn an_offer_from_another_version_that_nobody_can_read_may_be_read_later() {
+    fn a_node_without_an_offer_that_anybody_can_read_may_have_one_later() {
         let lab = lab();
         let mut candidate = candidate(ATTIC);
-        candidate.offer.as_mut().unwrap().offer = "{}".into();
+        candidate.facts.as_mut().unwrap().offers.clear();
         let decision = decide(&needs(), &placement(json!({})), &[candidate], lab.roster());
         assert!(decision.chosen.is_empty());
-        let reasons = &decision.rejected[0].reasons;
-        assert_eq!(
-            *reasons,
-            ["this version of berth cannot read what the node can do"]
-        );
         assert_eq!(decision.unsupported(), []);
+    }
+
+    #[test]
+    fn one_backend_of_a_node_that_can_run_the_vm_is_enough() {
+        let lab = lab();
+        let decide = |offers: Vec<Offer>| {
+            let mut candidate = candidate(ATTIC);
+            candidate.facts.as_mut().unwrap().offers = offers;
+            decide(&needs(), &placement(json!({})), &[candidate], lab.roster())
+        };
+        let without = |caps: &[Cap]| {
+            let mut offer = testing::offer();
+            offer.caps.retain(|cap| !caps.contains(cap));
+            offer
+        };
+        let (poor, poorer) = (
+            without(&[Cap::StableMac]),
+            without(&[Cap::StableMac, Cap::DiskSerial]),
+        );
+        let wishless = without(&[Cap::VmGenId]);
+        assert_eq!(decide(vec![poor.clone()]).chosen, []);
+        let decision = decide(vec![poorer.clone(), wishless.clone(), poor.clone()]);
+        assert_eq!(decision.chosen[0].wishes, 666);
+        let decision = decide(vec![wishless, testing::offer()]);
+        assert_eq!(decision.chosen[0].wishes, 1000);
+        // One that cannot run any VM says nothing about this one.
+        let dead = Offer {
+            blocked: vec!["/dev/kvm is missing".into()],
+            ..testing::offer()
+        };
+        for (offers, expected) in [
+            (vec![dead.clone(), poorer.clone(), poor], vec!["nics.lan"]),
+            (vec![dead, poorer], vec!["nics.lan", "disks.root"]),
+        ] {
+            let fields = decide(offers).unsupported();
+            let paths: Vec<_> = fields.iter().map(|field| field.path.as_str()).collect();
+            assert_eq!(paths, expected);
+        }
     }
 
     #[test]
     fn the_better_node_comes_first() {
         type Bend = fn(&mut Candidate);
-        fn offer(candidate: &mut Candidate) -> &mut NodeAdvert {
-            candidate.offer.as_mut().unwrap()
+        fn facts(candidate: &mut Candidate) -> &mut AdvertFacts {
+            candidate.facts.as_mut().unwrap()
         }
         let table: [(&str, Bend); 5] = [
-            ("headroom", |c| offer(c).free.memory = MiB(4096)),
-            ("cached", |c| offer(c).images.clear()),
+            ("headroom", |c| facts(c).free.memory = MiB(4096)),
+            ("cached", |c| facts(c).images.clear()),
             ("near", |c| c.rtt = Some(Millis(50))),
             ("history", |c| c.recent_failures = 1),
             ("wishes", |c| {
-                let mut without = testing::offer();
-                without.caps.remove(&Cap::VmGenId);
-                offer(c).offer = offer_json(&without);
+                facts(c).offers[0].caps.remove(&Cap::VmGenId);
             }),
         ];
         let lab = lab();
@@ -742,7 +700,7 @@ mod tests {
             for (worse, better) in [(0, "cellar"), (1, "attic")] {
                 let mut candidates = [candidate(ATTIC), candidate(CELLAR)];
                 for candidate in &mut candidates {
-                    offer(candidate).images.insert(debian());
+                    facts(candidate).images.insert(debian());
                 }
                 worsen(&mut candidates[worse]);
                 let spec = placement(json!({}));
@@ -757,13 +715,11 @@ mod tests {
     fn every_term_of_the_score_is_explained() {
         let lab = lab();
         let mut attic = candidate(ATTIC);
-        let offer = attic.offer.as_mut().unwrap();
-        offer.free = capacity(6, 6144, 90);
+        let facts = attic.facts.as_mut().unwrap();
+        facts.free = capacity(6, 6144, 90);
+        facts.offers[0].caps.remove(&Cap::VmGenId);
         attic.rtt = Some(Millis(25));
         attic.recent_failures = 2;
-        let mut without = testing::offer();
-        without.caps.remove(&Cap::VmGenId);
-        attic.offer.as_mut().unwrap().offer = offer_json(&without);
         let scored = |strategy: &str| {
             let spec = placement(json!({ "prefer": { "strategy": strategy } }));
             let candidates = std::slice::from_ref(&attic);
@@ -777,7 +733,7 @@ mod tests {
         assert_eq!(balanced.wishes, 666);
         let total = 40 * 500 + 20 * 750 + 10 * 500 + 10 * 666;
         assert_eq!(balanced.total, total / 110);
-        attic.offer.as_mut().unwrap().free = capacity(8, 6144, 90);
+        attic.facts.as_mut().unwrap().free = capacity(8, 6144, 90);
         let spec = placement(json!({ "prefer": { "strategy": "pack" } }));
         let packed = decide(&needs(), &spec, std::slice::from_ref(&attic), lab.roster());
         assert_eq!(packed.chosen[0].headroom, 500);
@@ -785,27 +741,29 @@ mod tests {
         let mut diskless = needs();
         diskless.capacity.disk = GiB(0);
         diskless.storage.clear();
-        let offer = attic.offer.as_mut().unwrap();
-        (offer.free.memory, offer.free.disk) = (MiB(8192), GiB(0));
+        let facts = attic.facts.as_mut().unwrap();
+        (facts.free.memory, facts.free.disk) = (MiB(8192), GiB(0));
         let decision = decide(&diskless, &placement(json!({})), &[attic], lab.roster());
         assert_eq!(decision.chosen[0].headroom, 750);
     }
 
     fn some_candidate() -> impl Generator<Value = Candidate> {
-        let node = prop_oneof![Just(ATTIC), Just(CELLAR), Just(HOME), Just(NOBODY)];
+        let key = prop_oneof![Just(ATTIC), Just(CELLAR), Just(HOME), Just(NOBODY)];
         let free = (any::<u32>(), any::<u64>(), any::<u64>());
         let all = (any::<u32>(), any::<u64>(), any::<u64>());
         let rest = (any::<bool>(), prop::option::of(any::<u64>()), any::<u32>());
-        (node, free, all, rest).prop_map(|(n, free, all, (cached, rtt, recent_failures))| {
-            let mut offer = advert(n);
-            offer.free = capacity(free.0, free.1, free.2);
-            offer.capacity = capacity(all.0, all.1, all.2);
+        (key, free, all, rest).prop_map(|(n, free, all, (cached, rtt, recent_failures))| {
+            let mut facts = AdvertFacts {
+                free: capacity(free.0, free.1, free.2),
+                capacity: capacity(all.0, all.1, all.2),
+                ..facts()
+            };
             if cached {
-                offer.images.insert(debian());
+                facts.images.insert(debian());
             }
             Candidate {
-                node: offer.node,
-                offer: Ok(offer),
+                node: node(n),
+                facts: Ok(facts),
                 rtt: rtt.map(Millis),
                 recent_failures,
             }

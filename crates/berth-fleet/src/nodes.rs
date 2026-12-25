@@ -7,8 +7,8 @@ use berth_api::{
     NodeStatus, Problem, ProblemCode, PutRequest, Relay, RelaySpec, Resource,
 };
 use berth_auth::{NodeRef, Permit, check_node_change};
-use berth_caps::{Cap, CapSet};
-use berth_fleet_core::{NodeAdvert, NodeRecord, RelayRecord, Roster, RosterOp};
+use berth_caps::{Cap, CapSet, Offer};
+use berth_fleet_core::{AdvertFacts, NodeRecord, RelayRecord, Roster, RosterOp};
 use berth_privd_proto::HostMode;
 use berth_service::{About, WriteOptions};
 use berth_store::Expect;
@@ -120,24 +120,21 @@ fn relay_object(
     }
 }
 
-/// Nothing, if another version of berth wrote an offer that this one cannot read.
-fn caps(advert: &NodeAdvert) -> CapSet {
-    advert.offer().map(|offer| offer.caps).unwrap_or_default()
+/// Of all the backends of a node.
+fn caps(facts: &AdvertFacts) -> CapSet {
+    let caps = facts.offers.iter().flat_map(|offer| &offer.caps);
+    caps.copied().collect()
 }
 
-/// A node that cannot keep a guest from anything can still let it reach everything.
-fn guest_reach(advert: &NodeAdvert) -> BTreeSet<Reach> {
-    let Some(offer) = advert.offer() else {
-        return BTreeSet::new();
+/// Of all the backends of a node. One that cannot keep a guest from anything can still let it reach
+/// everything.
+fn guest_reach(facts: &AdvertFacts) -> BTreeSet<Reach> {
+    let of = |offer: &Offer| {
+        let has = |cap, reach| offer.caps.contains(&cap).then_some(reach);
+        let internet = has(Cap::ReachInternet, Reach::Internet);
+        [internet, has(Cap::ReachLan, Reach::Lan), Some(Reach::All)]
     };
-    let caps = offer.caps;
-    let mut reach = BTreeSet::from([Reach::All]);
-    reach.extend(
-        caps.contains(&Cap::ReachInternet)
-            .then_some(Reach::Internet),
-    );
-    reach.extend(caps.contains(&Cap::ReachLan).then_some(Reach::Lan));
-    reach
+    facts.offers.iter().flat_map(of).flatten().collect()
 }
 
 impl FleetNode {
@@ -167,9 +164,8 @@ impl FleetNode {
 
     async fn own_status(&self, live: &Live) -> Result<NodeStatus, Problem> {
         let me = self.deps.node.id;
-        let facts = host_facts(&self.deps).await?;
-        let advert = self.deps.late.admission()?.advert().await?;
-        let advert = advert.verify(&self.deps.node.signer.public())?.into_inner();
+        let host = host_facts(&self.deps).await?;
+        let facts = self.own_facts().await?;
         let (isolation, os) = match self.deps.host.mode() {
             HostMode::System => {
                 let os = spawn_blocking(|| read_status(Path::new(STATUS_FILE)));
@@ -182,13 +178,13 @@ impl FleetNode {
             id: me,
             home: live.roster.home() == me,
             online: true,
-            arch: facts.arch,
-            kernel: facts.kernel,
-            caps: caps(&advert),
-            guest_reach: guest_reach(&advert),
-            version: advert.version,
-            capacity: advert.capacity,
-            free: advert.free,
+            arch: host.arch,
+            kernel: host.kernel,
+            caps: caps(&facts),
+            guest_reach: guest_reach(&facts),
+            version: facts.version,
+            capacity: facts.capacity,
+            free: facts.free,
             isolation,
             outdated: live.outdated,
             host_config: Some(self.deps.config.view()),
@@ -201,22 +197,18 @@ impl FleetNode {
     /// What this node knows of another one, which may be old or nothing.
     fn status_of(&self, live: &Live, record: &NodeRecord) -> NodeStatus {
         let seen = self.peers.seen(&record.id);
-        let advert = seen.advert.as_ref();
-        let offered = |value: fn(&NodeAdvert) -> _| advert.map(value).unwrap_or_default();
         NodeStatus {
             id: record.id,
             home: live.roster.home() == record.id,
             online: seen.online,
             arch: record.arch,
             kernel: String::new(),
-            version: advert
-                .map(|advert| advert.version.clone())
-                .unwrap_or_default(),
-            capacity: offered(|advert| advert.capacity),
-            free: offered(|advert| advert.free),
-            caps: advert.map(caps).unwrap_or_default(),
+            caps: caps(&seen.facts),
+            guest_reach: guest_reach(&seen.facts),
+            version: seen.facts.version,
+            capacity: seen.facts.capacity,
+            free: seen.facts.free,
             isolation: Isolation::Unknown,
-            guest_reach: advert.map(guest_reach).unwrap_or_default(),
             outdated: false,
             host_config: None,
             os: None,

@@ -106,9 +106,24 @@ async fn what_a_spec_asks_for_in_vain_is_refused_before_anything_is_made() {
     }
     assert_eq!(world.leftovers(), Vec::<String>::new());
     let advert = node.admission.advert().await.unwrap();
-    let offer = advert.peek_unverified().unwrap().offer().unwrap();
+    let facts = advert.peek_unverified().unwrap().facts().unwrap();
+    let [offer] = &facts.offers[..] else {
+        panic!("{facts:?}");
+    };
     assert!(!offer.caps.contains(&Cap::CpuModels));
     assert!(offer.lacking.contains_key("cpu.models"));
+}
+
+#[tokio::test]
+async fn a_node_signs_what_it_is_and_what_it_has() {
+    let world = World::new();
+    let node = world.boot().await;
+    let advert = node.admission.advert().await.unwrap();
+    let facts = advert.peek_unverified().unwrap().facts().unwrap();
+    assert_eq!(facts.version, env!("CARGO_PKG_VERSION"));
+    assert!(!facts.cpu.unwrap().name.is_empty());
+    let is_told = cfg!(target_arch = "x86_64");
+    assert_eq!(facts.virtual_machine.is_some(), is_told);
 }
 
 /// The node that took the request may be newer. Another one like it may know what this is.

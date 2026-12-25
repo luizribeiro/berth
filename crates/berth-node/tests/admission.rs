@@ -184,8 +184,8 @@ async fn nobody_gets_what_the_host_does_not_have() {
     let world = World::new();
     let node = world.boot().await;
     let advert = node.admission.advert().await.unwrap();
-    let advert = advert.peek_unverified().unwrap();
-    let most = advert.capacity.memory.0;
+    let facts = advert.peek_unverified().unwrap().facts().unwrap();
+    let most = facts.capacity.memory.0;
     let half = json!({ "memory": { "mib": most / 2 + 1 } });
     node.create("first", half.clone()).await;
     let reply = node.reserve(node.new_id(), &create("second", half)).await;

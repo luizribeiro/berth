@@ -1,6 +1,6 @@
 //! A fleet that is the same in every run.
 
-use std::sync::OnceLock;
+use std::{collections::BTreeMap, sync::OnceLock};
 
 use berth_auth::{
     Creator, DeviceSpec, OwnerChain, PolicyObject, PolicySpec, PublicKey, Signed, SignedPayload,
@@ -8,14 +8,14 @@ use berth_auth::{
 };
 use berth_caps::{Cap, Limits, Offer};
 use berth_types::{
-    Arch, Blake3, Epoch, FleetId, Labels, MiB, Name, NodeId, ReservationId, UnixMillis, VmId,
+    Arch, Blake3, Epoch, FleetId, GiB, Labels, MiB, Name, NodeId, ReservationId, UnixMillis, VmId,
 };
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Assurance, ChainStore, Change, Genesis, InviteAccept, InviteGrant, InviteKind, KeyBinding,
-    KeyEvidence, KeyGrant, KeyOwner, NodeRecord, Origin, Removed, Roster, RosterError, RosterOp,
-    Tombstone, VmRecord,
+    AdvertFacts, Assurance, Capacity, ChainStore, Change, Genesis, InviteAccept, InviteGrant,
+    InviteKind, KeyBinding, KeyEvidence, KeyGrant, KeyOwner, NodeAdvert, NodeRecord, Origin,
+    PoolFacts, Removed, Roster, RosterError, RosterOp, Tombstone, VmRecord,
 };
 
 /// The nodes of the fleet, by the number of their key.
@@ -86,6 +86,42 @@ pub fn offer() -> Offer {
         },
         cpu_models: ["EPYC-v4".to_owned()].into(),
         blocked: Vec::new(),
+    }
+}
+
+pub fn capacity(vcpus: u32, memory: u64, disk: u64) -> Capacity {
+    Capacity {
+        vcpus,
+        memory: MiB(memory),
+        disk: GiB(disk),
+    }
+}
+
+/// The default pool with this much free space.
+pub fn pool(free: u64) -> BTreeMap<Name, PoolFacts> {
+    let free = GiB(free);
+    [(Name::default_storage(), PoolFacts { free })].into()
+}
+
+/// Of a node without VMs.
+pub fn facts() -> AdvertFacts {
+    AdvertFacts {
+        version: "0.1.0".into(),
+        capacity: capacity(8, 8192, 100),
+        free: capacity(8, 8192, 100),
+        storage: pool(100),
+        offers: vec![offer()],
+        ..AdvertFacts::default()
+    }
+}
+
+pub fn advert(of: u8, facts: &AdvertFacts) -> NodeAdvert {
+    NodeAdvert {
+        fleet: Lab::new().fleet(),
+        seq: 1,
+        node: node(of),
+        at: NOW,
+        facts_json: facts.to_json(),
     }
 }
 

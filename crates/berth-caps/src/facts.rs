@@ -86,7 +86,7 @@ impl CpuFacts {
 /// said.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(default)]
+#[serde(rename_all = "camelCase", default)]
 pub struct Limits {
     pub max_vcpus: u16,
     pub max_memory: MiB,
@@ -102,11 +102,10 @@ mod tests {
 
     #[test]
     fn limits_of_another_release_still_parse() {
-        let newer =
-            r#"{"max_vcpus":8,"max_memory":4096,"max_disks":2,"max_nics":1,"max_queues":4}"#;
+        let newer = r#"{"maxVcpus":8,"maxMemory":4096,"maxDisks":2,"maxNics":1,"maxQueues":4}"#;
         let limits: Limits = serde_json::from_str(newer).unwrap();
         assert_eq!(limits.max_memory, MiB(4096));
-        let older = r#"{"max_vcpus":8,"max_memory":4096}"#;
+        let older = r#"{"maxVcpus":8,"maxMemory":4096}"#;
         let limits: Limits = serde_json::from_str(older).unwrap();
         assert_eq!((limits.max_vcpus, limits.max_nics), (8, 0));
     }

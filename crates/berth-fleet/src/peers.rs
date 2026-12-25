@@ -13,7 +13,7 @@ use berth_auth::{
     BodyDigest, ChannelPrincipal, Permit, Principal, RequestProof, RequestTarget, Signed,
 };
 use berth_client::{ProofScope, RequestSigner};
-use berth_fleet_core::{Lost, NodeAddr, NodeAdvert, NodeRecord, Roster};
+use berth_fleet_core::{AdvertFacts, Lost, NodeAddr, NodeAdvert, NodeRecord, Roster, Unreadable};
 use berth_service::Deps;
 use berth_transport::{BoxIo, PathInfo, send};
 use berth_types::{NodeId, UnixMillis};
@@ -76,7 +76,10 @@ pub struct Seen {
     pub online: bool,
     pub at: Option<UnixMillis>,
     pub path: Option<PathInfo>,
-    pub advert: Option<NodeAdvert>,
+    /// The number of its last advert.
+    advert: u64,
+    /// From that advert, and nothing but the version if this release cannot read them.
+    pub facts: AdvertFacts,
     pub head: Option<RosterHead>,
     /// Whether it did not answer the last time that it was asked.
     pub is_silent: bool,
@@ -159,23 +162,29 @@ impl Peers {
         self.record(node, |seen, _| seen.head = Some(head));
     }
 
-    /// Checks that the node signed the advert for this fleet, and keeps it if it is the latest.
+    /// Checks that the node signed the advert for this fleet, and keeps what it says if it is the
+    /// latest.
     pub fn learn_advert(
         &self,
         node: &NodeRecord,
         advert: &Signed<NodeAdvert>,
-    ) -> Result<NodeAdvert, Problem> {
+    ) -> Result<Result<AdvertFacts, Unreadable>, Problem> {
         let advert = advert.verify(&node.sign_key)?.into_inner();
         if advert.node != node.id || advert.fleet != self.replica.roster().fleet_id() {
             let detail = "the node sent an offer that is not its own";
             return Err(Problem::new(ProblemCode::Forbidden, detail));
         }
+        let read = advert.facts();
+        let facts = read.clone().unwrap_or_else(|unreadable| AdvertFacts {
+            version: unreadable.version.unwrap_or_default(),
+            ..AdvertFacts::default()
+        });
         self.record(node.id, |seen, _| {
-            if (seen.advert.as_ref()).is_none_or(|known| known.seq < advert.seq) {
-                seen.advert = Some(advert.clone());
+            if seen.advert < advert.seq {
+                (seen.advert, seen.facts) = (advert.seq, facts);
             }
         });
-        Ok(advert)
+        Ok(read)
     }
 
     pub fn recent_failures(&self) -> BTreeMap<NodeId, u32> {

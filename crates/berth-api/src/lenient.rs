@@ -41,19 +41,6 @@ macro_rules! open_enum {
 }
 pub(crate) use open_enum;
 
-/// Reads a set and leaves out the members that this release does not know.
-pub(crate) fn set<'de, T, D>(deserializer: D) -> Result<std::collections::BTreeSet<T>, D::Error>
-where
-    T: DeserializeOwned + Ord,
-    D: Deserializer<'de>,
-{
-    let items = Vec::<Value>::deserialize(deserializer)?;
-    Ok(items
-        .into_iter()
-        .filter_map(|item| T::deserialize(item).ok())
-        .collect())
-}
-
 #[cfg(test)]
 mod tests {
     use berth_spec::{DiskSource, VmSpec};

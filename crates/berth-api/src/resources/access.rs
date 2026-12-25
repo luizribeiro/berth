@@ -8,11 +8,7 @@ use berth_types::{Blake3, DeviceId, Name, NodeId, Sha256, TokenId, UnixMillis, V
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::{
-    NoStatus, Resource,
-    lenient::{self, open_enum},
-    payload::json_payload,
-};
+use crate::{NoStatus, Resource, lenient::open_enum, payload::json_payload};
 
 pub type Project = Resource<ProjectSpec, NoStatus>;
 pub type User = Resource<UserSpec, NoStatus>;
@@ -85,7 +81,7 @@ pub struct WhoAmI {
 #[serde(rename_all = "camelCase")]
 pub struct EffectiveAccess {
     pub path: ScopePath,
-    #[serde(deserialize_with = "lenient::set")]
+    #[serde(deserialize_with = "berth_auth::lenient::items")]
     pub privileges: PrivilegeSet,
 }
 

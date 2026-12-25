@@ -20,10 +20,10 @@ use berth_api::{
 };
 use berth_auth::{Permit, Principal, RequestTarget, Signed, Target};
 use berth_fleet_core::{
-    CallerEvidence, Candidate, CommitReply, Coordinator, CoordinatorIn, CoordinatorOut, Lost,
-    NodeAdvert, NodeRecord, OutcomeReply, PlacementAsk, PlacementOutcome, QuoteReply, QuoteRequest,
-    REPLY_DEADLINE, RESERVATION_TTL, Refusal, RefusalClass, Reservation, ReserveReply,
-    ReserveRequest, VmRecord, decide, requirements, unsuitable,
+    AdvertFacts, CallerEvidence, Candidate, CommitReply, Coordinator, CoordinatorIn,
+    CoordinatorOut, Lost, NodeRecord, OutcomeReply, PlacementAsk, PlacementOutcome, QuoteReply,
+    QuoteRequest, REPLY_DEADLINE, RESERVATION_TTL, Refusal, RefusalClass, Reservation,
+    ReserveReply, ReserveRequest, VmRecord, decide, requirements, unsuitable,
 };
 use berth_service::{failpoint, settings};
 use berth_spec::{CompleteSpec, PlacementSpec, VmSpec};
@@ -117,9 +117,9 @@ impl FleetNode {
         } else {
             self.deps.late.storage()?.pin_images(&names).await?
         };
-        let facts = self.image_facts(spec, &pins, caller).await?;
+        let images = self.image_facts(spec, &pins, caller).await?;
         let completed = self.completed(caller, spec, &request.project)?;
-        let requirements = requirements(&completed, &facts);
+        let requirements = requirements(&completed, &images);
         let placement = &completed.placement;
         let holder = match request.id {
             Some(vm) => self.holder_of(vm, &request.project).await?,
@@ -132,16 +132,17 @@ impl FleetNode {
         let near = self.near(caller, &request.project, near).await;
         let failures = self.peers.recent_failures();
         let others = self.peers.others();
-        let asked = others.iter().map(|node| self.offer_of(node));
-        let (own, offers) = tokio::join!(self.own_offer(), join_all(asked));
+        let asked = others.iter().map(|node| self.facts_of(node));
+        let (own, facts) = tokio::join!(self.own_facts(), join_all(asked));
+        let own = (own.map_err(|problem| problem.detail), Millis(0));
         let ids = [self.deps.node.id]
             .into_iter()
             .chain(others.iter().map(|node| node.id));
         let candidates: Vec<_> = ids
-            .zip([own].into_iter().chain(offers))
-            .map(|(node, (offer, rtt))| Candidate {
+            .zip([own].into_iter().chain(facts))
+            .map(|(node, (facts, rtt))| Candidate {
                 node,
-                offer,
+                facts,
                 rtt: near.map_or(Some(rtt), |near| (near == node).then_some(Millis(0))),
                 recent_failures: failures.get(&node).copied().unwrap_or(0),
             })
@@ -205,28 +206,27 @@ impl FleetNode {
         Ok(settings::complete_for(&context, caller, spec, project)?.spec)
     }
 
-    async fn own_offer(&self) -> (Result<NodeAdvert, String>, Millis) {
-        let advert = async {
-            let advert = self.deps.late.admission()?.advert().await?;
-            Ok::<_, Problem>(advert.verify(&self.deps.node.signer.public())?.into_inner())
-        };
-        (advert.await.map_err(|problem| problem.detail), Millis(0))
+    pub(crate) async fn own_facts(&self) -> Result<AdvertFacts, Problem> {
+        let advert = self.deps.late.admission()?.advert().await?;
+        let advert = advert.verify(&self.deps.node.signer.public())?;
+        (advert.facts()).map_err(|unreadable| internal(unreadable.to_string()))
     }
 
-    async fn offer_of(&self, node: &NodeRecord) -> (Result<NodeAdvert, String>, Millis) {
+    async fn facts_of(&self, node: &NodeRecord) -> (Result<AdvertFacts, String>, Millis) {
         let clock = &self.deps.clock;
         let asked = clock.monotonic();
         let within = self.quote_timeout();
         let reply = (self.peers).call(node, &NODERPC_ADVERT, &NoPath {}, &NoBody, within);
         let reply = reply.await;
         let rtt = clock.monotonic().saturating_sub(asked);
-        let offer = match reply {
-            Ok(reply) => {
-                (self.peers.learn_advert(node, &reply.advert)).map_err(|problem| problem.detail)
-            }
+        let facts = match reply {
+            Ok(reply) => match self.peers.learn_advert(node, &reply.advert) {
+                Ok(facts) => facts.map_err(|unreadable| unreadable.to_string()),
+                Err(problem) => Err(problem.detail),
+            },
             Err(error) => Err(format!("did not answer: {error}")),
         };
-        (offer, rtt)
+        (facts, rtt)
     }
 
     /// The node with the VM that the new one should be close to. A preference ends no request, and

@@ -42,7 +42,7 @@ impl CommonCpu {
 /// What a person wants to know about the processor of a node.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", default)]
 pub struct CpuLabel {
     pub name: String,
     /// Every common type that it is good for, so that a release that does not know the highest one

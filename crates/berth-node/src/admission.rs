@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use async_trait::async_trait;
 use berth_api::{
@@ -8,9 +8,9 @@ use berth_auth::{
     BodyDigest, KeyDirectory, Lease, OwnerChain, Permit, Principal, Signed, SignerId, VerifyError,
 };
 use berth_fleet_core::{
-    CommitReply, NodeAdvert, OutcomeReply, QuoteReply, QuoteRequest, RESERVATION_TTL, Refusal,
-    RefusalClass, Reservation, ReserveReply, ReserveRequest, Roster, VmRecord, offer_json,
-    requirements,
+    AdvertFacts, CommitReply, NodeAdvert, OutcomeReply, PoolFacts, QuoteReply, QuoteRequest,
+    RESERVATION_TTL, Refusal, RefusalClass, Reservation, ReserveReply, ReserveRequest, Roster,
+    VmRecord, requirements,
 };
 use berth_node_core::{Demand, Held, LedgerError, LedgerState};
 use berth_ops::VmOp;
@@ -22,7 +22,8 @@ use berth_service::{
 use berth_spec::{CompleteSpec, DiskSource, ImageRef, RunStrategy, VmSpec};
 use berth_store::{Expect, StoreError, Tx};
 use berth_types::{
-    Blake3, Epoch, FleetId, GiB, Labels, Millis, Name, ReservationId, UnixMillis, VmId, VolumeRef,
+    Blake3, Epoch, FleetId, GiB, Labels, Millis, Name, ReservationId, Sha256, UnixMillis, VmId,
+    VolumeRef,
 };
 
 use crate::{
@@ -525,7 +526,7 @@ impl Node {
     }
 
     /// What this node knows about its images, for others that look for one.
-    async fn local_images(&self) -> Vec<berth_types::Sha256> {
+    async fn local_images(&self) -> BTreeSet<Sha256> {
         let images = match self.deps.late.storage() {
             Ok(storage) => storage.images(&self.itself()).await.unwrap_or_default(),
             Err(_) => Vec::new(),
@@ -585,18 +586,25 @@ impl Admission for Handle {
             }
             // The largest pool, because each disk is compared with its own pool as well.
             free.disk = storage.values().max().copied().unwrap_or_default();
+            let pools = storage.into_iter();
+            let facts = AdvertFacts {
+                version: env!("CARGO_PKG_VERSION").into(),
+                capacity: state.ledger.capacity(),
+                free,
+                storage: pools
+                    .map(|(name, free)| (name, PoolFacts { free }))
+                    .collect(),
+                images,
+                cpu: Some(self.platform.cpu.clone()),
+                virtual_machine: self.platform.virtual_machine,
+                offers: vec![self.platform.offer.clone()],
+            };
             NodeAdvert {
                 fleet,
                 seq: state.last_advert,
                 node: self.deps.node.id,
                 at: now,
-                arch: self.platform.arch,
-                capacity: state.ledger.capacity(),
-                free,
-                offer: offer_json(&self.platform.offer),
-                images: images.into_iter().collect(),
-                storage,
-                version: env!("CARGO_PKG_VERSION").into(),
+                facts_json: facts.to_json(),
             }
         };
         sign(self, &advert)

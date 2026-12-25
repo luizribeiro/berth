@@ -7,7 +7,7 @@ use std::{
 use berth_api::Problem;
 use berth_backend_fake::FakeLower;
 use berth_backend_qemu::QemuLower;
-use berth_caps::{CpuFacts, HostFacts, Offer, PlatformFacts};
+use berth_caps::{CpuFacts, CpuLabel, HostFacts, Offer, PlatformFacts};
 use berth_fleet_core::Capacity;
 use berth_lower::{LaunchContext, Lower, LowerInput, Probe};
 use berth_ops::host_problem;
@@ -32,6 +32,8 @@ const LINGER: Duration = Duration::from_secs(5);
 /// What this host has, and the backend that runs its VMs.
 pub struct Platform {
     pub arch: Arch,
+    pub cpu: CpuLabel,
+    pub virtual_machine: Option<bool>,
     pub capacity: Capacity,
     /// What VMs can have here. [`Node::check_hardware`] and placement ask it.
     pub offer: Offer,
@@ -209,6 +211,8 @@ impl Platform {
         let (total, _) = usage(deps, &Name::default_storage()).await?;
         Ok(Self {
             arch: raw.arch,
+            cpu: host.cpu.label(),
+            virtual_machine: raw.virtual_machine,
             capacity: Capacity {
                 vcpus: raw.cpu_threads.into(),
                 memory: raw.memory.saturating_sub(host_reserve(raw.memory)),

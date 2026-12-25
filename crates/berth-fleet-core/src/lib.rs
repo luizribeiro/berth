@@ -1,6 +1,7 @@
 //! Fleet policy is a hash chain of signed changes that every node checks for itself. Placement asks
 //! the nodes, and the node that runs a VM owns its state.
 
+mod advert;
 mod chain;
 mod change;
 mod coordinator;
@@ -16,6 +17,7 @@ mod testing;
 #[cfg(test)]
 mod vectors;
 
+pub use advert::{AdvertFacts, NodeAdvert, PoolFacts, Unreadable};
 pub use chain::{ChainStore, Followed, follow};
 pub use change::{
     Assurance, Change, Genesis, KeyBinding, KeyEvidence, KeyGrant, KeyOwner, Origin, PassiveObject,
@@ -30,8 +32,8 @@ pub use evidence::{CallerEvidence, EvidenceUse, VerifiedCaller, verify_evidence}
 pub use hello::{HelloAudience, HelloSigner, MAX_HELLO_LIFETIME, PeerHello};
 pub use invite::{InviteAccept, InviteGrant, InviteKind, InviteToken, SecretBytes};
 pub use placement::{
-    Candidate, Capacity, Decision, ImageFacts, NodeAdvert, RejectedNode, Requirements, ScoredNode,
-    decide, offer_json, requirements, unsuitable,
+    Candidate, Capacity, Decision, ImageFacts, RejectedNode, Requirements, ScoredNode, decide,
+    requirements, unsuitable,
 };
 pub use record::{NodeAddr, NodeRecord, RelayRecord, VmRecord, claimed_twice};
 pub use roster::{Admitted, Roster, RosterError};
