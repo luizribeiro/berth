@@ -152,6 +152,9 @@ of its own:
 }
 ```
 
+It can also declare VMs, networks, disks and who may do what. A switch makes them,
+next to what you make with `berth`: see [Declaring objects in Nix](docs/nix.md).
+
 ## More than one machine
 
 Nodes form a fleet, and `berth` reaches all of it from any of them, or from a
