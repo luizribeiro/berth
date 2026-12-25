@@ -820,6 +820,9 @@ mod tests {
         assert_eq!(result, Err(RosterError::Backdated));
         let checked = lab.roster().check(&a_role(), too_early);
         assert_eq!(checked, Err(RosterError::Backdated));
+        let next = lab.roster().next(a_role(), too_early, Origin::Authority);
+        assert_eq!(next.at, ahead);
+        lab.0.append(sign(HOME, &next)).unwrap();
 
         lab.push(ROOT, RosterOp::TransferHome { node: node(ATTIC) });
         lab.push(ATTIC, a_role());

@@ -124,7 +124,8 @@ impl Roster {
         &self.chain
     }
 
-    /// The change that would come next, for the home node or an authority to sign.
+    /// The change that would come next, for the home node or an authority to sign. A clock that was
+    /// set back does not keep the home node from signing.
     pub fn next(&self, op: RosterOp, at: UnixMillis, origin: Origin) -> Change {
         let opens = matches!(op, RosterOp::TransferHome { .. });
         Change {
@@ -132,7 +133,7 @@ impl Roster {
             epoch: Epoch(self.chain.epoch.0.saturating_add(opens.into())),
             seq: self.chain.seq + 1,
             prev: self.chain.head,
-            at,
+            at: if opens { at } else { at.max(self.chain.latest) },
             op,
             origin,
         }
