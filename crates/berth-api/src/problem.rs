@@ -1,6 +1,7 @@
 use std::fmt;
 
 use berth_auth::{Denied, DenyCode, VerifyError};
+use berth_caps::{Need, Rejection, Rejections};
 use berth_spec::FieldError;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -49,6 +50,8 @@ problem_codes! {
     /// The node that can serve the request is in `hint`.
     Misdirected => "misdirected", 421, "Another node must serve this request";
     Unprocessable => "unprocessable", 422, "The object is not valid";
+    /// Valid, but the backend or the host cannot do it, and will not be able to later.
+    Unsupported => "unsupported", 422, "The backend or its host cannot do this";
     RateLimited => "rate_limited", 429, "Too many requests";
     Internal => "internal", 500, "Internal error";
     NotImplemented => "not_implemented", 501, "Not implemented";
@@ -117,6 +120,17 @@ impl Problem {
         }
     }
 
+    /// For everything that a backend or its host cannot do. A reason without a path is about the VM
+    /// or the host as a whole.
+    pub fn unsupported(reasons: Vec<FieldError>) -> Self {
+        let detail: Vec<_> = reasons.iter().map(ToString::to_string).collect();
+        let fields = reasons.into_iter().filter(|field| !field.path.is_empty());
+        Self {
+            fields: fields.collect(),
+            ..Self::new(ProblemCode::Unsupported, detail.join("; "))
+        }
+    }
+
     #[must_use]
     pub fn with_hint(mut self, hint: impl Into<String>) -> Self {
         self.hint = Some(hint.into());
@@ -131,6 +145,16 @@ impl fmt::Display for Problem {
 }
 
 impl std::error::Error for Problem {}
+
+impl From<Rejections> for Problem {
+    fn from(rejections: Rejections) -> Self {
+        let is_mistake = |rejection: &Rejection| rejection.needs == Need::ConsistentSpec;
+        if rejections.0.iter().all(is_mistake) {
+            return Self::new(ProblemCode::Internal, rejections.to_string());
+        }
+        Self::unsupported(rejections.0.into_iter().map(FieldError::from).collect())
+    }
+}
 
 impl From<Denied> for Problem {
     fn from(denied: Denied) -> Self {
@@ -154,6 +178,8 @@ impl From<VerifyError> for Problem {
 
 #[cfg(test)]
 mod tests {
+    use berth_caps::Cap;
+
     use super::*;
 
     #[test]
@@ -179,6 +205,30 @@ mod tests {
         assert_eq!(json["fields"][0]["path"], "cpu.vcpus");
         assert_eq!(json["detail"], "cpu.vcpus: must be at least 1");
         assert_eq!(serde_json::from_value::<Problem>(json).unwrap(), problem);
+    }
+
+    #[test]
+    fn what_a_backend_cannot_do_names_the_fields_that_ask_for_it() {
+        let mut rejections = Rejections::default();
+        let kvm = Need::HostConfig("KVM".into());
+        rejections.push("", kvm, "this host cannot run VMs: no KVM");
+        let cap = Need::Cap(Cap::CpuModels);
+        rejections.push("cpu.model", cap, "no other CPU; leave out cpu.model");
+        let problem = Problem::from(rejections);
+        assert_eq!(
+            (problem.status, problem.code),
+            (422, ProblemCode::Unsupported)
+        );
+        assert_eq!(
+            problem.detail,
+            "this host cannot run VMs: no KVM; cpu.model: no other CPU; leave out cpu.model"
+        );
+        let fields: Vec<_> = problem.fields.iter().map(|field| &field.path).collect();
+        assert_eq!(fields, ["cpu.model"]);
+
+        let mut mistake = Rejections::default();
+        mistake.push("identity.ports", Need::ConsistentSpec, "two share a port");
+        assert_eq!(Problem::from(mistake).code, ProblemCode::Internal);
     }
 
     #[test]

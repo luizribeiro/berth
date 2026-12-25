@@ -13,7 +13,8 @@ use berth_spec::{
 };
 use berth_store::Expect;
 use berth_types::{
-    DeviceSlot, Generation, GiB, GuestMetadata, ImageFormat, Millis, Name, Sha256, VmId, VolumeId,
+    Arch, DeviceSlot, Generation, GiB, GuestMetadata, ImageFormat, Millis, Name, Sha256, VmId,
+    VolumeId,
 };
 
 use crate::{
@@ -74,11 +75,16 @@ impl Definition {
     }
 
     /// Fills in what only the images say. Fails if one of them does not fit the spec.
-    fn learn(&mut self, images: &[ImageFacts]) -> Result<(), Problem> {
+    fn learn(&mut self, images: &[ImageFacts], host: Arch) -> Result<(), Problem> {
         for (name, disk) in &mut self.disks {
             let Some(base) = &mut disk.base else { continue };
             let facts = images.iter().find(|facts| facts.digest == base.digest);
             let Some(facts) = facts else { continue };
+            if let Some(arch) = facts.arch.filter(|arch| *arch != host) {
+                let message = format!("the image is for {arch}, and this host runs {host} guests");
+                let field = FieldError::unsupported(format!("disks.{name}.source"), message);
+                return Err(Problem::unsupported(vec![field]));
+            }
             let smallest = facts.disk_size();
             let size = disk.size.unwrap_or(smallest);
             if size < smallest {
@@ -261,10 +267,6 @@ impl Node {
         pins: BTreeMap<Name, Sha256>,
         volumes: &BTreeMap<Name, Existing>,
     ) -> Result<Definition, Problem> {
-        if let Some(arch) = spec.arch.filter(|arch| *arch != self.platform.arch) {
-            let message = format!("this node runs {} and not {arch}", self.platform.arch);
-            return Err(unprocessable("arch", code::UNSUPPORTED, message));
-        }
         let mut disks = BTreeMap::new();
         for (name, disk) in &spec.disks {
             if let Some(row) = before.and_then(|before| before.disks.get(name)) {
@@ -327,8 +329,8 @@ impl Node {
         })
     }
 
-    /// Whether the backend can run this, and which virtual hardware the guest will see. A VM never
-    /// moves to another machine type, because a guest may not boot on it.
+    /// Whether the backend can run this on this host, and which virtual hardware the guest will see.
+    /// A VM never moves to another machine type, because a guest may not boot on it.
     pub fn check_hardware(
         &self,
         vm: VmId,
@@ -336,6 +338,8 @@ impl Node {
         definition: &Definition,
         before: Option<&AbiPin>,
     ) -> Result<AbiPin, Problem> {
+        let needs = definition.spec.needs();
+        self.platform.offer.refuse(&needs).into_result()?;
         let spec = definition.resolve(vm, name, self)?;
         let (_, pin) = self.platform.launch(&spec, graceful(&definition.spec))?;
         let platform = |pin: &AbiPin| (pin.backend.clone(), pin.machine.clone(), pin.platform_rev);
@@ -351,18 +355,12 @@ impl Node {
         let define = op
             .define()
             .ok_or_else(|| internal("the operation defines nothing"))?;
-        if let Some(arch) = (facts.iter())
-            .filter_map(|facts| facts.arch)
-            .find(|arch| *arch != self.platform.arch)
-        {
-            let message = format!("the image is for {arch}, and this node is not");
-            return Err(Problem::new(ProblemCode::Unprocessable, message));
-        }
         let (vm, runtime) = (op.vm(), self.platform.runtime);
+        let arch = self.platform.arch;
         let row = self.deps.store.write(move |tx| {
             let stored = tx.get::<VmRow>(&vm.to_string())?.ok_or_else(no_vm)?;
             let mut row = stored.record;
-            row.definition.learn(&facts)?;
+            row.definition.learn(&facts, arch)?;
             row.definition.runtime = runtime;
             tx.put(&row, Expect::Version(stored.version))?;
             Ok(row)
@@ -427,8 +425,9 @@ impl Node {
     /// more: the runtime was updated, or somebody took a port. `is_down` says that the VM holds none.
     pub fn refreshed(&self, row: &VmRow, is_down: bool) -> Result<Option<Definition>, Problem> {
         let mut next = row.definition.clone();
+        // Also with the same runtime: the host may have changed since the VM was made.
+        let pin = self.check_hardware(row.id, &row.name, &next, next.abi.as_ref())?;
         if next.runtime != self.platform.runtime {
-            let pin = self.check_hardware(row.id, &row.name, &next, next.abi.as_ref())?;
             if let Some(before) = next.abi.as_ref().filter(|before| **before != pin) {
                 return Err(abi_changed(before, &pin));
             }

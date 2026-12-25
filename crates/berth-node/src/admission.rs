@@ -554,7 +554,7 @@ impl Admission for Handle {
                 arch: self.platform.arch,
                 capacity: state.ledger.capacity(),
                 free,
-                caps: self.platform.caps.clone(),
+                caps: self.platform.offer.caps.clone(),
                 images: images.into_iter().collect(),
                 storage,
                 version: env!("CARGO_PKG_VERSION").into(),

@@ -310,6 +310,13 @@ impl Node {
             next.launch = Generation(old.launch.0 + u64::from(old.applied));
             next.runtime = self.platform.runtime;
             next.abi = Some(self.check_hardware(row.id, &row.name, &next, old.abi.as_ref())?);
+        } else {
+            let offer = &self.platform.offer;
+            // The owner of a VM that this host cannot run any more may still change the rest of it.
+            let known = offer.refuse(&old.spec.needs());
+            let mut refused = offer.refuse(&next.spec.needs());
+            refused.0.retain(|reason| !known.0.contains(reason));
+            refused.into_result()?;
         }
 
         let known = next.volumes();

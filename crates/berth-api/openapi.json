@@ -3984,6 +3984,7 @@
               "too_large",
               "misdirected",
               "unprocessable",
+              "unsupported",
               "rate_limited",
               "internal",
               "not_implemented",

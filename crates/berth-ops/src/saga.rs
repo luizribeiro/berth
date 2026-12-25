@@ -72,9 +72,10 @@ pub trait Saga: Send {
 /// What to tell a user when the host refuses something that berthd asked for.
 pub fn host_problem(refusal: HostRefusal) -> Problem {
     let code = match refusal.kind {
+        RefusalKind::Unsupported => ProblemCode::Unsupported,
         RefusalKind::NoSpace => ProblemCode::NoCapacity,
         RefusalKind::Busy | RefusalKind::Exists | RefusalKind::NotOwned => ProblemCode::Conflict,
-        RefusalKind::Unsupported | RefusalKind::DigestMismatch => ProblemCode::Unprocessable,
+        RefusalKind::DigestMismatch => ProblemCode::Unprocessable,
         RefusalKind::Missing
         | RefusalKind::Invalid
         | RefusalKind::WrongInstance
@@ -90,14 +91,13 @@ pub fn vmm_problem(error: BackendError) -> Problem {
         ErrorKind::Conflict { .. } | ErrorKind::Busy { .. } | ErrorKind::VmmExited(_) => {
             ProblemCode::Conflict
         }
-        ErrorKind::Unsupported(_) | ErrorKind::Refused | ErrorKind::Rejected(_) => {
-            ProblemCode::Unprocessable
-        }
+        ErrorKind::Rejected(rejections) => return rejections.into(),
+        ErrorKind::Unsupported(_) | ErrorKind::Unavailable { .. } => ProblemCode::Unsupported,
+        ErrorKind::Refused => ProblemCode::Unprocessable,
         ErrorKind::Timeout(_) | ErrorKind::GuestUnresponsive => ProblemCode::Timeout,
-        ErrorKind::Unavailable { .. }
-        | ErrorKind::ResourceExhausted(_)
-        | ErrorKind::ControlLost
-        | ErrorKind::Indeterminate => ProblemCode::Unavailable,
+        ErrorKind::ResourceExhausted(_) | ErrorKind::ControlLost | ErrorKind::Indeterminate => {
+            ProblemCode::Unavailable
+        }
         _ => ProblemCode::Internal,
     };
     Problem::new(code, error.message)

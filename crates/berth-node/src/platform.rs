@@ -7,7 +7,7 @@ use std::{
 use berth_api::Problem;
 use berth_backend_fake::FakeLower;
 use berth_backend_qemu::QemuLower;
-use berth_caps::{CapSet, CpuFacts, HostFacts, PlatformFacts};
+use berth_caps::{CpuFacts, HostFacts, Offer, PlatformFacts};
 use berth_fleet_core::Capacity;
 use berth_lower::{LaunchContext, Lower, LowerInput, Probe};
 use berth_ops::host_problem;
@@ -16,7 +16,7 @@ use berth_privd_proto::{
     UnitState, VolumeOp, VolumeReply,
 };
 use berth_service::{Backend, Deps};
-use berth_spec::{AbiPin, FieldError, ResolvedVmSpec, code};
+use berth_spec::{AbiPin, ResolvedVmSpec};
 use berth_types::{Arch, GiB, MiB, Millis, Name, RuntimeId};
 use tokio::{io::AsyncWriteExt, process::Command};
 
@@ -26,7 +26,8 @@ use crate::{Node, internal};
 pub struct Platform {
     pub arch: Arch,
     pub capacity: Capacity,
-    pub caps: CapSet,
+    /// What VMs can have here. [`Node::check_hardware`] and placement ask it.
+    pub offer: Offer,
     pub runtime: RuntimeId,
     backend: Box<dyn Launches>,
 }
@@ -54,14 +55,7 @@ where
         graceful: Millis,
     ) -> Result<(RenderedLaunch, AbiPin), Problem> {
         let facts = &self.0;
-        let plan = L::lower(&LowerInput { spec, facts }).map_err(|rejections| {
-            let fields = rejections.0.iter().map(|rejection| FieldError {
-                path: rejection.path.clone(),
-                code: code::UNSUPPORTED.to_owned(),
-                message: rejection.hint.clone(),
-            });
-            Problem::unprocessable(fields.collect())
-        })?;
+        let plan = L::lower(&LowerInput { spec, facts })?;
         let context = LaunchContext {
             vm: spec.vm,
             generation: spec.generation,
@@ -78,7 +72,7 @@ where
 async fn on<L: Lower>(
     host: &HostFacts,
     programs: &BTreeMap<BundleProgram, String>,
-) -> Result<(CapSet, Box<dyn Launches>), Problem>
+) -> Result<(Offer, Box<dyn Launches>), Problem>
 where
     L::Facts: Send + Sync,
 {
@@ -88,7 +82,7 @@ where
     };
     let facts = L::interpret(host, &answer).map_err(|error| internal(error.to_string()))?;
     Ok((
-        L::declared(&facts).effective(),
+        L::declared(&facts).offer(&facts),
         Box::new(On::<L>(facts)) as _,
     ))
 }
@@ -194,7 +188,7 @@ impl Platform {
         if deps.backend != Backend::Fake {
             check_passt(&raw.programs).await;
         }
-        let (caps, backend) = match deps.backend {
+        let (offer, backend) = match deps.backend {
             Backend::Fake => on::<FakeLower>(&host, &raw.programs).await?,
             Backend::Qemu => on::<QemuLower>(&host, &raw.programs).await?,
             Backend::CloudHypervisor => {
@@ -209,7 +203,7 @@ impl Platform {
                 memory: raw.memory.saturating_sub(host_reserve(raw.memory)),
                 disk: total,
             },
-            caps,
+            offer,
             runtime: raw.runtime,
             backend,
         })
