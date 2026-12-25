@@ -437,6 +437,43 @@ fn a_vm_that_ends_well_after_a_restart_stays_down_although_berthd_crashed() {
 }
 
 #[tokio::test]
+async fn a_stop_that_came_too_late_is_not_why_a_vm_is_down() {
+    let world = World::new();
+    let node = world.boot().await;
+    let (vm, proxy) = linked(&world, &node).await;
+    let write = world.host.hold_next(is_exit_record);
+    world.host.fake.exit(&vm, 0).unwrap();
+    drop(proxy);
+    write.reached.notified().await;
+    let down = node.power(vm, PowerVerb::Stop).await;
+    write.open.notify_one();
+    let stop = down.status.last_stop.unwrap();
+    assert_eq!(stop.reason, StopReason::Guest);
+}
+
+/// The operation is over, and the next look at the VM writes it down.
+#[tokio::test]
+async fn a_stop_is_the_reason_also_if_the_host_did_not_answer_after_it() {
+    let world = World::new();
+    let node = world.boot().await;
+    let vm = id(&node.create("web", json!({})).await);
+    let get = node.on("vm.get", vm).await;
+    let permit = node.on("vm.stop", vm).await;
+    let look = world.host.hold_a_look().await;
+    let restarts = HostRefusal::new(RefusalKind::Io, "it restarts");
+    world.host.fake.refuse_next(is_exit_record, restarts);
+    let stop = (node.vms).power(&permit, PowerVerb::Stop, PowerOptions::default());
+    assert_eq!(node.finished(&stop.await.unwrap()).await.error, None);
+    let shown = node.vms.get(&get).await.unwrap().status.last_stop;
+    look.open.notify_one();
+    world.host.looked().await;
+    let written = node.vm(vm).await.status.last_stop;
+    for stop in [shown, written] {
+        assert_eq!(stop.unwrap().reason, StopReason::Requested);
+    }
+}
+
+#[tokio::test]
 async fn a_copy_right_after_the_end_does_not_hide_the_reason() {
     let world = World::new();
     let node = world.boot().await;

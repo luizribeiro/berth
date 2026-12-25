@@ -32,7 +32,8 @@ impl Node {
         let stop = if running.is_some() || self.is_heard(row.id) {
             Ok(row.last_stop.clone())
         } else {
-            self.stop_of(&row, false).await
+            self.stop_of(&row, row.desired_power == DesiredPower::Stopped)
+                .await
         };
         let nodes = self.deps.late.fleet()?.node_facts();
         let node = nodes.get(&self.deps.node.id);
@@ -231,7 +232,6 @@ impl Node {
         if let Some(known) = known.filter(|known| known.incarnation == exit.incarnation) {
             return Ok(Some(known.clone()));
         }
-        let requested = requested || row.desired_power == DesiredPower::Stopped;
         Ok(Some(self.stop_record(row.id, &exit, requested)))
     }
 
