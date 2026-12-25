@@ -15,8 +15,9 @@ use berth_service::{PowerOptions, PowerVerb, StreamFrame, StreamRequest, WriteOp
 use berth_spec::VmPhase;
 use berth_types::{AgentHello, Arch, GuestReport, Mac, MiB, Millis, NicReport, VmId};
 use berth_vmm_proto::{
-    Ack, AgentCommand, AgentEvent, ExecDecoder, FromBackend, GuestRefusal, GuestRefused, StopCause,
-    StopMode, StreamKind, ToBackend, VmmCommand, VmmEvent, encode_exec,
+    Ack, AgentCommand, AgentEvent, BackendError, ExecDecoder, FromBackend, GuestRefusal,
+    GuestRefused, Hint, StopCause, StopMode, StreamKind, ToBackend, VmmCommand, VmmEvent,
+    encode_exec,
 };
 use serde_json::json;
 use tokio::{
@@ -92,6 +93,63 @@ async fn a_guest_is_served_as_the_run_that_its_proxy_belongs_to() {
         (agent.state, agent.version.as_deref()),
         (AgentState::Ready, Some("1.0"))
     );
+}
+
+#[tokio::test]
+async fn whoever_wants_something_of_a_guest_without_an_agent_learns_why_it_fails() {
+    let world = World::new();
+    let node = world.boot().await;
+    let (vm, mut proxy) = linked(&world, &node).await;
+    let permit = node.on("vm.exec", vm).await;
+    let refused = async |proxy: &mut Proxy| {
+        let exec = serde_json::from_value(json!({ "argv": ["true"] })).unwrap();
+        let refuses = async {
+            let ToBackend::Cmd { id, .. } = proxy.next().await else {
+                panic!("not a command");
+            };
+            let result = Err(BackendError::guest_unresponsive("it does not answer"));
+            proxy.send(&FromBackend::Ack { id, result }).await;
+        };
+        let stream = node.vms.stream(&permit, StreamRequest::Exec(exec));
+        let problem = tokio::join!(stream, refuses).0.err().unwrap();
+        assert_eq!(problem.code, ProblemCode::AgentUnavailable);
+        (problem.detail, problem.hint.unwrap())
+    };
+    let (detail, hint) = refused(&mut proxy).await;
+    assert!(
+        detail.contains("the guest may still be starting"),
+        "{detail}"
+    );
+    assert_eq!(hint, "`berth vm console web` needs no agent");
+    world.clock.pass(Millis(6 * 60_000));
+    let (detail, _) = refused(&mut proxy).await;
+    let expected = "no guest agent has answered in web, so berth cannot run commands in it";
+    assert_eq!(detail, expected);
+
+    let is = async |state| {
+        node.eventually("the node heard it", async || {
+            let agent = node.vm(vm).await.status.agent;
+            (agent.state == state).then_some(())
+        })
+        .await;
+    };
+    let connected = AgentEvent::connected("1.0");
+    proxy.tell(VmmEvent::Agent(connected)).await;
+    is(AgentState::Connected).await;
+    let lost = AgentEvent::lost("the agent hung up");
+    proxy.tell(VmmEvent::Agent(lost)).await;
+    is(AgentState::Lost).await;
+    world.clock.pass(Millis(3 * 60_000));
+    let (detail, _) = refused(&mut proxy).await;
+    let expected = "the guest agent in web has not answered for 3 min: the agent hung up";
+    assert_eq!(detail, expected);
+
+    let role = "vsock".to_owned();
+    let hint = Hint::SidecarExited { role, code: None };
+    proxy.tell(VmmEvent::Hint(hint)).await;
+    let (detail, hint) = refused(&mut proxy).await;
+    assert!(detail.contains("broke on the host"), "{detail}");
+    assert_eq!(hint, "`berth vm restart web` brings it back");
 }
 
 #[tokio::test]

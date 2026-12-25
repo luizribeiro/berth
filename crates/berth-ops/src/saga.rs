@@ -94,7 +94,8 @@ pub fn vmm_problem(error: BackendError) -> Problem {
         ErrorKind::Rejected(rejections) => return rejections.into(),
         ErrorKind::Unsupported(_) | ErrorKind::Unavailable { .. } => ProblemCode::Unsupported,
         ErrorKind::Refused => ProblemCode::Unprocessable,
-        ErrorKind::Timeout(_) | ErrorKind::GuestUnresponsive => ProblemCode::Timeout,
+        ErrorKind::Timeout(_) => ProblemCode::Timeout,
+        ErrorKind::GuestUnresponsive => ProblemCode::AgentUnavailable,
         ErrorKind::ResourceExhausted(_) | ErrorKind::ControlLost | ErrorKind::Indeterminate => {
             ProblemCode::Unavailable
         }

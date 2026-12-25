@@ -126,6 +126,7 @@ mod tests {
         for failed in [
             ProblemCode::NotImplemented,
             ProblemCode::HostUnreachable,
+            ProblemCode::AgentUnavailable,
             ProblemCode::Unknown,
         ] {
             assert_eq!(of(failed), FAILED, "{failed}");

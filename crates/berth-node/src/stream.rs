@@ -5,7 +5,7 @@ use berth_host::ctl::CtlStream;
 use berth_ops::vmm_problem;
 use berth_service::{StreamFrame, StreamRequest, VmStream};
 use berth_types::{StreamControl, VmId};
-use berth_vmm_proto::{ExecDecoder, MAX_EXEC_PAYLOAD, StreamKind, encode_exec};
+use berth_vmm_proto::{ErrorKind, ExecDecoder, MAX_EXEC_PAYLOAD, StreamKind, encode_exec};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt, ReadHalf, WriteHalf},
     sync::mpsc,
@@ -24,6 +24,10 @@ impl Node {
             return Err(Problem::new(ProblemCode::Conflict, "the VM is not running"));
         };
         let is_framed = matches!(request, StreamRequest::Exec(_));
+        let wanted = match &request {
+            StreamRequest::Connect { port } => format!("connect to its port {port}"),
+            _ => "run commands in it".to_owned(),
+        };
         let kind = match request {
             StreamRequest::Console { replay_bytes } => StreamKind::Serial {
                 port: 0,
@@ -34,7 +38,13 @@ impl Node {
         };
         self.check_cap(&unit, kind.needs())?;
         let client = self.client(vm).await.map_err(vmm_problem)?;
-        let stream = client.open_stream(kind).await.map_err(vmm_problem)?;
+        let stream = match client.open_stream(kind).await {
+            Ok(stream) => stream,
+            Err(error) if error.kind == ErrorKind::GuestUnresponsive => {
+                return Err(self.no_agent(&self.row(vm).await?.record, wanted, &error));
+            }
+            Err(error) => return Err(vmm_problem(error)),
+        };
         let (guest_out, guest_in) = tokio::io::split(stream);
         let (input, from_caller) = mpsc::channel(QUEUE);
         let (to_caller, output) = mpsc::channel(QUEUE);
