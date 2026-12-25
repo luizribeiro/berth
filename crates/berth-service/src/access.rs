@@ -27,6 +27,13 @@ pub struct NamedPolicy {
     pub resolved: Option<GrantResolved>,
 }
 
+impl NamedPolicy {
+    /// Changes with every write, also when an object of the same name was deleted in between.
+    pub fn version(&self) -> String {
+        format!("{}-{}", self.entry.generation.0, self.entry.updated_at.0)
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PolicyVerb {
     List,
@@ -66,7 +73,8 @@ pub trait AccessService: Send + Sync {
         kind: PolicyKind,
     ) -> Result<Vec<NamedPolicy>, Problem>;
     async fn get(&self, permit: &Permit) -> Result<NamedPolicy, Problem>;
-    /// `binding` approves the key of a new device or token.
+    /// `binding` approves the key of a new device or token. What the names in a grant mean is worked
+    /// out here, whatever the resolved part of `spec` says.
     async fn put(
         &self,
         permit: &Permit,

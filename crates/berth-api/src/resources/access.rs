@@ -53,7 +53,9 @@ pub struct GrantStatus {
     /// The VMs that the names in `bind` meant when the grant was written.
     pub bound: Vec<BoundVm>,
     pub images: BTreeMap<Name, Sha256>,
-    pub usage: Usage,
+    /// Absent when the answering node is not the home, which keeps the only ledger.
+    #[serde(default)]
+    pub usage: Option<Usage>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

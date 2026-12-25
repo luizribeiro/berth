@@ -1,4 +1,4 @@
-use berth_types::{Incarnation, InviteId, Name, NodeId, OperationId, VmId, VolumeRef};
+use berth_types::{Incarnation, InviteId, Name, NodeId, OperationId, VmId, VolumeId, VolumeRef};
 
 use crate::{
     NodeRef, Nodes, OwnerChain, PolicyKind, ScopePath, SignerId,
@@ -88,6 +88,25 @@ impl Target {
             project: Some(project),
             chain: Some(chain),
             ..Self::new(TargetKind::Vm, ScopePath::Vm(id))
+        }
+        .covered(&Nodes::new())
+    }
+
+    /// A VM that nobody knows. Only rights on everything cover it, so that others cannot tell an id
+    /// that is free from one that is taken.
+    pub fn missing_vm(id: VmId, node: NodeId) -> Self {
+        Self {
+            node: Some(node),
+            ..Self::new(TargetKind::Vm, ScopePath::Vm(id))
+        }
+        .covered(&Nodes::new())
+    }
+
+    /// Like [`Self::missing_vm`], for the id of a volume.
+    pub fn missing_volume(id: VolumeId, node: NodeId) -> Self {
+        Self {
+            node: Some(node),
+            ..Self::new(TargetKind::Volume, ScopePath::Volume(VolumeRef::Id(id)))
         }
         .covered(&Nodes::new())
     }

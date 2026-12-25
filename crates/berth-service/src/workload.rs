@@ -3,7 +3,7 @@ use berth_api::{
     LeaseReply, LeaseRequest, Operation, Problem, Quota, SelfInfo, SelfMetadata, SettleRequest,
     UnleaseRequest,
 };
-use berth_auth::{Demand, Lease, Permit, Signed, WorkloadId};
+use berth_auth::{Demand, Lease, Permit, Signed, Usage, WorkloadId};
 use berth_fleet_core::VmRecord;
 use berth_transport::BoxIo;
 use berth_types::{Incarnation, Name, VmId};
@@ -48,7 +48,13 @@ pub trait WorkloadService: Send + Sync {
     /// Tells the home node that a child, or a VM that a grant names, is gone.
     async fn release(&self, vm: VmId) -> Result<(), Problem>;
 
-    /// The home node's side of the three calls above, for a request from a peer.
+    /// What the VMs created under a grant use now. `None` on every node but the home, which keeps the
+    /// only ledger.
+    async fn usage(&self, _grant: &Name) -> Result<Option<Usage>, Problem> {
+        Ok(None)
+    }
+
+    /// The home node's side of `lease`, `settle` and `release`, for a request from a peer.
     async fn grant_lease(
         &self,
         permit: &Permit,

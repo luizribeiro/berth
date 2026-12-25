@@ -251,6 +251,16 @@
             "type": "string"
           },
           {
+            "const": "invite",
+            "description": "Somebody brought an invite. The fleet checks it before anything happens.",
+            "type": "string"
+          },
+          {
+            "const": "authority",
+            "description": "Signed by an authority of the fleet, which the fleet checks before anything happens.",
+            "type": "string"
+          },
+          {
             "additionalProperties": false,
             "properties": {
               "system": {
@@ -2082,14 +2092,22 @@
             "type": "object"
           },
           "usage": {
-            "$ref": "#/components/schemas/Usage"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Usage"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Absent when the answering node is not the home, which keeps the only ledger."
           }
         },
         "required": [
           "creator",
           "bound",
-          "images",
-          "usage"
+          "images"
         ],
         "type": "object"
       },
@@ -12309,8 +12327,11 @@
         "x-berth-runs-on": "host",
         "x-berth-target": "vm",
         "x-berth-uses": [
+          "vm.configure",
           "vm.create",
-          "storage.use"
+          "storage.use",
+          "network.use",
+          "network.expose"
         ]
       }
     },

@@ -87,6 +87,15 @@ const SPEC_USES: &[Privilege] = &[
     Privilege::NodeTarget,
 ];
 
+/// Whoever has a copy of a VM sees everything on its disks, so reading the VM is not enough.
+const CLONE_USES: &[Privilege] = &[
+    Privilege::VmConfigure,
+    Privilege::VmCreate,
+    Privilege::StorageUse,
+    Privilege::NetworkUse,
+    Privilege::NetworkExpose,
+];
+
 /// Whoever may manage a user's keys may also invite a device of that user.
 const DEVICE_INVITE: Option<(TargetKind, Privilege)> =
     Some((TargetKind::Key, Privilege::KeyManage));
@@ -171,7 +180,7 @@ ops! {
         (VmPath, ProjectQuery, CloneVm) -> VmCreated
         [VmRead, Vm, Never, Host] {
             success: 202,
-            uses: &[Privilege::VmCreate, Privilege::StorageUse]
+            uses: CLONE_USES
         }
         "Copy a stopped VM under a new identity";
 

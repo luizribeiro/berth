@@ -31,6 +31,8 @@ pub use vm::{
 };
 pub use workload::{GuestRefusals, WorkloadService};
 
+use berth_api::{Problem, ProblemCode};
+use berth_auth::{RequestProof, Signed};
 use berth_types::Name;
 
 /// Conditions that every write shares.
@@ -47,4 +49,123 @@ pub struct WriteOptions {
     /// The `If-Match` header: refuse if the object has another version.
     pub if_match: Option<String>,
     pub manager: Option<Name>,
+    /// The caller's own signature. A change of the roster keeps it, so that every node can see who
+    /// asked for the change.
+    pub proof: Option<Signed<RequestProof>>,
+}
+
+impl WriteOptions {
+    /// Refuses a write that was meant for another version. `current` is absent for a new object.
+    pub fn check_version(&self, current: Option<&str>) -> Result<(), Problem> {
+        match &self.if_match {
+            Some(expected) if current != Some(expected) => Err(Problem::new(
+                ProblemCode::PreconditionFailed,
+                "the object is not at the version that the request expects",
+            )),
+            _ => Ok(()),
+        }
+    }
+
+    /// Who manages an object after the write. `current` is absent for a new object, and holds the
+    /// manager of one that exists.
+    ///
+    /// Authorization has checked already that the caller may override another manager. This only asks
+    /// whether it wants to.
+    pub fn manager_after(&self, current: Option<Option<&Name>>) -> Result<Option<Name>, Problem> {
+        let Some(current) = current else {
+            return if self.release {
+                Err(Problem::new(
+                    ProblemCode::NotFound,
+                    "there is nothing to release",
+                ))
+            } else {
+                Ok(self.manager.clone())
+            };
+        };
+        match (current, &self.manager) {
+            (Some(current), manager) if manager.as_ref() != Some(current) && !self.force => {
+                let detail = format!("{current} manages this object");
+                Err(Problem::new(ProblemCode::ManagedByOther, detail).with_hint("force=true"))
+            }
+            _ if self.release => Ok(None),
+            (None, Some(_)) if !self.adopt => Err(Problem::new(
+                ProblemCode::ExistsUnmanaged,
+                "the object exists and has no manager",
+            )
+            .with_hint("adopt=true")),
+            (current, manager) => Ok(manager.as_ref().or(current).cloned()),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_object_changes_its_manager_only_when_somebody_says_so() {
+        let name = |name: &str| name.parse::<Name>().unwrap();
+        let (nix, tofu) = (name("nix"), name("tofu"));
+        let by = |manager: Option<&Name>, flags: &str| WriteOptions {
+            manager: manager.cloned(),
+            force: flags.contains("force"),
+            adopt: flags.contains("adopt"),
+            release: flags.contains("release"),
+            ..WriteOptions::default()
+        };
+        let new = None;
+        let free = Some(None);
+        let managed = Some(Some(&nix));
+        for (current, options, expected) in [
+            (new, by(None, ""), Ok(None)),
+            (new, by(Some(&nix), ""), Ok(Some(&nix))),
+            (new, by(Some(&nix), "release"), Err(ProblemCode::NotFound)),
+            (free, by(None, ""), Ok(None)),
+            (free, by(Some(&nix), ""), Err(ProblemCode::ExistsUnmanaged)),
+            (
+                free,
+                by(Some(&nix), "force"),
+                Err(ProblemCode::ExistsUnmanaged),
+            ),
+            (free, by(Some(&nix), "adopt"), Ok(Some(&nix))),
+            (managed, by(Some(&nix), ""), Ok(Some(&nix))),
+            (managed, by(Some(&nix), "release"), Ok(None)),
+            (managed, by(None, ""), Err(ProblemCode::ManagedByOther)),
+            (
+                managed,
+                by(None, "release"),
+                Err(ProblemCode::ManagedByOther),
+            ),
+            (
+                managed,
+                by(Some(&tofu), "adopt"),
+                Err(ProblemCode::ManagedByOther),
+            ),
+            (managed, by(None, "force"), Ok(Some(&nix))),
+            (managed, by(None, "force release"), Ok(None)),
+            (managed, by(Some(&tofu), "force"), Ok(Some(&tofu))),
+        ] {
+            let result = options
+                .manager_after(current)
+                .map_err(|problem| problem.code);
+            assert_eq!(
+                result,
+                expected.map(|name| name.cloned()),
+                "{current:?} {options:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_write_for_another_version_is_refused() {
+        let options = WriteOptions {
+            if_match: Some("7".into()),
+            ..WriteOptions::default()
+        };
+        assert!(options.check_version(Some("7")).is_ok());
+        for current in [Some("8"), None] {
+            assert_eq!(options.check_version(current).unwrap_err().status, 412);
+            assert!(WriteOptions::default().check_version(current).is_ok());
+        }
+    }
 }

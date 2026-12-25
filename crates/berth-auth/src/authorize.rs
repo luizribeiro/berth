@@ -120,6 +120,10 @@ pub enum AllowReason {
     NodeRpc,
     /// The operation is open to everyone who has a live identity.
     AnyPrincipal,
+    /// Somebody brought an invite. The fleet checks it before anything happens.
+    Invite,
+    /// Signed by an authority of the fleet, which the fleet checks before anything happens.
+    Authority,
     System(SystemTask),
 }
 
@@ -786,6 +790,35 @@ mod tests {
             assert_eq!(permit.principal(), Some(&ask.principal));
             assert_eq!(permit.target(), &ask.target);
         }
+    }
+
+    /// Ids are guessed one by one, so both answers have to be the same to the last letter.
+    #[test]
+    fn a_vm_of_somebody_else_looks_like_none() {
+        let world = World::new();
+        let ask = |principal: &Principal, target: &Target| {
+            let request = AccessRequest {
+                op: "vm.get",
+                privilege: Privilege::VmRead,
+                guest: GuestExposure::Granted,
+                principal,
+                target,
+                uses: &[],
+                demand: None,
+                grant: None,
+                manager: None,
+            };
+            authorize(&world.cx(), &request)
+        };
+        let missing = Target::missing_vm(vm(8), node(1));
+        for (who, foreign) in [
+            (on_device("bob"), vm_in("default", 7, 1)),
+            (parent(), vm_in("lab", 7, 1)),
+        ] {
+            let denied = ask(&who, &missing).unwrap_err();
+            assert_eq!(ask(&who, &foreign), Err(denied));
+        }
+        assert!(ask(&on_device("alice"), &missing).is_ok());
     }
 
     #[test]
