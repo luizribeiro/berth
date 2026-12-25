@@ -39,8 +39,18 @@
           inherit arch version;
         };
       inherit (config.packages.berth-agent) version;
+      installer = pkgs.callPackage ./guest/installer { inherit version; };
     in
     {
-      packages = lib.optionalAttrs isLinux { guest-agent-packages = packagesFor linuxArch; };
+      packages = lib.optionalAttrs isLinux rec {
+        guest-agent-packages = packagesFor linuxArch;
+        guest-agent-setup = installer.setup guest-agent-packages;
+        guest-agent-release = installer.release (
+          map packagesFor [
+            "aarch64"
+            "x86_64"
+          ]
+        );
+      };
     };
 }

@@ -1,0 +1,16 @@
+#cloud-boothook
+#!/bin/sh
+# Installs the guest agent of berth. User data with `vendor_data: {enabled: false}` prevents that.
+
+# Only the host sets serial numbers. A label could also be on a disk that another machine wrote.
+for serial in /sys/block/*/serial; do
+  [ "$(cat "$serial" 2>/dev/null)" != berth-seed ] || device=/dev/$(basename "${serial%/serial}")
+done
+[ "$device" ] || exit 0
+seed=$(mktemp -d)
+if mount -o ro "$device" "$seed"; then
+  sh "$seed/install.sh" --if-never
+  umount "$seed"
+fi
+rmdir "$seed"
+exit 0
