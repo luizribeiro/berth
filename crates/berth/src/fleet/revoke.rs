@@ -39,7 +39,8 @@ pub async fn revoke(app: &App, options: Revoke) -> anyhow::Result<()> {
             what,
             at: parse::now(),
         };
-        let change = AppendChange::Tombstone(Signed::sign(&tombstone, &key)?);
+        let tombstone = Signed::sign(&tombstone, &key)?;
+        let change = AppendChange::Tombstone(tombstone.clone());
         if options.print {
             return output::json(&change);
         }
@@ -49,6 +50,16 @@ pub async fn revoke(app: &App, options: Revoke) -> anyhow::Result<()> {
         };
         let told = client.tell(&survey, itself, &[change]).await?;
         refused = refusals(&survey, &told);
+        if let Some(context) = client.context() {
+            let mut chain = survey.chain.clone();
+            chain.bury(tombstone)?;
+            if let Err(error) = app.contexts.refresh(&context.name, chain.roster()) {
+                output::warn(format!(
+                    "the context {} is unchanged: {error}",
+                    context.name
+                ));
+            }
+        }
         unreachable = silent(&survey);
         unreachable.retain(|node| Some(node.id) != itself);
         output::unreachable(&unreachable);

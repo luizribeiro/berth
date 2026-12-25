@@ -6,7 +6,8 @@ use berth_api::{NoBody, NoPath, NoQuery, ProblemCode, RosterPage, ops::WHOAMI_GE
 use berth_auth::{NodeRef, Signed, Signer};
 use berth_client::{Client, ConnectOptions, ContextStore, verify_roster};
 use berth_fleet_core::{
-    Assurance, Genesis, NodeRecord, Origin, RelayRecord, Removed, Roster, RosterOp, Tombstone,
+    Assurance, Genesis, KeyEvidence, NodeRecord, Origin, RelayRecord, Removed, Roster, RosterOp,
+    Tombstone,
 };
 use berth_types::{Arch, Epoch, InviteId, Labels, UnixMillis};
 
@@ -203,6 +204,50 @@ fn a_context_takes_over_newer_rosters_only() {
     context.fleet = crate::fleet::FLEET;
     store.put(&context).unwrap();
     assert!(store.refresh(&context.name, &roster(2)).is_err());
+}
+
+/// A stolen node shows the same changes and says nothing about its removal.
+#[test]
+fn a_removed_node_does_not_come_back_into_a_context() {
+    let mut page = page(0);
+    let record = NodeRecord {
+        id: node(2),
+        name: name("stolen"),
+        sign_key: node_key(2).public(),
+        transport_key: [2; 32],
+        ..page.genesis.peek_unverified().unwrap().home
+    };
+    let chain = verify_roster(None, page.clone()).unwrap();
+    let evidence = KeyEvidence::HomeAuthority;
+    let joined = RosterOp::AddNode { record, evidence };
+    let change = (chain.roster()).next(joined, UnixMillis(0), Origin::Authority);
+    page.changes
+        .push(Signed::sign(&change, &node_key(1)).unwrap());
+    let mut chain = verify_roster(None, page).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let store = ContextStore::new(dir.path());
+    let mut context = Fleet::default().context([1]);
+    context.fleet = chain.roster().fleet_id();
+    store.put(&context).unwrap();
+    let nodes = || {
+        let nodes = store.get(&context.name).unwrap().nodes;
+        nodes.iter().map(|node| node.node).collect::<BTreeSet<_>>()
+    };
+    let without = chain.roster().clone();
+    store.refresh(&context.name, &without).unwrap();
+    assert_eq!(nodes(), BTreeSet::from([node(1), node(2)]));
+
+    let tombstone = Tombstone {
+        fleet: context.fleet,
+        what: Removed::Node(node(2)),
+        at: UnixMillis(0),
+    };
+    let tombstone = Signed::sign(&tombstone, &node_key(1)).unwrap();
+    chain.bury(tombstone).unwrap();
+    for roster in [chain.roster(), &without] {
+        store.refresh(&context.name, roster).unwrap();
+        assert_eq!(nodes(), BTreeSet::from([node(1)]));
+    }
 }
 
 /// The node that is asked for the address may be the one that lags behind.

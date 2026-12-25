@@ -1,5 +1,5 @@
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs::{self, DirBuilder, File},
     io::{self, Read, Write},
     net::SocketAddr,
@@ -9,8 +9,8 @@ use std::{
     time::Duration,
 };
 
-use berth_auth::{PublicKey, SoftwareKey};
-use berth_fleet_core::{NodeAddr, RelayRecord, Roster};
+use berth_auth::{PublicKey, SignerId, SoftwareKey};
+use berth_fleet_core::{NodeAddr, RelayRecord, Removed, Roster};
 use berth_types::{Epoch, FleetId, Name, NodeId};
 use serde::{Deserialize, Serialize};
 use tempfile::NamedTempFile;
@@ -141,6 +141,10 @@ struct Stored {
     /// Epoch and sequence number of the newest roster that was taken over.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     roster: Option<(Epoch, u64)>,
+    /// What authorities removed. A roster without that can be as new as one with it, because a
+    /// removal does not wait for its place in the chain.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    removed: BTreeSet<Removed>,
     /// Ways to a node that its fleet does not know of, such as a forwarded port.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     addresses: BTreeMap<NodeId, Vec<SocketAddr>>,
@@ -226,6 +230,7 @@ impl ContextStore {
         self.write(&Stored {
             context: context.clone(),
             roster: None,
+            removed: BTreeSet::new(),
             addresses: BTreeMap::new(),
         })
     }
@@ -245,6 +250,16 @@ impl ContextStore {
             return Err(rolled_back(seen));
         }
         stored.context.update(roster)?;
+        stored.removed.extend(roster.buried());
+        let is_removed = |node: NodeId| {
+            let id = SignerId::Node(node);
+            stored.removed.iter().any(|removed| match removed {
+                Removed::Node(removed) => *removed == node,
+                Removed::Key(removed) => *removed == id,
+                Removed::Invite(invite) => roster.joined_with(invite) == Some(id),
+            })
+        };
+        stored.context.nodes.retain(|node| !is_removed(node.node));
         stored.roster = Some((epoch, seq));
         self.write(&stored)
     }

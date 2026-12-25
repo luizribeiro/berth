@@ -97,3 +97,19 @@ async fn it_cannot_say_for_the_home_that_a_key_is_revoked() {
         .await;
     assert_eq!(count(&thief.node, "key.revoke"), 1);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn it_is_not_asked_again_once_it_is_removed() {
+    let (home, node, _) = listening().await;
+    let thief = Thief::join(&home).await;
+    let done = node.json(INIT).await;
+    let key = done["authority"]["file"].as_str().unwrap();
+    let laptop = laptop(&node).await;
+    thief.steal(&home);
+    let revoke = ["fleet", "revoke", "stolen", "--authority-key", key];
+    let revoke = [&["--context", "home"], &revoke[..]].concat();
+    laptop.ok(&revoke).await;
+    laptop.ok(&["--context", "home", "whoami"]).await;
+    assert_eq!(count(&node, "whoami.get"), 1);
+    assert_eq!(count(&thief.node, "whoami.get"), 0);
+}
