@@ -142,7 +142,7 @@ fn plan_power(
         PowerVerb::Stop | PowerVerb::Reset => false,
     };
     let drop = if is_down_for_it {
-        row.drop.clone()
+        row.to_drop()
     } else {
         Vec::new()
     };

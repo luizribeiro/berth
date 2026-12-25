@@ -215,11 +215,7 @@ impl Node {
             let is_down = unit.is_none();
             let define = Define {
                 undo: is_down && old.definition.applied,
-                drop: if is_down {
-                    row.drop.clone()
-                } else {
-                    Vec::new()
-                },
+                drop: if is_down { row.to_drop() } else { Vec::new() },
                 ..row.definition.since(Some(&old.definition))
             };
             let op = VmOp::Reconfigure { vm, define };

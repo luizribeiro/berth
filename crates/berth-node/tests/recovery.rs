@@ -3,7 +3,11 @@
 
 mod common;
 
-use std::net::{Ipv4Addr, TcpListener};
+use std::{
+    io::Write,
+    net::{Ipv4Addr, TcpListener},
+    path::PathBuf,
+};
 
 use berth_api::{
     Condition, DesiredPower, OpKind, OpState, Operation, PatchVm, PeerKind, ProblemCode,
@@ -12,7 +16,7 @@ use berth_api::{
 use berth_auth::{AllowReason, SystemTask};
 use berth_fleet_core::ReserveReply;
 use berth_host::HostEffects;
-use berth_privd_proto::{CoreRequest, HostRefusal, HostRequest, RefusalKind};
+use berth_privd_proto::{CoreRequest, HostRefusal, HostRequest, PoolId, RefusalKind};
 use berth_service::{DeleteOptions, PowerOptions, PowerVerb, WriteOptions};
 use berth_spec::VmPhase;
 use berth_types::{Millis, OperationId, VmId};
@@ -452,6 +456,106 @@ async fn an_operation_ends_even_if_nobody_can_tell_why_the_vm_stopped() {
     let after = node.power(id(&vm), PowerVerb::Restart).await;
     assert_ne!(after.status.incarnation, vm.status.incarnation);
     assert_eq!(after.status.lock, None);
+}
+
+fn is_new_account(request: &HostRequest) -> bool {
+    matches!(request, HostRequest::Core(CoreRequest::AllocateUid { .. }))
+}
+
+fn is_apply(request: &HostRequest) -> bool {
+    matches!(request, HostRequest::Core(CoreRequest::Apply { .. }))
+}
+
+fn full() -> HostRefusal {
+    HostRefusal::new(RefusalKind::NoSpace, "the disk of the host is full")
+}
+
+impl World {
+    /// The file of the only disk that a VM of this test has.
+    fn disk(&self) -> PathBuf {
+        let volumes = self.host.paths().volumes(&PoolId(name("default")));
+        let mut files = volumes.read_dir().unwrap().map(|file| file.unwrap().path());
+        let is_disk = |path: &PathBuf| {
+            let record = std::fs::read_to_string(path.with_extension("toml"));
+            path.extension().is_none() && record.is_ok_and(|text| text.contains("\"disk\""))
+        };
+        files.find(is_disk).unwrap()
+    }
+}
+
+/// A VM with data on its disk, whose last change may have reached the host and then failed.
+async fn with_a_doubtful_change(world: &World) -> VmId {
+    let node = world.boot().await;
+    let vm = id(&node.create("web", spec()).await);
+    node.power(vm, PowerVerb::Stop).await;
+    let disk = std::fs::OpenOptions::new().write(true).open(world.disk());
+    disk.unwrap().write_all(b"precious").unwrap();
+
+    let apply = world.host.hold_next(is_apply);
+    let (vms, permit) = (node.vms.clone(), node.on("vm.patch", vm).await);
+    let patch = PatchVm {
+        labels: None,
+        spec: Some(json!({ "memory": { "mib": 512 } })),
+    };
+    tokio::spawn(async move { vms.patch(&permit, patch, WriteOptions::default()).await });
+    apply.reached.notified().await;
+    vm
+}
+
+fn has_its_data(world: &World) -> bool {
+    std::fs::read(world.disk())
+        .unwrap()
+        .starts_with(b"precious")
+}
+
+#[test]
+fn changes_that_fail_never_cost_a_vm_its_disk() {
+    let world = World::new();
+    let vm = berthd(with_a_doubtful_change(&world));
+    world.host.fake.refuse_next(is_new_account, full());
+    berthd(async {
+        let node = world.boot().await;
+        node.settled(vm, VmPhase::Stopped).await;
+        // Now every volume of the VM counts as new for the next change, and that fails as well.
+        world.host.fake.refuse_next(is_new_account, full());
+        let start = begin_power(&node, vm, PowerVerb::Start).await;
+        let start = node.finished(&start).await;
+        assert_eq!(start.error.unwrap().code, ProblemCode::NoCapacity);
+    });
+    berthd(async {
+        let node = world.boot().await;
+        node.power(vm, PowerVerb::Start).await;
+        assert!(has_its_data(&world));
+        let operation = delete(&node, vm).await;
+        assert_eq!(node.finished(&operation).await.error, None);
+        assert_eq!(world.leftovers(), Vec::<String>::new());
+    });
+}
+
+/// An earlier berthd may have written down that the disks of a VM are to go.
+#[test]
+fn a_volume_in_use_is_never_dropped() {
+    let world = World::new();
+    berthd(async {
+        let node = world.boot().await;
+        let vm = id(&node.create("web", spec()).await);
+        let disk = std::fs::OpenOptions::new().write(true).open(world.disk());
+        disk.unwrap().write_all(b"precious").unwrap();
+        for verb in [PowerVerb::Restart, PowerVerb::Start] {
+            node.power(vm, PowerVerb::Stop).await;
+            node.rewrite(vm, |row| {
+                let disk = row["definition"]["disks"]["data"]["volume"].clone();
+                row["drop"] = json!([{ "id": disk, "keep": false }]);
+            })
+            .await;
+            node.power(vm, verb).await;
+            assert!(has_its_data(&world), "{verb:?}");
+        }
+        node.power(vm, PowerVerb::Stop).await;
+        let less = json!({ "memory": { "mib": 512 } });
+        node.patch(vm, less, WriteOptions::default()).await.unwrap();
+        assert!(has_its_data(&world));
+    });
 }
 
 /// Leaves a VM with an operation that nobody drives, as if its end could not be written down.

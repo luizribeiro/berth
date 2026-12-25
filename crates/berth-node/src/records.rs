@@ -193,6 +193,14 @@ impl VmRow {
         volumes
     }
 
+    /// What the host may remove or detach once the VM is down: nothing that the VM still uses.
+    pub fn to_drop(&self) -> Vec<OwnVolume> {
+        let used = self.definition.volumes();
+        let is_used = |own: &OwnVolume| used.iter().any(|used| used.id == own.id);
+        let drop = self.drop.iter().filter(|own| !is_used(own));
+        drop.copied().collect()
+    }
+
     pub fn is_named(&self, project: &Name, name: &Name) -> bool {
         (&self.project, &self.name) == (project, name)
     }
@@ -222,6 +230,8 @@ impl VmRow {
                 if !done.volumes_are_undone() {
                     self.drop.extend(&define.volumes);
                 }
+                // The operation lists every volume as new if nobody knew what the host had.
+                self.drop = self.to_drop();
             }
             None => self.definition.applied = done.reached("apply", &StepState::Done),
         }
