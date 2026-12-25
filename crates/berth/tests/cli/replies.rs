@@ -156,6 +156,12 @@ fn object(kind: &str) -> Option<Value> {
                 "usage": { "vms": 1, "vcpus": 2, "memory": 1024, "disk": 10 },
             }),
         ),
+        "relay" => resource(
+            kind,
+            "home",
+            json!({ "url": "https://relay.example.org", "hostHints": ["192.0.2.1"] }),
+            none,
+        ),
         _ => return None,
     })
 }
@@ -178,6 +184,11 @@ fn other(op: &str) -> Value {
         "placement.plan" => plan(),
         "access.effective" => json!({ "path": "/", "privileges": ["vm.read", "vm.power"] }),
         "operation.list" => json!({ "items": [operation("running")] }),
+        "invite.list" => json!({ "items": [{
+            "id": "i_aaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "kind": { "device": { "user": "ana", "rolesCeiling": null } },
+            "notAfter": 1_700_000_000_000_u64, "state": "open",
+        }] }),
         _ => panic!("no reply for {op}"),
     }
 }

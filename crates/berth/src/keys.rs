@@ -4,8 +4,8 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context as _, bail};
-use berth_auth::{Signer as _, SoftwareKey};
-use berth_client::{Context, ContextStore, KeyKind, KeyRef, load_key, save_key};
+use berth_auth::{Signer, SoftwareKey};
+use berth_client::{Client, Context, ContextStore, KeyKind, KeyRef, load_key, save_key};
 use berth_fleet_core::{Assurance, Roster};
 use berth_types::{DeviceId, FleetId, Name};
 
@@ -65,6 +65,63 @@ pub fn check_member(roster: &Roster, key: &SoftwareKey, user: &Name) -> anyhow::
     }
 }
 
+#[derive(Clone, Debug, Default, clap::Args)]
+pub struct AuthorityOption {
+    /// The file of the fleet's authority key, for example on the medium where you keep it. The
+    /// one that `berth fleet init` made when absent.
+    #[arg(long, value_name = "FILE")]
+    authority_key: Option<PathBuf>,
+}
+
+impl AuthorityOption {
+    /// `None` when the key is neither named nor on this device.
+    pub fn find(
+        &self,
+        contexts: &ContextStore,
+        roster: &Roster,
+    ) -> anyhow::Result<Option<SoftwareKey>> {
+        let usual = authority_file(contexts, &roster.fleet_id());
+        let file = match &self.authority_key {
+            Some(file) => file,
+            None if usual.try_exists()? => &usual,
+            None => return Ok(None),
+        };
+        let key = load_key(file)?;
+        if !roster.authorities().contains_key(&key.public()) {
+            bail!("{} is not an authority of this fleet", file.display());
+        }
+        Ok(Some(key))
+    }
+
+    pub fn load(&self, contexts: &ContextStore, roster: &Roster) -> anyhow::Result<SoftwareKey> {
+        let found = self.find(contexts, roster)?;
+        found.ok_or_else(|| {
+            usage("this needs the fleet's authority key; say with --authority-key FILE where it is")
+        })
+    }
+
+    /// The key that approves a new one. An authority may approve anything, and a device only more
+    /// keys of its own user.
+    pub fn approver(
+        &self,
+        contexts: &ContextStore,
+        client: &Client,
+        roster: &Roster,
+    ) -> anyhow::Result<SoftwareKey> {
+        if let Some(key) = self.find(contexts, roster)? {
+            return Ok(key);
+        }
+        let device = client.context().map(|context| &context.signer);
+        match device.filter(|signer| signer.kind == KeyKind::Device) {
+            Some(signer) => Ok(signer.load()?),
+            None => Err(usage(
+                "somebody must approve the new key; say with --authority-key FILE where the \
+                 fleet's authority key is",
+            )),
+        }
+    }
+}
+
 pub fn protection(assurance: Assurance) -> &'static str {
     match assurance {
         Assurance::Software => "software root key",
@@ -94,8 +151,25 @@ pub fn user_name() -> Option<Name> {
 
 #[cfg(test)]
 mod tests {
+    use std::os::unix::fs::PermissionsExt;
 
     use super::*;
+
+    #[test]
+    fn a_key_is_made_once_and_only_its_owner_can_read_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("keys/device.pem");
+        let (key, new) = make_or_load(&file).unwrap();
+        assert!(new);
+        let mode = std::fs::metadata(&file).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+        let (again, new) = make_or_load(&file).unwrap();
+        assert!(!new);
+        assert_eq!(again.public(), key.public());
+
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(make_or_load(&file).is_err());
+    }
 
     #[test]
     fn a_host_name_becomes_a_name() {

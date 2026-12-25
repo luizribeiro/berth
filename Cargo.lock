@@ -297,6 +297,7 @@ dependencies = [
  "similar 3.3.0",
  "tempfile",
  "tokio",
+ "zeroize",
 ]
 
 [[package]]

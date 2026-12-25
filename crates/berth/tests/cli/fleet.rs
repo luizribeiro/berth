@@ -7,10 +7,11 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use berth_api::{ClaimFleet, Fleet, RosterPage};
+use berth_api::{ClaimFleet, CreateInvite, Fleet, Invite, InviteState, InviteSummary, RosterPage};
 use berth_auth::{PolicyObject, PolicySpec, PublicKey, Signed, Signer, SoftwareKey, UserSpec};
 use berth_fleet_core::{
-    Assurance, ChainStore, Genesis, KeyEvidence, KeyGrant, KeyOwner, NodeRecord, Origin, RosterOp,
+    Assurance, ChainStore, Genesis, InviteToken, KeyEvidence, KeyGrant, KeyOwner, NodeRecord,
+    Origin, RosterOp,
 };
 use berth_transport_iroh::endpoint_key;
 use berth_types::{Arch, Labels, Name, NodeId, UnixMillis};
@@ -18,7 +19,7 @@ use serde_json::{Value, json};
 
 use crate::{
     replies::everything,
-    server::{Answer, Node, Seen, ok},
+    server::{Answer, Node, Seen, ok, status},
 };
 
 pub const HOME: u8 = 1;
@@ -169,6 +170,19 @@ impl Home {
                 ok(&self.fleet())
             }
             "roster.get" => ok(&self.page()),
+            "invite.create" => {
+                let invite: CreateInvite = serde_json::from_slice(&seen.body).unwrap();
+                let grant = invite.invite.peek_unverified().unwrap();
+                let summary = InviteSummary::Unknown;
+                let invite = Invite {
+                    id: grant.id,
+                    kind: summary,
+                    not_after: grant.not_after,
+                    state: InviteState::Open,
+                };
+                status(201, &invite)
+            }
+            "fleet.join" => ok(&self.fleet()),
             _ => everything(seen),
         }
     }
@@ -241,6 +255,65 @@ async fn a_fleet_has_one_first_administrator() {
         "{error}"
     );
     assert!(!stranger.path("config/berth").exists());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_invite_names_the_home_and_is_signed() {
+    let node = Home::new(None).start();
+    node.ok(INIT).await;
+    let args = ["fleet", "invite", "device", "--user", "ana"];
+    let error = node.fails(&args, 1).await;
+    assert!(error.contains("no address"), "{error}");
+
+    let home = Home::new(Some("192.0.2.1:7000"));
+    let node = home.start();
+    node.ok(INIT).await;
+    let token = node.ok(&args).await;
+    let token: InviteToken = token.trim().parse().unwrap();
+    assert_eq!(token.home.node, node_id(HOME));
+    assert_eq!(token.home.direct, ["192.0.2.1:7000".parse().unwrap()]);
+    let grant = token.grant.peek_unverified().unwrap();
+    let one_time = SoftwareKey::from_secret(token.secret.expose()).unwrap();
+    assert_eq!(grant.key, one_time.public());
+    let authorities = home.fleet().authorities;
+    token.grant.verify(&authorities[0].key).unwrap();
+    // The server learns of the invite, and never of its secret.
+    let sent = node.last("invite.create").json();
+    assert_eq!(sent.as_object().unwrap().len(), 1);
+
+    // A node that lands in a fleet can run any VM, so only an authority invites one.
+    fs::remove_file(node.path(&format!("config/berth/keys/authority-{}.pem", grant.fleet)))
+        .unwrap();
+    let error = node.fails(&["fleet", "invite", "node"], 2).await;
+    assert!(error.contains("--authority-key"), "{error}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_machine_joins_with_an_invite() {
+    let home = Home::new(Some("192.0.2.1:7000"));
+    let node = home.start();
+    node.ok(INIT).await;
+    let invite = node.ok(&["fleet", "invite", "node"]).await;
+    let invite = invite.trim();
+    let joined = node
+        .json(&["fleet", "join", invite, "--name", "barn"])
+        .await;
+    assert_eq!(joined["id"], home.fleet().id.to_string());
+    let sent = json!({ "invite": invite, "name": "barn" });
+    assert_eq!(node.last("fleet.join").json(), sent);
+
+    // An invite is a secret, so it does not have to be an argument.
+    let output = node.berth_with(&["fleet", "join", "-"], invite.as_bytes());
+    let output = output.await;
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(output.status.success(), "{stderr}");
+    let sent = json!({ "invite": invite, "name": null });
+    assert_eq!(node.last("fleet.join").json(), sent);
+
+    let before = node.seen().len();
+    let damaged = ["fleet", "join", "berth-invite-damaged"];
+    node.fails(&damaged, 2).await;
+    assert_eq!(node.seen().len(), before);
 }
 
 #[tokio::test(flavor = "multi_thread")]

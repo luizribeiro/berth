@@ -1,11 +1,23 @@
 //! Members of the fleet, and the keys that decide about them.
 
 mod init;
+mod invite;
 
-use berth_api::{Fleet, NoBody, NoPath, NoQuery, ops};
-use berth_fleet_core::Roster;
+use berth_api::{
+    Fleet, JoinFleet, ListQuery, NamePath, NoBody, NoPath, NoQuery, NoStatus, PutRequest, Relay,
+    RelaySpec, ops,
+};
+use berth_fleet_core::{InviteToken, Roster};
+use berth_types::Name;
 
-use crate::{app::App, keys, output};
+use crate::{
+    app::App,
+    exit::usage,
+    keys,
+    object::{DeleteOptions, Kind, SpecFile, Write},
+    output::{self, Row},
+    parse,
+};
 
 #[derive(Debug, clap::Subcommand)]
 pub enum Command {
@@ -13,12 +25,85 @@ pub enum Command {
     Init(init::Init),
     /// Show the fleet, and the keys that it trusts.
     Status,
+    /// Let a node or a device into the fleet.
+    #[command(subcommand)]
+    Invite(invite::Command),
+    /// Move this node into the fleet that made the invite.
+    Join {
+        /// The invite, or `-` to read it from standard input.
+        invite: String,
+        /// The name of the node in the fleet.
+        #[arg(long)]
+        name: Option<Name>,
+    },
+    /// Say which relays the fleet uses.
+    #[command(subcommand)]
+    Relay(RelayCommand),
+}
+
+#[derive(Debug, clap::Subcommand)]
+pub enum RelayCommand {
+    /// List the relays.
+    List,
+    /// Show one relay.
+    Show { name: Name },
+    /// Add a relay, or change one.
+    Set {
+        name: Name,
+        /// Such as `https://relay.example.org`.
+        #[arg(long)]
+        url: Option<String>,
+        /// An address of the relay, for clients that cannot look its name up. Replaces the known
+        /// ones.
+        #[arg(long, value_name = "ADDRESS")]
+        host_hint: Vec<std::net::IpAddr>,
+        /// The node that runs the relay, if it is one of the fleet's.
+        #[arg(long)]
+        node: Option<Name>,
+        #[arg(long, value_name = "true|false")]
+        disabled: Option<bool>,
+        #[command(flatten)]
+        file: SpecFile,
+        #[command(flatten)]
+        write: Write,
+    },
+    /// Remove a relay.
+    Delete {
+        name: Name,
+        #[command(flatten)]
+        options: DeleteOptions,
+    },
+}
+
+const RELAYS: Kind<NamePath, NoQuery, RelaySpec, NoStatus, PutRequest<RelaySpec>> = Kind {
+    name: "relay",
+    list: ops::RELAY_LIST,
+    get: ops::RELAY_GET,
+    put: ops::RELAY_PUT,
+    delete: ops::RELAY_DELETE,
+};
+
+impl Row for Relay {
+    const HEADER: &'static [&'static str] = &["NAME", "URL", "NODE", "ADDRESSES", "DISABLED"];
+
+    fn cells(&self) -> Vec<String> {
+        vec![
+            self.metadata.name.to_string(),
+            self.spec.url.clone(),
+            output::maybe(self.spec.node.as_ref()),
+            output::joined(&self.spec.host_hints),
+            output::yes(self.spec.disabled),
+        ]
+    }
 }
 
 pub async fn run(app: &App, command: Command) -> anyhow::Result<()> {
     match command {
         Command::Init(options) => init::init(app, options).await,
         Command::Status => status(app).await,
+        Command::Invite(command) => invite::run(app, command).await,
+        Command::Join { invite, name } => join(app, &invite, name).await,
+        Command::Relay(command) => relay(app, command).await,
     }
 }
 
@@ -56,6 +141,69 @@ fn print(app: &App, fleet: &Fleet) -> anyhow::Result<()> {
         lines.push(("authority", line));
     }
     output::fields(&lines)
+}
+
+/// Reads an invite without showing it to whoever lists processes.
+pub fn read_invite(text: &str) -> anyhow::Result<InviteToken> {
+    const MAX: u64 = 64 << 10;
+    let read;
+    let text = if text == "-" {
+        read = zeroize::Zeroizing::new(parse::read("-".as_ref(), MAX)?);
+        &read
+    } else {
+        text
+    };
+    text.parse()
+        .map_err(|error| usage(format!("the invite cannot be read: {error}")))
+}
+
+async fn join(app: &App, invite: &str, name: Option<Name>) -> anyhow::Result<()> {
+    let invite = read_invite(invite)?.to_text().to_string();
+    let client = app.client().await?;
+    let body = JoinFleet { invite, name };
+    let fleet = client.call(&ops::FLEET_JOIN, NoPath {}, NoQuery {}, body);
+    print(app, &fleet.await?)
+}
+
+async fn relay(app: &App, command: RelayCommand) -> anyhow::Result<()> {
+    match command {
+        RelayCommand::List => RELAYS.list(app, ListQuery::default()).await,
+        RelayCommand::Show { name } => RELAYS.show(app, NamePath { name }, None).await,
+        RelayCommand::Set {
+            name,
+            url,
+            host_hint,
+            node,
+            disabled,
+            file,
+            write,
+        } => {
+            let file: Option<RelaySpec> = file.read()?;
+            let edit = |current: Option<RelaySpec>| {
+                let mut spec = match (file.or(current), &url) {
+                    (Some(spec), _) => spec,
+                    (None, Some(url)) => RelaySpec {
+                        url: url.clone(),
+                        host_hints: Vec::new(),
+                        node: None,
+                        disabled: false,
+                    },
+                    (None, None) => return Err(usage("a new relay needs --url")),
+                };
+                spec.url = url.unwrap_or(spec.url);
+                if !host_hint.is_empty() {
+                    spec.host_hints = host_hint;
+                }
+                spec.node = node.or(spec.node);
+                spec.disabled = disabled.unwrap_or(spec.disabled);
+                Ok(spec)
+            };
+            (RELAYS.change(app, NamePath { name }, None, &write, edit)).await
+        }
+        RelayCommand::Delete { name, options } => {
+            RELAYS.delete(app, NamePath { name }, None, &options).await
+        }
+    }
 }
 
 /// Whether anybody could reach the home node with only what the roster says.
