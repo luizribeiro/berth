@@ -42,7 +42,7 @@ pub fn add(routes: &mut Routes) {
     routes.add(&ops::OPERATION_GET, operation);
 }
 
-/// User data often holds passwords, so only those who may change it can read it.
+/// User data often holds passwords, so it takes more than reading the VM to see it.
 fn redacted(call: &Call, vm: Vm, target: &Target) -> Vm {
     if call.has(Privilege::VmConfigure, target) {
         vm
@@ -195,8 +195,11 @@ impl Call {
                 .map(|name| (name, UNKNOWN_IMAGE))
                 .collect(),
         };
-        let needs = self.needs(&create, &[self.me()]).await?;
-        self.permit(target, Also::uses(&needs.uses)).await
+        let mut uses = self.needs(&create, &[self.me()]).await?.uses;
+        if !new.same_credentials(current) {
+            uses.push((Privilege::VmCredentials, target.clone()));
+        }
+        self.permit(target, Also::uses(&uses)).await
     }
 
     /// Runs `apply` for the version of the VM that was looked at, so nobody can change in between
@@ -311,6 +314,7 @@ async fn clone(
         )
     });
     uses.push((Privilege::VmConfigure, source.clone()));
+    uses.push((Privilege::VmCredentials, source.clone()));
     uses.push((Privilege::VmCreate, Target::new_vm(project, call.me())));
     let permit = call.permit(source, Also::uses(&uses)).await?;
     let now = call.deps().clock.now();

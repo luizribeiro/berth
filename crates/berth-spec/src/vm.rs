@@ -49,6 +49,22 @@ impl VmSpec {
         spec
     }
 
+    /// Whether both let the same people into the guest, by its user, the user's keys, and user data,
+    /// which can add anybody.
+    pub fn same_credentials(&self, other: &Self) -> bool {
+        let credentials = |spec: &Self| {
+            // Without `..`, so that somebody decides about a new field.
+            let CloudInitSpec {
+                hostname: _,
+                user,
+                ssh_authorized_keys,
+                user_data,
+            } = spec.cloud_init.clone().unwrap_or_default();
+            (user, ssh_authorized_keys, user_data)
+        };
+        credentials(self) == credentials(other)
+    }
+
     /// The names of the images that the disks start from. Images given by digest have none.
     pub fn image_names(&self) -> impl Iterator<Item = &Name> {
         self.disks.values().filter_map(|disk| match &disk.source {
@@ -354,6 +370,30 @@ mod tests {
         assert_eq!(clone.nics[&"lan".parse().unwrap()].mac, None);
         assert_eq!(clone.delegate, None);
         assert_eq!(clone.cpu, spec.cpu);
+    }
+
+    #[test]
+    fn credentials_are_what_lets_somebody_in() {
+        let spec = |cloud_init| VmSpec {
+            cloud_init: serde_json::from_value(cloud_init).unwrap(),
+            ..VmSpec::default()
+        };
+        let none = spec(json!(null));
+        assert!(none.same_credentials(&spec(json!({}))));
+        assert!(none.same_credentials(&spec(json!({ "hostname": "web" }))));
+        let mut bigger = none.clone();
+        bigger.cpu.vcpus = 8;
+        assert!(none.same_credentials(&bigger));
+
+        for given in [
+            json!({ "user": "ops" }),
+            json!({ "sshAuthorizedKeys": ["ssh-ed25519 AAAA"] }),
+            json!({ "userData": "#cloud-config" }),
+        ] {
+            let given = spec(given);
+            assert!(given.same_credentials(&given));
+            assert!(!none.same_credentials(&given) && !given.same_credentials(&none));
+        }
     }
 
     #[test]

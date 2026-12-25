@@ -786,6 +786,7 @@ let
       "vm.read"
       "vm.create"
       "vm.configure"
+      "vm.credentials"
       "vm.power"
       "vm.console"
       "vm.exec"

@@ -153,6 +153,41 @@ async fn the_converger_writes_exactly_what_root_declared() {
     assert!(count > 0);
 }
 
+/// The service has no `vm.credentials`, and a file that gives a VM new keys has them from root.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_converger_lets_in_whom_root_declared() {
+    let vm = |keys: &[&str]| {
+        json!({
+            "project": "lab",
+            "spec": { "memory": { "mib": 128 }, "cloudInit": { "sshAuthorizedKeys": keys } },
+        })
+    };
+    let manifest = |vm: &Value| json!({ "version": 1, "vms": { "web": vm } });
+    let (old, new) = (
+        vm(&["ssh-ed25519 AAAA vera"]),
+        vm(&["ssh-ed25519 AAAA oscar"]),
+    );
+    let nix = Converger::new(&manifest(&old)).await;
+    let mut create = old.clone();
+    create["name"] = json!("web");
+    let made = nix.ask("POST", "/v1/vms", &create).await;
+    assert_eq!(made.status, StatusCode::ACCEPTED, "{}", made.body);
+    let made: berth_api::VmCreated = serde_json::from_value(made.body).unwrap();
+    nix.world.idle(&made.vm).await;
+
+    let web = "/v1/vms/web?project=lab";
+    let body = |vm: &Value| json!({ "spec": vm["spec"] });
+    let refused = nix.ask("PUT", web, &body(&new)).await;
+    assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.body);
+    let refused = nix.ask("PATCH", web, &body(&new)).await;
+    assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.body);
+    declare(&nix.file, &manifest(&new));
+    let changed = nix.ask("PUT", web, &body(&new)).await;
+    assert_eq!(changed.status, StatusCode::OK, "{}", changed.body);
+    let keys = &changed.body["object"]["spec"]["cloudInit"]["sshAuthorizedKeys"];
+    assert_eq!(*keys, new["spec"]["cloudInit"]["sshAuthorizedKeys"]);
+}
+
 /// What others can write to is not what root says.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_manifest_that_others_can_change_gives_nothing() {

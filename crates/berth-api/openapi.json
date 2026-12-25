@@ -3836,6 +3836,7 @@
           "vm.read",
           "vm.create",
           "vm.configure",
+          "vm.credentials",
           "vm.power",
           "vm.console",
           "vm.exec",
@@ -12107,6 +12108,7 @@
         "x-berth-runs-on": "host",
         "x-berth-target": "vm",
         "x-berth-uses": [
+          "vm.credentials",
           "image.use",
           "volume.use",
           "storage.use",
@@ -12226,6 +12228,7 @@
         "x-berth-runs-on": "host",
         "x-berth-target": "vm",
         "x-berth-uses": [
+          "vm.credentials",
           "image.use",
           "volume.use",
           "storage.use",
@@ -12296,6 +12299,7 @@
         "x-berth-target": "vm",
         "x-berth-uses": [
           "vm.configure",
+          "vm.credentials",
           "vm.create",
           "storage.use",
           "network.use",

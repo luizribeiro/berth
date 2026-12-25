@@ -8,6 +8,8 @@ berth_types::keyed_enum!(Privilege {
     VmRead => "vm.read",
     VmCreate => "vm.create",
     VmConfigure => "vm.configure",
+    /// Who gets into a guest that exists: its user, the user's SSH keys and its user data.
+    VmCredentials => "vm.credentials",
     VmPower => "vm.power",
     VmConsole => "vm.console",
     VmExec => "vm.exec",
@@ -153,6 +155,7 @@ impl BuiltinRole {
                         privilege,
                         P::VmCreate
                             | P::VmConfigure
+                            | P::VmCredentials
                             | P::VmPower
                             | P::VmConsole
                             | P::VmExec

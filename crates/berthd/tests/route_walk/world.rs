@@ -12,9 +12,9 @@ use berth_api::{
     VmCreated,
 };
 use berth_auth::{
-    AclSpec, BodyDigest, ChannelPrincipal, PolicySpec, ProjectSpec, RequestProof, RequestTarget,
-    Signed, Signer as _, SignerId, SoftwareKey, Subject, TokenRole, TokenSpec, UserSpec,
-    WorkloadId, headers_digest,
+    AclSpec, BodyDigest, BuiltinRole, ChannelPrincipal, PolicySpec, Privilege, ProjectSpec,
+    RequestProof, RequestTarget, RoleSpec, Signed, Signer as _, SignerId, SoftwareKey, Subject,
+    TokenRole, TokenSpec, UserSpec, WorkloadId, headers_digest,
 };
 use berth_fleet_core::{Admitted, Assurance, InviteGrant, InviteKind, KeyGrant, KeyOwner};
 use berth_host::FakeEffects;
@@ -49,7 +49,11 @@ const PHONE: u8 = 23;
 /// A token of alice that may only look.
 const CI: u8 = 24;
 const LOST: u8 = 25;
+const KAY: u8 = 26;
 pub const NOBODY: u8 = 99;
+
+/// In the user data of every VM.
+pub const SECRET: &str = "password: secret";
 
 /// The account of the converger. Nobody else in the tests has it.
 const CONVERGER: u32 = 4_000_000;
@@ -108,13 +112,15 @@ pub enum Caller {
     LocalViewer,
     /// May do everything in the project `yard`. Everything in the walk is in `lab`.
     ForeignOperator,
+    /// An operator without `vm.credentials`.
+    Keyless,
     Service,
     Node,
     Guest,
 }
 
 impl Caller {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::Root,
         Self::Admin,
         Self::Viewer,
@@ -122,6 +128,7 @@ impl Caller {
         Self::Token,
         Self::LocalViewer,
         Self::ForeignOperator,
+        Self::Keyless,
         Self::Service,
         Self::Node,
         Self::Guest,
@@ -135,6 +142,7 @@ impl Caller {
             Self::Viewer => device(VERA),
             Self::Ceiling => device(PHONE),
             Self::ForeignOperator => device(OSCAR),
+            Self::Keyless => device(KAY),
             Self::Token => Some(SignerId::Token(TokenId::from_digest(&digest(CI)))),
             Self::Node => Some(SignerId::Node(NodeId::from_digest(&digest(ATTIC)))),
             Self::Root | Self::LocalViewer | Self::Service | Self::Guest => None,
@@ -147,6 +155,7 @@ impl Caller {
             Self::Viewer => VERA,
             Self::Ceiling => PHONE,
             Self::ForeignOperator => OSCAR,
+            Self::Keyless => KAY,
             Self::Token => CI,
             Self::Node => ATTIC,
             Self::Root | Self::LocalViewer | Self::Service | Self::Guest => return None,
@@ -290,6 +299,7 @@ impl World {
             ("alice", "alice-laptop", ALICE),
             ("vera", "vera-laptop", VERA),
             ("oscar", "oscar-laptop", OSCAR),
+            ("kay", "kay-laptop", KAY),
         ] {
             let mut spec = UserSpec::default();
             if let ("vera", PeerIdentity::Unix { uid, .. }) = (called, local_vera()) {
@@ -301,6 +311,14 @@ impl World {
         fleet.put("alice", &acl("/", user("alice"), "admin"));
         fleet.put("vera", &acl("/", user("vera"), "viewer"));
         fleet.put("oscar", &acl("/projects/yard", user("oscar"), "operator"));
+        let mut privileges = BuiltinRole::Operator.privileges();
+        privileges.remove(&Privilege::VmCredentials);
+        let role = RoleSpec {
+            privileges,
+            ..RoleSpec::default()
+        };
+        fleet.put("keyless", &PolicySpec::Role(role));
+        fleet.put("kay", &acl("/", user("kay"), "keyless"));
         fleet.add_key(KeyGrant {
             roles_ceiling: Some(name("viewer")),
             ..device("alice", "alice-phone", PHONE)
@@ -348,7 +366,7 @@ impl World {
         let body = json!({
             "name": called,
             "project": project,
-            "spec": { "memory": { "mib": 128 } },
+            "spec": { "memory": { "mib": 128 }, "cloudInit": { "userData": SECRET } },
         });
         let answer = self.send(root(), request("POST", "/v1/vms", &body)).await;
         assert_eq!(answer.status, StatusCode::ACCEPTED, "{}", answer.body);
@@ -572,7 +590,7 @@ impl World {
                 "spec": { "disks": { "root": { "source": { "image": "debian" }, "size": 1 } } },
             }),
             "vm.put" => spec_of(json!({})),
-            "vm.patch" => spec_of(json!({ "cpu": { "vcpus": 2 } })),
+            "vm.patch" => spec_of(json!({ "cloudInit": { "userData": "password: other" } })),
             "vm.clone" => json!({ "name": "copy" }),
             "placement.plan" => json!({ "project": "lab", "spec": {} }),
             "image.put" => spec_of(json!({

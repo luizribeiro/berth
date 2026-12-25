@@ -2,6 +2,7 @@
 //! table declares and from nothing else.
 #![allow(clippy::unwrap_used)]
 
+mod credentials;
 mod fakes;
 mod images;
 mod limits;
@@ -67,6 +68,8 @@ fn passes(caller: Caller, spec: &OpSpec) -> bool {
     if is_list(spec) {
         return true;
     }
+    // The requests of the walk change who gets into the guest, where they can.
+    let lets_in = spec.uses.contains(&Privilege::VmCredentials);
     // Whoever has a copy of a disk sees everything on it.
     let may_copy = spec.id != "vm.clone" || may_view(Privilege::VmConfigure);
     match caller {
@@ -76,6 +79,7 @@ fn passes(caller: Caller, spec: &OpSpec) -> bool {
         | Caller::Token
         | Caller::LocalViewer
         | Caller::Service => may_view(privilege) && may_copy,
+        Caller::Keyless => BuiltinRole::Operator.privileges().contains(&privilege) && !lets_in,
         Caller::ForeignOperator | Caller::Node | Caller::Guest => false,
     }
 }

@@ -110,8 +110,7 @@ impl WorkloadService for OneGuest {
     }
 }
 
-/// The real VMs, each with a secret, and with streams that repeat what they get. The fake backend has
-/// no guest to talk to.
+/// The real VMs, with streams that repeat what they get. The fake backend has no guest to talk to.
 pub struct Echo {
     pub vms: Arc<dyn VmService>,
     /// Streams that the guest has open.
@@ -122,20 +121,10 @@ pub struct Echo {
 /// Who manages which VM, for a test that decides about it.
 pub type Managers = Arc<Mutex<BTreeMap<VmId, Name>>>;
 
-/// In the user data of every VM, as whoever may see it reads it.
-pub const SECRET: &str = "password: secret";
-
-fn with_secret(mut vm: Vm) -> Vm {
-    let cloud_init = vm.spec.cloud_init.get_or_insert_default();
-    cloud_init.user_data = Some(SECRET.to_owned());
-    vm
-}
-
 #[async_trait]
 impl VmService for Echo {
     async fn list(&self, principal: &Principal) -> Result<Vec<Vm>, Problem> {
-        let vms = self.vms.list(principal).await?;
-        Ok(vms.into_iter().map(with_secret).collect())
+        self.vms.list(principal).await
     }
 
     async fn target(&self, vm: &VmRef, project: &Name) -> Result<Target, Problem> {
@@ -148,7 +137,7 @@ impl VmService for Echo {
     }
 
     async fn get(&self, permit: &Permit) -> Result<Vm, Problem> {
-        self.vms.get(permit).await.map(with_secret)
+        self.vms.get(permit).await
     }
 
     async fn put(
@@ -183,7 +172,7 @@ impl VmService for Echo {
     }
 
     async fn unlock(&self, permit: &Permit) -> Result<Vm, Problem> {
-        self.vms.unlock(permit).await.map(with_secret)
+        self.vms.unlock(permit).await
     }
 
     async fn clone_vm(&self, permit: &Permit, clone: CloneVm) -> Result<VmCreated, Problem> {
@@ -406,6 +395,6 @@ impl StorageService for Pictures {
         _metadata: &GuestMetadata,
         _cloud_init: &CloudInitSpec,
     ) -> Result<Vec<u8>, Problem> {
-        unsupported()
+        Ok(Vec::new())
     }
 }

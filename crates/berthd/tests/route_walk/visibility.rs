@@ -6,8 +6,7 @@ use berth_service::FleetService as _;
 use http::StatusCode;
 use serde_json::{Value, json};
 
-use crate::fakes::SECRET;
-use crate::world::{Caller, World, acl, name, request, root, user};
+use crate::world::{Caller, SECRET, World, acl, name, request, root, user};
 
 /// The answer without what every answer has of its own.
 fn text(mut body: Value) -> String {
@@ -150,10 +149,11 @@ async fn a_list_has_only_what_the_caller_may_read() {
         assert_eq!(vms(caller).await.len(), usize::from(sees), "{caller:?}");
         assert_eq!(operations(caller).await.is_empty(), !sees, "{caller:?}");
     }
-    // User data is for those who could change it.
+    // User data is only for those who may configure the VM.
     let path = format!("/v1/vms/{}", web.metadata.id);
     for (caller, sees) in [
         (Caller::Admin, true),
+        (Caller::Keyless, true),
         (Caller::Viewer, false),
         (Caller::Ceiling, false),
         (Caller::LocalViewer, false),
@@ -334,5 +334,12 @@ async fn every_decision_is_in_the_log() {
         panic!("{refused:?}");
     };
     assert!(reason.contains("administer"), "{reason}");
-    assert_eq!(world.fleet.roster().policy().acl.len(), 3);
+    assert!(
+        world
+            .fleet
+            .roster()
+            .policy()
+            .acl
+            .contains_key(&name("alice"))
+    );
 }

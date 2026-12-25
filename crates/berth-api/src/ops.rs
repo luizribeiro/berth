@@ -87,9 +87,22 @@ const SPEC_USES: &[Privilege] = &[
     Privilege::NodeTarget,
 ];
 
-/// Whoever has a copy of a VM sees everything on its disks, so reading the VM is not enough.
+/// What a changed spec can name, and `vm.credentials` if it changes who gets into the guest.
+const CHANGE_USES: &[Privilege] = &[
+    Privilege::VmCredentials,
+    Privilege::ImageUse,
+    Privilege::VolumeUse,
+    Privilege::StorageUse,
+    Privilege::NetworkUse,
+    Privilege::NetworkExpose,
+    Privilege::NodeTarget,
+];
+
+/// Whoever has a copy of a VM sees everything on its disks, and can let others into it. So reading
+/// the VM is not enough.
 const CLONE_USES: &[Privilege] = &[
     Privilege::VmConfigure,
+    Privilege::VmCredentials,
     Privilege::VmCreate,
     Privilege::StorageUse,
     Privilege::NetworkUse,
@@ -128,7 +141,7 @@ ops! {
 
     VM_PUT: "vm.put" Put "/v1/vms/{vm}"
         (VmPath, PutQuery, PutVm) -> Applied<Vm>
-        [VmConfigure, Vm, Never, Host] { uses: SPEC_USES }
+        [VmConfigure, Vm, Never, Host] { uses: CHANGE_USES }
         "Replace the spec of a VM that exists";
 
     VM_GET: "vm.get" Get "/v1/vms/{vm}"
@@ -143,7 +156,7 @@ ops! {
 
     VM_PATCH: "vm.patch" Patch "/v1/vms/{vm}"
         (VmPath, PutQuery, PatchVm) -> Applied<Vm>
-        [VmConfigure, Vm, Never, Host] { uses: SPEC_USES }
+        [VmConfigure, Vm, Never, Host] { uses: CHANGE_USES }
         "Change part of a VM";
 
     VM_DELETE: "vm.delete" Delete "/v1/vms/{vm}"

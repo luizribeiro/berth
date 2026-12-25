@@ -162,6 +162,8 @@ pub struct Permit {
     principal: Option<Principal>,
     op: &'static str,
     target: Target,
+    /// What else was allowed on the target itself, besides the privilege of the operation.
+    also: PrivilegeSet,
     reason: AllowReason,
 }
 
@@ -172,6 +174,7 @@ impl Permit {
             principal: None,
             op: task.op(),
             target,
+            also: PrivilegeSet::new(),
             reason: AllowReason::System(task),
         }
     }
@@ -184,6 +187,18 @@ impl Permit {
         Err(Denied::new(
             DenyCode::WrongOp,
             format!("the permit is for {} and not for {op}", self.op),
+        ))
+    }
+
+    /// Refuses a permit that was given without asking for `privilege` on the target. For a service
+    /// that sees only in the stored object that a change needs more than its operation does.
+    pub fn require_also(&self, privilege: Privilege) -> Result<(), Denied> {
+        if self.also.contains(&privilege) {
+            return Ok(());
+        }
+        Err(Denied::new(
+            DenyCode::WrongOp,
+            format!("the permit for {} does not include {privilege}", self.op),
         ))
     }
 
@@ -250,7 +265,11 @@ pub fn authorize(cx: &AuthContext<'_>, req: &AccessRequest<'_>) -> Result<Permit
             ));
         }
     }
-    Ok(permit(req.op, req.principal, req.target, reason))
+    let on_target = req.uses.iter().filter(|used| used.target == req.target);
+    Ok(Permit {
+        also: on_target.map(|used| used.privilege).collect(),
+        ..permit(req.op, req.principal, req.target, reason)
+    })
 }
 
 /// Decides about the few operations that need no privilege.
@@ -308,6 +327,7 @@ fn permit(op: &'static str, principal: &Principal, target: &Target, reason: Allo
         principal: Some(principal.clone()),
         op,
         target: target.clone(),
+        also: PrivilegeSet::new(),
         reason,
     }
 }
@@ -826,6 +846,29 @@ mod tests {
             assert_eq!(*permit.reason(), reason);
             assert_eq!(permit.principal(), Some(&ask.principal));
             assert_eq!(permit.target(), &ask.target);
+        }
+    }
+
+    #[test]
+    fn a_permit_includes_only_what_was_asked_for() {
+        let world = World::new();
+        let (web, db) = (vm_in("lab", 7, 1), vm_in("lab", 8, 1));
+        let ask = |uses| Ask {
+            uses,
+            ..Ask::new(on_device("bob"), Privilege::VmConfigure, web.clone())
+        };
+        let keys = Privilege::VmCredentials;
+        let permit = ask(vec![(keys, web.clone())]).decide(&world).unwrap();
+        assert_eq!(permit.require_also(keys), Ok(()));
+        // Bob has it, but nobody asked; or it was about another VM.
+        for uses in [
+            vec![],
+            vec![(keys, db)],
+            vec![(Privilege::VmExec, web.clone())],
+        ] {
+            let permit = ask(uses).decide(&world).unwrap();
+            let refused = permit.require_also(keys).unwrap_err();
+            assert_eq!(refused.code, DenyCode::WrongOp);
         }
     }
 
