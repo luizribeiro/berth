@@ -8,7 +8,12 @@ use crate::{
 };
 
 /// The one service that has a role without an ACL entry, on the node it runs on.
-const CONVERGER: &str = "nix";
+pub const CONVERGER: &str = "nix";
+
+/// Whether a manager of this name is a program that berth knows, and not only a tag.
+pub(crate) fn is_service(name: &Name) -> bool {
+    name.as_str() == CONVERGER
+}
 
 /// Privileges that one ACL entry, or one role of a token, gives at a path.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -254,7 +259,7 @@ fn of_service(cx: &AuthContext<'_>, name: &Name, node: &NodeId) -> Rights {
         cx.policy,
         |subject| matches!(subject, Subject::Service { name: service, node } if service == name && Some(node) == on),
     );
-    if name.as_str() == CONVERGER && *node == cx.me {
+    if is_service(name) && *node == cx.me {
         held.push(Holding {
             source: name.clone(),
             path: ScopePath::Root,

@@ -3,13 +3,13 @@
 use std::collections::BTreeSet;
 
 use berth_api::{Problem, ProblemCode};
-use berth_auth::{KeyDirectory, Principal, UserVia};
+use berth_auth::{CONVERGER, KeyDirectory, Principal, UserVia};
 use berth_privd_proto::HostMode;
 use berth_service::Deps;
 use berth_types::{Name, NodeId};
 
-/// The account that applies the manifest of the node, and the service that it is.
-const CONVERGER: (&str, &str) = ("berth-converge", "nix");
+/// The account that applies the manifest of the node.
+const CONVERGER_ACCOUNT: &str = "berth-converge";
 
 pub struct Accounts {
     admins: BTreeSet<u32>,
@@ -35,7 +35,7 @@ impl Accounts {
                     tracing::error!(%error, "cannot look for the account of the converger");
                     String::new()
                 });
-                Self::new(0, configured, uid_of(CONVERGER.0, &passwd))
+                Self::new(0, configured, uid_of(CONVERGER_ACCOUNT, &passwd))
             }
         }
     }
@@ -60,7 +60,7 @@ impl Accounts {
             });
         }
         if self.converger == Some(uid) {
-            let name = CONVERGER.1.parse();
+            let name = CONVERGER.parse();
             let name = name.unwrap_or_else(|_| Name::default_project());
             return Ok(Principal::Service { name, node });
         }

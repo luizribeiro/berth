@@ -5,7 +5,8 @@ use serde::{Deserialize, Serialize};
 use crate::{
     Creator, Demand, GUEST_GRANTABLE, GrantEntry, Nodes, ObjectRef, OwnerLink, Policy, PolicyKind,
     Principal, Privilege, PrivilegeSet, ScopePath, SignerId, Subject, Target, TargetKind,
-    VmClassTag, WorkloadId, guards_manager, rights::Rights,
+    VmClassTag, WorkloadId, guards_manager,
+    rights::{Rights, is_service},
 };
 
 /// Whether a guest may call an operation at all.
@@ -250,26 +251,45 @@ pub fn authorize(cx: &AuthContext<'_>, req: &AccessRequest<'_>) -> Result<Permit
     } else {
         caller(cx, req)?
     };
-    let managed_by_other = req.target.managed_by.is_some()
-        && req.target.managed_by.as_ref() != req.manager
-        && guards_manager(req.op, req.privilege)
-        && reason != AllowReason::Owner;
-    if managed_by_other {
-        let overrides = Rights::of(cx, req.principal)?
-            .on(cx, req.target)
-            .contains(&Privilege::ManagedOverride);
-        if !overrides {
-            return Err(Denied::new(
-                DenyCode::ManagedByOther,
-                "another manager looks after this object",
-            ));
-        }
-    }
+    check_manager(cx, req, &reason)?;
     let on_target = req.uses.iter().filter(|used| used.target == req.target);
     Ok(Permit {
         also: on_target.map(|used| used.privilege).collect(),
         ..permit(req.op, req.principal, req.target, reason)
     })
+}
+
+/// Whoever changes an object of another manager, or manages objects in the name of a service, needs
+/// `managed.override`. Other names are only a tag, but what a service manages is changed as root
+/// wrote it down, so somebody who could use its name would hand his own objects to root's file.
+fn check_manager(
+    cx: &AuthContext<'_>,
+    req: &AccessRequest<'_>,
+    reason: &AllowReason,
+) -> Result<(), Denied> {
+    let changes = guards_manager(req.op, req.privilege) && *reason != AllowReason::Owner;
+    let creates = req.privilege == Privilege::VmCreate;
+    let claimed = req.manager.filter(|name| {
+        (changes || creates) && is_service(name) && req.principal.service() != Some(name)
+    });
+    let managed_by = req.target.managed_by.as_ref();
+    let is_of_another = managed_by.is_some() && managed_by != req.manager;
+    let denied = match claimed {
+        Some(name) => {
+            let detail = format!("only the service {name} manages objects as {name}");
+            Denied::new(DenyCode::NoRole, detail)
+        }
+        None if changes && is_of_another => Denied::new(
+            DenyCode::ManagedByOther,
+            "another manager looks after this object",
+        ),
+        None => return Ok(()),
+    };
+    let rights = Rights::of(cx, req.principal)?.on(cx, req.target);
+    if rights.contains(&Privilege::ManagedOverride) {
+        return Ok(());
+    }
+    Err(denied)
 }
 
 /// Decides about the few operations that need no privilege.
@@ -1729,17 +1749,51 @@ mod tests {
         let world = World::new();
         let ask = |who: Principal, privilege, manager: Option<&str>| {
             let mut ask = Ask::new(who, privilege, vm_in("lab", 7, 1));
-            ask.target.managed_by = Some(name("nix"));
+            ask.target.managed_by = Some(name("terraform"));
             ask.manager = manager.map(name);
             ask.decide(&world)
         };
-        assert!(ask(on_device("bob"), Privilege::VmConfigure, Some("nix")).is_ok());
+        assert!(ask(on_device("bob"), Privilege::VmConfigure, Some("terraform")).is_ok());
         assert!(ask(on_device("alice"), Privilege::VmConfigure, None).is_ok());
         assert!(ask(on_device("bob"), Privilege::VmPower, None).is_ok());
         assert_eq!(
             ask(on_device("bob"), Privilege::VmDelete, None),
             Err(DenyCode::ManagedByOther)
         );
+    }
+
+    #[test]
+    fn nobody_else_manages_objects_as_a_service() {
+        let world = World::new();
+        let operator = || on_device("bob");
+        let new = Target::new_vm(name("lab"), node(1));
+        let mut create = Ask::new(operator(), Privilege::VmCreate, new);
+        assert!(create.decide(&world).is_ok());
+        create.manager = Some(name("nix"));
+        assert_eq!(create.decide(&world), Err(DenyCode::NoRole));
+
+        let by_root = |manifest: Option<&str>| Principal::LocalAdmin {
+            node: node(1),
+            uid: 0,
+            manifest: manifest.map(name),
+        };
+        for managed_by in [None, Some("nix"), Some("terraform")] {
+            let as_nix = |who, privilege| {
+                let mut ask = Ask::new(who, privilege, vm_in("lab", 7, 1));
+                ask.target.managed_by = managed_by.map(name);
+                ask.manager = Some(name("nix"));
+                ask.decide(&world).map(drop)
+            };
+            for privilege in [Privilege::VmConfigure, Privilege::VmDelete] {
+                assert_eq!(as_nix(operator(), privilege), Err(DenyCode::NoRole));
+                // Alice has `managed.override`.
+                for who in [on_device("alice"), by_root(None), by_root(Some("nix"))] {
+                    assert_eq!(as_nix(who, privilege), Ok(()));
+                }
+            }
+            // What changes nothing that somebody declared does not ask who manages it.
+            assert_eq!(as_nix(operator(), Privilege::VmPower), Ok(()));
+        }
     }
 
     #[test]

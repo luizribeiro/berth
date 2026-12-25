@@ -2,14 +2,14 @@
 
 use std::{fs, os::unix::fs::PermissionsExt, path::Path};
 
-use berth_api::{MANAGER_HEADER, OPS, Verdict, VmCreated};
-use berth_auth::Principal;
+use berth_api::{MANAGER_HEADER, OPS, OpSpec, Verdict, VmCreated, ops};
+use berth_auth::{PolicySpec, Principal, Privilege, RoleSpec};
 use berth_service::NodeConfig;
 use http::StatusCode;
 use serde_json::{Value, json};
 
 use crate::world::{
-    Answer, World, acl, converger, directory, is_unwritten, request, root, stranger, user,
+    Answer, Caller, World, acl, converger, directory, is_unwritten, request, root, stranger, user,
 };
 
 fn declare(path: &Path, manifest: &Value) {
@@ -287,5 +287,92 @@ async fn data_goes_only_with_an_entry_that_said_so() {
         ("changed", true, true),
     ] {
         assert_eq!(delete(name, keeps).await, expected, "{name} {keeps}");
+    }
+}
+
+impl Converger {
+    /// Somebody else says that he is the converger.
+    async fn pretend(&self, caller: Caller, spec: &OpSpec, path: &str, body: &Value) -> Answer {
+        let mut request = request(spec.method.key(), path, body);
+        let headers = request.headers_mut();
+        headers.insert(MANAGER_HEADER, "nix".parse().unwrap());
+        self.world.ask(caller, spec, request).await
+    }
+}
+
+/// Root's file is applied to whatever the converger manages, so nobody else may put his VM there.
+#[tokio::test(flavor = "multi_thread")]
+async fn nobody_else_makes_or_hands_over_a_vm_as_the_converger() {
+    let declared = json!({
+        "memory": { "mib": 128 }, "cloudInit": { "userData": "password: of-root" },
+    });
+    let nix = Converger::new(&json!({
+        "version": 1,
+        "vms": { "web": { "project": "lab", "spec": declared } },
+    }))
+    .await;
+    let world = &nix.world;
+    let role = RoleSpec {
+        privileges: [Privilege::VmCreate, Privilege::NetworkUse].into(),
+        ..RoleSpec::default()
+    };
+    world.fleet.put("maker", &PolicySpec::Role(role));
+    let maker = acl("/projects/lab", user("oscar"), "maker");
+    world.fleet.put("oscar-lab", &maker);
+    let new = |name: &str| {
+        let id = berth_types::VmId::new(world.deps.clock.now(), rand::random());
+        json!({ "id": id, "name": name, "project": "lab", "spec": { "cloudInit": {
+            "user": "oscar", "sshAuthorizedKeys": ["ssh-ed25519 AAAA oscar"],
+        } } })
+    };
+    let (oscar, create) = (Caller::ForeignOperator, ops::VM_CREATE.spec);
+    let squat = nix.pretend(oscar, create, "/v1/vms", &new("web")).await;
+    assert_eq!(squat.status, StatusCode::FORBIDDEN, "{}", squat.body);
+    let detail = squat.body["detail"].as_str().unwrap();
+    assert!(detail.contains("nix"), "{detail}");
+
+    let operator = acl("/projects/lab", user("oscar"), "operator");
+    world.fleet.put("oscar-lab", &operator);
+    let own = request("POST", "/v1/vms", &new("web"));
+    let own = world.ask(oscar, create, own).await;
+    assert_eq!(own.status, StatusCode::ACCEPTED, "{}", own.body);
+    let own: VmCreated = serde_json::from_value(own.body).unwrap();
+    let own = world.idle(&own.vm).await;
+    let path = format!("/v1/vms/{}", own.metadata.id);
+    let nothing = json!({ "spec": {} });
+    for query in ["?adopt=true", "?adopt=true&dryRun=true", ""] {
+        let path = format!("{path}{query}");
+        let patch = nix.pretend(oscar, ops::VM_PATCH.spec, &path, &nothing);
+        let patch = patch.await;
+        assert_eq!(patch.status, StatusCode::FORBIDDEN, "{}", patch.body);
+    }
+    let declared = json!({ "spec": declared });
+    let put = nix.ask("PUT", "/v1/vms/web?project=lab", &declared).await;
+    assert_eq!(put.status, StatusCode::CONFLICT, "{}", put.body);
+    assert_eq!(world.idle(&own).await.spec, own.spec);
+
+    // The name does not open what the converger manages already, either.
+    declare(
+        &nix.file,
+        &json!({ "version": 1, "projects": { "shop": { "spec": {} } } }),
+    );
+    let made = nix.ask("PUT", SHOP, &nothing).await;
+    assert_eq!(made.status, StatusCode::OK, "{}", made.body);
+    let role = RoleSpec {
+        privileges: [Privilege::ProjectModify].into(),
+        ..RoleSpec::default()
+    };
+    world.fleet.put("planner", &PolicySpec::Role(role));
+    world
+        .fleet
+        .put("oscar-all", &acl("/", user("oscar"), "planner"));
+    let other = json!({ "spec": { "description": "of oscar" } });
+    for (caller, status) in [
+        (oscar, StatusCode::FORBIDDEN),
+        (Caller::Admin, StatusCode::OK),
+    ] {
+        let put = nix.pretend(caller, ops::PROJECT_PUT.spec, SHOP, &other);
+        let put = put.await;
+        assert_eq!(put.status, status, "{}", put.body);
     }
 }

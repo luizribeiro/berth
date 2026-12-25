@@ -46,6 +46,7 @@ pub use request::{
     VerifiedRequest, VerifyContext, covered_headers, headers_digest, is_placed, principal_of,
     verify_proof, verify_request,
 };
+pub use rights::CONVERGER;
 pub use scope::{NodeRef, ScopePath};
 pub use signed::{Signed, SignedPayload, Verified, VerifyError};
 pub use target::{ObjectRef, Target, TargetKind, VmClassTag};

@@ -64,6 +64,15 @@ impl Principal {
             Self::Workload(_) | Self::Node { .. } => None,
         }
     }
+
+    /// The service that asks, also when it acts as root for what the manifest says.
+    pub(crate) fn service(&self) -> Option<&Name> {
+        match self {
+            Self::Service { name, .. } => Some(name),
+            Self::LocalAdmin { manifest, .. } => manifest.as_ref(),
+            _ => None,
+        }
+    }
 }
 
 /// A guest, known by the socket it speaks on and never by anything it says.
