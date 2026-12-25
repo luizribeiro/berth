@@ -3,4 +3,5 @@
 pub mod api;
 mod keys;
 pub mod run;
+mod seats;
 pub mod wiring;

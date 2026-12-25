@@ -1,11 +1,11 @@
-use std::{convert::Infallible, sync::Arc};
+use std::{collections::BTreeSet, convert::Infallible, path::Path, sync::Arc};
 
 use anyhow::{Context, bail};
 use async_trait::async_trait;
 use berth_auth::Signer as _;
 use berth_fleet_core::NodeAddr;
-use berth_host::FakeEffects;
-use berth_hostfx::{Paths, ProcessEnv};
+use berth_host::{FakeEffects, HostEffects, PrivdClient, UserEffects};
+use berth_hostfx::{Bundle, Executor, Paths, ProcessEnv, Systemctl};
 use berth_privd_proto::HostMode;
 use berth_service::{Backend, Deps, Late, NodeConfig, NodeIdentity, SystemClock};
 use berth_store::Store;
@@ -15,9 +15,10 @@ use clap::ValueEnum;
 use hyper::service::service_fn;
 use sd_notify::NotifyState;
 use tokio::signal::unix::{SignalKind, signal};
+use tokio_util::sync::CancellationToken;
 use tracing_subscriber::{EnvFilter, filter::LevelFilter};
 
-use crate::{api::Api, keys, wiring};
+use crate::{api::Api, keys, seats::Seats, wiring};
 
 #[derive(Debug, clap::Args)]
 pub struct RunArgs {
@@ -44,7 +45,7 @@ pub enum BackendArg {
     Fake,
 }
 
-impl From<BackendArg> for berth_service::Backend {
+impl From<BackendArg> for Backend {
     fn from(backend: BackendArg) -> Self {
         match backend {
             BackendArg::Qemu => Self::Qemu,
@@ -65,33 +66,6 @@ impl Dialer for Alone {
     }
 }
 
-pub fn main(args: RunArgs) -> anyhow::Result<()> {
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            EnvFilter::builder()
-                .with_default_directive(LevelFilter::INFO.into())
-                .from_env_lossy(),
-        )
-        .with_writer(std::io::stderr)
-        .init();
-    if args.mode == Mode::System {
-        bail!("system mode is not implemented yet");
-    }
-    if args.backend != BackendArg::Fake {
-        bail!("only `--backend fake` is implemented yet");
-    }
-    let paths = Paths::new(HostMode::User, args.instance.as_ref(), &ProcessEnv)?;
-    let config = NodeConfig::load(&paths.node_config())
-        .with_context(|| format!("reading {}", paths.node_config().display()))?;
-    check_config(&config)?;
-    #[cfg(feature = "failpoints")]
-    berth_service::failpoint::install(paths.state()).map_err(anyhow::Error::msg)?;
-    tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()?
-        .block_on(run(paths, config, args.backend.into()))
-}
-
 /// Settings without an effect would leave a node open, or closed, that its owner believes is not.
 fn check_config(config: &NodeConfig) -> anyhow::Result<()> {
     let unsupported = [
@@ -108,15 +82,80 @@ fn check_config(config: &NodeConfig) -> anyhow::Result<()> {
     }
 }
 
-async fn run(paths: Paths, config: NodeConfig, backend: Backend) -> anyhow::Result<()> {
-    let host = FakeEffects::new(paths.clone())?;
+pub fn main(args: RunArgs) -> anyhow::Result<()> {
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            EnvFilter::builder()
+                .with_default_directive(LevelFilter::INFO.into())
+                .from_env_lossy(),
+        )
+        .with_writer(std::io::stderr)
+        .init();
+    let mode = match args.mode {
+        Mode::User => HostMode::User,
+        Mode::System => HostMode::System,
+    };
+    let paths = Paths::new(mode, args.instance.as_ref(), &ProcessEnv)?;
+    let config = NodeConfig::load(&paths.node_config())
+        .with_context(|| format!("reading {}", paths.node_config().display()))?;
+    check_config(&config)?;
+    let backend = args.backend.into();
+    let host = host(&paths, backend)?;
+    #[cfg(feature = "failpoints")]
+    berth_service::failpoint::install(paths.state()).map_err(anyhow::Error::msg)?;
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()?
+        .block_on(run(paths, config, backend, host))
+}
+
+/// The only choice of how this process changes the host.
+fn host(paths: &Paths, backend: Backend) -> anyhow::Result<Arc<dyn HostEffects>> {
+    let paths = paths.clone();
+    Ok(match (paths.mode(), backend) {
+        (HostMode::User, Backend::Fake) => Arc::new(FakeEffects::new(paths)?),
+        (HostMode::System, Backend::Fake) => bail!("the fake backend is only for user mode"),
+        (HostMode::System, _) => Arc::new(PrivdClient::new(paths)),
+        (HostMode::User, _) => {
+            let bundle = std::env::var_os("BERTH_BUNDLE").context("BERTH_BUNDLE is not set")?;
+            let bundle = Bundle::load(Path::new(&bundle))?;
+            let units = Systemctl {
+                user: true,
+                bin: bundle.systemctl().to_owned(),
+            };
+            Arc::new(UserEffects::new(Executor::new(paths, bundle, units))?)
+        }
+    })
+}
+
+/// In system mode the socket is for everybody, and the API asks who they are.
+const fn socket_mode(mode: HostMode) -> u32 {
+    match mode {
+        HostMode::User => 0o600,
+        HostMode::System => 0o666,
+    }
+}
+
+/// The accounts that could stop this process anyway.
+fn trusted(config: &NodeConfig) -> BTreeSet<u32> {
+    let mut trusted = config.local_admins.clone();
+    trusted.extend([0, rustix::process::geteuid().as_raw()]);
+    trusted
+}
+
+async fn run(
+    paths: Paths,
+    config: NodeConfig,
+    backend: Backend,
+    host: Arc<dyn HostEffects>,
+) -> anyhow::Result<()> {
     // Also keeps a second daemon away from this state.
     let store = Store::open(&paths.database())
         .with_context(|| format!("opening {}", paths.database().display()))?;
     let keys = keys::load_or_create(&paths)?;
     let deps = Deps {
         store,
-        host: Arc::new(host),
+        host,
         clock: Arc::new(SystemClock::default()),
         node: NodeIdentity {
             id: NodeId::from_digest(&keys.signer.public().digest()),
@@ -131,27 +170,43 @@ async fn run(paths: Paths, config: NodeConfig, backend: Backend) -> anyhow::Resu
     let node = deps.node.id;
     let mut terminate = signal(SignalKind::terminate())?;
     let mut interrupt = signal(SignalKind::interrupt())?;
-    wiring::wire(&deps, Arc::new(Alone)).await?;
-    let api = Arc::new(Api::new(deps).await?);
-    let socket = paths.api_socket();
-    let listener = UnixTransport::bind(&socket, 0o600)
-        .with_context(|| format!("listening on {}", socket.display()))?;
-    tracing::info!(%node, socket = %socket.display(), "ready");
-    if let Err(error) = sd_notify::notify(&[NotifyState::Ready]) {
-        tracing::warn!(%error, "cannot tell systemd that berthd is ready");
-    }
-    let stop = async {
-        tokio::select! {
-            _ = terminate.recv() => {}
-            _ = interrupt.recv() => {}
-        }
-    };
+    let guests = wiring::wire(&deps, Arc::new(Alone)).await?;
+    let api = Arc::new(Api::new(deps.clone()).await?);
     let service = service_fn(move |request| {
         let api = api.clone();
         async move { Ok::<_, Infallible>(api.respond(request).await) }
     });
-    serve(&listener, service, ServerLimits::default(), stop).await;
-    drop(listener);
+
+    let socket = paths.api_socket();
+    let local = UnixTransport::bind(&socket, socket_mode(paths.mode()))
+        .with_context(|| format!("listening on {}", socket.display()))?;
+    // Each has its own limit of connections, so guests cannot keep the administrator out.
+    let limits = ServerLimits::default();
+    let local = Seats::new(Arc::new(local), trusted(&deps.config), limits);
+    let guests = Seats::new(guests, BTreeSet::new(), limits);
+    let stop = CancellationToken::new();
+    let doors = async {
+        let local = serve(&local, service.clone(), limits, stop.cancelled());
+        let guests = serve(&guests, service.clone(), limits, stop.cancelled());
+        tokio::join!(local, guests);
+    };
+    let ended = async {
+        tracing::info!(%node, socket = %socket.display(), "ready");
+        if let Err(error) = sd_notify::notify(&[NotifyState::Ready]) {
+            tracing::warn!(%error, "cannot tell systemd that berthd is ready");
+        }
+        tokio::select! {
+            _ = terminate.recv() => {}
+            _ = interrupt.recv() => {}
+        }
+        stop.cancel();
+    };
+    tokio::join!(doors, ended);
+    if let Err(problem) = deps.late.access()?.flush_audit().await {
+        let detail = problem.detail;
+        tracing::error!(detail, "the last refusals are not in the audit log");
+    }
+    drop(local);
     std::fs::remove_file(&socket).with_context(|| format!("removing {}", socket.display()))?;
     Ok(())
 }
@@ -178,5 +233,17 @@ mod tests {
         ] {
             assert!(check_config(&NodeConfig::parse(text).unwrap()).is_err());
         }
+    }
+
+    #[test]
+    fn only_the_socket_of_the_whole_system_is_for_other_users() {
+        assert_eq!(socket_mode(HostMode::User), 0o600);
+        assert_eq!(socket_mode(HostMode::System), 0o666);
+    }
+
+    #[test]
+    fn a_host_is_never_changed_without_the_programs_for_it() {
+        let paths = Paths::new(HostMode::System, None, &ProcessEnv).unwrap();
+        assert!(host(&paths, Backend::Fake).is_err());
     }
 }
