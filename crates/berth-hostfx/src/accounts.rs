@@ -286,6 +286,7 @@ fn free_uid(paths: &Paths, ownership: &Ownership) -> Result<Option<u32>, HostErr
     if let Some(uid) = uids.clone().find(|uid| *uid > last && is_free(uid)) {
         return Ok(Some(uid));
     }
+    storage::check_all_there(paths)?;
     Ok(uids.find(is_free))
 }
 

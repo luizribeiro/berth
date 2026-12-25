@@ -927,6 +927,55 @@ fn a_pool_takes_only_directories_that_berth_made() {
     assert_eq!(left.collect::<Vec<_>>(), ["lost+found"]);
 }
 
+/// A VM must not count as deleted while its data is only out of reach.
+#[test]
+fn a_pool_whose_disk_is_not_mounted_is_not_empty() {
+    let mut host = Host::new(HostMode::System);
+    host.executor.ownership.vm_uids = 900_000..=900_002;
+    let srv = host.root.path().join("srv");
+    std::fs::create_dir(&srv).unwrap();
+    std::fs::set_permissions(&srv, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let big = PoolId("big".parse().unwrap());
+    let put = StorageRequest::PutPool {
+        pool: big.clone(),
+        path: Some(srv.join("disk/vms").display().to_string()),
+    };
+    host.ok(put.clone());
+    host.ok(CoreRequest::AllocateUid { vm: vm(1) });
+    let blank = |n, pool| VolumeOp::CreateBlank {
+        id: id(n),
+        vm: Some(vm(1)),
+        pool,
+        size: GiB(1),
+    };
+    host.ok(blank(1, big.clone()));
+
+    let (disk, elsewhere) = (srv.join("disk"), srv.join("elsewhere"));
+    std::fs::rename(&disk, &elsewhere).unwrap();
+    for request in [
+        VolumeOp::Remove { id: id(1) }.into(),
+        blank(2, big).into(),
+        HostRequest::Storage(StorageRequest::RemoveImage {
+            pool: pool(),
+            digest: base(),
+        }),
+    ] {
+        assert_eq!(host.refused(request), RefusalKind::Io);
+    }
+    // The other pools can be used, and other VMs can go.
+    host.ok(CoreRequest::AllocateUid { vm: vm(2) });
+    host.ok(CoreRequest::Forget { vm: vm(2) });
+    host.ok(blank(3, pool()));
+    host.call(VolumeOp::Remove { id: id(3) }).unwrap();
+
+    // Nobody can say whose accounts the volumes on the disk have.
+    host.ok(CoreRequest::AllocateUid { vm: vm(3) });
+    let allocate = CoreRequest::AllocateUid { vm: vm(4) };
+    assert_eq!(host.refused(allocate.clone()), RefusalKind::Io);
+    std::fs::rename(&elsewhere, &disk).unwrap();
+    assert_eq!(host.ok(allocate), HostReply::Uid(900_001));
+}
+
 #[test]
 fn every_vm_gets_an_account_of_its_own() {
     let host = Host::new(HostMode::System);

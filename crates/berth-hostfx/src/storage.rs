@@ -68,6 +68,21 @@ pub(crate) fn pools(paths: &Paths) -> Result<Vec<PoolId>, HostError> {
     Ok(names.into_iter().map(PoolId).collect())
 }
 
+/// Fails while the disk of a pool elsewhere is not mounted. What is in the pool cannot be known then.
+fn check_there(paths: &Paths, pool: &PoolId) -> Result<(), HostError> {
+    if !paths.pool(pool).is_symlink() || paths.volumes(pool).is_dir() {
+        return Ok(());
+    }
+    let error = io::Error::new(io::ErrorKind::NotFound, "its directories are not there");
+    Err(error).context("looking into storage pool", &pool.0)
+}
+
+pub(crate) fn check_all_there(paths: &Paths) -> Result<(), HostError> {
+    pools(paths)?
+        .iter()
+        .try_for_each(|pool| check_there(paths, pool))
+}
+
 fn record_path(object: &Path) -> PathBuf {
     object.with_extension("toml")
 }
@@ -109,11 +124,19 @@ fn write_record<T: Record>(object: &Path, record: &T) -> Result<(), HostError> {
     files::write_atomic(&record_path(object), text.as_bytes(), 0o644)
 }
 
+type Found = (PathBuf, Option<VolumeRecord>);
+
 /// Where a volume is, in whichever pool. Its record is absent if a crash cut its creation short.
-pub fn find_volume(
-    paths: &Paths,
-    id: &VolumeId,
-) -> Result<Option<(PathBuf, Option<VolumeRecord>)>, HostError> {
+/// Fails when the volume may be on a disk that is not there.
+pub fn find_volume(paths: &Paths, id: &VolumeId) -> Result<Option<Found>, HostError> {
+    let found = find_volume_now(paths, id)?;
+    if found.is_none() {
+        check_all_there(paths)?;
+    }
+    Ok(found)
+}
+
+fn find_volume_now(paths: &Paths, id: &VolumeId) -> Result<Option<Found>, HostError> {
     for pool in pools(paths)? {
         let path = paths.volume(&pool, id);
         let record = read_record(&path)?;
@@ -137,6 +160,7 @@ pub fn find_image(
     Ok(None)
 }
 
+/// Of the disks that are there.
 fn volume_records(paths: &Paths) -> Result<Vec<(VolumeId, VolumeRecord)>, HostError> {
     let mut found = Vec::new();
     for pool in pools(paths)? {
@@ -368,10 +392,10 @@ impl<U: UnitManager> Executor<U> {
 
     fn check_pool(&self, pool: &PoolId) -> Result<(), HostRefusal> {
         if self.paths().volumes(pool).is_dir() {
-            Ok(())
-        } else {
-            Err(self.no_pool(pool))
+            return Ok(());
         }
+        check_there(self.paths(), pool)?;
+        Err(self.no_pool(pool))
     }
 
     fn volume(&self, op: VolumeOp) -> HostResult {
@@ -480,7 +504,8 @@ impl<U: UnitManager> Executor<U> {
             None => me(),
         };
         let path = self.paths().volume(pool, id);
-        match find_volume(self.paths(), id)? {
+        // One disk that is not there does not keep the other pools from being used.
+        match find_volume_now(self.paths(), id)? {
             Some((_, Some(existing))) if existing != record => {
                 return Err(refuse(
                     RefusalKind::Exists,
@@ -693,6 +718,7 @@ impl<U: UnitManager> Executor<U> {
         if path.symlink_metadata().is_err() && !record_path(&path).exists() {
             return Err(refuse(RefusalKind::Missing, format!("no image {digest}")));
         }
+        check_all_there(paths)?;
         for (id, record) in volume_records(paths)? {
             if matches!(record.format, VolumeFormat::Overlay { base, .. } if base == *digest) {
                 return Err(refuse(
