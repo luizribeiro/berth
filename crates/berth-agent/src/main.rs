@@ -3,6 +3,7 @@
 mod accounts;
 mod connect;
 mod control;
+mod exec;
 mod metadata;
 mod report;
 mod sockets;

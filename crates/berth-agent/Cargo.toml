@@ -12,7 +12,18 @@ anyhow.workspace = true
 berth-agent-proto.workspace = true
 berth-types.workspace = true
 nix = { workspace = true, features = ["net", "socket", "user"] }
-rustix = { workspace = true, features = ["event", "fs", "net", "system"] }
+rustix = { workspace = true, features = [
+  "event",
+  "fs",
+  "net",
+  "pipe",
+  "process",
+  "pty",
+  "stdio",
+  "system",
+  "termios",
+  "thread",
+] }
 sd-notify.workspace = true
 serde.workspace = true
 tokio = { workspace = true, features = [
