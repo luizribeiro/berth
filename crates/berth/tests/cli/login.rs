@@ -20,12 +20,12 @@ use crate::{
     server::Node,
 };
 
-fn now() -> UnixMillis {
+pub fn now() -> UnixMillis {
     let since = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
     UnixMillis(u64::try_from(since.as_millis()).unwrap())
 }
 
-struct Door(IrohTransport);
+pub struct Door(pub IrohTransport);
 
 #[async_trait]
 impl Listener for Door {
@@ -35,7 +35,7 @@ impl Listener for Door {
 }
 
 /// A claimed fleet whose home node listens on a port, and that port.
-async fn listening() -> (Arc<Home>, Node, u16) {
+pub async fn listening() -> (Arc<Home>, Node, u16) {
     // The roster names the port, which is known only when the transport runs.
     let (roster, asked) = watch::channel(None::<Arc<Home>>);
     let current = move || {
@@ -118,7 +118,7 @@ async fn a_key_that_the_fleet_has_needs_no_invite() {
 }
 
 /// A device with the context `home`, which also has a daemon of its own.
-async fn laptop(node: &Node) -> Node {
+pub async fn laptop(node: &Node) -> Node {
     let invite = ["fleet", "invite", "device", "--user", "ana"];
     let token = node.ok(&invite).await;
     let laptop = Node::start(everything);

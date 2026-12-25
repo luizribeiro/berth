@@ -1,5 +1,5 @@
 use berth_api::{AppendChange, KeyPath, NoBody, NoPath, NoQuery, RevokeQuery, ops};
-use berth_auth::{Signed, SignerId};
+use berth_auth::{NodeRef, Signed, SignerId};
 use berth_client::Client;
 use berth_fleet_core::{Removed, Roster, Tombstone};
 use berth_types::{InviteId, NodeId};
@@ -60,7 +60,7 @@ pub async fn revoke(app: &App, options: Revoke) -> anyhow::Result<()> {
     } else if options.print {
         return Err(usage("--print needs the fleet's authority key"));
     } else {
-        ask_home(&client, what).await?;
+        ask_home(&client, roster.home(), what).await?;
     }
     if app.is_json() {
         output::json(&json!({
@@ -86,12 +86,18 @@ async fn answering(client: &Client) -> Option<NodeId> {
     fleet.await.ok().map(|fleet| fleet.node)
 }
 
-async fn ask_home(client: &Client, what: Removed) -> anyhow::Result<()> {
+/// Asks the home itself, because a stolen node in between could say that it is done.
+async fn ask_home(client: &Client, home: NodeId, what: Removed) -> anyhow::Result<()> {
     let Removed::Key(key) = what else {
         return Err(usage(
             "only the fleet's authority key can do this at once; say with --authority-key FILE \
              where it is, or use `berth node remove` or `berth fleet invite revoke`",
         ));
+    };
+    let chosen = client.options().node;
+    let client = match client.context() {
+        Some(_) => &client.at(&NodeRef::Id(chosen.unwrap_or(home))).await?,
+        None => client,
     };
     let query = RevokeQuery::default();
     (client.call(&ops::KEY_REVOKE, KeyPath { key }, query, NoBody)).await?;

@@ -10,6 +10,7 @@ mod images;
 mod login;
 mod replies;
 mod server;
+mod stolen;
 mod streams;
 mod terminal;
 mod usage;

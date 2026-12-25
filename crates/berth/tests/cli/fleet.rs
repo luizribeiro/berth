@@ -38,11 +38,11 @@ fn name(text: &str) -> Name {
     text.parse().unwrap()
 }
 
-fn node_id(n: u8) -> NodeId {
+pub fn node_id(n: u8) -> NodeId {
     NodeId::from_digest(&key(n).public().digest())
 }
 
-fn record(n: u8, text: &str, address: Option<&str>) -> NodeRecord {
+pub fn record(n: u8, text: &str, address: Option<&str>) -> NodeRecord {
     NodeRecord {
         id: node_id(n),
         name: name(text),
@@ -86,7 +86,7 @@ impl Home {
     }
 
     /// Adds a change as the home node.
-    fn push(&self, op: RosterOp) {
+    pub fn push(&self, op: RosterOp) {
         let mut chain = self.chain.lock().unwrap();
         let last = chain.changes().last();
         let at = last.map_or(UnixMillis(0), |last| last.peek_unverified().unwrap().at);
@@ -154,7 +154,7 @@ impl Home {
         }
     }
 
-    fn page(&self) -> RosterPage {
+    pub fn page(&self) -> RosterPage {
         let chain = self.chain.lock().unwrap();
         let (epoch, seq, head) = chain.roster().head();
         RosterPage {
