@@ -16,9 +16,9 @@ use berth_api::{
 };
 use berth_auth::{Signed, Signer as _, SoftwareKey};
 use berth_client::{Client, ClientError, ConnectOptions};
-use berth_fleet_core::{ChainStore, InviteAccept, InviteKind, InviteToken, RelayRecord};
+use berth_fleet_core::{ChainStore, InviteAccept, InviteKind, InviteToken, RelayRecord, Roster};
 use berth_store::Expect;
-use berth_transport::DialError;
+use berth_transport::{DialError, is_not_a_member};
 use berth_types::Name;
 use http::Uri;
 use tokio::time::sleep;
@@ -28,6 +28,7 @@ use crate::{
     FleetNode,
     errors::{internal, roster_problem},
     genesis::{host_facts, own_addresses},
+    peers::address,
     records::UsedInvite,
     replica::Live,
 };
@@ -117,12 +118,37 @@ impl FleetNode {
         Ok(())
     }
 
+    /// Whether the home node of this fleet has removed this node, which was off and cannot hear of it
+    /// any more: no node of the fleet talks to one that is not in it.
+    async fn is_sent_away(&self, roster: &Roster) -> bool {
+        let (Some(home), Ok(dialer)) = (roster.node(&roster.home()), self.deps.late.dialer())
+        else {
+            return false;
+        };
+        if home.id == self.deps.node.id {
+            return false;
+        }
+        let dialed = dialer.dial(&address(roster, home)).await;
+        let Err(DialError::NotAdmitted(why)) = dialed else {
+            return false;
+        };
+        tracing::info!(home = %home.name, why, "refused by this node's fleet");
+        is_not_a_member(&why)
+    }
+
     pub(crate) async fn join_fleet(
         self: &Arc<Self>,
         token: InviteToken,
         name: Option<Name>,
     ) -> Result<(), Problem> {
-        self.check_alone(&self.replica.now())?;
+        let before = self.replica.now();
+        let mut sent_away_at = None;
+        if let Err(has_others) = self.check_alone(&before) {
+            if !self.is_sent_away(&before.roster).await {
+                return Err(has_others);
+            }
+            sent_away_at = Some(before.roster.head());
+        }
         let key = SoftwareKey::from_secret(token.secret.expose())
             .map_err(|_| unusable("the invite has no valid key"))?;
         // Only the fleet can tell whether the invite is good, and it will.
@@ -171,7 +197,13 @@ impl FleetNode {
         let this = self.clone();
         self.replica
             .move_to(
-                move |live| this.check_alone(live),
+                move |live| {
+                    // Another invite may have been faster, also one of the same fleet.
+                    if sent_away_at == Some(live.roster.head()) {
+                        return Ok(());
+                    }
+                    this.check_alone(live)
+                },
                 chain,
                 Box::new(move |tx| tx.put(&used, Expect::Any).map(drop)),
             )

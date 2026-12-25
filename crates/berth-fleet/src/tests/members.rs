@@ -1,5 +1,7 @@
 //! Coming in with an invite.
 
+use std::sync::atomic::Ordering;
+
 use berth_api::{InviteState, Method, Problem, ProblemCode, RosterPage};
 use berth_auth::{RequestTarget, Signed, SignerId, Target};
 use berth_fleet_core::{InviteAccept, InviteKind, Origin};
@@ -49,6 +51,32 @@ async fn an_invite_works_once() {
     // Only removing the node undoes a join.
     let refused = revoke(&world, id).await.unwrap_err();
     assert_eq!(refused.code, ProblemCode::Conflict);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_node_that_was_removed_while_it_was_off_can_join_again() {
+    let world = World::fleet(&["berth-1", "berth-2", "berth-3"]).await;
+    world.nodes[2].power_off();
+    let home = &world.nodes[0];
+    let its = home.node_target(world.nodes[2].id());
+    let permit = home.permit("node.delete", &World::alice(), &its).unwrap();
+    (home
+        .fleet
+        .fleet
+        .remove_node(&permit, WriteOptions::default()))
+    .await
+    .unwrap();
+    let (grant, token) = world.node_invite();
+    world.announce(grant).await.unwrap();
+
+    // As far as it knows, others still count on it.
+    assert!(world.nodes[2].roster().node(&world.nodes[2].id()).is_some());
+    world.nodes[2].turned_away.store(true, Ordering::SeqCst);
+    world.nodes[2].power_on();
+    world.join_with(2, &token).await.unwrap();
+    world.nodes[2].turned_away.store(false, Ordering::SeqCst);
+    world.agree().await;
+    assert!(home.roster().node(&world.nodes[2].id()).is_some());
 }
 
 #[tokio::test(flavor = "multi_thread")]

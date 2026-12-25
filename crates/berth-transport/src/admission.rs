@@ -8,6 +8,23 @@ use berth_types::{Millis, UnixMillis};
 
 use crate::PeerAdmission;
 
+/// What a node hears that is not in the roster of the one that it dials.
+const STRANGER: &str = "no node of this fleet has this endpoint key";
+const REMOVED: &str = "this peer is no longer a member of the fleet";
+
+/// Whether a node that was refused for this reason is not, or no longer, in the fleet.
+///
+/// When no relay takes the node, the dialer gives the reasons of all of them, each after the name of
+/// its relay.
+pub fn is_not_a_member(reason: &str) -> bool {
+    let mut said = reason.split("; ").map(|one| {
+        let relay = one.strip_prefix("the relay ");
+        let named = relay.and_then(|one| one.split_once(": "));
+        named.map_or(one, |(_, why)| why)
+    });
+    said.all(|why| [STRANGER, REMOVED].contains(&why))
+}
+
 /// Admits whom the current roster admits. Nodes and relays both use it, so they never disagree.
 pub struct RosterAdmission<R, C> {
     roster: R,
@@ -74,7 +91,7 @@ impl Visit {
             let until = None;
             return Ok(Self { admitted, until });
         }
-        let hello = hello.ok_or("no node of this fleet has this endpoint key")?;
+        let hello = hello.ok_or(STRANGER)?;
         let admitted = admission
             .hello(hello, key, audience)
             .map_err(|error| refusal_reason(&error, hello, admission.now()))?;
@@ -88,7 +105,7 @@ impl Visit {
             return Some("an invite is only for joining the fleet");
         }
         let still = admission.still(&self.admitted, key);
-        (!still).then_some("this peer is no longer a member of the fleet")
+        (!still).then_some(REMOVED)
     }
 }
 

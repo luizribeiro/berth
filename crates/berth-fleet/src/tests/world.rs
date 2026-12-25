@@ -104,6 +104,8 @@ pub struct TestNode {
     server: Mutex<Option<AbortHandle>>,
     has_power: Arc<AtomicBool>,
     dialer: Arc<dyn Dialer>,
+    /// The other nodes let it in no more.
+    pub turned_away: Arc<AtomicBool>,
     /// Proofs that arrived here, for a node that wants to use them for something else.
     pub seen: Mutex<Vec<Signed<RequestProof>>>,
     pub dir: Arc<TempDir>,
@@ -121,11 +123,16 @@ pub fn key(n: u8) -> SoftwareKey {
 struct Powered {
     dialer: Arc<dyn Dialer>,
     has_power: Arc<AtomicBool>,
+    turned_away: Arc<AtomicBool>,
 }
 
 #[async_trait]
 impl Dialer for Powered {
     async fn dial(&self, to: &NodeAddr) -> Result<Arc<dyn Connection>, DialError> {
+        if self.turned_away.load(Ordering::SeqCst) {
+            let stranger = "no node of this fleet has this endpoint key";
+            return Err(DialError::NotAdmitted(stranger.into()));
+        }
         let connection = self.dialer.dial(to).await;
         // It may have gone just now, and nothing would cut this connection any more.
         if !self.has_power.load(Ordering::SeqCst) {
@@ -529,6 +536,7 @@ impl World {
         let fleet = open(deps.clone(), door, self.quote_deadline).await?;
         let fake = Fake::new(deps.clone());
         let has_power = Arc::<AtomicBool>::default();
+        let turned_away = Arc::<AtomicBool>::default();
         let me = PeerIdentity::Endpoint {
             key: deps.node.transport_key,
             admitted: Admitted::Node(deps.node.id),
@@ -536,6 +544,7 @@ impl World {
         let dialer = Arc::new(Powered {
             dialer: self.transport.dialer(me),
             has_power: has_power.clone(),
+            turned_away: turned_away.clone(),
         });
         deps.late.fill_some(SomeServices {
             vms: Some(fake.clone()),
@@ -560,6 +569,7 @@ impl World {
             server: Mutex::default(),
             has_power,
             dialer,
+            turned_away,
             seen: Mutex::default(),
             dir,
         });
