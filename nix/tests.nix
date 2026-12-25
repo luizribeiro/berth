@@ -7,7 +7,7 @@
     let
       berth = {
         packages = self.packages.${pkgs.stdenv.hostPlatform.system};
-        inherit (self) nixosModules;
+        inherit (self) lib nixosModules;
       };
       discover =
         dir: build:
