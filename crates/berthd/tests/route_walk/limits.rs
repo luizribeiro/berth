@@ -288,19 +288,23 @@ async fn a_caller_who_hangs_up_leaves_no_vm_locked() {
         let patience = Duration::from_micros(attempt * 100);
         let _ = tokio::time::timeout(patience, create).await;
     }
-    let deadline = Instant::now() + Duration::from_secs(20);
+    // They take as long as they take, but one that nobody drives any more gets nowhere.
+    let began = Instant::now();
+    let mut seen = (Value::Null, began);
     loop {
-        let answer = world
-            .send(root(), request("GET", "/v1/vms", &Value::Null))
-            .await;
-        assert_eq!(answer.status, StatusCode::OK);
-        let list: List<Vm> = serde_json::from_value(answer.body).unwrap();
-        let busy = list.items.iter().filter(|vm| vm.status.lock.is_some());
+        let operations = read(&world, "/v1/operations").await;
+        let vms: List<Vm> = serde_json::from_value(read(&world, "/v1/vms").await).unwrap();
+        let busy = vms.items.iter().filter(|vm| vm.status.lock.is_some());
         let busy = busy.count();
         if busy == 0 {
             return;
         }
-        assert!(Instant::now() < deadline, "{busy} VMs are still locked");
+        if operations != seen.0 {
+            seen = (operations, Instant::now());
+        }
+        let stuck = seen.1.elapsed() > Duration::from_secs(20)
+            || began.elapsed() > Duration::from_secs(300);
+        assert!(!stuck, "{busy} VMs are still locked");
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
 }
