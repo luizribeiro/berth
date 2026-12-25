@@ -343,6 +343,24 @@ mod tests {
         assert_eq!(refusals(&report, &needs)[0].0, "a.field");
     }
 
+    /// The way out that others have would cost this VM what it has.
+    #[test]
+    fn what_a_vm_loses_is_not_refused_like_what_a_new_one_asks_for() {
+        let mut report = report();
+        report.caps.remove(&Cap::PersistentNvram);
+        let mut new = needs();
+        new.ask(Cap::PersistentNvram, "firmware.kind");
+        let mut old = needs();
+        old.wish(Cap::PersistentNvram, "firmware.kind");
+        old.keep(&[Cap::PersistentNvram].into());
+        let instead = "a VM that boots only from a writable disk";
+        let new = &refusals(&report, &new)[0];
+        assert!(new.0 == "firmware.kind" && new.1.contains(instead));
+        let old = &refusals(&report, &old)[0];
+        assert!(old.0.is_empty() && !old.1.contains(instead), "{old:?}");
+        assert!(old.1.contains("make a new VM from its disks"), "{old:?}");
+    }
+
     #[test]
     fn what_only_a_newer_release_knows_is_on_no_offer() {
         let mut needs = needs();

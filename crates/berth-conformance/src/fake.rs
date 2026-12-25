@@ -101,6 +101,9 @@ impl Bench for FakeBench {
 
     fn start(&mut self) -> anyhow::Result<Campaign<FakeTranslate, FakeWorld>> {
         self.starts += 1;
+        if self.facts.native.without.contains(&Cap::PersistentNvram) {
+            self.boots.store(0, Ordering::SeqCst);
+        }
         let runtime = RuntimeView {
             vm: self.vm,
             generation: Generation(1),

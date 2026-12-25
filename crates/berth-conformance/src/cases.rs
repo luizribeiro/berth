@@ -396,11 +396,14 @@ fn vm_survives_garbage_on_the_control_channel<B: Bench>() -> anyhow::Result<()> 
 
 fn nvram_and_identity_survive_a_restart<B: Bench>() -> anyhow::Result<()> {
     let mut bench = B::new(&Shape::small())?;
+    let nvram = offer::<B>()?.has(Cap::PersistentNvram);
     let mut seen = Vec::new();
     for start in 1..=2 {
         let mut vm = Vm::boot(&mut bench)?;
         let boots = vm.boots()?;
-        ensure!(boots == start, "boot {boots} on start {start}");
+        // The guest counts in a UEFI variable.
+        let expected = if nvram.is_ok() { start } else { 1 };
+        ensure!(boots == expected, "boot {boots} on start {start}");
         let incarnation = vm.campaign.endpoint().runtime().incarnation;
         seen.push((incarnation, vm.hardware()?));
         observed(&mut vm)?;

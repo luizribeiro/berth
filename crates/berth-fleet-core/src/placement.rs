@@ -741,8 +741,9 @@ mod tests {
         // Half of the vCPUs and of the memory are left, and 80 of 100 GiB of disk.
         assert_eq!((balanced.headroom, balanced.cached), (500, 0));
         assert_eq!((balanced.near, balanced.history), (750, 500));
-        assert_eq!(balanced.wishes, 500);
-        let total = 40 * 500 + 20 * 750 + 10 * 500 + 10 * 500;
+        // Two of three.
+        assert_eq!(balanced.wishes, 666);
+        let total = 40 * 500 + 20 * 750 + 10 * 500 + 10 * 666;
         assert_eq!(balanced.total, total / 110);
         attic.offer.as_mut().unwrap().free = capacity(8, 6144, 90);
         let spec = placement(json!({ "prefer": { "strategy": "pack" } }));

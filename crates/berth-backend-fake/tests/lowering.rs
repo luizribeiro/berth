@@ -60,11 +60,11 @@ fn a_field_that_only_the_host_hears_of_is_ignored() {
     );
 }
 
-/// The guest has seen it.
+/// The guest has seen its variables, so it must not find them empty because somebody lost a host.
 #[test]
 fn what_a_vm_has_is_never_left_out() {
     let mut spec = props::example(Arch::X86_64);
-    for cap in [Cap::SmbiosIdentity, Cap::VmGenId] {
+    for cap in [Cap::PersistentNvram, Cap::SmbiosIdentity, Cap::VmGenId] {
         assert!(spec.has.contains(&cap));
         let without = [cap].into();
         let facts = props::facts::<FakeLower>(Arch::X86_64, FakeFacts { without });

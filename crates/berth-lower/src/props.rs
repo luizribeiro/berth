@@ -468,7 +468,15 @@ fn variations(spec: &ResolvedVmSpec, cpu: &str) -> Vec<Variation> {
                 spec.cpu_model = CpuModel::Named(cpu.to_owned())
             }),
         ),
-        ("nvram", host, with(spec, |spec| spec.nvram = other)),
+        (
+            "nvram",
+            host,
+            with(spec, |spec| {
+                if spec.has.contains(&Cap::PersistentNvram) {
+                    spec.nvram = other;
+                }
+            }),
+        ),
         ("seed", both, with(spec, |spec| spec.seed = None)),
         ("disks", both, with(spec, |spec| drop(spec.disks.pop()))),
         (
@@ -501,7 +509,8 @@ fn variations(spec: &ResolvedVmSpec, cpu: &str) -> Vec<Variation> {
             host,
             forward(&|forward| forward.guest_port = 23),
         ),
-        // A backend that gives a VM more than it had changes its hardware.
+        // A backend that gives a VM more than it had changes its hardware. The guest finds out about
+        // its UEFI variables only at the next boot.
         ("has, without abi.smbios", vmm, without(Cap::SmbiosIdentity)),
         ("has, without identity.vmgenid", vmm, without(Cap::VmGenId)),
         (

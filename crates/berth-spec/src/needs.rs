@@ -1,7 +1,9 @@
 //! Which capabilities a spec asks for. Placement, the node and the backends all start from here.
 
+use std::collections::BTreeMap;
+
 use berth_caps::{Cap, Needs, Rejection};
-use berth_types::{Arch, DeviceSlot, MiB};
+use berth_types::{Arch, DeviceSlot, MiB, Name};
 
 use crate::{
     CpuModel, CpuSpec, DiskSource, DiskSpec, FieldError, FirmwareKind, FirmwareSpec, MemorySpec,
@@ -80,6 +82,11 @@ impl VmSpec {
             };
             add_disk(&mut needs, name.as_str(), boot_order.is_some(), is_overlay);
         }
+        if starts_from_image(disks) {
+            needs.wish(Cap::PersistentNvram, "firmware.kind");
+        } else {
+            needs.ask(Cap::PersistentNvram, "firmware.kind");
+        }
         for (name, nic) in nics {
             let NicSpec {
                 // A choice among berth's own networks.
@@ -134,6 +141,9 @@ impl ResolvedVmSpec {
             cpu_model,
             firmware: *firmware,
         });
+        // Whether it is more than that follows from where the disks come from, which nobody sees here
+        // any more. `has` knows it.
+        needs.wish(Cap::PersistentNvram, "firmware.kind");
         for disk in disks {
             let ResolvedDisk {
                 slot,
@@ -183,10 +193,7 @@ fn hardware(hardware: &Hardware<'_>) -> Needs {
         ..Needs::default()
     };
     match hardware.firmware {
-        FirmwareKind::Uefi => {
-            needs.ask(Cap::BootUefi, "firmware.kind");
-            needs.ask(Cap::PersistentNvram, "firmware.kind");
-        }
+        FirmwareKind::Uefi => needs.ask(Cap::BootUefi, "firmware.kind"),
     }
     // A guest that never had one does well without: its system makes up a machine ID, and binds nothing
     // to what is not there. It must only never lose it.
@@ -205,6 +212,25 @@ fn hardware(hardware: &Hardware<'_>) -> Needs {
         }
     }
     needs
+}
+
+/// A system from an image finds the UEFI variables empty when it boots first, so it can at every other
+/// boot too: firmware then looks for the loader where removable media have it. What somebody installed
+/// may be known only to a variable, and it can be on any volume. On a blank disk next to an image is
+/// most likely data, unless the VM is to boot from it. An image that nobody can write to is the
+/// installer.
+fn starts_from_image(disks: &BTreeMap<Name, DiskSpec>) -> bool {
+    let has_order = disks.values().any(|disk| disk.boot_order.is_some());
+    let boots = |disk: &&DiskSpec| !disk.read_only && disk.boot_order.is_some() == has_order;
+    let mut from_image = false;
+    for disk in disks.values().filter(boots) {
+        match disk.source {
+            DiskSource::Image(_) => from_image = true,
+            DiskSource::Blank if !has_order => {}
+            DiskSource::Blank | DiskSource::Volume(_) => return false,
+        }
+    }
+    from_image
 }
 
 fn add_disk(needs: &mut Needs, name: &str, ordered: bool, is_overlay: bool) {
@@ -233,11 +259,11 @@ fn name_of(slot: &DeviceSlot) -> &str {
 mod tests {
     use std::collections::BTreeSet;
 
-    use serde_json::json;
+    use serde_json::{Value, json};
 
     use super::*;
 
-    fn needs(spec: serde_json::Value) -> Needs {
+    fn needs(spec: Value) -> Needs {
         serde_json::from_value::<VmSpec>(spec).unwrap().needs()
     }
 
@@ -301,5 +327,39 @@ mod tests {
         let image = json!({ "source": { "image": "debian13" } });
         let needs = needs(json!({ "disks": { "root": image } }));
         assert_eq!(needs.caps[&Cap::DiskOverlay], "disks.root.source");
+    }
+
+    #[test]
+    fn only_a_system_that_somebody_installs_needs_uefi_variables_that_stay() {
+        let blank = json!({ "source": "blank" });
+        let image = json!({ "source": { "image": "debian13" } });
+        let installer = json!({ "source": { "image": "installer" }, "readOnly": true });
+        let volume = json!({ "source": { "volume": "old" } });
+        let order = |mut disk: Value, order: u8| {
+            disk["bootOrder"] = order.into();
+            disk
+        };
+        for (disks, is_needed) in [
+            (json!({}), true),
+            (json!({ "root": blank }), true),
+            (json!({ "root": blank, "cd": installer }), true),
+            (json!({ "root": volume }), true),
+            (json!({ "root": volume, "tools": image }), true),
+            (
+                json!({ "root": order(blank.clone(), 2), "cd": order(image.clone(), 1) }),
+                true,
+            ),
+            (json!({ "root": image }), false),
+            (json!({ "root": image, "data": blank }), false),
+            (
+                json!({ "root": order(image.clone(), 1), "data": volume }),
+                false,
+            ),
+        ] {
+            let needs = needs(json!({ "disks": disks }));
+            let (needed, wished) = (&needs.caps, &needs.wishes);
+            assert_eq!(needed.contains_key(&Cap::PersistentNvram), is_needed);
+            assert_eq!(wished.contains_key(&Cap::PersistentNvram), !is_needed);
+        }
     }
 }

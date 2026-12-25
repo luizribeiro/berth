@@ -75,7 +75,8 @@ caps! {
     BootUefi => "boot.uefi" [], "The guest boots through UEFI firmware.",
         lacks "cannot boot a guest through UEFI firmware", instead None;
     PersistentNvram => "nvram.persistent" [BootUefi], "UEFI variables survive a restart.",
-        lacks "forgets the UEFI variables of a guest when it stops", instead None;
+        lacks "forgets the UEFI variables of a guest when it stops",
+        instead Some("a VM that boots only from a writable disk with an image can do without them");
     DirectKernel => "boot.direct-kernel" [], "The VMM loads a kernel without firmware.",
         lacks "cannot load a kernel without firmware", instead None;
     SerialConsole => "console.serial" [], "A serial console the host can read and write.",
