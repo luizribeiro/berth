@@ -42,13 +42,13 @@ jobs:
         run: |
           shopt -s nullglob extglob
           tests=(nix/tests/*.nix) tests=("${tests[@]##*/}")
-          vm=${tests[*]%.nix}
+          vm=$(jq --null-input --compact-output '$ARGS.positional' --args -- "${tests[@]%.nix}")
           dist=$(grep -o '^dist-check' justfile || true)
           # A crate with nothing but its main.rs has no cases yet.
           cases=(crates/berth-conformance/src/!(main).rs)
           conformance=${cases:+fake qemu}
           printf '%s\n' "conformance=$conformance" "vm=$vm" "dist=$dist" >> "$GITHUB_OUTPUT"
-          echo "Conformance: ${conformance:-none yet}. VM tests: ${vm:-none yet}. Release checks: ${dist:-none yet}." >> "$GITHUB_STEP_SUMMARY"
+          echo "Conformance: ${conformance:-none yet}. VM tests: $vm. Release checks: ${dist:-none yet}." >> "$GITHUB_STEP_SUMMARY"
 
   lint:
     runs-on: ubuntu-26.04
@@ -116,7 +116,11 @@ jobs:
 
   vm:
     needs: plan
-    if: needs.plan.outputs.vm != ''
+    if: needs.plan.outputs.vm != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        test: ${{ fromJSON(needs.plan.outputs.vm) }}
     runs-on: ubuntu-26.04
     timeout-minutes: 90
     steps:
@@ -124,9 +128,9 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           store: true
-      - run: .github/each 'just vm' $VM_TESTS
+      - run: just vm "$VM_TEST"
         env:
-          VM_TESTS: ${{ needs.plan.outputs.vm }}
+          VM_TEST: ${{ matrix.test }}
 
   macos:
     runs-on: macos-26
