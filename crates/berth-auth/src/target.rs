@@ -192,6 +192,18 @@ impl Target {
         }
     }
 
+    /// A grant whose project is not known. Rights on one project do not cover it.
+    pub fn missing_grant(name: Option<Name>) -> Self {
+        Self {
+            object: name.map(|name| ObjectRef::Policy {
+                kind: PolicyKind::Grant,
+                name,
+            }),
+            ..Self::new(TargetKind::Grant, ScopePath::Access)
+        }
+        .covered(&Nodes::new())
+    }
+
     fn in_project(kind: TargetKind, project: Name) -> Self {
         Self {
             project: Some(project.clone()),

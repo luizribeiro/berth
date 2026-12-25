@@ -3,9 +3,9 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Demand, GUEST_GRANTABLE, GrantEntry, Nodes, ObjectRef, OwnerLink, Policy, PolicyKind,
-    Principal, Privilege, PrivilegeSet, ScopePath, SignerId, Target, TargetKind, VmClassTag,
-    WorkloadId, guards_manager, rights::Rights,
+    Creator, Demand, GUEST_GRANTABLE, GrantEntry, Nodes, ObjectRef, OwnerLink, Policy, PolicyKind,
+    Principal, Privilege, PrivilegeSet, ScopePath, SignerId, Subject, Target, TargetKind,
+    VmClassTag, WorkloadId, guards_manager, rights::Rights,
 };
 
 /// Whether a guest may call an operation at all.
@@ -274,6 +274,33 @@ pub fn authorize_open(
         who => Rights::of(cx, who)?,
     };
     Ok(permit(op, principal, target, AllowReason::AnyPrincipal))
+}
+
+/// Decides about `noderpc.lease`, with which a node asks the home node for capacity in the name of a
+/// guest. It is the only operation between nodes that is about somebody else, so it takes both:
+/// `via` signed the request, and may speak for no guest but its own.
+pub fn authorize_lease(
+    cx: &AuthContext<'_>,
+    via: NodeId,
+    who: &WorkloadId,
+    grant: Option<&Name>,
+) -> Result<Permit, Denied> {
+    if !cx.nodes.contains_key(&via) {
+        return Err(unknown_node());
+    }
+    if !who.is_consistent() || who.node != via {
+        return Err(Denied::new(
+            DenyCode::NotSelf,
+            "the node does not run the VM that it speaks for",
+        ));
+    }
+    let (name, grant) = grant_of(cx, who, grant)?;
+    let target = Target::grant(name.clone(), grant.entry.spec.project.clone());
+    let reason = AllowReason::Grant {
+        grant: name.clone(),
+    };
+    let principal = Principal::Workload(who.clone());
+    Ok(permit("noderpc.lease", &principal, &target, reason))
 }
 
 fn permit(op: &'static str, principal: &Principal, target: &Target, reason: AllowReason) -> Permit {
@@ -624,6 +651,16 @@ pub fn effective(cx: &AuthContext<'_>, who: &Principal, path: &ScopePath) -> Pri
     effective_on(cx, who, &Target::at(path, cx.nodes))
 }
 
+/// What somebody else may do at a path, whichever credential they use. Fails if they do not exist.
+pub fn effective_of(
+    cx: &AuthContext<'_>,
+    who: &Subject,
+    path: &ScopePath,
+) -> Result<PrivilegeSet, Denied> {
+    let rights = Rights::of_creator(cx, &Creator::Subject(who.clone()))?;
+    Ok(rights.on(cx, &Target::at(path, cx.nodes)))
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;
@@ -819,6 +856,72 @@ mod tests {
             assert_eq!(ask(&who, &foreign), Err(denied));
         }
         assert!(ask(&on_device("alice"), &missing).is_ok());
+    }
+
+    /// The same for the names of grants. Rights in some project do not show which ones exist.
+    #[test]
+    fn a_grant_of_another_project_looks_like_none() {
+        let world = World::new();
+        let ask = |of: &str, target: &Target| {
+            let request = AccessRequest {
+                op: "grant.get",
+                privilege: Privilege::GrantRead,
+                guest: GuestExposure::Never,
+                principal: &on_device(of),
+                target,
+                uses: &[],
+                demand: None,
+                grant: None,
+                manager: None,
+            };
+            authorize(&world.cx(), &request)
+        };
+        let foreign = Target::grant(name("ci"), name("yard"));
+        let missing = Target::missing_grant(Some(name("ci")));
+        let denied = ask("bob", &missing).unwrap_err();
+        assert_eq!(ask("bob", &foreign), Err(denied));
+        assert!(ask("bob", &Target::grant(name("ci"), name("lab"))).is_ok());
+        assert!(ask("alice", &missing).is_ok());
+    }
+
+    #[test]
+    fn a_node_asks_for_capacity_for_its_own_guests_only() {
+        let world = World::new();
+        let ask = |via, links: &[(u8, u8)]| {
+            let permit = authorize_lease(&world.cx(), node(via), &guest(links), None);
+            permit.map_err(|denied| denied.code)
+        };
+        let permit = ask(1, &[(1, 1)]).unwrap();
+        assert!(permit.require("noderpc.lease").is_ok());
+        assert_eq!(permit.principal(), Some(&parent()));
+        assert_eq!(permit.target().project, Some(name("lab")));
+
+        assert_eq!(ask(2, &[(1, 1)]), Err(DenyCode::NotSelf));
+        assert_eq!(ask(9, &[(1, 9)]), Err(DenyCode::Revoked));
+        assert_eq!(ask(2, &[(7, 2)]), Err(DenyCode::NoGrant));
+        let mut forged = guest(&[(1, 1)]);
+        forged.node = node(2);
+        let forged = authorize_lease(&world.cx(), node(2), &forged, None);
+        assert_eq!(forged.unwrap_err().code, DenyCode::NotSelf);
+    }
+
+    #[test]
+    fn what_somebody_else_may_do_is_what_they_get() {
+        let world = World::new();
+        let lab = ScopePath::Project(name("lab"));
+        for who in ["alice", "bob", "eve"] {
+            let own = effective(&world.cx(), &on_device(who), &lab);
+            assert_eq!(
+                effective_of(&world.cx(), &user(who), &lab),
+                Ok(own),
+                "{who}"
+            );
+        }
+        let ci = Subject::Token(name("ci"));
+        assert!(!effective_of(&world.cx(), &ci, &lab).unwrap().is_empty());
+        for nobody in [user("mallory"), Subject::Token(name("cd"))] {
+            assert!(effective_of(&world.cx(), &nobody, &lab).is_err());
+        }
     }
 
     #[test]

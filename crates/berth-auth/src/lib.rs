@@ -23,7 +23,8 @@ mod vectors;
 
 pub use authorize::{
     AccessRequest, AllowReason, AuthContext, Denied, DenyCode, GuestExposure, Permit,
-    SystemAuthority, SystemTask, Use, authorize, authorize_open, effective, effective_on, grant_of,
+    SystemAuthority, SystemTask, Use, authorize, authorize_lease, authorize_open, effective,
+    effective_of, effective_on, grant_of,
 };
 pub use ceilings::{Ceilings, NodeCeiling};
 pub use demand::{DelegateSpec, Demand};
