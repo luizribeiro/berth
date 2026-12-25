@@ -1,0 +1,20 @@
+--- a/vhost-device-vsock/src/vsock_conn.rs
++++ b/vhost-device-vsock/src/vsock_conn.rs
+@@ -164,7 +164,16 @@
+                     .subslice(0, max_read_len)
+                     .expect("subslicing should work since length was checked");
+                 // Read data from the stream directly into the buffer
+-                if let Ok(read_cnt) = self.stream.read_volatile(&mut buf) {
++                let read = match self.stream.read_volatile(&mut buf) {
++                    // The application on the host closed its end before it had read everything.
++                    Err(vm_memory::VolatileMemoryError::IOError(err))
++                        if err.kind() == std::io::ErrorKind::ConnectionReset =>
++                    {
++                        Ok(0)
++                    }
++                    read => read,
++                };
++                if let Ok(read_cnt) = read {
+                     if read_cnt == 0 {
+                         // If no data was read then the stream was closed down unexpectedly.
+                         // Send a shutdown packet to the guest-side application.

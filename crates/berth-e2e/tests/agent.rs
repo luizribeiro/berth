@@ -515,6 +515,24 @@ async fn a_terminal_is_resized_and_interrupted() {
 
 #[tokio::test]
 #[ignore = "e2e"]
+async fn a_command_ends_when_the_host_hangs_up() {
+    let guest = Guest::boot().await;
+    // One host has read everything, the other has output waiting that it will never read.
+    for (pid, output) in [("/run/quiet", "sleep 600"), ("/run/loud", "yes")] {
+        let script = format!("echo $$ >{pid}; echo begins; exec {output}");
+        let mut command = guest.exec(&command(&script)).await;
+        command.read_until("begins").await;
+        drop(command);
+        let ended = format!("! kill -0 $(cat {pid})");
+        wait_for(output, async || {
+            (guest.sh(&ended).await.code == Some(0)).then_some(())
+        })
+        .await;
+    }
+}
+
+#[tokio::test]
+#[ignore = "e2e"]
 async fn ports_and_the_hosts_api_are_reached_without_a_network_card() {
     let guest = Guest::boot().await;
     assert_eq!(guest.ok("ls /sys/class/net").await, "lo");

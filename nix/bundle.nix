@@ -23,6 +23,8 @@
         patches = (old.patches or [ ]) ++ [
           # Whoever dials while the guest starts would end the helper's work for this VM.
           ./patches/vhost-device-vsock-early-dials.patch
+          # The guest would not hear that a host has hung up that had more to read.
+          ./patches/vhost-device-vsock-hangups.patch
         ];
         # They need the kernel module vsock_loopback, which a builder may not have.
         checkFlags = (old.checkFlags or [ ]) ++ [
