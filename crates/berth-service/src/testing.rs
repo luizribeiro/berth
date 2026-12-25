@@ -521,16 +521,23 @@ impl FleetService for TestFleet {
     }
 }
 
-/// Puts every VM on this node, after it has checked the evidence like another node would.
+/// Says that a VM fits on every node with the labels that it needs, and puts it on this one after it
+/// has checked the evidence like another node would.
 pub struct TestPlacement(pub Deps);
 
 #[async_trait]
 impl PlacementService for TestPlacement {
-    async fn plan(&self, permit: &Permit, _request: PlanRequest) -> Result<PlanReply, Problem> {
+    async fn plan(&self, permit: &Permit, request: PlanRequest) -> Result<PlanReply, Problem> {
         permit.require("placement.plan")?;
-        let node = ScoredNode {
-            node: self.0.node.id,
-            name: self.0.node.name.clone(),
+        let roster = self.0.late.fleet()?.roster();
+        let labels = &request.spec.placement.require.node_labels;
+        let has_labels = |node: &&NodeRecord| {
+            let mut labels = labels.0.iter();
+            labels.all(|(name, value)| node.labels.0.get(name) == Some(value))
+        };
+        let fits = |node: &NodeRecord| ScoredNode {
+            node: node.id,
+            name: node.name.clone(),
             total: 0,
             headroom: 0,
             cached: 0,
@@ -540,7 +547,7 @@ impl PlacementService for TestPlacement {
         };
         Ok(PlanReply {
             decision: Decision {
-                chosen: vec![node],
+                chosen: roster.nodes().filter(has_labels).map(fits).collect(),
                 rejected: Vec::new(),
             },
             pins: [].into(),

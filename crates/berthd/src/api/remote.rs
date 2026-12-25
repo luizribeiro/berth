@@ -169,7 +169,7 @@ impl Call {
         is_from: impl Fn(&T, NodeId) -> bool,
     ) -> Result<Vec<UnreachableNode>, Problem> {
         let caller = self.caller()?;
-        if local || caller.local_only || self.is_alone()? {
+        if local || caller.local_only || self.asks_no_others()? {
             return Ok(Vec::new());
         }
         let fleet = self.deps().late.fleet()?;
@@ -197,6 +197,7 @@ impl Call {
             },
         };
         let replies = fleet.fanout(self.path_and_query(), on_behalf).await?;
+        let reach = self.guest_reach()?;
         let mut unreachable = Vec::new();
         for reply in replies {
             let list = reply.reply.and_then(|list| {
@@ -211,6 +212,7 @@ impl Call {
                     let own = list.items.into_iter();
                     items.extend(own.filter(|item| is_from(item, reply.node)));
                 }
+                Err(_) if (reach.as_ref()).is_some_and(|nodes| !nodes.contains(&reply.node)) => {}
                 Err(problem) => unreachable.push(UnreachableNode {
                     id: reply.node,
                     name: reply.name,

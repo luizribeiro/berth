@@ -2,14 +2,15 @@
 
 use std::time::Duration;
 
-use berth_api::{ProblemCode, Verdict, Vm, VmCreated, ops};
+use berth_api::{List, PlanReply, Problem, ProblemCode, Verdict, Vm, VmCreated, ops};
 use berth_auth::DenyCode;
+use berth_service::FanoutReply;
 use berth_transport::PeerIdentity;
 use http::StatusCode;
 use serde_json::{Value, json};
 use tokio::time::{Instant, sleep};
 
-use crate::world::{Answer, World, code, request, root};
+use crate::world::{Answer, World, code, name, request, root};
 
 /// Fits the grant that [`granted`] makes.
 fn child(called: &str) -> Value {
@@ -20,18 +21,26 @@ fn child(called: &str) -> Value {
 
 /// A VM that may have one child at a time.
 async fn granted(world: &World) -> PeerIdentity {
+    granted_on(world, json!("any")).await
+}
+
+async fn granted_on(world: &World, nodes: Value) -> PeerIdentity {
     let web = world.vm("web").await;
+    grant(world, &web, nodes).await;
+    world.guest_is(&web).await
+}
+
+async fn grant(world: &World, to: &Vm, nodes: Value) {
     let grant = json!({ "spec": {
-        "project": "lab", "bind": [web.metadata.id], "privileges": ["vm.create", "vm.delete"],
+        "project": "lab", "bind": [to.metadata.id], "privileges": ["vm.create", "vm.delete"],
         "ceilings": {
             "maxVms": 1, "totalVcpus": 1, "totalMemory": 128, "vmVcpus": 1, "vmMemory": 128,
-            "maxTtlSeconds": 60, "maxDepth": 2, "nodes": "any",
+            "maxTtlSeconds": 60, "maxDepth": 2, "nodes": nodes,
         },
     } });
     let put = request("PUT", "/v1/access/grants/agents", &grant);
     let put = world.send(root(), put).await;
     assert!(put.status.is_success(), "{}", put.body);
-    world.guest_is(&web).await
 }
 
 async fn create(world: &World, guest: PeerIdentity, body: &Value) -> Answer {
@@ -107,6 +116,74 @@ async fn a_guest_cannot_leave_disks_behind() {
     // Whoever is no guest answers for the space.
     let deleted = world.send(root(), request("DELETE", &path, &Value::Null));
     assert!(deleted.await.status.is_success());
+}
+
+/// The VM would fit on another node as well, and nobody who only asks for one says where.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_guest_gets_vms_where_its_grant_lets_it() {
+    let world = World::with_ledger().await;
+    let guest = granted_on(&world, json!("host")).await;
+    let mut plan = child("any");
+    plan.as_object_mut().unwrap().remove("name");
+    let planned = world.send(guest, request("POST", "/v1/placement/plan", &plan));
+    let planned = planned.await;
+    assert_eq!(planned.status, StatusCode::OK, "{}", planned.body);
+    let planned: PlanReply = serde_json::from_value(planned.body).unwrap();
+    let chosen: Vec<_> = (planned.decision.chosen.iter())
+        .map(|node| node.node)
+        .collect();
+    assert_eq!(chosen, [world.me()]);
+
+    let mut fussy = child("fussy");
+    fussy["spec"]["placement"] = json!({ "require": { "nodeLabels": { "disk": "tape" } } });
+    let refused = create(&world, guest, &fussy).await;
+    assert_eq!(code(&refused.body), Some(ProblemCode::NoCapacity));
+    // Nothing is held for a VM that fits nowhere, or the grant would be used up.
+    created(&world, guest, "first").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_guest_hears_of_no_node_that_its_grant_does_not_name() {
+    let world = World::with_ledger().await;
+    let list = async |who| {
+        world.fleet.asked.lock().unwrap().clear();
+        world.fleet.replies.lock().unwrap().push(FanoutReply {
+            node: world.attic,
+            name: name("attic"),
+            reply: Err(Problem::new(ProblemCode::Unreachable, "no answer in time")),
+        });
+        let answer = world
+            .send(who, request("GET", "/v1/vms", &Value::Null))
+            .await;
+        assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
+        let list: List<Vm> = serde_json::from_value(answer.body).unwrap();
+        world.fleet.replies.lock().unwrap().clear();
+        let asked = world.fleet.asked.lock().unwrap().len();
+        (asked, list.unreachable.len())
+    };
+    let web = world.vm("web").await;
+    let guest = world.guest_is(&web).await;
+    // It may have VMs elsewhere from the time when its grant named more nodes.
+    for (nodes, heard) in [
+        (json!("any"), 1),
+        (json!("host"), 0),
+        (json!({ "named": [] }), 0),
+    ] {
+        grant(&world, &web, nodes).await;
+        assert_eq!(list(guest).await, (1, heard));
+    }
+    assert_eq!(list(root()).await, (1, 1));
+    let delete = async || {
+        let delete = request("DELETE", "/v1/access/grants/agents", &Value::Null);
+        assert!(world.send(root(), delete).await.status.is_success());
+    };
+    delete().await;
+    assert_eq!(list(guest).await, (0, 0));
+    let nobody = "/v1/vms/01900000-0000-7000-8000-000000000000";
+    world.fleet.silent.send_replace(true);
+    let refused = world.send(guest, request("GET", nobody, &Value::Null));
+    assert_eq!(refused.await.status, StatusCode::FORBIDDEN);
+    world.fleet.silent.send_replace(false);
 }
 
 /// How full the nodes are is not for everybody who may talk to berth.

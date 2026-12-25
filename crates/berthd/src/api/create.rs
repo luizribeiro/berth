@@ -6,10 +6,10 @@ use berth_api::{
     CreateVm, NoPath, NoQuery, PlanReply, PlanRequest, Problem, ProblemCode, VmCreated, ops,
 };
 use berth_auth::{
-    BodyDigest, Denied, DenyCode, Lease, MAX_PROOF_LIFETIME, NodeCeiling, Permit, Privilege,
-    RequestProof, RequestTarget, Signed, SignerId, Target, WorkloadId, grant_of, headers_digest,
+    BodyDigest, Denied, DenyCode, Lease, MAX_PROOF_LIFETIME, Permit, Privilege, RequestProof,
+    RequestTarget, Signed, SignerId, Target, WorkloadId, grant_of, headers_digest,
 };
-use berth_fleet_core::CallerEvidence;
+use berth_fleet_core::{CallerEvidence, Decision};
 use berth_service::{Ask, Needs, UNKNOWN_IMAGE, projects::unknown, settings};
 use berth_spec::{CompleteSpec, Completed, DiskSource, ImageRef, PlacementTarget, VmSpec};
 use berth_types::{Blake3, GiB, Labels, Name, NodeId, Sha256, UnixMillis, VmId, VolumeRef};
@@ -35,16 +35,10 @@ impl Call {
     /// Every node on which the VM may run, before anybody asks whether it can.
     fn eligible(&self, spec: &VmSpec) -> Result<Vec<NodeId>, Problem> {
         let nodes = self.deps().late.fleet()?.node_facts();
-        let roster = self.roster()?;
-        let ceiling = self.guest()?.and_then(|who| {
-            let (_, grant) = grant_of(&self.context(&roster), who, None).ok()?;
-            Some((who.node, grant.entry.spec.ceilings.nodes.clone()))
-        });
-        let within = nodes.values().filter(|node| match &ceiling {
-            None | Some((_, NodeCeiling::Any)) => true,
-            Some((host, NodeCeiling::Host)) => node.id == *host,
-            Some((_, NodeCeiling::Named(names))) => names.contains(&node.name),
-        });
+        let reach = self.guest_reach()?;
+        let within = nodes
+            .values()
+            .filter(|node| (reach.as_ref()).is_none_or(|nodes| nodes.contains(&node.id)));
         let wanted = within.filter(|node| match &spec.placement.target {
             PlacementTarget::Auto => true,
             PlacementTarget::Node(name) => node.name == *name,
@@ -163,7 +157,15 @@ impl Call {
             project: create.project.clone(),
             spec: create.spec.clone(),
         };
-        self.deps().late.placement()?.plan(&permit, request).await
+        let mut plan = self.deps().late.placement()?.plan(&permit, request).await?;
+        if self.guest()?.is_some() {
+            // Placement knows nothing of grants.
+            let eligible = self.eligible(&create.spec)?;
+            let Decision { chosen, rejected } = &mut plan.decision;
+            chosen.retain(|node| eligible.contains(&node.node));
+            rejected.retain(|node| eligible.contains(&node.node));
+        }
+        Ok(plan)
     }
 
     /// Sets capacity aside for a guest that wants a VM. Only the home node knows whether there is any

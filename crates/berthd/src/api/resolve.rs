@@ -1,10 +1,14 @@
 //! Finds what a request is about, and the node that has to answer.
 
+use std::collections::BTreeSet;
+
 use berth_api::{
     NodePath, OpScope, OperationPath, OperationQuery, Problem, ProblemCode, VmPath,
     ops::{NODE_SETTINGS_PUT, OPERATION_GET, VM_PUT},
 };
-use berth_auth::{NodeRef, PolicyKind, Privilege, ScopePath, Signed, Target};
+use berth_auth::{
+    NodeCeiling, NodeRef, PolicyKind, Privilege, ScopePath, Signed, Target, grant_of,
+};
 use berth_fleet_core::VmRecord;
 use berth_service::{any_image, own_record};
 use berth_spec::ImageRef;
@@ -36,9 +40,42 @@ impl Call {
         Ok(project.transpose()?.unwrap_or_else(Name::default_project))
     }
 
-    /// Whether this node is the whole fleet.
-    pub fn is_alone(&self) -> Result<bool, Problem> {
-        Ok(self.roster()?.facts().len() == 1)
+    /// What each live grant of a guest says about nodes. `None` for everybody who is not a guest.
+    fn node_ceilings(&self) -> Result<Option<Vec<NodeCeiling>>, Problem> {
+        let Some(who) = self.guest()? else {
+            return Ok(None);
+        };
+        let roster = self.roster()?;
+        let context = self.context(&roster);
+        let grants = roster.policy().grants.keys();
+        let live = grants.filter_map(|name| grant_of(&context, who, Some(name)).ok());
+        let ceilings = live.map(|(_, grant)| grant.entry.spec.ceilings.nodes.clone());
+        Ok(Some(ceilings.collect()))
+    }
+
+    /// The nodes on which a guest may make VMs, and which it may therefore hear of. `None` for
+    /// everybody who is not a guest.
+    pub fn guest_reach(&self) -> Result<Option<BTreeSet<NodeId>>, Problem> {
+        let (Some(who), Some(ceilings)) = (self.guest()?, self.node_ceilings()?) else {
+            return Ok(None);
+        };
+        let nodes = self.deps().late.fleet()?.node_facts();
+        let within = nodes.values().filter(|node| {
+            ceilings.iter().any(|ceiling| match ceiling {
+                NodeCeiling::Any => true,
+                NodeCeiling::Host => node.id == who.node,
+                NodeCeiling::Named(names) => names.contains(&node.name),
+            })
+        });
+        Ok(Some(within.map(|node| node.id).collect()))
+    }
+
+    /// Whether no other node can have anything for the caller: this one is the whole fleet, or the
+    /// caller is a guest without a grant, which has no rights over any VM.
+    pub fn asks_no_others(&self) -> Result<bool, Problem> {
+        let is_alone = self.roster()?.facts().len() == 1;
+        let grants = self.node_ceilings()?;
+        Ok(is_alone || grants.is_some_and(|grants| grants.is_empty()))
     }
 
     /// The operation table says what decides about the node.
@@ -124,7 +161,7 @@ impl Call {
             Err(problem) => problem,
         };
         let passed_on = self.caller()?.via.is_some();
-        if problem.code != ProblemCode::NotFound || passed_on || self.is_alone()? {
+        if problem.code != ProblemCode::NotFound || passed_on || self.asks_no_others()? {
             return Err(self.hide(problem, &self.missing_vm(vm, &project)).await);
         }
         let elsewhere = match (vm, self.manager()?) {
@@ -170,7 +207,7 @@ impl Call {
                 own.map(|signed| (target, signed))
                     .ok_or_else(|| Problem::new(ProblemCode::NotFound, "the VM is being created"))
             }
-            Err(problem) if problem.code == ProblemCode::NotFound && !self.is_alone()? => {
+            Err(problem) if problem.code == ProblemCode::NotFound && !self.asks_no_others()? => {
                 match late.fleet()?.locate(vm, &project).await {
                     Ok(signed) => (self.record(&signed)).map(|record| (target_of(&record), signed)),
                     Err(problem) => Err(problem),
