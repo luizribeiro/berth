@@ -3,6 +3,7 @@
 mod app;
 mod exit;
 mod history;
+mod image;
 mod object;
 mod output;
 mod parse;
@@ -73,6 +74,9 @@ enum Command {
     /// Run disposable VMs.
     #[command(subcommand)]
     Sandbox(sandbox::Command),
+    /// Manage the images that disks start from.
+    #[command(subcommand)]
+    Image(image::Command),
     /// Manage disks that outlive a VM.
     #[command(subcommand)]
     Volume(volume::Command),
@@ -112,6 +116,7 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
     let result = match cli.command {
         Command::Vm(command) => vm::run(&app, command).await,
         Command::Sandbox(command) => sandbox::run(&app, command).await,
+        Command::Image(command) => image::run(&app, command).await,
         Command::Volume(command) => volume::run(&app, command).await,
         Command::Storage(command) => storage::run(&app, command).await,
         Command::Op(command) => history::operations(&app, command).await,

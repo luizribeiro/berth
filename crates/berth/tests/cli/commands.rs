@@ -9,7 +9,9 @@ use crate::{
 };
 
 /// Every command that calls the API and ends by itself, and the operation that it is for.
-fn commands() -> Vec<(Vec<String>, &'static str)> {
+fn commands(node: &Node) -> Vec<(Vec<String>, &'static str)> {
+    let image = node.write("debian.qcow2", "not really an image");
+    let digest = "a".repeat(64);
     let lines = [
         ("vm create web --image debian-13", "vm.create"),
         ("vm create --image debian-13 --dry-run", "placement.plan"),
@@ -26,6 +28,14 @@ fn commands() -> Vec<(Vec<String>, &'static str)> {
         ("vm unlock web", "vm.unlock"),
         ("sandbox run debian-13 --ttl 5m", "sandbox.run"),
         ("sandbox run debian-13 --dry-run", "placement.plan"),
+        ("image list", "image.list"),
+        ("image show debian-13", "image.get"),
+        (&format!("image import debian-13 {image}"), "image.import"),
+        (
+            &format!("image pull debian-13 https://example.org/a.raw --sha256 {digest}"),
+            "image.put",
+        ),
+        ("image delete debian-13", "image.delete"),
         ("volume list", "volume.list"),
         ("volume show data", "volume.get"),
         ("volume set data --size 20G", "volume.put"),
@@ -49,7 +59,7 @@ fn commands() -> Vec<(Vec<String>, &'static str)> {
 #[tokio::test(flavor = "multi_thread")]
 async fn every_command_works_and_its_json_parses() {
     let node = Node::start(everything);
-    for (args, op) in commands() {
+    for (args, op) in commands(&node) {
         let args: Vec<_> = args.iter().map(String::as_str).collect();
         let json = node.json(&args).await;
         assert!(json.is_object(), "{args:?}: {json}");

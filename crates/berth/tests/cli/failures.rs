@@ -102,6 +102,7 @@ async fn arguments_that_make_no_sense_are_not_sent() {
         &["vm", "exec", "web", "--tty", "sh"],
         &["vm", "exec", "web"],
         &["vm", "connect", "web", "0"],
+        &["image", "import", "debian", &secret],
     ] {
         node.fails(args, 2).await;
         assert!(node.seen().is_empty(), "{args:?}");

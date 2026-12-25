@@ -58,6 +58,18 @@ pub fn operation(state: &str) -> Value {
     })
 }
 
+fn image() -> Value {
+    resource(
+        "image",
+        "debian-13",
+        json!({ "sha256": DIGEST, "format": "qcow2" }),
+        json!({
+            "state": "ready", "node": NODE, "size": 1 << 20, "virtualSize": 1 << 30,
+            "importedAt": 1, "usedBy": [VM],
+        }),
+    )
+}
+
 fn plan() -> Value {
     json!({
         "decision": {
@@ -75,6 +87,7 @@ fn plan() -> Value {
 fn object(kind: &str) -> Option<Value> {
     Some(match kind {
         "vm" => vm(),
+        "image" => image(),
         "volume" => resource(
             kind,
             "data",
@@ -104,6 +117,7 @@ fn other(op: &str) -> Value {
             json!({ "vm": vm(), "operation": operation("succeeded") })
         }
         "vm.unlock" => vm(),
+        "image.import" => image(),
         "placement.plan" => plan(),
         "operation.list" => json!({ "items": [operation("running")] }),
         _ => panic!("no reply for {op}"),

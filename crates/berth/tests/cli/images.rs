@@ -1,0 +1,106 @@
+//! Images on their way to a node.
+
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use berth_api::ProblemCode;
+use berth_types::Sha256;
+use serde_json::{Value, json};
+
+use crate::{
+    replies::everything,
+    server::{Answer, Node, Seen, ok, problem},
+};
+
+const URL: &str = "https://example.org/debian.raw";
+
+fn pull(more: &[&'static str]) -> Vec<&'static str> {
+    let digest = crate::replies::DIGEST;
+    let args = ["image", "pull", "debian-13", URL, "--sha256", digest];
+    [&args[..], more].concat()
+}
+
+fn with_state(seen: &Seen, state: Value) -> Answer {
+    let Answer::Reply(200, body) = everything(seen) else {
+        panic!("{} has no object", seen.op.id);
+    };
+    let mut reply: Value = serde_json::from_slice(&body).unwrap();
+    let image = if seen.op.id == "image.put" {
+        &mut reply["object"]
+    } else {
+        &mut reply
+    };
+    image["status"]["state"] = state;
+    ok(&reply)
+}
+
+/// The image does not exist at first. Each later question gets the next state, and the last one
+/// stays.
+fn node(states: &'static [&'static str]) -> Node {
+    let asked = AtomicUsize::new(0);
+    Node::start(move |seen| match seen.op.id {
+        "image.put" => with_state(seen, json!("pending")),
+        "image.get" => {
+            let asked = asked.fetch_add(1, Ordering::Relaxed);
+            let Some(next) = asked.checked_sub(1) else {
+                return problem(ProblemCode::NotFound);
+            };
+            let state = states[next.min(states.len() - 1)];
+            with_state(seen, serde_json::from_str(state).unwrap())
+        }
+        _ => everything(seen),
+    })
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn pulling_waits_until_the_image_was_checked() {
+    let node = node(&[
+        r#"{ "downloading": { "received": 4096 } }"#,
+        r#""verifying""#,
+        r#""ready""#,
+    ]);
+    let image = node.json(&pull(&[])).await;
+    assert_eq!(image["status"]["state"], "ready");
+    let asked = node.seen();
+    let asked = asked.iter().filter(|seen| seen.op.id == "image.get");
+    assert_eq!(asked.count(), 4);
+    let spec = &node.last("image.put").json()["spec"];
+    assert_eq!(
+        (&spec["url"], &spec["format"]),
+        (&json!(URL), &json!("raw"))
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_download_that_fails_says_why() {
+    let node = node(&[r#"{ "failed": { "reason": "the digest is another one" } }"#]);
+    let error = node.fails(&pull(&[]), 1).await;
+    assert!(error.contains("the digest is another one"), "{error}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_download_that_takes_too_long_goes_on() {
+    let node = node(&[r#"{ "downloading": { "received": 1 } }"#]);
+    let error = node.fails(&pull(&["--timeout", "1s"]), 5).await;
+    assert!(error.contains("berth image show debian-13"), "{error}");
+    let left = node.json(&pull(&["--no-wait"])).await;
+    assert_eq!(left["status"]["state"], "pending");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_with_another_digest_is_not_sent() {
+    let node = Node::start(everything);
+    let file = node.write("debian.raw", "content");
+    let expected = Sha256::of(b"content").to_string();
+    let other = Sha256::of(b"something else").to_string();
+    let args = ["image", "import", "debian-13", &file, "--sha256"];
+    let error = node.fails(&[&args[..], &[&other]].concat(), 1).await;
+    assert!(
+        error.contains(&other) && error.contains(&expected),
+        "{error}"
+    );
+    assert!(node.seen().is_empty());
+    node.ok(&[&args[..], &[&expected]].concat()).await;
+    let sent = node.last("image.import");
+    assert_eq!(&*sent.body, b"content");
+    assert_eq!(sent.query("sha256"), Some(expected.as_str()));
+}
