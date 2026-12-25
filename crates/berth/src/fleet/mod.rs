@@ -2,6 +2,7 @@
 
 mod address;
 mod authority;
+mod home;
 mod init;
 mod invite;
 mod revoke;
@@ -54,6 +55,9 @@ pub enum Command {
     /// Manage the keys that decide who belongs to the fleet.
     #[command(subcommand)]
     Authority(authority::Command),
+    /// Manage the node that keeps the fleet's policy.
+    #[command(subcommand)]
+    Home(home::Command),
 }
 
 #[derive(Debug, clap::Subcommand)]
@@ -122,6 +126,7 @@ pub async fn run(app: &App, command: Command) -> anyhow::Result<()> {
         Command::Relay(command) => relay(app, command).await,
         Command::Revoke(options) => revoke::revoke(app, options).await,
         Command::Authority(command) => authority::run(app, command).await,
+        Command::Home(home::Command::Set(options)) => home::set(app, options).await,
     }
 }
 

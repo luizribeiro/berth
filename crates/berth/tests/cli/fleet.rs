@@ -449,6 +449,56 @@ async fn an_authority_is_replaced_and_its_removals_stay() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_new_home_drops_what_the_thief_did_and_keeps_the_removals() {
+    let home = Home::new(None);
+    let node = home.start();
+    node.ok(INIT).await;
+    let good = home.fleet().seq;
+    home.put_user(&name("mallory"));
+    home.push(RosterOp::RevokeKey { id: device_id(51) });
+    let after = good.to_string();
+    let args = ["fleet", "home", "set", "cellar", "--after", &after];
+
+    let output = node.berth(&[&args[..], &["--dry-run"]].concat()).await;
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(output.status.success(), "{stderr}");
+    assert!(stderr.contains("set the user mallory"), "{stderr}");
+    assert!(stderr.contains("(stays in force)"), "{stderr}");
+    assert!(
+        stderr.contains("only the node behind this socket"),
+        "{stderr}"
+    );
+    // Dropping changes is not something to do by accident.
+    let error = node.fails(&args, 2).await;
+    assert!(error.contains("--yes"), "{error}");
+    assert_eq!(home.fleet().home, node_id(HOME));
+
+    let moved = node.json(&[&args[..], &["--yes"]].concat()).await;
+    assert_eq!(moved["dropped"].as_array().unwrap().len(), 2);
+    assert_eq!(moved["head"]["seq"], good + 1);
+    let fleet = home.fleet();
+    assert_eq!(fleet.home, node_id(CELLAR));
+    assert!(home.is_buried(&Removed::Key(device_id(51))));
+    let page = home.page();
+    let chain = ChainStore::load(page.genesis, page.changes, page.tombstones, None).unwrap();
+    assert!(!chain.roster().policy().users.contains_key(&name("mallory")));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn without_a_thief_a_new_home_keeps_every_change() {
+    let home = Home::new(None);
+    let node = home.start();
+    node.ok(INIT).await;
+    let before = home.fleet().seq;
+    node.ok(&["fleet", "home", "set", "cellar"]).await;
+    let fleet = home.fleet();
+    assert_eq!((fleet.home, fleet.seq), (node_id(CELLAR), before + 1));
+    node.fails(&["fleet", "home", "set", "nobody"], 4).await;
+    let too_far = ["fleet", "home", "set", "attic", "--after", "99"];
+    node.fails(&too_far, 2).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_key_is_approved_before_it_is_sent() {
     let home = Home::new(None);
     let node = home.start();

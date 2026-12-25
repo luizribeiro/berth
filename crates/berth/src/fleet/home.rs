@@ -1,0 +1,279 @@
+use std::io::IsTerminal;
+
+use anyhow::{Context as _, bail};
+use berth_api::{AppendChange, RosterHead, UnreachableNode};
+use berth_auth::{NodeRef, Signed, SoftwareKey};
+use berth_fleet_core::{ChainStore, Change, Removed, Roster, RosterOp, Tombstone};
+use berth_types::{Name, NodeId};
+use serde::Serialize;
+
+use super::{Refusal, refusals, silent, survey};
+use crate::{
+    app::App,
+    exit::{not_found, usage},
+    keys::AuthorityOption,
+    output, parse,
+};
+
+#[derive(Debug, clap::Subcommand)]
+pub enum Command {
+    /// Make another node the home, also when the old one is lost or stolen.
+    Set(Set),
+}
+
+#[derive(Debug, clap::Args)]
+pub struct Set {
+    node: NodeRef,
+    /// The number of the last change that you trust. Later changes are dropped, for a home node
+    /// that somebody else had in their hands. Without this every change is kept that a node which
+    /// answers knows.
+    #[arg(long, value_name = "NUMBER")]
+    after: Option<u64>,
+    /// Drop the changes without asking.
+    #[arg(long)]
+    yes: bool,
+    /// Let devices, tokens and nodes back in whose removal is among the dropped changes.
+    #[arg(long, requires = "after")]
+    forget_removals: bool,
+    #[command(flatten)]
+    authority: AuthorityOption,
+    /// Show what would happen, and change nothing.
+    #[arg(long)]
+    dry_run: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Moved {
+    home: NodeId,
+    name: Name,
+    dropped: Vec<Dropped>,
+    /// Absent in a dry run.
+    head: Option<RosterHead>,
+    /// The nodes that nobody could ask for changes.
+    unreachable: Vec<UnreachableNode>,
+    refused: Vec<Refusal>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Dropped {
+    seq: u64,
+    at: String,
+    what: String,
+    /// Whether it removed something that stays removed.
+    removal_kept: bool,
+}
+
+/// What an authority has to sign. The removals have to be known before the changes that they were
+/// in disappear, so they go first.
+struct Plan {
+    dropped: Vec<Change>,
+    kept_removals: Vec<Removed>,
+    tombstones: Vec<AppendChange>,
+    transfer: Signed<Change>,
+}
+
+pub async fn set(app: &App, options: Set) -> anyhow::Result<()> {
+    let client = app.client().await?;
+    let survey = survey(&client).await?;
+    let roster = survey.chain.roster();
+    let node = find(roster, &options.node)?;
+    let name = roster.node(&node).map(|node| node.name.clone());
+    let name = name.context("the node is gone")?;
+    let key = options.authority.load(&app.contexts, roster)?;
+    let unreachable = silent(&survey);
+    if let Some(silent) = unreachable.iter().find(|silent| silent.id == node) {
+        bail!(
+            "{name} does not answer, so it cannot become the home: {}",
+            silent.reason
+        );
+    }
+    let plan = plan(
+        &survey.chain,
+        &key,
+        node,
+        options.after,
+        options.forget_removals,
+    )?;
+
+    let dropped: Vec<_> = (plan.dropped.iter())
+        .map(|change| Dropped {
+            seq: change.seq,
+            at: output::time(change.at),
+            what: describe(&change.op),
+            removal_kept: (change.op.removal())
+                .is_some_and(|removal| plan.kept_removals.contains(&removal)),
+        })
+        .collect();
+    if !app.is_json() || !dropped.is_empty() {
+        announce(&name, &dropped);
+    }
+    for node in &unreachable {
+        output::warn(format!(
+            "{} did not answer ({}); a change that only it knows is lost",
+            node.name, node.reason
+        ));
+    }
+    let mut head = None;
+    let mut refused = Vec::new();
+    if !options.dry_run {
+        if !dropped.is_empty() && !options.yes && !confirmed()? {
+            return Err(usage(
+                "nothing was changed; say --yes to drop these changes",
+            ));
+        }
+        let mut records = plan.tombstones;
+        records.push(AppendChange::Change(plan.transfer.clone()));
+        refused = refusals(&survey, &client.tell(&survey, None, &records).await?);
+        let settled = (client.settled(node, &plan.transfer, app.global.timeout)).await;
+        let chain = settled.with_context(|| {
+            format!(
+                "{name} does not say yet that it is the home; see `berth --via {name} fleet status`"
+            )
+        })?;
+        let (epoch, seq, digest) = chain.roster().head();
+        head = Some(RosterHead {
+            epoch,
+            seq,
+            head: digest,
+        });
+        if let Some(context) = client.context() {
+            app.contexts.refresh(&context.name, chain.roster())?;
+        }
+    }
+    let moved = Moved {
+        home: node,
+        name,
+        dropped,
+        head,
+        unreachable,
+        refused,
+    };
+    if app.is_json() {
+        return output::json(&moved);
+    }
+    let done = if options.dry_run {
+        "would become"
+    } else {
+        "is"
+    };
+    output::line(format!("{} {done} the home node", moved.name))
+}
+
+fn find(roster: &Roster, node: &NodeRef) -> anyhow::Result<NodeId> {
+    let found = roster.nodes().find(|known| match node {
+        NodeRef::Id(id) => known.id == *id,
+        NodeRef::Name(name) => known.name == *name,
+    });
+    let missing = || not_found(format!("the fleet has no node {node}"));
+    Ok(found.ok_or_else(missing)?.id)
+}
+
+fn plan(
+    chain: &ChainStore,
+    key: &SoftwareKey,
+    node: NodeId,
+    after: Option<u64>,
+    forget_removals: bool,
+) -> anyhow::Result<Plan> {
+    let (_, seq, _) = chain.roster().head();
+    let last_good = after.unwrap_or(seq);
+    if last_good > seq {
+        return Err(usage(format!("the last change has the number {seq}")));
+    }
+    let dropped = (chain.after(last_good).iter())
+        .map(Signed::peek_unverified)
+        .collect::<Result<Vec<_>, _>>()?;
+    let removals = dropped.iter().filter_map(|change| change.op.removal());
+    let removals: Vec<_> = removals.filter(|_| !forget_removals).collect();
+    let at = parse::now();
+    let mut after_burial = chain.clone();
+    let mut tombstones = Vec::new();
+    for what in &removals {
+        let tombstone = Tombstone {
+            fleet: chain.roster().fleet_id(),
+            what: *what,
+            at,
+        };
+        let tombstone = Signed::sign(&tombstone, key)?;
+        // Only new ones have to be told to anybody.
+        if after_burial.bury(tombstone.clone())? {
+            tombstones.push(AppendChange::Tombstone(tombstone));
+        }
+    }
+    let transfer = Signed::sign(&chain.transfer_home(node, last_good, at), key)?;
+    check(chain, last_good, &transfer).context("the fleet would not accept this")?;
+    Ok(Plan {
+        dropped,
+        kept_removals: removals,
+        tombstones,
+        transfer,
+    })
+}
+
+/// Follows the shortened chain as every node will, before anything irrevocable is sent.
+fn check(chain: &ChainStore, last_good: u64, transfer: &Signed<Change>) -> anyhow::Result<()> {
+    let kept = usize::try_from(last_good)?;
+    let mut shortened = ChainStore::load(
+        chain.genesis().clone(),
+        chain.changes()[..kept].to_vec(),
+        [],
+        None,
+    )?;
+    shortened.append(transfer.clone())?;
+    Ok(())
+}
+
+fn announce(name: &Name, dropped: &[Dropped]) {
+    if dropped.is_empty() {
+        output::note(format!(
+            "{name} becomes the home node, and every known change is kept"
+        ));
+        return;
+    }
+    output::note(format!(
+        "{name} becomes the home node, and these changes are dropped:"
+    ));
+    for change in dropped {
+        let kept = if change.removal_kept {
+            " (stays in force)"
+        } else {
+            ""
+        };
+        output::note(format!(
+            "  {}  {}  {}{kept}",
+            change.seq, change.at, change.what
+        ));
+    }
+}
+
+fn confirmed() -> anyhow::Result<bool> {
+    if !std::io::stdin().is_terminal() {
+        return Ok(false);
+    }
+    eprint!("Type yes to go on: ");
+    let mut answer = String::new();
+    std::io::stdin().read_line(&mut answer)?;
+    Ok(answer.trim() == "yes")
+}
+
+fn describe(op: &RosterOp) -> String {
+    match op {
+        RosterOp::AddAuthority { name, .. } => format!("add the authority {name}"),
+        RosterOp::RemoveAuthority { key } => format!("remove the authority {key}"),
+        RosterOp::TransferHome { node } => format!("make {node} the home"),
+        RosterOp::AddNode { record, .. } => format!("add the node {} {}", record.name, record.id),
+        RosterOp::AddKey { key, .. } => {
+            format!("add {} {} of {}", key.name, key.id(), key.owner.user())
+        }
+        RosterOp::RemoveNode { node } => format!("remove the node {node}"),
+        RosterOp::RevokeKey { id } => format!("revoke {id}"),
+        RosterOp::RevokeInvite { id } => format!("revoke the invite {id}"),
+        RosterOp::SetNode { name, .. } => format!("change the node {name}"),
+        RosterOp::SetRelay(relay) => format!("set the relay {}", relay.name),
+        RosterOp::DropRelay { name } => format!("remove the relay {name}"),
+        RosterOp::PutPolicy(object) => format!("set the {} {}", object.kind, object.name),
+        RosterOp::DeletePolicy { kind, name } => format!("delete the {kind} {name}"),
+    }
+}
