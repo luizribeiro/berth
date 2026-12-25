@@ -26,8 +26,9 @@ use crate::{
 };
 
 const LOCATE: Duration = Duration::from_secs(3);
-/// Long enough for a list, and short enough that one slow node does not spoil it.
-const FANOUT: Duration = Duration::from_secs(5);
+/// Long enough for a list or a look at a node that is far away, and short enough that one slow node
+/// does not spoil it.
+pub(crate) const FANOUT: Duration = Duration::from_secs(5);
 /// Some requests wait for an operation. A caller that hangs up ends them earlier.
 const FORWARD: Duration = Duration::from_secs(10 * 60);
 /// Until a stream opens. The stream itself has no limit.

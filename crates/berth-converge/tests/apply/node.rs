@@ -708,7 +708,8 @@ fn status(kind: &str, spec: &Value) -> Value {
         "storagePool" => json!({ "node": id(1), "total": 0, "used": 0, "free": 0 }),
         "node" => json!({
             "id": id(1), "home": true, "online": true, "arch": "x86_64", "kernel": "6.18",
-            "version": "0.1.0", "capacity": capacity, "free": capacity, "caps": [],
+            "version": "0.1.0", "capacity": capacity, "free": capacity, "cpu": null,
+            "virtualMachine": null, "offers": [],
             "isolation": "user", "guestReach": [], "outdated": false, "hostConfig": null,
             "os": null, "path": null, "lastSeen": null,
         }),

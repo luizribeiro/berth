@@ -22,8 +22,8 @@ use berth_service::*;
 use berth_spec::{CompleteSpec, ImageRef, VmPhase, spec_hash};
 use berth_transport::BoxIo;
 use berth_types::{
-    Blake3, Epoch, Generation, GiB, Incarnation, Labels, Name, OperationId, Origins, ReservationId,
-    Sha256, VmId, VmRef, VolumeRef,
+    Blake3, Epoch, Generation, GiB, Incarnation, Labels, Millis, Name, OperationId, Origins,
+    ReservationId, Sha256, VmId, VmRef, VolumeRef,
 };
 use tokio::sync::mpsc;
 
@@ -65,6 +65,8 @@ fn offer() -> Offer {
 pub struct State {
     /// Another release of berth says other things about its node.
     pub speaks: Option<fn(&mut serde_json::Value)>,
+    /// How far the clock of the node was set back before its berthd started.
+    pub set_back: Millis,
     pub capacity: Capacity,
     pub vms: BTreeMap<VmId, Guest>,
     pub held: BTreeMap<VmId, (ReservationId, Guest)>,
@@ -94,6 +96,7 @@ impl Fake {
             deps,
             state: Mutex::new(State {
                 speaks: None,
+                set_back: Millis(0),
                 capacity: Capacity {
                     vcpus: 64,
                     memory: berth_types::MiB(8 << 10),
@@ -248,6 +251,7 @@ impl Fake {
 #[async_trait]
 impl Admission for Fake {
     async fn advert(&self) -> Result<Signed<NodeAdvert>, Problem> {
+        self.fault("advert").await?;
         let (now, free) = (self.deps.clock.now(), self.free());
         let state = self.state();
         let pool = PoolFacts { free: free.disk };
@@ -266,7 +270,7 @@ impl Admission for Fake {
         }
         Ok(self.sign(&NodeAdvert {
             fleet: self.fleet(),
-            seq: now.0,
+            seq: now.0 - state.set_back.0,
             node: self.deps.node.id,
             at: now,
             facts_json: facts.to_string().into_bytes(),

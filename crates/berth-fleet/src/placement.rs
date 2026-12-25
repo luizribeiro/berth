@@ -132,7 +132,8 @@ impl FleetNode {
         let near = self.near(caller, &request.project, near).await;
         let failures = self.peers.recent_failures();
         let others = self.peers.others();
-        let asked = others.iter().map(|node| self.facts_of(node));
+        let within = self.quote_timeout();
+        let asked = others.iter().map(|node| self.facts_of(node, within));
         let (own, facts) = tokio::join!(self.own_facts(), join_all(asked));
         let own = (own.map_err(|problem| problem.detail), Millis(0));
         let ids = [self.deps.node.id]
@@ -212,10 +213,13 @@ impl FleetNode {
         (advert.facts()).map_err(|unreadable| internal(unreadable.to_string()))
     }
 
-    async fn facts_of(&self, node: &NodeRecord) -> (Result<AdvertFacts, String>, Millis) {
+    pub(crate) async fn facts_of(
+        &self,
+        node: &NodeRecord,
+        within: Duration,
+    ) -> (Result<AdvertFacts, String>, Millis) {
         let clock = &self.deps.clock;
         let asked = clock.monotonic();
-        let within = self.quote_timeout();
         let reply = (self.peers).call(node, &NODERPC_ADVERT, &NoPath {}, &NoBody, within);
         let reply = reply.await;
         let rtt = clock.monotonic().saturating_sub(asked);
@@ -224,6 +228,9 @@ impl FleetNode {
                 Ok(facts) => facts.map_err(|unreadable| unreadable.to_string()),
                 Err(problem) => Err(problem.detail),
             },
+            Err(CallError::Refused(problem)) => {
+                Err(format!("does not say what it can do: {}", problem.detail))
+            }
             Err(error) => Err(format!("did not answer: {error}")),
         };
         (facts, rtt)

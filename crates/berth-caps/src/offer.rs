@@ -10,6 +10,7 @@ use crate::{
 /// What a backend can do on one host, as every node of the fleet may know it. Nodes of other releases
 /// read this, so a field that comes later needs a default, and none ever changes its meaning.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct Offer {
     pub backend: BackendId,

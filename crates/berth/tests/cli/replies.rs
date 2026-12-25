@@ -85,7 +85,8 @@ fn node() -> Value {
         json!({ "pools": ["fast"], "explicitOnly": false }),
         json!({
             "id": NODE, "home": true, "online": true, "arch": "x86_64", "kernel": "6.18",
-            "version": "0.1.0", "capacity": capacity, "free": capacity, "caps": [],
+            "version": "0.1.0", "capacity": capacity, "free": capacity, "cpu": null,
+            "virtualMachine": null, "offers": [],
             "isolation": "user", "guestReach": ["internet", "lan", "all"], "outdated": false,
             "hostConfig": null, "os": null, "path": "direct", "lastSeen": null,
         }),

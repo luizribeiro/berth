@@ -407,6 +407,22 @@ async fn a_vm_goes_where_it_fits_and_answers_from_every_node() {
         let path = if answers { "local" } else { "direct" };
         assert_eq!(node.status.path.as_deref(), Some(path));
     }
+    // Nobody has placed anything yet, so this node has heard nothing of the other but its name.
+    let node = NodeRef::Id(lab.ids[2]);
+    let client = lab.alice(1).await;
+    let far = client.call(
+        &ops::NODE_GET,
+        NodePath { node },
+        ProjectQuery::default(),
+        NoBody,
+    );
+    let far = far.await.unwrap().status;
+    assert!(
+        far.online && far.path.as_deref() == Some("direct"),
+        "{far:?}"
+    );
+    assert!(!far.cpu.unwrap().name.is_empty());
+    assert_eq!(far.offers.len(), 1, "{:?}", far.offers);
 
     let created = create(&alice, vm("big", 1536)).await.unwrap();
     assert_eq!(

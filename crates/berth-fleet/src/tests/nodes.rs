@@ -1,14 +1,17 @@
 //! Nodes, their settings and the relays, as objects of the API.
 
+use std::time::Duration;
+
 use berth_api::{
-    CapacityOverride, NodeSettings, NodeSpec, ProblemCode, PutRequest, RelayServerSpec, RelaySpec,
-    RelayTls,
+    CapacityOverride, NodeSettings, NodeSpec, NodeStatus, ProblemCode, PutRequest, RelayServerSpec,
+    RelaySpec, RelayTls,
 };
 use berth_auth::{NodeRef, Principal};
 use berth_privd_proto::{CoreRequest, HostRequest};
 use berth_service::WriteOptions;
 use berth_transport::RelayConfig;
-use berth_types::{Labels, MiB, Reach};
+use berth_types::{Labels, MiB, Millis, Reach};
+use serde_json::json;
 
 use super::world::{TestNode, World, eventually, name};
 
@@ -105,6 +108,80 @@ async fn a_node_says_what_it_knows_of_the_others() {
     let reach = [Reach::Internet, Reach::Lan, Reach::All];
     assert_eq!(own.status.guest_reach, reach.into());
     assert_eq!(fleet.nodes(&World::alice(), true).await.unwrap().len(), 1);
+}
+
+async fn look(near: &TestNode, at: &str) -> NodeStatus {
+    let permit = node_permit(near, "node.get", &World::alice(), at).await;
+    let node = near.fleet.fleet.node(&permit.unwrap()).await;
+    node.unwrap().status
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_node_is_asked_what_it_can_do_when_somebody_looks_at_it() {
+    let world = World::fleet(&["berth-1", "berth-2"]).await;
+    let [near, far] = [0, 1].map(|at| &world.nodes[at]);
+    far.fake.state().speaks = Some(|facts| {
+        facts["cpu"] = json!({ "name": "Cortex-A72", "commonTypes": [], "aes": false });
+        facts["virtualMachine"] = json!(true);
+        let offers = facts["offers"].as_array_mut().unwrap();
+        offers.push(json!({ "backend": "later", "power": 11 }));
+    });
+    let look = async || look(near, "berth-2").await;
+    let status = look().await;
+    assert!(status.online && status.problem.is_none(), "{status:?}");
+    assert_eq!(status.cpu.as_ref().unwrap().name, "Cortex-A72");
+    assert_eq!(status.virtual_machine, Some(true));
+    assert_eq!(status.offers.len(), 1, "{:?}", status.offers);
+
+    far.fake.state().capacity.vcpus = 3;
+    assert_eq!(look().await.capacity.vcpus, 3);
+    world.nodes[1].power_off();
+    let gone = look().await;
+    assert!(!gone.online);
+    assert_eq!((gone.capacity.vcpus, gone.cpu), (3, status.cpu));
+    assert!(gone.problem.unwrap().starts_with("did not answer: "));
+
+    world.nodes[1].power_on();
+    far.fake.state().speaks = Some(|facts| *facts = json!({ "version": "9.0.0", "free": 1 }));
+    let later = look().await;
+    assert!(later.online && later.version == "9.0.0", "{later:?}");
+    let why = "runs berth 9.0.0, and this release of berth cannot read what the node can do";
+    assert_eq!(later.problem.as_deref(), Some(why));
+
+    far.fake.state().speaks = Some(|facts| facts["offers"] = json!([{ "backend": "later" }]));
+    let stranger = look().await;
+    let why = "offers nothing that this release of berth can read";
+    assert!(stranger.online && stranger.offers.is_empty());
+    assert_eq!(stranger.problem.as_deref(), Some(why));
+
+    far.fake.state().broken = Some(("advert", ProblemCode::Internal));
+    let broken = look().await;
+    let why = "does not say what it can do: no advert";
+    assert!(broken.online);
+    assert_eq!(broken.problem.as_deref(), Some(why));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_node_that_is_far_away_has_the_time_to_answer() {
+    let mut world = World::fleet(&["berth-1", "berth-2"]).await;
+    world.quote_deadline = Millis(50);
+    world.restart(0).await.unwrap();
+    let [near, far] = [0, 1].map(|at| &world.nodes[at]);
+    let late = Duration::from_millis(500);
+    far.fake.state().slow.insert("advert", late);
+    let status = look(near, "berth-2").await;
+    assert!(status.online && status.problem.is_none(), "{status:?}");
+    assert_eq!(status.offers.len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_node_whose_clock_was_set_back_is_shown_as_it_is() {
+    let world = World::fleet(&["berth-1", "berth-2"]).await;
+    let [near, far] = [0, 1].map(|at| &world.nodes[at]);
+    assert_eq!(look(near, "berth-2").await.capacity.vcpus, 64);
+    far.fake.state().set_back = Millis(60 * 60 * 1000);
+    far.fake.state().capacity.vcpus = 32;
+    assert_eq!(look(near, "berth-2").await.capacity.vcpus, 32);
 }
 
 fn with_labels<S>(spec: S) -> PutRequest<S> {

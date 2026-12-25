@@ -4,7 +4,7 @@ use std::{
 };
 
 use berth_auth::lenient;
-use berth_caps::CapSet;
+use berth_caps::{CpuLabel, Offer};
 use berth_fleet_core::Capacity;
 use berth_types::{Arch, GiB, MiB, Name, NodeId, Reach, UnixMillis};
 use schemars::JsonSchema;
@@ -35,8 +35,14 @@ pub struct NodeStatus {
     pub version: String,
     pub capacity: Capacity,
     pub free: Capacity,
-    #[serde(deserialize_with = "lenient::items")]
-    pub caps: CapSet,
+    /// What is known of the processor. Nothing, as long as the node has not answered.
+    pub cpu: Option<CpuLabel>,
+    /// Whether the node is itself a virtual machine. Only x86 processors say it.
+    pub virtual_machine: Option<bool>,
+    /// What VMs can have there, for each backend that the answering node can read, and why not more.
+    /// None, as long as the node has not said it.
+    #[serde(default, deserialize_with = "lenient::items")]
+    pub offers: Vec<Offer>,
     pub isolation: Isolation,
     /// What the `reach` of a network interface can be here. The node keeps a guest from the rest.
     #[serde(deserialize_with = "lenient::items")]
@@ -47,6 +53,9 @@ pub struct NodeStatus {
     pub host_config: Option<HostConfigView>,
     /// Only on nodes that run berth's own system image.
     pub os: Option<OsStatus>,
+    /// Why the rest may be old or missing, such as that the node did not answer, or that the answering
+    /// one cannot read what it says or offers.
+    pub problem: Option<String>,
     /// How the answering node reaches this one, such as `direct` or `relay`.
     pub path: Option<String>,
     pub last_seen: Option<UnixMillis>,

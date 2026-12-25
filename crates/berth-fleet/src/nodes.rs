@@ -7,7 +7,7 @@ use berth_api::{
     NodeStatus, Problem, ProblemCode, PutRequest, Relay, RelaySpec, Resource,
 };
 use berth_auth::{NodeRef, Permit, check_node_change};
-use berth_caps::{Cap, CapSet, Offer};
+use berth_caps::{Cap, Offer};
 use berth_fleet_core::{AdvertFacts, NodeRecord, RelayRecord, Roster, RosterOp};
 use berth_privd_proto::HostMode;
 use berth_service::{About, WriteOptions};
@@ -23,8 +23,10 @@ use crate::{
     genesis::host_facts,
     history::Written,
     membership::{Draft, origin},
+    peers::Seen,
     records::{ManagerRecord, ONLY, SettingsRecord, forget},
     replica::Live,
+    routing::FANOUT,
 };
 
 fn node_key(node: &NodeId) -> String {
@@ -120,12 +122,6 @@ fn relay_object(
     }
 }
 
-/// Of all the backends of a node.
-fn caps(facts: &AdvertFacts) -> CapSet {
-    let caps = facts.offers.iter().flat_map(|offer| &offer.caps);
-    caps.copied().collect()
-}
-
 /// Of all the backends of a node. One that cannot keep a guest from anything can still let it reach
 /// everything.
 fn guest_reach(facts: &AdvertFacts) -> BTreeSet<Reach> {
@@ -180,38 +176,44 @@ impl FleetNode {
             online: true,
             arch: host.arch,
             kernel: host.kernel,
-            caps: caps(&facts),
             guest_reach: guest_reach(&facts),
             version: facts.version,
             capacity: facts.capacity,
             free: facts.free,
+            cpu: facts.cpu,
+            virtual_machine: facts.virtual_machine,
+            offers: facts.offers,
             isolation,
             outdated: live.outdated,
             host_config: Some(self.deps.config.view()),
             os,
+            problem: None,
             path: Some("local".to_owned()),
             last_seen: Some(self.deps.clock.now()),
         })
     }
 
     /// What this node knows of another one, which may be old or nothing.
-    fn status_of(&self, live: &Live, record: &NodeRecord) -> NodeStatus {
-        let seen = self.peers.seen(&record.id);
+    fn status_of(live: &Live, record: &NodeRecord, seen: Seen) -> NodeStatus {
+        let facts = seen.facts;
         NodeStatus {
             id: record.id,
             home: live.roster.home() == record.id,
             online: seen.online,
             arch: record.arch,
             kernel: String::new(),
-            caps: caps(&seen.facts),
-            guest_reach: guest_reach(&seen.facts),
-            version: seen.facts.version,
-            capacity: seen.facts.capacity,
-            free: seen.facts.free,
+            guest_reach: guest_reach(&facts),
+            version: facts.version,
+            capacity: facts.capacity,
+            free: facts.free,
+            cpu: facts.cpu,
+            virtual_machine: facts.virtual_machine,
+            offers: facts.offers,
             isolation: Isolation::Unknown,
             outdated: false,
             host_config: None,
             os: None,
+            problem: None,
             path: seen.path.map(|path| match path {
                 PathInfo::Local => "local".to_owned(),
                 PathInfo::Direct => "direct".to_owned(),
@@ -225,8 +227,17 @@ impl FleetNode {
         let status = if record.id == self.deps.node.id {
             self.own_status(live).await?
         } else {
-            self.status_of(live, record)
+            Self::status_of(live, record, self.peers.seen(&record.id))
         };
+        self.object_of(live, record, status).await
+    }
+
+    async fn object_of(
+        &self,
+        live: &Live,
+        record: &NodeRecord,
+        status: NodeStatus,
+    ) -> Result<Node, Problem> {
         let manager = self.manager(node_key(&record.id)).await?;
         let written = live.history().nodes.get(&record.id);
         Ok(node_object(record, written, manager, status))
@@ -243,7 +254,34 @@ impl FleetNode {
         Ok(nodes)
     }
 
+    /// Asks the node, because it knows best how it is.
     pub(crate) async fn show_node(&self, node: NodeId) -> Result<Node, Problem> {
+        if node == self.deps.node.id {
+            return self.known_node(node).await;
+        }
+        let (news, _) = self.facts_of(&self.peers.node(&node)?, FANOUT).await;
+        let mut seen = self.peers.seen(&node);
+        let problem = match news {
+            Ok(facts) => {
+                let has_offers = !facts.offers.is_empty();
+                // What was seen has the highest number of all adverts. That can be an older one, if the
+                // clock of the node was set back since.
+                seen.facts = facts;
+                (!has_offers).then(|| AdvertFacts::NO_OFFERS.to_owned())
+            }
+            Err(why) => Some(why),
+        };
+        let live = self.replica.now();
+        let record = live.roster.node(&node);
+        let record = record.ok_or_else(|| missing("node", &node))?;
+        let status = NodeStatus {
+            problem,
+            ..Self::status_of(&live, record, seen)
+        };
+        self.object_of(&live, record, status).await
+    }
+
+    async fn known_node(&self, node: NodeId) -> Result<Node, Problem> {
         let live = self.replica.now();
         let record = live.roster.node(&node);
         self.view_node(&live, record.ok_or_else(|| missing("node", &node))?)
@@ -297,7 +335,7 @@ impl FleetNode {
             Ok((changed, after, manager))
         });
         let (changed, after, manager) = written.await?;
-        let mut object = self.show_node(node).await?;
+        let mut object = self.known_node(node).await?;
         // A dry run shows what would be there.
         object.metadata.labels = after.labels;
         object.metadata.managed_by = manager;
