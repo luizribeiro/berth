@@ -157,7 +157,7 @@ impl<U: UnitManager> Executor<U> {
             files::link_atomic(&target, &self.paths.current(vm))?;
         }
         self.set_autostart(vm, autostart)?;
-        self.write_drop_in(launch)?;
+        self.apply_drop_in(launch)?;
         self.drop_old_generations(vm, launch.generation)?;
         Ok(HostReply::Done)
     }
@@ -211,27 +211,65 @@ impl<U: UnitManager> Executor<U> {
         }
     }
 
-    /// The VMs that start with the host, in that order. Not those that somebody stopped.
-    pub fn autostarts(&self) -> Result<Vec<VmId>, HostError> {
-        let mut found = Vec::new();
+    /// What a host does when it boots, without berthd: each VM starts once the one before it runs or
+    /// has failed. Tells of each VM how it went.
+    pub fn autostart(
+        &self,
+        mut report: impl FnMut(&VmId, Result<(), HostRefusal>),
+    ) -> Result<(), HostRefusal> {
+        self.restore_drop_ins()?;
+        let mut vms = Vec::new();
         for vm in files::entries::<VmId>(&self.paths.vms())? {
-            if self.paths.stopped_file(&vm).exists() {
-                continue;
+            match self.autostart_order(&vm) {
+                Ok(order) => vms.extend(order.map(|order| (order, vm))),
+                Err(error) => report(&vm, Err(error.into())),
             }
-            let text = files::read_text(&self.paths.autostart_file(&vm))?;
-            let order = text.and_then(|text| text.trim_end().parse::<u16>().ok());
-            found.extend(order.map(|order| (order, vm)));
         }
-        found.sort_unstable();
-        Ok(found.into_iter().map(|(_, vm)| vm).collect())
+        vms.sort_unstable();
+        for (_, vm) in vms {
+            let started = self
+                .prepare_start(&vm)
+                .and_then(|unit| Ok(self.units.start_and_wait(&unit)?));
+            report(&vm, started);
+        }
+        Ok(())
+    }
+
+    /// `None` for a VM that does not start with the host, or that somebody stopped.
+    fn autostart_order(&self, vm: &VmId) -> Result<Option<u16>, HostError> {
+        if self.paths.stopped_file(vm).exists() {
+            return Ok(None);
+        }
+        let path = self.paths.autostart_file(vm);
+        files::read_text(&path)?
+            .map(|text| {
+                text.trim_end()
+                    .parse()
+                    .map_err(|_| HostError::Invalid(format!("{} is damaged", path.display())))
+            })
+            .transpose()
     }
 
     /// Writes the limits of every VM again. They live in a runtime directory, which a reboot empties.
-    pub fn restore_drop_ins(&self) -> Result<(), HostRefusal> {
+    fn restore_drop_ins(&self) -> Result<(), HostError> {
+        let mut changed = false;
         for vm in files::entries::<VmId>(&self.paths.vms())? {
-            if let Some(launch) = runtimes::current_launch(&self.paths, &vm)? {
-                self.write_drop_in(&launch)?;
+            // One damaged VM must not keep every other one down. Its own start will say what is wrong.
+            if let Ok(Some(launch)) = runtimes::current_launch(&self.paths, &vm) {
+                // What failed may have written it all the same.
+                changed |= self.write_drop_in(&launch).unwrap_or(true);
             }
+        }
+        if changed {
+            self.units.reload()?;
+        }
+        Ok(())
+    }
+
+    /// Makes systemd know the limits before it applies them.
+    fn apply_drop_in(&self, launch: &RenderedLaunch) -> Result<(), HostError> {
+        if self.write_drop_in(launch)? {
+            self.units.reload()?;
         }
         Ok(())
     }
@@ -241,17 +279,15 @@ impl<U: UnitManager> Executor<U> {
         self.paths.units().join(format!("{unit}.d"))
     }
 
-    fn write_drop_in(&self, launch: &RenderedLaunch) -> Result<(), HostError> {
+    /// Whether that changed anything.
+    fn write_drop_in(&self, launch: &RenderedLaunch) -> Result<bool, HostError> {
         let directory = self.drop_in_directory(&launch.vm);
         std::fs::create_dir_all(&directory).map_err(|source| HostError::Io {
             context: format!("creating {}", directory.display()),
             source,
         })?;
         let text = drop_in(launch);
-        if files::write_if_changed(&directory.join("berth.conf"), text.as_bytes(), 0o644)? {
-            self.units.reload()?;
-        }
-        Ok(())
+        files::write_if_changed(&directory.join("berth.conf"), text.as_bytes(), 0o644)
     }
 
     /// Keeps the generation that a running VM was started from, because its proxy still needs it.
@@ -270,17 +306,23 @@ impl<U: UnitManager> Executor<U> {
         Ok(())
     }
 
+    fn applied(&self, vm: &VmId) -> Result<RenderedLaunch, HostRefusal> {
+        runtimes::current_launch(&self.paths, vm)?.ok_or_else(|| records::not_started(vm))
+    }
+
+    /// Everything but the start itself. Returns the unit.
+    fn prepare_start(&self, vm: &VmId) -> Result<String, HostRefusal> {
+        self.apply_drop_in(&self.applied(vm)?)?;
+        files::remove_file(&self.paths.stopped_file(vm))?;
+        records::write_stop_request(&self.paths, vm, None)?;
+        Ok(UnitKind::Vmm.name(&self.paths, vm))
+    }
+
     fn unit(&self, vm: &VmId, verb: UnitVerb) -> HostResult {
-        let launch =
-            runtimes::current_launch(&self.paths, vm)?.ok_or_else(|| records::not_started(vm))?;
+        let launch = self.applied(vm)?;
         let unit = UnitKind::Vmm.name(&self.paths, vm);
         match verb {
-            UnitVerb::Start => {
-                self.write_drop_in(&launch)?;
-                files::remove_file(&self.paths.stopped_file(vm))?;
-                records::write_stop_request(&self.paths, vm, None)?;
-                self.units.start(&unit)?;
-            }
+            UnitVerb::Start => self.units.start(&self.prepare_start(vm)?)?,
             UnitVerb::Stop { graceful } => {
                 let graceful = graceful.min(launch.stop.graceful);
                 files::write_if_changed(&self.paths.stopped_file(vm), b"", 0o644)?;

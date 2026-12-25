@@ -60,6 +60,8 @@ pub struct RawUnit {
 /// `start` and `stop` return once the change is queued.
 pub trait UnitManager: Send + Sync {
     fn start(&self, unit: &str) -> Result<(), HostError>;
+    /// Returns once the unit is up, and fails if it cannot come up.
+    fn start_and_wait(&self, unit: &str) -> Result<(), HostError>;
     fn stop(&self, unit: &str) -> Result<(), HostError>;
     /// SIGKILL to every process of the unit.
     fn kill(&self, unit: &str) -> Result<(), HostError>;
@@ -98,6 +100,10 @@ impl Systemctl {
 impl UnitManager for Systemctl {
     fn start(&self, unit: &str) -> Result<(), HostError> {
         self.run(&["start", "--no-block", "--", unit]).map(|_| ())
+    }
+
+    fn start_and_wait(&self, unit: &str) -> Result<(), HostError> {
+        self.run(&["start", "--", unit]).map(|_| ())
     }
 
     fn stop(&self, unit: &str) -> Result<(), HostError> {
@@ -214,6 +220,10 @@ impl UnitManager for MemoryUnits {
             );
         }
         Ok(())
+    }
+
+    fn start_and_wait(&self, unit: &str) -> Result<(), HostError> {
+        self.start(unit)
     }
 
     fn stop(&self, unit: &str) -> Result<(), HostError> {

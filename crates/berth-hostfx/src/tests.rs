@@ -944,20 +944,25 @@ fn autostart_needs_units_that_survive_a_reboot() {
     );
 
     let host = Host::new(HostMode::System);
-    for (n, order) in [(1, 20), (2, 10), (3, 20)] {
+    for (n, order) in [(1, 20), (2, 10), (3, 20), (4, 0), (5, 0), (6, 0)] {
         host.define(n);
         host.ok(autostart(&host, n, order));
     }
-    assert_eq!(host.executor.autostarts().unwrap(), [vm(2), vm(1), vm(3)]);
-    host.ok(host.unit(
+    let boot = || {
+        let mut started = Vec::new();
+        let report = |vm: &VmId, result: Result<_, _>| started.push((*vm, result.is_ok()));
+        host.executor.autostart(report).unwrap();
+        started
+    };
+    let stop = host.unit(
         2,
         UnitVerb::Stop {
             graceful: Millis(1),
         },
-    ));
-    assert_eq!(host.executor.autostarts().unwrap(), [vm(1), vm(3)]);
+    );
+    host.ok(stop);
+    assert!(boot().iter().all(|(id, _)| *id != vm(2)));
     host.ok(host.unit(2, UnitVerb::Start));
-    assert_eq!(host.executor.autostarts().unwrap(), [vm(2), vm(1), vm(3)]);
 
     let limits = host.paths().units().join(format!(
         "{}.d/berth.conf",
@@ -965,7 +970,31 @@ fn autostart_needs_units_that_survive_a_reboot() {
     ));
     let before = std::fs::read_to_string(&limits).unwrap();
     std::fs::remove_dir_all(host.paths().units()).unwrap();
-    host.executor.restore_drop_ins().unwrap();
+    std::fs::write(host.paths().current(&vm(3)).join("launch.bin"), b"damaged").unwrap();
+    std::fs::write(host.paths().autostart_file(&vm(4)), b"soon").unwrap();
+    std::fs::remove_file(host.paths().autostart_file(&vm(5))).unwrap();
+    std::fs::create_dir(host.paths().autostart_file(&vm(5))).unwrap();
+    // A file is where the directory for its limits should be.
+    std::fs::create_dir_all(host.paths().units()).unwrap();
+    let unit = UnitKind::Vmm.name(host.paths(), &vm(6));
+    std::fs::write(host.paths().units().join(format!("{unit}.d")), b"").unwrap();
+    let calls = host.executor.units().calls().len();
+    let mut started = boot();
+    started[..2].sort_unstable();
+    let expected = [
+        (4, false),
+        (5, false),
+        (6, false),
+        (2, true),
+        (1, true),
+        (3, false),
+    ];
+    assert_eq!(started, expected.map(|(n, up)| (vm(n), up)));
+    let start = |n| format!("start {}", UnitKind::Vmm.name(host.paths(), &vm(n)));
+    assert_eq!(
+        host.executor.units().calls()[calls..],
+        ["reload".to_owned(), start(2), start(1)]
+    );
     assert_eq!(std::fs::read_to_string(&limits).unwrap(), before);
     insta::assert_snapshot!(before);
 }
