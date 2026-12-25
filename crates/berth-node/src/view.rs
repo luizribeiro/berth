@@ -94,6 +94,25 @@ impl Node {
                 since: row.created_at,
             });
         }
+        let wants_network = !(row.running.as_ref())
+            .map_or(row.spec(), |running| &running.spec)
+            .nics()
+            .is_empty();
+        let lost_network = unit.filter(|unit| {
+            wants_network && unit.vmm == ActiveState::Active && unit.net == ActiveState::Failed
+        });
+        conditions.extend(lost_network.map(|_| {
+            Condition {
+                kind: "networkReady".into(),
+                ok: false,
+                message:
+                    "the program that is the network of the VM ended, and its log on the node says \
+                      why; the guest reaches nothing, and nothing reaches it, until the VM stops \
+                      and starts"
+                        .into(),
+                since: self.deps.clock.now(),
+            }
+        }));
         let last_stop = stop.unwrap_or_else(|problem| {
             conditions.push(Condition {
                 kind: "lastStop".into(),

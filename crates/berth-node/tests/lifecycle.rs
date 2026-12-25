@@ -14,8 +14,10 @@ use berth_api::{
 };
 use berth_auth::{Principal, Privilege, Target, WorkloadId};
 use berth_fleet_core::ReserveReply;
+use berth_host::HostEffects as _;
+use berth_hostfx::{UnitKind, UnitManager as _};
 use berth_privd_proto::{
-    CoreRequest, HostRefusal, HostRequest, RefusalKind, RenderedLaunch, UnitVerb,
+    ActiveState, CoreRequest, HostRefusal, HostRequest, RefusalKind, RenderedLaunch, UnitVerb,
 };
 use berth_service::{DeleteOptions, PowerOptions, PowerVerb, StreamRequest, WriteOptions};
 use berth_spec::{CompleteSpec, VmPhase, VmSpec, merge, spec_hash};
@@ -834,6 +836,30 @@ async fn an_operation_locks_its_vm() {
         .find(|operation| operation.id == start.id)
         .unwrap();
     assert_eq!(running.state, OpState::Running);
+}
+
+#[tokio::test]
+async fn a_vm_whose_network_died_says_so() {
+    let world = World::new();
+    let node = world.boot().await;
+    let spec = json!({ "runStrategy": "manual", "nics": { "lan": {} } });
+    let vm = id(&node.create("web", spec).await);
+    let host = &world.host.fake;
+    let net = UnitKind::Net.name(host.paths(), &vm);
+    node.power(vm, PowerVerb::Start).await;
+    let units = host.executor().units();
+    units.start(&net).unwrap();
+    assert_eq!(node.vm(vm).await.status.conditions, []);
+    units.set(&net, ActiveState::Failed);
+    let status = node.vm(vm).await.status;
+    assert_eq!(status.phase, VmPhase::Running);
+    let [condition] = &status.conditions[..] else {
+        panic!("{:?}", status.conditions);
+    };
+    assert_eq!(
+        (condition.kind.as_str(), condition.ok),
+        ("networkReady", false)
+    );
 }
 
 /// A VM whose guest does not react, and the operation that waits for it.

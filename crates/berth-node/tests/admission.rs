@@ -212,6 +212,24 @@ fn port(vm: &Vm) -> u16 {
 }
 
 #[tokio::test]
+async fn a_port_that_needs_privileges_is_refused_before_anything_runs() {
+    let setting = "net/ipv4/ip_unprivileged_port_start";
+    let first = std::fs::read_to_string(format!("/proc/sys/{setting}")).unwrap();
+    let first: u16 = first.trim().parse().unwrap();
+    if first < 2 {
+        return;
+    }
+    let world = World::new();
+    let node = world.boot().await;
+    let body = create("web", forward(Some(first - 1)));
+    let refused = node.reserve(node.new_id(), &body).await.unwrap_err();
+    assert_eq!(refused.code, ProblemCode::Unprocessable);
+    assert_eq!(refused.fields[0].path, "nics.lan.forwards.ssh.hostPort");
+    let named = setting.split_once('/').unwrap().1.replace('/', ".");
+    assert!(refused.detail.contains(&named), "{refused}");
+}
+
+#[tokio::test]
 async fn a_port_of_another_program_is_never_given_out() {
     let world = World::new();
     let node = world.boot().await;

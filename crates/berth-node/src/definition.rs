@@ -437,7 +437,18 @@ impl Node {
         spec: &CompleteSpec,
         mut ports: Vec<HostPort>,
     ) -> Result<Vec<HostPort>, Problem> {
-        for (port, (_, _, forward)) in ports.iter_mut().zip(spec.forwards()) {
+        let first_free = first_free_port();
+        for (port, (nic, name, forward)) in ports.iter_mut().zip(spec.forwards()) {
+            if port.port < first_free {
+                let path = format!("nics.{nic}.forwards.{name}.hostPort");
+                let message = format!(
+                    "{} needs privileges, which the network of a VM does not have; choose a port \
+                     from {first_free} on, or lower net.ipv4.ip_unprivileged_port_start on the \
+                     node",
+                    port.port
+                );
+                return Err(unprocessable(path, code::OUT_OF_RANGE, message));
+            }
             while is_taken(port) {
                 if forward.host_port.is_some() {
                     let detail = format!("another program on this host uses the port {port}");
@@ -512,6 +523,16 @@ fn abi_changed(before: &AbiPin, now: &AbiPin) -> Problem {
         before.backend, before.machine, before.platform_rev, now.machine, now.platform_rev
     );
     Problem::new(ProblemCode::AbiChanged, detail)
+}
+
+/// From here on, a port needs no privileges.
+fn first_free_port() -> u16 {
+    /// Of every kernel that nobody changed.
+    const USUAL: u16 = 1024;
+    let text = std::fs::read_to_string("/proc/sys/net/ipv4/ip_unprivileged_port_start");
+    let first = text.ok().and_then(|text| text.trim().parse::<u32>().ok());
+    // It can be one more than the last port.
+    first.map_or(USUAL, |first| first.try_into().unwrap_or(u16::MAX))
 }
 
 /// Only another program can hold a port that the ledger gives out: VMs that are down hold none.
