@@ -3,60 +3,110 @@
 
 use std::time::{Duration, Instant};
 
-use anyhow::{bail, ensure};
-use berth_translate::{EndpointIn, campaign::Act};
-use berth_types::{ImageFormat, Millis};
+use anyhow::{anyhow, bail, ensure};
+use berth_caps::{Cap, Limits, Offer};
+use berth_lower::{Lower, LowerInput, props};
+use berth_spec::ResolvedVmSpec;
+use berth_translate::campaign::Act;
+use berth_types::{MiB, Millis};
 use berth_vmm_proto::{
-    Ack, AgentEvent, ErrorKind, Hint, Observed, RunClass, StopCause, StopMode, VmmCommand,
-    VmmEvent,
+    Ack, ErrorKind, Hint, Observed, RunClass, StopCause, StopMode, VmmCommand, VmmEvent,
     model::{FaultClass, GuestAction},
 };
 
-use crate::bench::{Bench, Disk, Hardware, Shape, Vm, World};
+use crate::bench::{Bench, Disk, Hardware, LowerOf, Shape, Vm, World, offer, report};
 
-pub type Case = fn() -> anyhow::Result<()>;
+pub struct Case {
+    pub name: &'static str,
+    /// Besides what its VM needs. `capability::` cases look at what a backend refuses.
+    pub needs: &'static [Cap],
+    /// What it proves of a backend that passes. A case can need a capability on the way to something
+    /// else, and say nothing about it.
+    pub shows: &'static [Cap],
+    /// `None` for a case that has no place to ask what the backend offers.
+    pub shape: Option<fn(&Offer) -> Shape>,
+    pub run: fn() -> anyhow::Result<()>,
+}
+
+impl Case {
+    pub fn new(name: &'static str, needs: &'static [Cap], run: fn() -> anyhow::Result<()>) -> Self {
+        Self {
+            name,
+            needs,
+            shows: &[],
+            shape: Some(|_| Shape::small()),
+            run,
+        }
+    }
+
+    pub fn on(self, shape: fn(&Offer) -> Shape) -> Self {
+        let shape = Some(shape);
+        Self { shape, ..self }
+    }
+
+    pub fn shows(self, shows: &'static [Cap]) -> Self {
+        Self { shows, ..self }
+    }
+
+    /// Why it cannot run where the backend offers this.
+    pub fn lacks(&self, offer: &Offer) -> Option<String> {
+        let mut needs = self.needs.iter();
+        if let Some(why) = needs.find_map(|cap| offer.has(*cap).err()) {
+            return Some(why);
+        }
+        let refused = self.shape?(offer).refused(offer);
+        (!refused.0.is_empty()).then(|| refused.to_string())
+    }
+}
 
 /// How long nothing may happen before a case believes that nothing will.
-const QUIET: Millis = Millis(2_000);
+pub const QUIET: Millis = Millis(2_000);
 /// For an answer of a guest that is up.
-const ANSWER: Duration = Duration::from_secs(60);
+pub const ANSWER: Duration = Duration::from_secs(60);
 
+/// `name [what it needs] on a shape shows [what it proves]`
 macro_rules! catalogue {
-    ($($case:ident),+ $(,)?) => {
-        pub fn catalogue<B: Bench>() -> Vec<(&'static str, Case)> {
-            vec![$((stringify!($case), $case::<B> as Case)),+]
+    ($($case:ident [$($cap:ident),*] $(on $shape:ident)? $(shows [$($shown:ident),+])?),+ $(,)?) => {
+        pub fn catalogue<B: Bench>() -> Vec<Case> {
+            vec![$(
+                Case::new(stringify!($case), &[$(Cap::$cap),*], $case::<B>)
+                    $(.on(Shape::$shape))?
+                    $(.shows(&[$(Cap::$shown),+]))?
+            ),+]
         }
     };
 }
 
 catalogue![
-    guest_waits_for_bringup,
-    probe_tells_the_shape,
-    hardware_is_as_declared,
-    pause_stops_the_guest,
-    asking_twice_changes_nothing,
-    wrong_state_is_a_conflict,
-    reset_boots_again,
-    reset_wakes_a_paused_vm,
-    reset_revives_a_hung_guest,
-    guest_reset_keeps_the_vmm,
-    repeated_command_runs_once,
-    power_button_reaches_the_guest,
-    hung_guest_ignores_the_power_button,
-    quit_ends_a_running_vm,
-    quit_ends_a_paused_vm,
-    quit_ends_a_vm_that_never_ran,
-    killed_vmm_is_reported,
-    guest_poweroff_is_reported,
-    guest_crash_is_reported,
-    console_works_both_ways,
-    controller_comes_back,
-    vm_survives_a_cut_control_channel,
-    vm_survives_garbage_on_the_control_channel,
-    vm_survives_its_vsock_sidecar,
-    nvram_and_identity_survive_a_restart,
-    many_disks_and_a_nic,
-    raw_base_and_read_only_disk,
+    guest_waits_for_bringup [SerialConsole],
+    probe_tells_the_shape [] on of_each,
+    hardware_is_as_declared [SerialConsole] on of_each
+        shows [DiskSerial, StableMac, SmbiosIdentity, VmGenId],
+    pause_stops_the_guest [SerialConsole, Pause] shows [Pause],
+    asking_twice_changes_nothing [Pause],
+    wrong_state_is_a_conflict [Pause, Reset, AcpiShutdown],
+    reset_boots_again [SerialConsole, Reset] shows [Reset],
+    reset_wakes_a_paused_vm [SerialConsole, Pause, Reset],
+    reset_revives_a_hung_guest [SerialConsole, Reset],
+    guest_reset_keeps_the_vmm [SerialConsole, Reset],
+    repeated_command_runs_once [SerialConsole, Reset],
+    power_button_reaches_the_guest [SerialConsole, AcpiShutdown] shows [AcpiShutdown],
+    hung_guest_ignores_the_power_button [SerialConsole, AcpiShutdown],
+    quit_ends_a_running_vm [],
+    quit_ends_a_paused_vm [Pause],
+    quit_ends_a_vm_that_never_ran [],
+    killed_vmm_is_reported [],
+    guest_poweroff_is_reported [SerialConsole],
+    guest_crash_is_reported [SerialConsole, GuestPanicEvent] shows [GuestPanicEvent],
+    console_works_both_ways [SerialConsole] shows [SerialConsole],
+    controller_comes_back [SerialConsole] shows [ReadoptAfterControllerCrash],
+    vm_survives_a_cut_control_channel [SerialConsole, Pause],
+    vm_survives_garbage_on_the_control_channel [SerialConsole],
+    nvram_and_identity_survive_a_restart [SerialConsole] shows [BootUefi, PersistentNvram],
+    as_many_devices_as_declared [SerialConsole] on largest,
+    guest_writes_only_where_it_may [SerialConsole] on with_and_without_writing shows [DiskOverlay],
+    no_field_of_a_spec_is_ignored [] shows [BootOrder, CpuModels],
+    more_than_a_limit_is_refused [],
 ];
 
 pub fn running<B: Bench>() -> anyhow::Result<Vm<B>> {
@@ -65,7 +115,7 @@ pub fn running<B: Bench>() -> anyhow::Result<Vm<B>> {
     Ok(vm)
 }
 
-fn observed<B: Bench>(vm: &mut Vm<B>) -> anyhow::Result<Observed> {
+pub fn observed<B: Bench>(vm: &mut Vm<B>) -> anyhow::Result<Observed> {
     vm.expect(VmmCommand::Probe, &Ack::Done)?;
     let last = vm.events().filter_map(|event| match event {
         VmmEvent::Observed(observed) => Some(observed.clone()),
@@ -97,7 +147,7 @@ fn guest_waits_for_bringup<B: Bench>() -> anyhow::Result<()> {
 }
 
 fn probe_tells_the_shape<B: Bench>() -> anyhow::Result<()> {
-    let mut bench = B::new(&Shape::small().with_nic())?;
+    let mut bench = B::new(&Shape::of_each(&offer::<B>()?))?;
     let mut vm = Vm::boot(&mut bench)?;
     let observed = observed(&mut vm)?;
     ensure!(observed.vmm_version.is_some(), "no version: {observed:?}");
@@ -105,16 +155,16 @@ fn probe_tells_the_shape<B: Bench>() -> anyhow::Result<()> {
         observed.machine.as_ref() == Some(&bench.abi().machine),
         "another machine: {observed:?}"
     );
-    for device in ["disk-d0", "nic-default"] {
-        let found = observed.devices.iter().any(|slot| slot.as_str() == device);
+    let abi = bench.abi();
+    for device in abi.disk_serials.keys().chain(abi.macs.keys()) {
+        let found = observed.devices.contains(device);
         ensure!(found, "no {device}: {observed:?}");
     }
     vm.finish()
 }
 
 fn hardware_is_as_declared<B: Bench>() -> anyhow::Result<()> {
-    let shape = Shape::new(&[Disk::Guest(ImageFormat::Qcow2), Disk::Blank]).with_nic();
-    let mut bench = B::new(&shape)?;
+    let mut bench = B::new(&Shape::of_each(&offer::<B>()?))?;
     let mut vm = Vm::boot(&mut bench)?;
     // Firmware numbers the buses.
     vm.boots()?;
@@ -248,7 +298,7 @@ fn hung_guest_ignores_the_power_button<B: Bench>() -> anyhow::Result<()> {
     vm.finish()
 }
 
-fn quits<B: Bench>(mut vm: Vm<B>) -> anyhow::Result<()> {
+pub fn quits<B: Bench>(mut vm: Vm<B>) -> anyhow::Result<()> {
     let mode = StopMode::Quit;
     vm.expect(VmmCommand::Stop(mode), &Ack::Done)?;
     expect_exit(&mut vm, &StopCause::HostRequested { mode })?;
@@ -298,7 +348,7 @@ fn console_works_both_ways<B: Bench>() -> anyhow::Result<()> {
     let mut vm = running::<B>()?;
     let text = "The quick brown fox jumps over the lazy dog 0123456789";
     // The guest obeys some letters.
-    let text: String = text.chars().filter(|c| !"prch?W".contains(*c)).collect();
+    let text: String = text.chars().filter(|c| !"prch?WD".contains(*c)).collect();
     vm.write(text.as_bytes())?;
     vm.read_until(&text, ANSWER)?;
     vm.finish()
@@ -344,34 +394,6 @@ fn vm_survives_garbage_on_the_control_channel<B: Bench>() -> anyhow::Result<()> 
     vm.finish()
 }
 
-/// The proxy reaches the guest's agent through the sidecar, and finds out when nobody answers there.
-fn vm_survives_its_vsock_sidecar<B: Bench>() -> anyhow::Result<()> {
-    let mut vm = running::<B>()?;
-    vm.campaign.vmm().dial_vsock()?;
-    vm.campaign.vmm().kill_vsock_sidecar()?;
-    let start = Instant::now();
-    while vm.campaign.vmm().dial_vsock().is_ok() {
-        ensure!(start.elapsed() < ANSWER, "somebody still serves the ports");
-        vm.wait(Millis(20))?;
-    }
-    vm.step(EndpointIn::Agent(AgentEvent::lost(
-        "the vsock sidecar ended",
-    )))?;
-    vm.until("the loss of the channel", |events| {
-        events
-            .iter()
-            .any(|event| matches!(event, VmmEvent::Agent(AgentEvent::Lost { .. })))
-    })?;
-
-    vm.wait(QUIET)?;
-    observed(&mut vm)?;
-    vm.expect_state(RunClass::Running)?;
-    boots_become(&mut vm, 1)?;
-    vm.expect(VmmCommand::Pause, &Ack::Done)?;
-    vm.expect(VmmCommand::Resume, &Ack::Done)?;
-    quits(vm)
-}
-
 fn nvram_and_identity_survive_a_restart<B: Bench>() -> anyhow::Result<()> {
     let mut bench = B::new(&Shape::small())?;
     let mut seen = Vec::new();
@@ -389,10 +411,14 @@ fn nvram_and_identity_survive_a_restart<B: Bench>() -> anyhow::Result<()> {
     Ok(())
 }
 
-fn many_disks_and_a_nic<B: Bench>() -> anyhow::Result<()> {
-    let mut disks = vec![Disk::Guest(ImageFormat::Qcow2)];
-    disks.extend([Disk::Blank; 15]);
-    let mut bench = B::new(&Shape::new(&disks).with_nic())?;
+fn as_many_devices_as_declared<B: Bench>() -> anyhow::Result<()> {
+    let offer = offer::<B>()?;
+    let nics = offer.limits.max_nics;
+    ensure!(
+        nics < 2,
+        "no case shows a VM with {nics} network interfaces"
+    );
+    let mut bench = B::new(&Shape::largest(&offer))?;
     let mut vm = Vm::boot(&mut bench)?;
     vm.boots()?;
     let hardware = vm.hardware()?;
@@ -401,15 +427,77 @@ fn many_disks_and_a_nic<B: Bench>() -> anyhow::Result<()> {
     quits(vm)
 }
 
-fn raw_base_and_read_only_disk<B: Bench>() -> anyhow::Result<()> {
-    let shape = Shape::new(&[Disk::Guest(ImageFormat::Raw), Disk::ReadOnly]);
+fn guest_writes_only_where_it_may<B: Bench>() -> anyhow::Result<()> {
+    let shape = Shape::with_and_without_writing(&offer::<B>()?);
     let mut vm = Vm::boot(&mut B::new(&shape)?)?;
     vm.boots()?;
+    let read_only = shape.disks.iter().filter(|disk| **disk == Disk::ReadOnly);
+    // The seed is a disk that nobody may change.
+    let read_only = read_only.count() + 1;
+    let expected = (shape.disks.len() + 1 - read_only, read_only);
+    let found = vm.write_everywhere()?;
+    ensure!(
+        found == expected,
+        "(written, not written): {found:?} instead of {expected:?}"
+    );
     quits(vm)
 }
 
+/// Also covers what no guest here looks at, such as the order of the disks and the model of the CPU.
+fn no_field_of_a_spec_is_ignored<B: Bench>() -> anyhow::Result<()> {
+    let ignored = props::every_field_counts::<LowerOf<B>>(&B::facts()?);
+    ignored.map_err(|fields| anyhow!(fields))
+}
+
+fn more_than_a_limit_is_refused<B: Bench>() -> anyhow::Result<()> {
+    let facts = B::facts()?;
+    let Limits {
+        max_vcpus,
+        max_memory,
+        max_disks,
+        max_nics,
+    } = report::<B>()?.limits;
+    let example = || props::example(facts.host.arch);
+    let mut over = Vec::new();
+    // Nobody can ask for more than the largest number there is.
+    if let Some(vcpus) = max_vcpus.checked_add(1) {
+        let spec = ResolvedVmSpec { vcpus, ..example() };
+        over.push(("cpu.vcpus", spec));
+    }
+    if let Some(memory) = max_memory.0.checked_add(1).map(MiB) {
+        let spec = ResolvedVmSpec {
+            memory,
+            ..example()
+        };
+        over.push(("memory.mib", spec));
+    }
+    if let Some(count) = max_disks.checked_add(1) {
+        let mut spec = example();
+        spec.disks = vec![spec.disks[0].clone(); count.into()];
+        over.push(("disks", spec));
+    }
+    if let Some(count) = max_nics.checked_add(1) {
+        let mut spec = example();
+        spec.nics = vec![spec.nics[0].clone(); count.into()];
+        over.push(("nics", spec));
+    }
+    for (field, spec) in over {
+        let input = LowerInput {
+            spec: &spec,
+            facts: &facts,
+        };
+        let refused = LowerOf::<B>::lower(&input).err().unwrap_or_default();
+        let names_it = refused.0.iter().any(|why| why.path == field);
+        ensure!(
+            names_it,
+            "{field} is over the limit, and that is what it said: {refused}"
+        );
+    }
+    Ok(())
+}
+
 /// The console may still carry answers from before a reset.
-fn boots_become<B: Bench>(vm: &mut Vm<B>, expected: u8) -> anyhow::Result<()> {
+pub fn boots_become<B: Bench>(vm: &mut Vm<B>, expected: u8) -> anyhow::Result<()> {
     let start = Instant::now();
     loop {
         let boots = vm.boots()?;

@@ -1,14 +1,110 @@
 #![allow(clippy::unwrap_used)]
 
-use berth_backend_fake::{FakeLower, FakePlan, Mood};
-use berth_lower::{Lower, LowerInput, NativePlan, props};
-use berth_types::Arch;
+use berth_backend_fake::{FakeFacts, FakeLower, FakePlan, Mood};
+use berth_caps::{Cap, CapReport, HostFacts, PlatformFacts, Rejections};
+use berth_lower::{LaunchPlan, Lower, LowerInput, NativePlan, ReadError, props};
+use berth_spec::GuestAbi;
+use berth_types::{Arch, MiB};
 use proptest::prelude::*;
+
+#[test]
+fn no_field_of_a_spec_is_ignored() {
+    let facts = props::facts::<FakeLower>(Arch::X86_64, FakeFacts::default());
+    props::every_field_counts::<FakeLower>(&facts).unwrap();
+}
+
+/// Tells the host everything, and its VMM only a part.
+struct Careless;
+
+impl Lower for Careless {
+    const ID: &'static str = "careless";
+    type Facts = FakeFacts;
+    type Native = FakePlan;
+
+    fn interpret(host: &HostFacts, probe: &[u8]) -> Result<PlatformFacts<FakeFacts>, ReadError> {
+        FakeLower::interpret(host, probe)
+    }
+
+    fn declared(facts: &PlatformFacts<FakeFacts>) -> CapReport {
+        FakeLower::declared(facts)
+    }
+
+    fn lower(input: &LowerInput<'_, FakeFacts>) -> Result<LaunchPlan<FakePlan>, Rejections> {
+        let mut spec = input.spec.clone();
+        spec.seed = None;
+        // As if the disk with the system had to be writable.
+        spec.disks[0].read_only = false;
+        let native = FakeLower::lower(&LowerInput {
+            spec: &spec,
+            facts: input.facts,
+        });
+        Ok(LaunchPlan {
+            native: native?.native,
+            ..FakeLower::lower(input)?
+        })
+    }
+
+    fn readback(native: &FakePlan) -> Result<GuestAbi, ReadError> {
+        FakeLower::readback(native)
+    }
+}
+
+#[test]
+fn a_field_that_only_the_host_hears_of_is_ignored() {
+    let facts = props::facts::<FakeLower>(Arch::X86_64, FakeFacts::default());
+    let ignored = props::every_field_counts::<Careless>(&facts).unwrap_err();
+    assert_eq!(
+        ignored,
+        "careless makes the same VM whatever these fields say: seed (for the Vmm), \
+         disks.disk-root.read_only (for the Vmm)"
+    );
+}
+
+#[test]
+fn an_honest_no_is_no_mistake() {
+    let all = props::facts::<FakeLower>(Arch::X86_64, FakeFacts::default());
+    let mut honest = vec![];
+    for &cap in Cap::ALL {
+        let without = [cap].into();
+        let facts = FakeFacts { without };
+        honest.push(props::facts::<FakeLower>(Arch::X86_64, facts));
+    }
+    for max_disks in [0, 1] {
+        let mut facts = all.clone();
+        facts.limits.max_disks = max_disks;
+        honest.push(facts);
+    }
+    let mut small = all;
+    (small.limits.max_nics, small.limits.max_vcpus) = (0, 1);
+    small.limits.max_memory = MiB(256);
+    honest.push(small);
+    for facts in honest {
+        props::every_field_counts::<FakeLower>(&facts).unwrap();
+    }
+}
+
+#[test]
+fn a_pretended_host_lacks_what_its_kernel_says() {
+    let mut host = props::host(Arch::X86_64);
+    host.kernel = "6.18 without=stop.acpi without=nonsense".into();
+    let mut facts = FakeLower::interpret(&host, b"").unwrap();
+    assert_eq!(facts.native.without, [Cap::AcpiShutdown].into());
+    facts.limits.max_memory = MiB(1 << 20);
+    let spec = props::example(Arch::X86_64);
+    let input = LowerInput {
+        spec: &spec,
+        facts: &facts,
+    };
+    let plan = props::audit::<FakeLower>(&input).unwrap().unwrap();
+    assert!(!plan.native.caps().contains(&Cap::AcpiShutdown));
+    let launch = plan.render(&props::context(&spec)).unwrap();
+    assert!(!launch.stop.acpi);
+}
 
 proptest! {
     #[test]
     fn plans_hold_what_they_claim(spec in props::spec(Arch::X86_64), seed in any::<u64>()) {
-        let facts = props::facts::<FakeLower>(Arch::X86_64, ());
+        let facts = props::facts::<FakeLower>(Arch::X86_64, FakeFacts::default());
         let input = LowerInput { spec: &spec, facts: &facts };
         let plan = props::audit::<FakeLower>(&input).map_err(TestCaseError::fail)?;
         let plan = plan.expect("the fake refused a complete spec");
@@ -20,7 +116,7 @@ proptest! {
 
     #[test]
     fn a_host_of_another_architecture_is_refused(spec in props::spec(Arch::X86_64)) {
-        let facts = props::facts::<FakeLower>(Arch::Aarch64, ());
+        let facts = props::facts::<FakeLower>(Arch::Aarch64, FakeFacts::default());
         let input = LowerInput { spec: &spec, facts: &facts };
         prop_assert_eq!(props::audit::<FakeLower>(&input), Ok(None));
     }

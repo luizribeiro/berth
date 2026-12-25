@@ -1,6 +1,6 @@
 use std::{collections::BTreeMap, fmt::Display, str::FromStr};
 
-use berth_caps::{Cap, CapReport, CapSet, HostFacts, PlatformFacts, Rejections};
+use berth_caps::{Cap, CapReport, CapSet, HostFacts, PlatformFacts, Rejections, Unavailability};
 use berth_lower::{
     Arg, BundleProgram, ControlPlan, HostForward, LaunchLimits, LaunchPlan, LaunchProcess, Lower,
     LowerInput, NativePlan, NetProcess, ProcessRole, ReadError, SocketFile, StopHints, check,
@@ -23,6 +23,14 @@ pub enum Mood {
     Adversarial { seed: u64 },
 }
 
+/// What the pretended host lacks, so that tests can see what berth does without it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FakeFacts {
+    pub without: CapSet,
+}
+
+/// In the name of the pretended host's kernel, such as `6.18 without=stop.acpi`.
+const WITHOUT: &str = "without=";
 /// Any other name of a CPU model is refused, as it is everywhere.
 const CPU_MODELS: [&str; 2] = ["EPYC-v4", "Fake-v1"];
 
@@ -64,6 +72,12 @@ impl FakePlan {
             slot.parse().ok()
         });
         devices.collect()
+    }
+
+    /// Whether the guest may write to each of its disks.
+    pub fn writable(&self) -> impl Iterator<Item = bool> {
+        let disks = self.values("disk");
+        disks.map(|disk| disk.ends_with(access(false)))
     }
 
     fn values(&self, name: &str) -> impl Iterator<Item = &str> {
@@ -113,7 +127,10 @@ impl NativePlan for FakePlan {
     }
 
     fn caps(&self) -> CapSet {
-        caps()
+        let without: CapSet = (self.values("without"))
+            .filter_map(|cap| cap.parse().ok())
+            .collect();
+        &caps() - &without
     }
 }
 
@@ -125,10 +142,12 @@ fn caps() -> CapSet {
 
 impl Lower for FakeLower {
     const ID: &'static str = "fake";
-    type Facts = ();
+    type Facts = FakeFacts;
     type Native = FakePlan;
 
-    fn interpret(host: &HostFacts, _probe: &[u8]) -> Result<PlatformFacts, ReadError> {
+    fn interpret(host: &HostFacts, _probe: &[u8]) -> Result<PlatformFacts<FakeFacts>, ReadError> {
+        let words = host.kernel.split(' ');
+        let without = words.filter_map(|word| word.strip_prefix(WITHOUT)?.parse().ok());
         Ok(PlatformFacts {
             backend: Self::ID.parse().map_err(|_| ReadError(Self::ID.into()))?,
             vmm_version: VERSION,
@@ -139,17 +158,23 @@ impl Lower for FakeLower {
                 max_disks: 16,
                 max_nics: 1,
             },
-            native: (),
+            native: FakeFacts {
+                without: without.collect(),
+            },
         })
     }
 
-    fn declared(facts: &PlatformFacts) -> CapReport {
+    fn declared(facts: &PlatformFacts<FakeFacts>) -> CapReport {
         let mut report = CapReport::new(caps(), facts.limits);
         report.cpu_models = CPU_MODELS.map(str::to_owned).into();
+        for &cap in &facts.native.without {
+            let why = Unavailability::KernelLacks(format!("{cap}, or so the test says"));
+            report.unavailable.insert(cap, why);
+        }
         report
     }
 
-    fn lower(input: &LowerInput<'_, ()>) -> Result<LaunchPlan<FakePlan>, Rejections> {
+    fn lower(input: &LowerInput<'_, FakeFacts>) -> Result<LaunchPlan<FakePlan>, Rejections> {
         check(input, &Self::declared(input.facts)).into_result()?;
         let spec = input.spec;
         let identity = &spec.identity;
@@ -161,6 +186,18 @@ impl Lower for FakeLower {
         ];
         if let CpuModel::Named(model) = &spec.cpu_model {
             args.push(format!("cpu={model}"));
+        }
+        let without = input.facts.native.without.iter();
+        args.extend(without.map(|cap| format!("without={cap}")));
+        for disk in &spec.disks {
+            let (slot, format) = (&disk.slot, disk.format);
+            args.push(format!("disk={slot},{format:?},{}", access(disk.read_only)));
+            if let Some(order) = disk.boot_order {
+                args.push(format!("boot={slot},{order}"));
+            }
+        }
+        if spec.seed.is_some() {
+            args.push(format!("disk=seed,Raw,{}", access(true)));
         }
         let mut pci = Vec::new();
         let mut add = |slot: &DeviceSlot, model: &str, property: &str, value: &dyn Display| {
@@ -260,6 +297,10 @@ impl Lower for FakeLower {
         }
         Ok(abi)
     }
+}
+
+const fn access(read_only: bool) -> &'static str {
+    if read_only { "ro" } else { "rw" }
 }
 
 const FIRMWARE: FirmwareAbi = FirmwareAbi {

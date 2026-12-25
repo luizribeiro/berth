@@ -8,8 +8,8 @@ use berth_node_core::{HostPort, LedgerError};
 use berth_ops::{Define, OwnVolume, Rendered, VmOp};
 use berth_privd_proto::{PoolId, VolumeOp};
 use berth_spec::{
-    AbiPin, DiskSource, FieldError, ImageRef, ResolvedDisk, ResolvedForward, ResolvedNic,
-    ResolvedVmSpec, VmSpec, code, mint,
+    AbiPin, CpuSpec, DiskSource, DiskSpec, FieldError, FirmwareSpec, ImageRef, MemorySpec, NicSpec,
+    PortForward, ResolvedDisk, ResolvedForward, ResolvedNic, ResolvedVmSpec, VmSpec, code, mint,
 };
 use berth_store::Expect;
 use berth_types::{
@@ -94,9 +94,45 @@ impl Definition {
         Ok(())
     }
 
+    /// What the backend gets to see. The patterns name every field, so that a new one does not compile
+    /// before somebody has decided how it gets there.
     fn resolve(&self, vm: VmId, name: &Name, node: &Node) -> Result<ResolvedVmSpec, Problem> {
-        let spec = &self.spec;
-        let disks = spec.disks.iter().map(|(name, disk)| {
+        let VmSpec {
+            class,
+            // The same as the host's: `learn` and the needs of the spec have seen to it.
+            arch: _,
+            cpu: CpuSpec { vcpus, model },
+            memory: MemorySpec { mib },
+            firmware:
+                FirmwareSpec {
+                    kind,
+                    // Refused by `validate` so far.
+                    secure_boot: _,
+                },
+            disks,
+            nics,
+            // Is in the seed.
+            cloud_init: _,
+            // The hints for whoever stops the VM.
+            stop: _,
+            // The host's service manager has it.
+            autostart: _,
+            // For berthd, which looks at them while the VM runs or before it is made.
+            run_strategy: _,
+            ttl_seconds: _,
+            placement: _,
+            delegate: _,
+        } = &self.spec;
+        let disks = disks.iter().map(|(name, disk)| {
+            let DiskSpec {
+                // In the row are the volumes that these two led to.
+                source: _,
+                storage: _,
+                // The image may have made the disk larger.
+                size: _,
+                read_only,
+                boot_order,
+            } = disk;
             let row = self.disk(name)?;
             // Before the images are here, only the kind of the devices counts.
             let base = row
@@ -112,32 +148,49 @@ impl Definition {
                 },
                 base,
                 size: row.size.unwrap_or(GiB(1)),
-                read_only: disk.read_only,
-                boot_order: disk.boot_order,
+                read_only: *read_only,
+                boot_order: *boot_order,
             })
         });
         let mut hosts = self.forwards.iter();
-        let nics = spec.nics.iter().map(|(name, nic)| ResolvedNic {
-            slot: DeviceSlot::nic(name),
-            forwards: (nic.forwards.values())
-                .zip(&mut hosts)
-                .map(|(forward, host)| ResolvedForward {
-                    protocol: forward.protocol,
+        let nics = nics.iter().map(|(name, nic)| {
+            let NicSpec {
+                // There is one.
+                network: _,
+                // Is in the identity.
+                mac: _,
+                forwards,
+            } = nic;
+            let forwards = forwards.values().zip(&mut hosts);
+            let forwards = forwards.map(|(forward, host)| {
+                let PortForward {
+                    protocol,
+                    // `host` is where the ledger put these.
+                    host_address: _,
+                    host_port: _,
+                    guest_port,
+                } = forward;
+                ResolvedForward {
+                    protocol: *protocol,
                     host: *host,
-                    guest_port: forward.guest_port,
-                })
-                .collect(),
+                    guest_port: *guest_port,
+                }
+            });
+            ResolvedNic {
+                slot: DeviceSlot::nic(name),
+                forwards: forwards.collect(),
+            }
         });
         Ok(ResolvedVmSpec {
             vm,
             name: name.clone(),
             generation: self.launch,
-            class: spec.class,
+            class: *class,
             arch: node.platform.arch,
-            vcpus: spec.cpu.vcpus,
-            cpu_model: spec.cpu.model.clone(),
-            memory: spec.memory.mib,
-            firmware: self.spec.firmware.kind,
+            vcpus: *vcpus,
+            cpu_model: model.clone(),
+            memory: *mib,
+            firmware: *kind,
             nvram: self.nvram,
             seed: self.seed,
             disks: disks.collect::<Result<_, Problem>>()?,

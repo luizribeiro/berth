@@ -17,7 +17,7 @@ use std::{
 
 use anyhow::{Context, anyhow, bail};
 use berth_backend_qemu::{QemuArgv, QemuEndpoint, QemuFacts, QemuLower, QemuTranslate};
-use berth_caps::{CapReport, PlatformFacts};
+use berth_caps::{Cap, PlatformFacts};
 use berth_hostfx::{find_volume, read_start};
 use berth_lower::{LaunchPlan, Lower, LowerInput, RuntimeView, SocketFile, native_plan, props};
 use berth_privd_proto::{
@@ -49,7 +49,7 @@ pub struct QemuBench {
     host: Rc<Host>,
     vm: VmId,
     plan: LaunchPlan<QemuArgv>,
-    report: CapReport,
+    facts: PlatformFacts<QemuFacts>,
     last: Option<Incarnation>,
     /// Whether the next VMM finds no space for its first disk.
     full: bool,
@@ -124,10 +124,10 @@ impl QemuBench {
             autostart: None,
         })?;
         Ok(Self {
-            report: QemuLower::declared(&facts),
             host: Rc::new(host),
             vm,
             plan,
+            facts,
             last: None,
             full: false,
         })
@@ -193,16 +193,21 @@ impl Bench for QemuBench {
     type T = QemuTranslate;
     type W = Process;
 
+    const SHOWN_ELSEWHERE: &'static [(Cap, &'static str)] = &[(
+        Cap::VsockChannel,
+        "`just e2e console` has a guest with a driver",
+    )];
+
+    fn facts() -> anyhow::Result<PlatformFacts<QemuFacts>> {
+        Host::new()?.facts()
+    }
+
     fn new(shape: &Shape) -> anyhow::Result<Self> {
         Self::on(Host::new()?, shape)
     }
 
     fn abi(&self) -> &GuestAbi {
         &self.plan.abi
-    }
-
-    fn report(&self) -> CapReport {
-        self.report.clone()
     }
 
     fn start(&mut self) -> anyhow::Result<Campaign<QemuTranslate, Process>> {
@@ -243,6 +248,6 @@ impl Bench for QemuBench {
         };
         let endpoint = QemuEndpoint::new(&plan, &runtime, info, []);
         let machine = InProcess::new(Millis(0), endpoint, world);
-        Ok(Campaign::new(machine, &self.report))
+        Ok(Campaign::new(machine, &QemuLower::declared(&self.facts)))
     }
 }

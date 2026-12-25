@@ -12,7 +12,7 @@ use berth_service::{About, WriteOptions, projects::hear_of_project};
 use berth_spec::{DiskSource, FieldError, ImageRef, VmSpec, code, mint, validate};
 use berth_store::{Expect, StoreError, Version, Versioned};
 use berth_types::{Blake3, Generation, Labels};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::{
     Node,
@@ -47,25 +47,43 @@ pub fn check_manager(row: &VmRow, options: &WriteOptions) -> Result<(), Problem>
     }
 }
 
-/// The parts of a spec that a running VM was started with. Everything else applies at once.
-const HARDWARE: &[&str] = &[
-    "arch",
-    "cloudInit",
-    "cpu",
-    "disks",
-    "firmware",
-    "memory",
-    "nics",
-    "stop",
-];
+/// The parts of a spec that a running VM was started with. The pattern names every field, so that a
+/// new one does not compile before somebody has decided whether it waits for a restart.
+fn hardware(spec: &VmSpec) -> [(&'static str, Value); 8] {
+    let VmSpec {
+        arch,
+        cpu,
+        memory,
+        firmware,
+        disks,
+        nics,
+        cloud_init,
+        stop,
+        // berthd acts on these by itself, whatever the VM was started with.
+        class: _,
+        run_strategy: _,
+        autostart: _,
+        ttl_seconds: _,
+        placement: _,
+        delegate: _,
+    } = spec;
+    [
+        ("arch", json!(arch)),
+        ("cloudInit", json!(cloud_init)),
+        ("cpu", json!(cpu)),
+        ("disks", json!(disks)),
+        ("firmware", json!(firmware)),
+        ("memory", json!(memory)),
+        ("nics", json!(nics)),
+        ("stop", json!(stop)),
+    ]
+}
 
 /// The fields of the hardware that differ, as paths.
 pub fn hardware_changes(from: &VmSpec, to: &VmSpec) -> Vec<String> {
-    let json = |spec| serde_json::to_value(spec).unwrap_or_default();
-    let (from, to) = (json(from), json(to));
     let mut paths = Vec::new();
-    for field in HARDWARE {
-        differences(&from[*field], &to[*field], (*field).to_owned(), &mut paths);
+    for ((field, from), (_, to)) in hardware(from).into_iter().zip(hardware(to)) {
+        differences(&from, &to, field.to_owned(), &mut paths);
     }
     paths
 }

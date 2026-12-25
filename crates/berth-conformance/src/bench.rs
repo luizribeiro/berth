@@ -8,7 +8,8 @@ use std::{
 };
 
 use anyhow::{Context, anyhow, bail};
-use berth_caps::CapReport;
+use berth_caps::{Cap, CapReport, Offer, PlatformFacts, Rejections};
+use berth_lower::Lower;
 use berth_spec::{
     CpuModel, FirmwareKind, GuestAbi, GuestIdentity, ResolvedDisk, ResolvedForward, ResolvedNic,
     ResolvedVmSpec, VmClass,
@@ -46,6 +47,8 @@ pub enum Disk {
 pub struct Shape {
     pub disks: Vec<Disk>,
     pub nic: bool,
+    /// Whether the guest gets a disk with what cloud-init should do.
+    pub seed: bool,
 }
 
 impl Shape {
@@ -53,6 +56,7 @@ impl Shape {
         Self {
             disks: disks.to_vec(),
             nic: false,
+            seed: false,
         }
     }
 
@@ -62,6 +66,40 @@ impl Shape {
 
     pub fn with_nic(self) -> Self {
         Self { nic: true, ..self }
+    }
+
+    /// Two disks and a network interface, or as much of it as the backend offers.
+    pub fn of_each(offer: &Offer) -> Self {
+        Self::new(&[Disk::Guest(ImageFormat::Qcow2), Disk::Blank]).within(offer)
+    }
+
+    /// As many devices as the backend says that a VM can have.
+    pub fn largest(offer: &Offer) -> Self {
+        let mut disks = vec![Disk::Blank; offer.limits.max_disks.max(1).into()];
+        disks[0] = Disk::Guest(ImageFormat::Qcow2);
+        Self::new(&disks).within(offer)
+    }
+
+    pub fn with_and_without_writing(offer: &Offer) -> Self {
+        let disks = [Disk::Guest(ImageFormat::Raw), Disk::ReadOnly, Disk::Blank];
+        let shape = Self::new(&disks).within(offer);
+        Self {
+            nic: false,
+            seed: true,
+            ..shape
+        }
+    }
+
+    fn within(mut self, offer: &Offer) -> Self {
+        self.disks.truncate(offer.limits.max_disks.into());
+        self.nic = offer.limits.max_nics > 0 && offer.has(Cap::StableMac).is_ok();
+        self
+    }
+
+    /// Why the backend cannot make such a VM here.
+    pub fn refused(&self, offer: &Offer) -> Rejections {
+        let spec = self.resolve(VmId::new(UnixMillis(1), [1; 10]), Sha256::of(b""));
+        offer.refuse(&spec.needs())
     }
 
     /// Every number in it depends on `vm` only.
@@ -115,7 +153,7 @@ impl Shape {
                 .iter()
                 .map(|disk| (disk.slot.clone(), serial(&disk.slot)))
                 .collect(),
-            ports: slots.zip(0..).collect(),
+            ports: slots.zip(0..=u8::MAX).collect(),
         };
         ResolvedVmSpec {
             vm,
@@ -128,7 +166,7 @@ impl Shape {
             memory: MiB(256),
             firmware: FirmwareKind::Uefi,
             nvram: volume("nvram"),
-            seed: None,
+            seed: self.seed.then(|| volume("seed")),
             disks,
             nics: nic
                 .into_iter()
@@ -178,22 +216,34 @@ pub trait World<T: Translate>: Simulation<T> {
     fn close_streams(&mut self);
     /// Something that no VMM would say, on the control connection.
     fn garble(&mut self, now: Millis);
-    /// Fails when nobody serves the guest's vsock ports any more. The guest has no driver for them, so
-    /// whoever does serve them hangs up at once.
-    fn dial_vsock(&mut self) -> anyhow::Result<()>;
-    fn kill_vsock_sidecar(&mut self) -> anyhow::Result<()>;
     fn hardware(&mut self) -> anyhow::Result<Hardware>;
     /// What the VMM and its launcher printed.
     fn output(&self) -> String;
+}
+
+pub type LowerOf<B> = <<B as Bench>::T as Translate>::L;
+pub type FactsOf<B> = <LowerOf<B> as Lower>::Facts;
+
+pub fn report<B: Bench>() -> anyhow::Result<CapReport> {
+    Ok(LowerOf::<B>::declared(&B::facts()?))
+}
+
+pub fn offer<B: Bench>() -> anyhow::Result<Offer> {
+    let facts = B::facts()?;
+    Ok(LowerOf::<B>::declared(&facts).offer(&facts))
 }
 
 pub trait Bench: Sized + 'static {
     type T: Translate;
     type W: World<Self::T>;
 
+    /// Capabilities that no case here can show with this backend, and what does show them.
+    const SHOWN_ELSEWHERE: &'static [(Cap, &'static str)] = &[];
+
+    /// What the backend knows about this host.
+    fn facts() -> anyhow::Result<PlatformFacts<FactsOf<Self>>>;
     fn new(shape: &Shape) -> anyhow::Result<Self>;
     fn abi(&self) -> &GuestAbi;
-    fn report(&self) -> CapReport;
     fn start(&mut self) -> anyhow::Result<Campaign<Self::T, Self::W>>;
 }
 
@@ -376,6 +426,19 @@ impl<B: Bench> Vm<B> {
             }
         }
         Err(self.explain("the guest does not answer"))
+    }
+
+    /// Lets the guest write to every disk that it finds. Returns how many took it and how many did not.
+    pub fn write_everywhere(&mut self) -> anyhow::Result<(usize, usize)> {
+        self.write(&[guest::WRITE_EVERYWHERE])?;
+        let start = char::from(guest::WRITE_EVERYWHERE);
+        let mut text = self.read_until(&start.to_string(), BOOT_TIME)?;
+        while !text.ends_with('\n') {
+            text += &self.read_until("\n", BOOT_TIME)?;
+        }
+        let disks = text.rsplit(start).next().unwrap_or_default();
+        let count = |result| disks.matches(result).count();
+        Ok((count(guest::WRITTEN), count(guest::NOT_WRITTEN)))
     }
 
     fn greeting(&mut self, time: Duration) -> anyhow::Result<Option<u8>> {

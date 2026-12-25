@@ -1,0 +1,100 @@
+//! What a backend declares, it has to prove. What it does not declare, it has to refuse.
+
+use anyhow::{Context, bail, ensure};
+use berth_caps::{Cap, Need, Rejections};
+use berth_lower::{Lower, LowerInput, props};
+use berth_spec::{CpuModel, RunStrategy, VmSpec};
+use berth_vmm_proto::{AgentCommand, ErrorKind, StopMode, StreamId, StreamKind, VmmCommand};
+use libtest_mimic::Completion;
+
+use crate::{
+    bench::{Bench, LowerOf, Shape, Vm, offer},
+    cases::Case,
+};
+
+/// Neither a spec nor an action asks for these, so nobody has to refuse them.
+const NEVER_ASKED: [Cap; 1] = [Cap::DirectKernel];
+
+pub fn is_proven_or_refused<B: Bench>(cap: Cap, cases: &[Case]) -> anyhow::Result<Completion> {
+    let offer = offer::<B>()?;
+    if offer.has(cap).is_err() {
+        return is_refused::<B>(cap);
+    }
+    let mut cases = cases.iter().filter(|case| case.shows.contains(&cap));
+    if cases.any(|case| case.lacks(&offer).is_none()) {
+        return Ok(Completion::Completed);
+    }
+    let elsewhere = B::SHOWN_ELSEWHERE.iter().find(|(shown, _)| *shown == cap);
+    let (_, what) = elsewhere.with_context(|| {
+        format!("the backend declares {cap}, and no case shows that it is true")
+    })?;
+    Ok(Completion::ignored_with(format!("not shown here: {what}")))
+}
+
+fn names(rejections: &Rejections, cap: Cap) -> bool {
+    let mut reasons = rejections.0.iter();
+    reasons.any(|reason| reason.needs == Need::Cap(cap) && !reason.hint.is_empty())
+}
+
+pub fn is_refused<B: Bench>(cap: Cap) -> anyhow::Result<Completion> {
+    if NEVER_ASKED.contains(&cap) {
+        return Ok(Completion::ignored_with("nothing asks for it"));
+    }
+    let facts = B::facts()?;
+    let offer = offer::<B>()?;
+    let run = VmSpec {
+        run_strategy: RunStrategy::RerunOnFailure,
+        ..VmSpec::default()
+    };
+    if names(&offer.refuse(&run.needs()), cap) && cap == Cap::GuestPanicEvent {
+        return Ok(Completion::Completed);
+    }
+
+    let mut spec = props::example(facts.host.arch);
+    spec.disks[1].boot_order = Some(1);
+    spec.cpu_model = CpuModel::Named(props::NAMED_CPU.to_owned());
+    let input = LowerInput {
+        spec: &spec,
+        facts: &facts,
+    };
+    let command = asking(cap);
+    match LowerOf::<B>::lower(&input) {
+        Err(rejections) if names(&rejections, cap) => return Ok(Completion::Completed),
+        _ if command.is_some() => {}
+        Err(rejections) => bail!("{cap} is missing, and the refusal says only: {rejections}"),
+        Ok(_) => bail!("{cap} is missing, and nobody refused what needs it"),
+    }
+
+    let command = command.context("nothing asks for it")?;
+    let no_vm = Shape::small().refused(&offer);
+    if !no_vm.0.is_empty() {
+        let reason = format!("no VM that could ask for it can run: {no_vm}");
+        return Ok(Completion::ignored_with(reason));
+    }
+    let mut vm = Vm::boot(&mut B::new(&Shape::small())?)?;
+    let before = vm.state();
+    let reply = vm.request(command)?;
+    ensure!(
+        matches!(&reply, Err(error) if error.kind == ErrorKind::Unsupported(cap)),
+        "{cap} is missing, and what needs it was answered with {reply:?}"
+    );
+    ensure!(vm.state() == before, "the refused command had an effect");
+    vm.finish()?;
+    Ok(Completion::Completed)
+}
+
+fn asking(cap: Cap) -> Option<VmmCommand> {
+    let commands = [
+        VmmCommand::Pause,
+        VmmCommand::Reset,
+        VmmCommand::Stop(StopMode::Acpi),
+        VmmCommand::Agent(AgentCommand::Report),
+        VmmCommand::OpenStream {
+            stream: StreamId(0),
+            kind: StreamKind::Serial { port: 0, replay: 0 },
+        },
+    ];
+    commands
+        .into_iter()
+        .find(|command| command.needs() == Some(cap))
+}

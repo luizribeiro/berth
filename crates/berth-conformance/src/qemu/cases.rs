@@ -1,38 +1,55 @@
 //! Cases about files, processes and accounts that only this backend has.
 
-use std::{fs, os::unix::fs::MetadataExt, process::Command, time::Duration};
+use std::{
+    fs,
+    os::unix::fs::MetadataExt,
+    process::Command,
+    time::{Duration, Instant},
+};
 
 use anyhow::{Context, bail, ensure};
+use berth_caps::Cap;
 use berth_hostfx::vm_uid;
 use berth_lower::SocketFile;
-use berth_types::DeviceSlot;
-use berth_vmm_proto::{Ack, Hint, PauseReason, RunClass, RunState, StopMode, VmmCommand, VmmEvent};
+use berth_translate::EndpointIn;
+use berth_types::{DeviceSlot, Millis};
+use berth_vmm_proto::{
+    Ack, AgentEvent, Hint, PauseReason, RunClass, RunState, StopMode, VmmCommand, VmmEvent,
+};
 
 use super::{QemuBench, host::Host};
 use crate::{
     bench::{Bench, Shape, Vm},
-    cases::{Case, running},
+    cases::{ANSWER, Case, QUIET, boots_become, observed, quits, running},
     guest,
     namespace::namespace,
     net::{guest_cannot_reach_the_hosts_loopback, guest_reaches_the_hosts_resolver},
 };
 
-macro_rules! catalogue {
-    ($($case:ident),+ $(,)?) => {
-        pub fn catalogue() -> Vec<(&'static str, Case)> {
-            vec![$((stringify!($case), $case as Case)),+]
-        }
-    };
+pub fn catalogue() -> Vec<Case> {
+    let mut cases = vec![Case {
+        shape: None,
+        ..Case::new(
+            "vmm_has_an_account_of_its_own",
+            &[],
+            vmm_has_an_account_of_its_own,
+        )
+    }];
+    macro_rules! add {
+        ($($case:ident [$($cap:ident),*]),+ $(,)?) => {
+            cases.extend([$(Case::new(stringify!($case), &[$(Cap::$cap),*], $case)),+]);
+        };
+    }
+    add![
+        launcher_refuses_a_crafted_overlay [],
+        full_pool_pauses_the_guest [SerialConsole, Pause],
+        vm_survives_its_vsock_sidecar [SerialConsole, Pause, VsockChannel],
+        statistics [],
+        guest_cannot_reach_the_hosts_loopback [],
+        guest_reaches_the_hosts_resolver [],
+    ];
+    cases
 }
-
-catalogue![
-    launcher_refuses_a_crafted_overlay,
-    vmm_has_an_account_of_its_own,
-    full_pool_pauses_the_guest,
-    statistics,
-    guest_cannot_reach_the_hosts_loopback,
-    guest_reaches_the_hosts_resolver,
-];
 
 /// `EX_CONFIG`, with which the launcher says that starting again would not help.
 const REFUSED: Option<i32> = Some(78);
@@ -175,6 +192,34 @@ fn full_pool_pauses_the_guest() -> anyhow::Result<()> {
     vm.expect(VmmCommand::Probe, &Ack::Done)?;
     vm.expect_state(RunClass::Running)?;
     vm.finish()
+}
+
+/// The proxy reaches the guest's agent through the sidecar, and finds out when nobody answers there.
+fn vm_survives_its_vsock_sidecar() -> anyhow::Result<()> {
+    let mut vm = running::<QemuBench>()?;
+    vm.campaign.vmm().dial_vsock()?;
+    vm.campaign.vmm().kill_vsock_sidecar()?;
+    let start = Instant::now();
+    while vm.campaign.vmm().dial_vsock().is_ok() {
+        ensure!(start.elapsed() < ANSWER, "somebody still serves the ports");
+        vm.wait(Millis(20))?;
+    }
+    vm.step(EndpointIn::Agent(AgentEvent::lost(
+        "the vsock sidecar ended",
+    )))?;
+    vm.until("the loss of the channel", |events| {
+        events
+            .iter()
+            .any(|event| matches!(event, VmmEvent::Agent(AgentEvent::Lost { .. })))
+    })?;
+
+    vm.wait(QUIET)?;
+    observed(&mut vm)?;
+    vm.expect_state(RunClass::Running)?;
+    boots_become(&mut vm, 1)?;
+    vm.expect(VmmCommand::Pause, &Ack::Done)?;
+    vm.expect(VmmCommand::Resume, &Ack::Done)?;
+    quits(vm)
 }
 
 fn statistics() -> anyhow::Result<()> {

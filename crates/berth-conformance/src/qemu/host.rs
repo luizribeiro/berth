@@ -186,6 +186,10 @@ impl Host {
             vm,
             pool: pool.clone(),
         })?;
+        if let Some(id) = spec.seed {
+            let (pool, iso) = (pool.clone(), vec![0; 64 << 10]);
+            self.ask(VolumeOp::WriteSeed { id, vm, pool, iso })?;
+        }
         for disk in &spec.disks {
             let (id, size, pool) = (disk.volume, disk.size, pool.clone());
             self.ask(match disk.base {

@@ -1,7 +1,9 @@
 // Every test file uses a part of this.
 #![allow(dead_code)]
 
-use berth_backend_fake::{FakeEndpoint, FakeLower, FakeMachine, FakePlan, FakeVmm, Mood};
+use berth_backend_fake::{
+    FakeEndpoint, FakeFacts, FakeLower, FakeMachine, FakePlan, FakeVmm, Mood,
+};
 use berth_caps::CapReport;
 use berth_lower::{Lower, LowerInput, RuntimeView, props};
 use berth_translate::EndpointInfo;
@@ -15,7 +17,7 @@ use proptest::{
 pub fn plan(mood: Mood) -> FakePlan {
     let spec = props::spec(Arch::X86_64);
     let spec = spec.new_tree(&mut TestRunner::deterministic()).unwrap();
-    let facts = props::facts::<FakeLower>(Arch::X86_64, ());
+    let facts = props::facts::<FakeLower>(Arch::X86_64, FakeFacts::default());
     let input = LowerInput {
         spec: &spec.current(),
         facts: &facts,
@@ -24,7 +26,10 @@ pub fn plan(mood: Mood) -> FakePlan {
 }
 
 pub fn report() -> CapReport {
-    FakeLower::declared(&props::facts::<FakeLower>(Arch::X86_64, ()))
+    FakeLower::declared(&props::facts::<FakeLower>(
+        Arch::X86_64,
+        FakeFacts::default(),
+    ))
 }
 
 pub fn runtime() -> RuntimeView {

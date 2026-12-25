@@ -6,7 +6,7 @@ mod vmm;
 
 use berth_translate::{Endpoint, InProcess, RpcTranslator};
 
-pub use lower::{FakeLower, FakePlan, Mood};
+pub use lower::{FakeFacts, FakeLower, FakePlan, Mood};
 pub use rpc::{FakeCodec, FakeEvent, FakeIn, FakeOut, FakeReply, FakeRequest, FakeRpc, FakeRun};
 pub use vmm::FakeVmm;
 

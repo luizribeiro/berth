@@ -1,10 +1,11 @@
-//! A guest of 500 bytes that speaks over its serial port. A real system would take longer to boot
+//! A guest of 800 bytes that speaks over its serial port. A real system would take longer to boot
 //! than most cases take, and would hide what the machine itself does.
 //!
 //! It counts its boots in an NVRAM variable, says `berth guest, boot N`, and then obeys single
 //! letters: `?` says it again, `p` powers off, `r` resets, `c` reports a crash, `h` stops reacting to
-//! anything, and `W` writes a sector of its disk and says `W` when it is written. It powers off when
-//! somebody presses the power button, and echoes everything else.
+//! anything, and `W` writes a sector of its disk and says `W` when it is written. `D` writes to the end
+//! of every disk, and answers with `D`, a `+` for each that took it and a `-` for each other one. It
+//! powers off when somebody presses the power button, and echoes everything else.
 //!
 //! The machine code is written out, so that the runner needs no assembler.
 
@@ -18,6 +19,9 @@ pub const RESET: u8 = b'r';
 pub const CRASH: u8 = b'c';
 pub const HANG: u8 = b'h';
 pub const WRITE: u8 = b'W';
+pub const WRITE_EVERYWHERE: u8 = b'D';
+pub const WRITTEN: char = '+';
+pub const NOT_WRITTEN: char = '-';
 
 const VARIABLE: &str = "BerthBoots";
 const VENDOR: [u8; 16] = *b"berth-conformanc";
@@ -145,6 +149,7 @@ fn code(pvpanic: PciAddr, bridge: PciAddr) -> Vec<u8> {
         (CRASH, "crash"),
         (HANG, "hang"),
         (WRITE, "write"),
+        (WRITE_EVERYWHERE, "write everywhere"),
     ] {
         code.op("cmp al, letter", &[0x3c, letter]);
         code.to("je label", &[0x0f, 0x84], label);
@@ -185,6 +190,10 @@ fn code(pvpanic: PciAddr, bridge: PciAddr) -> Vec<u8> {
     code.to("jnz hang", &[0x0f, 0x85], "hang");
     code.op("mov al, letter", &[0xb0, WRITE]);
     code.to("call put", &[0xe8], "put");
+    code.to("jmp wait", &[0xe9], "wait");
+
+    code.label("write everywhere");
+    write_everywhere(&mut code);
     code.to("jmp wait", &[0xe9], "wait");
 
     code.label("put");
@@ -266,6 +275,83 @@ fn write_sector(code: &mut Code) {
     code.to("lea rax, [greeting]", &[0x48, 0x8d, 0x05], "greeting");
     code.op("mov [rsp+0x20], rax", &[0x48, 0x89, 0x44, 0x24, 0x20]);
     code.op("call [rcx+0x20] (WriteBlocks)", &[0xff, 0x51, 0x20]);
+    // The firmware switches interrupts on again.
+    code.op("cli", &[0xfa]);
+}
+
+/// Firmware connects only what it may boot from, so the guest connects the rest itself.
+fn write_everywhere(code: &mut Code) {
+    const PLUS: u8 = WRITTEN as u8;
+    const MINUS: u8 = NOT_WRITTEN as u8;
+    // With the kind of search in ecx and the protocol in rdx. The number of handles ends up in r14,
+    // and the list of them in r13.
+    let find = |code: &mut Code| {
+        code.op("xor r8d, r8d", &[0x45, 0x31, 0xc0]);
+        code.op("lea r9, [rsp+0x28]", &[0x4c, 0x8d, 0x4c, 0x24, 0x28]);
+        code.op("lea rax, [rsp+0x30]", &[0x48, 0x8d, 0x44, 0x24, 0x30]);
+        code.op("mov [rsp+0x20], rax", &[0x48, 0x89, 0x44, 0x24, 0x20]);
+        code.op(
+            "call [r12+0x138] (LocateHandleBuffer)",
+            &[0x41, 0xff, 0x94, 0x24, 0x38, 1, 0, 0],
+        );
+        code.op("mov r14, [rsp+0x28]", &[0x4c, 0x8b, 0x74, 0x24, 0x28]);
+        code.op("mov r13, [rsp+0x30]", &[0x4c, 0x8b, 0x6c, 0x24, 0x30]);
+    };
+    // Leaves the next handle in rcx.
+    let next = |code: &mut Code, done: &'static str| {
+        code.op("test r14, r14", &[0x4d, 0x85, 0xf6]);
+        code.to("jz done", &[0x0f, 0x84], done);
+        code.op("mov rcx, [r13]", &[0x49, 0x8b, 0x4d, 0]);
+        code.op("add r13, 8", &[0x49, 0x83, 0xc5, 8]);
+        code.op("dec r14", &[0x49, 0xff, 0xce]);
+    };
+
+    code.op("xor ecx, ecx; xor edx, edx", &[0x31, 0xc9, 0x31, 0xd2]);
+    find(code);
+    code.label("connect");
+    next(code, "connected");
+    code.op("xor edx, edx", &[0x31, 0xd2]);
+    code.op("xor r8d, r8d", &[0x45, 0x31, 0xc0]);
+    code.op("mov r9d, 1", &[0x41, 0xb9, 1, 0, 0, 0]);
+    code.op(
+        "call [r12+0x108] (ConnectController)",
+        &[0x41, 0xff, 0x94, 0x24, 8, 1, 0, 0],
+    );
+    code.to("jmp connect", &[0xe9], "connect");
+
+    code.label("connected");
+    code.op("mov al, letter", &[0xb0, WRITE_EVERYWHERE]);
+    code.to("call put", &[0xe8], "put");
+    code.op("mov ecx, 2 (ByProtocol)", &[0xb9, 2, 0, 0, 0]);
+    code.to("lea rdx, [block io]", &[0x48, 0x8d, 0x15], "block io");
+    find(code);
+    code.label("each disk");
+    next(code, "written");
+    code.to("lea rdx, [block io]", &[0x48, 0x8d, 0x15], "block io");
+    code.op("lea r8, [rsp+0x30]", &[0x4c, 0x8d, 0x44, 0x24, 0x30]);
+    code.op(
+        "call [r12+0x98] (HandleProtocol)",
+        &[0x41, 0xff, 0x94, 0x24, 0x98, 0, 0, 0],
+    );
+    code.op("mov rcx, [rsp+0x30]", &[0x48, 0x8b, 0x4c, 0x24, 0x30]);
+    code.op("mov rax, [rcx+8]", &[0x48, 0x8b, 0x41, 8]);
+    code.op("mov edx, [rax]", &[0x8b, 0x10]);
+    code.op("mov r8, [rax+0x18] (LastBlock)", &[0x4c, 0x8b, 0x40, 0x18]);
+    code.op("mov r9d, [rax+0xc] (BlockSize)", &[0x44, 0x8b, 0x48, 0xc]);
+    code.to("lea rax, [greeting]", &[0x48, 0x8d, 0x05], "greeting");
+    code.op("mov [rsp+0x20], rax", &[0x48, 0x89, 0x44, 0x24, 0x20]);
+    code.op("call [rcx+0x20] (WriteBlocks)", &[0xff, 0x51, 0x20]);
+    code.op("test rax, rax", &[0x48, 0x85, 0xc0]);
+    code.op("mov al, '+'", &[0xb0, PLUS]);
+    code.to("jz tell", &[0x0f, 0x84], "tell");
+    code.op("mov al, '-'", &[0xb0, MINUS]);
+    code.label("tell");
+    code.to("call put", &[0xe8], "put");
+    code.to("jmp each disk", &[0xe9], "each disk");
+
+    code.label("written");
+    code.op("mov al, '\\n'", &[0xb0, b'\n']);
+    code.to("call put", &[0xe8], "put");
     // The firmware switches interrupts on again.
     code.op("cli", &[0xfa]);
 }

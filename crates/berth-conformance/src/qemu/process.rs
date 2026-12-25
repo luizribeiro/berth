@@ -203,6 +203,20 @@ impl Process {
             .collect()
     }
 
+    /// Fails when nobody serves the guest's vsock ports any more. The guest has no driver for them, so
+    /// whoever does serve them hangs up at once.
+    pub fn dial_vsock(&self) -> anyhow::Result<()> {
+        self.connect(SocketFile::VsockBase)?;
+        Ok(())
+    }
+
+    pub fn kill_vsock_sidecar(&self) -> anyhow::Result<()> {
+        let [sidecar] = self.sidecars()?[..] else {
+            bail!("not one sidecar");
+        };
+        Ok(kill_process(sidecar, Signal::KILL)?)
+    }
+
     fn sidecars(&self) -> anyhow::Result<Vec<Pid>> {
         let pid = self.vmm.0.id();
         let children = fs::read_to_string(format!("/proc/{pid}/task/{pid}/children"))?;
@@ -331,18 +345,6 @@ impl World<QemuTranslate> for Process {
         if let Some(link) = self.links.get_mut(&ChannelId::Control) {
             let _ = link.socket.write_all(b"\xff\x00{]\n{\"execute\": 1}\n");
         }
-    }
-
-    fn dial_vsock(&mut self) -> anyhow::Result<()> {
-        self.connect(SocketFile::VsockBase)?;
-        Ok(())
-    }
-
-    fn kill_vsock_sidecar(&mut self) -> anyhow::Result<()> {
-        let [sidecar] = self.sidecars()?[..] else {
-            bail!("not one sidecar");
-        };
-        Ok(kill_process(sidecar, Signal::KILL)?)
     }
 
     /// Takes the control connection for a moment. The endpoint comes back by itself.

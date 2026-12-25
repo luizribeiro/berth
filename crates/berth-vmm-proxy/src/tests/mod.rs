@@ -8,7 +8,7 @@ mod guest;
 use std::{cell::RefCell, collections::BTreeMap, io, rc::Rc, sync::Arc, time::Duration};
 
 use async_trait::async_trait;
-use berth_backend_fake::{FakeLower, FakeOut, FakePlan, FakeTranslate, FakeVmm, Mood};
+use berth_backend_fake::{FakeFacts, FakeLower, FakeOut, FakePlan, FakeTranslate, FakeVmm, Mood};
 use berth_host::{
     HostEffects,
     ctl::{CtlClient, CtlEvent, CtlEvents},
@@ -212,7 +212,7 @@ impl Rig {
 fn plan() -> FakePlan {
     let spec = props::spec(Arch::X86_64);
     let spec = spec.new_tree(&mut TestRunner::deterministic()).unwrap();
-    let facts = props::facts::<FakeLower>(Arch::X86_64, ());
+    let facts = props::facts::<FakeLower>(Arch::X86_64, FakeFacts::default());
     let input = LowerInput {
         spec: &spec.current(),
         facts: &facts,

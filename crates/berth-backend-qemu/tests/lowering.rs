@@ -141,6 +141,11 @@ golden! {
 }
 
 #[test]
+fn no_field_of_a_spec_is_ignored() {
+    props::every_field_counts::<QemuLower>(&facts()).unwrap();
+}
+
+#[test]
 fn what_the_host_lacks_is_named() {
     let mut spec = bare();
     spec.cpu_model = CpuModel::Named("Skylake-Server-v5".into());
@@ -169,6 +174,7 @@ fn a_host_without_usable_cpu_models_only_loses_the_named_ones() {
             facts: &facts,
         };
         props::audit::<QemuLower>(&input).unwrap().unwrap();
+        props::every_field_counts::<QemuLower>(&facts).unwrap();
         spec.cpu_model = CpuModel::Named("EPYC-v4".into());
         let cpu = Need::Cap(Cap::CpuModels);
         assert_eq!(refused(&spec, &facts), [("cpu.model".to_owned(), cpu)]);

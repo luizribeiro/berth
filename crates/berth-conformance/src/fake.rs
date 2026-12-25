@@ -1,6 +1,7 @@
 //! The fake VMM in memory. Its guest only talks: what it does goes through [`Simulation::guest`].
 
 use std::{
+    cell::Cell,
     collections::BTreeMap,
     io::{Read, Write},
     os::unix::net::UnixStream,
@@ -13,10 +14,10 @@ use std::{
 
 use anyhow::Context;
 use berth_backend_fake::{
-    FakeEndpoint, FakeIn, FakeLower, FakeMachine, FakeOut, FakePlan, FakeReply, FakeRequest,
-    FakeRun, FakeTranslate, FakeVmm,
+    FakeEndpoint, FakeFacts, FakeIn, FakeLower, FakeMachine, FakeOut, FakePlan, FakeReply,
+    FakeRequest, FakeRun, FakeTranslate, FakeVmm,
 };
-use berth_caps::{CapReport, PlatformFacts};
+use berth_caps::{Cap, PlatformFacts};
 use berth_lower::{LaunchPlan, Lower, LowerInput, RuntimeView, props};
 use berth_spec::GuestAbi;
 use berth_translate::{
@@ -34,9 +35,27 @@ use crate::{
     guest,
 };
 
+thread_local! {
+    static WITHOUT: Cell<Option<Cap>> = const { Cell::new(None) };
+}
+
+/// Runs a case on a pretended host that lacks something.
+pub fn without<T>(cap: Cap, case: impl FnOnce() -> T) -> T {
+    /// The thread runs other cases after one that panicked.
+    struct Restore;
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            WITHOUT.set(None);
+        }
+    }
+    let _restore = Restore;
+    WITHOUT.set(Some(cap));
+    case()
+}
+
 pub struct FakeBench {
     vm: VmId,
-    facts: PlatformFacts,
+    facts: PlatformFacts<FakeFacts>,
     plan: LaunchPlan<FakePlan>,
     boots: Arc<AtomicU8>,
     starts: u64,
@@ -46,9 +65,19 @@ impl Bench for FakeBench {
     type T = FakeTranslate;
     type W = FakeWorld;
 
+    const SHOWN_ELSEWHERE: &'static [(Cap, &'static str)] =
+        &[(Cap::VsockChannel, "no guest runs in the fake")];
+
+    fn facts() -> anyhow::Result<PlatformFacts<FakeFacts>> {
+        let facts = FakeFacts {
+            without: WITHOUT.get().into_iter().collect(),
+        };
+        Ok(props::facts::<FakeLower>(Arch::X86_64, facts))
+    }
+
     fn new(shape: &Shape) -> anyhow::Result<Self> {
         let vm = VmId::new(UnixMillis(1), [1; 10]);
-        let facts = props::facts::<FakeLower>(Arch::X86_64, ());
+        let facts = Self::facts()?;
         let spec = shape.resolve(vm, Sha256::of(b"guest"));
         let input = LowerInput {
             spec: &spec,
@@ -67,10 +96,6 @@ impl Bench for FakeBench {
 
     fn abi(&self) -> &GuestAbi {
         &self.plan.abi
-    }
-
-    fn report(&self) -> CapReport {
-        FakeLower::declared(&self.facts)
     }
 
     fn start(&mut self) -> anyhow::Result<Campaign<FakeTranslate, FakeWorld>> {
@@ -93,13 +118,13 @@ impl Bench for FakeBench {
                 boots: Arc::clone(&self.boots),
                 runs: AtomicBool::new(false),
                 hangs: AtomicBool::new(false),
+                disks: plan.writable().collect(),
             }),
             streams: BTreeMap::new(),
-            has_sidecar: true,
         };
         let endpoint = FakeEndpoint::new(plan, &runtime, info, []);
         let machine = FakeMachine::new(Millis(0), endpoint, world);
-        Ok(Campaign::new(machine, &self.report()))
+        Ok(Campaign::new(machine, &FakeLower::declared(&self.facts)))
     }
 }
 
@@ -107,6 +132,8 @@ struct Guest {
     boots: Arc<AtomicU8>,
     runs: AtomicBool,
     hangs: AtomicBool,
+    /// Whether it may write to each of them.
+    disks: Vec<bool>,
 }
 
 impl Guest {
@@ -119,6 +146,21 @@ impl Guest {
         self.runs.load(Ordering::SeqCst) && !self.hangs.load(Ordering::SeqCst)
     }
 
+    fn write_everywhere(&self) -> String {
+        let answers = self.disks.iter().map(|writable| {
+            if *writable {
+                guest::WRITTEN
+            } else {
+                guest::NOT_WRITTEN
+            }
+        });
+        let letter = char::from(guest::WRITE_EVERYWHERE);
+        std::iter::once(letter)
+            .chain(answers)
+            .chain(['\n'])
+            .collect()
+    }
+
     /// The console, for as long as somebody has it open.
     fn talk(&self, mut console: UnixStream) {
         let mut byte = [0];
@@ -129,6 +171,7 @@ impl Guest {
             let boots = self.boots.load(Ordering::SeqCst);
             let answer = match byte[0] {
                 guest::HELLO => format!("{}{boots}\n", guest::GREETING).into_bytes(),
+                guest::WRITE_EVERYWHERE => self.write_everywhere().into_bytes(),
                 letter => vec![letter],
             };
             if console.write_all(&answer).is_err() {
@@ -143,7 +186,6 @@ pub struct FakeWorld {
     plan: FakePlan,
     guest: Arc<Guest>,
     streams: BTreeMap<FdToken, UnixStream>,
-    has_sidecar: bool,
 }
 
 impl FakeWorld {
@@ -224,16 +266,6 @@ impl World<FakeTranslate> for FakeWorld {
             result: Ok(FakeReply::Done),
         };
         self.vmm.say(now, ChannelId::Control, nonsense);
-    }
-
-    fn dial_vsock(&mut self) -> anyhow::Result<()> {
-        anyhow::ensure!(self.has_sidecar, "nobody listens");
-        Ok(())
-    }
-
-    fn kill_vsock_sidecar(&mut self) -> anyhow::Result<()> {
-        self.has_sidecar = false;
-        Ok(())
     }
 
     fn hardware(&mut self) -> anyhow::Result<Hardware> {

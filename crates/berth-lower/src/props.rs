@@ -5,7 +5,7 @@ use std::{
     net::{Ipv4Addr, SocketAddrV4},
 };
 
-use berth_caps::{CpuFacts, HostFacts, Limits, PlatformFacts};
+use berth_caps::{Cap, CpuFacts, HostFacts, Limits, Offer, PlatformFacts, Rejections};
 use berth_privd_proto::RenderedLaunch;
 use berth_spec::{
     CpuModel, FirmwareKind, GuestIdentity, ResolvedDisk, ResolvedForward, ResolvedNic,
@@ -271,4 +271,340 @@ pub fn audit<L: Lower>(
     let recovered = native_plan::<L>(&launch).map_err(|error| error.to_string())?;
     ensure(recovered == *native, "the proxy sees another plan")?;
     Ok(Some(plan))
+}
+
+/// Two disks on an image, a seed and a network interface with a forward.
+pub fn example(arch: Arch) -> ResolvedVmSpec {
+    let name = |text: &str| -> Name { text.parse().unwrap_or_else(|_| Name::root_disk()) };
+    let volume = |n: u8| VolumeId::new(UnixMillis(1), [n; 10]);
+    let disk = |text: &str, n: u8| {
+        resolve_disk((&name(text), (volume(n), Some((1, true)), 10, false, None)))
+    };
+    let disks = vec![disk("root", 1), disk("data", 2)];
+    let nic = DeviceSlot::nic(&name("lan"));
+    let slots = disks.iter().map(|disk| disk.slot.clone());
+    ResolvedVmSpec {
+        vm: VmId::new(UnixMillis(1), [1; 10]),
+        name: Name::default_project(),
+        generation: Generation(1),
+        class: VmClass::Pet,
+        arch,
+        vcpus: 2,
+        cpu_model: CpuModel::Host,
+        memory: MiB(2048),
+        firmware: FirmwareKind::Uefi,
+        nvram: volume(100),
+        seed: Some(volume(101)),
+        identity: GuestIdentity {
+            smbios_uuid: Uuid::from_bytes([1; 16]),
+            vmgenid: Uuid::from_bytes([2; 16]),
+            macs: [(nic.clone(), Mac::new([2, 0, 0, 0, 0, 1]))].into(),
+            disk_serials: slots
+                .clone()
+                .zip(["ONE".to_owned(), "TWO".to_owned()])
+                .collect(),
+            ports: slots.chain([nic.clone()]).zip(0..).collect(),
+        },
+        disks,
+        nics: vec![ResolvedNic {
+            slot: nic,
+            forwards: vec![forward((2222, 22))],
+        }],
+    }
+}
+
+/// [`example`] without what the backend does not offer, so that one that offers little can still be
+/// asked about the rest. Fails if it can have no VM at all.
+pub fn offered(offer: &Offer) -> Result<ResolvedVmSpec, Rejections> {
+    let mut spec = example(offer.arch);
+    let limits = &offer.limits;
+    spec.vcpus = spec.vcpus.min(limits.max_vcpus);
+    spec.memory = spec.memory.min(limits.max_memory);
+    let limit = |cap, max: u16| offer.has(cap).map_or(0, |()| max.into());
+    spec.disks
+        .truncate(limit(Cap::DiskSerial, limits.max_disks));
+    spec.nics.truncate(limit(Cap::StableMac, limits.max_nics));
+    if offer.has(Cap::DiskOverlay).is_err() {
+        for disk in &mut spec.disks {
+            (disk.base, disk.format) = (None, ImageFormat::Raw);
+        }
+    }
+    let disks = spec.disks.iter().map(|disk| &disk.slot);
+    let slots: Vec<_> = disks.chain(spec.nics.iter().map(|nic| &nic.slot)).collect();
+    let identity = &mut spec.identity;
+    identity
+        .disk_serials
+        .retain(|slot, _| slots.contains(&slot));
+    identity.macs.retain(|slot, _| slots.contains(&slot));
+    identity.ports.retain(|slot, _| slots.contains(&slot));
+    offer.refuse(&spec.needs()).into_result()?;
+    Ok(spec)
+}
+
+/// A part of a plan that a backend must not forget when a field changes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Part {
+    /// What the VMM itself is told.
+    Vmm,
+    /// The files and the network that the VMM gets from its host.
+    Host,
+}
+
+impl Part {
+    fn is_same<N: Eq>(self, one: &LaunchPlan<N>, other: &LaunchPlan<N>) -> bool {
+        match self {
+            Self::Vmm => one.native == other.native,
+            Self::Host => (&one.resources, &one.net) == (&other.resources, &other.net),
+        }
+    }
+}
+
+struct Variation {
+    field: String,
+    /// Each of these has to change with the field.
+    shows: &'static [Part],
+    spec: ResolvedVmSpec,
+}
+
+/// The spec once for each of its fields, with another value in that field. The patterns name every
+/// field, so that a new one does not compile before somebody has decided what it changes.
+fn variations(spec: &ResolvedVmSpec, cpu: &str) -> Vec<Variation> {
+    let ResolvedVmSpec {
+        // Only for people and for berth itself.
+        vm: _,
+        name: _,
+        generation: _,
+        class: _,
+        arch: _,
+        vcpus: _,
+        cpu_model: _,
+        memory: _,
+        // There is one kind, so it has no other value.
+        firmware: _,
+        nvram: _,
+        seed: _,
+        disks,
+        nics,
+        identity,
+    } = spec;
+    for disk in disks {
+        let ResolvedDisk {
+            // Its name, by which the identity knows it.
+            slot: _,
+            volume: _,
+            // Follows from `base`.
+            format: _,
+            base: _,
+            size: _,
+            read_only: _,
+            boot_order: _,
+        } = disk;
+    }
+    for ResolvedNic { slot: _, forwards } in nics {
+        for forward in forwards {
+            let ResolvedForward {
+                protocol: _,
+                host: _,
+                guest_port: _,
+            } = forward;
+        }
+    }
+    let GuestIdentity {
+        smbios_uuid: _,
+        vmgenid: _,
+        macs: _,
+        disk_serials: _,
+        ports: _,
+    } = identity;
+
+    let other = VolumeId::new(UnixMillis(2), [9; 10]);
+    let forward = |change: &dyn Fn(&mut ResolvedForward)| {
+        let forwards = |nic: &mut ResolvedNic| nic.forwards.iter_mut().for_each(change);
+        with(spec, |spec| spec.nics.iter_mut().for_each(forwards))
+    };
+    let identity =
+        |change: &dyn Fn(&mut GuestIdentity)| with(spec, |spec| change(&mut spec.identity));
+    let (vmm, host, both) = (
+        &[Part::Vmm][..],
+        &[Part::Host][..],
+        &[Part::Vmm, Part::Host][..],
+    );
+    let variations = [
+        (
+            "arch",
+            vmm,
+            with(spec, |spec| {
+                spec.arch = match spec.arch {
+                    Arch::X86_64 => Arch::Aarch64,
+                    Arch::Aarch64 => Arch::X86_64,
+                }
+            }),
+        ),
+        // Less of it is within every limit.
+        (
+            "vcpus",
+            vmm,
+            with(spec, |spec| spec.vcpus = spec.vcpus.div_ceil(2)),
+        ),
+        ("memory", vmm, with(spec, |spec| spec.memory.0 /= 2)),
+        (
+            "cpu_model",
+            vmm,
+            with(spec, |spec| {
+                spec.cpu_model = CpuModel::Named(cpu.to_owned())
+            }),
+        ),
+        ("nvram", host, with(spec, |spec| spec.nvram = other)),
+        ("seed", both, with(spec, |spec| spec.seed = None)),
+        ("disks", both, with(spec, |spec| drop(spec.disks.pop()))),
+        (
+            "disks.boot_order",
+            vmm,
+            with(spec, |spec| {
+                if let [_, .., last] = &mut spec.disks[..] {
+                    last.boot_order = Some(1);
+                }
+            }),
+        ),
+        ("nics", both, with(spec, |spec| spec.nics.clear())),
+        (
+            "nics.forwards.protocol",
+            host,
+            forward(&|forward| forward.protocol = Protocol::Udp),
+        ),
+        (
+            "nics.forwards.host, the address",
+            host,
+            forward(&|forward| forward.host.set_ip(Ipv4Addr::new(127, 0, 0, 9))),
+        ),
+        (
+            "nics.forwards.host, the port",
+            host,
+            forward(&|forward| forward.host.set_port(2223)),
+        ),
+        (
+            "nics.forwards.guest_port",
+            host,
+            forward(&|forward| forward.guest_port = 23),
+        ),
+        (
+            "identity.smbios_uuid",
+            vmm,
+            identity(&|identity| identity.smbios_uuid = Uuid::from_bytes([9; 16])),
+        ),
+        (
+            "identity.vmgenid",
+            vmm,
+            identity(&|identity| identity.vmgenid = Uuid::from_bytes([9; 16])),
+        ),
+        (
+            "identity.macs",
+            vmm,
+            identity(&|identity| {
+                let macs = identity.macs.values_mut();
+                macs.for_each(|mac| *mac = Mac::new([2, 0, 0, 0, 0, 9]));
+            }),
+        ),
+        (
+            "identity.disk_serials",
+            vmm,
+            identity(&|identity| {
+                let serials = identity.disk_serials.values_mut();
+                serials.for_each(|serial| serial.push('X'));
+            }),
+        ),
+        (
+            "identity.ports",
+            vmm,
+            identity(&|identity| identity.ports.values_mut().for_each(|port| *port += 1)),
+        ),
+    ];
+    let variations = variations.map(|(field, shows, spec)| (field.to_owned(), shows, spec));
+    // A backend that treats one disk in another way than the rest must not get past this.
+    let disks = (0..spec.disks.len()).flat_map(|index| {
+        let disk =
+            |change: &dyn Fn(&mut ResolvedDisk)| with(spec, |spec| change(&mut spec.disks[index]));
+        [
+            ("volume", host, disk(&|disk| disk.volume = other)),
+            (
+                "base",
+                host,
+                disk(&|disk| {
+                    if let Some((digest, _)) = &mut disk.base {
+                        *digest = Sha256::of(b"other");
+                    }
+                }),
+            ),
+            (
+                "base, without one",
+                both,
+                disk(&|disk| (disk.base, disk.format) = (None, ImageFormat::Raw)),
+            ),
+            (
+                "size",
+                host,
+                // The file of a raw disk has its size, and nobody has to say it.
+                disk(&|disk| disk.size.0 += u64::from(disk.base.is_some())),
+            ),
+            ("read_only", both, disk(&|disk| disk.read_only = true)),
+        ]
+        .map(|(field, shows, changed)| {
+            let slot = &spec.disks[index].slot;
+            (format!("disks.{slot}.{field}"), shows, changed)
+        })
+    });
+    let variations = variations.into_iter().chain(disks);
+    // What is not offered is not in the spec, so it has no other value.
+    let variations = variations.filter(|(_, _, changed)| changed != spec);
+    let variations = variations.map(|(field, shows, spec)| Variation { field, shows, spec });
+    variations.collect()
+}
+
+fn with(spec: &ResolvedVmSpec, change: impl FnOnce(&mut ResolvedVmSpec)) -> ResolvedVmSpec {
+    let mut spec = spec.clone();
+    change(&mut spec);
+    spec
+}
+
+/// Fails if the backend ignores a change of some field, or refuses one that it offers. Both are a
+/// promise to the user that nobody keeps.
+pub fn every_field_counts<L: Lower>(facts: &PlatformFacts<L::Facts>) -> Result<(), String> {
+    let report = L::declared(facts);
+    let offer = report.offer(facts);
+    if report.cpu_models.is_empty() && offer.has(Cap::CpuModels).is_ok() {
+        return Err(format!("{} offers CPU models and names none", L::ID));
+    }
+    let lower = |spec: &ResolvedVmSpec| L::lower(&LowerInput { spec, facts });
+    let Ok(spec) = offered(&offer) else {
+        return match lower(&example(offer.arch)) {
+            Ok(_) => Err(format!("{} makes a VM that it does not offer", L::ID)),
+            Err(_) => Ok(()),
+        };
+    };
+    let plan = lower(&spec).map_err(|why| format!("{} refuses what it offers: {why}", L::ID))?;
+    let cpu = report.cpu_models.first().map_or(NAMED_CPU, String::as_str);
+    let mut ignored = Vec::new();
+    for Variation { field, shows, spec } in variations(&spec, cpu) {
+        match lower(&spec) {
+            Ok(changed) => {
+                let same = shows.iter().filter(|part| part.is_same(&plan, &changed));
+                ignored.extend(same.map(|part| format!("{field} (for the {part:?})")));
+            }
+            Err(why) if offer.refuse(&spec.needs()).0.is_empty() => {
+                return Err(format!(
+                    "{} offers another {field} and refuses it: {why}",
+                    L::ID
+                ));
+            }
+            Err(_) => {}
+        }
+    }
+    if ignored.is_empty() {
+        return Ok(());
+    }
+    Err(format!(
+        "{} makes the same VM whatever these fields say: {}",
+        L::ID,
+        ignored.join(", ")
+    ))
 }
