@@ -87,8 +87,10 @@ const SPEC_USES: &[Privilege] = &[
     Privilege::NodeTarget,
 ];
 
-/// What a changed spec can name, and `vm.credentials` if it changes who gets into the guest.
+/// What a changed spec can name, and `vm.credentials` if it changes who gets into the guest. The
+/// answer has the whole VM, so it takes `vm.read` as well.
 const CHANGE_USES: &[Privilege] = &[
+    Privilege::VmRead,
     Privilege::VmCredentials,
     Privilege::ImageUse,
     Privilege::VolumeUse,
@@ -186,7 +188,7 @@ ops! {
 
     VM_UNLOCK: "vm.unlock" Post "/v1/vms/{vm}/unlock"
         (VmPath, ProjectQuery, NoBody) -> Vm
-        [VmUnlock, Vm, Never, Host]
+        [VmUnlock, Vm, Never, Host] { uses: &[Privilege::VmRead] }
         "Release the lock of an operation that is stuck";
 
     VM_CLONE: "vm.clone" Post "/v1/vms/{vm}/clone"

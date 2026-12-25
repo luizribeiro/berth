@@ -12217,6 +12217,7 @@
         "x-berth-runs-on": "host",
         "x-berth-target": "vm",
         "x-berth-uses": [
+          "vm.read",
           "vm.credentials",
           "image.use",
           "volume.use",
@@ -12337,6 +12338,7 @@
         "x-berth-runs-on": "host",
         "x-berth-target": "vm",
         "x-berth-uses": [
+          "vm.read",
           "vm.credentials",
           "image.use",
           "volume.use",
@@ -12973,7 +12975,10 @@
         "x-berth-guest": "never",
         "x-berth-privilege": "vm.unlock",
         "x-berth-runs-on": "host",
-        "x-berth-target": "vm"
+        "x-berth-target": "vm",
+        "x-berth-uses": [
+          "vm.read"
+        ]
       }
     },
     "/v1/volumes": {

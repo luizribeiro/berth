@@ -345,6 +345,61 @@ async fn every_decision_is_in_the_log() {
     );
 }
 
+/// The answer to a change has the whole VM, and so has what is wrong with a changed spec.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_change_shows_no_more_than_a_look() {
+    let world = World::new().await;
+    let web = world.vm("web").await;
+    let may = |more: &[Privilege]| {
+        let privileges = [Privilege::VmConfigure, Privilege::VmUnlock];
+        let role = RoleSpec {
+            privileges: privileges.iter().chain(more).copied().collect(),
+            ..RoleSpec::default()
+        };
+        world.fleet.put("changer", &PolicySpec::Role(role));
+    };
+    may(&[]);
+    let entry = acl("/projects/lab", user("oscar"), "changer");
+    world.fleet.put("oscar-lab", &entry);
+    let of_vm = format!("/v1/vms/{}", web.metadata.id);
+    let changes = async || {
+        let spec = json!({ "spec": { "memory": { "mib": 128 } } });
+        // Together with the user data that is there, this is no spec.
+        let clash = json!({ "spec": { "cloudInit": { "user": "oscar" } } });
+        let mut answers = Vec::new();
+        for (op, path, body) in [
+            (ops::VM_PATCH.spec, of_vm.clone(), json!({})),
+            (ops::VM_PATCH.spec, format!("{of_vm}?dryRun=true"), clash),
+            (
+                ops::VM_PATCH.spec,
+                "/v1/vms/web?project=lab&dryRun=true".to_owned(),
+                json!({}),
+            ),
+            (
+                ops::VM_PATCH.spec,
+                format!("{of_vm}?release=true"),
+                json!({}),
+            ),
+            (ops::VM_PUT.spec, format!("{of_vm}?release=true"), spec),
+            (ops::VM_UNLOCK.spec, format!("{of_vm}/unlock"), Value::Null),
+        ] {
+            let change = request(op.method.key(), &path, &body);
+            answers.push(world.ask(Caller::ForeignOperator, op, change).await);
+        }
+        answers
+    };
+    for answer in changes().await {
+        assert_eq!(answer.status, StatusCode::FORBIDDEN, "{}", answer.body);
+        let detail = answer.body["detail"].as_str().unwrap();
+        assert!(detail.contains("vm.read"), "{detail}");
+    }
+    assert_eq!(world.idle(&web).await, web);
+    may(&[Privilege::VmRead]);
+    let answers = changes().await.into_iter();
+    let allowed: Vec<_> = answers.map(|answer| answer.status.as_u16()).collect();
+    assert_eq!(allowed, [200, 422, 200, 200, 200, 200]);
+}
+
 /// Whoever may make VMs, but not read them, could otherwise repeat an old request to see what others
 /// have made of his VM since.
 #[tokio::test(flavor = "multi_thread")]
