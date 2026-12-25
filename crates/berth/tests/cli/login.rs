@@ -1,0 +1,117 @@
+//! A device that is not the node, over the real transport.
+
+use std::{
+    fs,
+    sync::Arc,
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+use async_trait::async_trait;
+use berth_fleet_core::Roster;
+use berth_transport::{Incoming, Listener, NoHello, RosterAdmission};
+use berth_transport_iroh::{IrohConfig, IrohTransport, PathPolicy};
+use berth_types::UnixMillis;
+use iroh::SecretKey;
+use tokio::sync::watch;
+
+use crate::{
+    fleet::{HOME, Home, INIT},
+    server::Node,
+};
+
+fn now() -> UnixMillis {
+    let since = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
+    UnixMillis(u64::try_from(since.as_millis()).unwrap())
+}
+
+struct Door(IrohTransport);
+
+#[async_trait]
+impl Listener for Door {
+    async fn accept(&self) -> Option<Incoming> {
+        self.0.listener().accept().await
+    }
+}
+
+/// A claimed fleet whose home node listens on a port, and that port.
+async fn listening() -> (Arc<Home>, Node, u16) {
+    // The roster names the port, which is known only when the transport runs.
+    let (roster, asked) = watch::channel(None::<Arc<Home>>);
+    let current = move || {
+        let home = asked.borrow().clone().unwrap();
+        let roster: Roster = home.chain.lock().unwrap().roster().clone();
+        Arc::new(roster)
+    };
+    let config = IrohConfig {
+        key: SecretKey::from_bytes(&[HOME; 32]),
+        relays: Vec::new(),
+        paths: PathPolicy::Any,
+        bind: Some("127.0.0.1:0".parse().unwrap()),
+    };
+    let admit = RosterAdmission::new(current, now);
+    let transport = IrohTransport::bind(config, Arc::new(NoHello), Some(Arc::new(admit)));
+    let transport = transport.await.unwrap();
+    let port = transport.bound().await[0].port();
+    let home = Home::new(Some(&format!("127.0.0.1:{port}")));
+    roster.send(Some(home.clone())).unwrap();
+    let node = home.start();
+    let answers = home.clone();
+    node.serve(Door(transport), move |seen| answers.answer(seen));
+    (home, node, port)
+}
+
+/// A device without a socket of any node.
+fn away() -> Node {
+    Node::start(|_| panic!("a context goes before the socket of this machine"))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_invite_lets_a_device_in_until_it_logs_out() {
+    let (home, node, _) = listening().await;
+    node.ok(INIT).await;
+    let invite = ["fleet", "invite", "device", "--user", "ana"];
+    let token = node.ok(&invite).await;
+    let tablet = away();
+    let login = ["login", "-", "--device", "tablet"];
+    let output = tablet.berth_with(&login, token.as_bytes()).await;
+    let (stdout, stderr) = (output.stdout, output.stderr);
+    let (stdout, stderr) = [stdout, stderr]
+        .map(|text| String::from_utf8(text).unwrap())
+        .into();
+    assert!(output.status.success(), "{stderr}");
+    for trusted in ["software root key", "attic", &home.fleet().id.to_string()] {
+        assert!(stdout.contains(trusted), "{trusted} is not in {stdout}");
+    }
+    let status = ["--context", "home", "fleet", "status"];
+    assert!(tablet.ok(&status).await.contains("software root key"));
+    tablet.fails(&login, 2).await;
+
+    tablet.ok(&["logout", "home", "--revoke"]).await;
+    assert_eq!(node.last("key.revoke").op.id, "key.revoke");
+    let keys = tablet.path("config/berth/keys");
+    assert_eq!(fs::read_dir(keys).unwrap().count(), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_key_that_the_fleet_has_needs_no_invite() {
+    let (_home, node, port) = listening().await;
+    let done = node.json(INIT).await;
+    let key = done["device"]["file"].as_str().unwrap();
+    let address = node.ok(&["fleet", "address"]).await;
+    let laptop = away();
+    let direct = format!("127.0.0.1:{port}");
+    let login = |user| {
+        let args = ["login", "--at", address.trim(), "--user", user];
+        [&args[..], &["--device-key", key, "--direct", &direct]].concat()
+    };
+    // A key works only for the user that the fleet has it for.
+    let error = laptop.fails(&login("eva"), 1).await;
+    assert!(error.contains("does not have this device"), "{error}");
+    let keys = laptop.path("config/berth/keys");
+    assert_eq!(fs::read_dir(&keys).unwrap().count(), 0);
+
+    laptop.ok(&login("ana")).await;
+    laptop.ok(&["--context", "home", "whoami"]).await;
+    assert!(fs::exists(key).unwrap());
+    assert_eq!(fs::read_dir(&keys).unwrap().count(), 1);
+}

@@ -6,6 +6,7 @@ mod commands;
 mod failures;
 mod fleet;
 mod images;
+mod login;
 mod replies;
 mod server;
 mod streams;

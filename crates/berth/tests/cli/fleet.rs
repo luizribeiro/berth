@@ -8,12 +8,13 @@ use std::{
 };
 
 use berth_api::{
-    ClaimFleet, CreateInvite, Fleet, Invite, InviteState, InviteSummary, ProblemCode, RosterPage,
+    AcceptInvite, ClaimFleet, CreateInvite, Fleet, Invite, InviteState, InviteSummary, ProblemCode,
+    RosterPage,
 };
 use berth_auth::{PolicyObject, PolicySpec, PublicKey, Signed, Signer, SoftwareKey, UserSpec};
 use berth_fleet_core::{
-    Assurance, ChainStore, Genesis, InviteToken, KeyEvidence, KeyGrant, KeyOwner, NodeRecord,
-    Origin, RosterOp,
+    Assurance, ChainStore, Genesis, InviteKind, InviteToken, KeyEvidence, KeyGrant, KeyOwner,
+    NodeRecord, Origin, RosterOp,
 };
 use berth_transport_iroh::endpoint_key;
 use berth_types::{Arch, Labels, Name, NodeId, UnixMillis};
@@ -171,6 +172,33 @@ impl Home {
                 self.claim(serde_json::from_slice(&seen.body).unwrap());
                 ok(&self.fleet())
             }
+            "invite.accept" => {
+                let body: AcceptInvite = serde_json::from_slice(&seen.body).unwrap();
+                let grant = body.invite.peek_unverified().unwrap();
+                let accept = body.accept.verify(&grant.key).unwrap().into_inner();
+                let InviteKind::Device {
+                    user,
+                    roles_ceiling,
+                } = grant.kind
+                else {
+                    panic!("not for a device")
+                };
+                self.push(RosterOp::AddKey {
+                    key: KeyGrant {
+                        name: accept.name,
+                        key: accept.sign_key,
+                        owner: KeyOwner::Device { user },
+                        assurance: Assurance::Software,
+                        roles_ceiling,
+                        not_after: None,
+                    },
+                    evidence: KeyEvidence::Invite {
+                        invite: body.invite,
+                        accept: body.accept,
+                    },
+                });
+                ok(&self.page())
+            }
             "roster.get" => ok(&self.page()),
             "invite.create" => {
                 let invite: CreateInvite = serde_json::from_slice(&seen.body).unwrap();
@@ -183,6 +211,10 @@ impl Home {
                     state: InviteState::Open,
                 };
                 status(201, &invite)
+            }
+            "key.revoke" => {
+                let key = seen.path.split('/').nth_back(1).unwrap();
+                ok(&json!({ "changed": true, "object": { "key": key } }))
             }
             "fleet.join" => ok(&self.fleet()),
             "token.get" | "device.get" => problem(ProblemCode::NotFound),
@@ -430,4 +462,51 @@ async fn a_context_is_chosen_by_its_name() {
     node.fails(&["context", "use", "nobody"], 4).await;
     let shown = node.json(&["context", "show"]).await;
     assert_eq!(shown["name"], "home");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn logging_out_deletes_the_key_that_berth_made() {
+    let home = Home::new(None);
+    let node = home.start();
+    let done = node.json(INIT).await;
+    let device = done["device"]["file"].as_str().unwrap();
+    let output = node.berth(&["logout", "home"]).await;
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(output.status.success(), "{stderr}");
+    assert!(!fs::exists(device).unwrap());
+    assert!(
+        stderr.contains("the authority key of the fleet is still here"),
+        "{stderr}"
+    );
+    node.fails(&["logout", "home"], 4).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_node_says_where_it_is_found() {
+    let home = Home::new(Some("192.0.2.1:7000"));
+    let node = home.start();
+    let address = node.json(&["fleet", "address"]).await;
+    assert_eq!(address["fleet"], home.fleet().id.to_string());
+    assert_eq!(address["node"]["node"], node_id(HOME).to_string());
+    assert_eq!(address["node"]["direct"], json!(["192.0.2.1:7000"]));
+
+    let text = node.ok(&["fleet", "address"]).await;
+    let key = node.write("open.pem", "anybody can read this");
+    let args = ["login", "--at", text.trim(), "--user", "ana"];
+    node.fails(&args, 2).await;
+    let args = [&args[..], &["--device-key", &key]].concat();
+    let error = node.fails(&args, 1).await;
+    assert!(error.contains("other users can read it"), "{error}");
+    assert!(!node.path("config/berth/keys").exists());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_user_without_an_invite_hears_what_to_run_elsewhere() {
+    let node = Node::start(|_| problem(ProblemCode::Unauthenticated));
+    let error = node.fails(&["login"], 2).await;
+    assert!(
+        error.contains("berth fleet invite device --user ana"),
+        "{error}"
+    );
+    assert!(node.seen().is_empty());
 }

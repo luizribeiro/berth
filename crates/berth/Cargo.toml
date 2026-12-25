@@ -24,6 +24,7 @@ berth-spec.workspace = true
 berth-types.workspace = true
 clap.workspace = true
 clap_complete.workspace = true
+data-encoding.workspace = true
 jiff.workspace = true
 rand.workspace = true
 rustix = { workspace = true, features = ["stdio", "system", "termios"] }
@@ -44,12 +45,14 @@ tokio = { workspace = true, features = [
 zeroize.workspace = true
 
 [dev-dependencies]
+async-trait.workspace = true
 berth-transport.workspace = true
 berth-transport-iroh.workspace = true
 bytes.workspace = true
 http.workspace = true
 http-body-util.workspace = true
 hyper.workspace = true
+iroh.workspace = true
 rustix = { workspace = true, features = ["fs", "process", "pty"] }
 serde_urlencoded.workspace = true
 tempfile.workspace = true

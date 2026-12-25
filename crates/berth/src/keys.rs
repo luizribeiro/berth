@@ -5,7 +5,9 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context as _, bail};
 use berth_auth::{Signer, SoftwareKey};
-use berth_client::{Client, Context, ContextStore, KeyKind, KeyRef, load_key, save_key};
+use berth_client::{
+    Client, ClientError, Context, ContextStore, KeyKind, KeyRef, load_key, save_key,
+};
 use berth_fleet_core::{Assurance, Roster};
 use berth_types::{DeviceId, FleetId, Name};
 
@@ -36,6 +38,11 @@ pub fn device_file(contexts: &ContextStore, fleet: &FleetId) -> PathBuf {
     directory(contexts).join(format!("device-{fleet}.pem"))
 }
 
+/// Whether berth made the file, and so may delete it.
+pub fn is_ours(contexts: &ContextStore, file: &Path) -> bool {
+    file.parent() == Some(&directory(contexts))
+}
+
 /// Makes a key and saves it before anybody hears of it. A key that is there already is used again,
 /// so a command that was interrupted can be repeated. Returns whether the key is new.
 pub fn make_or_load(file: &Path) -> anyhow::Result<(SoftwareKey, bool)> {
@@ -45,6 +52,18 @@ pub fn make_or_load(file: &Path) -> anyhow::Result<(SoftwareKey, bool)> {
     let key = SoftwareKey::generate(&mut rand::rng());
     save_key(file, &key).with_context(|| format!("saving the key {}", file.display()))?;
     Ok((key, true))
+}
+
+/// Copies a key to where berth keeps them. Returns whether it was not there yet.
+pub fn keep(file: &Path, key: &SoftwareKey) -> anyhow::Result<bool> {
+    if !file.try_exists()? {
+        save_key(file, key)?;
+        return Ok(true);
+    }
+    if load_key(file)?.public() != key.public() {
+        bail!("{} has another key for this fleet", file.display());
+    }
+    Ok(false)
 }
 
 /// Saving a context under a name that is in use would lose the way to another key.
@@ -149,6 +168,18 @@ pub fn user_name() -> Option<Name> {
     as_name(&std::env::var("USER").ok()?)
 }
 
+/// Deletes a key that berth made. Whoever has a copy of the disk may still have it.
+pub fn delete(contexts: &ContextStore, file: &Path) -> Result<bool, ClientError> {
+    if !is_ours(contexts, file) {
+        return Ok(false);
+    }
+    match std::fs::remove_file(file) {
+        Ok(()) => Ok(true),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error.into()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::os::unix::fs::PermissionsExt;
@@ -169,6 +200,20 @@ mod tests {
 
         std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
         assert!(make_or_load(&file).is_err());
+    }
+
+    #[test]
+    fn only_keys_that_berth_made_are_deleted() {
+        let dir = tempfile::tempdir().unwrap();
+        let contexts = ContextStore::new(dir.path().join("berth"));
+        let ours = device_file(&contexts, &FleetId::new([1; 16]));
+        make_or_load(&ours).unwrap();
+        let other = dir.path().join("mine.pem");
+        make_or_load(&other).unwrap();
+        assert!(!delete(&contexts, &other).unwrap());
+        assert!(delete(&contexts, &ours).unwrap());
+        assert!(!delete(&contexts, &ours).unwrap());
+        assert!(other.exists());
     }
 
     #[test]

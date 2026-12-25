@@ -274,6 +274,7 @@ name = "berth"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "async-trait",
  "berth-api",
  "berth-auth",
  "berth-client",
@@ -285,9 +286,11 @@ dependencies = [
  "bytes",
  "clap",
  "clap_complete",
+ "data-encoding",
  "http",
  "http-body-util",
  "hyper",
+ "iroh",
  "jiff",
  "rand",
  "rustix",

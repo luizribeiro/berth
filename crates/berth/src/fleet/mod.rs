@@ -1,5 +1,6 @@
 //! Members of the fleet, and the keys that decide about them.
 
+mod address;
 mod init;
 mod invite;
 
@@ -9,6 +10,8 @@ use berth_api::{
 };
 use berth_fleet_core::{InviteToken, Roster};
 use berth_types::Name;
+
+pub use address::FleetAddress;
 
 use crate::{
     app::App,
@@ -25,6 +28,8 @@ pub enum Command {
     Init(init::Init),
     /// Show the fleet, and the keys that it trusts.
     Status,
+    /// Show how a device with a key of the fleet reaches this node, for `berth login --at`.
+    Address,
     /// Let a node or a device into the fleet.
     #[command(subcommand)]
     Invite(invite::Command),
@@ -101,6 +106,7 @@ pub async fn run(app: &App, command: Command) -> anyhow::Result<()> {
     match command {
         Command::Init(options) => init::init(app, options).await,
         Command::Status => status(app).await,
+        Command::Address => address::show(app).await,
         Command::Invite(command) => invite::run(app, command).await,
         Command::Join { invite, name } => join(app, &invite, name).await,
         Command::Relay(command) => relay(app, command).await,

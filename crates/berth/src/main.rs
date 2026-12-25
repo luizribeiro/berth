@@ -9,6 +9,7 @@ mod grant;
 mod history;
 mod image;
 mod keys;
+mod login;
 mod node;
 mod object;
 mod output;
@@ -101,6 +102,10 @@ enum Command {
     /// Let a VM create VMs of its own.
     #[command(subcommand)]
     Grant(grant::Command),
+    /// Give this device access to a fleet.
+    Login(login::Login),
+    /// Forget a fleet and delete this device's key for it.
+    Logout(login::Logout),
     /// Choose between the fleets that this device knows.
     #[command(subcommand)]
     Context(context::Command),
@@ -146,6 +151,8 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
         Command::Fleet(command) => fleet::run(&app, command).await,
         Command::Access(command) => access::run(&app, command).await,
         Command::Grant(command) => grant::run(&app, command).await,
+        Command::Login(options) => login::login(&app, options).await,
+        Command::Logout(options) => login::logout(&app, options).await,
         Command::Context(command) => context::run(&app, command),
         Command::Whoami => access::whoami(&app).await,
         Command::Op(command) => history::operations(&app, command).await,

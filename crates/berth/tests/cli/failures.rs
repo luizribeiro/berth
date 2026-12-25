@@ -84,6 +84,7 @@ async fn only_what_exists_can_be_changed() {
         &["node", "set", "cellar", "--pool", "fast"],
         &["context", "use", "nobody"],
         &["context", "show", "nobody"],
+        &["logout", "nobody"],
     ] {
         node.fails(args, 4).await;
     }
@@ -125,6 +126,8 @@ async fn arguments_that_make_no_sense_are_not_sent() {
         &["grant", "create", "lab"],
         &["access", "acl", "set", "new", "--role", "viewer"],
         &["access", "role", "set", "x", "--allow", "vm.teleport"],
+        &["login"],
+        &["login", "berth-invite-damaged"],
         &["context", "show"],
     ] {
         node.fails(args, 2).await;

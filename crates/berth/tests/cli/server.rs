@@ -25,6 +25,7 @@ const INSTANCE: &str = "berth-test";
 #[derive(Clone, Debug)]
 pub struct Seen {
     pub op: &'static OpSpec,
+    pub path: String,
     /// Decoded, as pairs.
     pub query: Vec<(String, String)>,
     pub headers: HeaderMap,
@@ -223,6 +224,7 @@ async fn handle(
     let query = head.uri.query().unwrap_or_default();
     let seen = Seen {
         op: operation(&head.method, head.uri.path()),
+        path: head.uri.path().to_owned(),
         query: serde_urlencoded::from_str(query).unwrap(),
         headers: head.headers,
         body: body.to_bytes(),
