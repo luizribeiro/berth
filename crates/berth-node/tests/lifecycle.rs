@@ -495,10 +495,10 @@ async fn a_vm_starts_with_its_host_or_not_without_a_new_launch_file() {
     let node = world.boot().await;
     let vm = id(&node.create("web", json!({})).await);
     let options = WriteOptions::default;
-    let on = json!({ "autostart": { "order": 3 } });
+    let on = json!({ "autostart": { "enabled": true, "order": 3 } });
     let refused = node.patch(vm, on.clone(), options()).await.unwrap_err();
     assert!(refused.detail.contains("nothing can start with the host"));
-    assert_eq!(node.vm(vm).await.spec.autostart, None);
+    assert_eq!(node.vm(vm).await.spec.autostart.enabled, Some(false));
 
     world.host.has_autostart();
     let changed = node.patch(vm, on, options()).await.unwrap().object;

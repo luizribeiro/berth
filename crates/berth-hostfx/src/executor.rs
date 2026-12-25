@@ -172,17 +172,13 @@ impl<U: UnitManager> Executor<U> {
     }
 
     fn check_autostart(&self, autostart: Option<Autostart>) -> Result<(), HostRefusal> {
-        match autostart {
-            Some(_) if self.paths.mode() == HostMode::User => Err(refuse(
+        if autostart.is_some() && self.paths.mode() == HostMode::User {
+            return Err(refuse(
                 RefusalKind::Unsupported,
                 "the units of a user do not survive a reboot, so nothing can start with the host",
-            )),
-            Some(autostart) if autostart.delay_seconds != 0 => Err(refuse(
-                RefusalKind::Unsupported,
-                "a delay before the start is not supported yet",
-            )),
-            _ => Ok(()),
+            ));
         }
+        Ok(())
     }
 
     /// The runtime must be the current one, or one that an earlier generation pinned.
@@ -213,7 +209,7 @@ impl<U: UnitManager> Executor<U> {
     fn set_autostart(&self, vm: &VmId, autostart: Option<Autostart>) -> Result<(), HostError> {
         let path = self.paths.autostart_file(vm);
         match autostart {
-            Some(Autostart { order, .. }) => {
+            Some(Autostart { order }) => {
                 files::write_if_changed(&path, format!("{order}\n").as_bytes(), 0o644).map(|_| ())
             }
             None => files::remove_file(&path).map(|_| ()),

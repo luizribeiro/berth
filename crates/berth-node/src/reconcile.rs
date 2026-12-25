@@ -187,7 +187,7 @@ impl Node {
         let adopted = self.is_adopted(row.id, up);
         let busy = row.lock.is_some();
         // The host starts no VM whose definition it does not have, so berthd does it.
-        let waits = row.spec().autostart.is_some() && !row.definition.applied;
+        let waits = row.spec().autostart().is_some() && !row.definition.applied;
         let strategy = if waits && up.is_none() && self.host_has_booted_since(row).await {
             RunStrategy::Always
         } else {

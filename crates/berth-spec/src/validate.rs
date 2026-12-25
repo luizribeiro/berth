@@ -136,24 +136,22 @@ fn lifetime(spec: &VmSpec, issues: &mut Issues) {
         ),
         _ => {}
     }
-    if let Some(autostart) = spec.autostart {
+    if spec.autostart.enabled == Some(true) {
+        let path = "autostart.enabled";
         if spec.class == VmClass::Sandbox {
-            issues.add("autostart", code::CONFLICT, "a sandbox ends with its host");
+            issues.add(path, code::CONFLICT, "a sandbox ends with its host");
         }
         if spec.run_strategy == Some(RunStrategy::Halted) {
-            issues.add(
-                "autostart",
-                code::CONFLICT,
-                "runStrategy keeps the VM stopped",
-            );
+            issues.add(path, code::CONFLICT, "runStrategy keeps the VM stopped");
         }
-        if autostart.delay_seconds != 0 {
-            issues.add(
-                "autostart.delaySeconds",
-                code::UNSUPPORTED,
-                "a delay between VMs is not supported yet",
-            );
-        }
+    }
+    // Whoever says when the VM should start wants it to.
+    if spec.autostart.enabled.is_none() && spec.autostart.order != 0 {
+        issues.add(
+            "autostart.enabled",
+            code::REQUIRED,
+            "must be true for the VM to start with its host",
+        );
     }
     let graceful = spec.stop.graceful_timeout_seconds;
     if graceful.is_some_and(|seconds| seconds > MAX_GRACEFUL_SECONDS) {

@@ -48,7 +48,7 @@ fn good_specs_pass() {
             },
             "delegate": { "privileges": ["vm.create", "vm.read"], "ceilings": { "maxVms": 2 } },
         }),
-        json!({ "autostart": { "order": 3 }, "runStrategy": "manual" }),
+        json!({ "autostart": { "enabled": true, "order": 3 }, "runStrategy": "manual" }),
         json!({ "cloudInit": { "userData": "#cloud-config\n" } }),
     ] {
         assert_eq!(problems(spec.clone()), [""; 0], "{spec}");
@@ -63,16 +63,16 @@ fn each_rule_names_the_field_that_breaks_it() {
         (json!({ "ttlSeconds": 0 }), "ttlSeconds out_of_range"),
         (json!({ "ttlSeconds": u64::MAX }), "ttlSeconds out_of_range"),
         (
-            json!({ "class": "sandbox", "ttlSeconds": 1, "autostart": {} }),
-            "autostart conflict",
+            json!({ "class": "sandbox", "ttlSeconds": 1, "autostart": { "enabled": true } }),
+            "autostart.enabled conflict",
         ),
         (
-            json!({ "runStrategy": "halted", "autostart": {} }),
-            "autostart conflict",
+            json!({ "runStrategy": "halted", "autostart": { "enabled": true } }),
+            "autostart.enabled conflict",
         ),
         (
-            json!({ "autostart": { "delaySeconds": 5 } }),
-            "autostart.delaySeconds unsupported",
+            json!({ "autostart": { "order": 5 } }),
+            "autostart.enabled required",
         ),
         (
             json!({ "stop": { "gracefulTimeoutSeconds": 3601 } }),
@@ -258,7 +258,7 @@ fn hash(spec: Value) -> berth_types::Blake3 {
 fn the_hash_of_a_spec_is_stable() {
     assert_eq!(
         hash(json!({})).to_string(),
-        "43a843ccce80ffe799dcd1caefd55cd396b07a98e0969d65839507c65f64d7cd"
+        "61db00164125492abd26ff651303485c1628eea2ffedf5fc9e2d722e1ae3f136"
     );
 }
 
@@ -325,7 +325,8 @@ fn almost_a_spec() -> impl Strategy<Value = Value> {
         "userData",
         "ttlSeconds",
         "autostart",
-        "delaySeconds",
+        "enabled",
+        "order",
         "stop",
     ]);
     leaf.prop_recursive(5, 48, 6, move |inner| {

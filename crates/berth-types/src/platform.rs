@@ -45,8 +45,6 @@ pub enum ImageFormat {
 pub struct Autostart {
     /// Lower numbers start first.
     pub order: u16,
-    /// How long to wait after the previous VM.
-    pub delay_seconds: u32,
 }
 
 macro_rules! bounded_slug {

@@ -250,8 +250,8 @@ impl Node {
         } else {
             // The host may still have the launch file of another definition, and when it boots, it asks
             // nobody. Such a VM is started by berthd.
-            let autostart = row.spec().autostart.filter(|_| row.definition.applied);
-            let is_new = redefined && autostart != old.spec().autostart;
+            let autostart = row.spec().autostart().filter(|_| row.definition.applied);
+            let is_new = redefined && autostart != old.spec().autostart();
             is_new.then_some(VmOp::Autostart { vm, autostart })
         };
         let (version, now) = (stored.version, self.deps.clock.now());
@@ -348,7 +348,7 @@ impl Node {
             offer
                 .refuse_more(&old.needs(), &next.needs())
                 .into_result()?;
-            if !next.applied && next.spec.autostart.is_some() && old.spec.autostart.is_none() {
+            if !next.applied && next.spec.autostart().is_some() && old.spec.autostart().is_none() {
                 let message = "the host cannot be asked for this while a change of the VM waits until \
                                the host can run it";
                 return Err(unprocessable("autostart", code::CONFLICT, message));

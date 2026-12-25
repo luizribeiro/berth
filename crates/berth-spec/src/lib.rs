@@ -20,6 +20,7 @@ pub use resolved::{
 use validate::canonical_json;
 pub use validate::{FieldError, Issues, MAX_TTL_SECONDS, code, spec_hash, validate};
 pub use vm::{
-    CloudInitSpec, CpuModel, CpuSpec, DiskSource, DiskSpec, FirmwareKind, FirmwareSpec, ImageRef,
-    MemorySpec, NicSpec, PortForward, RunStrategy, StopSpec, VmClass, VmPhase, VmSpec,
+    AutostartSpec, CloudInitSpec, CpuModel, CpuSpec, DiskSource, DiskSpec, FirmwareKind,
+    FirmwareSpec, ImageRef, MemorySpec, NicSpec, PortForward, RunStrategy, StopSpec, VmClass,
+    VmPhase, VmSpec,
 };

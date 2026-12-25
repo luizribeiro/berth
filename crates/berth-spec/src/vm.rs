@@ -1,9 +1,7 @@
 use std::{collections::BTreeMap, fmt, net::Ipv4Addr, str::FromStr};
 
 use berth_auth::{DelegateSpec, VmClassTag};
-use berth_types::{
-    Arch, Autostart, GiB, Mac, MiB, Name, NetworkName, ParseError, Protocol, Sha256,
-};
+use berth_types::{Arch, GiB, Mac, MiB, Name, NetworkName, ParseError, Protocol, Sha256};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -30,9 +28,7 @@ pub struct VmSpec {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub run_strategy: Option<RunStrategy>,
     pub stop: StopSpec,
-    /// Start the VM when its host boots.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub autostart: Option<Autostart>,
+    pub autostart: AutostartSpec,
     /// Delete the VM this long after its creation.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ttl_seconds: Option<u64>,
@@ -108,6 +104,16 @@ impl From<VmClass> for VmClassTag {
             VmClass::Sandbox => Self::Sandbox,
         }
     }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields, default)]
+pub struct AutostartSpec {
+    /// Whether the VM starts when its host boots. It does not when absent.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub enabled: Option<bool>,
+    /// Lower numbers start first.
+    pub order: u16,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

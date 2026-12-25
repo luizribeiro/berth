@@ -285,7 +285,7 @@ in
             "stop": {"gracefulTimeoutSeconds": 180},
             "runStrategy": strategy,
         }
-        return spec | ({} if order is None else {"autostart": {"order": order}})
+        return spec | ({} if order is None else {"autostart": {"enabled": True, "order": order}})
 
 
     class Vm:

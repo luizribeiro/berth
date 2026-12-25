@@ -90,7 +90,7 @@ async fn a_vm_with_disks_and_ports_leaves_nothing_behind() {
 async fn a_create_that_fails_says_why_and_leaves_nothing_behind() {
     let node = fake().await;
     // User units do not survive a reboot, which only the host finds out.
-    let file = spec_file(&node, "web", &json!({ "autostart": { "order": 1 } }));
+    let file = spec_file(&node, "web", &json!({ "autostart": { "enabled": true } }));
     let args = ["vm", "create", "web", "--file", &file];
     let error = fails(&node, &args, 1).await;
     assert!(error.contains("nothing can start with the host"), "{error}");

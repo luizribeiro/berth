@@ -1270,10 +1270,7 @@ fn a_volume_is_not_given_to_a_vm_that_was_just_forgotten() {
 fn autostart_needs_units_that_survive_a_reboot() {
     let autostart = |host: &Host, n, order| CoreRequest::Apply {
         launch: host.launch(n, 1),
-        autostart: Some(Autostart {
-            order,
-            delay_seconds: 0,
-        }),
+        autostart: Some(Autostart { order }),
     };
     let user = Host::new(HostMode::User);
     user.define(1);
@@ -1305,10 +1302,7 @@ fn autostart_needs_units_that_survive_a_reboot() {
 
     let set = |n, order: Option<u16>| CoreRequest::SetAutostart {
         vm: vm(n),
-        autostart: order.map(|order| Autostart {
-            order,
-            delay_seconds: 0,
-        }),
+        autostart: order.map(|order| Autostart { order }),
     };
     host.ok(set(1, None));
     assert!(boot().iter().all(|(id, _)| *id != vm(1)));

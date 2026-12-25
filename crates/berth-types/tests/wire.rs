@@ -44,13 +44,7 @@ fn values_have_one_json_form_and_survive_postcard() {
         &RuntimeId::of(b""),
         "\"af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262\"",
     );
-    round_trips(
-        &Autostart {
-            order: 3,
-            delay_seconds: 0,
-        },
-        r#"{"order":3,"delaySeconds":0}"#,
-    );
+    round_trips(&Autostart { order: 3 }, r#"{"order":3}"#);
     round_trips(&MiB(2048), "2048");
 }
 

@@ -4,7 +4,7 @@ use berth_spec::{
     CompleteSpec, Completed, Level, PlacementSpec, RunStrategy, SpecChange, VmSpec, merge, resolve,
     rewrite, validate,
 };
-use berth_types::{FieldOrigin, MiB, SettingOrigin, VmDefaults};
+use berth_types::{Autostart, FieldOrigin, MiB, SettingOrigin, VmDefaults};
 use proptest::prelude::*;
 use serde_json::{Value, json};
 
@@ -47,7 +47,8 @@ fn a_vm_of_which_nobody_says_anything_gets_the_documented_values() {
     assert!(vm.spec.nics().is_empty());
     let built_in = FieldOrigin::from(SettingOrigin::BuiltIn);
     assert!(vm.origins.values().all(|origin| *origin == built_in));
-    assert_eq!(vm.origins.len(), 6);
+    assert_eq!(vm.spec.autostart(), None);
+    assert_eq!(vm.origins.len(), 7);
 }
 
 #[test]
@@ -223,6 +224,15 @@ fn a_clone_has_its_values_from_where_the_original_has_them() {
     let clone = vm.for_clone();
     assert_eq!(clone.origins, vm.origins);
     assert_eq!(clone.spec.graceful_timeout_seconds(), 600);
+}
+
+#[test]
+fn autostart_has_an_order_only_if_it_is_on() {
+    let order = |spec| resolve(&parse(spec), &[]).unwrap().spec.autostart();
+    let on = json!({ "autostart": { "enabled": true, "order": 3 } });
+    assert_eq!(order(on), Some(Autostart { order: 3 }));
+    let off = json!({ "autostart": { "enabled": false, "order": 3 } });
+    assert_eq!(order(off), None);
 }
 
 /// A spec that says some of the fields that have a default.

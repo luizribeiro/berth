@@ -249,7 +249,7 @@ async fn a_vm_that_its_host_cannot_run_any_more_can_be_changed() {
     world.host.has_autostart();
     let node = world.boot().await;
     let mut spec = a_named_cpu();
-    spec["autostart"] = json!({ "order": 1 });
+    spec["autostart"] = json!({ "enabled": true, "order": 1 });
     let vm = id(&node.create("web", spec).await);
     node.try_power(vm, PowerVerb::Stop, false).await.unwrap();
     drop(node);
@@ -272,7 +272,7 @@ async fn a_vm_that_its_host_cannot_run_any_more_can_be_changed() {
     let refused = node.patch(vm, ordered, options()).await.unwrap_err();
     assert_eq!(refused.fields[0].path, "disks.more.bootOrder");
     // Not every host can do it, and no launch file reaches this one that would find out.
-    let with_host = json!({ "autostart": { "order": 1 } });
+    let with_host = json!({ "autostart": { "enabled": true, "order": 1 } });
     let refused = node.patch(vm, with_host, options()).await.unwrap_err();
     assert_eq!(refused.fields[0].path, "autostart");
     let conditions = node.vm(vm).await.status.conditions;
@@ -340,7 +340,7 @@ fn a_vm_whose_change_waits_starts_with_its_host_only_through_berthd() {
     let vms = berthd(async {
         let node = world.boot().await;
         let mut spec = a_named_cpu();
-        spec["autostart"] = json!({ "order": 1 });
+        spec["autostart"] = json!({ "enabled": true, "order": 1 });
         spec["runStrategy"] = "manual".into();
         let mut vms = Vec::new();
         for called in ["up", "ended"] {

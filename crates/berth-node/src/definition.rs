@@ -71,7 +71,7 @@ impl Definition {
         Define {
             images: images(&self.spec, new_disk),
             volumes: self.volumes().into_iter().filter(is_new).collect(),
-            autostart: self.spec.autostart,
+            autostart: self.spec.autostart(),
             ..Define::default()
         }
     }

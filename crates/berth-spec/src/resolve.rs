@@ -6,13 +6,13 @@ use std::{
     ops::{ControlFlow, Deref},
 };
 
-use berth_types::{FieldOrigin, MiB, Name, Origins, SettingOrigin, VmDefaults};
+use berth_types::{Autostart, FieldOrigin, MiB, Name, Origins, SettingOrigin, VmDefaults};
 use serde::{Deserialize, Deserializer, Serialize, de::Error as _};
 use serde_json::Value;
 
 use crate::{
-    CpuModel, CpuSpec, FieldError, MemorySpec, NicSpec, PlacementSpec, RunStrategy, StopSpec,
-    VmSpec, code, merge, validate,
+    AutostartSpec, CpuModel, CpuSpec, FieldError, MemorySpec, NicSpec, PlacementSpec, RunStrategy,
+    StopSpec, VmSpec, code, merge, validate,
 };
 
 /// What a VM gets if nobody says anything.
@@ -26,6 +26,7 @@ pub mod built_in {
     pub const MEMORY: MiB = MiB(2048);
     pub const RUN_STRATEGY: RunStrategy = RunStrategy::Always;
     pub const GRACEFUL_TIMEOUT_SECONDS: u32 = 90;
+    pub const AUTOSTART: bool = false;
 }
 
 /// A spec in which every field with a default has a value. Whoever decides about a VM takes this, so
@@ -118,6 +119,13 @@ impl CompleteSpec {
     pub fn graceful_timeout_seconds(&self) -> u32 {
         let seconds = self.0.stop.graceful_timeout_seconds;
         seconds.unwrap_or(built_in::GRACEFUL_TIMEOUT_SECONDS)
+    }
+
+    /// For the host, if the VM starts with it.
+    pub fn autostart(&self) -> Option<Autostart> {
+        let AutostartSpec { enabled, order } = self.0.autostart;
+        let enabled = enabled.unwrap_or(built_in::AUTOSTART);
+        enabled.then_some(Autostart { order })
     }
 
     /// None of it has a default that comes from elsewhere, so changing it leaves a spec complete.
@@ -250,7 +258,8 @@ fn each_field<E: EachField>(each: &mut E) -> ControlFlow<E::Break> {
     each.field(path::RUN_STRATEGY, |spec| &mut spec.run_strategy)?;
     each.field(path::GRACEFUL, |spec| {
         &mut spec.stop.graceful_timeout_seconds
-    })
+    })?;
+    each.field(path::AUTOSTART, |spec| &mut spec.autostart.enabled)
 }
 
 mod path {
@@ -260,6 +269,7 @@ mod path {
     pub const NICS: &str = "nics";
     pub const RUN_STRATEGY: &str = "runStrategy";
     pub const GRACEFUL: &str = "stop.gracefulTimeoutSeconds";
+    pub const AUTOSTART: &str = "autostart.enabled";
 }
 
 struct Missing<'a>(&'a mut VmSpec);
@@ -365,10 +375,14 @@ fn fill(mut spec: VmSpec, origins: Origins, levels: &[Level<'_>]) -> Completed {
         stop: StopSpec {
             graceful_timeout_seconds: graceful,
         },
+        // The order means something only if the VM starts with its host.
+        autostart: AutostartSpec {
+            enabled: autostart,
+            order: _,
+        },
         // Absent means something else than a value.
         arch: _,
         cloud_init: _,
-        autostart: _,
         ttl_seconds: _,
         delegate: _,
         // Always there.
@@ -390,6 +404,7 @@ fn fill(mut spec: VmSpec, origins: Origins, levels: &[Level<'_>]) -> Completed {
         |defaults| defaults.stop.graceful_timeout_seconds,
         built_in::GRACEFUL_TIMEOUT_SECONDS,
     );
+    fill.field(path::AUTOSTART, autostart, |_| None, built_in::AUTOSTART);
     Completed {
         spec: CompleteSpec(spec),
         origins: fill.origins,
