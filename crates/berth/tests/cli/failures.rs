@@ -61,7 +61,10 @@ async fn a_vm_that_nobody_waited_for_can_be_found() {
         "operation.get" => ok(&operation("running")),
         _ => everything(seen),
     });
-    for command in [&["vm", "create", "--image", "debian-13"][..]] {
+    for command in [
+        &["vm", "create", "--image", "debian-13"][..],
+        &["sandbox", "run", "debian-13"],
+    ] {
         let args = [&["--timeout", "1s"], command].concat();
         let error = node.fails(&args, 5).await;
         let how = format!("berth op wait {OPERATION} --node {NODE}");

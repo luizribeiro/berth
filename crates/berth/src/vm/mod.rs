@@ -21,7 +21,8 @@ use crate::{
     parse::{self, LabelOptions},
 };
 
-use create::created_vm;
+pub use create::{created_vm, made_up_name, plan};
+pub use spec::SpecOptions;
 
 #[derive(Debug, clap::Subcommand)]
 pub enum Command {

@@ -6,6 +6,7 @@ mod history;
 mod object;
 mod output;
 mod parse;
+mod sandbox;
 mod terminal;
 mod vm;
 
@@ -67,6 +68,9 @@ enum Command {
     /// Create, control and delete VMs.
     #[command(subcommand)]
     Vm(vm::Command),
+    /// Run disposable VMs.
+    #[command(subcommand)]
+    Sandbox(sandbox::Command),
     /// Show operations, or wait for one.
     #[command(subcommand)]
     Op(history::Operations),
@@ -99,6 +103,7 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
     let app = App::new(cli.global)?;
     let result = match cli.command {
         Command::Vm(command) => vm::run(&app, command).await,
+        Command::Sandbox(command) => sandbox::run(&app, command).await,
         Command::Op(command) => history::operations(&app, command).await,
         Command::Version => app::version(&app).await,
         Command::Completions { shell } => {

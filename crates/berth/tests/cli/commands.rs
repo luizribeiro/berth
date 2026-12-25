@@ -24,6 +24,8 @@ fn commands() -> Vec<(Vec<String>, &'static str)> {
         ("vm delete web --keep-volumes", "vm.delete"),
         ("vm clone web copy", "vm.clone"),
         ("vm unlock web", "vm.unlock"),
+        ("sandbox run debian-13 --ttl 5m", "sandbox.run"),
+        ("sandbox run debian-13 --dry-run", "placement.plan"),
         ("op list", "operation.list"),
         (&format!("op show {OPERATION}"), "operation.get"),
         (
