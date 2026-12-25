@@ -9,7 +9,7 @@ use std::{
 };
 
 use rustix::{
-    fs::{CWD, Mode, OFlags, ResolveFlags},
+    fs::{AtFlags, CWD, Mode, OFlags, ResolveFlags},
     io::Errno,
 };
 
@@ -75,6 +75,23 @@ pub(crate) fn open_beneath(directory: &Path, name: &str) -> Result<File, HostErr
     Ok(File::from(opened))
 }
 
+/// Whether there is anything of this name, also a link that leads nowhere.
+pub(crate) fn exists_in(parent: impl AsFd, name: &str, path: &Path) -> Result<bool, HostError> {
+    match rustix::fs::statat(parent, name, AtFlags::SYMLINK_NOFOLLOW) {
+        Ok(_) => Ok(true),
+        Err(Errno::NOENT) => Ok(false),
+        Err(error) => Err(error).context("looking for", path.join(name).display()),
+    }
+}
+
+/// Creates an empty file that is still there after a crash.
+pub(crate) fn create_in(parent: impl AsFd, name: &str, path: &Path) -> Result<(), HostError> {
+    let flags = OFlags::WRONLY | OFlags::CREATE | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    rustix::fs::openat(&parent, name, flags, Mode::from_raw_mode(0o644))
+        .and_then(|_| rustix::fs::fsync(&parent))
+        .context("creating", path.join(name).display())
+}
+
 pub(crate) fn sync_dir(path: &Path) -> Result<(), HostError> {
     let directory = open_dir(path)?;
     rustix::fs::fsync(directory.as_fd()).context("syncing", path.display())
@@ -137,6 +154,11 @@ pub(crate) fn temporary(path: &Path) -> Result<std::path::PathBuf, HostError> {
     temporary.push(name);
     temporary.push(".new");
     Ok(path.with_file_name(temporary))
+}
+
+/// Whether [`temporary`] makes such names.
+pub(crate) fn is_temporary(name: &str) -> bool {
+    name.starts_with('.') && name.ends_with(".new")
 }
 
 /// `None` when the file does not exist.

@@ -29,6 +29,8 @@ const RECORD_VERSION: u16 = 1;
 const COPY_BUFFER: usize = 1 << 20;
 /// berthd has to get to the files that it stages.
 const POOL_MODE: u32 = 0o755;
+/// Says that berth made the directories next to it. They may have taken more than one attempt.
+const MARKER: &str = ".berth-pool";
 
 /// What berth knows about a volume without opening it. Lies next to it, where only berth writes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -242,16 +244,28 @@ impl<U: UnitManager> Executor<U> {
                 }
             }
         }
+        let daemon = accounts::daemon(paths)?;
         let (path, directory) = match &target {
-            Some(target) => (target, self.create_below_root(target)?),
+            Some(target) => (target, self.create_below_root(target, daemon)?),
             None => (&place, self.ownership.make_dir(&place, POOL_MODE, me())?),
         };
-        let daemon = accounts::daemon(paths)?;
-        for (name, mode, owner) in [
+        let parts = [
             ("volumes", 0o700, me()),
             ("images", 0o750, for_daemon(daemon)),
             ("staging", 0o700, daemon),
-        ] {
+        ];
+        if target.is_some() && !files::exists_in(&directory, MARKER, path)? {
+            for (name, ..) in &parts {
+                if files::exists_in(&directory, name, path)? {
+                    return Err(refuse(
+                        RefusalKind::Exists,
+                        format!("{} exists and is not from berth", path.join(name).display()),
+                    ));
+                }
+            }
+            files::create_in(&directory, MARKER, path)?;
+        }
+        for (name, mode, owner) in parts {
             let path = path.join(name);
             let (part, _) = files::create_dir_in(&directory, Path::new(name), &path, mode)?;
             self.ownership.settle(&part, &path, mode, owner)?;
@@ -281,15 +295,16 @@ impl<U: UnitManager> Executor<U> {
     }
 
     /// One component at a time, so a link inside the root cannot lead out of it. Someone who can
-    /// write to any of them could put a link in the place of the next one later.
-    fn create_below_root(&self, path: &Path) -> Result<File, HostRefusal> {
+    /// write to any of them could put a link in the place of the next one later. What exists already
+    /// keeps its owner and its permissions.
+    fn create_below_root(&self, path: &Path, daemon: Owner) -> Result<File, HostRefusal> {
         let root = self.root_of(path)?;
         let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC;
         let mut place = root.clone();
         let mut directory = rustix::fs::open(root, flags, Mode::empty())
             .map(File::from)
             .context("opening", root.display())?;
-        self.check_ours_alone(&directory, &place)?;
+        self.check_way(&directory, &place, daemon)?;
         for part in path.strip_prefix(root).unwrap_or(path) {
             place.push(part);
             let (next, created) =
@@ -297,21 +312,26 @@ impl<U: UnitManager> Executor<U> {
             if created {
                 self.ownership.settle(&next, &place, POOL_MODE, me())?;
             }
-            self.check_ours_alone(&next, &place)?;
+            self.check_way(&next, &place, daemon)?;
             directory = next;
         }
-        self.ownership.settle(&directory, path, POOL_MODE, me())?;
         Ok(directory)
     }
 
-    fn check_ours_alone(&self, directory: &File, path: &Path) -> Result<(), HostRefusal> {
-        if self.ownership.is_ours_alone(directory, path)? {
-            return Ok(());
+    fn check_way(&self, directory: &File, path: &Path, daemon: Owner) -> Result<(), HostRefusal> {
+        if !self.ownership.is_ours_alone(directory, path)? {
+            return Err(refuse(
+                RefusalKind::NotOwned,
+                format!("others can change what is in {}", path.display()),
+            ));
         }
-        Err(refuse(
-            RefusalKind::NotOwned,
-            format!("others can change what is in {}", path.display()),
-        ))
+        if !self.ownership.may_enter(daemon, directory, path)? {
+            return Err(refuse(
+                RefusalKind::NotOwned,
+                format!("berthd may not enter {}", path.display()),
+            ));
+        }
+        Ok(())
     }
 
     fn drop_pool(&self, pool: &PoolId) -> HostResult {
@@ -322,8 +342,7 @@ impl<U: UnitManager> Executor<U> {
         let paths = self.paths();
         let parts = [paths.volumes(pool), paths.images(pool), paths.staging(pool)];
         for part in &parts {
-            // What a crash left half written has a hidden name.
-            if !files::entries::<Entry>(part)?.is_empty() {
+            if !files::entries::<Content>(part)?.is_empty() {
                 return Err(refuse(
                     RefusalKind::Busy,
                     format!("pool {} is not empty", pool.0),
@@ -334,6 +353,7 @@ impl<U: UnitManager> Executor<U> {
             files::remove_tree(part)?;
         }
         if place.read_link().is_ok() {
+            files::remove_file(&place.join(MARKER))?;
             files::remove_file(&place)?;
         } else {
             files::remove_tree(&place)?;
@@ -695,14 +715,14 @@ fn for_daemon(daemon: Owner) -> Owner {
     }
 }
 
-/// Anything but a hidden file.
-struct Entry;
+/// Anything but what a crash left half written.
+struct Content;
 
-impl std::str::FromStr for Entry {
+impl std::str::FromStr for Content {
     type Err = ();
 
     fn from_str(name: &str) -> Result<Self, ()> {
-        if name.starts_with('.') {
+        if files::is_temporary(name) {
             Err(())
         } else {
             Ok(Self)

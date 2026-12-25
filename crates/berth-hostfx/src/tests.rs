@@ -875,6 +875,56 @@ fn pools_stay_inside_the_storage_roots() {
     std::fs::write(srv.join("a/b/images/.half.new"), b"").unwrap();
     host.call(drop.clone()).unwrap();
     assert_eq!(host.refused(drop), RefusalKind::Missing);
+    assert_eq!(std::fs::read_dir(srv.join("a/b")).unwrap().count(), 0);
+}
+
+/// A pool may go into a directory that exists, such as the top of a disk. What is in there already
+/// is not berth's.
+#[test]
+fn a_pool_takes_only_directories_that_berth_made() {
+    let host = Host::new(HostMode::System);
+    let mode_of = |path: &Path| path.metadata().unwrap().permissions().mode() & 0o7777;
+    let set_mode = |path: &Path, mode| {
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    let srv = host.root.path().join("srv");
+    let backup = srv.join("backup");
+    let big = PoolId("big".parse().unwrap());
+    let put = StorageRequest::PutPool {
+        pool: big.clone(),
+        path: Some(backup.display().to_string()),
+    };
+    std::fs::create_dir_all(&backup).unwrap();
+    set_mode(&srv, 0o755);
+    set_mode(&backup, 0o750);
+    for name in ["volumes", "images", "staging"] {
+        let theirs = backup.join(name);
+        std::fs::create_dir(&theirs).unwrap();
+        set_mode(&theirs, 0o711);
+        assert_eq!(host.refused(put.clone()), RefusalKind::Exists);
+        assert_eq!(mode_of(&theirs), 0o711);
+        assert_eq!(std::fs::read_dir(&backup).unwrap().count(), 1);
+        std::fs::remove_dir(&theirs).unwrap();
+    }
+
+    std::fs::create_dir(backup.join("lost+found")).unwrap();
+    host.ok(put.clone());
+    assert_eq!(mode_of(&backup), 0o750);
+    // As if the first attempt had not come to its end.
+    std::fs::remove_dir(backup.join("staging")).unwrap();
+    std::fs::remove_file(host.paths().pool(&big)).unwrap();
+    host.ok(put);
+
+    let drop = StorageRequest::DropPool { pool: big };
+    let hidden = backup.join("images/.snapshots");
+    std::fs::create_dir(&hidden).unwrap();
+    assert_eq!(host.refused(drop.clone()), RefusalKind::Busy);
+    std::fs::remove_dir(&hidden).unwrap();
+    host.call(drop).unwrap();
+    let left = std::fs::read_dir(&backup)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name());
+    assert_eq!(left.collect::<Vec<_>>(), ["lost+found"]);
 }
 
 #[test]
@@ -955,6 +1005,23 @@ fn volumes_may_go_while_an_account_is_chosen() {
             host.call(CoreRequest::Forget { vm: vm(1) }).unwrap();
         }
     });
+}
+
+#[test]
+fn berthd_must_get_to_what_it_stages() {
+    let root = Owner { uid: 0, gid: 0 };
+    let daemon = Owner { uid: 9, gid: 9 };
+    let shared = Owner { uid: 0, gid: 9 };
+    for (owner, mode, expected) in [
+        (root, 0o755, true),
+        (root, 0o750, false),
+        (shared, 0o750, true),
+        (shared, 0o700, false),
+        (daemon, 0o700, true),
+    ] {
+        let may = accounts::may_enter(daemon, owner, mode);
+        assert_eq!(may, expected, "{owner:?} {mode:o}");
+    }
 }
 
 #[test]

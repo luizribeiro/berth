@@ -138,6 +138,27 @@ impl Ownership {
         let metadata = directory.metadata().context("reading", path.display())?;
         Ok(self.owners.get(&metadata).uid == me().uid && metadata.mode() & foreign_writers == 0)
     }
+
+    /// Whether berthd gets into a directory, on the way to what it stages.
+    pub fn may_enter(&self, daemon: Owner, dir: &File, path: &Path) -> Result<bool, HostError> {
+        let metadata = dir.metadata().context("reading", path.display())?;
+        Ok(may_enter(
+            daemon,
+            self.owners.get(&metadata),
+            metadata.mode(),
+        ))
+    }
+}
+
+pub(crate) fn may_enter(daemon: Owner, owner: Owner, mode: u32) -> bool {
+    let bit = if daemon.uid == owner.uid {
+        0o100
+    } else if daemon.gid == owner.gid {
+        0o010
+    } else {
+        0o001
+    };
+    mode & bit != 0
 }
 
 /// Keeps a VM and the owner of its account as they are, and a stopped VM down, also against the
