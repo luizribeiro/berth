@@ -1,5 +1,7 @@
 //! Finds a node for a new VM, and creates it there exactly once.
 
+mod managed;
+
 use std::{
     collections::BTreeMap,
     future::Future,
@@ -220,9 +222,6 @@ impl FleetNode {
         evidence: CallerEvidence,
         manager: Option<Name>,
     ) -> Result<VmCreated, Problem> {
-        if manager.is_some() {
-            return Err(Problem::not_implemented("placing a VM for a manager"));
-        }
         let caller = permit.principal();
         let caller = caller.ok_or_else(|| internal("nobody asks for this VM"))?;
         let RequestTarget::Place { nodes, .. } = evidence.proof.peek_unverified()?.target else {
@@ -257,10 +256,16 @@ impl FleetNode {
                 vm,
                 create: Bytes64(body),
                 evidence,
-                manager: None,
+                manager: manager.clone(),
             },
         };
-        self.create_once(placing).await
+        match manager {
+            Some(manager) => {
+                self.create_managed(placing, manager, request.project, request.name)
+                    .await
+            }
+            None => self.create_once(placing).await,
+        }
     }
 
     fn gate(&self, key: String) -> Arc<Mutex<()>> {

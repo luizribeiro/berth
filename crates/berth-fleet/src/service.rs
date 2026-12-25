@@ -301,10 +301,10 @@ impl PlacementService for Handle {
 
     async fn managed(
         &self,
-        _manager: &Name,
-        _project: &Name,
-        _name: &Name,
+        manager: &Name,
+        project: &Name,
+        name: &Name,
     ) -> Result<NodeId, Problem> {
-        Err(Problem::not_implemented("placement.managed"))
+        self.find_managed(manager, project, name).await
     }
 }

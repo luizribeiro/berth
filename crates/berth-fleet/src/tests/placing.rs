@@ -280,6 +280,45 @@ async fn two_nodes_that_want_the_last_slot_do_not_both_get_it() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_manager_gets_its_vm_again_and_nobody_elses() {
+    let world = World::fleet(&["berth-1", "berth-2"]).await;
+    with_memory(&world, &[1024, 65536]);
+    let first = world.create_managed(0, &vm("web", 1024), Some("nix")).await;
+    let first = first.unwrap();
+    assert_eq!(first.vm.metadata.managed_by, Some(name("nix")));
+    let again = world.create_managed(0, &vm("web", 1024), Some("nix")).await;
+    assert_eq!(again.unwrap().vm.metadata.id, first.vm.metadata.id);
+    let placement = &world.nodes[0].fleet.placement;
+    let (project, web) = (name("default"), name("web"));
+    let found = placement.managed(&name("nix"), &project, &web).await;
+    assert_eq!(found, Ok(place_of(&first)));
+    let other = placement.managed(&name("other"), &project, &web).await;
+    assert_eq!(other.unwrap_err().code, ProblemCode::ExistsUnmanaged);
+    let none = placement.managed(&name("nix"), &project, &name("db")).await;
+    assert_eq!(none.unwrap_err().code, ProblemCode::NotFound);
+    let two = world
+        .create_managed(0, &vm("web", 1024), Some("other"))
+        .await;
+    assert_eq!(two.unwrap_err().code, ProblemCode::AlreadyExists);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_managed_vm_is_not_made_twice_when_its_node_is_away() {
+    let world = World::fleet(&["berth-1", "berth-2"]).await;
+    with_memory(&world, &[1100, 65536]);
+    let first = world.create_managed(0, &vm("web", 1024), Some("nix")).await;
+    assert_eq!(place_of(&first.unwrap()), world.nodes[1].id());
+    world.nodes[1].power_off();
+    let away = world.create_managed(0, &vm("web", 1024), Some("nix")).await;
+    let code = away.unwrap_err().code;
+    assert!(
+        matches!(code, ProblemCode::OutcomeUnknown | ProblemCode::Unreachable),
+        "{code:?}"
+    );
+    assert!(world.nodes[0].fake.state().vms.is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_reservation_goes_back_after_a_restart() {
     let mut world = World::fleet(&["berth-1", "berth-2"]).await;
     let reservation = ReservationId::new(UnixMillis(5), [5; 10]);

@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 use berth_api::NodeSettings;
 use berth_auth::{Principal, Signed};
 use berth_fleet_core::{ChainStore, Change, Genesis, InviteGrant, Tombstone};
+use berth_service::ManagedBinding;
 use berth_store::{Expect, Record, StoreError, Tx};
 use berth_types::{
     Blake3, Epoch, FleetId, Generation, InviteId, Name, NodeId, ReservationId, UnixMillis, VmId,
@@ -156,6 +157,13 @@ pub struct ManagerRecord {
 record!(ManagerRecord, "rosterManager", |record| record
     .object
     .clone());
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BindingRecord(pub ManagedBinding);
+
+record!(BindingRecord, "managedBinding", |record| {
+    ManagedBinding::key(&record.0.manager, &record.0.project, &record.0.name)
+});
 
 /// A reservation that has to be given back. Kept until the node has it, or until it has lapsed.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
