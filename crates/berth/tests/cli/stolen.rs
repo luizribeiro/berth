@@ -3,7 +3,7 @@
 use std::{
     fs::File,
     net::UdpSocket,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, atomic::Ordering::Relaxed},
     time::{Duration, SystemTime},
 };
 
@@ -145,4 +145,21 @@ async fn it_cannot_keep_its_removal_to_itself() {
         let whoami = (count(&node, "whoami.get"), count(&thief.node, "whoami.get"));
         assert_eq!(whoami, asked);
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn its_word_is_not_enough_for_a_removal() {
+    let (home, node, _) = listening().await;
+    let thief = Thief::join(&home).await;
+    let done = node.json(INIT).await;
+    let key = done["authority"]["file"].as_str().unwrap();
+    let laptop = laptop(&node).await;
+    thief.steal(&home);
+    home.refuses.store(true, Relaxed);
+    let revoke = ["fleet", "revoke", "phone", "--authority-key", key];
+    let revoke = [&["--context", "home"], &revoke[..]].concat();
+    let output = laptop.berth(&revoke).await;
+    assert_eq!(output.status.code(), Some(1));
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(stdout.starts_with("only 1 of 2 nodes"), "{stdout}");
 }

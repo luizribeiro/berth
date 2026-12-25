@@ -8,7 +8,7 @@ use serde_json::json;
 use super::{refusals, silent, survey};
 use crate::{
     app::App,
-    exit::{not_found, usage},
+    exit::{failed, not_found, usage},
     keys::AuthorityOption,
     output, parse,
 };
@@ -32,6 +32,7 @@ pub async fn revoke(app: &App, options: Revoke) -> anyhow::Result<()> {
     let roster = survey.chain.roster();
     let what = resolve(roster, &options.target)?;
     let mut unreachable = Vec::new();
+    let mut accepted = Vec::new();
     let mut refused = Vec::new();
     if let Some(key) = options.authority.find(&app.contexts, roster)? {
         let tombstone = Tombstone {
@@ -50,6 +51,7 @@ pub async fn revoke(app: &App, options: Revoke) -> anyhow::Result<()> {
         };
         let told = client.tell(&survey, itself, &[change]).await?;
         refused = refusals(&survey, &told);
+        accepted = told.accepted;
         if let Some(context) = client.context() {
             let mut chain = survey.chain.clone();
             chain.bury(tombstone)?;
@@ -83,17 +85,30 @@ pub async fn revoke(app: &App, options: Revoke) -> anyhow::Result<()> {
     if app.is_json() {
         output::json(&json!({
             "revoked": id(&what),
+            "accepted": accepted,
             "unreachable": unreachable,
             "refused": refused,
         }))?;
-    } else {
+    } else if refused.is_empty() {
         output::line(format!("revoked {} ({})", options.target, id(&what)))?;
+    } else {
+        output::line(format!(
+            "only {} of {} nodes that answer took the removal of {} ({})",
+            accepted.len(),
+            accepted.len() + refused.len(),
+            options.target,
+            id(&what)
+        ))?;
     }
     if what == Removed::Node(roster.home()) {
         output::note("that was the home node; choose another with `berth fleet home set NODE`");
     }
     if client.signer().is_some_and(|me| what == Removed::Key(me)) {
         output::note("that was the key of this device; it can do nothing in this fleet any more");
+    }
+    // The one that took it can be the stolen one, which keeps it to itself.
+    if !refused.is_empty() {
+        return Err(failed());
     }
     Ok(())
 }

@@ -4,7 +4,10 @@ use std::{
     collections::BTreeSet,
     fs,
     os::unix::fs::PermissionsExt,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering::Relaxed},
+    },
 };
 
 use berth_api::{
@@ -63,6 +66,8 @@ pub fn record(n: u8, text: &str, address: Option<&str>) -> NodeRecord {
 /// A fleet of two nodes that nobody has claimed.
 pub struct Home {
     pub chain: Mutex<ChainStore>,
+    /// Whether it refuses what an authority signed.
+    pub refuses: AtomicBool,
 }
 
 impl Home {
@@ -77,6 +82,7 @@ impl Home {
         let genesis = Signed::sign(&genesis, &key(HOME)).unwrap();
         let home = Self {
             chain: Mutex::new(ChainStore::new(genesis).unwrap()),
+            refuses: false.into(),
         };
         home.push(RosterOp::AddNode {
             record: record(CELLAR, "cellar", None),
@@ -225,6 +231,7 @@ impl Home {
                 ok(&self.page())
             }
             "roster.get" => ok(&self.page()),
+            "roster.append" if self.refuses.load(Relaxed) => problem(ProblemCode::Forbidden),
             "roster.append" => self.append(serde_json::from_slice(&seen.body).unwrap()),
             "invite.create" => {
                 let invite: CreateInvite = serde_json::from_slice(&seen.body).unwrap();
