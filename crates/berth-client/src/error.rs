@@ -8,11 +8,11 @@ pub enum ClientError {
     #[error("{0}")]
     Api(Box<Problem>),
     #[error("cannot reach the node: {0}")]
-    Dial(#[from] DialError),
+    Dial(DialError),
     #[error("no address of node {0} is known")]
     UnknownNode(NodeId),
     #[error("cannot sign the request: {0}")]
-    Sign(#[from] SignError),
+    Sign(SignError),
     #[error("the context is not valid: {0}")]
     Context(String),
     #[error("the node sent a reply that is not valid: {0}")]
@@ -68,6 +68,19 @@ impl ClientError {
     }
 }
 
+// Not as sources, because the messages have them already.
+impl From<DialError> for ClientError {
+    fn from(error: DialError) -> Self {
+        Self::Dial(error)
+    }
+}
+
+impl From<SignError> for ClientError {
+    fn from(error: SignError) -> Self {
+        Self::Sign(error)
+    }
+}
+
 impl From<Problem> for ClientError {
     fn from(problem: Problem) -> Self {
         Self::Api(Box::new(problem))
@@ -86,6 +99,15 @@ impl From<UpgradeError> for ClientError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_failure_gives_its_reason_once() {
+        use std::error::Error as _;
+        for error in [DialError::Timeout.into(), SignError("no key".into()).into()] {
+            let error: ClientError = error;
+            assert!(error.source().is_none(), "{error}");
+        }
+    }
 
     #[test]
     fn a_key_that_is_not_let_in_is_denied() {
