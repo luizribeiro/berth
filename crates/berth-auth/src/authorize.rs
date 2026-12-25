@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     Creator, Demand, GUEST_GRANTABLE, GrantEntry, Nodes, ObjectRef, OwnerLink, Policy, PolicyKind,
     Principal, Privilege, PrivilegeSet, ScopePath, SignerId, Subject, Target, TargetKind,
-    VmClassTag, WorkloadId, guards_manager,
+    WorkloadId, guards_manager,
     rights::{Rights, is_service},
 };
 
@@ -143,6 +143,8 @@ pub enum AllowReason {
 #[serde(rename_all = "camelCase")]
 pub enum SystemTask {
     TtlReaper,
+    /// Stops a VM that keeps its disks when its time is up.
+    TtlStop,
     Reconcile,
     Autostart,
 }
@@ -152,6 +154,7 @@ impl SystemTask {
     pub const fn op(self) -> &'static str {
         match self {
             Self::TtlReaper => "vm.delete",
+            Self::TtlStop => "vm.stop",
             Self::Reconcile | Self::Autostart => "vm.start",
         }
     }
@@ -541,10 +544,10 @@ fn about_itself(
     }
     match req.privilege {
         Privilege::SelfRead | Privilege::SelfWrite => Ok(()),
-        Privilege::SelfDelete if target.class == Some(VmClassTag::Sandbox) => Ok(()),
+        Privilege::SelfDelete if target.temporary => Ok(()),
         Privilege::SelfDelete => Err(Denied::new(
             DenyCode::GuestNever,
-            "only a sandbox may delete itself",
+            "only a VM that is deleted at its end may delete itself",
         )),
         _ => Err(never(req.op)),
     }
@@ -848,8 +851,8 @@ mod tests {
         Ask::new(principal, Privilege::VmRead, target)
     }
 
-    fn itself(class: VmClassTag) -> Target {
-        Target::workload(vm(1), node(1), Some(incarnation(1)), class)
+    fn itself(temporary: bool) -> Target {
+        Target::workload(vm(1), node(1), Some(incarnation(1)), temporary)
     }
 
     fn ceiling(field: &str) -> DenyCode {
@@ -1139,7 +1142,7 @@ mod tests {
             (
                 "a pet cannot delete itself",
                 world.clone(),
-                about(itself(VmClassTag::Pet), Privilege::SelfDelete),
+                about(itself(false), Privilege::SelfDelete),
                 DenyCode::GuestNever,
             ),
             (
@@ -1188,7 +1191,7 @@ mod tests {
                 "the guest's namesake on another node",
                 world.clone(),
                 about(
-                    Target::workload(vm(1), node(2), Some(incarnation(1)), VmClassTag::Sandbox),
+                    Target::workload(vm(1), node(2), Some(incarnation(1)), true),
                     Privilege::SelfRead,
                 ),
                 DenyCode::NotSelf,
@@ -1197,7 +1200,7 @@ mod tests {
                 "another VM's own data",
                 world.clone(),
                 about(
-                    Target::workload(vm(2), node(1), Some(incarnation(1)), VmClassTag::Sandbox),
+                    Target::workload(vm(2), node(1), Some(incarnation(1)), true),
                     Privilege::SelfRead,
                 ),
                 DenyCode::NotSelf,
@@ -1206,7 +1209,7 @@ mod tests {
                 "an earlier run of the VM",
                 world.clone(),
                 about(
-                    Target::workload(vm(1), node(1), Some(incarnation(2)), VmClassTag::Sandbox),
+                    Target::workload(vm(1), node(1), Some(incarnation(2)), true),
                     Privilege::SelfRead,
                 ),
                 DenyCode::NotSelf,
@@ -1712,7 +1715,7 @@ mod tests {
             (Target::fleet(), "/ /fleet".to_owned()),
             (Target::relay(name("edge")), "/ /fleet".to_owned()),
             (Target::of_node(TargetKind::Audit, node(2)), "/".to_owned()),
-            (itself(VmClassTag::Pet), String::new()),
+            (itself(false), String::new()),
         ] {
             assert_eq!(covered(target.clone()), paths, "{:?}", target.kind);
         }
@@ -1919,17 +1922,14 @@ mod tests {
     #[test]
     fn a_guest_may_ask_about_itself() {
         let world = World::new();
-        let ask = |privilege, class| {
-            let mut ask = Ask::new(parent(), privilege, itself(class));
+        let ask = |privilege, temporary| {
+            let mut ask = Ask::new(parent(), privilege, itself(temporary));
             ask.guest = GuestExposure::SelfOnly;
             ask.decide(&world).map(|permit| permit.reason().clone())
         };
+        assert_eq!(ask(Privilege::SelfRead, false), Ok(AllowReason::SelfAccess));
         assert_eq!(
-            ask(Privilege::SelfRead, VmClassTag::Pet),
-            Ok(AllowReason::SelfAccess)
-        );
-        assert_eq!(
-            ask(Privilege::SelfDelete, VmClassTag::Sandbox),
+            ask(Privilege::SelfDelete, true),
             Ok(AllowReason::SelfAccess)
         );
     }

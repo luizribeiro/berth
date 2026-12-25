@@ -209,6 +209,45 @@ async fn a_right_is_not_saved_by_a_race() {
     assert!(nics.unwrap_or_default().is_empty());
 }
 
+/// berth itself would stop or delete the VM at the end that somebody gives it.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_end_needs_the_right_to_end_the_vm_now() {
+    let world = World::new().await;
+    let web = world.vm("web").await;
+    let path = format!("/v1/vms/{}", web.metadata.id);
+    let may_also = |privilege: Option<Privilege>| {
+        let own = [Privilege::VmRead, Privilege::VmConfigure];
+        let role = RoleSpec {
+            privileges: own.into_iter().chain(privilege).collect(),
+            ..RoleSpec::default()
+        };
+        world.fleet.put("tuner", &PolicySpec::Role(role));
+    };
+    may_also(None);
+    let entry = acl("/projects/lab", user("oscar"), "tuner");
+    world.fleet.put("oscar-lab", &entry);
+    let stop = json!({ "ttlSeconds": 90_000 });
+    let delete = json!({ "ttlSeconds": 90_000, "onExpire": "delete" });
+    for (spec, needed, other) in [
+        (stop, Privilege::VmPower, Privilege::VmDelete),
+        (delete, Privilege::VmDelete, Privilege::VmPower),
+    ] {
+        let ask = async || {
+            let patch = request("PATCH", &path, &json!({ "spec": spec }));
+            let answer = world.ask(Caller::ForeignOperator, ops::VM_PATCH.spec, patch);
+            let answer = answer.await;
+            println!("{}", answer.body);
+            answer.status
+        };
+        for not_enough in [None, Some(other)] {
+            may_also(not_enough);
+            assert_eq!(ask().await, StatusCode::FORBIDDEN, "{spec}");
+        }
+        may_also(Some(needed));
+        assert_eq!(ask().await, StatusCode::OK, "{spec}");
+    }
+}
+
 /// A clock that is ahead makes proofs that are newer than the next start of this node.
 #[tokio::test]
 async fn a_proof_is_used_once_even_across_a_restart() {

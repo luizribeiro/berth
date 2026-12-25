@@ -13,7 +13,7 @@ use berth_api::{
 };
 use berth_client::{Client, ClientError};
 use berth_spec::VmSpec;
-use berth_types::{Name, VmRef};
+use berth_types::{Name, OnExpire, VmRef};
 
 use crate::{
     app::App,
@@ -22,7 +22,7 @@ use crate::{
     parse::{self, LabelOptions},
 };
 
-pub use create::{created_vm, made_up_name, plan};
+pub use create::{created_vm, made_up_name, send};
 pub use spec::SpecOptions;
 
 #[derive(Debug, clap::Subcommand)]
@@ -343,7 +343,11 @@ fn lines(vm: &Vm) -> Vec<(&'static str, String)> {
         "addresses",
         Some(addresses).filter(|addresses| !addresses.is_empty()),
     );
-    add("expires", status.expires_at.map(output::time));
+    let end = match spec.on_expire {
+        Some(OnExpire::Delete) => "is deleted at",
+        Some(OnExpire::Stop) | None => "is stopped at",
+    };
+    add(end, status.expires_at.map(output::time));
     let pending = output::joined(&status.pending_restart);
     add(
         "at restart",

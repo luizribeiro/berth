@@ -13,7 +13,7 @@ use berth_privd_proto::{CoreRequest, HostReply, UnitState};
 use berth_service::{DeleteOptions, PowerOptions, PowerVerb, WriteOptions};
 use berth_spec::RunStrategy;
 use berth_store::{Expect, Tx, Version, Versioned};
-use berth_types::{Millis, UnixMillis, VmId};
+use berth_types::{Millis, OnExpire, UnixMillis, VmId};
 
 use crate::{
     Node, State,
@@ -48,7 +48,8 @@ impl Watch {
                 self.up_since = None;
                 self.restart_at = now.saturating_add(self.backoff.next(Millis(0)));
             }
-            OpKind::Delete => {
+            OpKind::Stop if !failed => {}
+            OpKind::Delete | OpKind::Stop => {
                 let again = now.saturating_add(self.backoff.next(Millis(0)));
                 self.reap = self.reap.map(|(end, at)| (end, at.max(again)));
             }
@@ -67,12 +68,17 @@ impl Watch {
         }
     }
 
-    fn reap_at(&mut self, row: &VmRow, wall: UnixMillis, now: Millis) -> Option<Millis> {
+    fn ends_at(
+        &mut self,
+        row: &VmRow,
+        wall: UnixMillis,
+        now: Millis,
+    ) -> Option<(Millis, OnExpire)> {
         let (end, ttl) = (row.expires_at()?, row.ttl()?);
         let known = self.reap.filter(|(known, _)| *known == end);
         let (_, at) = known.unwrap_or_else(|| (end, rearm(end, ttl, wall, now)));
         self.reap = Some((end, at));
-        Some(at)
+        Some((at, row.spec().on_expire()))
     }
 }
 
@@ -126,8 +132,9 @@ impl Node {
                     }
                     Ok(())
                 }
-                ReconcileAction::Start(vm) => self.act(&rows, vm, false).await,
-                ReconcileAction::Reap(vm) => self.act(&rows, vm, true).await,
+                ReconcileAction::Start(vm) => self.act(&rows, vm, OpKind::Start).await,
+                ReconcileAction::Stop(vm) => self.act(&rows, vm, OpKind::Stop).await,
+                ReconcileAction::Reap(vm) => self.act(&rows, vm, OpKind::Delete).await,
                 ReconcileAction::ReportOrphan(vm) => {
                     self.report_orphan(vm);
                     Ok(())
@@ -180,7 +187,8 @@ impl Node {
             (None, None) => {
                 let requested = row.desired_power == DesiredPower::Stopped;
                 let noted = self.note_stop(stored, requested).await;
-                noted.map(|noted| last_stop = noted.stop)
+                let given = self.give_back(stored).await;
+                noted.map(|noted| last_stop = noted.stop).and(given)
             }
         };
         let (wall, now) = (self.deps.clock.now(), self.deps.clock.monotonic());
@@ -207,7 +215,7 @@ impl Node {
             strategy,
             ended_well: last_stop.is_some_and(|stop| stop.reason == StopReason::Guest),
             restart_at: watch.restart_at,
-            reap_at: watch.reap_at(row, wall, now),
+            ends: watch.ends_at(row, wall, now),
             adopted,
             busy,
         };
@@ -221,6 +229,21 @@ impl Node {
         row.last_run.is_some() && matches!(record, Ok(HostReply::Exit(None)))
     }
 
+    /// A VM that is down after its time is over cannot start, so others may have its CPUs and memory.
+    async fn give_back(self: &Arc<Self>, stored: &Versioned<VmRow>) -> Result<(), Problem> {
+        let mut row = stored.record.clone();
+        if row.must_claim || !row.is_over(self.deps.clock.now()) {
+            return Ok(());
+        }
+        row.must_claim = true;
+        // Whoever started it since the look at the host changed its record. So did this look, if it
+        // wrote down why the VM ended.
+        self.store_if_unchanged(row, stored.version).await?;
+        // Either way the rest is up to the next look.
+        self.changed.notify_one();
+        Ok(())
+    }
+
     async fn note_run(
         self: &Arc<Self>,
         stored: &Versioned<VmRow>,
@@ -228,7 +251,10 @@ impl Node {
     ) -> Result<(), Problem> {
         let mut row = stored.record.clone();
         row.follow(Some(unit));
-        if (row.last_run, &row.running) == (stored.record.last_run, &stored.record.running) {
+        let old = &stored.record;
+        if (row.last_run, &row.running, row.must_claim)
+            == (old.last_run, &old.running, old.must_claim)
+        {
             return Ok(());
         }
         self.store_if_unchanged(row, stored.version).await
@@ -258,7 +284,7 @@ impl Node {
         self: &Arc<Self>,
         rows: &[Versioned<VmRow>],
         vm: VmId,
-        reap: bool,
+        kind: OpKind,
     ) -> Result<(), Problem> {
         let seen = rows.iter().find(|row| row.record.id == vm);
         let current = self.row(vm).await;
@@ -267,7 +293,7 @@ impl Node {
             // Somebody changed the VM, perhaps so that this is not wanted any more.
             return Ok(());
         };
-        let Err(problem) = self.try_to_act(row, reap).await else {
+        let Err(problem) = self.try_to_act(row, kind).await else {
             return Ok(());
         };
         if matches!(
@@ -276,7 +302,6 @@ impl Node {
         ) {
             return Ok(());
         }
-        let kind = if reap { OpKind::Delete } else { OpKind::Start };
         let now = self.deps.clock.monotonic();
         {
             let mut state = self.state();
@@ -312,12 +337,12 @@ impl Node {
     async fn try_to_act(
         self: &Arc<Self>,
         row: &Versioned<VmRow>,
-        reap: bool,
+        kind: OpKind,
     ) -> Result<(), Problem> {
-        let task = if reap {
-            SystemTask::TtlReaper
-        } else {
-            SystemTask::Reconcile
+        let task = match kind {
+            OpKind::Delete => SystemTask::TtlReaper,
+            OpKind::Stop => SystemTask::TtlStop,
+            _ => SystemTask::Reconcile,
         };
         let target = row.record.target(self.deps.node.id, None);
         let permit = Permit::system(&self.authority, task, target);
@@ -336,7 +361,7 @@ impl Node {
             count: 1,
         };
         self.deps.late.access()?.audit(record).await?;
-        if reap {
+        if kind == OpKind::Delete {
             let options = DeleteOptions {
                 write: WriteOptions {
                     force: true,
@@ -347,7 +372,12 @@ impl Node {
             };
             self.delete(&permit, options).await?;
         } else {
-            let (verb, options) = (PowerVerb::Start, PowerOptions::default());
+            let verb = if kind == OpKind::Stop {
+                PowerVerb::Stop
+            } else {
+                PowerVerb::Start
+            };
+            let options = PowerOptions::default();
             self.power(&permit, verb, options, Some(row.version))
                 .await?;
         }

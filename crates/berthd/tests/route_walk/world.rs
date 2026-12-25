@@ -596,10 +596,6 @@ impl World {
         let spec_of = |spec: Value| json!({ "spec": spec });
         match spec.id {
             "vm.create" => json!({ "name": "new", "project": "lab", "spec": {} }),
-            "sandbox.run" => json!({
-                "name": "new", "project": "lab", "image": "debian", "ttlSeconds": 60,
-                "spec": { "disks": { "root": { "source": { "image": "debian" }, "size": 1 } } },
-            }),
             "vm.put" => spec_of(json!({})),
             "vm.patch" => spec_of(json!({ "cloudInit": { "userData": "password: other" } })),
             "vm.clone" => json!({ "name": "copy" }),
@@ -640,7 +636,7 @@ impl World {
             "noderpc.lease" => json!({ "request": "", "demand": {
                 "vcpus": 1, "memory": 128, "disk": 0, "ttlSeconds": 60, "images": {},
                 "networks": [], "storage": [], "hostForwards": 0, "exposes": false,
-                "nodes": [self.attic], "sandbox": true, "delegate": null,
+                "nodes": [self.attic], "delegate": null,
             } }),
             "noderpc.project" => json!({
                 "project": "lab", "createdAt": 0, "askedAt": 0, "step": "close",

@@ -2,13 +2,13 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use berth_api::{CreateVm, Problem, ProblemCode};
 use berth_auth::{Demand, Nodes, Privilege, ScopePath, Target};
-use berth_spec::{CompleteSpec, DiskSource, FieldError, ImageRef, PlacementTarget, VmClass, code};
+use berth_spec::{CompleteSpec, DiskSource, FieldError, ImageRef, PlacementTarget, code};
 use berth_types::{GiB, Name, NodeId, Sha256, VolumeRef};
 
 /// Everything that decides what a create needs.
 #[derive(Clone, Debug)]
 pub struct Ask<'a> {
-    /// What the client signed. A sandbox is turned into this first.
+    /// What the client signed.
     pub create: &'a CreateVm,
     /// What that means here.
     pub spec: &'a CompleteSpec,
@@ -112,14 +112,13 @@ impl Needs {
                 vcpus: spec.vcpus(),
                 memory: spec.memory(),
                 disk,
-                ttl_seconds: spec.ttl_seconds,
+                ttl_seconds: spec.deleted_after(),
                 images,
                 networks,
                 storage,
                 host_forwards: u16::try_from(spec.forwards().count()).unwrap_or(u16::MAX),
                 exposes,
                 nodes: ask.candidates.to_vec(),
-                sandbox: spec.class == VmClass::Sandbox,
                 delegate: spec.delegate.clone(),
             },
             uses,

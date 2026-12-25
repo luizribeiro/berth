@@ -6,9 +6,9 @@ use anyhow::Context as _;
 use berth_caps::CapKey;
 use berth_spec::{
     CloudInitSpec, DiskSource, DiskSpec, ImageRef, NicSpec, PlacementTarget, PortForward,
-    RunStrategy, VmClass, VmSpec,
+    RunStrategy, VmSpec,
 };
-use berth_types::{GiB, MiB, Name, NetworkName};
+use berth_types::{GiB, MiB, Name, NetworkName, OnExpire};
 use clap::ValueEnum;
 
 use crate::{
@@ -57,6 +57,29 @@ pub struct SpecOptions {
     placement: PlacementOptions,
     #[command(flatten)]
     file: SpecFile,
+}
+
+/// When the VM ends, and how.
+#[derive(Debug, Default, clap::Args)]
+pub struct EndOptions {
+    /// Stop the VM this long after its creation, such as 8h. It keeps its disks.
+    #[arg(long, value_name = "TIME", value_parser = parse::duration, group = "end")]
+    stop_after: Option<Duration>,
+    /// Delete the VM with its disks this long after its creation, such as 2h.
+    #[arg(long, value_name = "TIME", value_parser = parse::duration, group = "end")]
+    delete_after: Option<Duration>,
+}
+
+impl EndOptions {
+    pub fn add_to(&self, spec: &mut VmSpec) {
+        let end = match (self.stop_after, self.delete_after) {
+            (Some(after), _) => (after, OnExpire::Stop),
+            (None, Some(after)) => (after, OnExpire::Delete),
+            (None, None) => return,
+        };
+        spec.ttl_seconds = Some(end.0.as_secs());
+        spec.on_expire = Some(end.1);
+    }
 }
 
 #[derive(Debug, Default, clap::Args)]
@@ -310,12 +333,6 @@ fn public_keys(path: &str) -> anyhow::Result<Vec<String>> {
         return Err(usage(format!("{path} holds no public key")));
     }
     Ok(keys)
-}
-
-/// Adds the limit of its life to a spec, which every sandbox needs.
-pub fn live_for(spec: &mut VmSpec, class: Option<VmClass>, ttl: Option<Duration>) {
-    spec.class = class.unwrap_or(spec.class);
-    spec.ttl_seconds = ttl.map(|ttl| ttl.as_secs()).or(spec.ttl_seconds);
 }
 
 #[cfg(test)]

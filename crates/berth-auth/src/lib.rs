@@ -53,4 +53,4 @@ pub use request::{
 pub use rights::CONVERGER;
 pub use scope::{NodeRef, ScopePath};
 pub use signed::{Signed, SignedPayload, Verified, VerifyError};
-pub use target::{ObjectRef, Target, TargetKind, VmClassTag};
+pub use target::{ObjectRef, Target, TargetKind};

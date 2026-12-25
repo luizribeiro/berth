@@ -182,6 +182,8 @@ impl Call {
         if names_user_data || !new.same_credentials(current) {
             uses.push((Privilege::VmCredentials, target.clone()));
         }
+        let for_end = settings::needed_for_end(current, new);
+        uses.extend(for_end.map(|privilege| (privilege, target.clone())));
         let permit = self.permit(target, Also::uses(&uses)).await;
         // Whoever writes back what a look has shown does not know that something is missing.
         if has_user_data(current)
@@ -214,7 +216,7 @@ impl Call {
                 self.permit_found().await?
             } else {
                 let stored = settings::of_vm(&current)?;
-                let new = settings::changed(&stored, change)?;
+                let new = settings::changed(&stored, change, self.found()?.chain.as_ref())?;
                 self.permit_change(&stored.spec, &new.spec, names_user_data(change))
                     .await?
             };

@@ -60,16 +60,26 @@ impl Node {
             }
         }
         let unit = self.unit(vm).await?;
+        // Nobody is there to say that the VM may be cut off when its time is over.
+        let is_system = permit.principal().is_none();
         let node = self.clone();
         let begun = self.begin(vm, if_match, move |row| {
             let is_up = unit.is_some();
             check_power(row.spec().run_strategy(), verb, is_up)?;
+            let starts = matches!(verb, PowerVerb::Start | PowerVerb::Restart);
+            if starts && row.is_over(node.deps.clock.now()) {
+                return Err(Problem::new(ProblemCode::Conflict, row.time_is_over()));
+            }
+            // Also if it is up, because its guest may be shutting down.
+            if starts {
+                node.hold_all(row)?;
+            }
             match (verb, &unit) {
                 (PowerVerb::Reset, Some(unit)) => node.check_cap(unit, Cap::Reset)?,
-                (PowerVerb::Stop | PowerVerb::Restart, Some(unit)) => {
+                (PowerVerb::Stop | PowerVerb::Restart, Some(unit)) if !is_system => {
                     node.check_graceful(unit, patience(row, &options))?;
                 }
-                (PowerVerb::Start, _) | (_, None) => {}
+                _ => {}
             }
             let next = match verb {
                 PowerVerb::Start if !is_up => node.refreshed(row, true)?,

@@ -138,7 +138,7 @@ impl Name {
         Self("default".to_owned())
     }
 
-    /// The disk that holds the operating system of a sandbox.
+    /// The disk that holds the operating system of a VM.
     pub fn root_disk() -> Self {
         Self("root".to_owned())
     }

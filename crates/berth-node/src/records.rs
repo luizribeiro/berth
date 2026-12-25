@@ -3,17 +3,17 @@ use std::{collections::BTreeMap, net::SocketAddrV4};
 use berth_api::{
     Condition, DesiredPower, LockInfo, OpKind, OpState, Operation, Problem, StopRecord,
 };
-use berth_auth::{OwnerChain, RequestTarget, Signed, Target, VmClassTag};
+use berth_auth::{OwnerChain, RequestTarget, Signed, Target};
 use berth_caps::{Cap, Granted, Needs};
 use berth_fleet_core::{CallerEvidence, Capacity, VmRecord, requirements};
 use berth_node_core::{Demand, Holding, HostPort, PortDemand};
 use berth_ops::{OwnVolume, StepRecord, StepState, VmOp, may_have_worked};
 use berth_privd_proto::UnitState;
-use berth_spec::{AbiPin, CompleteSpec, Completed, GuestIdentity, ImageRef, VmClass, spec_hash};
+use berth_spec::{AbiPin, CompleteSpec, Completed, GuestIdentity, ImageRef, spec_hash};
 use berth_store::Record;
 use berth_types::{
-    Blake3, Generation, GiB, ImageFormat, Incarnation, Labels, Millis, Name, NodeId, OperationId,
-    Origins, RuntimeId, Sha256, UnixMillis, VmId, VolumeId,
+    Blake3, Generation, GiB, ImageFormat, Incarnation, Labels, MiB, Millis, Name, NodeId, OnExpire,
+    OperationId, Origins, RuntimeId, Sha256, UnixMillis, VmId, VolumeId,
 };
 use serde::{Deserialize, Serialize};
 
@@ -50,6 +50,11 @@ pub struct VmRow {
     /// The latest start that this node saw.
     pub last_run: Option<Incarnation>,
     pub last_stop: Option<StopRecord>,
+    /// Whether others may have the CPUs and the memory of the definition, so that the VM has to claim
+    /// them before it starts with it: it was down after its time was over, or a change that failed
+    /// put back a definition that needs more. Written down, or a clock that is set back would let
+    /// two VMs run with the same memory.
+    pub must_claim: bool,
     /// Why the last operation failed.
     pub failure: Option<Condition>,
     pub lock: Option<LockInfo>,
@@ -204,7 +209,7 @@ impl Definition {
             .collect()
     }
 
-    fn ports(&self) -> Vec<HostPort> {
+    pub fn ports(&self) -> Vec<HostPort> {
         let ports = self.spec.forwards().zip(&self.forwards);
         ports
             .map(|((_, _, forward), host)| HostPort {
@@ -258,6 +263,8 @@ impl VmRow {
         self.running =
             earlier.filter(|earlier| up.is_some_and(|unit| unit.generation == earlier.launch));
         self.last_run = up.and_then(|unit| unit.incarnation).or(self.last_run);
+        // The host may have started it by itself.
+        self.must_claim &= up.is_none() || self.running.is_some();
     }
 
     /// Whether the end of the latest run that this node saw is written down.
@@ -317,15 +324,19 @@ impl VmRow {
 
     /// A running VM has what it was started with until it stops.
     pub fn capacity(&self) -> Capacity {
-        let next = capacity(&self.definition.spec, &self.definition.disks);
-        self.running.as_ref().map_or(next, |running| {
-            let now = capacity(&running.spec, &running.disks);
-            Capacity {
-                vcpus: next.vcpus.max(now.vcpus),
-                memory: next.memory.max(now.memory),
-                disk: next.disk.max(now.disk),
-            }
-        })
+        let mut next = capacity(&self.definition.spec, &self.definition.disks);
+        if self.must_claim {
+            (next.vcpus, next.memory) = (0, MiB(0));
+        }
+        let Some(running) = &self.running else {
+            return next;
+        };
+        let has = capacity(&running.spec, &running.disks);
+        Capacity {
+            vcpus: next.vcpus.max(has.vcpus),
+            memory: next.memory.max(has.memory),
+            disk: next.disk.max(has.disk),
+        }
     }
 
     pub fn demand(&self) -> Demand {
@@ -337,7 +348,7 @@ impl VmRow {
 
     pub fn target(&self, node: NodeId, incarnation: Option<Incarnation>) -> Target {
         let mut target = Target::vm(self.id, node, self.project.clone(), self.chain.clone());
-        target.class = Some(self.spec().class.into());
+        target.temporary = self.spec().deleted_after().is_some();
         target.incarnation = incarnation;
         target.managed_by = self.manager.clone();
         target
@@ -350,6 +361,21 @@ impl VmRow {
 
     pub fn expires_at(&self) -> Option<UnixMillis> {
         self.ttl().map(|ttl| self.created_at.after(ttl))
+    }
+
+    pub fn is_over(&self, now: UnixMillis) -> bool {
+        self.expires_at().is_some_and(|end| end <= now)
+    }
+
+    /// For whoever wants to start it, or to change it to that.
+    pub fn time_is_over(&self) -> &'static str {
+        // Without a lifetime of its own, a VM that is deleted at its end has the default one.
+        match self.spec().on_expire() {
+            OnExpire::Stop => "the time of the VM is over; give it a longer ttlSeconds, or none",
+            OnExpire::Delete => {
+                "the time of the VM is over; give it a longer ttlSeconds, or set onExpire to stop"
+            }
+        }
     }
 
     /// The node that the request for the VM came in at.
@@ -421,7 +447,7 @@ pub struct OperationRow {
     /// The VM may be gone before anybody asks how its deletion went.
     pub project: Name,
     pub chain: OwnerChain,
-    pub sandbox: bool,
+    pub temporary: bool,
 }
 
 impl Record for OperationRow {
@@ -460,7 +486,7 @@ impl OperationRow {
             before: before.map(Box::new),
             project: row.project.clone(),
             chain: row.chain.clone(),
-            sandbox: row.spec().class == VmClass::Sandbox,
+            temporary: row.spec().deleted_after().is_some(),
         }
     }
 
@@ -497,11 +523,7 @@ impl OperationRow {
     pub fn target(&self) -> Target {
         let (project, chain) = (self.project.clone(), self.chain.clone());
         let mut vm = Target::vm(self.op.vm(), self.operation.node, project, chain);
-        vm.class = Some(if self.sandbox {
-            VmClassTag::Sandbox
-        } else {
-            VmClassTag::Pet
-        });
+        vm.temporary = self.temporary;
         Target::operation(self.operation.id, vm)
     }
 

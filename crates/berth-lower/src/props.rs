@@ -9,7 +9,7 @@ use berth_caps::{Cap, CapSet, CpuFacts, HostFacts, Limits, Offer, PlatformFacts,
 use berth_privd_proto::RenderedLaunch;
 use berth_spec::{
     CpuModel, FirmwareKind, GuestIdentity, ResolvedDisk, ResolvedForward, ResolvedNic,
-    ResolvedVmSpec, VmClass,
+    ResolvedVmSpec,
 };
 use berth_types::{
     Arch, DeviceSlot, Generation, GiB, ImageFormat, Mac, MiB, Millis, Name, Protocol, RuntimeId,
@@ -99,7 +99,7 @@ pub fn spec(arch: Arch) -> impl Strategy<Value = ResolvedVmSpec> {
         option::of(1u8..4),
     );
     let cpu = prop_oneof![Just(CpuModel::Host), Just(named_cpu())];
-    let shape = (1u16..=64, cpu, 128u64..=65536, any::<bool>(), 1u64..100);
+    let shape = (1u16..=64, cpu, 128u64..=65536, 1u64..100);
     let devices = (
         names(0..6),
         vec(disk, 6),
@@ -112,7 +112,7 @@ pub fn spec(arch: Arch) -> impl Strategy<Value = ResolvedVmSpec> {
     let granted = any::<u32>();
     (shape, devices, seed, granted).prop_map(move |(shape, devices, seed, granted)| {
         let (smbios, vmgenid, mac) = seed;
-        let (vcpus, cpu_model, memory, sandbox, generation) = shape;
+        let (vcpus, cpu_model, memory, generation) = shape;
         let (disk_names, disks, nic, forwards, nvram, seed) = devices;
         let nic = nic.map(|name| ResolvedNic {
             slot: DeviceSlot::nic(&name),
@@ -129,11 +129,6 @@ pub fn spec(arch: Arch) -> impl Strategy<Value = ResolvedVmSpec> {
             vm: VmId::new(UnixMillis(1), [1; 10]),
             name: Name::default_project(),
             generation: Generation(generation),
-            class: if sandbox {
-                VmClass::Sandbox
-            } else {
-                VmClass::Pet
-            },
             arch,
             vcpus,
             cpu_model,
@@ -291,7 +286,6 @@ pub fn example(arch: Arch) -> ResolvedVmSpec {
         vm: VmId::new(UnixMillis(1), [1; 10]),
         name: Name::default_project(),
         generation: Generation(1),
-        class: VmClass::Pet,
         arch,
         vcpus: 2,
         cpu_model: CpuModel::Host,
@@ -383,7 +377,6 @@ fn variations(spec: &ResolvedVmSpec, cpu: &CpuModel) -> Vec<Variation> {
         vm: _,
         name: _,
         generation: _,
-        class: _,
         arch: _,
         vcpus: _,
         cpu_model: _,

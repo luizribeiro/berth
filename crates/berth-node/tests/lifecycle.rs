@@ -9,14 +9,14 @@ use berth_api::{
     Applied, CloneVm, DesiredPower, EventAction, EventQuery, LocateRequest, OpState, PatchVm,
     Problem, ProblemCode, PutVm, StopReason, Vm,
 };
-use berth_auth::{Principal, Target, VmClassTag, WorkloadId};
+use berth_auth::{Principal, Privilege, Target, WorkloadId};
 use berth_fleet_core::ReserveReply;
 use berth_privd_proto::{
     CoreRequest, HostRefusal, HostRequest, RefusalKind, RenderedLaunch, UnitVerb,
 };
 use berth_service::{DeleteOptions, PowerOptions, PowerVerb, StreamRequest, WriteOptions};
-use berth_spec::{CompleteSpec, VmPhase, VmSpec, spec_hash};
-use berth_types::{Blake3, Labels, MiB, VmId, VmRef};
+use berth_spec::{CompleteSpec, VmPhase, VmSpec, merge, spec_hash};
+use berth_types::{Blake3, Labels, MiB, Millis, VmId, VmRef};
 use serde_json::{Value, json};
 
 use common::{Node, World, create, id, name};
@@ -132,6 +132,74 @@ async fn nobody_waits_for_the_host_to_see_a_vm_that_is_worked_on() {
     assert_eq!(node.finished(&created.operation).await.error, None);
 }
 
+/// Whoever may only change a VM could otherwise have berth stop or delete it.
+#[tokio::test]
+async fn an_earlier_end_needs_the_right_to_end_the_vm_now() {
+    let world = World::new();
+    let node = world.boot().await;
+    let spec = json!({ "onExpire": "delete", "ttlSeconds": 7200 });
+    let short = id(&node.create("short", spec).await);
+    let long = id(&node.create("long", json!({})).await);
+    let change = async |vm, spec: &Value, also: &[Privilege]| {
+        let permit = node.on_with("vm.patch", vm, also).await;
+        let patch = PatchVm {
+            labels: None,
+            spec: Some(spec.clone()),
+        };
+        let changed = node.vms.patch(&permit, patch, WriteOptions::default());
+        changed.await.map(drop).map_err(|problem| problem.code)
+    };
+    let denied = Err(ProblemCode::Forbidden);
+    let to = |after: u64, end: &str| json!({ "ttlSeconds": after, "onExpire": end });
+    for (vm, sooner, right, other) in [
+        (
+            long,
+            to(7200, "stop"),
+            Privilege::VmPower,
+            Privilege::VmDelete,
+        ),
+        (
+            long,
+            to(3600, "stop"),
+            Privilege::VmPower,
+            Privilege::VmDelete,
+        ),
+        (
+            long,
+            to(7200, "delete"),
+            Privilege::VmDelete,
+            Privilege::VmPower,
+        ),
+        // The default for a VM that is deleted, which is an hour.
+        (
+            short,
+            json!({ "ttlSeconds": null }),
+            Privilege::VmDelete,
+            Privilege::VmPower,
+        ),
+        (
+            short,
+            json!({ "ttlSeconds": 60 }),
+            Privilege::VmDelete,
+            Privilege::VmPower,
+        ),
+        (
+            short,
+            to(30, "stop"),
+            Privilege::VmPower,
+            Privilege::VmDelete,
+        ),
+    ] {
+        for also in [&[][..], &[other]] {
+            assert_eq!(change(vm, &sooner, also).await, denied, "{sooner}");
+        }
+        assert_eq!(change(vm, &sooner, &[right]).await, Ok(()), "{sooner}");
+    }
+    for later in [to(7200, "stop"), json!({ "ttlSeconds": null })] {
+        assert_eq!(change(short, &later, &[]).await, Ok(()), "{later}");
+    }
+}
+
 #[tokio::test]
 async fn a_finished_operation_leaves_the_version_alone() {
     let world = World::new();
@@ -221,7 +289,6 @@ async fn a_disk_keeps_its_data_and_a_vm_its_class() {
     let spec = json!({ "disks": { "data": { "source": "blank", "size": 1 } } });
     let vm = id(&node.create("web", spec).await);
     for (change, path) in [
-        (json!({ "class": "sandbox", "ttlSeconds": 60 }), "class"),
         (
             json!({ "disks": { "data": { "size": 2 } } }),
             "disks.data.size",
@@ -278,6 +345,51 @@ async fn a_change_that_fails_leaves_the_vm_as_it_was() {
     let restarted = node.power(vm, PowerVerb::Restart).await;
     assert_eq!(restarted.status.conditions, []);
     assert_eq!(world.leftovers().len(), volumes, "the new disk is gone");
+}
+
+/// Whoever waits long enough hears that such a change worked before it fails.
+#[tokio::test]
+async fn who_kept_a_vm_has_it_also_if_the_host_fails() {
+    let world = World::new();
+    let node = world.boot().await;
+    let fail = async |vm, mut change: Value| {
+        world.host.fake.refuse_next(
+            |request| matches!(request, HostRequest::Core(CoreRequest::Apply { .. })),
+            HostRefusal::new(RefusalKind::NoSpace, "the disk is full"),
+        );
+        change["memory"] = json!({ "mib": 512 });
+        let failed = node.patch(vm, change, WriteOptions::default()).await;
+        (failed.unwrap_err(), node.vm(vm).await)
+    };
+    let record = async |vm: VmId| {
+        let records = node.vms.records().await.unwrap();
+        let mut records = records
+            .iter()
+            .map(|record| record.peek_unverified().unwrap());
+        records.find(|record| record.vm == vm).unwrap().spec_hash
+    };
+    let spec = json!({ "onExpire": "delete", "memory": { "mib": 256 } });
+    let vm = id(&node.create("web", spec).await);
+    let (before, hash) = (node.vm(vm).await, record(vm).await);
+    let keep = json!({ "onExpire": "stop", "ttlSeconds": null });
+    let (problem, kept) = fail(vm, keep.clone()).await;
+    let hint = "the VM has this of the change: onExpire, ttlSeconds";
+    assert_eq!(problem.hint.unwrap(), hint);
+    let mut expected = serde_json::to_value(&before.spec).unwrap();
+    merge(&mut expected, keep);
+    assert_eq!(serde_json::to_value(&kept.spec).unwrap(), expected);
+    assert!(!kept.status.origins.contains_key("onExpire"));
+    assert!(kept.metadata.generation > before.metadata.generation);
+    assert_ne!(record(vm).await, hash);
+    world.clock.pass(Millis(3_601_000));
+    world.host.looked().await;
+    assert_eq!(node.vm(vm).await.status.phase, VmPhase::Running);
+
+    // Nobody loses a VM because of a change that he thinks did not happen.
+    let give_up = json!({ "onExpire": "delete", "ttlSeconds": 7200 });
+    let (problem, after) = fail(vm, give_up).await;
+    assert_eq!((problem.hint, &after.spec), (None, &kept.spec));
+    assert_eq!(after.metadata.generation, kept.metadata.generation);
 }
 
 #[tokio::test]
@@ -810,7 +922,7 @@ async fn a_permit_reaches_only_its_own_vm_and_operation() {
         project: name("default"),
         chain: target.chain.unwrap(),
     });
-    let itself = Target::workload(vm, node.me(), target.incarnation, VmClassTag::Sandbox);
+    let itself = Target::workload(vm, node.me(), target.incarnation, true);
     let roster = node.deps.late.fleet().unwrap().roster();
     let context = roster.auth(node.me(), node.deps.clock.now());
     let permit = node.permit_for(&context, &guest, "self.delete", &itself, &[], None);

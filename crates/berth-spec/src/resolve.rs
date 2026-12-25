@@ -6,7 +6,9 @@ use std::{
     ops::{ControlFlow, Deref},
 };
 
-use berth_types::{Autostart, FieldOrigin, MiB, Name, Origins, SettingOrigin, VmDefaults};
+use berth_types::{
+    Autostart, CutBy, FieldOrigin, MiB, Name, OnExpire, Origins, SettingOrigin, VmDefaults,
+};
 use serde::{Deserialize, Deserializer, Serialize, de::Error as _};
 use serde_json::Value;
 
@@ -17,7 +19,7 @@ use crate::{
 
 /// What a VM gets if nobody says anything.
 pub mod built_in {
-    use berth_types::MiB;
+    use berth_types::{MiB, OnExpire};
 
     use crate::{CpuModel, RunStrategy};
 
@@ -27,6 +29,9 @@ pub mod built_in {
     pub const RUN_STRATEGY: RunStrategy = RunStrategy::Always;
     pub const GRACEFUL_TIMEOUT_SECONDS: u32 = 90;
     pub const AUTOSTART: bool = false;
+    pub const ON_EXPIRE: OnExpire = OnExpire::Stop;
+    /// Only for a VM that is deleted then. One that stays has no end.
+    pub const TTL_SECONDS: u64 = 3600;
 }
 
 /// A spec in which every field with a default has a value. Whoever decides about a VM takes this, so
@@ -73,7 +78,7 @@ impl CompleteSpec {
     /// the settings of its fleet as well, so there is none of this outside of tests.
     #[cfg(any(test, feature = "testing"))]
     pub fn built_in(spec: VmSpec) -> Self {
-        fill(spec, Origins::new(), &[]).spec
+        fill(spec, Origins::new(), Asker::Person, &[]).spec
     }
 
     /// Only what this spec has and `old` lacks: its new or changed disks and network interfaces, and
@@ -128,6 +133,16 @@ impl CompleteSpec {
         enabled.then_some(Autostart { order })
     }
 
+    pub fn on_expire(&self) -> OnExpire {
+        self.0.on_expire.unwrap_or(built_in::ON_EXPIRE)
+    }
+
+    /// How long after its creation the VM is deleted, if it is not to stay.
+    pub fn deleted_after(&self) -> Option<u64> {
+        let is_deleted = self.on_expire() == OnExpire::Delete;
+        self.0.ttl_seconds.filter(|_| is_deleted)
+    }
+
     /// None of it has a default that comes from elsewhere, so changing it leaves a spec complete.
     pub fn placement_mut(&mut self) -> &mut PlacementSpec {
         &mut self.0.placement
@@ -142,6 +157,17 @@ impl CompleteSpec {
     pub fn cloud_init_mut(&mut self) -> Option<&mut crate::CloudInitSpec> {
         self.0.cloud_init.as_mut()
     }
+}
+
+/// Whose VM it is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Asker {
+    Person,
+    /// A guest that has a grant with this ceiling. What it does not say is at most that. What it
+    /// says is not changed, and refused if it is more.
+    Guest {
+        max_ttl_seconds: u64,
+    },
 }
 
 /// Settings that fill in what a VM leaves open.
@@ -171,9 +197,13 @@ pub enum SpecChange<'a> {
 
 /// Makes the spec of a new VM complete. The first of `levels` that has a value decides, and the
 /// project comes before the node and the node before the fleet.
-pub fn resolve(asked: &VmSpec, levels: &[Level<'_>]) -> Result<Completed, Vec<FieldError>> {
+pub fn resolve(
+    asked: &VmSpec,
+    asker: Asker,
+    levels: &[Level<'_>],
+) -> Result<Completed, Vec<FieldError>> {
     validate(asked)?;
-    checked(fill(asked.clone(), Origins::new(), levels))
+    checked(fill(asked.clone(), Origins::new(), asker, levels))
 }
 
 /// Makes the spec complete that a VM has after a change.
@@ -184,6 +214,7 @@ pub fn resolve(asked: &VmSpec, levels: &[Level<'_>]) -> Result<Completed, Vec<Fi
 pub fn rewrite(
     stored: &Completed,
     change: SpecChange<'_>,
+    asker: Asker,
     levels: &[Level<'_>],
 ) -> Result<Completed, Vec<FieldError>> {
     let asked = match change {
@@ -199,10 +230,56 @@ pub fn rewrite(
         kept: Origins::new(),
     };
     let ControlFlow::Continue(()) = each_field(&mut keep);
-    checked(fill(keep.asked, keep.kept, levels))
+    let completed = checked(fill(keep.asked, keep.kept, asker, levels))?;
+    if let SpecChange::Put(asked) = change {
+        check_repeated(asked, &completed.spec)?;
+    }
+    Ok(completed)
+}
+
+/// Refuses a whole spec with another end that repeats what the VM has only because of its former
+/// end. Whether that is a wish or just what was read, nobody can tell. The same request sent again
+/// would count as a wish, because it differs then from what the VM has.
+fn check_repeated(asked: &VmSpec, got: &CompleteSpec) -> Result<(), Vec<FieldError>> {
+    let repeated = [(
+        path::TTL_SECONDS,
+        asked.ttl_seconds.is_none() || asked.ttl_seconds == got.ttl_seconds,
+    )];
+    let unclear = repeated.into_iter().filter(|(_, same)| !same);
+    let errors: Vec<_> = unclear
+        .map(|(path, _)| FieldError {
+            path: path.to_owned(),
+            code: code::CONFLICT.to_owned(),
+            message:
+                "the VM has this only because of its former end; leave it out to get what goes \
+                      with the new one, or choose it with a PATCH"
+                    .to_owned(),
+        })
+        .collect();
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors)
+    }
 }
 
 impl Completed {
+    pub fn take_end(&mut self, other: &Self) {
+        self.spec.0.on_expire = other.spec.0.on_expire;
+        self.spec.0.ttl_seconds = other.spec.0.ttl_seconds;
+        self.take_origins(other, &[path::ON_EXPIRE, path::TTL_SECONDS]);
+    }
+
+    /// They go with the values, or a later change would replace what somebody chose by a default.
+    fn take_origins(&mut self, other: &Self, paths: &[&str]) {
+        for path in paths {
+            match other.origins.get(*path) {
+                Some(origin) => self.origins.insert((*path).to_owned(), *origin),
+                None => self.origins.remove(*path),
+            };
+        }
+    }
+
     /// For a copy of the VM, without what only one VM can have. It goes on having what the original
     /// had from a default.
     #[must_use]
@@ -246,6 +323,15 @@ trait EachField {
         path: &'static str,
         pick: Pick<T>,
     ) -> ControlFlow<Self::Break>;
+
+    /// The same for a field whose default depends on what happens to the VM at its end.
+    fn depends_on_end<T: Clone + PartialEq>(
+        &mut self,
+        path: &'static str,
+        pick: Pick<T>,
+    ) -> ControlFlow<Self::Break> {
+        self.field(path, pick)
+    }
 }
 
 /// The only list of these fields. One that is missing here is noticed when [`fill`] has a value for
@@ -259,7 +345,9 @@ fn each_field<E: EachField>(each: &mut E) -> ControlFlow<E::Break> {
     each.field(path::GRACEFUL, |spec| {
         &mut spec.stop.graceful_timeout_seconds
     })?;
-    each.field(path::AUTOSTART, |spec| &mut spec.autostart.enabled)
+    each.field(path::AUTOSTART, |spec| &mut spec.autostart.enabled)?;
+    each.field(path::ON_EXPIRE, |spec| &mut spec.on_expire)?;
+    each.depends_on_end(path::TTL_SECONDS, |spec| &mut spec.ttl_seconds)
 }
 
 mod path {
@@ -270,6 +358,8 @@ mod path {
     pub const RUN_STRATEGY: &str = "runStrategy";
     pub const GRACEFUL: &str = "stop.gracefulTimeoutSeconds";
     pub const AUTOSTART: &str = "autostart.enabled";
+    pub const ON_EXPIRE: &str = "onExpire";
+    pub const TTL_SECONDS: &str = "ttlSeconds";
 }
 
 struct Missing<'a>(&'a mut VmSpec);
@@ -287,6 +377,18 @@ impl EachField for Missing<'_> {
         }
         ControlFlow::Continue(())
     }
+
+    fn depends_on_end<T: Clone + PartialEq>(
+        &mut self,
+        path: &'static str,
+        pick: Pick<T>,
+    ) -> ControlFlow<&'static str> {
+        let may_be_absent = path == path::TTL_SECONDS && self.0.on_expire != Some(OnExpire::Delete);
+        if may_be_absent {
+            return ControlFlow::Continue(());
+        }
+        self.field(path, pick)
+    }
 }
 
 /// Puts back what a change leaves as it was.
@@ -296,6 +398,19 @@ struct Keep<'a> {
     stored: VmSpec,
     asked: VmSpec,
     kept: Origins,
+}
+
+impl Keep<'_> {
+    /// Whether the change says nothing about a field whose value was a default.
+    fn is_left_alone<T: PartialEq>(&mut self, path: &str, pick: Pick<T>) -> bool {
+        let (had, now) = (pick(&mut self.stored), pick(&mut self.asked));
+        match self.change {
+            // Whoever reads a VM and writes it back does not choose what was in it.
+            SpecChange::Put(_) => now.is_none() || now == had,
+            SpecChange::Declared(_) => now.is_none(),
+            SpecChange::Patch(patch) => !names(patch, path),
+        }
+    }
 }
 
 impl EachField for Keep<'_> {
@@ -309,16 +424,25 @@ impl EachField for Keep<'_> {
         let Some(origin) = self.origins.get(path) else {
             return ControlFlow::Continue(());
         };
-        let (had, now) = (pick(&mut self.stored), pick(&mut self.asked));
-        let is_left_alone = match self.change {
-            // Whoever reads a VM and writes it back does not choose what was in it.
-            SpecChange::Put(_) => now.is_none() || now == had,
-            SpecChange::Declared(_) => now.is_none(),
-            SpecChange::Patch(patch) => !names(patch, path),
-        };
-        if is_left_alone {
-            now.clone_from(had);
+        if self.is_left_alone(path, pick) {
+            pick(&mut self.asked).clone_from(pick(&mut self.stored));
             self.kept.insert(path.to_owned(), *origin);
+        }
+        ControlFlow::Continue(())
+    }
+
+    fn depends_on_end<T: Clone + PartialEq>(
+        &mut self,
+        path: &'static str,
+        pick: Pick<T>,
+    ) -> ControlFlow<std::convert::Infallible> {
+        let end = |spec: &VmSpec| spec.on_expire.unwrap_or(built_in::ON_EXPIRE);
+        if end(&self.stored) == end(&self.asked) {
+            return self.field(path, pick);
+        }
+        // It was the default for another end.
+        if self.origins.contains_key(path) && self.is_left_alone(path, pick) {
+            *pick(&mut self.asked) = None;
         }
         ControlFlow::Continue(())
     }
@@ -362,11 +486,21 @@ impl Fill<'_> {
         let origin = FieldOrigin { from, cut_by: None };
         self.origins.insert(path.to_owned(), origin);
     }
+
+    /// Makes a default fit what a grant allows.
+    fn cut(&mut self, path: &str, field: &mut Option<u64>, most: u64) {
+        if let (Some(value), Some(origin)) = (field, self.origins.get_mut(path))
+            && *value > most
+        {
+            *value = most;
+            origin.cut_by = Some(CutBy::Grant);
+        }
+    }
 }
 
 /// The pattern names every field, so that a new one does not compile before somebody has decided
 /// whether it has a default. One that has is in [`each_field`] too.
-fn fill(mut spec: VmSpec, origins: Origins, levels: &[Level<'_>]) -> Completed {
+fn fill(mut spec: VmSpec, origins: Origins, asker: Asker, levels: &[Level<'_>]) -> Completed {
     let VmSpec {
         cpu: CpuSpec { vcpus, model },
         memory: MemorySpec { mib },
@@ -380,13 +514,13 @@ fn fill(mut spec: VmSpec, origins: Origins, levels: &[Level<'_>]) -> Completed {
             enabled: autostart,
             order: _,
         },
+        ttl_seconds,
+        on_expire,
         // Absent means something else than a value.
         arch: _,
         cloud_init: _,
-        ttl_seconds: _,
         delegate: _,
         // Always there.
-        class: _,
         firmware: _,
         disks: _,
         placement: _,
@@ -405,6 +539,14 @@ fn fill(mut spec: VmSpec, origins: Origins, levels: &[Level<'_>]) -> Completed {
         built_in::GRACEFUL_TIMEOUT_SECONDS,
     );
     fill.field(path::AUTOSTART, autostart, |_| None, built_in::AUTOSTART);
+    fill.field(path::ON_EXPIRE, on_expire, |_| None, built_in::ON_EXPIRE);
+    if *on_expire == Some(OnExpire::Delete) && ttl_seconds.is_none() {
+        let ttl = built_in::TTL_SECONDS;
+        fill.field(path::TTL_SECONDS, ttl_seconds, |_| None, ttl);
+        if let Asker::Guest { max_ttl_seconds } = asker {
+            fill.cut(path::TTL_SECONDS, ttl_seconds, max_ttl_seconds);
+        }
+    }
     Completed {
         spec: CompleteSpec(spec),
         origins: fill.origins,

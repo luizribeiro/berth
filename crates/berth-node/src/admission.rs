@@ -2,8 +2,7 @@ use std::collections::BTreeMap;
 
 use async_trait::async_trait;
 use berth_api::{
-    CreateVm, DesiredPower, EventAction, ImageState, Problem, ProblemCode, RunSandbox, Validate,
-    VmCreated, ops, sandbox_to_create,
+    CreateVm, DesiredPower, EventAction, ImageState, Problem, ProblemCode, Validate, VmCreated,
 };
 use berth_auth::{
     BodyDigest, KeyDirectory, Lease, OwnerChain, Permit, Principal, Signed, SignerId, VerifyError,
@@ -20,7 +19,7 @@ use berth_service::{
     projects::{check_project, hear_of_project},
     settings,
 };
-use berth_spec::{CompleteSpec, DiskSource, ImageRef, RunStrategy, VmSpec};
+use berth_spec::{Asker, CompleteSpec, DiskSource, ImageRef, RunStrategy, VmSpec};
 use berth_store::{Expect, StoreError, Tx};
 use berth_types::{
     Blake3, Epoch, FleetId, GiB, Labels, Millis, Name, ReservationId, UnixMillis, VmId, VolumeRef,
@@ -90,7 +89,7 @@ fn unsupported(problem: Problem) -> Refusal {
     }
 }
 
-/// What the caller signed. The path of the request says which of the two it is.
+/// What the caller signed.
 ///
 /// The node that took the request has checked it. If this one finds a mistake, it is the older of
 /// the two, and what it does not know is something that it cannot do.
@@ -100,11 +99,7 @@ fn asked_for(request: &ReserveRequest) -> Result<Result<CreateVm, Refusal>, Prob
     if proof.body != BodyDigest::Blake3(Blake3::of(body)) {
         return Err(VerifyError::Mismatch("body").into());
     }
-    let create = if proof.path_and_query == ops::SANDBOX_RUN.spec.path {
-        serde_json::from_slice(body).map(|sandbox: RunSandbox| sandbox_to_create(&sandbox))
-    } else {
-        serde_json::from_slice::<CreateVm>(body)
-    };
+    let create = serde_json::from_slice::<CreateVm>(body);
     let version = env!("CARGO_PKG_VERSION");
     let create = create.map_err(|error| {
         let reason = format!("berth {version} on this node does not know the request: {error}");
@@ -367,8 +362,12 @@ impl Node {
         }
         hear_of_project(&self.deps, &project).await?;
         let (roster, now) = (self.deps.late.fleet()?.roster(), self.deps.clock.now());
+        // The home node cut what nobody said to the grant, and the lease has the result.
+        let asker = lease.as_ref().map_or(Asker::Person, |lease| Asker::Guest {
+            max_ttl_seconds: lease.demand.ttl_seconds.unwrap_or(u64::MAX),
+        });
         // Once, so that the VM is the one that was compared with the lease.
-        let completed = settings::complete(&create.spec)?;
+        let completed = settings::complete(&create.spec, asker)?;
         if let Some(lease) = &lease {
             self.check_demand(lease, &create, &completed.spec).await?;
         }
@@ -522,6 +521,7 @@ impl Node {
             drop: Vec::new(),
             last_run: None,
             last_stop: None,
+            must_claim: false,
             failure: None,
             lock: None,
             definition,
@@ -626,9 +626,7 @@ impl Admission for Handle {
         permit: &Permit,
         request: ReserveRequest,
     ) -> Result<ReserveReply, Problem> {
-        permit
-            .require("vm.create")
-            .or_else(|_| permit.require("sandbox.run"))?;
+        permit.require("vm.create")?;
         let vm = request.vm;
         let body = Blake3::of(&request.create.0);
         let create = match asked_for(&request)? {

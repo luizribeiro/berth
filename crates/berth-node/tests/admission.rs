@@ -17,7 +17,7 @@ use berth_fleet_core::{
 };
 use berth_privd_proto::{CoreRequest, HostRequest, StorageRequest, VolumeOp};
 use berth_service::{
-    Ask, DeleteOptions, FleetService, Needs, PowerVerb,
+    Ask, DeleteOptions, FleetService, Needs, PowerVerb, WriteOptions,
     projects::{CLOSED_FOR, check_project, close_project},
     testing::TestFleet,
 };
@@ -236,9 +236,9 @@ async fn a_port_of_another_program_is_never_given_out() {
     assert_eq!(applies.count(), 3);
 }
 
-/// What a sandbox of a guest needs.
+/// What a short-lived VM of a guest needs.
 fn needs(node: &Node, memory: u32) -> Needs {
-    let create = sandbox(None, memory).to_string();
+    let create = job(None, memory).to_string();
     let mut create: CreateVm = serde_json::from_str(&create).unwrap();
     create.project = name("lab");
     let nodes = node.deps.late.fleet().unwrap().node_facts();
@@ -255,13 +255,13 @@ fn needs(node: &Node, memory: u32) -> Needs {
     .unwrap()
 }
 
-fn sandbox(id: Option<VmId>, memory: u32) -> serde_json::Value {
+fn job(id: Option<VmId>, memory: u32) -> serde_json::Value {
     json!({
         "id": id,
         "name": "child",
         "project": "whatever-the-guest-says",
         "spec": {
-            "class": "sandbox",
+            "onExpire": "delete",
             "ttlSeconds": 60,
             "cpu": { "vcpus": 1 },
             "memory": { "mib": memory },
@@ -330,25 +330,15 @@ async fn a_guest_gets_what_was_set_aside_for_it_and_no_more() {
 
     let (child, other) = (node.new_id(), node.new_id());
     let refusals = [
-        ask(child, sandbox(None, 256), None).await,
+        ask(child, job(None, 256), None).await,
         ask(
             child,
-            sandbox(Some(child), 256),
+            job(Some(child), 256),
             Some(lease(&node, &who, child, 256)),
         )
         .await,
-        ask(
-            child,
-            sandbox(None, 256),
-            Some(lease(&node, &who, other, 256)),
-        )
-        .await,
-        ask(
-            child,
-            sandbox(None, 256),
-            Some(lease(&node, &who, child, 128)),
-        )
-        .await,
+        ask(child, job(None, 256), Some(lease(&node, &who, other, 256))).await,
+        ask(child, job(None, 256), Some(lease(&node, &who, child, 128))).await,
     ];
     for refusal in refusals {
         let code = refusal.unwrap_err().code;
@@ -360,16 +350,9 @@ async fn a_guest_gets_what_was_set_aside_for_it_and_no_more() {
     let mut forged = lease(&node, &who, child, 256).peek_unverified().unwrap();
     forged.demand.memory = MiB(4096);
     let forged = Signed::sign(&forged, &SoftwareKey::generate(&mut rand::rng())).unwrap();
-    ask(child, sandbox(None, 256), Some(forged))
-        .await
-        .unwrap_err();
+    ask(child, job(None, 256), Some(forged)).await.unwrap_err();
 
-    let reply = ask(
-        child,
-        sandbox(None, 256),
-        Some(lease(&node, &who, child, 256)),
-    )
-    .await;
+    let reply = ask(child, job(None, 256), Some(lease(&node, &who, child, 256))).await;
     let ReserveReply::Reserved(reservation) = reply.unwrap() else {
         panic!("not reserved");
     };
@@ -381,6 +364,23 @@ async fn a_guest_gets_what_was_set_aside_for_it_and_no_more() {
         vm.status.expires_at,
         Some(vm.metadata.created_at.after(Millis(60_000)))
     );
+
+    // Its home node gives what was set aside to others when the lease says so.
+    for longer in [
+        json!({ "ttlSeconds": 61 }),
+        json!({ "ttlSeconds": null }),
+        json!({ "onExpire": "stop", "ttlSeconds": null }),
+        json!({ "onExpire": "stop" }),
+    ] {
+        let refused = node.patch(child, longer.clone(), WriteOptions::default());
+        let code = refused.await.map(drop).unwrap_err().code;
+        assert_eq!(code, ProblemCode::Forbidden, "{longer}");
+    }
+    let same = json!({ "stop": { "gracefulTimeoutSeconds": 5 } });
+    for change in [same, json!({ "ttlSeconds": 59 })] {
+        let changed = node.patch(child, change, WriteOptions::default());
+        changed.await.unwrap();
+    }
 }
 
 /// When the `lab` was made that the node knows.

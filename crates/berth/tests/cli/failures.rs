@@ -58,7 +58,7 @@ async fn waiting_ends_in_time() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_vm_that_nobody_waited_for_can_be_found() {
     let node = Node::start(|seen| match seen.op.id {
-        "vm.create" | "sandbox.run" => status(
+        "vm.create" => status(
             202,
             &json!({ "vm": vm(), "operation": operation("running") }),
         ),
@@ -118,7 +118,15 @@ async fn arguments_that_make_no_sense_are_not_sent() {
     });
     let secret = node.write("id", "BEGIN OPENSSH PRIVATE KEY");
     for args in [
-        &["vm", "create", "web", "--class", "sandbox"][..],
+        &[
+            "vm",
+            "create",
+            "web",
+            "--stop-after",
+            "1h",
+            "--delete-after",
+            "2h",
+        ][..],
         &["vm", "create", "web", "--on", "attic", "--somewhere"],
         &["vm", "create", "web", "--ssh-key", &secret],
         &["vm", "create", "web", "--memory", "2"],

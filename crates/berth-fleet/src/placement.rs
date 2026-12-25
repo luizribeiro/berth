@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use async_trait::async_trait;
 use berth_api::{CreateVm, PlanReply, PlanRequest, Problem, ProblemCode, VmCreated};
-use berth_auth::{Permit, RequestTarget};
+use berth_auth::{Permit, Principal, RequestTarget};
 use berth_fleet_core::{
     CallerEvidence, Candidate, CommitReply, Coordinator, CoordinatorIn, CoordinatorOut, Lost,
     PlacementAsk, PlacementOutcome, QuoteRequest, Refusal, RefusalClass, Requirements,
@@ -25,7 +25,7 @@ impl PlacementService for FleetNode {
             self.deps.late.storage()?.pin_images(&names).await?
         };
         let candidate = self.candidate().await;
-        let requirements = self.requirements(&request.spec)?;
+        let requirements = self.requirements(permit, &request.spec)?;
         let candidates = [candidate];
         let decision = decide(
             &requirements,
@@ -60,7 +60,7 @@ impl PlacementService for FleetNode {
             ));
         };
         let create = Blake3::of(&body);
-        let requirements = self.requirements(&request.spec)?;
+        let requirements = self.requirements(permit, &request.spec)?;
         let ask = PlacementAsk {
             vm,
             create,
@@ -99,6 +99,11 @@ fn elsewhere<T>(node: NodeId) -> Result<T, Lost> {
     Err(Lost(format!("this version cannot reach the node {node}")))
 }
 
+fn caller(permit: &Permit) -> Result<&Principal, Problem> {
+    let caller = permit.principal();
+    caller.ok_or_else(|| Problem::new(ProblemCode::Internal, "nobody asks for this VM"))
+}
+
 impl FleetNode {
     async fn candidate(&self) -> Candidate {
         let own_key = self.deps.node.signer.public();
@@ -114,11 +119,12 @@ impl FleetNode {
         }
     }
 
-    fn requirements(&self, spec: &VmSpec) -> Result<Requirements, Problem> {
+    fn requirements(&self, permit: &Permit, spec: &VmSpec) -> Result<Requirements, Problem> {
         if spec.placement.prefer.near.is_some() {
             return Err(Problem::not_implemented("placing a VM near another one"));
         }
-        let completed = settings::complete(spec)?;
+        let context = (self.roster).auth(self.deps.node.id, self.deps.clock.now());
+        let completed = settings::complete_for(&context, caller(permit)?, spec)?;
         Ok(requirements(&completed.spec, &BTreeMap::new()))
     }
 
@@ -133,8 +139,7 @@ impl FleetNode {
     ) -> Result<VmCreated, Problem> {
         let (me, vm) = (self.deps.node.id, ask.vm);
         let admission = self.deps.late.admission()?;
-        let caller = (permit.principal())
-            .ok_or_else(|| Problem::new(ProblemCode::Internal, "nobody asks for this VM"))?;
+        let caller = caller(permit)?;
         let clock = &self.deps.clock;
         let mut coordinator = Coordinator::new(ask, self.roster.clone());
         let mut todo = coordinator.step(clock.monotonic(), CoordinatorIn::Tick);

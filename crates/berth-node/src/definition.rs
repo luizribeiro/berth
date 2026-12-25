@@ -106,7 +106,6 @@ impl Definition {
     /// before somebody has decided how it gets there.
     fn resolve(&self, vm: VmId, name: &Name, node: &Node) -> Result<ResolvedVmSpec, Problem> {
         let VmSpec {
-            class,
             // The same as the host's: `learn` and the needs of the spec have seen to it.
             arch: _,
             // A complete spec has a value for each of these, see below.
@@ -129,6 +128,7 @@ impl Definition {
             // For berthd, which looks at them while the VM runs or before it is made.
             run_strategy: _,
             ttl_seconds: _,
+            on_expire: _,
             placement: _,
             delegate: _,
         } = &*self.spec;
@@ -194,7 +194,6 @@ impl Definition {
             vm,
             name: name.clone(),
             generation: self.launch,
-            class: *class,
             arch: node.platform.arch,
             vcpus: self.spec.vcpus(),
             cpu_model: self.spec.cpu_model().clone(),
@@ -466,7 +465,7 @@ impl Node {
             next.runtime = self.platform.runtime;
         }
         if is_down {
-            let ports = self.settle_ports(row.id, &next.spec, row.holding().ports)?;
+            let ports = self.settle_ports(row.id, &next.spec, row.definition.ports())?;
             next.forwards = addresses(&ports);
         }
         if !next.applied {

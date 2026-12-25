@@ -19,8 +19,8 @@ use berth_auth::{
     AccessRequest, AclSpec, Ceilings, Creator, Demand, GUEST_GRANTABLE, GrantResolved, GrantSpec,
     GuestExposure, Lease, NodeCeiling, ObservedBody, OwnerChain, Permit, PolicyObject, PolicySpec,
     Principal, Privilege, ReplayCache, RequestProof, RequestView, Signed, SignedPayload,
-    Signer as _, SoftwareKey, Subject, Target, TargetKind, UserSpec, VerifyContext, VmClassTag,
-    WorkloadId, authorize, verify_request,
+    Signer as _, SoftwareKey, Subject, Target, TargetKind, UserSpec, VerifyContext, WorkloadId,
+    authorize, verify_request,
 };
 use berth_fleet_core::{
     Assurance, ChainStore, Genesis, InviteAccept, InviteGrant, InviteKind, KeyEvidence, NodeRecord,
@@ -113,7 +113,7 @@ struct Machine {
     chain: OwnerChain,
     project: Name,
     incarnation: Option<Incarnation>,
-    class: VmClassTag,
+    temporary: bool,
 }
 
 /// The other services of one node.
@@ -156,7 +156,7 @@ impl Around for Services {
         let machine = machine.ok_or_else(|| Problem::new(ProblemCode::NotFound, "no such VM"))?;
         let mut target = Target::vm(vm, self.node, machine.project, machine.chain);
         target.incarnation = machine.incarnation;
-        target.class = Some(machine.class);
+        target.temporary = machine.temporary;
         Ok(target)
     }
 
@@ -362,13 +362,13 @@ impl Node {
     ) -> Result<Permit, Problem> {
         let roster = self.services.roster()?;
         let me = self.services.node;
-        let class = self.services.vm(who.vm).await?.class.unwrap();
+        let temporary = self.services.vm(who.vm).await?.temporary;
         let request = AccessRequest {
             op,
             privilege,
             guest: GuestExposure::SelfOnly,
             principal: &Principal::Workload(who.clone()),
-            target: &Target::workload(who.vm, me, Some(who.incarnation), class),
+            target: &Target::workload(who.vm, me, Some(who.incarnation), temporary),
             uses: &[],
             demand: None,
             grant: None,
@@ -395,12 +395,12 @@ impl Node {
         Some(sign(self.n, &record))
     }
 
-    pub fn boot(&self, n: u8, class: VmClassTag) {
+    pub fn boot(&self, n: u8, temporary: bool) {
         let machine = Machine {
             chain: OwnerChain::new(alice(), vm(n), self.services.node),
             project: name("lab"),
             incarnation: Some(incarnation(1)),
-            class,
+            temporary,
         };
         lock(&self.services.vms).insert(vm(n), machine);
     }
@@ -412,7 +412,7 @@ impl Node {
             chain: lease.child_chain(self.services.node).unwrap(),
             project: lease.project.clone(),
             incarnation: Some(incarnation(1)),
-            class: VmClassTag::Sandbox,
+            temporary: true,
         };
         lock(&self.services.vms).insert(lease.child, machine);
         self.record(lease.child).unwrap()
@@ -493,8 +493,8 @@ impl Lab {
             roster,
             clock,
         };
-        lab.attic.boot(PARENT, VmClassTag::Pet);
-        lab.attic.boot(LONER, VmClassTag::Pet);
+        lab.attic.boot(PARENT, false);
+        lab.attic.boot(LONER, false);
         lab.put("agents", &grant(ceilings()));
         lab
     }
@@ -714,7 +714,6 @@ pub fn demand(nodes: &[u8]) -> Demand {
         host_forwards: 0,
         exposes: false,
         nodes: nodes.iter().copied().map(node).collect(),
-        sandbox: true,
         delegate: None,
     }
 }

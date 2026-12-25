@@ -7,7 +7,7 @@ use berth_api::{
     ops::{VM_CREATE, VM_DELETE, VM_GET, VM_LIST, VM_PUT, VM_RESTART},
 };
 use berth_client::ClientError;
-use berth_spec::{CompleteSpec, Completed, SpecChange, VmPhase, rewrite};
+use berth_spec::{Asker, CompleteSpec, Completed, SpecChange, VmPhase, rewrite};
 use berth_types::{Name, VmRef};
 
 use crate::{
@@ -32,7 +32,7 @@ fn expected(before: &Vm, entry: &VmEntry) -> Vm {
         origins: before.status.origins.clone(),
     });
     let declared = SpecChange::Declared(&entry.spec);
-    match stored.map(|stored| rewrite(&stored, declared, &[])) {
+    match stored.map(|stored| rewrite(&stored, declared, Asker::Person, &[])) {
         Ok(Ok(completed)) => {
             vm.spec = completed.spec.into_inner();
             vm.status.origins = completed.origins;
@@ -344,7 +344,12 @@ mod tests {
 
     fn shown(spec: &Value) -> Vm {
         let id = "00000000000000000000000000000000";
-        let completed = resolve(&serde_json::from_value(spec.clone()).unwrap(), &[]).unwrap();
+        let completed = resolve(
+            &serde_json::from_value(spec.clone()).unwrap(),
+            Asker::Person,
+            &[],
+        )
+        .unwrap();
         serde_json::from_value(json!({
             "kind": "vm",
             "metadata": {

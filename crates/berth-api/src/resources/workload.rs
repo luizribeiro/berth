@@ -203,7 +203,6 @@ mod tests {
                 host_forwards: 0,
                 exposes: false,
                 nodes: vec![node],
-                sandbox: true,
                 delegate: None,
             },
             nodes: vec![node],

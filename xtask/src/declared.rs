@@ -40,7 +40,6 @@ const NOT_DECLARED: &[(&str, &[&str])] = &[
             "vm.clone",
         ],
     ),
-    ("A sandbox is gone when its work is done.", &["sandbox.run"]),
     ("It changes nothing.", &["placement.plan"]),
     (
         "A node leaves the fleet for good, so a line missing from a file must not do it.",

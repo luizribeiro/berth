@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use berth_privd_proto::{ActiveState, UnitState};
 use berth_spec::RunStrategy;
-use berth_types::{Millis, UnixMillis, VmId};
+use berth_types::{Millis, OnExpire, UnixMillis, VmId};
 
 /// What the node's record of a VM says about its unit. Times are on the monotonic clock.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -15,8 +15,8 @@ pub struct DesiredVm {
     pub ended_well: bool,
     /// Not before this. See [`Backoff`].
     pub restart_at: Millis,
-    /// The end of its time to live. See [`rearm`].
-    pub reap_at: Option<Millis>,
+    /// The end of its time to live, and what happens then. See [`rearm`].
+    pub ends: Option<(Millis, OnExpire)>,
     /// berthd holds the control connection of the running VM.
     pub adopted: bool,
     /// An operation is in flight, and it alone decides.
@@ -28,13 +28,15 @@ pub enum ReconcileAction {
     /// Take over a running VM without touching it.
     Adopt(VmId),
     Start(VmId),
-    /// The VM outlived its time to live.
+    /// The VM is still up when its time is over, and keeps its disks.
+    Stop(VmId),
+    /// The VM is not to stay when its time is over.
     Reap(VmId),
     /// A unit without a record. Reported and never touched.
     ReportOrphan(VmId),
 }
 
-/// Never stops a VM: one that runs against its record may still be somebody's.
+/// Stops a VM only when its time is over: one that runs against its record may still be somebody's.
 pub fn plan_reconcile(
     desired: &[DesiredVm],
     units: &[UnitState],
@@ -58,8 +60,13 @@ pub fn plan_reconcile(
 }
 
 fn plan_vm(vm: &DesiredVm, state: ActiveState, now: Millis) -> Option<ReconcileAction> {
-    if vm.reap_at.is_some_and(|at| at <= now) {
-        return Some(ReconcileAction::Reap(vm.vm));
+    match vm.ends {
+        Some((at, OnExpire::Delete)) if at <= now => return Some(ReconcileAction::Reap(vm.vm)),
+        // Down, it waits for somebody to give it more time.
+        Some((at, OnExpire::Stop)) if at <= now => {
+            return (state == ActiveState::Active).then_some(ReconcileAction::Stop(vm.vm));
+        }
+        _ => {}
     }
     match state {
         ActiveState::Active => (!vm.adopted).then_some(ReconcileAction::Adopt(vm.vm)),
@@ -138,7 +145,7 @@ mod tests {
             strategy: RunStrategy::Always,
             ended_well: false,
             restart_at: Millis(0),
-            reap_at: None,
+            ends: None,
             adopted: false,
             busy: false,
         }
@@ -204,20 +211,28 @@ mod tests {
     }
 
     #[test]
-    fn a_vm_ends_with_its_time_whatever_its_state() {
-        for state in [ActiveState::Active, ActiveState::Failed] {
+    fn a_vm_ends_with_its_time_and_only_one_that_stays_can_wait() {
+        let reap = &[ReconcileAction::Reap(vm(1))][..];
+        let stop = &[ReconcileAction::Stop(vm(1))][..];
+        for (end, state, expected) in [
+            (OnExpire::Delete, ActiveState::Active, reap),
+            (OnExpire::Delete, ActiveState::Failed, reap),
+            (OnExpire::Stop, ActiveState::Active, stop),
+            (OnExpire::Stop, ActiveState::Activating, &[]),
+            (OnExpire::Stop, ActiveState::Deactivating, &[]),
+            (OnExpire::Stop, ActiveState::Failed, &[]),
+            (OnExpire::Stop, ActiveState::Inactive, &[]),
+        ] {
             let records = [DesiredVm {
-                reap_at: Some(Millis(10)),
+                ends: Some((Millis(10), end)),
                 adopted: true,
-                should_run: false,
+                restart_at: Millis(10),
                 ..desired(1)
             }];
             let units = [unit(1, state)];
             assert_eq!(plan_reconcile(&records, &units, Millis(9)), []);
-            assert_eq!(
-                plan_reconcile(&records, &units, Millis(10)),
-                [ReconcileAction::Reap(vm(1))]
-            );
+            let plan = plan_reconcile(&records, &units, Millis(10));
+            assert_eq!(plan, expected, "{end} {state:?}");
         }
     }
 
@@ -292,7 +307,9 @@ mod tests {
                         assert!(records.iter().all(|record| record.vm != vm));
                         units.retain(|unit| unit.vm != vm);
                     }
-                    ReconcileAction::Reap(_) => panic!("nothing has a time to live"),
+                    ReconcileAction::Stop(_) | ReconcileAction::Reap(_) => {
+                        panic!("nothing has a time to live")
+                    }
                 }
             }
             assert_eq!(plan_reconcile(&records, &units, Millis(0)), []);

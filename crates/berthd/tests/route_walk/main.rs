@@ -49,7 +49,7 @@ fn passes(caller: Caller, spec: &OpSpec) -> bool {
     if caller == Caller::Guest {
         return match spec.guest {
             GuestExposure::Never => false,
-            // Only a sandbox may delete itself.
+            // Only a VM that is deleted at its end may delete itself.
             GuestExposure::SelfOnly => spec.id != "self.delete",
             GuestExposure::Granted => is_list(spec),
         };

@@ -237,7 +237,13 @@ impl Node {
         if let Some(known) = known.filter(|known| known.incarnation == exit.incarnation) {
             return Ok(Some(known.clone()));
         }
-        Ok(Some(self.stop_record(row.id, &exit, requested)))
+        let mut stop = self.stop_record(row.id, &exit, requested);
+        let was_asked = matches!(stop.reason, StopReason::Requested | StopReason::Forced);
+        if was_asked && row.is_over(exit.at) {
+            stop.reason = StopReason::Expired;
+            stop.detail = "its time was up".into();
+        }
+        Ok(Some(stop))
     }
 
     /// Writes down why a VM is down for the operation that holds its lock, so nobody starts the VM

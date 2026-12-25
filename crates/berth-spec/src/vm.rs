@@ -1,7 +1,7 @@
 use std::{collections::BTreeMap, fmt, net::Ipv4Addr, str::FromStr};
 
-use berth_auth::{DelegateSpec, VmClassTag};
-use berth_types::{Arch, GiB, Mac, MiB, Name, NetworkName, ParseError, Protocol, Sha256};
+use berth_auth::DelegateSpec;
+use berth_types::{Arch, GiB, Mac, MiB, Name, NetworkName, OnExpire, ParseError, Protocol, Sha256};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -12,7 +12,6 @@ use crate::{CpuModel, PlacementSpec};
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields, default)]
 pub struct VmSpec {
-    pub class: VmClass,
     /// Taken from the root image, or else from the node, when absent.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub arch: Option<Arch>,
@@ -29,9 +28,13 @@ pub struct VmSpec {
     pub run_strategy: Option<RunStrategy>,
     pub stop: StopSpec,
     pub autostart: AutostartSpec,
-    /// Delete the VM this long after its creation.
+    /// How long the VM may exist, counted from its creation. Forever when absent, or an hour if
+    /// `onExpire` is `delete`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ttl_seconds: Option<u64>,
+    /// What happens then. The VM is stopped when absent, and keeps its disks.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub on_expire: Option<OnExpire>,
     pub placement: PlacementSpec,
     /// What the new VM may create itself. Only a creator that holds as much may give it.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -84,25 +87,6 @@ impl VmSpec {
                 .iter()
                 .map(move |(name, forward)| (nic, name, forward))
         })
-    }
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub enum VmClass {
-    /// A long-lived VM that is never created twice.
-    #[default]
-    Pet,
-    /// Disposable, and always with a time to live.
-    Sandbox,
-}
-
-impl From<VmClass> for VmClassTag {
-    fn from(class: VmClass) -> Self {
-        match class {
-            VmClass::Pet => Self::Pet,
-            VmClass::Sandbox => Self::Sandbox,
-        }
     }
 }
 
@@ -327,7 +311,6 @@ mod tests {
     #[test]
     fn a_realistic_spec_round_trips() {
         let input = json!({
-            "class": "sandbox",
             "cpu": { "vcpus": 4 },
             "memory": { "mib": 4096 },
             "disks": {

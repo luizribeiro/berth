@@ -214,11 +214,6 @@ ops! {
         [VmConnect, Vm, Granted, Host] { success: 101 }
         "Connect to a port in the guest";
 
-    SANDBOX_RUN: "sandbox.run" Post "/v1/sandboxes"
-        (NoPath, NoQuery, RunSandbox) -> VmCreated
-        [VmCreate, Vm, Granted, Place] { success: 202, uses: SPEC_USES }
-        "Create a disposable VM from an image";
-
     PLACEMENT_PLAN: "placement.plan" Post "/v1/placement/plan"
         (NoPath, NoQuery, PlanRequest) -> PlanReply
         [VmCreate, Vm, Granted, Local] { uses: SPEC_USES }

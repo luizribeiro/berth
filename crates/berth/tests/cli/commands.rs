@@ -28,7 +28,8 @@ fn commands(node: &Node) -> Vec<(Vec<String>, &'static str)> {
         ("vm delete web --keep-volumes", "vm.delete"),
         ("vm clone web copy", "vm.clone"),
         ("vm unlock web", "vm.unlock"),
-        ("sandbox run debian-13 --ttl 5m", "sandbox.run"),
+        ("sandbox run debian-13 --delete-after 5m", "vm.create"),
+        ("vm create web --delete-after 5m", "vm.create"),
         ("sandbox run debian-13 --dry-run", "placement.plan"),
         ("image list", "image.list"),
         ("image show debian-13", "image.get"),
@@ -194,7 +195,7 @@ async fn a_new_vm_is_planned_and_gets_what_the_options_say() {
         "ana",
         "--project",
         "lab",
-        "--ttl",
+        "--delete-after",
         "2h",
         "--require",
         "disk=nvme",
@@ -214,6 +215,7 @@ async fn a_new_vm_is_planned_and_gets_what_the_options_say() {
     assert_eq!(spec["cpu"]["vcpus"], 4);
     assert_eq!(spec["memory"]["mib"], 4096);
     assert_eq!(spec["ttlSeconds"], 7200);
+    assert_eq!(spec["onExpire"], "delete");
     assert_eq!(spec["disks"]["root"]["size"], 20);
     assert_eq!(spec["placement"]["target"], json!({ "pool": "fast" }));
     let labels = &spec["placement"]["require"]["nodeLabels"];

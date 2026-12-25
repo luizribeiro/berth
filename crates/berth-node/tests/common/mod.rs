@@ -74,6 +74,10 @@ impl TestClock {
         self.ahead.fetch_add(time.0, Ordering::SeqCst);
     }
 
+    pub fn go_back(&self, time: Millis) {
+        self.ahead.fetch_sub(time.0, Ordering::SeqCst);
+    }
+
     fn ahead(&self) -> Millis {
         Millis(self.ahead.load(Ordering::SeqCst))
     }
@@ -500,11 +504,18 @@ impl Node {
 
     /// Like the API asks for it when a request decides who gets into the guest.
     pub async fn on_credentials(&self, op: &str, vm: VmId) -> Permit {
+        self.on_with(op, vm, &[Privilege::VmCredentials]).await
+    }
+
+    /// With more on the VM than the operation itself needs.
+    pub async fn on_with(&self, op: &str, vm: VmId, also: &[Privilege]) -> Permit {
         let target = self.vms.target(&VmRef::Id(vm), &name("default")).await;
         let target = target.unwrap();
         let roster = self.deps.late.fleet().unwrap().roster();
         let context = roster.auth(self.me(), self.deps.clock.now());
-        let uses = [(Privilege::VmCredentials, target.clone())];
+        let uses: Vec<_> = (also.iter())
+            .map(|privilege| (*privilege, target.clone()))
+            .collect();
         self.permit_for(&context, &self.admin(), op, &target, &uses, None)
     }
 
@@ -651,7 +662,12 @@ impl Node {
             labels: None,
             spec: Some(spec),
         };
-        let permit = self.on_credentials("vm.patch", vm).await;
+        let also = [
+            Privilege::VmCredentials,
+            Privilege::VmDelete,
+            Privilege::VmPower,
+        ];
+        let permit = self.on_with("vm.patch", vm, &also).await;
         self.vms.patch(&permit, patch, options).await
     }
 

@@ -10,13 +10,13 @@ use std::{
 };
 
 use berth_api::{
-    Condition, DesiredPower, OpKind, OpState, Operation, PatchVm, PeerKind, ProblemCode,
-    StopReason, Verdict, Vm,
+    Applied, Condition, DesiredPower, OpKind, OpState, Operation, PatchVm, PeerKind, Problem,
+    ProblemCode, StopReason, Verdict, Vm,
 };
 use berth_auth::{AllowReason, SystemTask};
 use berth_fleet_core::ReserveReply;
 use berth_host::HostEffects;
-use berth_privd_proto::{CoreRequest, HostRefusal, HostRequest, PoolId, RefusalKind};
+use berth_privd_proto::{CoreRequest, HostRefusal, HostRequest, PoolId, RefusalKind, UnitVerb};
 use berth_service::{DeleteOptions, PowerOptions, PowerVerb, WriteOptions};
 use berth_spec::VmPhase;
 use berth_types::{Millis, OperationId, VmId};
@@ -304,7 +304,9 @@ fn vms_come_back_after_the_host_went_down() {
     let world = World::new();
     let (always, manual) = berthd(async {
         let node = world.boot().await;
-        let always = node.create("always", json!({})).await;
+        let always = node
+            .create("always", json!({ "runStrategy": "always" }))
+            .await;
         let manual = json!({ "runStrategy": "manual" });
         let manual = node.create("manual", manual).await;
         node.power(id(&manual), PowerVerb::Start).await;
@@ -328,7 +330,8 @@ fn vms_come_back_after_the_host_went_down() {
 async fn a_vm_ends_when_its_time_is_up() {
     let world = World::new();
     let node = world.boot().await;
-    let vm = id(&node.create("web", json!({ "ttlSeconds": 3600 })).await);
+    let short = json!({ "ttlSeconds": 3600, "onExpire": "delete" });
+    let vm = id(&node.create("web", short).await);
     let other = id(&node.create("other", json!({ "ttlSeconds": 7200 })).await);
     // A manager does not keep it from ending.
     let adopt = WriteOptions {
@@ -354,6 +357,282 @@ async fn a_vm_ends_when_its_time_is_up() {
     let reaped = reaped.unwrap();
     assert_eq!((reaped.op.as_str(), reaped.principal), ("vm.delete", None));
     assert!(reaped.target.contains(&vm.to_string()));
+}
+
+#[tokio::test]
+async fn a_vm_that_stays_is_stopped_when_its_time_is_up() {
+    let world = World::new();
+    let node = world.boot().await;
+    let vm = id(&node.create("web", json!({})).await);
+    node.settled(vm, VmPhase::Running).await;
+    let lifetime = async |seconds: u32| {
+        let change = json!({ "ttlSeconds": seconds });
+        let changed = node.patch(vm, change, WriteOptions::default()).await;
+        changed.unwrap()
+    };
+    lifetime(1).await;
+    let stopped = node.settled(vm, VmPhase::Stopped).await;
+    let reason = stopped.status.last_stop.unwrap().reason;
+    assert_eq!(reason, StopReason::Expired);
+    assert_eq!(stopped.status.desired_power, DesiredPower::Stopped);
+
+    let start = async || {
+        let permit = node.on("vm.start", vm).await;
+        let options = PowerOptions::default();
+        node.vms.power(&permit, PowerVerb::Start, options).await
+    };
+    assert_eq!(start().await.unwrap_err().code, ProblemCode::Conflict);
+    // An end that is over already is no time to delete it either.
+    let delete = json!({ "onExpire": "delete" });
+    let refused = node.patch(vm, delete, WriteOptions::default()).await;
+    assert_eq!(refused.unwrap_err().fields[0].path, "onExpire");
+    lifetime(7200).await;
+    start().await.unwrap();
+    node.settled(vm, VmPhase::Running).await;
+}
+
+/// The end of the VMs below, a moment later.
+const HOUR: Millis = Millis(3_601_000);
+
+/// Makes a VM that ends after an hour and has so much memory that no second one fits next to it.
+/// Returns a request for that one.
+async fn the_only_one(node: &Node) -> (VmId, Value) {
+    let advert = node.admission.advert().await.unwrap();
+    let most = advert.peek_unverified().unwrap().capacity.memory.0;
+    let mut spec = json!({ "memory": { "mib": most / 2 + 1 }, "ttlSeconds": 3600 });
+    let vm = id(&node.create("first", spec.clone()).await);
+    node.settled(vm, VmPhase::Running).await;
+    spec["ttlSeconds"] = Value::Null;
+    (vm, create("second", spec))
+}
+
+async fn fits(node: &Node, create: &Value) -> bool {
+    let reply = node.reserve(node.new_id(), create).await.unwrap();
+    matches!(reply, ReserveReply::Reserved(_))
+}
+
+async fn start(node: &Node, vm: VmId) -> Result<Operation, Problem> {
+    let permit = node.on("vm.start", vm).await;
+    let options = PowerOptions::default();
+    node.vms.power(&permit, PowerVerb::Start, options).await
+}
+
+#[tokio::test]
+async fn a_vm_whose_time_is_up_leaves_its_memory_to_others() {
+    for stops_before in [false, true] {
+        let world = World::new();
+        let node = world.boot().await;
+        let (vm, second) = the_only_one(&node).await;
+        if stops_before {
+            node.power(vm, PowerVerb::Stop).await;
+        }
+        let fits = async || fits(&node, &second).await;
+        assert!(!fits().await);
+        world.clock.pass(HOUR);
+        node.eventually("the memory is free", async || fits().await.then_some(()))
+            .await;
+
+        let longer = async || {
+            let change = json!({ "ttlSeconds": 7200 });
+            node.patch(vm, change, WriteOptions::default()).await
+        };
+        longer().await.unwrap();
+        let refused = start(&node, vm).await.unwrap_err();
+        assert_eq!(refused.code, ProblemCode::NoCapacity);
+        // The reservation lapses.
+        world.clock.pass(Millis(16_000));
+        start(&node, vm).await.unwrap();
+        assert!(!fits().await);
+    }
+}
+
+async fn patch(node: &Node, vm: VmId, change: Value) -> Result<Applied<Vm>, Problem> {
+    node.patch(vm, change, WriteOptions::default()).await
+}
+
+fn is_stop(request: &HostRequest) -> bool {
+    let unit = match request {
+        HostRequest::Core(CoreRequest::Unit { verb, .. }) => verb,
+        _ => return false,
+    };
+    matches!(unit, UnitVerb::Stop { .. })
+}
+
+#[test]
+fn a_vm_that_runs_on_after_its_time_keeps_its_memory() {
+    let world = World::new();
+    let (vm, second) = berthd(async {
+        let node = world.boot().await;
+        let (vm, second) = the_only_one(&node).await;
+        let refusal = HostRefusal::new(RefusalKind::Io, "the unit does not stop");
+        world.host.fake.refuse_next(is_stop, refusal);
+        world.clock.pass(HOUR);
+        node.eventually("the stop failed", async || {
+            let status = node.vm(vm).await.status;
+            let failed = !status.conditions.is_empty() && status.lock.is_none();
+            failed.then_some(())
+        })
+        .await;
+        assert!(!fits(&node, &second).await);
+        (vm, second)
+    });
+    berthd(async {
+        let guest_takes_its_time = world.host.hold_next(is_stop);
+        let node = world.boot().await;
+        guest_takes_its_time.reached.notified().await;
+        assert!(!fits(&node, &second).await);
+        guest_takes_its_time.open.notify_one();
+        node.settled(vm, VmPhase::Stopped).await;
+        node.eventually("the memory is free", async || {
+            fits(&node, &second).await.then_some(())
+        })
+        .await;
+    });
+}
+
+#[test]
+fn a_clock_that_is_set_back_gives_nobody_the_memory_of_another_vm() {
+    let world = World::new();
+    let (first, second) = berthd(async {
+        let node = world.boot().await;
+        let (first, create) = the_only_one(&node).await;
+        world.clock.pass(HOUR);
+        node.eventually("the memory is free", async || {
+            fits(&node, &create).await.then_some(())
+        })
+        .await;
+        // The reservation lapses.
+        world.clock.pass(Millis(16_000));
+        let created = node.begin(node.new_id(), create).await;
+        node.finished(&created.operation).await;
+        (first, id(&created.vm))
+    });
+    world.clock.go_back(HOUR);
+    berthd(async {
+        let node = world.boot().await;
+        let start = async || start(&node, first).await;
+        // A stop of a VM that is down does nothing, also not for its memory.
+        node.power(first, PowerVerb::Stop).await;
+        assert_eq!(start().await.unwrap_err().code, ProblemCode::NoCapacity);
+        node.power(second, PowerVerb::Stop).await;
+        let smaller = json!({ "memory": { "mib": 256 } });
+        let smaller = node.patch(second, smaller, WriteOptions::default()).await;
+        smaller.unwrap();
+        start().await.unwrap();
+        node.settled(first, VmPhase::Running).await;
+    });
+}
+
+#[tokio::test]
+async fn a_failed_change_takes_no_memory_from_another_vm() {
+    let world = World::new();
+    let node = world.boot().await;
+    let (first, second) = the_only_one(&node).await;
+    world.clock.pass(HOUR);
+    node.eventually("the memory is free", async || {
+        fits(&node, &second).await.then_some(())
+    })
+    .await;
+    // The reservation lapses.
+    world.clock.pass(Millis(16_000));
+    let second = node.begin(node.new_id(), second).await;
+    node.finished(&second.operation).await;
+    let less = json!({ "memory": { "mib": 256 } });
+    let mut change = less.clone();
+    change["ttlSeconds"] = Value::Null;
+    world.host.fake.refuse_next(is_apply, full());
+    patch(&node, first, change).await.unwrap_err();
+    let refused = start(&node, first).await.unwrap_err();
+    assert_eq!(refused.code, ProblemCode::NoCapacity);
+    // Its owner is not stuck with it.
+    let unprotected = json!({ "protected": false });
+    patch(&node, first, unprotected).await.unwrap();
+
+    node.power(id(&second.vm), PowerVerb::Stop).await;
+    patch(&node, id(&second.vm), less).await.unwrap();
+    start(&node, first).await.unwrap();
+    node.settled(first, VmPhase::Running).await;
+}
+
+/// It has what it runs with, but not what it would start with.
+#[tokio::test]
+async fn a_failed_change_of_a_running_vm_takes_no_memory_from_another_vm() {
+    let world = World::new();
+    let node = world.boot().await;
+    let (first, second) = the_only_one(&node).await;
+    let much = second["spec"]["memory"].clone();
+    let less = json!({ "memory": { "mib": 256 } });
+    patch(&node, first, less.clone()).await.unwrap();
+    node.power(first, PowerVerb::Restart).await;
+    patch(&node, first, json!({ "memory": much }))
+        .await
+        .unwrap();
+
+    let apply = world.host.hold_next(is_apply);
+    let others = async {
+        apply.reached.notified().await;
+        let second = node.begin(node.new_id(), second).await;
+        node.finished(&second.operation).await;
+        world.host.fake.refuse_next(is_apply, full());
+        apply.open.notify_one();
+        id(&second.vm)
+    };
+    let (failed, second) = tokio::join!(patch(&node, first, less.clone()), others);
+    failed.unwrap_err();
+    let restart = async || {
+        let permit = node.on("vm.restart", first).await;
+        let options = PowerOptions::default();
+        node.vms.power(&permit, PowerVerb::Restart, options).await
+    };
+    let refused = start(&node, first).await.unwrap_err();
+    assert_eq!(refused.code, ProblemCode::NoCapacity);
+    assert_eq!(restart().await.unwrap_err().code, ProblemCode::NoCapacity);
+    assert_eq!(node.vm(first).await.status.phase, VmPhase::Running);
+    patch(&node, second, less).await.unwrap();
+    node.power(second, PowerVerb::Restart).await;
+    restart().await.unwrap();
+}
+
+/// A look at the VMs takes a while, and a VM may start and reach its end meanwhile.
+#[tokio::test]
+async fn a_vm_that_just_started_keeps_its_memory() {
+    let world = World::new();
+    let node = world.boot().await;
+    let slow = json!({ "runStrategy": "manual", "memory": { "mib": 256 } });
+    let slow = id(&node.create("slow", slow).await);
+    node.power(slow, PowerVerb::Stop).await;
+    let (vm, second) = the_only_one(&node).await;
+    node.power(vm, PowerVerb::Stop).await;
+    let asks_how_it_ended = move |request: &HostRequest| matches!(request, HostRequest::Core(CoreRequest::ExitRecord { vm }) if *vm == slow);
+    let look = world.host.hold_next(asks_how_it_ended);
+    look.reached.notified().await;
+    node.power(vm, PowerVerb::Start).await;
+    world.clock.pass(HOUR);
+    let asks_what_runs =
+        |request: &HostRequest| matches!(request, HostRequest::Core(CoreRequest::UnitStates));
+    let next_look = world.host.hold_next(asks_what_runs);
+    look.open.notify_one();
+    next_look.reached.notified().await;
+    assert!(!fits(&node, &second).await);
+    next_look.open.notify_one();
+    node.settled(vm, VmPhase::Stopped).await;
+}
+
+#[tokio::test]
+async fn a_vm_whose_time_is_over_says_how_to_keep_it() {
+    let world = World::new();
+    let node = world.boot().await;
+    let spec = json!({ "ttlSeconds": 86400, "onExpire": "delete" });
+    let vm = id(&node.create("web", spec).await);
+    world.clock.pass(Millis(7_200_000));
+    // Which is an hour for a VM that is deleted then.
+    let default = json!({ "ttlSeconds": null });
+    let refused = node.patch(vm, default, WriteOptions::default()).await;
+    let field = refused.unwrap_err().fields.remove(0);
+    assert_eq!(field.path, "ttlSeconds");
+    assert!(field.message.contains("set onExpire to stop"), "{field:?}");
+    let stop = json!({ "ttlSeconds": null, "onExpire": "stop" });
+    node.patch(vm, stop, WriteOptions::default()).await.unwrap();
 }
 
 #[test]

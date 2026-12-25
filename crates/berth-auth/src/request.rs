@@ -22,9 +22,9 @@ pub const COVERED_HEADERS: &[&str] = &[
     "upgrade",
 ];
 
-/// The routes that create a VM on a node that placement chooses. They and no others are signed for
+/// The route that creates a VM on a node that placement chooses. It and no other is signed for
 /// [`RequestTarget::Place`].
-const PLACED_ROUTES: [&str; 2] = ["/v1/vms", "/v1/sandboxes"];
+const PLACED_ROUTE: &str = "/v1/vms";
 
 /// The prefix of the id says which kind of key it is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -315,7 +315,7 @@ pub fn verify_proof(
 /// Whether a method and path create a VM on a node that placement chooses.
 pub fn is_placed(method: &str, path_and_query: &str) -> bool {
     let path = path_and_query.split('?').next().unwrap_or_default();
-    method == "POST" && PLACED_ROUTES.contains(&path)
+    method == "POST" && path == PLACED_ROUTE
 }
 
 /// Returns whether this node answers for itself only.
@@ -776,14 +776,6 @@ mod tests {
                 None,
             ),
             ("a create", bob(), place(), create, None, ok(false)),
-            (
-                "a sandbox",
-                bob(),
-                place(),
-                ("POST", "/v1/sandboxes"),
-                None,
-                ok(false),
-            ),
             (
                 "a create through a node",
                 bob(),

@@ -1,7 +1,7 @@
 //! What a guest asks about itself.
 
 use berth_api::{NoBody, NoPath, NoQuery, Operation, Problem, Quota, SelfInfo, SelfMetadata, ops};
-use berth_auth::{Permit, Target, VmClassTag};
+use berth_auth::{Permit, Target};
 use berth_types::{Name, VmRef};
 
 use super::{
@@ -24,9 +24,7 @@ impl Call {
         let vms = self.deps().late.vms()?;
         let vm = VmRef::Id(who.vm);
         let vm = vms.target(&vm, &Name::default_project()).await?;
-        // Some of what a guest may do to itself is only for sandboxes.
-        let class = vm.class.unwrap_or(VmClassTag::Pet);
-        let target = Target::workload(who.vm, who.node, Some(who.incarnation), class);
+        let target = Target::workload(who.vm, who.node, Some(who.incarnation), vm.temporary);
         self.permit(&target, Also::NOTHING).await
     }
 }

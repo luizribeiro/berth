@@ -1,10 +1,10 @@
 #![allow(clippy::unwrap_used)]
 
 use berth_spec::{
-    CompleteSpec, Completed, Level, PlacementSpec, RunStrategy, SpecChange, VmSpec, merge, resolve,
-    rewrite, validate,
+    Asker, CompleteSpec, Completed, FieldError, Level, PlacementSpec, RunStrategy, SpecChange,
+    VmSpec, merge, validate,
 };
-use berth_types::{Autostart, FieldOrigin, MiB, SettingOrigin, VmDefaults};
+use berth_types::{Autostart, CutBy, FieldOrigin, MiB, OnExpire, SettingOrigin, VmDefaults};
 use proptest::prelude::*;
 use serde_json::{Value, json};
 
@@ -21,6 +21,18 @@ fn project(defaults: &VmDefaults) -> [Level<'_>; 1] {
         origin: SettingOrigin::Project,
         defaults,
     }]
+}
+
+fn resolve(asked: &VmSpec, levels: &[Level<'_>]) -> Result<Completed, Vec<FieldError>> {
+    berth_spec::resolve(asked, Asker::Person, levels)
+}
+
+fn rewrite(
+    stored: &Completed,
+    change: SpecChange<'_>,
+    levels: &[Level<'_>],
+) -> Result<Completed, Vec<FieldError>> {
+    berth_spec::rewrite(stored, change, Asker::Person, levels)
 }
 
 const GRACEFUL: &str = "stop.gracefulTimeoutSeconds";
@@ -48,7 +60,12 @@ fn a_vm_of_which_nobody_says_anything_gets_the_documented_values() {
     let built_in = FieldOrigin::from(SettingOrigin::BuiltIn);
     assert!(vm.origins.values().all(|origin| *origin == built_in));
     assert_eq!(vm.spec.autostart(), None);
-    assert_eq!(vm.origins.len(), 7);
+    let end = (vm.spec.on_expire(), vm.spec.ttl_seconds);
+    assert_eq!(
+        (end, vm.spec.deleted_after()),
+        ((OnExpire::Stop, None), None)
+    );
+    assert_eq!(vm.origins.len(), 8);
 }
 
 #[test]
@@ -227,6 +244,95 @@ fn a_clone_has_its_values_from_where_the_original_has_them() {
 }
 
 #[test]
+fn a_vm_that_is_deleted_at_its_end_has_one() {
+    let vm = resolve(&parse(json!({ "onExpire": "delete" })), &[]).unwrap();
+    assert_eq!(vm.spec.deleted_after(), Some(3600));
+    assert_eq!(from(&vm, "ttlSeconds"), Some(SettingOrigin::BuiltIn));
+    let stops = parse(json!({ "ttlSeconds": 60 }));
+    let stops = resolve(&stops, &[]).unwrap();
+    let end = (stops.spec.on_expire(), stops.spec.deleted_after());
+    assert_eq!(end, (OnExpire::Stop, None));
+
+    let mut stored = serde_json::to_value(&vm.spec).unwrap();
+    stored.as_object_mut().unwrap().remove("ttlSeconds");
+    assert!(serde_json::from_value::<CompleteSpec>(stored).is_err());
+}
+
+#[test]
+fn a_grant_cuts_only_what_its_guest_does_not_say() {
+    let guest = |max_ttl_seconds, spec| {
+        let asker = Asker::Guest { max_ttl_seconds };
+        berth_spec::resolve(&parse(spec), asker, &[]).unwrap()
+    };
+    let delete = json!({ "onExpire": "delete" });
+    let vm = guest(600, delete.clone());
+    assert_eq!(vm.spec.ttl_seconds, Some(600));
+    let origin = vm.origins["ttlSeconds"];
+    let expected = (SettingOrigin::BuiltIn, Some(CutBy::Grant));
+    assert_eq!((origin.from, origin.cut_by), expected);
+
+    let vm = guest(7200, delete);
+    assert_eq!(vm.spec.ttl_seconds, Some(3600));
+    assert_eq!(vm.origins["ttlSeconds"].cut_by, None);
+    // More than the grant allows is for the grant to refuse, and not to change in silence.
+    let vm = guest(600, json!({ "onExpire": "delete", "ttlSeconds": 900 }));
+    assert_eq!(
+        (vm.spec.ttl_seconds, from(&vm, "ttlSeconds")),
+        (Some(900), None)
+    );
+    assert_eq!(guest(600, json!({})).spec.ttl_seconds, None);
+}
+
+#[test]
+fn another_end_brings_its_own_lifetime() {
+    let ends = |vm: &Completed| (vm.spec.on_expire(), vm.spec.ttl_seconds);
+    let delete = json!({ "onExpire": "delete" });
+    let temporary = resolve(&parse(delete.clone()), &[]).unwrap();
+    let stop = json!({ "onExpire": "stop" });
+    for after in [
+        patch(&temporary, &stop, &[]),
+        patch(&temporary, &json!({ "onExpire": null }), &[]),
+        put(&temporary, stop.clone(), &[]),
+        put(&temporary, json!({}), &[]),
+    ] {
+        assert_eq!(ends(&after), (OnExpire::Stop, None));
+        assert_eq!(from(&after, "ttlSeconds"), None);
+    }
+    // Whoever says the lifetime as well gets it.
+    let both = json!({ "onExpire": "stop", "ttlSeconds": 3600 });
+    let entry = parse(both.clone());
+    let declared = rewrite(&temporary, SpecChange::Declared(&entry), &[]).unwrap();
+    for after in [patch(&temporary, &both, &[]), declared] {
+        assert_eq!(ends(&after), (OnExpire::Stop, Some(3600)));
+        assert_eq!(from(&after, "ttlSeconds"), None);
+    }
+    let chosen = resolve(&parse(json!({ "ttlSeconds": 60 })), &[]).unwrap();
+    let after = patch(&chosen, &delete, &[]);
+    assert_eq!(ends(&after), (OnExpire::Delete, Some(60)));
+    let forever = resolve(&VmSpec::default(), &[]).unwrap();
+    let after = patch(&forever, &delete, &[]);
+    assert_eq!(ends(&after), (OnExpire::Delete, Some(3600)));
+}
+
+/// Sent twice, the second request would differ from what the VM has by then, and mean a choice.
+#[test]
+fn a_put_does_not_take_what_a_former_end_brought_to_another_one() {
+    let temporary = resolve(&parse(json!({ "onExpire": "delete" })), &[]).unwrap();
+    let mut read = serde_json::to_value(&temporary.spec).unwrap();
+    read["onExpire"] = json!("stop");
+    let refused = |spec: &Value| -> Vec<_> {
+        let spec = parse(spec.clone());
+        let errors = rewrite(&temporary, SpecChange::Put(&spec), &[]).unwrap_err();
+        errors.into_iter().map(|error| error.path).collect()
+    };
+    assert_eq!(refused(&read), ["ttlSeconds"]);
+    read["ttlSeconds"] = json!(7200);
+    let kept = put(&temporary, read.clone(), &[]);
+    assert_eq!(kept.spec.ttl_seconds, Some(7200));
+    assert_eq!(put(&kept, read, &[]), kept);
+}
+
+#[test]
 fn autostart_has_an_order_only_if_it_is_on() {
     let order = |spec| resolve(&parse(spec), &[]).unwrap().spec.autostart();
     let on = json!({ "autostart": { "enabled": true, "order": 3 } });
@@ -246,8 +352,15 @@ fn asked() -> impl Strategy<Value = Value> {
         some(nics.boxed()),
         some(strategy.prop_map(Value::from).boxed()),
         some((0..=3600u32).prop_map(Value::from).boxed()),
+        some(prop_oneof![Just(json!("stop")), Just(json!("delete"))].boxed()),
+        // The default is not a rare one.
+        some(
+            prop_oneof![1..=7200u32, Just(3600)]
+                .prop_map(Value::from)
+                .boxed(),
+        ),
     );
-    fields.prop_map(|(vcpus, mib, nics, strategy, graceful)| {
+    fields.prop_map(|(vcpus, mib, nics, strategy, graceful, on_expire, ttl)| {
         let mut spec = json!({ "cpu": {}, "memory": {}, "stop": {} });
         let fields = [
             ("/cpu", "vcpus", vcpus),
@@ -255,6 +368,8 @@ fn asked() -> impl Strategy<Value = Value> {
             ("", "nics", nics),
             ("", "runStrategy", strategy),
             ("/stop", "gracefulTimeoutSeconds", graceful),
+            ("", "onExpire", on_expire),
+            ("", "ttlSeconds", ttl),
         ];
         for (parent, name, value) in fields {
             if let Some(value) = value {
@@ -300,12 +415,33 @@ proptest! {
         second in asked(),
         then in defaults(),
         now in defaults(),
-        as_a_patch in any::<bool>(),
+        of_a_guest in any::<bool>(),
+        how in 0..4,
     ) {
-        let vm = resolve(&parse(first), &project(&then)).unwrap();
-        let spec = parse(second.clone());
-        let change = if as_a_patch { SpecChange::Patch(&second) } else { SpecChange::Put(&spec) };
-        let once = rewrite(&vm, change, &project(&now)).unwrap();
-        prop_assert_eq!(rewrite(&once, change, &project(&now)).unwrap(), once);
+        let guest = Asker::Guest { max_ttl_seconds: u64::MAX };
+        let asker = if of_a_guest { guest } else { Asker::Person };
+        let vm = berth_spec::resolve(&parse(first), asker, &project(&then)).unwrap();
+        let mut read = serde_json::to_value(&vm.spec).unwrap();
+        merge(&mut read, second.clone());
+        let (spec, edited) = (parse(second.clone()), parse(read));
+        let change = match how {
+            0 => SpecChange::Patch(&second),
+            1 => SpecChange::Put(&spec),
+            2 => SpecChange::Declared(&spec),
+            _ => SpecChange::Put(&edited),
+        };
+        let write = |vm: &Completed| berth_spec::rewrite(vm, change, asker, &project(&now));
+        let once = match write(&vm) {
+            Ok(once) => once,
+            Err(errors) => {
+                // Only what belongs to the former end of the VM can be in the way.
+                let known = |error: &FieldError| error.path == "ttlSeconds";
+                prop_assert!(errors.iter().all(known), "{errors:?}");
+                let end = second["onExpire"].as_str().unwrap_or("stop");
+                prop_assert_ne!(vm.spec.on_expire().to_string(), end);
+                return Ok(());
+            }
+        };
+        prop_assert_eq!(write(&once), Ok(once));
     }
 }

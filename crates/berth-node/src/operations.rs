@@ -3,7 +3,7 @@ use std::{collections::BTreeSet, sync::Arc, time::Duration};
 use berth_api::{
     Condition, EventAction, Kind, LockInfo, OpKind, OpState, Operation, Problem, ProblemCode, Step,
 };
-use berth_fleet_core::ImageFacts;
+use berth_fleet_core::{Capacity, ImageFacts};
 use berth_ops::{Effect, OwnVolume, Saga, SagaIn, StepRecord, StepState, VmOp, VmSaga};
 use berth_privd_proto::{ActiveState, CoreRequest, HostRequest, UnitState, UnitVerb};
 use berth_service::{ImageSource, KeptVolume, VolumeBase, failpoint};
@@ -468,6 +468,7 @@ impl Node {
             self.state().ledger.release(&vm);
         } else {
             row.settle(&done);
+            self.claim_again(&mut row);
             if let Some(units) = units {
                 row.follow(units.iter().find(|unit| unit.vm == vm && is_up(unit)));
             }
@@ -478,6 +479,20 @@ impl Node {
             self.state().ledger.adopt(vm, row.holding());
         }
         Ok(Some((vm, kind, gone)))
+    }
+
+    /// The definition that a failed change put back may need more than the new one, which is all that
+    /// was reserved. Others may have the rest by now.
+    fn claim_again(&self, row: &mut VmRow) {
+        let needs = row.capacity();
+        let ledger = &mut self.state().ledger;
+        let held = ledger.holding(&row.id).map(|holding| holding.capacity);
+        let is_more = |held: Capacity| needs.vcpus > held.vcpus || needs.memory > held.memory;
+        if held.is_some_and(is_more) {
+            row.must_claim = true;
+            // Without the ports, because the host still has the launch file with the former ones.
+            let _ = self.resize(ledger, row);
+        }
     }
 
     /// Gives up an operation that nothing drives any more.

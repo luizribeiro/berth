@@ -224,7 +224,6 @@ mod tests {
                 host_forwards: 0,
                 exposes: false,
                 nodes: vec![node(ATTIC)],
-                sandbox: true,
                 delegate: None,
             },
             nodes: vec![node(ATTIC)],

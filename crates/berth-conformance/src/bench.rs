@@ -12,7 +12,7 @@ use berth_caps::{Cap, CapReport, CapSet, Offer, PlatformFacts, Rejections};
 use berth_lower::Lower;
 use berth_spec::{
     CpuModel, FirmwareKind, GuestAbi, GuestIdentity, ResolvedDisk, ResolvedForward, ResolvedNic,
-    ResolvedVmSpec, VmClass,
+    ResolvedVmSpec,
 };
 use berth_translate::{
     CodecIn, EndpointIn, FdToken, Translate,
@@ -160,7 +160,6 @@ impl Shape {
             vm,
             name: Name::default_project(),
             generation: Generation(1),
-            class: VmClass::Pet,
             arch: Arch::X86_64,
             vcpus: 2,
             cpu_model: CpuModel::Host,

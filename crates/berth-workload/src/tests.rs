@@ -3,7 +3,7 @@ use std::{sync::atomic::Ordering, time::Duration};
 use berth_api::{LeaseRequest, PeerKind, ProblemCode, SettleRequest, Verdict};
 use berth_auth::{
     Ceilings, DelegateSpec, Demand, DenyCode, GUEST_GRANTABLE, LEASE_LIFETIME, Lease, PolicySpec,
-    Principal, Privilege, Signed, Signer as _, VmClassTag, WorkloadId,
+    Principal, Privilege, Signed, Signer as _, WorkloadId,
 };
 use berth_fleet_core::RosterOp;
 use berth_service::{Clock as _, GuestRefusals, WorkloadService as _};
@@ -313,13 +313,13 @@ mod itself {
     }
 
     #[tokio::test]
-    async fn only_a_sandbox_can_delete_itself() {
+    async fn only_a_temporary_vm_can_delete_itself() {
         let lab = Lab::new();
         let attic = &lab.attic;
-        attic.boot(5, VmClassTag::Sandbox);
+        attic.boot(5, true);
         let op = ("self.delete", Privilege::SelfDelete);
-        let pet = attic.about_itself(op.0, op.1, &lab.parent().await).await;
-        assert_eq!(pet.unwrap_err().code, ProblemCode::Forbidden);
+        let stays = attic.about_itself(op.0, op.1, &lab.parent().await).await;
+        assert_eq!(stays.unwrap_err().code, ProblemCode::Forbidden);
 
         let who = attic.guest(vm(5)).await;
         let permit = attic.about_itself(op.0, op.1, &who).await.unwrap();

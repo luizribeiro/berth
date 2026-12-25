@@ -99,7 +99,6 @@ fn guests_reach_exactly_these_operations() {
             "operation.get",
             "operation.list",
             "placement.plan",
-            "sandbox.run",
             "vm.connect",
             "vm.console",
             "vm.create",
@@ -173,13 +172,7 @@ fn only_the_home_node_writes_what_the_fleet_shares() {
 
 #[test]
 fn a_spec_is_checked_for_everything_it_names() {
-    for id in [
-        "vm.create",
-        "vm.put",
-        "vm.patch",
-        "sandbox.run",
-        "placement.plan",
-    ] {
+    for id in ["vm.create", "vm.put", "vm.patch", "placement.plan"] {
         let op = find(id).unwrap();
         for privilege in [
             Privilege::ImageUse,

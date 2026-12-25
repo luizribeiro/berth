@@ -12,7 +12,7 @@ use serde_json::Value;
 
 use crate::{
     CloudInitSpec, CompleteSpec, CpuModel, DiskSource, DiskSpec, FirmwareSpec, NicSpec,
-    PlacementSpec, PlacementTarget, RunStrategy, VmClass, VmSpec,
+    PlacementSpec, PlacementTarget, RunStrategy, VmSpec,
 };
 
 pub const MAX_DISKS: usize = 16;
@@ -21,7 +21,8 @@ pub const MAX_FORWARDS: usize = 64;
 pub const MAX_SSH_KEYS: usize = 64;
 /// In bytes, for one key or for the user data.
 pub const MAX_CLOUD_INIT_TEXT: usize = 64 << 10;
-pub const MAX_TTL_SECONDS: u64 = 366 * 24 * 60 * 60;
+/// A hundred years, so that the end is a time that every program can show.
+pub const MAX_TTL_SECONDS: u64 = 100 * 366 * 24 * 60 * 60;
 const MIN_MEMORY: MiB = MiB(128);
 const MAX_MEMORY: MiB = MiB(16 << 20);
 const MAX_DISK: GiB = GiB(64 << 10);
@@ -121,26 +122,15 @@ pub fn validate(spec: &VmSpec) -> Result<(), Vec<FieldError>> {
 }
 
 fn lifetime(spec: &VmSpec, issues: &mut Issues) {
-    match spec.ttl_seconds {
-        None if spec.class == VmClass::Sandbox => {
-            issues.add(
-                "ttlSeconds",
-                code::REQUIRED,
-                "a sandbox needs a time to live",
-            );
-        }
-        Some(ttl) if !(1..=MAX_TTL_SECONDS).contains(&ttl) => issues.add(
+    if (spec.ttl_seconds).is_some_and(|ttl| !(1..=MAX_TTL_SECONDS).contains(&ttl)) {
+        issues.add(
             "ttlSeconds",
             code::OUT_OF_RANGE,
             format!("must be 1 to {MAX_TTL_SECONDS}"),
-        ),
-        _ => {}
+        );
     }
     if spec.autostart.enabled == Some(true) {
         let path = "autostart.enabled";
-        if spec.class == VmClass::Sandbox {
-            issues.add(path, code::CONFLICT, "a sandbox ends with its host");
-        }
         if spec.run_strategy == Some(RunStrategy::Halted) {
             issues.add(path, code::CONFLICT, "runStrategy keeps the VM stopped");
         }

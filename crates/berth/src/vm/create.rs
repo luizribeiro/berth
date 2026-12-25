@@ -1,18 +1,15 @@
-use std::time::Duration;
-
 use anyhow::Context as _;
 use berth_api::{CreateVm, NoPath, NoQuery, PlanReply, PlanRequest, VmCreated, VmPath, ops};
 use berth_client::Client;
-use berth_spec::{ImageRef, VmClass};
+use berth_spec::ImageRef;
 use berth_types::{Name, VmRef};
-use clap::ValueEnum;
 
-use super::spec::{SpecOptions, live_for};
+use super::spec::{EndOptions, SpecOptions};
 use crate::{
     app::App,
-    exit::{failed, usage},
+    exit::failed,
     output::{self, Row},
-    parse::{self, LabelOptions},
+    parse::LabelOptions,
 };
 
 #[derive(Debug, clap::Args)]
@@ -27,11 +24,8 @@ pub struct Create {
     /// Start the root disk from this image: a name, or sha256:DIGEST.
     #[arg(long)]
     image: Option<ImageRef>,
-    #[arg(long, value_enum)]
-    class: Option<ClassOption>,
-    /// Delete the VM after this time, such as 2h.
-    #[arg(long, value_parser = parse::duration)]
-    ttl: Option<Duration>,
+    #[command(flatten)]
+    end: EndOptions,
     #[command(flatten)]
     spec: SpecOptions,
     #[command(flatten)]
@@ -42,12 +36,6 @@ pub struct Create {
     /// Return as soon as a node has accepted the VM.
     #[arg(long)]
     no_wait: bool,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
-enum ClassOption {
-    Pet,
-    Sandbox,
 }
 
 /// Unlikely to be taken, and easy to type.
@@ -65,30 +53,31 @@ pub async fn create(app: &App, options: Create) -> anyhow::Result<()> {
         None => made_up_name("vm")?,
     };
     let mut spec = options.spec.spec(&name, options.image)?;
-    let class = options.class.map(|class| match class {
-        ClassOption::Pet => VmClass::Pet,
-        ClassOption::Sandbox => VmClass::Sandbox,
-    });
-    live_for(&mut spec, class, options.ttl);
-    if spec.class == VmClass::Sandbox && spec.ttl_seconds.is_none() {
-        return Err(usage("a sandbox needs --ttl"));
-    }
-    let project = options.project.unwrap_or_else(Name::default_project);
-    let client = app.client().await?;
-    if options.dry_run {
-        return plan(app, &client, PlanRequest { project, spec }).await;
-    }
+    options.end.add_to(&mut spec);
     let body = CreateVm {
         id: None,
         name,
-        project,
+        project: options.project.unwrap_or_else(Name::default_project),
         labels: options.labels.labels(),
         spec,
         // The client fills them in from the plan that it makes before it signs the request.
         pins: [].into(),
     };
+    send(app, body, options.dry_run, !options.no_wait).await
+}
+
+/// Creates the VM, or only shows where it would run.
+pub async fn send(app: &App, body: CreateVm, dry_run: bool, wait: bool) -> anyhow::Result<()> {
+    let client = app.client().await?;
+    if dry_run {
+        let request = PlanRequest {
+            project: body.project,
+            spec: body.spec,
+        };
+        return plan(app, &client, request).await;
+    }
     let created = client.call(&ops::VM_CREATE, NoPath {}, NoQuery {}, body);
-    created_vm(app, &client, created.await?, !options.no_wait).await
+    created_vm(app, &client, created.await?, wait).await
 }
 
 /// Waits for a new VM if asked, and prints it.

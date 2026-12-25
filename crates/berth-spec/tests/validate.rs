@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used)]
 
-use berth_spec::{VmSpec, resolve, spec_hash, validate};
+use berth_spec::{Asker, VmSpec, resolve, spec_hash, validate};
 use proptest::prelude::*;
 use serde_json::{Value, json};
 
@@ -27,7 +27,6 @@ fn good_specs_pass() {
     for spec in [
         json!({}),
         json!({
-            "class": "sandbox",
             "ttlSeconds": 600,
             "cpu": { "vcpus": 4, "model": "Skylake-Server-v5" },
             "disks": {
@@ -59,13 +58,8 @@ fn good_specs_pass() {
 fn each_rule_names_the_field_that_breaks_it() {
     let forward = |forwards: Value| json!({ "nics": { "lan": { "forwards": forwards } } });
     let cases = [
-        (json!({ "class": "sandbox" }), "ttlSeconds required"),
         (json!({ "ttlSeconds": 0 }), "ttlSeconds out_of_range"),
         (json!({ "ttlSeconds": u64::MAX }), "ttlSeconds out_of_range"),
-        (
-            json!({ "class": "sandbox", "ttlSeconds": 1, "autostart": { "enabled": true } }),
-            "autostart.enabled conflict",
-        ),
         (
             json!({ "runStrategy": "halted", "autostart": { "enabled": true } }),
             "autostart.enabled conflict",
@@ -235,14 +229,12 @@ fn counts_are_bounded() {
 #[test]
 fn every_problem_is_reported_at_once() {
     let found = problems(json!({
-        "class": "sandbox",
         "cpu": { "vcpus": 0 },
         "disks": { "data": { "source": "blank", "readOnly": true } },
     }));
     assert_eq!(
         found,
         [
-            "ttlSeconds required",
             "cpu.vcpus out_of_range",
             "disks.data.size required",
             "disks.data.readOnly conflict",
@@ -251,7 +243,7 @@ fn every_problem_is_reported_at_once() {
 }
 
 fn hash(spec: Value) -> berth_types::Blake3 {
-    spec_hash(&resolve(&parse(spec), &[]).unwrap().spec)
+    spec_hash(&resolve(&parse(spec), Asker::Person, &[]).unwrap().spec)
 }
 
 /// A change here means that every stored hash changes, and with it what drift detection reports.
@@ -259,7 +251,7 @@ fn hash(spec: Value) -> berth_types::Blake3 {
 fn the_hash_of_a_spec_is_stable() {
     assert_eq!(
         hash(json!({})).to_string(),
-        "61db00164125492abd26ff651303485c1628eea2ffedf5fc9e2d722e1ae3f136"
+        "c275c3ff8c0fb601df2cd32fe34caa8ce43a50af851942210e94b4a6ad4c8f62"
     );
 }
 
@@ -297,11 +289,11 @@ fn almost_a_spec() -> impl Strategy<Value = Value> {
         any::<u64>().prop_map(Value::from),
         "[a-z0-9:. \\-\n]{0,20}".prop_map(Value::from),
         Just(json!("blank")),
-        Just(json!("sandbox")),
+        Just(json!("delete")),
         Just(json!("host")),
     ];
     let key = prop::sample::select(vec![
-        "class",
+        "onExpire",
         "arch",
         "cpu",
         "vcpus",

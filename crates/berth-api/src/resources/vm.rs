@@ -1,7 +1,7 @@
 use std::{collections::BTreeMap, net::SocketAddrV4};
 
 use berth_fleet_core::Decision;
-use berth_spec::{AbiPin, DiskSource, DiskSpec, ImageRef, RunStrategy, VmClass, VmPhase, VmSpec};
+use berth_spec::{AbiPin, VmPhase, VmSpec};
 use berth_types::{
     Blake3, Generation, Incarnation, Labels, Name, NodeId, OperationId, Origins, Protocol, Sha256,
     UnixMillis, VmId,
@@ -123,6 +123,8 @@ berth_types::keyed_enum!(StopReason {
     Guest => "guest",
     GuestPanic => "guestPanic",
     Requested => "requested",
+    /// Its time was up.
+    Expired => "expired",
     /// Powered off after the graceful time ran out.
     Forced => "forced",
     OutOfMemory => "outOfMemory",
@@ -257,108 +259,11 @@ pub struct PlanReply {
     pub pins: BTreeMap<Name, Sha256>,
 }
 
-/// A disposable VM. [`sandbox_to_create`] says what it stands for.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct RunSandbox {
-    #[serde(default)]
-    pub id: Option<VmId>,
-    pub name: Name,
-    #[serde(default = "Name::default_project")]
-    pub project: Name,
-    #[serde(default)]
-    pub labels: Labels,
-    /// Becomes the disk `root`.
-    pub image: ImageRef,
-    pub ttl_seconds: u64,
-    /// Everything else. `class`, `ttlSeconds` and the source of `root` are set from the above.
-    #[serde(default)]
-    pub spec: VmSpec,
-    #[serde(default)]
-    pub pins: BTreeMap<Name, Sha256>,
-}
-
-/// The VM that a sandbox request asks for. Depends on nothing else, so every node that checks the
-/// signed request derives the same VM from it.
-pub fn sandbox_to_create(request: &RunSandbox) -> CreateVm {
-    let mut spec = request.spec.clone();
-    spec.class = VmClass::Sandbox;
-    spec.ttl_seconds = Some(request.ttl_seconds);
-    // A sandbox that shuts itself down is done.
-    if matches!(spec.run_strategy, None | Some(RunStrategy::Always)) {
-        spec.run_strategy = Some(RunStrategy::RerunOnFailure);
-    }
-    let source = DiskSource::Image(request.image.clone());
-    spec.disks
-        .entry(Name::root_disk())
-        .and_modify(|root| root.source = source.clone())
-        .or_insert_with(|| DiskSpec::new(source));
-    CreateVm {
-        id: request.id,
-        name: request.name.clone(),
-        project: request.project.clone(),
-        labels: request.labels.clone(),
-        spec,
-        pins: request.pins.clone(),
-    }
-}
-
 json_payload!(
     CloneVm,
     CreateVm,
     PatchVm,
     PlanReply,
     PlanRequest,
-    RunSandbox,
     VmCreated
 );
-
-#[cfg(test)]
-mod tests {
-    use berth_types::GiB;
-    use serde_json::json;
-
-    use super::*;
-
-    fn sandbox(request: serde_json::Value) -> CreateVm {
-        let request: RunSandbox = serde_json::from_value(request).unwrap();
-        let create = sandbox_to_create(&request);
-        assert_eq!(create, sandbox_to_create(&request));
-        assert_eq!(berth_spec::validate(&create.spec), Ok(()));
-        create
-    }
-
-    #[test]
-    fn a_sandbox_is_a_vm_that_ends() {
-        let create = sandbox(json!({
-            "name": "job-1", "project": "lab", "image": "debian-13", "ttlSeconds": 60,
-            "labels": { "job": "1" }, "spec": { "cpu": { "vcpus": 1 } },
-        }));
-        assert_eq!(create.id, None);
-        assert_eq!(create.project.as_str(), "lab");
-        assert_eq!(create.labels.0.len(), 1);
-        assert_eq!(create.spec.class, VmClass::Sandbox);
-        assert_eq!(create.spec.ttl_seconds, Some(60));
-        assert_eq!(create.spec.run_strategy, Some(RunStrategy::RerunOnFailure));
-        assert_eq!(create.spec.cpu.vcpus, Some(1));
-        let root = &create.spec.disks[&Name::root_disk()];
-        assert_eq!(root.source, DiskSource::Image("debian-13".parse().unwrap()));
-    }
-
-    #[test]
-    fn a_sandbox_can_shape_its_root_disk_but_not_replace_it() {
-        let create = sandbox(json!({
-            "name": "job-1", "image": "debian-13", "ttlSeconds": 60,
-            "spec": {
-                "class": "pet",
-                "runStrategy": "manual",
-                "disks": { "root": { "source": { "image": "other" }, "size": 20 } },
-            },
-        }));
-        let root = &create.spec.disks[&Name::root_disk()];
-        assert_eq!(root.source, DiskSource::Image("debian-13".parse().unwrap()));
-        assert_eq!(root.size, Some(GiB(20)));
-        assert_eq!(create.spec.class, VmClass::Sandbox);
-        assert_eq!(create.spec.run_strategy, Some(RunStrategy::Manual));
-    }
-}

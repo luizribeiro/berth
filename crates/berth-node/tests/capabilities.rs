@@ -3,7 +3,7 @@
 
 mod common;
 
-use berth_api::{AgentState, Condition, OpState, Problem, ProblemCode};
+use berth_api::{AgentState, Condition, OpState, Problem, ProblemCode, StopReason};
 use berth_caps::{Cap, CapSet};
 use berth_fleet_core::{RefusalClass, ReserveReply};
 use berth_privd_proto::{CoreRequest, HostRequest};
@@ -141,6 +141,15 @@ async fn a_vm_is_never_cut_off_without_a_word() {
     node.try_power(vm, PowerVerb::Stop, true).await.unwrap();
     // One that is down needs no power button.
     node.try_delete(vm, false).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_vm_whose_time_is_up_is_stopped_also_without_a_word() {
+    let (_world, node) = world_without([Cap::AcpiShutdown]).await;
+    let vm = id(&node.create("web", json!({ "ttlSeconds": 1 })).await);
+    node.settled(vm, VmPhase::Stopped).await;
+    let stopped = node.vm(vm).await.status.last_stop.unwrap();
+    assert_eq!(stopped.reason, StopReason::Expired);
 }
 
 #[tokio::test]

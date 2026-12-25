@@ -16,7 +16,6 @@ use crate::{
 impl CompleteSpec {
     pub fn needs(&self) -> Needs {
         let VmSpec {
-            class: _,
             arch,
             // What has a default is asked for below, where it has a value.
             cpu: CpuSpec { vcpus: _, model: _ },
@@ -38,7 +37,9 @@ impl CompleteSpec {
             },
             // Up to the host's service manager.
             autostart: _,
+            // What berthd does when the time of the VM is up.
             ttl_seconds: _,
+            on_expire: _,
             placement:
                 PlacementSpec {
                     target: _,
@@ -121,7 +122,6 @@ impl ResolvedVmSpec {
             vm: _,
             name: _,
             generation: _,
-            class: _,
             arch,
             vcpus,
             cpu_model,

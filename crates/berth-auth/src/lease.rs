@@ -723,7 +723,7 @@ mod tests {
         assert_eq!(code(&demand(), 2, NOW), DenyCode::NoGrant);
         assert_eq!(code(&demand(), 1, lease.not_after), DenyCode::Expired);
         type Change = fn(&mut Demand);
-        let more: [(&str, Change); 11] = [
+        let more: [(&str, Change); 10] = [
             ("vcpus", |d| d.vcpus += 1),
             ("memory", |d| d.memory.0 += 1),
             ("disk", |d| d.disk.0 += 1),
@@ -733,7 +733,6 @@ mod tests {
             ("storage", |d| drop(d.storage.replace(name("fast")))),
             ("hostForwards", |d| d.host_forwards += 1),
             ("exposes", |d| d.exposes = true),
-            ("sandbox", |d| d.sandbox = false),
             ("delegate", |d| d.delegate = Some(DelegateSpec::default())),
         ];
         for (field, change) in more {

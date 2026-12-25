@@ -3,10 +3,10 @@
 use std::{sync::Arc, time::Duration};
 
 use berth_api::{Applied, CloneVm, DesiredPower, EventAction, Problem, ProblemCode, Vm, VmCreated};
-use berth_auth::{OwnerChain, Permit, Privilege};
+use berth_auth::{OwnerChain, Permit, Privilege, Signed};
 use berth_caps::{CapSet, Granted};
 use berth_fleet_core::VmRecord;
-use berth_node_core::{Ledger, LedgerState};
+use berth_node_core::{HostPort, Ledger, LedgerError, LedgerState};
 use berth_ops::{Define, OwnVolume, VmOp};
 use berth_privd_proto::UnitState;
 use berth_service::{About, WriteOptions, projects::hear_of_project, settings};
@@ -64,10 +64,10 @@ fn hardware(spec: &VmSpec) -> [(&'static str, Value); 8] {
         cloud_init,
         stop,
         // berthd acts on these by itself, whatever the VM was started with.
-        class: _,
         run_strategy: _,
         autostart: _,
         ttl_seconds: _,
+        on_expire: _,
         placement:
             PlacementSpec {
                 target: _,
@@ -139,6 +139,14 @@ fn differences(from: &Value, to: &Value, path: String, paths: &mut Vec<String>) 
     }
 }
 
+/// What a VM has of a change that its host refused.
+fn kept_fields(old: &CompleteSpec, after: &CompleteSpec) -> Vec<String> {
+    let mut paths = Vec::new();
+    differences(&json!(old), &json!(after), String::new(), &mut paths);
+    let fields = paths.iter().map(|path| path.trim_start_matches('.'));
+    fields.map(str::to_owned).collect()
+}
+
 /// What cannot change without making another VM of it.
 fn check_fixed(from: &Definition, to: &CompleteSpec) -> Result<(), Problem> {
     let old = &from.spec;
@@ -153,7 +161,6 @@ fn check_fixed(from: &Definition, to: &CompleteSpec) -> Result<(), Problem> {
         }
     };
     let never = "cannot change after the VM was made";
-    fixed("class".into(), old.class == to.class, never);
     fixed("arch".into(), old.arch == to.arch, never);
     fixed("delegate".into(), old.delegate == to.delegate, never);
     for (name, disk) in &to.disks {
@@ -172,6 +179,30 @@ fn check_fixed(from: &Definition, to: &CompleteSpec) -> Result<(), Problem> {
         return Ok(());
     }
     Err(Problem::unprocessable(fields))
+}
+
+/// The home node set aside what a guest may have for the VM, and gives it to others once that is
+/// over. So no change lets the VM exist for longer, whoever makes it.
+fn check_lease(row: &VmRow, new: &CompleteSpec) -> Result<(), Problem> {
+    let evidence = row.evidence.as_ref();
+    let Some(lease) = evidence.and_then(|evidence| evidence.lease.as_ref()) else {
+        return Ok(());
+    };
+    let (old, new) = (row.spec().deleted_after(), new.deleted_after());
+    let most = match lease.peek_unverified() {
+        Ok(lease) => lease.demand.ttl_seconds,
+        Err(_) => old,
+    };
+    let fits = most.is_none_or(|most| new.is_some_and(|new| new <= most));
+    if fits || new == old {
+        return Ok(());
+    }
+    let most = most.unwrap_or_default();
+    let detail = format!(
+        "a guest made this VM, and its grant lets the VM exist for {most} seconds; \
+         a clone of the VM can stay"
+    );
+    Err(Problem::new(ProblemCode::Forbidden, detail))
 }
 
 impl Node {
@@ -204,9 +235,13 @@ impl Node {
         } else {
             row.manager = options.manager.clone().or(row.manager);
             row.labels = labels.unwrap_or(row.labels);
-            let completed = settings::changed(&old.definition.completed(), change)?;
+            let completed =
+                settings::changed(&old.definition.completed(), change, Some(&old.chain))?;
             if !completed.spec.same_credentials(old.spec()) {
                 permit.require_also(Privilege::VmCredentials)?;
+            }
+            if let Some(privilege) = settings::needed_for_end(old.spec(), &completed.spec) {
+                permit.require_also(privilege)?;
             }
             if completed.spec == *old.spec() {
                 row.definition.origins = completed.origins;
@@ -256,7 +291,7 @@ impl Node {
         };
         let (version, now) = (stored.version, self.deps.clock.now());
         let begun = if let Some(op) = op {
-            let before = Some(Before::of(old));
+            let before = Some(self.before(old, &row.definition)?);
             let node = self.clone();
             let begun = self.begin(vm, Some(version), move |stored| {
                 node.hold_more(&mut node.state().ledger, &mut row)?;
@@ -282,7 +317,16 @@ impl Node {
         if let Some(begun) = begun {
             let patience = Duration::from_millis(PATIENCE.0);
             let _ = tokio::time::timeout(patience, begun.done).await;
-            if let Some(problem) = self.failure(begun.operation.id).await? {
+            if let Some(mut problem) = self.failure(begun.operation.id).await? {
+                // Somebody may have deleted the VM since, which is not why this failed.
+                let now = self.row(vm).await.ok();
+                let kept = now.map(|now| kept_fields(old.spec(), now.record.spec()));
+                let kept = kept.unwrap_or_default();
+                if !kept.is_empty() {
+                    let kept = format!("the VM has this of the change: {}", kept.join(", "));
+                    let hint = problem.hint.into_iter().chain([kept]);
+                    problem.hint = Some(hint.collect::<Vec<_>>().join("; "));
+                }
                 return Err(problem);
             }
         }
@@ -291,11 +335,37 @@ impl Node {
         Ok(Applied { changed, object })
     }
 
-    /// Takes what the new definition needs from the ledger.
+    /// Takes what the VM needs from the ledger, before a new definition counts on it.
     fn hold_more(&self, ledger: &mut Ledger, row: &mut VmRow) -> Result<(), Problem> {
+        let ports = self.resize(ledger, row).map_err(no_capacity)?;
+        row.definition.forwards = addresses(&ports);
+        Ok(())
+    }
+
+    /// A VM that has to claim its CPUs and memory gets them if they are free. If not, it can still be
+    /// changed: its owner may want it to need less, or to delete it.
+    pub fn resize(
+        &self,
+        ledger: &mut Ledger,
+        row: &mut VmRow,
+    ) -> Result<Vec<HostPort>, LedgerError> {
         let now = self.deps.clock.monotonic();
-        let ports = ledger.resize(&row.id, &row.demand(), now);
-        row.definition.forwards = addresses(&ports.map_err(no_capacity)?);
+        if row.must_claim && !row.is_over(self.deps.clock.now()) {
+            row.must_claim = false;
+            if let Ok(ports) = ledger.resize(&row.id, &row.demand(), now) {
+                return Ok(ports);
+            }
+            row.must_claim = true;
+        }
+        ledger.resize(&row.id, &row.demand(), now)
+    }
+
+    /// For a VM that is about to start with its definition.
+    pub fn hold_all(&self, row: &mut VmRow) -> Result<(), Problem> {
+        if row.must_claim {
+            row.must_claim = false;
+            self.hold_more(&mut self.state().ledger, row)?;
+        }
         Ok(())
     }
 
@@ -322,7 +392,13 @@ impl Node {
             let earlier = earlier.filter(|earlier| earlier.launch == unit.generation);
             earlier.or_else(|| (unit.generation == old.launch).then(|| RunningAs::of(&old)))
         });
-        let expires = spec.ttl_seconds != old.spec.ttl_seconds;
+        // The field that would have to be another one if the time of the VM is over already.
+        let new_end = if spec.ttl_seconds != old.spec.ttl_seconds {
+            Some("ttlSeconds")
+        } else {
+            (spec.on_expire() != old.spec.on_expire()).then_some("onExpire")
+        };
+        check_lease(row, spec)?;
         let volumes = self.existing_volumes(spec, &row.project, Some(row.id));
         let volumes = volumes.await?;
         let pins = old.pins.clone();
@@ -368,27 +444,38 @@ impl Node {
         row.drop.retain(|own| !is_known(own));
         row.running = running;
         row.definition = next;
-        if expires
-            && row
-                .expires_at()
-                .is_some_and(|end| end <= self.deps.clock.now())
+        if let Some(field) = new_end
+            && row.is_over(self.deps.clock.now())
         {
-            return Err(unprocessable(
-                "ttlSeconds",
-                code::OUT_OF_RANGE,
-                "the VM is older than that",
-            ));
+            return Err(unprocessable(field, code::OUT_OF_RANGE, row.time_is_over()));
         }
+        row.signed = self.signed_with(row, row.spec())?;
+        Ok(())
+    }
 
+    fn signed_with(&self, row: &VmRow, spec: &CompleteSpec) -> Result<Signed<VmRecord>, Problem> {
         let record = row.signed.peek_unverified()?;
-        row.signed = sign(
+        let spec_hash = recorded_hash(&row.digest_key, spec);
+        sign(
             self,
             &VmRecord {
-                spec_hash: recorded_hash(&row.digest_key, row.spec()),
+                spec_hash,
                 ..record
             },
-        )?;
-        Ok(())
+        )
+    }
+
+    /// What the VM is if the host does not get its new definition.
+    fn before(&self, old: &VmRow, new: &Definition) -> Result<Before, Problem> {
+        let mut before = Before::of(old);
+        let kept = settings::after_failure(&old.definition.completed(), &new.completed());
+        if kept.spec != *old.spec() {
+            before.signed = self.signed_with(old, &kept.spec)?;
+            before.definition.generation = new.generation;
+        }
+        before.definition.spec = kept.spec;
+        before.definition.origins = kept.origins;
+        Ok(before)
     }
 
     /// Copies a VM that is stopped. The copy has an identity of its own and none of the grants, and

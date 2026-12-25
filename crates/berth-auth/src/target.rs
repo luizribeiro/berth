@@ -24,13 +24,6 @@ berth_types::keyed_enum!(TargetKind {
     System => "system",
 });
 
-/// The class of a VM, as far as authorization cares.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum VmClassTag {
-    Pet,
-    Sandbox,
-}
-
 /// Which object a request is about, when its path does not say.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ObjectRef {
@@ -58,7 +51,8 @@ pub struct Target {
     pub vm: Option<VmId>,
     /// The VM's current run.
     pub incarnation: Option<Incarnation>,
-    pub class: Option<VmClassTag>,
+    /// The VM is deleted at its end.
+    pub temporary: bool,
     pub chain: Option<OwnerChain>,
     pub managed_by: Option<Name>,
 }
@@ -74,7 +68,7 @@ impl Target {
             node: None,
             vm: None,
             incarnation: None,
-            class: None,
+            temporary: false,
             chain: None,
             managed_by: None,
         }
@@ -256,13 +250,13 @@ impl Target {
         vm: VmId,
         node: NodeId,
         incarnation: Option<Incarnation>,
-        class: VmClassTag,
+        temporary: bool,
     ) -> Self {
         Self {
             node: Some(node),
             vm: Some(vm),
             incarnation,
-            class: Some(class),
+            temporary,
             ..Self::new(TargetKind::Workload, ScopePath::Vm(vm))
         }
     }

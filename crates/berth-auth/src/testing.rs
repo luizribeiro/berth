@@ -317,7 +317,6 @@ pub fn demand() -> Demand {
         host_forwards: 0,
         exposes: false,
         nodes: vec![node(1)],
-        sandbox: true,
         delegate: None,
     }
 }

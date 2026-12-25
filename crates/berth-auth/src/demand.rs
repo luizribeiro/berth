@@ -27,6 +27,8 @@ pub struct Demand {
     pub vcpus: u16,
     pub memory: MiB,
     pub disk: GiB,
+    /// When the VM will be deleted. None if it stays, also if it is stopped at its end, because its
+    /// disks stay as well.
     pub ttl_seconds: Option<u64>,
     /// The digest that each named image had when the request was made.
     pub images: BTreeMap<Name, Sha256>,
@@ -38,7 +40,6 @@ pub struct Demand {
     pub exposes: bool,
     /// The nodes that may run the VM.
     pub nodes: Vec<NodeId>,
-    pub sandbox: bool,
     pub delegate: Option<DelegateSpec>,
 }
 
@@ -66,7 +67,15 @@ impl Demand {
         within(self.memory <= ceilings.vm_memory, "vmMemory")?;
         within(self.disk <= ceilings.vm_disk, "vmDisk")?;
         match self.ttl_seconds {
-            None => within(ceilings.persistent, "persistent")?,
+            None if !ceilings.persistent => {
+                let field = "persistent".to_owned();
+                return Err(Denied::new(
+                    DenyCode::CeilingExceeded { field },
+                    "this grant only allows VMs that are deleted at their end; set onExpire to \
+                     delete",
+                ));
+            }
+            None => {}
             Some(ttl) => within(ttl <= ceilings.max_ttl_seconds, "maxTtlSeconds")?,
         }
         let known_image = |(image, digest): (&Name, &Sha256)| {
@@ -126,7 +135,6 @@ impl Demand {
             (self.storage.is_subset(&leased.storage), "storage"),
             (self.host_forwards <= leased.host_forwards, "hostForwards"),
             (!self.exposes, "exposes"),
-            (self.sandbox == leased.sandbox, "sandbox"),
             (delegate_fits, "delegate"),
         ];
         fits.iter().find(|(ok, _)| !ok).map(|(_, field)| *field)

@@ -197,7 +197,7 @@ fn other(op: &str) -> Value {
         "vm.start" | "vm.stop" | "vm.restart" | "vm.reset" | "vm.delete" | "operation.get" => {
             operation("succeeded")
         }
-        "vm.create" | "vm.clone" | "sandbox.run" => {
+        "vm.create" | "vm.clone" => {
             json!({ "vm": vm(), "operation": operation("succeeded") })
         }
         "vm.unlock" => vm(),

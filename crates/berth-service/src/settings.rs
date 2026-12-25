@@ -2,18 +2,79 @@
 //! decide about the same one.
 
 use berth_api::{Problem, Vm};
-use berth_spec::{CompleteSpec, Completed, SpecChange, VmSpec, resolve, rewrite};
+use berth_auth::{AuthContext, OwnerChain, Principal, Privilege, grant_of};
+use berth_spec::{Asker, CompleteSpec, Completed, SpecChange, VmSpec, resolve, rewrite};
+use berth_types::OnExpire;
 
 use crate::WriteOptions;
 
 /// The spec of a new VM with everything that nobody said.
-pub fn complete(asked: &VmSpec) -> Result<Completed, Problem> {
-    resolve(asked, &[]).map_err(Problem::unprocessable)
+pub fn complete(asked: &VmSpec, asker: Asker) -> Result<Completed, Problem> {
+    resolve(asked, asker, &[]).map_err(Problem::unprocessable)
 }
 
-/// The spec that a VM would have after a change.
-pub fn changed(stored: &Completed, change: SpecChange<'_>) -> Result<Completed, Problem> {
-    rewrite(stored, change, &[]).map_err(Problem::unprocessable)
+/// The same for whoever asks. For a guest, the grant is the one that its home node will find.
+pub fn complete_for(
+    context: &AuthContext<'_>,
+    by: &Principal,
+    asked: &VmSpec,
+) -> Result<Completed, Problem> {
+    let Principal::Workload(who) = by else {
+        return complete(asked, Asker::Person);
+    };
+    let grant = grant_of(context, who, None).ok();
+    // Without a grant the create is refused for that.
+    let most = grant.map(|(_, grant)| grant.entry.spec.ceilings.max_ttl_seconds);
+    let asker = Asker::Guest {
+        max_ttl_seconds: most.unwrap_or(u64::MAX),
+    };
+    complete(asked, asker)
+}
+
+/// What a change needs because of the end that it gives the VM, besides the right to change it.
+/// Whoever brings the end closer does what they could also do at once.
+pub fn needed_for_end(old: &CompleteSpec, new: &CompleteSpec) -> Option<Privilege> {
+    let end = |spec: &CompleteSpec| spec.ttl_seconds.map(|after| (after, spec.on_expire()));
+    let after = new.ttl_seconds?;
+    let is_later = |old: u64| old <= after;
+    match (new.on_expire(), end(old)) {
+        (OnExpire::Delete, Some((old, OnExpire::Delete))) if is_later(old) => None,
+        (OnExpire::Delete, _) => Some(Privilege::VmDelete),
+        (_, Some((old, _))) if is_later(old) => None,
+        _ => Some(Privilege::VmPower),
+    }
+}
+
+/// The spec of a VM after a change that its host could not carry out. How the VM ends concerns no
+/// host, and whoever heard that the VM lives longer relies on it. What would end the VM sooner is
+/// taken back with everything else: its owner may think that nothing happened. A deletion that
+/// became a stop stays one also if it comes sooner, because nothing of the VM is lost with it.
+pub fn after_failure(old: &Completed, new: &Completed) -> Completed {
+    let mut after = old.clone();
+    let is_spared = old.spec.deleted_after().is_some() && new.spec.deleted_after().is_none();
+    let is_later = is_spared || needed_for_end(&old.spec, &new.spec).is_none();
+    if is_later {
+        after.take_end(new);
+    }
+    after
+}
+
+/// The spec that a VM would have after a change, whoever makes the change.
+pub fn changed(
+    stored: &Completed,
+    change: SpecChange<'_>,
+    owner: Option<&OwnerChain>,
+) -> Result<Completed, Problem> {
+    let is_child = owner.is_some_and(|owner| owner.links().len() > 1);
+    let asker = if is_child {
+        // Whoever gives a child another end has to say when it comes, so nothing is cut.
+        Asker::Guest {
+            max_ttl_seconds: u64::MAX,
+        }
+    } else {
+        Asker::Person
+    };
+    rewrite(stored, change, asker, &[]).map_err(Problem::unprocessable)
 }
 
 /// What a whole new spec means. A manager writes what its manifest says and nothing that it read, so
@@ -33,4 +94,51 @@ pub fn of_vm(vm: &Vm) -> Result<Completed, Problem> {
         spec: spec.map_err(|error| Problem::unprocessable(vec![error]))?,
         origins: vm.status.origins.clone(),
     })
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    /// Every end that somebody can choose.
+    fn ends() -> Vec<Completed> {
+        let mut ends = Vec::new();
+        for (end, after) in [
+            ("stop", None),
+            ("stop", Some(60)),
+            ("stop", Some(3600)),
+            ("delete", Some(60)),
+            ("delete", Some(3600)),
+            ("delete", None),
+        ] {
+            let spec = json!({ "onExpire": end, "ttlSeconds": after });
+            let spec = serde_json::from_value(spec).unwrap();
+            ends.push(resolve(&spec, Asker::Person, &[]).unwrap());
+        }
+        ends
+    }
+
+    #[test]
+    fn a_failed_change_ends_no_vm_sooner_than_anybody_was_told() {
+        let deleted = |vm: &Completed| vm.spec.deleted_after().unwrap_or(u64::MAX);
+        let ends = ends();
+        for (old, new) in ends
+            .iter()
+            .flat_map(|old| ends.iter().map(move |new| (old, new)))
+        {
+            let after = after_failure(old, new);
+            let context = format!("{old:?}, {new:?}, {after:?}");
+            assert_eq!(deleted(&after), deleted(old).max(deleted(new)), "{context}");
+            // Still a VM that somebody could have asked for.
+            let valid = resolve(&after.spec, Asker::Person, &[]);
+            assert_eq!(valid.unwrap().spec, after.spec, "{context}");
+            if deleted(old) == deleted(new) {
+                let stopped = |vm: &Completed| vm.spec.ttl_seconds.unwrap_or(u64::MAX);
+                assert_eq!(stopped(&after), stopped(old).max(stopped(new)), "{context}");
+            }
+        }
+    }
 }

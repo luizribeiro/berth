@@ -1,10 +1,8 @@
 use std::collections::BTreeMap;
 
 use berth_api::{
-    CreateVm, NoPath, NoQuery, OpScope, Operation, PlanReply, PlanRequest, Problem, RunSandbox,
-    VmCreated,
-    ops::{OPERATION_GET, PLACEMENT_PLAN, SANDBOX_RUN, VM_CREATE},
-    sandbox_to_create,
+    CreateVm, NoPath, NoQuery, OpScope, Operation, PlanReply, PlanRequest, Problem, VmCreated,
+    ops::{OPERATION_GET, PLACEMENT_PLAN, VM_CREATE},
 };
 use berth_auth::Signed;
 use berth_fleet_core::VmRecord;
@@ -18,11 +16,8 @@ use crate::{
     route::Learned,
 };
 
-/// The body of an operation that places a VM.
-pub(crate) enum Placed {
-    Vm(CreateVm),
-    Sandbox(RunSandbox),
-}
+/// The body of the operation that places a VM.
+pub(crate) struct Placed(CreateVm);
 
 impl Placed {
     pub(crate) fn of(draft: &Draft) -> Result<Self, ClientError> {
@@ -30,45 +25,35 @@ impl Placed {
             return Err(ClientError::Reply("placement needs a document".into()));
         };
         let id = draft.spec.id;
-        if id == VM_CREATE.spec.id {
-            parse(json).map(Self::Vm)
-        } else if id == SANDBOX_RUN.spec.id {
-            parse(json).map(Self::Sandbox)
-        } else {
-            Err(Problem::not_implemented(&format!("placement for {id}")).into())
+        if id != VM_CREATE.spec.id {
+            return Err(Problem::not_implemented(&format!("placement for {id}")).into());
         }
+        parse(json).map(Self)
     }
 
     pub(crate) fn plan(&self) -> Result<Draft, ClientError> {
-        let CreateVm { project, spec, .. } = match self {
-            Self::Vm(create) => create.clone(),
-            Self::Sandbox(run) => sandbox_to_create(run),
-        };
-        let content = Content::json(&PlanRequest { project, spec })?;
+        let content = Content::json(&PlanRequest {
+            project: self.0.project.clone(),
+            spec: self.0.spec.clone(),
+        })?;
         Draft::new(&PLACEMENT_PLAN, &NoPath {}, &NoQuery {}, content)
     }
 
     /// Fixes which image each name means. With `mint` it also fixes the VM's id, so that the
     /// request can be repeated without making a second VM.
     pub(crate) fn pinned(
-        mut self,
+        self,
         images: BTreeMap<Name, Sha256>,
         mint: bool,
     ) -> Result<Content, ClientError> {
-        let (id, pins) = match &mut self {
-            Self::Vm(create) => (&mut create.id, &mut create.pins),
-            Self::Sandbox(run) => (&mut run.id, &mut run.pins),
-        };
+        let Self(mut create) = self;
         if mint {
-            id.get_or_insert_with(|| VmId::new(now(), rand::random()));
+            (create.id).get_or_insert_with(|| VmId::new(now(), rand::random()));
         }
         for (name, digest) in images {
-            pins.entry(name).or_insert(digest);
+            create.pins.entry(name).or_insert(digest);
         }
-        match &self {
-            Self::Vm(create) => Content::json(create),
-            Self::Sandbox(run) => Content::json(run),
-        }
+        Content::json(&create)
     }
 }
 

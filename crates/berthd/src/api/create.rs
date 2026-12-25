@@ -3,8 +3,7 @@
 use std::collections::BTreeMap;
 
 use berth_api::{
-    CreateVm, NoPath, NoQuery, PlanReply, PlanRequest, Problem, ProblemCode, RunSandbox, Validate,
-    VmCreated, ops, sandbox_to_create,
+    CreateVm, NoPath, NoQuery, PlanReply, PlanRequest, Problem, ProblemCode, VmCreated, ops,
 };
 use berth_auth::{
     BodyDigest, Denied, DenyCode, Lease, MAX_PROOF_LIFETIME, NodeCeiling, Permit, Privilege,
@@ -12,74 +11,18 @@ use berth_auth::{
 };
 use berth_fleet_core::CallerEvidence;
 use berth_service::{Ask, Needs, UNKNOWN_IMAGE, projects::unknown, settings};
-use berth_spec::{CompleteSpec, DiskSource, ImageRef, PlacementTarget, VmSpec};
+use berth_spec::{CompleteSpec, Completed, DiskSource, ImageRef, PlacementTarget, VmSpec};
 use berth_types::{Blake3, GiB, Labels, Name, NodeId, Sha256, UnixMillis, VmId, VolumeRef};
 
 use super::{
     call::{Also, Call, validated},
     routes::{Routes, invalid},
-    vms::redacted,
+    vms::{internal, redacted},
 };
 
 pub fn add(routes: &mut Routes) {
-    routes.add(&ops::VM_CREATE, |call, _, _, create| {
-        place(call, Wanted::Vm(create))
-    });
-    routes.add(&ops::SANDBOX_RUN, |call, _, _, run| {
-        place(call, Wanted::Sandbox(run))
-    });
+    routes.add(&ops::VM_CREATE, |call, _, _, create| place(call, create));
     routes.add(&ops::PLACEMENT_PLAN, plan);
-}
-
-/// The document that a caller signs, which is also what the node that runs the VM reads.
-enum Wanted {
-    Vm(CreateVm),
-    Sandbox(RunSandbox),
-}
-
-impl Wanted {
-    fn validate(&self) -> Result<(), Problem> {
-        fn check(body: &impl Validate) -> Result<(), Problem> {
-            validated(body)
-        }
-        match self {
-            Self::Vm(create) => check(create),
-            Self::Sandbox(run) => check(run),
-        }
-    }
-
-    fn create(&self) -> CreateVm {
-        match self {
-            Self::Vm(create) => create.clone(),
-            Self::Sandbox(run) => sandbox_to_create(run),
-        }
-    }
-
-    fn set_id(&mut self, vm: VmId) {
-        match self {
-            Self::Vm(create) => create.id = Some(vm),
-            Self::Sandbox(run) => run.id = Some(vm),
-        }
-    }
-
-    /// Fixes what the names of images mean, except for those that the caller fixed.
-    fn pin(&mut self, images: &BTreeMap<Name, Sha256>) {
-        let pins = match self {
-            Self::Vm(create) => &mut create.pins,
-            Self::Sandbox(run) => &mut run.pins,
-        };
-        for (name, digest) in images {
-            pins.entry(name.clone()).or_insert(*digest);
-        }
-    }
-
-    fn body(&self) -> Result<Vec<u8>, Problem> {
-        let body = match self {
-            Self::Vm(create) => serde_json::to_vec(create),
-            Self::Sandbox(run) => serde_json::to_vec(run),
-        };
-        body.map_err(|error| Problem::new(ProblemCode::Internal, error.to_string()))
-    }
 }
 
 impl Call {
@@ -187,6 +130,11 @@ impl Call {
         Ok(allowed.is_some_and(|allowed| spec.image_names().all(|name| allowed.contains(name))))
     }
 
+    fn completed(&self, spec: &VmSpec) -> Result<Completed, Problem> {
+        let roster = self.roster()?;
+        settings::complete_for(&self.context(&roster), self.principal()?, spec)
+    }
+
     /// Asks where the VM could run and what its images mean. That needs no more than the create
     /// itself, but it is an operation of its own.
     async fn plan_for(&self, create: &CreateVm) -> Result<PlanReply, Problem> {
@@ -194,7 +142,7 @@ impl Call {
         for (name, digest) in self.known_pins(&create.spec)? {
             unpinned.pins.entry(name).or_insert(digest);
         }
-        let completed = settings::complete(&create.spec)?;
+        let completed = self.completed(&create.spec)?;
         let candidates = self.eligible(&create.spec)?;
         let needs = self.needs(&unpinned, &completed.spec, &candidates).await?;
         let target = Target::new_vm(create.project.clone(), self.me());
@@ -259,9 +207,9 @@ impl Call {
     }
 }
 
-async fn place(call: Call, wanted: Wanted) -> Result<VmCreated, Problem> {
-    wanted.validate()?;
-    let target = Target::new_vm(wanted.create().project, call.me());
+async fn place(call: Call, create: CreateVm) -> Result<VmCreated, Problem> {
+    validated(&create)?;
+    let target = Target::new_vm(create.project.clone(), call.me());
     let guest = call.guest()?.cloned();
     if guest.is_none() {
         call.screen(&target).await?;
@@ -272,8 +220,8 @@ async fn place(call: Call, wanted: Wanted) -> Result<VmCreated, Problem> {
         return Err(invalid("a guest cannot be a manager"));
     }
     match &call.caller()?.allows {
-        Some(allows) => place_signed(&call, &wanted, allows, &target).await,
-        None => place_unsigned(&call, wanted, guest.as_ref(), &target).await,
+        Some(allows) => place_signed(&call, create, allows, &target).await,
+        None => place_unsigned(&call, create, guest.as_ref(), &target).await,
     }
 }
 
@@ -333,18 +281,17 @@ impl Call {
 /// The signature covers the body as it came, so nothing in it can be filled in here.
 async fn place_signed(
     call: &Call,
-    wanted: &Wanted,
+    create: CreateVm,
     allows: &RequestTarget,
     target: &Target,
 ) -> Result<VmCreated, Problem> {
-    let create = wanted.create();
     if create.id.is_none() {
         return Err(invalid("a signed create has to choose the id of the VM"));
     }
     let RequestTarget::Place { nodes, .. } = allows else {
         return Err(invalid("the proof names no nodes that may run the VM"));
     };
-    let completed = settings::complete(&create.spec)?;
+    let completed = call.completed(&create.spec)?;
     let needs = call.needs(&create, &completed.spec, nodes).await?;
     let permit = call.permit(target, Also::needs(&needs)).await?;
     let evidence = call.evidence(&call.body, nodes.clone(), None)?;
@@ -355,11 +302,10 @@ async fn place_signed(
 /// This node signs for the caller, so it also does what a client would do first.
 async fn place_unsigned(
     call: &Call,
-    mut wanted: Wanted,
+    mut create: CreateVm,
     guest: Option<&WorkloadId>,
     target: &Target,
 ) -> Result<VmCreated, Problem> {
-    let create = wanted.create();
     if guest.is_some() && create.id.is_some() {
         return Err(invalid("a guest cannot choose the id of a VM"));
     }
@@ -368,29 +314,29 @@ async fn place_unsigned(
         return Err(Problem::no_candidate(&plan.decision));
     }
     let candidates: Vec<_> = plan.decision.chosen.iter().map(|node| node.node).collect();
-    wanted.pin(&plan.pins);
-    let completed = settings::complete(&create.spec)?;
-    let create = wanted.create();
+    // The caller may have fixed some of them.
+    for (name, digest) in &plan.pins {
+        create.pins.entry(name.clone()).or_insert(*digest);
+    }
+    let completed = call.completed(&create.spec)?;
     let needs = call.needs(&create, &completed.spec, &candidates).await?;
     let permit = call.permit(target, Also::needs(&needs)).await?;
     let late = &call.deps().late;
     let lease = match guest {
         Some(who) => {
             let lease = late.workload()?.lease(who, None, &needs.demand).await?;
-            wanted.set_id(lease.peek_unverified()?.child);
+            create.id = Some(lease.peek_unverified()?.child);
             Some(lease)
         }
         None => {
-            if create.id.is_none() {
-                let now = call.deps().clock.now();
-                wanted.set_id(VmId::new(now, rand::random()));
-            }
+            let now = call.deps().clock.now();
+            (create.id).get_or_insert_with(|| VmId::new(now, rand::random()));
             None
         }
     };
-    let body = wanted.body()?;
+    let body = serde_json::to_vec(&create).map_err(internal)?;
     let evidence = call.evidence(&body, candidates, lease)?;
-    call.create(&permit, wanted.create(), body, evidence).await
+    call.create(&permit, create, body, evidence).await
 }
 
 async fn plan(

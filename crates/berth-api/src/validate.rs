@@ -8,12 +8,11 @@ use berth_auth::{
     UserSpec,
 };
 use berth_spec::{FieldError, Issues, VmSpec, code};
-use berth_types::{GiB, Labels, Name};
+use berth_types::{GiB, Labels, Name, OnExpire};
 
 use crate::{
     CloneVm, CreateVm, ImageSpec, Manifest, ManifestImageSource, NodeSettings, NodeSpec, PatchVm,
-    PlanRequest, PutKey, PutRequest, RelaySpec, RelayTls, RunSandbox, StoragePoolSpec, VolumeSpec,
-    sandbox_to_create,
+    PlanRequest, PutKey, PutRequest, RelaySpec, RelayTls, StoragePoolSpec, VolumeSpec,
 };
 
 const MAX_TEXT: usize = 1024;
@@ -111,13 +110,6 @@ validate! {
         labels(issues, &create.labels);
         prefixed(issues, "spec", create.spec.validate());
         pins(issues, &create.spec, create.pins.keys());
-    }
-
-    RunSandbox: |run, issues| {
-        labels(issues, &run.labels);
-        let create = sandbox_to_create(run);
-        prefixed(issues, "spec", create.spec.validate());
-        pins(issues, &create.spec, run.pins.keys());
     }
 
     PatchVm: |patch, issues| {
@@ -218,6 +210,12 @@ validate! {
             projects, users, groups, roles, acl, tokens, devices, relays, nodes, grants,
             storage_pools, volumes, vms
         );
+        for (name, vm) in &manifest.vms {
+            if vm.spec.on_expire == Some(OnExpire::Delete) {
+                let message = "the next look at the manifest would make the VM again";
+                issues.add(format!("vms.{name}.spec.onExpire"), code::CONFLICT, message);
+            }
+        }
         if let Some(settings) = &manifest.node_settings {
             prefixed(issues, "nodeSettings", settings.validate());
         }
@@ -315,21 +313,6 @@ mod tests {
     }
 
     #[test]
-    fn a_sandbox_is_checked_as_the_vm_it_becomes() {
-        let run = |ttl: u64, pin: &str| {
-            json!({
-                "name": "job", "image": "debian", "ttlSeconds": ttl,
-                "pins": { pin: "0".repeat(64) },
-            })
-        };
-        assert_eq!(problems::<RunSandbox>(run(60, "debian")), NONE);
-        assert_eq!(
-            problems::<RunSandbox>(run(0, "other")),
-            ["spec.ttlSeconds out_of_range", "pins.other invalid"]
-        );
-    }
-
-    #[test]
     fn urls_are_http_without_credentials() {
         let image = |url: &str| json!({ "url": url, "sha256": "0".repeat(64), "format": "raw" });
         for good in ["https://example.net/x.img", "http://192.0.2.1:8080/a?b=c"] {
@@ -389,7 +372,10 @@ mod tests {
         let manifest = json!({
             "version": 2,
             "storagePools": { "fast": { "spec": { "path": "fast" } } },
-            "vms": { "web": { "spec": { "memory": { "mib": 1 } } } },
+            "vms": {
+                "job": { "spec": { "onExpire": "delete" } },
+                "web": { "spec": { "memory": { "mib": 1 } } },
+            },
             "images": {
                 "a": { "source": { "url": "https://example.net/a" }, "format": "raw" },
                 "b": { "source": { "file": "b.img" }, "format": "raw" },
@@ -402,6 +388,7 @@ mod tests {
                 "version unsupported",
                 "storagePools.fast.spec.path invalid",
                 "vms.web.spec.memory.mib out_of_range",
+                "vms.job.spec.onExpire conflict",
                 "nodeSettings.relay.url invalid",
                 "images.a.sha256 required",
                 "images.b.source.file invalid",
