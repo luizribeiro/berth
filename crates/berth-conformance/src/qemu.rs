@@ -25,7 +25,9 @@ use berth_privd_proto::{
 };
 use berth_spec::{GuestAbi, ResolvedVmSpec};
 use berth_translate::{EndpointInfo, InProcess, campaign::Campaign};
-use berth_types::{Epoch, Incarnation, Millis, Name, PciAddr, Sha256, UnixMillis, VmId};
+use berth_types::{
+    Epoch, ImageFormat, Incarnation, Millis, Name, PciAddr, Sha256, UnixMillis, VmId,
+};
 use berth_vmm_proto::Hosting;
 
 pub use self::{cases::catalogue, process::Running};
@@ -119,8 +121,12 @@ impl QemuBench {
         let image = guest::image(address(&abi, "pvpanic")?, bridge);
         let mut digest = Sha256::of(b"");
         for disk in &shape.disks {
-            if let Disk::Guest(format) = disk {
-                digest = host.admit(&pool, &image, *format)?;
+            match disk {
+                Disk::Guest(format) => digest = host.admit(&pool, &image, *format)?,
+                Disk::Stranger => {
+                    host.admit(&pool, &guest::stranger(), ImageFormat::Raw)?;
+                }
+                Disk::Blank | Disk::ReadOnly => {}
             }
         }
         let spec = resolve(digest);

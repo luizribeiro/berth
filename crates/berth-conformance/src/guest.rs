@@ -203,16 +203,7 @@ fn code(pvpanic: PciAddr, bridge: PciAddr) -> Vec<u8> {
     code.label("virtualization");
     virtualization(&mut code);
 
-    code.label("put");
-    code.op("push rax", &[0x50]);
-    code.port(port::COM1_STATUS);
-    code.label("full");
-    code.op("in al, dx; test al, 0x20", &[0xec, 0xa8, 0x20]);
-    code.to("jz full", &[0x0f, 0x84], "full");
-    code.op("pop rax", &[0x58]);
-    code.port(port::COM1);
-    code.op("out dx, al; ret", &[0xee, 0xc3]);
-
+    put_byte(&mut code);
     code.label("greeting");
     code.bytes.extend(GREETING.bytes().chain([0]));
     code.label("name");
@@ -227,6 +218,19 @@ fn code(pvpanic: PciAddr, bridge: PciAddr) -> Vec<u8> {
     code.label("block io");
     code.bytes.extend(BLOCK_IO);
     code.finish()
+}
+
+/// A function that writes al to the serial port when there is room.
+fn put_byte(code: &mut Code) {
+    code.label("put");
+    code.op("push rax", &[0x50]);
+    code.port(port::COM1_STATUS);
+    code.label("full");
+    code.op("in al, dx; test al, 0x20", &[0xec, 0xa8, 0x20]);
+    code.to("jz full", &[0x0f, 0x84], "full");
+    code.op("pop rax", &[0x58]);
+    code.port(port::COM1);
+    code.op("out dx, al; ret", &[0xee, 0xc3]);
 }
 
 /// Reads the variable, adds one, writes it back and leaves the number in bl, and the table of boot
@@ -567,6 +571,27 @@ fn disk(file: &[u8]) -> Vec<u8> {
 /// A raw disk image that boots the guest. It finds pvpanic where the VM's ABI says it is.
 pub fn image(pvpanic: PciAddr, bridge: PciAddr) -> Vec<u8> {
     disk(&executable(&code(pvpanic, bridge)))
+}
+
+/// A raw disk image that boots another system. It says so and stays, so that firmware does not go on
+/// to the next disk.
+pub fn stranger() -> Vec<u8> {
+    let mut code = Code::default();
+    code.op("cli", &[0xfa]);
+    code.to("lea rsi, [text]", &[0x48, 0x8d, 0x35], "text");
+    code.label("next");
+    code.op("lodsb", &[0xac]);
+    code.op("test al, al", &[0x84, 0xc0]);
+    code.to("jz stay", &[0x0f, 0x84], "stay");
+    code.to("call put", &[0xe8], "put");
+    code.to("jmp next", &[0xe9], "next");
+    code.label("stay");
+    code.op("hlt", &[0xf4]);
+    code.to("jmp stay", &[0xe9], "stay");
+    put_byte(&mut code);
+    code.label("text");
+    code.bytes.extend(b"another system\n\0");
+    disk(&executable(&code.finish()))
 }
 
 #[cfg(test)]

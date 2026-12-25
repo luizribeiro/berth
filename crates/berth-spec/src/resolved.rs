@@ -1,7 +1,4 @@
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    net::SocketAddrV4,
-};
+use std::{collections::BTreeMap, net::SocketAddrV4};
 
 use berth_caps::{Cap, CapSet};
 use berth_types::{
@@ -50,6 +47,19 @@ impl ResolvedVmSpec {
     pub fn vmgenid(&self) -> Option<Uuid> {
         let has_one = self.has.contains(&Cap::VmGenId);
         has_one.then_some(self.identity.vmgenid)
+    }
+
+    /// The disks in the order in which the VM tries to boot from them: those with a boot order, the
+    /// root disk, and then the others as the guest finds them. So a disk with any other name never
+    /// takes the place of the system, whatever is on it.
+    pub fn boot_sequence(&self) -> Vec<&ResolvedDisk> {
+        let mut disks: Vec<_> = self.disks.iter().collect();
+        disks.sort_by_key(|disk| {
+            let order = disk.boot_order.map_or(u16::MAX, u16::from);
+            let port = self.identity.ports.get(&disk.slot);
+            (order, !disk.slot.is_root(), port.copied())
+        });
+        disks
     }
 }
 
@@ -104,9 +114,11 @@ pub fn mint(
     spec: &CompleteSpec,
     rng: &mut impl CryptoRng,
 ) -> GuestIdentity {
-    let disks: Vec<_> = spec.disks.keys().map(DeviceSlot::disk).collect();
+    let mut disks: Vec<_> = spec.disks.keys().map(DeviceSlot::disk).collect();
+    // Guests number their disks in the order of the ports, and firmware that nobody can give an order
+    // tries them so.
+    disks.sort_by_key(|slot| !slot.is_root());
     let nics: Vec<_> = spec.nics().keys().map(DeviceSlot::nic).collect();
-    let (root, others): (Vec<_>, Vec<_>) = disks.iter().cloned().partition(DeviceSlot::is_root);
 
     let macs = spec
         .nics()
@@ -134,27 +146,36 @@ pub fn mint(
         vmgenid: existing.map_or_else(|| random_uuid(rng), |identity| identity.vmgenid),
         macs,
         disk_serials,
-        ports: assign_ports(existing, root.into_iter().chain(others).chain(nics)),
+        ports: assign_ports(existing, &disks, &nics),
     }
 }
 
-/// Known devices stay where they are, and new ones take the lowest free ports.
+/// More than a spec can have devices, and no more than any machine has.
+const PORTS: u8 = 32;
+
+/// Known devices stay where they are, or a system would find its disks and its network under other
+/// names. A VM tries its disks in the order of their ports if nobody says otherwise, so a new one goes
+/// behind all others, even if one that is gone has left a free port in front of them: what is on it
+/// must not start in place of the system. If there is none behind them, it takes the last free one.
 fn assign_ports(
     existing: Option<&GuestIdentity>,
-    slots: impl Iterator<Item = DeviceSlot>,
+    disks: &[DeviceSlot],
+    nics: &[DeviceSlot],
 ) -> BTreeMap<DeviceSlot, u8> {
-    let known = existing.map(|identity| &identity.ports);
-    let (kept, new): (Vec<_>, Vec<_>) =
-        slots.partition(|slot| known.is_some_and(|ports| ports.contains_key(slot)));
-    let mut ports: BTreeMap<_, _> = kept
-        .into_iter()
-        .filter_map(|slot| known?.get(&slot).map(|&port| (slot, port)))
+    let known = |slot: &DeviceSlot| existing?.ports.get(slot).copied();
+    let all = disks.iter().chain(nics);
+    let mut ports: BTreeMap<_, _> = all
+        .filter_map(|slot| Some((slot.clone(), known(slot)?)))
         .collect();
-    let used: BTreeSet<_> = ports.values().copied().collect();
-    ports.extend(
-        new.into_iter()
-            .zip((0..=u8::MAX).filter(|port| !used.contains(port))),
-    );
+    let last = disks.iter().filter_map(known).max();
+    let behind = last.map_or(0, |port| port.saturating_add(1));
+    let new_disks = disks.iter().map(|slot| (slot, behind));
+    let new = new_disks.chain(nics.iter().map(|slot| (slot, 0)));
+    for (slot, from) in new.filter(|(slot, _)| known(slot).is_none()) {
+        let mut tried = (from..PORTS).chain((0..from).rev());
+        let free = tried.find(|port| ports.values().all(|used| used != port));
+        ports.extend(free.map(|port| (slot.clone(), port)));
+    }
     ports
 }
 
@@ -170,6 +191,8 @@ fn random_uuid(rng: &mut impl CryptoRng) -> Uuid {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
     use proptest::prelude::*;
     use rand::{SeedableRng, rngs::StdRng};
     use serde_json::json;
@@ -231,7 +254,31 @@ mod tests {
         let removed = mint(Some(&after), &spec(&["c"], &["lan"]), &mut rng(3));
         assert_eq!(removed.disk_serials.len(), 1);
         let again = mint(Some(&removed), &spec(&["c", "z"], &["lan"]), &mut rng(4));
-        assert_eq!(again.ports[&"disk-z".parse().unwrap()], 0);
+        assert!(again.ports[&"disk-z".parse().unwrap()] > before.ports[&"disk-c".parse().unwrap()]);
+    }
+
+    #[test]
+    fn a_new_disk_never_takes_the_place_of_the_system() {
+        let first = mint(None, &spec(&["data", "system"], &["lan"]), &mut rng(1));
+        let mut now = mint(Some(&first), &spec(&["system"], &["lan"]), &mut rng(2));
+        let system: DeviceSlot = "disk-system".parse().unwrap();
+        // Two others take turns, so that there is always one behind which the next one goes.
+        let names: Vec<_> = (0..100).map(|n| format!("a{n:02}")).collect();
+        for pair in names.windows(2) {
+            let disks = [pair[0].as_str(), &pair[1], "system"];
+            for disks in [&disks[..], &disks[1..]] {
+                now = mint(Some(&now), &spec(disks, &["lan"]), &mut rng(3));
+                assert_eq!(now.ports[&system], first.ports[&system]);
+                let ports: BTreeSet<_> = now.ports.values().collect();
+                assert_eq!(ports.len(), disks.len() + 1);
+                assert!(ports.iter().all(|port| **port < PORTS));
+                let mut disks = now
+                    .ports
+                    .iter()
+                    .filter(|(slot, _)| !slot.as_str().starts_with("nic"));
+                assert!(disks.all(|(slot, port)| *slot == system || *port > now.ports[&system]));
+            }
+        }
     }
 
     #[test]

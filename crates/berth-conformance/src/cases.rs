@@ -104,6 +104,10 @@ catalogue![
     vm_survives_garbage_on_the_control_channel [SerialConsole],
     nvram_and_identity_survive_a_restart [SerialConsole] shows [BootUefi, PersistentNvram],
     as_many_devices_as_declared [SerialConsole] on largest,
+    boots_from_the_disk_called_root [SerialConsole] on stranger_first,
+    boots_from_the_disk_that_the_spec_names [SerialConsole]
+        on stranger_called_root shows [BootOrder],
+    boots_from_the_disk_that_was_there_first [SerialConsole] on stranger_came_last,
     guest_writes_only_where_it_may [SerialConsole] on with_and_without_writing shows [DiskOverlay],
     guest_cannot_run_vms [SerialConsole, NestedOff] shows [NestedOff],
     guest_with_a_named_cpu_cannot_run_vms [SerialConsole, NestedOff] on named_cpu,
@@ -430,6 +434,27 @@ fn as_many_devices_as_declared<B: Bench>() -> anyhow::Result<()> {
     let hardware = vm.hardware()?;
     ensure!(hardware == Hardware::of(bench.abi()), "{hardware:#?}");
     observed(&mut vm)?;
+    quits(vm)
+}
+
+fn boots_from_the_disk_called_root<B: Bench>() -> anyhow::Result<()> {
+    let shape = Shape::stranger_first(&offer::<B>()?);
+    let mut vm = Vm::boot(&mut B::new(&shape)?)?;
+    boots_become(&mut vm, 1)?;
+    quits(vm)
+}
+
+fn boots_from_the_disk_that_the_spec_names<B: Bench>() -> anyhow::Result<()> {
+    let shape = Shape::stranger_called_root(&offer::<B>()?);
+    let mut vm = Vm::boot(&mut B::new(&shape)?)?;
+    boots_become(&mut vm, 1)?;
+    quits(vm)
+}
+
+fn boots_from_the_disk_that_was_there_first<B: Bench>() -> anyhow::Result<()> {
+    let shape = Shape::stranger_came_last(&offer::<B>()?);
+    let mut vm = Vm::boot(&mut B::new(&shape)?)?;
+    boots_become(&mut vm, 1)?;
     quits(vm)
 }
 

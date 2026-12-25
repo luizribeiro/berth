@@ -95,7 +95,7 @@ caps! {
         instead None;
     BootOrder => "boot.order" [BootUefi], "The spec says which disk the guest boots from.",
         lacks "cannot choose the disk that a guest boots from",
-        instead Some("leave out bootOrder, and the first disk with a boot loader is used");
+        instead Some("leave out bootOrder, and the VM boots from the disk that is called root");
     CpuModels => "cpu.models" [], "The guest sees the CPU model that the spec names.",
         lacks "cannot give a guest another CPU model than that of the host",
         instead Some("leave out cpu.model");

@@ -39,6 +39,8 @@ pub const SOON: Millis = Millis(60_000);
 pub enum Disk {
     /// An overlay on an image that boots the guest.
     Guest(ImageFormat),
+    /// An overlay on an image that boots something else.
+    Stranger,
     Blank,
     ReadOnly,
 }
@@ -52,6 +54,12 @@ pub struct Shape {
     /// Whether the guest may run VMs of its own.
     pub nested: bool,
     pub cpu_model: CpuModel,
+    /// The place in `disks` of the one that is called `root`.
+    pub root: Option<usize>,
+    /// The place in `disks` of the one that the VM is told to boot from.
+    pub boots: Option<usize>,
+    /// The place in `disks` of the one that the VM got after another one was taken away.
+    pub came_last: Option<usize>,
 }
 
 /// What a guest found out about the virtualization of its CPU: that of AMD, and that of Intel.
@@ -69,6 +77,9 @@ impl Shape {
             seed: false,
             nested: false,
             cpu_model: CpuModel::Host,
+            root: None,
+            boots: None,
+            came_last: None,
         }
     }
 
@@ -122,6 +133,31 @@ impl Shape {
         }
     }
 
+    /// Another system is on a disk that comes before the guest's in every other respect.
+    pub fn stranger_first(_: &Offer) -> Self {
+        Self {
+            root: Some(1),
+            ..Self::new(&[Disk::Stranger, Disk::Guest(ImageFormat::Qcow2)])
+        }
+    }
+
+    /// Only the boot order says that the VM boots the guest.
+    pub fn stranger_called_root(_: &Offer) -> Self {
+        Self {
+            root: Some(0),
+            boots: Some(1),
+            ..Self::new(&[Disk::Stranger, Disk::Guest(ImageFormat::Qcow2)])
+        }
+    }
+
+    /// Only the order in which the VM got its disks says which one has its system.
+    pub fn stranger_came_last(_: &Offer) -> Self {
+        Self {
+            came_last: Some(0),
+            ..Self::new(&[Disk::Stranger, Disk::Guest(ImageFormat::Qcow2)])
+        }
+    }
+
     fn within(mut self, offer: &Offer) -> Self {
         self.disks.truncate(offer.limits.max_disks.into());
         self.nic = offer.limits.max_nics > 0 && offer.has(Cap::StableMac).is_ok();
@@ -147,11 +183,14 @@ impl Shape {
             Uuid::from_bytes(std::array::from_fn(|index| bytes[index]))
         };
         let disks = self.disks.iter().enumerate().map(|(index, disk)| {
-            let name: Name = format!("d{index}")
-                .parse()
-                .unwrap_or_else(|_| unreachable!());
+            let name: Name = if self.root == Some(index) {
+                Name::root_disk()
+            } else {
+                (format!("d{index}").parse()).unwrap_or_else(|_| unreachable!())
+            };
             let base = match disk {
                 Disk::Guest(format) => Some((image, *format)),
+                Disk::Stranger => Some((Sha256::of(&guest::stranger()), ImageFormat::Raw)),
                 Disk::Blank | Disk::ReadOnly => None,
             };
             ResolvedDisk {
@@ -161,15 +200,21 @@ impl Shape {
                 base,
                 size: GiB(1),
                 read_only: *disk == Disk::ReadOnly,
-                boot_order: None,
+                boot_order: (self.boots == Some(index)).then_some(1),
             }
         });
         let disks: Vec<_> = disks.collect();
         let nic = self.nic.then(|| DeviceSlot::nic(&Name::default_project()));
-        let slots = disks
-            .iter()
-            .map(|disk| disk.slot.clone())
-            .chain(nic.clone());
+        let mut slots: Vec<_> = disks.iter().map(|disk| disk.slot.clone()).collect();
+        // As for every new VM.
+        slots.sort_by_key(|slot| !slot.is_root());
+        slots.extend(nic.clone());
+        // The one that is gone was at the first port.
+        let first_port = u8::from(self.came_last.is_some());
+        if let Some(last) = self.came_last {
+            let slot = slots.remove(last);
+            slots.push(slot);
+        }
         let serial = |slot: &DeviceSlot| uuid(slot.as_str()).simple().to_string()[..16].to_owned();
         let identity = GuestIdentity {
             smbios_uuid: uuid("smbios"),
@@ -186,7 +231,7 @@ impl Shape {
                 .iter()
                 .map(|disk| (disk.slot.clone(), serial(&disk.slot)))
                 .collect(),
-            ports: slots.zip(0..=u8::MAX).collect(),
+            ports: slots.into_iter().zip(first_port..).collect(),
         };
         let mut spec = ResolvedVmSpec {
             vm,

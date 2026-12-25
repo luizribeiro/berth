@@ -147,6 +147,21 @@ golden! {
 }
 
 #[test]
+fn a_disk_that_came_later_is_not_tried_before_one_that_was_there() {
+    let mut spec = with_disk(with_disk(bare(), "backup", None), "system", None);
+    let sequence = |spec: &ResolvedVmSpec| -> Vec<_> {
+        let disks = spec.boot_sequence().into_iter();
+        disks.map(|disk| disk.slot.to_string()).collect()
+    };
+    assert_eq!(sequence(&spec), ["disk-backup", "disk-system"]);
+    let ports = [("disk-system", 0), ("disk-backup", 1)];
+    spec.identity.ports = ports
+        .map(|(slot, port)| (slot.parse().unwrap(), port))
+        .into();
+    assert_eq!(sequence(&spec), ["disk-system", "disk-backup"]);
+}
+
+#[test]
 fn no_field_of_a_spec_is_ignored() {
     props::every_field_counts::<QemuLower>(&facts()).unwrap();
 }

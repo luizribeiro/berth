@@ -7,7 +7,7 @@ use berth_lower::{
     ProcessRole, ReadError, SidecarRole, SlotName, SocketFile, StopHints, check, resources,
     slot_name,
 };
-use berth_spec::{CpuModel, FirmwareAbi, GuestAbi, PciDevice, ResolvedDisk, ResolvedVmSpec};
+use berth_spec::{CpuModel, FirmwareAbi, GuestAbi, PciDevice, ResolvedVmSpec};
 use berth_types::{Arch, DeviceSlot, ImageFormat, MachineType, MiB, Millis, PciAddr, Sha256};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -316,23 +316,6 @@ fn own_port(device: &str) -> usize {
     position.unwrap_or_else(|| panic!("{device} has no port"))
 }
 
-/// By boot order first, then the root disk, and then as in the spec.
-fn boot_index(spec: &ResolvedVmSpec, disk: &ResolvedDisk) -> usize {
-    let rank = |disk: &ResolvedDisk| {
-        let order = disk.boot_order.map_or(u16::MAX, u16::from);
-        (order, !disk.slot.is_root())
-    };
-    let before = |index: usize, other: &ResolvedDisk| {
-        let position = spec.disks.iter().position(|known| known.slot == disk.slot);
-        (rank(other), Some(index)) < (rank(disk), position)
-    };
-    spec.disks
-        .iter()
-        .enumerate()
-        .filter(|(index, other)| before(*index, other))
-        .count()
-}
-
 const fn format_name(format: ImageFormat) -> &'static str {
     match format {
         ImageFormat::Raw => "raw",
@@ -587,6 +570,7 @@ impl Argv {
                 self.block(slot, *format, true, &more);
             }
         }
+        let boots = spec.boot_sequence();
         for (index, disk) in spec.disks.iter().enumerate() {
             let slot = slot_name(&format!("disk-{index}"));
             let more = match disk.base {
@@ -599,7 +583,7 @@ impl Argv {
                 "id": disk.slot,
                 "drive": slot.as_str(),
                 "serial": spec.identity.disk_serials.get(&disk.slot),
-                "bootindex": boot_index(spec, disk),
+                "bootindex": boots.iter().position(|other| other.slot == disk.slot),
                 // A full pool pauses the guest, which would lose data if it got an error.
                 "werror": "stop",
                 "rerror": "stop",

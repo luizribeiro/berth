@@ -156,6 +156,8 @@ pub struct DiskSpec {
     pub size: Option<GiB>,
     #[serde(default)]
     pub read_only: bool,
+    /// Lower numbers are tried first. Then come the disks without one: `root`, and the others in the
+    /// order in which the guest finds them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub boot_order: Option<u8>,
     /// The storage pool that holds the disk.
