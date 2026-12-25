@@ -131,8 +131,16 @@ impl Node {
                     since: self.deps.clock.now(),
                 }),
         );
+        let mut phase = phase(&row, unit);
+        let run = running.and_then(|unit| unit.incarnation);
+        if phase == VmPhase::Running
+            && let Some(mut why) = run.and_then(|run| self.pause(&row, run))
+        {
+            phase = VmPhase::Paused;
+            conditions.append(&mut why);
+        }
         let status = VmStatus {
-            phase: phase(&row, unit),
+            phase,
             desired_power: row.desired_power,
             node: NodeSummary {
                 id: self.deps.node.id,

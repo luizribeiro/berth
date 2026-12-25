@@ -144,6 +144,7 @@ impl Node {
                 tracing::warn!(?action, %problem, "cannot act on a VM");
             }
         }
+        self.retry_full_disks(now);
         self.release_grants().await
     }
 

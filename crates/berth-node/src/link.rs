@@ -14,10 +14,10 @@ use berth_host::ctl::{CtlClient, CtlEvent, CtlEvents};
 use berth_privd_proto::{ExitRecord, StopStep, UnitState};
 use berth_service::{Backend, GuestRefusals};
 use berth_spec::FieldError;
-use berth_types::{Incarnation, Millis, Protocol, UnixMillis, VmId};
+use berth_types::{DeviceSlot, Incarnation, Millis, Protocol, UnixMillis, VmId};
 use berth_vmm_proto::{
     Ack, AgentCommand, AgentEvent, BackendError, ClientRole, EndpointHello, ExitInfo, GuestBudget,
-    GuestPolicy, Hint, RunState, StopCause, StopMode, VmmCommand, VmmEvent,
+    GuestPolicy, Hint, PauseReason, RunState, StopCause, StopMode, VmmCommand, VmmEvent,
 };
 use tokio::{
     sync::{Notify, watch},
@@ -40,6 +40,8 @@ const MAX_HINTS: usize = 32;
 /// How long a guest may take to start before a missing agent is no surprise any more.
 const BOOT: Millis = Millis(5 * 60_000);
 const SSH_PORT: u16 = 22;
+/// How often a guest whose disk found no space on the host tries again.
+const SPACE_AGAIN: Millis = Millis(30_000);
 
 pub struct Link {
     run: Incarnation,
@@ -55,6 +57,12 @@ pub struct Link {
     agent: AgentStatus,
     /// Nothing can reach the agent any more, however well it is.
     lost_vsock: bool,
+    /// Why the guest does not run, and since when.
+    pause: Option<(PauseReason, UnixMillis)>,
+    /// The disk that found no space on the host the last time that one failed.
+    full: Option<DeviceSlot>,
+    /// When to try whether there is space again.
+    retry_at: Option<Millis>,
     hints: Vec<Hint>,
     cause: Option<StopCause>,
     /// Ends the connection, and with it everything that the guest asked for through it.
@@ -78,17 +86,15 @@ impl Link {
 
     fn note(&mut self, event: VmmEvent, now: UnixMillis) {
         match event {
-            VmmEvent::Observed(observed) => {
-                if let RunState::Exited { cause } = observed.run {
-                    self.cause = Some(cause);
-                }
-            }
-            VmmEvent::Exited { cause } | VmmEvent::State(RunState::Exited { cause }) => {
-                self.cause = Some(cause);
-            }
+            VmmEvent::Observed(observed) => self.is_in(observed.run, now),
+            VmmEvent::State(state) => self.is_in(state, now),
+            VmmEvent::Exited { cause } => self.cause = Some(cause),
             VmmEvent::Hint(hint) => {
                 self.lost_vsock |=
                     matches!(&hint, Hint::SidecarExited { role, .. } if role == "vsock");
+                if let Hint::BlockIoError { slot, no_space } = &hint {
+                    self.full = no_space.then(|| slot.clone());
+                }
                 if self.hints.len() == MAX_HINTS {
                     self.hints.remove(0);
                 }
@@ -96,6 +102,30 @@ impl Link {
             }
             VmmEvent::Agent(event) => self.hear(event, now),
             _ => {}
+        }
+    }
+
+    fn is_in(&mut self, state: RunState, now: UnixMillis) {
+        self.pause = match state {
+            RunState::Paused { reason } => {
+                let before = self.pause.take().filter(|(before, _)| *before == reason);
+                before.or(Some((reason, now)))
+            }
+            RunState::Exited { cause } => {
+                self.cause = Some(cause);
+                None
+            }
+            _ => None,
+        };
+    }
+
+    /// The disk that stopped the guest because the host has no space for it.
+    fn full_disk(&self) -> Option<&DeviceSlot> {
+        match &self.pause {
+            Some((PauseReason::IoError(slot), _)) => {
+                self.full.as_ref().filter(|full| *full == slot)
+            }
+            _ => None,
         }
     }
 
@@ -189,6 +219,9 @@ impl Node {
             may_ask: self.guests_may_ask(),
             agent: AgentStatus::default(),
             lost_vsock: false,
+            pause: None,
+            full: None,
+            retry_at: None,
             hints: Vec::new(),
             cause: None,
             _task: task,
@@ -289,6 +322,61 @@ impl Node {
             since: link.since,
         });
         (link.agent.clone(), condition.into_iter().collect())
+    }
+
+    /// What there is to say about a guest that is paused. `None` if it is not.
+    pub fn pause(&self, row: &VmRow, run: Incarnation) -> Option<Vec<Condition>> {
+        let state = self.state();
+        let link = state.links.get(&row.id).filter(|link| link.run == run)?;
+        let (reason, since) = link.pause.as_ref()?;
+        let PauseReason::IoError(slot) = reason else {
+            return Some(Vec::new());
+        };
+        let spec = (row.running.as_ref()).map_or(row.spec(), |running| &running.spec);
+        let mut disks = spec.disks.iter();
+        let disk = disks.find(|(name, _)| DeviceSlot::disk(name) == *slot);
+        let named = disk.map_or_else(|| slot.to_string(), |(name, _)| name.to_string());
+        let message = match (link.full_disk(), disk) {
+            (Some(_), Some((_, disk))) => format!(
+                "the host has no space left in the pool {} for the disk {named}, so the guest is \
+                 paused; it goes on by itself when there is some",
+                disk.storage
+            ),
+            _ => format!(
+                "the host cannot read or write the disk {named}, so the guest is paused; the log \
+                 of the host says why, and `berth vm reset` or `berth vm stop --force` is the way on"
+            ),
+        };
+        Some(vec![Condition {
+            kind: "disks".into(),
+            ok: false,
+            message,
+            since: *since,
+        }])
+    }
+
+    /// Lets the guests go on that wait for space. One that finds none is paused again before it
+    /// notices.
+    pub fn retry_full_disks(self: &Arc<Self>, now: Millis) {
+        let mut due = Vec::new();
+        for (vm, link) in &mut self.state().links {
+            if link.full_disk().is_none() {
+                link.retry_at = None;
+            } else if link.retry_at.is_none_or(|at| at <= now) {
+                if link.retry_at.is_some() {
+                    due.push(*vm);
+                }
+                link.retry_at = Some(now.saturating_add(SPACE_AGAIN));
+            }
+        }
+        for vm in due {
+            let node = Arc::clone(self);
+            tokio::spawn(async move {
+                if let Err(error) = node.command(vm, VmmCommand::Resume).await {
+                    tracing::debug!(%vm, %error, "cannot let a guest go on");
+                }
+            });
+        }
     }
 
     /// Why nobody in the guest answers, for somebody who wanted to do something there.

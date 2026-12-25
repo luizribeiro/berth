@@ -2,8 +2,8 @@ use std::collections::BTreeSet;
 
 use berth_types::Millis;
 use berth_vmm_proto::{
-    BackendError, ClientRole, CloseReason, EndpointHello, FromBackend, Observed, PROTO, ToBackend,
-    VmmEvent,
+    BackendError, ClientRole, CloseReason, EndpointHello, FromBackend, Hint, Observed, PROTO,
+    PauseReason, RunState, ToBackend, VmmEvent,
 };
 
 use super::{Endpoint, EndpointOut, GREETING_TIMEOUT, MAX_SESSIONS, Outs, Session, SessionId};
@@ -170,7 +170,19 @@ impl<T: Translate> Endpoint<T> {
         let Some(observed) = self.current() else {
             return;
         };
+        // The state names the disk that failed, and not why.
+        let failed = match &observed.run {
+            RunState::Paused {
+                reason: PauseReason::IoError(slot),
+            } => (self.hints.iter().rev())
+                .find(|hint| matches!(hint, Hint::BlockIoError { slot: of, .. } if of == slot)),
+            _ => None,
+        };
+        let failed = failed.cloned();
         self.notify(session, VmmEvent::Observed(observed), out);
+        if let Some(hint) = failed {
+            self.notify(session, VmmEvent::Hint(hint), out);
+        }
         if let Some(agent) = &self.agent {
             self.notify(session, VmmEvent::Agent(agent.clone()), out);
         }

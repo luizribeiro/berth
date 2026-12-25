@@ -134,6 +134,21 @@ fn full_pool_pauses_the_guest() {
     insta::assert_snapshot!(replay(recorded(transcript).without_model(), &acts));
 }
 
+#[test]
+fn whoever_connects_later_learns_why_the_guest_is_paused() {
+    let transcript = include_str!("transcripts/full_pool_pauses_the_guest.jsonl");
+    let acts = [
+        START,
+        Act::Wait(Millis(1000)),
+        Act::Reconnect,
+        command(VmmCommand::Resume),
+        command(VmmCommand::Probe),
+    ];
+    let story = replay(recorded(transcript).without_model(), &acts);
+    let times = story.matches(r#""no_space":true"#).count();
+    assert_eq!(times, 2, "{story}");
+}
+
 /// Statistics may be asked for at any time, also before QEMU has answered `system_reset`.
 #[test]
 fn a_question_during_a_reset_does_not_leave_the_guest_paused() {

@@ -13,11 +13,11 @@ use berth_privd_proto::{
 };
 use berth_service::{PowerOptions, PowerVerb, StreamFrame, StreamRequest, WriteOptions};
 use berth_spec::VmPhase;
-use berth_types::{AgentHello, Arch, GuestReport, Mac, MiB, Millis, NicReport, VmId};
+use berth_types::{AgentHello, Arch, DeviceSlot, GuestReport, Mac, MiB, Millis, NicReport, VmId};
 use berth_vmm_proto::{
     Ack, AgentCommand, AgentEvent, BackendError, ExecDecoder, FromBackend, GuestRefusal,
-    GuestRefused, Hint, StopCause, StopMode, StreamKind, ToBackend, VmmCommand, VmmEvent,
-    encode_exec,
+    GuestRefused, Hint, PauseReason, RunState, StopCause, StopMode, StreamKind, ToBackend,
+    VmmCommand, VmmEvent, encode_exec,
 };
 use serde_json::json;
 use tokio::{
@@ -205,6 +205,64 @@ async fn a_port_forward_replaces_an_agent_that_is_not_there() {
     };
     let (stream, ()) = tokio::join!(connect(22), refuse(&mut proxy));
     assert_eq!(stream.unwrap().forward, Some(host));
+}
+
+#[tokio::test]
+async fn a_guest_that_waits_for_space_goes_on_by_itself() {
+    let world = World::new();
+    let node = world.boot().await;
+    let spec = json!({
+        "runStrategy": "manual",
+        "disks": { "data": { "source": "blank", "size": 1 } },
+    });
+    let vm = id(&node.create("web", spec).await);
+    start(&node, vm).await;
+    let mut proxy = connected(&world, vm).await;
+    let slot: DeviceSlot = "disk-data".parse().unwrap();
+    let paused = VmmEvent::State(RunState::Paused {
+        reason: PauseReason::IoError(slot.clone()),
+    });
+    let failed = |no_space| {
+        let slot = slot.clone();
+        VmmEvent::Hint(Hint::BlockIoError { slot, no_space })
+    };
+    let says = async |text: &str| {
+        node.eventually(text, async || {
+            let status = node.vm(vm).await.status;
+            let mut conditions = status.conditions.iter();
+            let said = conditions.any(|it| it.message.contains(text) && !it.ok);
+            (status.phase == VmPhase::Paused && said).then_some(())
+        })
+        .await;
+    };
+    proxy.tell(failed(true)).await;
+    proxy.tell(paused.clone()).await;
+    says("no space left in the pool default for the disk data").await;
+    // The node looks at its VMs every 2 s.
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    world.clock.pass(Millis(30_000));
+    let ToBackend::Cmd { id, cmd, .. } = proxy.next().await else {
+        panic!("not a command");
+    };
+    assert_eq!(cmd, VmmCommand::Resume);
+    let result = Ok(Ack::Done);
+    proxy.send(&FromBackend::Ack { id, result }).await;
+    proxy.tell(VmmEvent::State(RunState::Running)).await;
+    node.eventually("the guest runs", async || {
+        let status = node.vm(vm).await.status;
+        (status.phase == VmPhase::Running && status.conditions.is_empty()).then_some(())
+    })
+    .await;
+
+    // Only a person can tell what is wrong with a disk that fails otherwise.
+    proxy.tell(failed(false)).await;
+    proxy.tell(paused).await;
+    says("cannot read or write the disk data").await;
+    for _ in 0..2 {
+        world.clock.pass(Millis(30_000));
+        let command = tokio::time::timeout(Duration::from_secs(3), proxy.next());
+        assert!(command.await.is_err());
+    }
 }
 
 #[tokio::test]
