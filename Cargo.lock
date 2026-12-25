@@ -966,9 +966,7 @@ dependencies = [
  "berth-types",
  "berth-vmm-proto",
  "clap",
- "postcard",
  "rustix",
- "serde_json",
  "tempfile",
 ]
 

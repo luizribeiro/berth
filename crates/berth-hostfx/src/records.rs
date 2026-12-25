@@ -45,6 +45,17 @@ pub fn write_exit(paths: &Paths, vm: &VmId, record: &ExitRecord) -> Result<(), H
     files::write_atomic(&paths.vm_record(vm).join("exit.bin"), &bytes, MODE)
 }
 
+/// Keeps the first record of a run. A later one belongs to a launch that failed before it became a
+/// run of its own.
+pub fn finish_run(paths: &Paths, vm: &VmId, record: &ExitRecord) -> Result<(), HostError> {
+    write_stop_request(paths, vm, None)?;
+    let last = read_exit(paths, vm)?;
+    if last.is_some_and(|last| last.incarnation == record.incarnation) {
+        return Ok(());
+    }
+    write_exit(paths, vm, record)
+}
+
 pub fn read_exit(paths: &Paths, vm: &VmId) -> Result<Option<ExitRecord>, HostError> {
     files::read(&paths.vm_record(vm).join("exit.bin"))?
         .map(|bytes| {

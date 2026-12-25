@@ -25,8 +25,8 @@ pub use error::HostError;
 pub use executor::Executor;
 pub use paths::{Env, INSTANCE_VAR, MODE_VAR, Paths, ProcessEnv};
 pub use records::{
-    StartRecord, exit_from_systemd, read_exit, read_start, read_stop_request, write_exit,
-    write_start,
+    StartRecord, exit_from_systemd, finish_run, read_exit, read_start, read_stop_request,
+    write_exit, write_start,
 };
 pub use render::{Programs, daemon_unit, relay_unit, render_tmpfiles, render_units};
 pub use runtimes::{current_launch, read_launch, runtime};

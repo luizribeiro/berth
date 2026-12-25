@@ -15,9 +15,7 @@ berth-privd-proto.workspace = true
 berth-types.workspace = true
 berth-vmm-proto.workspace = true
 clap.workspace = true
-postcard.workspace = true
-rustix = { workspace = true, features = ["fs", "net"] }
-serde_json.workspace = true
+rustix = { workspace = true, features = ["event", "process", "thread"] }
 
 [dev-dependencies]
 tempfile.workspace = true
