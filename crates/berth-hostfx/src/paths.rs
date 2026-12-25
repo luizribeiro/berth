@@ -229,7 +229,7 @@ impl Paths {
         self.daemon().join("transport.key")
     }
 
-    /// Written by berthd, read by the relay.
+    /// Written by berthd and read by the relay, except for the log of whom the relay refused.
     pub fn relay(&self) -> PathBuf {
         self.state.join("relay")
     }

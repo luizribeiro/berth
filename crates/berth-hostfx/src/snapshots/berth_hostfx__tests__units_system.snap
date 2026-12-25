@@ -228,7 +228,8 @@ MemoryDenyWriteExecute=yes
 SystemCallFilter=@system-service
 # PrivateDevices leaves the /dev/shm of the host in place, where files stay.
 TemporaryFileSystem=/var/lib/berth:ro /dev/shm:ro
-BindReadOnlyPaths=/var/lib/berth/relay
+# Its account may write only to the log of refusals in here.
+BindPaths=/var/lib/berth/relay
 InaccessiblePaths=-/nix/var
 
 ### berthd.service

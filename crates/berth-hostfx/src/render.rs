@@ -417,7 +417,8 @@ impl Render<'_> {
                  {UNPRIVILEGED}\
                  # PrivateDevices leaves the /dev/shm of the host in place, where files stay.\n\
                  TemporaryFileSystem={state}:ro /dev/shm:ro\n\
-                 BindReadOnlyPaths={relay}\n\
+                 # Its account may write only to the log of refusals in here.\n\
+                 BindPaths={relay}\n\
                  InaccessiblePaths=-/nix/var\n"
             );
         }
