@@ -104,6 +104,11 @@ fn overlay(volume: u8, owner: u8) -> VolumeOp {
     }
 }
 
+fn make_fifo(path: &Path) {
+    let (kind, mode) = (rustix::fs::FileType::Fifo, 0o600.into());
+    rustix::fs::mknodat(rustix::fs::CWD, path, kind, mode, 0).unwrap();
+}
+
 impl Host {
     /// With the default pool, and an image in it.
     fn new(mode: HostMode) -> Self {
@@ -479,15 +484,19 @@ fn volumes_change_hands_only_while_nobody_uses_them() {
         vm: vm(2),
         pool: pool(),
     };
-    for op in [
-        VolumeOp::Remove { id: id(1) },
-        VolumeOp::Detach {
-            id: id(1),
-            vm: vm(1),
-        },
-        copy(1),
-    ] {
-        assert_eq!(host.refused(op), RefusalKind::Busy);
+    let unit = UnitKind::Vmm.name(host.paths(), &vm(1));
+    for state in [ActiveState::Activating, ActiveState::Active] {
+        host.executor.units().set(&unit, state);
+        for op in [
+            VolumeOp::Remove { id: id(1) },
+            VolumeOp::Detach {
+                id: id(1),
+                vm: vm(1),
+            },
+            copy(1),
+        ] {
+            assert_eq!(host.refused(op), RefusalKind::Busy);
+        }
     }
     let attach = VolumeOp::Attach {
         id: id(1),
@@ -510,6 +519,94 @@ fn volumes_change_hands_only_while_nobody_uses_them() {
         host.refused(VolumeOp::Remove { id: id(99) }),
         RefusalKind::Missing
     );
+}
+
+/// They have the account of the VM, so its VMM could have passed them what it had open.
+#[test]
+fn a_volume_stays_while_the_helpers_of_its_vm_run() {
+    let host = Host::new(HostMode::System);
+    host.define(1);
+    host.ok(host.apply(host.launch(1, 1)));
+    let detach = VolumeOp::Detach {
+        id: id(1),
+        vm: vm(1),
+    };
+    let units = host.executor.units();
+    for kind in [UnitKind::Proxy, UnitKind::Net] {
+        let unit = kind.name(host.paths(), &vm(1));
+        crate::UnitManager::start(units, &unit).unwrap();
+        for op in [detach.clone(), VolumeOp::Remove { id: id(1) }] {
+            assert_eq!(host.refused(op), RefusalKind::Busy, "{unit}");
+        }
+        crate::UnitManager::stop(units, &unit).unwrap();
+    }
+    host.ok(detach);
+}
+
+#[test]
+fn a_vm_does_not_start_while_its_volumes_change_hands() {
+    let host = Host::new(HostMode::System);
+    host.define(1);
+    host.ok(host.apply(host.launch(1, 1)));
+    let unit = UnitKind::Vmm.name(host.paths(), &vm(1));
+    let start = format!("start {unit}");
+    let started = || host.executor.units().calls().contains(&start);
+    let result = host.call_while_locked(1, host.unit(1, UnitVerb::Start), || assert!(!started()));
+    result.unwrap();
+    assert!(started());
+
+    let detach = VolumeOp::Detach {
+        id: id(1),
+        vm: vm(1),
+    };
+    for op in [detach, VolumeOp::Remove { id: id(1) }] {
+        host.executor.units().set(&unit, ActiveState::Inactive);
+        let result = host.call_while_locked(1, op, || {
+            host.executor.units().set(&unit, ActiveState::Activating);
+        });
+        assert_eq!(result.unwrap_err().kind, RefusalKind::Busy);
+    }
+}
+
+#[test]
+fn a_copy_of_a_volume_that_was_used_meanwhile_is_not_kept() {
+    let host = Host::new(HostMode::System);
+    host.define(1);
+    host.define(2);
+    let first = host.mark_started(1, 1).incarnation;
+    let second = Incarnation::new(UnixMillis(6), [1; 10]);
+    // Whoever opens it waits until something is written.
+    let record = host.paths().vm_record(&vm(1)).join("incarnation");
+    std::fs::remove_file(&record).unwrap();
+    make_fifo(&record);
+    let write = |run: Incarnation| std::fs::write(&record, format!("{run}\n")).unwrap();
+    for (copy, after) in [(95, second), (96, first)] {
+        let path = host.paths().volume(&pool(), &id(copy));
+        let hidden = path.with_file_name(format!(".{}.new", id(copy)));
+        let result = std::thread::scope(|scope| {
+            let copying = scope.spawn(|| {
+                host.call(VolumeOp::Copy {
+                    from: id(1),
+                    id: id(copy),
+                    vm: vm(2),
+                    pool: pool(),
+                })
+            });
+            write(first);
+            while !hidden.exists() {
+                std::thread::yield_now();
+            }
+            write(after);
+            copying.join().unwrap()
+        });
+        if after == first {
+            result.unwrap();
+        } else {
+            assert_eq!(result.unwrap_err().kind, RefusalKind::Busy);
+        }
+        assert_eq!(path.exists(), after == first);
+        assert!(!hidden.exists());
+    }
 }
 
 /// The account of a VM can write anything into its volumes, so berth must neither believe nor
@@ -627,14 +724,7 @@ fn only_plain_staged_files_become_images() {
     symlink(&elsewhere, staging.join("link")).unwrap();
     std::fs::hard_link(&elsewhere, staging.join("hard")).unwrap();
     std::fs::create_dir(staging.join("dir")).unwrap();
-    rustix::fs::mknodat(
-        rustix::fs::CWD,
-        staging.join("fifo"),
-        rustix::fs::FileType::Fifo,
-        rustix::fs::Mode::from_raw_mode(0o600),
-        0,
-    )
-    .unwrap();
+    make_fifo(&staging.join("fifo"));
     std::fs::write(staging.join("plain"), other).unwrap();
     let admit = |staged: &str, sha256| {
         StorageRequest::AdmitImage(AdmitImage {

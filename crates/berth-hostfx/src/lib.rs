@@ -18,7 +18,7 @@ mod storage;
 mod tests;
 mod units;
 
-pub use accounts::{daemon_uid, prepare_runtime, prepare_user, vm_uid};
+pub use accounts::{daemon_uid, lock_vm, prepare_runtime, prepare_user, vm_uid};
 pub use bundle::Bundle;
 pub use config::storage_roots;
 pub use error::HostError;

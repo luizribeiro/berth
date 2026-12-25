@@ -8,12 +8,14 @@ use std::{
     fs::{self, File},
     os::unix::fs::{MetadataExt, PermissionsExt},
     path::{Path, PathBuf},
-    process::{Command, Output},
+    process::{Command, Output, Stdio},
     sync::LazyLock,
+    time::Duration,
 };
 
 use berth_hostfx::{
-    Bundle, Executor, MemoryUnits, Paths, StartRecord, find_volume, prepare_user, read_start,
+    Bundle, Executor, MemoryUnits, Paths, StartRecord, find_volume, lock_vm, prepare_user,
+    read_start,
 };
 use berth_privd_proto::{
     Arg, BundleProgram, CoreRequest, HostForward, HostMode, HostRequest, LaunchLimits,
@@ -205,14 +207,18 @@ impl Host {
         });
     }
 
-    fn launch(&self, role: &str) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_berth-launch"))
+    fn launcher(&self, role: &str) -> Command {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_berth-launch"));
+        command
             .args(["--role", role, &VM.to_string()])
             .env_clear()
             .envs(self.paths().environment().iter().cloned())
-            .env("SECRET", "of the service manager")
-            .output()
-            .unwrap()
+            .env("SECRET", "of the service manager");
+        command
+    }
+
+    fn launch(&self, role: &str) -> Output {
+        self.launcher(role).output().unwrap()
     }
 
     fn succeeds(&self, role: &str) {
@@ -345,6 +351,43 @@ fn the_disk_of_another_vm_is_refused() {
     host.launch.resources[2].kind = disk(other);
     host.overwrite();
     host.fails("vmm", REFUSED, "does not belong to this VM");
+}
+
+/// Somebody may start the unit by hand just when berth has seen that the VM is down.
+#[test]
+fn a_disk_that_changes_hands_during_the_start_is_not_opened() {
+    let host = Host::new();
+    host.apply();
+    let lock = lock_vm(host.paths(), &VM).unwrap();
+    let launcher = host.launcher("vmm").stderr(Stdio::piped()).spawn().unwrap();
+    let held = host.paths().vm_state(&VM).join("lock");
+    let held = held.canonicalize().unwrap();
+    let files = PathBuf::from(format!("/proc/{}/fd", launcher.id()));
+    let waits = || {
+        let files = fs::read_dir(&files).into_iter().flatten().flatten();
+        files
+            .into_iter()
+            .any(|file| fs::read_link(file.path()).is_ok_and(|to| to == held))
+    };
+    while !waits() {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(read_start(host.paths(), &VM).unwrap(), None);
+    // What the storage half does while it holds the lock.
+    let (disk, _) = find_volume(host.paths(), &DISK).unwrap().unwrap();
+    let record = disk.with_extension("toml");
+    let stranger = VmId::new(UnixMillis(1), [9; 10]);
+    let text = fs::read_to_string(&record).unwrap();
+    fs::write(
+        &record,
+        text.replace(&VM.to_string(), &stranger.to_string()),
+    )
+    .unwrap();
+    drop(lock);
+    let output = launcher.wait_with_output().unwrap();
+    let errors = String::from_utf8_lossy(&output.stderr);
+    assert!(errors.contains("does not belong to this VM"), "{errors}");
+    assert!(!host.seen_file("qemu").exists());
 }
 
 #[test]

@@ -140,22 +140,26 @@ impl Ownership {
     }
 }
 
-/// Keeps a VM and the owner of its account as they are, also against the other half of berth-privd.
-/// What was read before may have changed.
-/// Only root may open the file: whoever holds this lock can keep that half waiting for ever.
-pub(crate) fn lock_vm(paths: &Paths, vm: &VmId) -> Result<File, HostError> {
-    let gone = || HostError::Missing(format!("VM {vm} has no account"));
+/// Keeps a VM and the owner of its account as they are, and a stopped VM down, also against the
+/// other half of berth-privd and somebody who starts the unit by hand. What was read before may have
+/// changed.
+/// Only root may open the file: whoever holds this lock can keep the others waiting for ever.
+pub fn lock_vm(paths: &Paths, vm: &VmId) -> Result<File, HostError> {
+    lock_vm_if_known(paths, vm)?
+        .ok_or_else(|| HostError::Missing(format!("VM {vm} has no account")))
+}
+
+/// `None` when the VM has no account. Nothing can start or own anything then.
+pub(crate) fn lock_vm_if_known(paths: &Paths, vm: &VmId) -> Result<Option<File>, HostError> {
     let path = paths.vm_lock(vm);
     let lock = match File::open(&path) {
-        Err(error) if error.kind() == ErrorKind::NotFound => return Err(gone()),
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
         lock => lock.context("opening", path.display())?,
     };
     lock.lock().context("locking", path.display())?;
     // The other half may have forgotten the VM while this waited.
-    match lock.metadata().context("reading", path.display())?.nlink() {
-        0 => Err(gone()),
-        _ => Ok(lock),
-    }
+    let links = lock.metadata().context("reading", path.display())?.nlink();
+    Ok((links > 0).then_some(lock))
 }
 
 pub(crate) fn me() -> Owner {

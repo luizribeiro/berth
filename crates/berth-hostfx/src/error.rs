@@ -12,6 +12,8 @@ pub enum HostError {
     Invalid(String),
     #[error("not found: {0}")]
     Missing(String),
+    #[error("in use: {0}")]
+    Busy(String),
 }
 
 impl From<HostError> for HostRefusal {
@@ -24,6 +26,7 @@ impl From<HostError> for HostRefusal {
             HostError::Program { .. } => RefusalKind::Io,
             HostError::Invalid(_) => RefusalKind::Invalid,
             HostError::Missing(_) => RefusalKind::Missing,
+            HostError::Busy(_) => RefusalKind::Busy,
         };
         Self::new(kind, error.to_string())
     }

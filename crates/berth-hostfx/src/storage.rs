@@ -12,17 +12,17 @@ use berth_privd_proto::{
     AdmitImage, HostRefusal, HostReply, HostResult, LaunchResourceKind, MAX_SEED, PoolId,
     RefusalKind, RenderedLaunch, StorageRequest, VolumeFormat, VolumeOp, VolumeReply,
 };
-use berth_types::{GiB, ImageFormat, Name, Sha256, VmId, VolumeId};
+use berth_types::{GiB, ImageFormat, Incarnation, Name, Sha256, VmId, VolumeId};
 use rustix::fs::{Mode, OFlags, SeekFrom};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sha2::Digest as _;
 
 use crate::{
-    Executor, HostError, Paths, UnitManager,
+    Executor, HostError, Paths, UnitKind, UnitManager,
     accounts::{self, Owner, me},
     config::is_plain,
     error::Context,
-    files, qcow2,
+    files, qcow2, records,
 };
 
 const RECORD_VERSION: u16 = 1;
@@ -423,10 +423,13 @@ impl<U: UnitManager> Executor<U> {
                 let owner = accounts::vm_owner(self.paths(), &vm)?;
                 self.hand_over(&id, Some(vm), owner)
             }
-            VolumeOp::Detach { id, vm } => match self.known_volume(&id)? {
-                (_, record) if record.vm == Some(vm) => self.hand_over(&id, None, me()),
-                _ => Ok(HostReply::Volume(VolumeReply::Done)),
-            },
+            VolumeOp::Detach { id, vm } => {
+                let _lock = accounts::lock_vm_if_known(self.paths(), &vm)?;
+                match self.known_volume(&id)? {
+                    (_, record) if record.vm == Some(vm) => self.hand_over(&id, None, me()),
+                    _ => Ok(HostReply::Volume(VolumeReply::Done)),
+                }
+            }
             VolumeOp::Remove { id } => self.remove_volume(&id),
             VolumeOp::Usage { pool } => {
                 self.check_pool(&pool)?;
@@ -513,9 +516,19 @@ impl<U: UnitManager> Executor<U> {
 
     fn copy(&self, from: &VolumeId, id: &VolumeId, vm: VmId, pool: &PoolId) -> HostResult {
         let (source, record) = self.known_volume(from)?;
-        self.check_unused(from, &record)?;
+        let last_run = self.check_unused(from, &record)?;
         let copy = new_record(Some(vm), record.purpose, record.format);
-        self.create(pool, id, copy, |target| copy_bytes(&source, target))
+        self.create(pool, id, copy, |target| {
+            copy_bytes(&source, target)?;
+            // A lock would have kept the owner from starting for as long as the copy took.
+            if self.check_unused(from, &record)? == last_run {
+                Ok(())
+            } else {
+                Err(HostError::Busy(format!(
+                    "the VM of volume {from} ran while it was copied"
+                )))
+            }
+        })
     }
 
     fn known_volume(&self, id: &VolumeId) -> Result<(PathBuf, VolumeRecord), HostRefusal> {
@@ -525,14 +538,39 @@ impl<U: UnitManager> Executor<U> {
         }
     }
 
-    fn check_unused(&self, id: &VolumeId, record: &VolumeRecord) -> Result<(), HostRefusal> {
-        match &record.vm {
-            Some(vm) if !self.is_down(vm)? => Err(refuse(
-                RefusalKind::Busy,
-                format!("volume {id} is in use by VM {vm}"),
-            )),
-            _ => Ok(()),
+    /// Which run of its VM was the last. Only the lock of the VM keeps the volume unused.
+    fn check_unused(
+        &self,
+        id: &VolumeId,
+        record: &VolumeRecord,
+    ) -> Result<Option<Incarnation>, HostError> {
+        let Some(vm) = &record.vm else {
+            return Ok(None);
+        };
+        // In this order, or a run could begin and end unnoticed between the two.
+        let last_run = records::read_start(self.paths(), vm)?.map(|start| start.incarnation);
+        if !self.is_down(vm)? {
+            return Err(HostError::Busy(format!("volume {id} by VM {vm}")));
         }
+        Ok(last_run)
+    }
+
+    /// Also waits for the helpers of the VM. They have its account, so a VMM could have passed them an
+    /// open volume.
+    fn check_let_go(&self, id: &VolumeId, record: &VolumeRecord) -> Result<(), HostError> {
+        self.check_unused(id, record)?;
+        for (vm, kind) in record
+            .vm
+            .iter()
+            .flat_map(|vm| UnitKind::ALL.map(|kind| (vm, kind)))
+        {
+            if !self.is_unit_down(vm, kind)? {
+                return Err(HostError::Busy(format!(
+                    "volume {id} by the helpers of VM {vm}"
+                )));
+            }
+        }
+        Ok(())
     }
 
     fn hand_over(&self, id: &VolumeId, vm: Option<VmId>, owner: Owner) -> HostResult {
@@ -546,7 +584,7 @@ impl<U: UnitManager> Executor<U> {
                 format!("volume {id} belongs to another VM"),
             ));
         }
-        self.check_unused(id, &record)?;
+        self.check_let_go(id, &record)?;
         let file = open_volume(&path)?;
         self.ownership.give(&file, owner, &path)?;
         write_record(&path, &VolumeRecord { vm, ..record })?;
@@ -557,8 +595,12 @@ impl<U: UnitManager> Executor<U> {
         let Some((path, record)) = find_volume(self.paths(), id)? else {
             return Err(refuse(RefusalKind::Missing, format!("no volume {id}")));
         };
+        let owner = record.and_then(|record| record.vm);
+        let _lock = owner
+            .map(|vm| accounts::lock_vm_if_known(self.paths(), &vm))
+            .transpose()?;
         if let Some(record) = &record {
-            self.check_unused(id, record)?;
+            self.check_let_go(id, record)?;
         }
         files::remove_file(&path)?;
         files::remove_file(&record_path(&path))?;

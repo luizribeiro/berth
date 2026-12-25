@@ -1,4 +1,4 @@
-use std::{collections::BTreeMap, path::PathBuf};
+use std::{collections::BTreeMap, path::PathBuf, time::Duration};
 
 use berth_privd_proto::{
     ActiveState, CoreRequest, HostMode, HostRefusal, HostReply, HostRequest, HostResult, PROTO,
@@ -13,6 +13,9 @@ use crate::{
     render::{drop_in, relay_unit},
     runtimes, storage,
 };
+
+/// Between two looks at a unit that is starting.
+const POLL: Duration = Duration::from_millis(200);
 
 /// Carries out requests one at a time. Each may be repeated after a crash at any point.
 pub struct Executor<U: UnitManager> {
@@ -228,8 +231,8 @@ impl<U: UnitManager> Executor<U> {
         vms.sort_unstable();
         for (_, vm) in vms {
             let started = self
-                .prepare_start(&vm)
-                .and_then(|unit| Ok(self.units.start_and_wait(&unit)?));
+                .start(&vm)
+                .and_then(|unit| Ok(self.wait_until_up(&unit)?));
             report(&vm, started);
         }
         Ok(())
@@ -318,11 +321,35 @@ impl<U: UnitManager> Executor<U> {
         Ok(UnitKind::Vmm.name(&self.paths, vm))
     }
 
+    /// Returns the unit once its start is queued.
+    fn start(&self, vm: &VmId) -> Result<String, HostRefusal> {
+        // Until systemd knows of the start, the VM is down and its volumes may change hands.
+        let _lock = accounts::lock_vm(&self.paths, vm)?;
+        let unit = self.prepare_start(vm)?;
+        self.units.start(&unit)?;
+        Ok(unit)
+    }
+
+    fn wait_until_up(&self, unit: &str) -> Result<(), HostError> {
+        loop {
+            match self.state_of(unit)? {
+                ActiveState::Active => return Ok(()),
+                ActiveState::Activating | ActiveState::Deactivating => std::thread::sleep(POLL),
+                ActiveState::Inactive | ActiveState::Failed => {
+                    return Err(HostError::Program {
+                        program: unit.to_owned(),
+                        detail: "its journal says why".into(),
+                    });
+                }
+            }
+        }
+    }
+
     fn unit(&self, vm: &VmId, verb: UnitVerb) -> HostResult {
         let launch = self.applied(vm)?;
         let unit = UnitKind::Vmm.name(&self.paths, vm);
         match verb {
-            UnitVerb::Start => self.units.start(&self.prepare_start(vm)?)?,
+            UnitVerb::Start => drop(self.start(vm)?),
             UnitVerb::Stop { graceful } => {
                 let graceful = graceful.min(launch.stop.graceful);
                 files::write_if_changed(&self.paths.stopped_file(vm), b"", 0o644)?;
@@ -355,7 +382,11 @@ impl<U: UnitManager> Executor<U> {
     }
 
     pub(crate) fn is_down(&self, vm: &VmId) -> Result<bool, HostError> {
-        self.state_of(&UnitKind::Vmm.name(&self.paths, vm))
+        self.is_unit_down(vm, UnitKind::Vmm)
+    }
+
+    pub(crate) fn is_unit_down(&self, vm: &VmId, kind: UnitKind) -> Result<bool, HostError> {
+        self.state_of(&kind.name(&self.paths, vm))
             .map(ActiveState::is_down)
     }
 
@@ -412,12 +443,7 @@ impl<U: UnitManager> Executor<U> {
             ));
         }
         // From here until the account is free, nothing may be given to it.
-        let _lock = self
-            .paths
-            .vm_lock(vm)
-            .exists()
-            .then(|| accounts::lock_vm(&self.paths, vm))
-            .transpose()?;
+        let _lock = accounts::lock_vm_if_known(&self.paths, vm)?;
         if let Some(volume) = storage::volumes_of(&self.paths, vm)?.first() {
             return Err(refuse(
                 RefusalKind::Busy,
