@@ -126,10 +126,12 @@ struct Powered {
 #[async_trait]
 impl Dialer for Powered {
     async fn dial(&self, to: &NodeAddr) -> Result<Arc<dyn Connection>, DialError> {
+        let connection = self.dialer.dial(to).await;
+        // It may have gone just now, and nothing would cut this connection any more.
         if !self.has_power.load(Ordering::SeqCst) {
             return Err(DialError::Unreachable("this node has no power".into()));
         }
-        self.dialer.dial(to).await
+        connection
     }
 }
 
@@ -226,6 +228,7 @@ impl TestNode {
             .is_some_and(|(at, when)| at == path && *when == now);
         if hit {
             *fault = None;
+            self.has_power.store(false, Ordering::SeqCst);
             self.transport.disconnect(&self.id());
         }
         hit
@@ -250,8 +253,9 @@ impl TestNode {
 
     pub fn power_on(self: &Arc<Self>) {
         self.power_off();
-        self.has_power.store(true, Ordering::SeqCst);
+        // In this order, or what it begins in between could not be cut.
         let listener = self.transport.listen(self.id());
+        self.has_power.store(true, Ordering::SeqCst);
         let node = self.clone();
         let service = service_fn(move |request| {
             let node = node.clone();

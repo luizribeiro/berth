@@ -53,7 +53,7 @@ impl MemoryTransport {
         })
     }
 
-    /// Makes a node unreachable and cuts its open streams, as if it lost power.
+    /// Makes a node unreachable and cuts its open streams in both directions, as if it lost power.
     pub fn disconnect(&self, node: &NodeId) {
         if let Some(node) = self.lock().remove(node) {
             node.lost.cancel();
@@ -88,17 +88,25 @@ struct MemoryDialer {
 #[async_trait]
 impl Dialer for MemoryDialer {
     async fn dial(&self, to: &NodeAddr) -> Result<Arc<dyn Connection>, DialError> {
-        let node = self.transport.lock().get(&to.node).cloned();
+        let nodes = self.transport.lock();
+        let node = nodes.get(&to.node).cloned();
         let node = node.ok_or_else(|| DialError::Unreachable(to.node.to_string()))?;
+        let own = self.peer.node().and_then(|own| nodes.get(&own));
         Ok(Arc::new(MemoryConnection {
-            node,
+            cuts: [
+                node.lost.clone(),
+                own.map_or_else(CancellationToken::new, |own| own.lost.clone()),
+            ],
+            incoming: node.incoming,
             as_peer: self.peer,
         }))
     }
 }
 
 struct MemoryConnection {
-    node: Node,
+    incoming: mpsc::Sender<Incoming>,
+    /// Of the node that was dialed and of the one that dials.
+    cuts: Cuts,
     as_peer: PeerIdentity,
 }
 
@@ -109,21 +117,19 @@ impl Connection for MemoryConnection {
     }
 
     async fn open(&self) -> io::Result<BoxIo> {
-        let lost = &self.node.lost;
-        if lost.is_cancelled() {
+        if self.cuts.iter().any(CancellationToken::is_cancelled) {
             return Err(io::ErrorKind::ConnectionReset.into());
         }
         let (ours, theirs) = duplex(STREAM_BUFFER);
         let incoming = Incoming {
-            io: Box::new(CuttableStream::new(theirs, lost)),
+            io: Box::new(CuttableStream::new(theirs, &self.cuts)),
             peer: self.as_peer,
         };
-        self.node
-            .incoming
+        self.incoming
             .send(incoming)
             .await
             .map_err(|_| io::ErrorKind::ConnectionRefused)?;
-        Ok(Box::new(CuttableStream::new(ours, lost)))
+        Ok(Box::new(CuttableStream::new(ours, &self.cuts)))
     }
 
     fn path(&self) -> PathInfo {
@@ -151,13 +157,16 @@ impl Listener for MemoryListener {
 /// Each direction waits for the cut on its own, because they may be polled by different tasks.
 struct CuttableStream {
     stream: DuplexStream,
-    read_cut: Pin<Box<WaitForCancellationFutureOwned>>,
-    write_cut: Pin<Box<WaitForCancellationFutureOwned>>,
+    read_cut: Cut,
+    write_cut: Cut,
 }
 
+type Cuts = [CancellationToken; 2];
+type Cut = [Pin<Box<WaitForCancellationFutureOwned>>; 2];
+
 impl CuttableStream {
-    fn new(stream: DuplexStream, lost: &CancellationToken) -> Self {
-        let cut = || Box::pin(lost.clone().cancelled_owned());
+    fn new(stream: DuplexStream, cuts: &Cuts) -> Self {
+        let cut = || cuts.clone().map(|cut| Box::pin(cut.cancelled_owned()));
         Self {
             stream,
             read_cut: cut(),
@@ -166,14 +175,13 @@ impl CuttableStream {
     }
 }
 
-fn check(
-    cut: &mut Pin<Box<WaitForCancellationFutureOwned>>,
-    cx: &mut Context<'_>,
-) -> io::Result<()> {
-    match cut.as_mut().poll(cx) {
-        Poll::Ready(()) => Err(io::ErrorKind::ConnectionReset.into()),
-        Poll::Pending => Ok(()),
+fn check(cut: &mut Cut, cx: &mut Context<'_>) -> io::Result<()> {
+    // Each has to be polled, or it would not wake this task.
+    let is_cut = cut.each_mut().map(|cut| cut.as_mut().poll(cx).is_ready());
+    if is_cut.contains(&true) {
+        return Err(io::ErrorKind::ConnectionReset.into());
     }
+    Ok(())
 }
 
 impl AsyncRead for CuttableStream {
@@ -254,6 +262,26 @@ mod tests {
         let _stream = connection.open().await.unwrap();
         let incoming = listener.accept().await.unwrap();
         assert_eq!(incoming.peer.node(), Some(node(2)));
+    }
+
+    #[tokio::test]
+    async fn a_node_without_power_loses_the_streams_that_it_opened() {
+        let transport = MemoryTransport::default();
+        let there = transport.listen(node(1));
+        let _here = transport.listen(node(2));
+        let peer = PeerIdentity::Endpoint {
+            key: [7; 32],
+            admitted: berth_fleet_core::Admitted::Node(node(2)),
+        };
+        let connection = transport.dialer(peer).dial(&addr(1)).await.unwrap();
+        let mut ours = connection.open().await.unwrap();
+        let mut theirs = there.accept().await.unwrap().io;
+        let answer = tokio::spawn(async move { ours.read_u8().await });
+        tokio::task::yield_now().await;
+        transport.disconnect(&node(2));
+        assert!(theirs.write_all(b"late").await.is_err());
+        assert!(answer.await.unwrap().is_err());
+        assert!(connection.open().await.is_err());
     }
 
     #[tokio::test]
