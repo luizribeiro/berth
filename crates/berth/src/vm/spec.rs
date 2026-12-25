@@ -13,7 +13,7 @@ use berth_spec::{
     CloudInitSpec, CpuModel, DiskSource, DiskSpec, ImageRef, NicSpec, PlacementTarget, PortForward,
     RunStrategy, VmSpec,
 };
-use berth_types::{GiB, MiB, Name, NetworkName, OnExpire};
+use berth_types::{GiB, MiB, Name, NetworkName, OnExpire, Reach};
 use clap::ValueEnum;
 
 use crate::{
@@ -51,10 +51,14 @@ pub struct SpecOptions {
     /// A cloud-init file that is passed on as it is.
     #[arg(long, value_name = "FILE", conflicts_with_all = ["ssh_key", "user"])]
     user_data: Option<std::path::PathBuf>,
-    /// `user` reaches the internet, the host's network and the host, and is what a VM gets unless
-    /// you choose. `none` reaches nothing.
+    /// `user` is what a VM gets unless you choose, and `--reach` says how far it gets there. `none`
+    /// reaches nothing.
     #[arg(long)]
     network: Option<NetworkName>,
+    /// How far the guest gets. Unless you choose, a VM that is deleted at its end reaches `internet`
+    /// and any other `lan`.
+    #[arg(long, value_parser = parse::reach())]
+    reach: Option<Reach>,
     /// Make a port of the guest a port of the host, as 8080:80, or 80 for any free port. The host
     /// listens on 127.0.0.1 unless you put an address in front, as 0.0.0.0:8080:80.
     #[arg(long, value_name = "[[ADDRESS:]HOST:]GUEST")]
@@ -287,7 +291,7 @@ impl SpecOptions {
                 disk.boot_order = order;
             }
         }
-        nics(&mut spec, self.network, self.forward)?;
+        nics(&mut spec, self.network, self.reach, self.forward)?;
         if self.user.is_some() || !self.ssh_key.is_empty() || self.user_data.is_some() {
             cloud_init(&mut spec, self.user, &self.ssh_key, self.user_data)?;
         }
@@ -343,9 +347,13 @@ fn disks(spec: &mut VmSpec, disks: Vec<DiskOption>) -> anyhow::Result<()> {
 fn nics(
     spec: &mut VmSpec,
     network: Option<NetworkName>,
+    reach: Option<Reach>,
     forwards: Vec<ForwardOption>,
 ) -> anyhow::Result<()> {
     if network.as_ref().is_some_and(|name| name.as_str() == "none") {
+        if reach.is_some() {
+            return Err(usage("a VM without a network reaches nothing"));
+        }
         if !forwards.is_empty() {
             return Err(usage("a VM without a network has no ports to forward"));
         }
@@ -360,7 +368,7 @@ fn nics(
         let nics = spec.nics.get_or_insert_default();
         nics.insert(Name::default_nic(), nic);
     }
-    if forwards.is_empty() {
+    if forwards.is_empty() && reach.is_none() {
         return Ok(());
     }
     let nics = spec.nics.get_or_insert_default();
@@ -368,6 +376,7 @@ fn nics(
         Some(nic) => nic.into_mut(),
         None => nics.entry(Name::default_nic()).or_default(),
     };
+    nic.reach = reach.or(nic.reach);
     for ForwardOption(forward) in forwards {
         let key = name(&format!("port-{}", forward.guest_port))?;
         nic.forwards.insert(key, forward);
@@ -467,6 +476,24 @@ mod tests {
         // A name here would stay when the VM is copied.
         assert_eq!(json["cloudInit"]["hostname"], json!(null));
         assert!(json["cloudInit"].is_object());
+    }
+
+    #[test]
+    fn whoever_says_how_far_a_guest_gets_chooses_nothing_else() {
+        let nics = |args: &[&str]| serde_json::to_value(spec(None, args)).unwrap()["nics"].clone();
+        for reach in ["internet", "lan", "all"] {
+            let lan = &nics(&["--reach", reach])["lan"];
+            assert_eq!(
+                *lan,
+                json!({ "network": "user", "reach": reach, "forwards": {} })
+            );
+        }
+        let both = nics(&["--reach", "lan", "--network", "user", "--forward", "80"]);
+        assert_eq!(both["lan"]["reach"], "lan");
+        assert_eq!(both["lan"]["forwards"]["port-80"]["guestPort"], 80);
+        assert_eq!(nics(&["--forward", "80"])["lan"].get("reach"), None);
+        assert!(build(None, &["--reach", "far"]).is_err());
+        assert!(build(None, &["--reach", "lan", "--network", "none"]).is_err());
     }
 
     #[test]

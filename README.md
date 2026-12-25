@@ -92,6 +92,50 @@ ports that are forwarded, like port 22 there.
 Inside such a guest `berth` asks the guest's own host, which gives it the rights of
 the VM. Only root and the members of the guest's group `berth` can use it.
 
+## What a VM reaches
+
+A VM reaches the internet and your local network, and nothing of the machine that
+runs it. One that is deleted at its end, as every VM of `berth sandbox run` is,
+reaches only the internet. `--reach` says something else:
+
+| `--reach` | The VM reaches |
+| --- | --- |
+| `internet` | public addresses, and names through the resolver of your machine |
+| `lan` | that, the network of your machine, and private networks behind your router |
+| `all` | whatever your machine reaches, its VPNs and containers, and the machine itself |
+
+```sh
+berth vm set web --reach internet
+berth vm stop web
+berth vm start web
+```
+
+What listens only on 127.0.0.1 or ::1 of your machine is closed to every VM.
+
+The local network is what lies at the interface through which your machine reaches the
+internet. These need `--reach all`:
+
+- the network of a second card that does not lead to the internet
+- your own LAN, if the machine is its router
+- private networks behind a VPN, also if that VPN carries everything
+
+And these may be more open than you expect:
+
+- A public address of your router is a part of the internet, so whatever the router
+  shows there is open to every VM.
+- Kubernetes and others rewrite addresses on their way out of the machine, and berth sees
+  only the ones that a VM asks for. On such a machine, give a VM `--reach internet`, or it
+  reaches the services of the cluster.
+- A VPN of IPsec often has no interface of its own, and then berth cannot see it. A VM with
+  `--reach lan` reaches the private networks behind it, so use `internet` there, too.
+
+The log of a VM's network has a line for each address that was refused, and says why. With
+the module for NixOS that is `journalctl -u 'berth-net@*'`, and otherwise:
+
+```sh
+journalctl --user -u 'berth-default-net@*'
+```
+
 ## On NixOS
 
 The module runs berth as a service of the system, in which each VM has an account
@@ -114,9 +158,9 @@ The commands for more than one machine and more than one person exist, and answe
 that they are not implemented yet: `berth fleet`, `berth login` and `berth node`, and
 every change to users, groups, roles, projects, tokens and grants.
 
-And these do not exist yet: networks other than the user-mode one, through which
-a VM reaches the internet, your network and your machine; guests without UEFI;
-snapshots, backups and migration; graphical consoles; passing devices through;
+And these do not exist yet: networks between VMs, so a VM reaches another one of the
+same machine only with `--reach all` and through a forwarded port; guests without
+UEFI; snapshots, backups and migration; graphical consoles; passing devices through;
 backends other than QEMU; and the web UI.
 
 ## Planned platforms

@@ -46,6 +46,7 @@ let
     [ "$1" = bound ] || exit 0
     ip address add "$ip/$mask" dev "$interface"
     ip route add default via "$router"
+    for resolver in $dns; do echo "nameserver $resolver"; done > /etc/resolv.conf
   '';
   shutDown = pkgs.writeScript "shut-down" ''
     #!/bin/sh

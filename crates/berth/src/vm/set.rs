@@ -5,7 +5,7 @@ use berth_api::{MAX_JSON_BODY, PatchVm, ProblemCode, Vm, ops};
 use berth_caps::CapKey;
 use berth_client::ClientError;
 use berth_spec::{PlacementRequire, VmSpec};
-use berth_types::{MiB, OnExpire};
+use berth_types::{MiB, OnExpire, Reach, SettingOrigin};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
@@ -34,6 +34,9 @@ pub struct Set {
     memory: Option<MiB>,
     #[command(flatten)]
     boot: BootOption,
+    /// How far the guest gets.
+    #[arg(long, value_parser = parse::reach())]
+    reach: Option<Reach>,
     /// What happens when the VM stops by itself.
     #[arg(long, value_enum)]
     run_strategy: Option<RunStrategyOption>,
@@ -144,6 +147,33 @@ impl Set {
         Ok(())
     }
 
+    /// A patch names each interface. A VM has one, unless its spec says more.
+    fn set_reach(&self, patch: &mut Value, current: &VmSpec) -> anyhow::Result<()> {
+        let Some(reach) = self.reach else {
+            return Ok(());
+        };
+        let mut names: BTreeSet<&str> = current
+            .nics
+            .iter()
+            .flatten()
+            .map(|nic| nic.0.as_str())
+            .collect();
+        let named = patch.pointer("/nics").and_then(Value::as_object).cloned();
+        if let Some(named) = &named {
+            names.extend(named.keys().map(String::as_str));
+            names.retain(|name| !named.get(*name).is_some_and(Value::is_null));
+        }
+        // An empty object takes all of them away.
+        if names.is_empty() || named.as_ref().is_some_and(Map::is_empty) {
+            return Err(usage("a VM without a network reaches nothing"));
+        }
+        let spec = patch.as_object_mut().context("a patch is an object")?;
+        for name in names {
+            field(spec, &["nics", name, "reach"], reach.key().into())?;
+        }
+        Ok(())
+    }
+
     /// What a person says counts from now, and the lifetime of a VM from its creation.
     fn add_age(&self, patch: &mut Value, age: Duration) {
         if let Some((after, _)) = self.end.end() {
@@ -186,7 +216,8 @@ pub async fn set(app: &App, options: Set) -> anyhow::Result<()> {
     let relabels = !(options.write.labels.label.is_empty() && options.write.unlabel.is_empty());
     let respecs = patch.as_object().is_some_and(|patch| !patch.is_empty())
         || !options.require_capability.is_empty()
-        || options.boot.is_given();
+        || options.boot.is_given()
+        || options.reach.is_some();
     if !relabels && !respecs && !options.write.adopt {
         return Err(usage("nothing to change was given"));
     }
@@ -202,6 +233,7 @@ pub async fn set(app: &App, options: Set) -> anyhow::Result<()> {
         let age = (parse::now().0).saturating_sub(current.metadata.created_at.0);
         options.add_age(&mut patch, Duration::from_millis(age));
         options.add_boot(&mut patch, &current.spec)?;
+        options.set_reach(&mut patch, &current.spec)?;
         let labels = options.write.relabel(Some(&current));
         let body = PatchVm {
             labels: relabels.then_some(labels),
@@ -223,7 +255,31 @@ pub async fn set(app: &App, options: Set) -> anyhow::Result<()> {
     let name = which.vm.to_string();
     object::report(app, "VM", &name, Some(&current), &applied, &options.write)?;
     remind(&applied.object);
+    if let Some(note) = unsaid_reach(&current, &applied.object) {
+        output::note(note);
+    }
     Ok(())
+}
+
+/// What another end of the VM means for its network, if nobody said it.
+fn unsaid_reach(before: &Vm, after: &Vm) -> Option<&'static str> {
+    if before.spec.on_expire == after.spec.on_expire {
+        return None;
+    }
+    let mut nics = after.spec.nics.iter().flatten();
+    let is_unsaid = nics.any(|(name, nic)| {
+        let origin = after.status.origins.get(&format!("nics.{name}.reach"));
+        nic.reach == Some(Reach::Internet)
+            && origin.is_some_and(|origin| origin.from == SettingOrigin::BuiltIn)
+    });
+    let note = match after.spec.on_expire {
+        Some(OnExpire::Delete) => {
+            "from its next start on it reaches only the internet; --reach lan keeps the local \
+             network open"
+        }
+        _ => "it still reaches only the internet; --reach lan opens the local network",
+    };
+    is_unsaid.then_some(note)
 }
 
 fn remind(vm: &Vm) {

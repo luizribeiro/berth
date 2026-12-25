@@ -4,7 +4,7 @@ use std::{fs, io::Read, path::Path, str::FromStr, time::Duration};
 
 use anyhow::Context;
 use berth_caps::{Cap, CapKey};
-use berth_types::{GiB, LabelKey, LabelValue, Labels, MiB, UnixMillis};
+use berth_types::{GiB, LabelKey, LabelValue, Labels, MiB, Reach, UnixMillis};
 use clap::builder::{PossibleValue, PossibleValuesParser, TypedValueParser};
 use jiff::Timestamp;
 use serde::de::DeserializeOwned;
@@ -43,6 +43,21 @@ pub fn duration(text: &str) -> Result<Duration, String> {
 pub fn capability() -> impl TypedValueParser<Value = CapKey> {
     let known = Cap::ALL.iter();
     let known = known.map(|cap| PossibleValue::new(cap.key()).help(cap.meta().doc));
+    PossibleValuesParser::new(known).try_map(|key| key.parse())
+}
+
+/// How far a guest gets.
+pub fn reach() -> impl TypedValueParser<Value = Reach> {
+    let known = Reach::ALL.iter().map(|reach| {
+        let help = match reach {
+            Reach::Internet => "the internet",
+            Reach::Lan => "the internet and the local network of the host",
+            Reach::All => {
+                "whatever the host reaches, and the host itself; takes the right network.expose"
+            }
+        };
+        PossibleValue::new(reach.key()).help(help)
+    });
     PossibleValuesParser::new(known).try_map(|key| key.parse())
 }
 

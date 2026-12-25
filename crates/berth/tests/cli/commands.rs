@@ -534,14 +534,15 @@ async fn values_that_nobody_chose_say_where_they_come_from() {
         vm["metadata"]["project"] = "lab".into();
         vm["spec"] = json!({
             "cpu": { "vcpus": 2, "model": "host" }, "memory": { "mib": 2048 },
-            "nics": { "lan": {} }, "runStrategy": "rerunOnFailure",
+            "nics": { "lan": { "reach": "internet" } }, "runStrategy": "rerunOnFailure",
             "autostart": { "enabled": false }, "stop": { "gracefulTimeoutSeconds": 600 },
             "onExpire": "delete", "ttlSeconds": 60, "protected": false,
         });
         vm["status"]["expiresAt"] = 1_700_000_000_000_u64.into();
         vm["status"]["origins"] = json!({
             "cpu.vcpus": { "from": "builtIn" }, "cpu.model": { "from": "builtIn" },
-            "nics": { "from": "builtIn" }, "runStrategy": { "from": "builtIn" },
+            "nics": { "from": "builtIn" }, "nics.lan.reach": { "from": "builtIn" },
+            "runStrategy": { "from": "builtIn" },
             "autostart.enabled": { "from": "fleet" }, "protected": { "from": "builtIn" },
             "stop.gracefulTimeoutSeconds": { "from": "project" },
             "ttlSeconds": { "from": "builtIn", "cutBy": "grant" },
@@ -555,6 +556,7 @@ async fn values_that_nobody_chose_say_where_they_come_from() {
         ("cpu type", "host (default of berth)"),
         ("memory", "2048 MiB"),
         ("network", "user (lan) (default of berth)"),
+        ("reaches", "the internet (default of berth)"),
         ("run strategy", "rerun-on-failure (default of berth)"),
         ("autostart", "no (default)"),
         ("stop timeout", "600 s (default of project lab)"),
@@ -601,6 +603,60 @@ async fn a_vm_says_how_its_agent_is() {
     let lost = shows(lost).await;
     let expected = "lost since 2023-11-14T22:13:20Z: the agent hung up";
     assert!(lost.contains(expected), "{lost}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn whoever_changes_how_far_a_guest_gets_names_no_interface() {
+    let node = Node::start(everything);
+    node.ok(&["vm", "set", "web", "--reach", "all"]).await;
+    let body = node.last("vm.patch").json();
+    assert_eq!(
+        body["spec"],
+        json!({ "nics": { "lan": { "reach": "all" } } })
+    );
+
+    let node = Node::start(|_| {
+        let mut vm = vm();
+        vm["spec"]["nics"] = json!({});
+        ok(&vm)
+    });
+    let set = ["vm", "set", "web", "--reach", "all"];
+    let refused = node.fails(&set, 2).await;
+    assert!(refused.contains("reaches nothing"), "{refused}");
+}
+
+/// Nobody has said a word about the network then.
+#[tokio::test(flavor = "multi_thread")]
+async fn another_end_says_what_it_means_for_the_network() {
+    let with = |end: &str, reach: &str, chosen: bool| {
+        let mut vm = vm();
+        vm["spec"]["onExpire"] = end.into();
+        vm["spec"]["nics"]["lan"]["reach"] = reach.into();
+        if !chosen {
+            vm["status"]["origins"] = json!({ "nics.lan.reach": { "from": "builtIn" } });
+        }
+        vm
+    };
+    let said = async |before: Value, after: Value, option: &[&str]| {
+        let node = Node::start(move |seen| match seen.op.id {
+            "vm.patch" => ok(&json!({ "changed": true, "object": after })),
+            _ => ok(&before),
+        });
+        let output = node.berth(&[&["vm", "set", "web"], option].concat()).await;
+        String::from_utf8(output.stderr).unwrap()
+    };
+    let delete = ["--delete-after", "2h"];
+    let (stays, ends) = (
+        with("stop", "lan", false),
+        with("delete", "internet", false),
+    );
+    let text = said(stays, ends.clone(), &delete).await;
+    assert!(text.contains("from its next start on"), "{text}");
+    let text = said(ends, with("stop", "internet", false), &["--keep"]).await;
+    assert!(text.contains("still reaches only the internet"), "{text}");
+    let chosen = with("stop", "internet", true);
+    let text = said(chosen, with("delete", "internet", true), &delete).await;
+    assert_eq!(text, "");
 }
 
 #[tokio::test(flavor = "multi_thread")]

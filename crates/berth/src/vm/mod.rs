@@ -15,7 +15,7 @@ use berth_api::{
 };
 use berth_client::{Client, ClientError};
 use berth_spec::{RunStrategy, VmSpec};
-use berth_types::{CutBy, Name, NetworkName, OnExpire, SettingOrigin, VmRef};
+use berth_types::{CutBy, Name, NetworkName, OnExpire, Reach, SettingOrigin, VmRef};
 
 use crate::{
     app::App,
@@ -389,6 +389,14 @@ fn nesting(vm: &Vm) -> &'static str {
     }
 }
 
+const fn reaches(reach: Reach) -> &'static str {
+    match reach {
+        Reach::Internet => "the internet",
+        Reach::Lan => "the internet and the local network",
+        Reach::All => "everything that its host reaches, and the host itself",
+    }
+}
+
 pub fn print(app: &App, vm: &Vm) -> anyhow::Result<()> {
     match app.format() {
         Format::Json => output::json(vm),
@@ -418,7 +426,7 @@ fn with_origin(vm: &Vm, path: &str, value: String) -> String {
 
 fn lines(vm: &Vm) -> Vec<(&'static str, String)> {
     let (metadata, spec, status) = (&vm.metadata, &vm.spec, &vm.status);
-    let from = |path, value: Option<String>| value.map(|value| with_origin(vm, path, value));
+    let from = |path: &str, value: Option<String>| value.map(|value| with_origin(vm, path, value));
     let mut lines = vec![
         ("name", metadata.name.to_string()),
         ("id", metadata.id.clone()),
@@ -455,6 +463,16 @@ fn lines(vm: &Vm) -> Vec<(&'static str, String)> {
     for (name, nic) in spec.nics.iter().flatten() {
         let network = format!("{} ({name})", nic.network);
         add("network", from("nics", Some(network)));
+        let path = format!("nics.{name}.reach");
+        let reach = nic.reach.map(|reach| {
+            let waits = status.pending_restart.contains(&path);
+            format!(
+                "{}{}",
+                reaches(reach),
+                if waits { ", once it restarts" } else { "" }
+            )
+        });
+        add("reaches", from(&path, reach));
     }
     for forward in &status.forwards {
         let port = format!(
