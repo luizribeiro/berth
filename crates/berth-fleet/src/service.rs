@@ -215,6 +215,15 @@ impl FleetService for Handle {
         self.find_vm(vm, project).await
     }
 
+    async fn check_alone(
+        &self,
+        vm: &VmRef,
+        project: &Name,
+        caller: &Principal,
+    ) -> Result<(), Problem> {
+        self.check_own_name(vm, project, caller).await
+    }
+
     async fn forward(&self, request: ForwardRequest) -> Result<ForwardReply, Problem> {
         self.pass_on(request).await
     }

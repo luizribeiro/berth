@@ -53,7 +53,7 @@ pub struct TestFleet {
     pub settings_manager: Mutex<Option<Name>>,
     /// The keys of the nodes that joined, as numbers for [`key`].
     joined: Mutex<BTreeMap<NodeId, u8>>,
-    /// What [`FleetService::locate`] finds.
+    /// What [`FleetService::locate`] finds. For [`FleetService::check_alone`], other nodes have it.
     pub records: Mutex<Vec<Signed<VmRecord>>>,
     /// As long as this is set, nobody answers [`FleetService::locate`],
     /// [`FleetService::ask_project`] and [`FleetService::catch_up`].
@@ -422,6 +422,22 @@ impl FleetService for TestFleet {
     async fn delete_relay(&self, permit: &Permit, _options: WriteOptions) -> Result<(), Problem> {
         permit.require("relay.delete")?;
         unsupported("relay.delete")
+    }
+
+    async fn check_alone(
+        &self,
+        vm: &VmRef,
+        _project: &Name,
+        _caller: &Principal,
+    ) -> Result<(), Problem> {
+        let has_name = |signed: &Signed<VmRecord>| {
+            let record = signed.peek_unverified();
+            record.is_ok_and(|record| VmRef::Name(record.name) == *vm)
+        };
+        if lock(&self.records).iter().any(has_name) {
+            return Err(Problem::new(ProblemCode::ClaimedTwice, "two nodes have it"));
+        }
+        Ok(())
     }
 
     async fn locate(&self, vm: &VmRef, project: &Name) -> Result<Signed<VmRecord>, Problem> {

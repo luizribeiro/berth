@@ -44,6 +44,49 @@ async fn a_vm_is_found_from_every_node() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_name_that_two_nodes_have_says_nothing() {
+    let world = World::fleet(&["berth-1", "berth-2", "berth-3"]).await;
+    let (one, other) = (vm("web", 1024), vm("web", 1024));
+    world.nodes[1].fake.run(&one, &World::alice());
+    let project = name("default");
+    let web = VmRef::Name(name("web"));
+    let own = &world.nodes[1].fleet.fleet;
+    let alice = World::alice();
+    own.check_alone(&web, &project, &alice).await.unwrap();
+
+    world.nodes[2].fake.run(&other, &alice);
+    let twice = own.check_alone(&web, &project, &alice).await;
+    let twice = twice.unwrap_err();
+    assert_eq!(twice.code, ProblemCode::ClaimedTwice);
+    let hint = twice.hint.unwrap();
+    for id in [one.id, other.id] {
+        assert!(hint.contains(&id.unwrap().to_string()), "{hint}");
+    }
+    let found = world.nodes[0].fleet.fleet.locate(&web, &project).await;
+    assert_eq!(found.unwrap_err().code, ProblemCode::ClaimedTwice);
+    // Whoever may not see the other one hears no more than that there is one.
+    let Principal::User { via, .. } = alice.clone() else {
+        unreachable!()
+    };
+    let nobody = Principal::User {
+        user: name("nobody"),
+        via,
+    };
+    let twice = own.check_alone(&web, &project, &nobody).await.unwrap_err();
+    assert_eq!(twice.code, ProblemCode::ClaimedTwice);
+    let said = format!("{twice:?}");
+    assert!(said.contains(&one.id.unwrap().to_string()), "{said}");
+    assert!(
+        !said.contains(&other.id.unwrap().to_string()) && !said.contains("berth-3"),
+        "{said}"
+    );
+
+    // What one node has can still be used while another one is away.
+    world.nodes[2].power_off();
+    own.check_alone(&web, &project, &alice).await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn every_node_says_what_it_has_in_a_project() {
     let world = World::fleet(&["berth-1", "berth-2", "berth-3"]).await;
     for at in [0, 1, 2] {

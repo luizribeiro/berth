@@ -7,7 +7,7 @@ use berth_api::{
     ProjectContents,
     ops::{NODERPC_LOCATE, NODERPC_PROJECT},
 };
-use berth_auth::{BodyDigest, RequestTarget, Signed, Target};
+use berth_auth::{BodyDigest, Principal, RequestTarget, Signed, Target};
 use berth_fleet_core::{ImageFacts, NodeRecord, VmRecord, claimed_twice};
 use berth_service::{FanoutCaller, FanoutReply, ForwardReply, ForwardRequest, ImageContent};
 use berth_transport::{UpgradeReply, request_upgrade};
@@ -223,6 +223,31 @@ impl FleetNode {
             vms.iter().map(ask)
         });
         join_all(asked).await.into_iter().flatten().collect()
+    }
+
+    /// Fails if this node has the VM and another one has one of the same name.
+    pub(crate) async fn check_own_name(
+        &self,
+        vm: &VmRef,
+        project: &Name,
+        caller: &Principal,
+    ) -> Result<(), Problem> {
+        let mut claims = self.own_claims(vm, project).await?;
+        let Some(own) = claims.first().map(|own| own.record.vm) else {
+            return Ok(());
+        };
+        let elsewhere = self.elsewhere(std::slice::from_ref(vm), project).await;
+        let is_hidden = |claim: &Claim| self.may_see(caller, &claim.target()).is_err();
+        if elsewhere.iter().any(is_hidden) {
+            let detail = format!("another node has a VM {vm} too");
+            return Err(
+                Problem::new(ProblemCode::ClaimedTwice, detail).with_hint(format!(
+                    "name the one on this node by its id, which is {own}"
+                )),
+            );
+        }
+        claims.extend(elsewhere);
+        check_claims(vm, &claims)
     }
 
     /// The node on which an earlier request made the VM. Nobody else may make it while a node that

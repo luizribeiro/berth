@@ -107,6 +107,31 @@ async fn a_grant_names_its_vms_as_far_as_somebody_says_and_the_caller_may_know()
     assert!(took < Duration::from_secs(5), "{took:?}");
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_name_that_another_node_has_too_changes_nothing() {
+    let world = World::new().await;
+    let web = world.vm("web").await;
+    let elsewhere = VmId::new(UnixMillis(1), [1; 10]);
+    let record = record(&world, elsewhere, name("web"));
+    world.fleet.records.lock().unwrap().push(record);
+    let id = &web.metadata.id;
+    let delete = |vm: &str| {
+        let path = format!("/v1/vms/{vm}?project=lab&force=true");
+        request("DELETE", &path, &Value::Null)
+    };
+    let twice = world.send(root(), delete("web")).await;
+    assert_eq!(code(&twice.body), Some(ProblemCode::ClaimedTwice));
+    let look = request("GET", "/v1/vms/web?project=lab", &Value::Null);
+    assert_eq!(world.send(root(), look).await.body["metadata"]["id"], *id);
+
+    // Whoever may do nothing to it hears nothing of the other one.
+    let op = berth_api::ops::VM_DELETE.spec;
+    let denied = world.ask(Caller::ForeignOperator, op, delete("web")).await;
+    assert_eq!(denied.status, StatusCode::FORBIDDEN, "{}", denied.body);
+    let deleted = world.send(root(), delete(id)).await;
+    assert_eq!(deleted.status, StatusCode::ACCEPTED, "{}", deleted.body);
+}
+
 /// The nodes of its VMs may take seconds to answer, or never do.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_grant_that_waits_for_other_nodes_delays_no_revocation() {

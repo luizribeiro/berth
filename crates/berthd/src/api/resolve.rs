@@ -156,11 +156,24 @@ impl Call {
     /// has looked already.
     async fn vm_anywhere(&self, vm: &VmRef, project: Name) -> Result<Target, Problem> {
         let here = self.deps().late.vms()?.target(vm, &project).await;
+        let passed_on = self.caller()?.via.is_some();
         let problem = match here {
-            Ok(target) => return Ok(target),
+            Ok(target) => {
+                // The caller cannot know which of two VMs of one name this node has.
+                let changes = self.spec.privilege != Some(Privilege::VmRead);
+                if changes
+                    && !passed_on
+                    && matches!(vm, VmRef::Name(_))
+                    && !self.asks_no_others()?
+                    && self.screen(&target).await.is_ok()
+                {
+                    let fleet = self.deps().late.fleet()?;
+                    (fleet.check_alone(vm, &project, self.principal()?)).await?;
+                }
+                return Ok(target);
+            }
             Err(problem) => problem,
         };
-        let passed_on = self.caller()?.via.is_some();
         if problem.code != ProblemCode::NotFound || passed_on || self.asks_no_others()? {
             return Err(self.hide(problem, &self.missing_vm(vm, &project)).await);
         }

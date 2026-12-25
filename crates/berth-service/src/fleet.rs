@@ -138,6 +138,14 @@ pub trait FleetService: Send + Sync {
     /// Asks every node. `Unreachable` instead of `NotFound` when one of them did not answer, and
     /// `ClaimedTwice` when two of them hold it.
     async fn locate(&self, vm: &VmRef, project: &Name) -> Result<Signed<VmRecord>, Problem>;
+    /// Fails with `ClaimedTwice` if this node has the VM, and another one that answers has one of
+    /// the same name too. Names the other one only to a caller that may see it.
+    async fn check_alone(
+        &self,
+        vm: &VmRef,
+        project: &Name,
+        caller: &Principal,
+    ) -> Result<(), Problem>;
     async fn forward(&self, request: ForwardRequest) -> Result<ForwardReply, Problem>;
     /// Sends one read to every other node. A node that does not answer is reported, not skipped.
     async fn fanout(
