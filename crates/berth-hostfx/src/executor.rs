@@ -221,7 +221,8 @@ impl<U: UnitManager> Executor<U> {
     }
 
     /// What a host does when it boots, without berthd: each VM starts once the one before it runs or
-    /// has failed. Tells of each VM how it went.
+    /// has failed. Tells of each VM how it went. If the host lost something that a VM needs, its VMM
+    /// fails, because the launch file asks for it.
     pub fn autostart(
         &self,
         mut report: impl FnMut(&VmId, Result<(), HostRefusal>),

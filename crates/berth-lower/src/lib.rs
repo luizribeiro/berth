@@ -39,6 +39,8 @@ pub trait Lower: 'static {
     /// Turns the host's facts and the output of [`Self::PROBE`] into typed facts.
     fn interpret(host: &HostFacts, probe: &[u8]) -> Result<PlatformFacts<Self::Facts>, ReadError>;
     fn declared(facts: &PlatformFacts<Self::Facts>) -> CapReport;
+    /// The plan has to make the VMM fail on a host that cannot keep what the VM was promised. When the
+    /// host boots, systemd starts the VM from it again, and nobody asks before.
     fn lower(input: &LowerInput<'_, Self::Facts>) -> Result<LaunchPlan<Self::Native>, Rejections>;
     /// Parses our own native plan back, so a wrong rendering cannot hide behind a right claim.
     fn readback(native: &Self::Native) -> Result<GuestAbi, ReadError>;

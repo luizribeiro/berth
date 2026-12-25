@@ -11,6 +11,7 @@ use anyhow::{Context, bail, ensure};
 use berth_caps::Cap;
 use berth_hostfx::vm_uid;
 use berth_lower::SocketFile;
+use berth_spec::CpuModel;
 use berth_translate::EndpointIn;
 use berth_types::{DeviceSlot, Millis};
 use berth_vmm_proto::{
@@ -42,6 +43,7 @@ pub fn catalogue() -> Vec<Case> {
     }
     add![
         launcher_refuses_a_crafted_overlay [],
+        vm_never_runs_with_less_than_its_launch_file_says [],
         full_pool_pauses_the_guest [SerialConsole, Pause],
         vm_survives_its_vsock_sidecar [SerialConsole, Pause, VsockChannel],
         statistics [],
@@ -67,6 +69,21 @@ fn launcher_refuses_a_crafted_overlay() -> anyhow::Result<()> {
     let (code, output) = bench.refused()?;
     ensure!(code == REFUSED, "exit code {code:?}: {output}");
     ensure!(output.contains("qcow2"), "it does not say why: {output}");
+    Ok(())
+}
+
+/// When the host boots, systemd starts VMs from their last launch files. Nobody has asked whether the
+/// host still has what they say.
+fn vm_never_runs_with_less_than_its_launch_file_says() -> anyhow::Result<()> {
+    // It has instructions that no other processor ever had.
+    let cpu = CpuModel::Named("KnightsMill".into());
+    let bench = QemuBench::with_cpu(Host::new()?, &Shape::small(), cpu)?;
+    let (code, output) = bench.refused()?;
+    ensure!(code == Some(1), "exit code {code:?}: {output}");
+    ensure!(
+        output.contains("doesn't support requested features"),
+        "it does not say why: {output}"
+    );
     Ok(())
 }
 

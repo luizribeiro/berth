@@ -23,7 +23,7 @@ use berth_lower::{LaunchPlan, Lower, LowerInput, RuntimeView, SocketFile, native
 use berth_privd_proto::{
     BundleProgram, CoreRequest, LaunchResourceKind, PoolId, StorageRequest, VolumeFormat,
 };
-use berth_spec::{GuestAbi, ResolvedVmSpec};
+use berth_spec::{CpuModel, GuestAbi, ResolvedVmSpec};
 use berth_translate::{EndpointInfo, InProcess, campaign::Campaign};
 use berth_types::{Epoch, Incarnation, Millis, Name, PciAddr, Sha256, UnixMillis, VmId};
 use berth_vmm_proto::Hosting;
@@ -93,7 +93,16 @@ impl QemuBench {
     }
 
     fn on(host: Host, shape: &Shape) -> anyhow::Result<Self> {
-        let facts = host.facts()?;
+        Self::with_cpu(host, shape, CpuModel::Host)
+    }
+
+    /// Also with a model that the host lacks, as if it had been there when the VM was made.
+    fn with_cpu(host: Host, shape: &Shape, cpu: CpuModel) -> anyhow::Result<Self> {
+        let mut facts = host.facts()?;
+        if let CpuModel::Named(model) = &cpu {
+            let models = facts.native.cpu_models.get_or_insert_default();
+            models.insert(model.clone());
+        }
         let vm = Self::new_vm()?;
         let pool = PoolId(Name::default_storage());
         host.ask(StorageRequest::PutPool {
@@ -104,7 +113,11 @@ impl QemuBench {
 
         // The guest has to know where its devices are, and the image does not move them.
         let offer = QemuLower::declared(&facts).offer(&facts);
-        let abi = lower(&shape.resolve(vm, Sha256::of(b""), &offer), &facts)?.abi;
+        let resolve = |image| ResolvedVmSpec {
+            cpu_model: cpu.clone(),
+            ..shape.resolve(vm, image, &offer)
+        };
+        let abi = lower(&resolve(Sha256::of(b"")), &facts)?.abi;
         let bridge = address(&abi, "port-2")?;
         let image = guest::image(address(&abi, "pvpanic")?, bridge);
         let mut digest = Sha256::of(b"");
@@ -113,7 +126,7 @@ impl QemuBench {
                 digest = host.admit(&pool, &image, *format)?;
             }
         }
-        let spec = shape.resolve(vm, digest, &offer);
+        let spec = resolve(digest);
         host.create_volumes(&pool, &spec)?;
 
         let plan = lower(&spec, &facts)?;
