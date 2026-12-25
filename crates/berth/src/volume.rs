@@ -35,7 +35,7 @@ pub enum Command {
     Set {
         #[command(flatten)]
         which: Which,
-        /// For example 20G. A volume can only grow.
+        /// For example 20G. Only for a new volume: the size of one cannot change yet.
         #[arg(long, value_parser = parse::disk)]
         size: Option<GiB>,
         /// The storage pool that holds it.

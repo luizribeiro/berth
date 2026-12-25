@@ -4,7 +4,7 @@ use anyhow::Context as _;
 use berth_api::{MAX_JSON_BODY, PatchVm, Vm, ops};
 use berth_caps::CapKey;
 use berth_spec::PlacementRequire;
-use berth_types::{GiB, MiB, Name, OnExpire};
+use berth_types::{MiB, OnExpire};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
@@ -29,9 +29,6 @@ pub struct Set {
     /// For example 512M or 2G.
     #[arg(long, value_parser = parse::memory)]
     memory: Option<MiB>,
-    /// The new size of a disk, such as data=50G. A disk can only grow.
-    #[arg(long, value_name = "NAME=SIZE", value_parser = disk)]
-    disk_size: Vec<(Name, GiB)>,
     /// What happens when the VM stops by itself.
     #[arg(long, value_enum)]
     run_strategy: Option<RunStrategyOption>,
@@ -54,14 +51,6 @@ pub struct Set {
     write: Write,
 }
 
-fn disk(text: &str) -> Result<(Name, GiB), String> {
-    let (name, size) = text.split_once('=').ok_or("expected NAME=SIZE")?;
-    let name = name
-        .parse()
-        .map_err(|error: berth_types::ParseError| error.to_string())?;
-    Ok((name, parse::disk(size)?))
-}
-
 impl Set {
     /// Only what was asked for, so nothing else is overwritten.
     fn patch(&self) -> anyhow::Result<Value> {
@@ -77,9 +66,6 @@ impl Set {
         }
         if let Some(memory) = self.memory {
             field(spec, &["memory", "mib"], memory.0.into())?;
-        }
-        for (name, size) in &self.disk_size {
-            field(spec, &["disks", name.as_str(), "size"], size.0.into())?;
         }
         if let Some(strategy) = self.run_strategy {
             let strategy = berth_spec::RunStrategy::from(strategy);
@@ -201,19 +187,11 @@ mod tests {
     #[test]
     fn a_patch_holds_only_what_was_asked_for() {
         assert_eq!(patch(&[]).unwrap(), json!({}));
-        let args = [
-            "--memory",
-            "4G",
-            "--disk-size",
-            "data=50G",
-            "--protected",
-            "off",
-        ];
+        let args = ["--memory", "4G", "--protected", "off"];
         assert_eq!(
             patch(&args).unwrap(),
             json!({
                 "memory": { "mib": 4096 },
-                "disks": { "data": { "size": 50 } },
                 "protected": false,
             })
         );
@@ -262,6 +240,12 @@ mod tests {
         ] {
             assert_eq!(ok(both), None);
         }
+    }
+
+    #[test]
+    fn no_option_promises_that_a_disk_grows() {
+        let error = patch(&["--disk-size", "data=50G"]).unwrap_err();
+        assert!(error.to_string().contains("unexpected argument"), "{error}");
     }
 
     #[test]
