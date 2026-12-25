@@ -37,6 +37,13 @@
             '';
           meta.mainProgram = "berthd";
         };
+        # The client for tests, which can be made to end at a certain step.
+        berth-failpoints = berthBuild {
+          crates = [ "berth" ];
+          features = [ "berth/failpoints" ];
+          pname = "berth-failpoints";
+          meta.mainProgram = "berth";
+        };
       };
     };
 }

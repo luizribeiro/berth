@@ -2,6 +2,8 @@
 { pkgs, berth }:
 pkgs.runCommand "berth-release-binaries"
   {
+    # It knows both words, or the search would find nothing whatever it looked at.
+    forTests = berth.packages.berth-failpoints;
     programs = [
       berth.packages.berth
       berth.packages.berth-agent
@@ -10,8 +12,11 @@ pkgs.runCommand "berth-release-binaries"
   }
   ''
     for word in BERTH_FAILPOINTS BERTH_CLOCK_OFFSET_MS; do
-      if grep --recursive --files-with-matches --binary-files=text "$word" $programs; then
-        echo "these programs were built for tests: they know $word" >&2
+      grep --recursive --quiet --binary-files=text "$word" "$forTests"
+      code=0
+      grep --recursive --files-with-matches --binary-files=text "$word" $programs || code=$?
+      if [ "$code" -ne 1 ]; then
+        echo "these programs were built for tests, or nobody can tell: they know $word" >&2
         exit 1
       fi
     done
