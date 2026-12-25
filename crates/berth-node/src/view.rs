@@ -178,6 +178,21 @@ impl Node {
         row: &VmRow,
         requested: bool,
     ) -> Result<Option<StopRecord>, Problem> {
+        let stop = self.work_out_stop(row, requested).await?;
+        if stop == row.last_stop {
+            return Ok(stop);
+        }
+        // Once the end is written down, what the proxy said about it is forgotten. That may have
+        // happened since `row` was read.
+        let now = self.row(row.id).await.map(|now| now.record.last_stop);
+        Ok(now.ok().filter(|now| *now != row.last_stop).unwrap_or(stop))
+    }
+
+    async fn work_out_stop(
+        &self,
+        row: &VmRow,
+        requested: bool,
+    ) -> Result<Option<StopRecord>, Problem> {
         let known = row.last_stop.as_ref();
         let not_told = |reason, detail: String| {
             let unseen = |run: &Incarnation| known.is_none_or(|known| known.incarnation != *run);

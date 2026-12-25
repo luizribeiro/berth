@@ -3,7 +3,10 @@
 
 mod common;
 
+use std::sync::Arc;
+
 use berth_api::{AgentState, OpState, ProblemCode, StopReason, StreamChannel};
+use berth_privd_proto::{CoreRequest, HostRequest};
 use berth_service::{PowerOptions, PowerVerb, StreamFrame, StreamRequest, WriteOptions};
 use berth_spec::VmPhase;
 use berth_types::{Millis, VmId};
@@ -17,7 +20,7 @@ use tokio::{
     net::UnixStream,
 };
 
-use common::{Node, Proxy, World, id};
+use common::{Gate, Node, Proxy, World, id};
 
 /// A VM and its proxy, which has heard what the guest may do.
 async fn linked(world: &World, node: &Node) -> (VmId, Proxy) {
@@ -199,6 +202,42 @@ async fn the_vmm_tells_why_it_ended() {
     let up = node.vm(vm).await;
     assert_ne!(up.status.incarnation, down.status.incarnation);
     assert_eq!(up.status.agent, Default::default());
+}
+
+fn is_exit_record(request: &HostRequest) -> bool {
+    matches!(request, HostRequest::Core(CoreRequest::ExitRecord { .. }))
+}
+
+/// The guest panics, and its proxy says so and ends. The node knows, and has not written it down.
+async fn panics(world: &World, vm: VmId, mut proxy: Proxy) -> Arc<Gate> {
+    let gate = world.host.hold_next(is_exit_record);
+    let cause = StopCause::GuestPanic { info: None };
+    proxy.tell(VmmEvent::Exited { cause }).await;
+    world.host.fake.exit(&vm, 0).unwrap();
+    drop(proxy);
+    gate.reached.notified().await;
+    gate
+}
+
+#[tokio::test]
+async fn whoever_asks_while_the_end_is_written_down_hears_why_too() {
+    let world = World::new();
+    let node = world.boot().await;
+    let (vm, proxy) = linked(&world, &node).await;
+    let write = panics(&world, vm, proxy).await;
+
+    let answer = world.host.hold_next(is_exit_record);
+    let written = async {
+        answer.reached.notified().await;
+        write.open.notify_one();
+        // The next look begins when this one is over.
+        world.host.hold_a_look().await.open.notify_one();
+        answer.open.notify_one();
+    };
+    let (asked, ()) = tokio::join!(node.vm(vm), written);
+    let stop = asked.status.last_stop.unwrap();
+    assert_eq!(stop.reason, StopReason::GuestPanic);
+    assert_eq!(node.vm(vm).await.status.last_stop, Some(stop));
 }
 
 #[tokio::test]
