@@ -885,8 +885,16 @@ fn every_vm_gets_an_account_of_its_own() {
         other => panic!("{other:?}"),
     };
     assert_eq!([uid(1), uid(2), uid(1)], [900_000, 900_001, 900_000]);
-    host.ok(CoreRequest::Forget { vm: vm(1) });
-    assert_eq!(uid(3), 900_000);
+    host.ok(CoreRequest::Forget { vm: vm(2) });
+    assert_eq!(uid(3), 900_002);
+    let subuid = &host.paths().subordinate_ids()[0];
+    std::fs::create_dir_all(subuid.parent().unwrap()).unwrap();
+    std::fs::write(
+        subuid,
+        "damaged\nana:886432:13578\nroot:1000000:1000000000\n",
+    )
+    .unwrap();
+    assert_eq!(uid(4), 900_010);
 
     let user = Host::new(HostMode::User);
     let own = rustix::process::geteuid().as_raw();
@@ -921,6 +929,32 @@ fn an_account_is_taken_as_long_as_a_volume_carries_it() {
         std::fs::remove_file(volume).unwrap();
     }
     assert_eq!(host.ok(allocate), HostReply::Uid(900_000));
+}
+
+/// The two halves of berth-privd do not wait for each other here.
+#[test]
+fn volumes_may_go_while_an_account_is_chosen() {
+    let host = Host::new(HostMode::System);
+    let blank = VolumeOp::CreateBlank {
+        id: id(9),
+        vm: None,
+        pool: pool(),
+        size: GiB(1),
+    };
+    let done = std::sync::atomic::AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            for _ in 0..200 {
+                host.call(blank.clone()).unwrap();
+                host.call(VolumeOp::Remove { id: id(9) }).unwrap();
+            }
+            done.store(true, std::sync::atomic::Ordering::Relaxed);
+        });
+        while !done.load(std::sync::atomic::Ordering::Relaxed) {
+            host.call(CoreRequest::AllocateUid { vm: vm(1) }).unwrap();
+            host.call(CoreRequest::Forget { vm: vm(1) }).unwrap();
+        }
+    });
 }
 
 #[test]

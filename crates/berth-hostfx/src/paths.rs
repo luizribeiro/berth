@@ -257,6 +257,16 @@ impl Paths {
         self.state.join("vm")
     }
 
+    /// The highest account that a VM ever had.
+    pub(crate) fn last_uid(&self) -> PathBuf {
+        self.vms().join("last-uid")
+    }
+
+    /// Where the host says which accounts its users may use in namespaces of their own.
+    pub(crate) fn subordinate_ids(&self) -> [PathBuf; 2] {
+        ["subuid", "subgid"].map(|name| self.config.with_file_name(name))
+    }
+
     pub fn vm_state(&self, vm: &VmId) -> PathBuf {
         self.vms().join(vm.to_string())
     }

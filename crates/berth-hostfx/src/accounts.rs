@@ -4,7 +4,7 @@ use std::{
     collections::BTreeSet,
     fs::{File, Metadata},
     io::{self, ErrorKind},
-    ops::RangeInclusive,
+    ops::{Range, RangeInclusive},
     os::{
         fd::AsFd,
         unix::fs::{MetadataExt, PermissionsExt},
@@ -20,7 +20,7 @@ use rustix::{
     process::{getegid, geteuid},
 };
 
-use crate::{HostError, Paths, error::Context, files};
+use crate::{HostError, Paths, error::Context, files, storage};
 
 const VM_UIDS: RangeInclusive<u32> = 900_000..=965_535;
 
@@ -188,8 +188,11 @@ pub(crate) fn daemon(paths: &Paths) -> Result<Owner, HostError> {
 
 /// The account of a VM. Its group has the same number.
 pub fn vm_uid(paths: &Paths, vm: &VmId) -> Result<Option<u32>, HostError> {
-    let path = paths.uid_file(vm);
-    files::read_text(&path)?
+    read_uid(&paths.uid_file(vm))
+}
+
+fn read_uid(path: &Path) -> Result<Option<u32>, HostError> {
+    files::read_text(path)?
         .map(|text| {
             text.trim_end()
                 .parse()
@@ -226,26 +229,60 @@ pub(crate) fn allocate(
     for directory in [paths.vms(), paths.vm_state(vm)] {
         ownership.make_dir(&directory, 0o755, me())?;
     }
+    let text = format!("{uid}\n");
+    if paths.mode() == HostMode::System && read_uid(&paths.last_uid())? < Some(uid) {
+        files::write_atomic(&paths.last_uid(), text.as_bytes(), 0o644)?;
+    }
     files::write_atomic(&paths.vm_lock(vm), b"", 0o600)?;
-    files::write_atomic(&paths.uid_file(vm), format!("{uid}\n").as_bytes(), 0o644)?;
+    files::write_atomic(&paths.uid_file(vm), text.as_bytes(), 0o644)?;
     Ok(Some(uid))
 }
 
 /// A number is taken while a VM or any volume carries it, so a new VM never finds itself the owner
-/// of an old one's disk.
+/// of an old one's disk. None is given a second time before all were used, because a volume may be on
+/// a disk that is not there now.
 fn free_uid(paths: &Paths, ownership: &Ownership) -> Result<Option<u32>, HostError> {
     let mut taken = BTreeSet::new();
     for vm in files::entries::<VmId>(&paths.vms())? {
         taken.extend(vm_uid(paths, &vm)?);
     }
-    for pool in crate::storage::pools(paths)? {
+    for pool in storage::pools(paths)? {
         for volume in files::entries::<VolumeId>(&paths.volumes(&pool))? {
             let path = paths.volume(&pool, &volume);
-            let metadata = path.symlink_metadata().context("reading", path.display())?;
-            taken.insert(ownership.owners.get(&metadata).uid);
+            match path.symlink_metadata() {
+                Ok(metadata) => drop(taken.insert(ownership.owners.get(&metadata).uid)),
+                // The other half of berth-privd may have removed it just now.
+                Err(error) if error.kind() == ErrorKind::NotFound => {}
+                Err(error) => return Err(error).context("reading", path.display()),
+            }
         }
     }
-    Ok(ownership.vm_uids.clone().find(|uid| !taken.contains(uid)))
+    let lent = lent_ids(paths)?;
+    let is_free =
+        |uid: &u32| !taken.contains(uid) && !lent.iter().any(|ids| ids.contains(&u64::from(*uid)));
+    let mut uids = ownership.vm_uids.clone();
+    let last = read_uid(&paths.last_uid())?.unwrap_or(0);
+    if let Some(uid) = uids.clone().find(|uid| *uid > last && is_free(uid)) {
+        return Ok(Some(uid));
+    }
+    Ok(uids.find(is_free))
+}
+
+/// What the host lends its users for namespaces of their own. There they could become a VM's account.
+fn lent_ids(paths: &Paths) -> Result<Vec<Range<u64>>, HostError> {
+    let mut lent = Vec::new();
+    for path in paths.subordinate_ids() {
+        let text = files::read_text(&path)?.unwrap_or_default();
+        lent.extend(text.lines().filter_map(|line| {
+            let mut fields = line
+                .split(':')
+                .skip(1)
+                .map(|field| field.trim().parse().ok());
+            let (first, count): (u64, u64) = (fields.next()??, fields.next()??);
+            Some(first..first.saturating_add(count))
+        }));
+    }
+    Ok(lent)
 }
 
 /// The directories that must exist before the first request. In system mode only root could make
