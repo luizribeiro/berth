@@ -1,7 +1,19 @@
 //! On the control connection the agent first says `Hello`, then answers every request with one
-//! `Done`, `Report` or `Error`, in order. `Ready` may come at any time. On a stream connection the
-//! host sends one [`StreamOpen`] and the agent one [`StreamAnswer`]; after that both send data
-//! frames, and [`berth_types::StreamControl`] as JSON frames.
+//! `Done`, `Report` or `Error`, in order. Once it has answered the host's `Hello`, `Ready` may come
+//! at any time. On a stream connection the host sends one [`StreamOpen`] and the agent one
+//! [`StreamAnswer`]; after that both send data frames, and [`berth_types::StreamControl`] as JSON
+//! frames.
+//!
+//! - A command begins with `Started` and ends with `Exited`, which follows all of its output, but not
+//!   what processes that it left behind write later. If the host hangs up before, the command's
+//!   process group gets SIGHUP and a few seconds later SIGKILL.
+//! - `Signal` and `Resize` arrive in order with `Stdin`, so they wait behind input that the command
+//!   has not read. Hanging up does not wait.
+//! - A connection to a port has `Stdin` frames to the guest and `Stdout` frames to the host. Each
+//!   side says `StdinEof` when it has nothing more to send.
+//!
+//! The host closes a stream, after the last message that it expects. If the agent did, data that
+//! is still on its way could be lost.
 //!
 //! The guest's image fixes the agent's version, so both sides must cope with messages that they do
 //! not know: the agent answers them with `Unsupported`, and the host ignores them.
