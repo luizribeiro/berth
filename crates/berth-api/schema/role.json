@@ -24,6 +24,7 @@
         "vm.read",
         "vm.create",
         "vm.configure",
+        "vm.nest",
         "vm.credentials",
         "vm.power",
         "vm.console",

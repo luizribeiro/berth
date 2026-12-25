@@ -99,6 +99,8 @@ let
       "disk.overlay"
       "boot.order"
       "cpu.models"
+      "cpu.nested-off"
+      "cpu.nested"
       "stop.acpi"
       "lifecycle.pause"
       "lifecycle.reset"
@@ -146,6 +148,11 @@ let
         maxVms = mkOption {
           type = ints.between 0 4294967295;
           default = 0;
+        };
+        nested = mkOption {
+          type = bool;
+          default = false;
+          description = "Whether a child may run VMs of its own.";
         };
         networks = mkOption {
           type = listOf types.NetworkName;
@@ -219,6 +226,11 @@ let
           type = nullOr types.CpuModel;
           default = null;
           description = "`host`, or a model of QEMU with its version, such as `EPYC-v4`. All that the CPU of the\nhost has when absent.";
+        };
+        nested = mkOption {
+          type = nullOr bool;
+          default = null;
+          description = "Whether the guest may run VMs of its own. It may not when absent, because one that may can\nreach much more of the host's kernel.";
         };
         vcpus = mkOption {
           type = nullOr (ints.between 0 65535);
@@ -811,6 +823,7 @@ let
       "vm.read"
       "vm.create"
       "vm.configure"
+      "vm.nest"
       "vm.credentials"
       "vm.power"
       "vm.console"

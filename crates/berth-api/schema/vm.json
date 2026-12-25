@@ -181,6 +181,8 @@
         "disk.overlay",
         "boot.order",
         "cpu.models",
+        "cpu.nested-off",
+        "cpu.nested",
         "stop.acpi",
         "lifecycle.pause",
         "lifecycle.reset",
@@ -229,6 +231,11 @@
           "format": "uint32",
           "default": 0,
           "minimum": 0
+        },
+        "nested": {
+          "description": "Whether a child may run VMs of its own.",
+          "type": "boolean",
+          "default": false
         },
         "networks": {
           "type": "array",
@@ -349,6 +356,13 @@
             }
           ]
         },
+        "nested": {
+          "description": "Whether the guest may run VMs of its own. It may not when absent, because one that may can\nreach much more of the host's kernel.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "vcpus": {
           "description": "2 when absent.",
           "type": [
@@ -374,6 +388,7 @@
             "maxDepth": 0,
             "maxTtlSeconds": 0,
             "maxVms": 0,
+            "nested": false,
             "networks": [],
             "nodes": "host",
             "persistent": false,
@@ -758,6 +773,7 @@
         "vm.read",
         "vm.create",
         "vm.configure",
+        "vm.nest",
         "vm.credentials",
         "vm.power",
         "vm.console",
