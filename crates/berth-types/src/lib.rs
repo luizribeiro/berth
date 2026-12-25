@@ -9,6 +9,7 @@ mod keyed;
 mod names;
 mod net;
 mod platform;
+mod settings;
 pub mod text;
 mod units;
 
@@ -23,4 +24,7 @@ pub use ids::{
 pub use names::{DEFAULT_PROJECT, InstanceName, LabelKey, LabelValue, Labels, Name, NetworkName};
 pub use net::{Mac, PciAddr, Protocol};
 pub use platform::{Arch, Autostart, DeviceSlot, ImageFormat, MachineType, SemVer};
+pub use settings::{
+    CutBy, FieldOrigin, OnExpire, Origins, SettingOrigin, StopDefaults, VmDefaults,
+};
 pub use units::{Epoch, Generation, GiB, MiB, Millis, UnixMillis};

@@ -1,0 +1,119 @@
+//! Settings that count for more than one VM, and where the value of a VM came from.
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+
+crate::keyed_enum!(
+    /// What somebody said for more VMs than one fills in what nobody said for this one. The first
+    /// that has a value decides, in the order of the variants.
+    SettingOrigin {
+        Project => "project",
+        BuiltIn => "builtIn",
+        Unknown => "unknown",
+    } else Unknown
+);
+
+crate::keyed_enum!(
+    /// What made a default smaller than it is for others.
+    CutBy {
+        /// The grant of the guest that asked.
+        Grant => "grant",
+        Unknown => "unknown",
+    } else Unknown
+);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct FieldOrigin {
+    pub from: SettingOrigin,
+    /// Who allows no more than the value that is there now.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cut_by: Option<CutBy>,
+}
+
+impl From<SettingOrigin> for FieldOrigin {
+    fn from(from: SettingOrigin) -> Self {
+        Self { from, cut_by: None }
+    }
+}
+
+/// By the path of a field in the spec of a VM. What the VM itself said is not listed.
+pub type Origins = BTreeMap<String, FieldOrigin>;
+
+/// What new VMs get when they do not say it themselves.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase", deny_unknown_fields, default)]
+pub struct VmDefaults {
+    #[serde(skip_serializing_if = "StopDefaults::is_empty")]
+    pub stop: StopDefaults,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase", deny_unknown_fields, default)]
+pub struct StopDefaults {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub graceful_timeout_seconds: Option<u32>,
+}
+
+impl StopDefaults {
+    fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+impl VmDefaults {
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+crate::keyed_enum!(
+    /// What happens to a VM when its lifetime is over.
+    OnExpire {
+        /// It stops and keeps its disks.
+        Stop => "stop",
+        /// It is deleted, with the disks that were made for it.
+        Delete => "delete",
+    }
+);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_origin_from_a_newer_version_is_unknown() {
+        let read = |text: &str| serde_json::from_str::<FieldOrigin>(text).unwrap();
+        assert_eq!(
+            read(r#"{"from":"pool","cutBy":"region","since":3}"#),
+            FieldOrigin {
+                from: SettingOrigin::Unknown,
+                cut_by: Some(CutBy::Unknown),
+            }
+        );
+        let known = FieldOrigin::from(SettingOrigin::BuiltIn);
+        let text = serde_json::to_string(&known).unwrap();
+        assert_eq!(text, r#"{"from":"builtIn"}"#);
+        assert_eq!(read(&text), known);
+    }
+
+    #[test]
+    fn a_setting_that_nobody_made_is_not_sent() {
+        assert_eq!(serde_json::to_string(&VmDefaults::default()).unwrap(), "{}");
+        let text = r#"{"stop":{"gracefulTimeoutSeconds":600}}"#;
+        let set: VmDefaults = serde_json::from_str(text).unwrap();
+        assert_eq!(set.stop.graceful_timeout_seconds, Some(600));
+        assert_eq!(serde_json::to_string(&set).unwrap(), text);
+    }
+
+    #[test]
+    fn a_caller_cannot_invent_a_setting() {
+        assert!(serde_json::from_str::<VmDefaults>(r#"{"stop":{"cause":"x"}}"#).is_err());
+        assert!(serde_json::from_str::<VmDefaults>(r#"{"agent":{}}"#).is_err());
+        assert!(serde_json::from_str::<OnExpire>(r#""archive""#).is_err());
+    }
+}
