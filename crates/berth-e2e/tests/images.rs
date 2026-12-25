@@ -259,6 +259,7 @@ fn create(vm: &str, mut spec: serde_json::Value, plan: &PlanReply) -> CreateVm {
 
 async fn plan(client: &Client, spec: &serde_json::Value) -> PlanReply {
     let request = PlanRequest {
+        id: None,
         project: Name::default_project(),
         spec: serde_json::from_value(spec.clone()).unwrap(),
     };

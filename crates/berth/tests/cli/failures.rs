@@ -134,6 +134,40 @@ async fn a_vm_that_nobody_waited_for_can_be_found() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_vm_that_may_exist_is_named_and_can_be_asked_for_again() {
+    let unknown = |seen: &Seen| match seen.op.id {
+        "vm.create" => problem(ProblemCode::OutcomeUnknown),
+        _ => everything(seen),
+    };
+    let node = Node::start(unknown);
+    let error = node
+        .fails(&["vm", "create", "--image", "debian-13"], 5)
+        .await;
+    let name = node.last("vm.create").json()["name"].clone();
+    let said = format!("the VM {} may exist", name.as_str().unwrap());
+    assert!(error.contains(&said), "{error}");
+
+    let node = Node::start(everything);
+    let args = [
+        "vm",
+        "create",
+        "web",
+        "--image",
+        "debian-13",
+        "--id",
+        VM,
+        "--no-wait",
+    ];
+    node.ok(&args).await;
+    assert_eq!(node.last("vm.create").json()["id"], VM);
+    // The one that is there is the one that was asked for.
+    node.ok(&[&args[..], &["--dry-run"]].concat()).await;
+    assert_eq!(node.last("placement.plan").json()["id"], VM);
+    let nameless = ["vm", "create", "--image", "debian-13", "--id", VM];
+    node.fails(&nameless, 2).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn only_what_exists_can_be_changed() {
     let node = Node::start(|_| problem(ProblemCode::NotFound));
     for args in [

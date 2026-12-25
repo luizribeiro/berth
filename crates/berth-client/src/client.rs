@@ -592,10 +592,13 @@ impl Client {
     /// Asks the entry node which nodes could take the VM, and what the images in its spec are.
     async fn plan(&self, to: &Destination, draft: &mut Draft) -> Result<Vec<NodeId>, ClientError> {
         let body = Placed::of(draft)?;
-        let mut plan = body.plan()?;
+        draft.is_new_vm |= !body.has_id();
+        // For an id every node has to answer, also the one that has just failed.
+        let mut plan = body.plan(draft.is_new_vm)?;
         let reply = self.exchange(to, &mut plan).await?;
         let plan: PlanReply = decode(&self.collect(&mut plan, to.node.node, reply).await?)?;
-        draft.content = body.pinned(plan.pins.clone())?;
+        let (vm, content) = body.pinned(plan.pins.clone())?;
+        (draft.vm, draft.content) = (Some(vm), content);
         candidates(&plan)
     }
 
@@ -739,7 +742,7 @@ impl Client {
         }
         let (body, returned) = draft.body().await?;
         let request = head.map(|()| body);
-        draft.sent = true;
+        (draft.sent, draft.is_new_vm) = (true, false);
         let reply = if upgrade {
             match request_upgrade(io, request).await {
                 Ok(UpgradeReply::Accepted(io)) => return Ok(Reply::Stream(io)),

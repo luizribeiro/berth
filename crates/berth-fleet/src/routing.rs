@@ -7,11 +7,11 @@ use berth_api::{
     ProjectContents,
     ops::{NODERPC_LOCATE, NODERPC_PROJECT},
 };
-use berth_auth::{BodyDigest, RequestTarget, Signed};
+use berth_auth::{BodyDigest, RequestTarget, Signed, Target};
 use berth_fleet_core::{ImageFacts, NodeRecord, VmRecord, claimed_twice};
 use berth_service::{FanoutCaller, FanoutReply, ForwardReply, ForwardRequest, ImageContent};
 use berth_transport::{UpgradeReply, request_upgrade};
-use berth_types::{Name, NodeId, Sha256, VmRef};
+use berth_types::{Name, NodeId, Sha256, VmId, VmRef};
 use bytes::Bytes;
 use futures_util::{TryStreamExt as _, future::join_all};
 use http::{HeaderMap, HeaderName, HeaderValue, Request, header::UPGRADE};
@@ -68,24 +68,97 @@ fn answers(record: &VmRecord, vm: &VmRef, project: &Name) -> bool {
     }
 }
 
+/// A VM by the word of its node.
+#[derive(Clone)]
+pub(crate) struct Claim {
+    pub node: NodeRecord,
+    pub record: VmRecord,
+    signed: Signed<VmRecord>,
+}
+
+impl Claim {
+    pub(crate) fn target(&self) -> Target {
+        let VmRecord {
+            vm,
+            node,
+            project,
+            chain,
+            ..
+        } = self.record.clone();
+        Target::vm(vm, node, project, chain)
+    }
+}
+
+/// Two nodes that have a VM of one name or id. Nobody can tell which of them the caller means.
+fn check_claims(vm: &VmRef, claims: &[Claim]) -> Result<(), Problem> {
+    let records: Vec<_> = claims.iter().map(|claim| claim.record.clone()).collect();
+    let Some((one, other)) = claimed_twice(&records) else {
+        return Ok(());
+    };
+    let called = |record: &VmRecord| {
+        let claim = claims.iter().find(|claim| claim.node.id == record.node);
+        claim.map_or_else(String::new, |claim| claim.node.name.to_string())
+    };
+    let (first, second) = (called(one), called(other));
+    let detail = format!("the nodes {first} and {second} both have a VM {vm}");
+    let hint = if one.vm == other.vm {
+        format!("choose one with `--via {first}` or `--via {second}`, and name it by its id")
+    } else {
+        let (one, other) = (one.vm, other.vm);
+        format!("name it by its id, which is {one} on {first} and {other} on {second}")
+    };
+    Err(Problem::new(ProblemCode::ClaimedTwice, detail).with_hint(hint))
+}
+
 impl FleetNode {
-    async fn own_records(&self) -> Result<Vec<Signed<VmRecord>>, Problem> {
-        self.deps.late.vms()?.records().await
+    pub(crate) async fn own_claims(
+        &self,
+        vm: &VmRef,
+        project: &Name,
+    ) -> Result<Vec<Claim>, Problem> {
+        let records = self.deps.late.vms()?.records().await?;
+        let roster = self.replica.roster();
+        let me = roster.node(&self.deps.node.id);
+        Ok(me.map_or_else(Vec::new, |me| self.claims(me, records, vm, project)))
     }
 
-    /// The records that another node signed about VMs on it.
-    pub(crate) async fn ask_where(
+    /// What another node says about VMs on it.
+    pub(crate) async fn claims_of(
         &self,
         node: &NodeRecord,
         vm: &VmRef,
         project: &Name,
-    ) -> Result<Vec<Signed<VmRecord>>, CallError> {
+        within: Duration,
+    ) -> Result<Vec<Claim>, CallError> {
         let ask = LocateRequest {
             vm: vm.clone(),
             project: project.clone(),
         };
-        let reply = (self.peers).call(node, &NODERPC_LOCATE, &NoPath {}, &ask, LOCATE);
-        Ok(reply.await?.records)
+        let reply = (self.peers).call(node, &NODERPC_LOCATE, &NoPath {}, &ask, within);
+        Ok(self.claims(node, reply.await?.records, vm, project))
+    }
+
+    fn claims(
+        &self,
+        node: &NodeRecord,
+        records: Vec<Signed<VmRecord>>,
+        vm: &VmRef,
+        project: &Name,
+    ) -> Vec<Claim> {
+        let claim = |signed: Signed<VmRecord>| match self.check_record(node, &signed) {
+            Ok(record) if answers(&record, vm, project) => Some(Claim {
+                node: node.clone(),
+                record,
+                signed,
+            }),
+            Ok(_) => None,
+            Err(problem) => {
+                let detail = problem.detail;
+                tracing::warn!(node = %node.name, %detail, "ignored a record of a VM");
+                None
+            }
+        };
+        records.into_iter().filter_map(claim).collect()
     }
 
     pub(crate) fn check_record(
@@ -106,43 +179,23 @@ impl FleetNode {
         vm: &VmRef,
         project: &Name,
     ) -> Result<Signed<VmRecord>, Problem> {
-        let me = self.deps.node.id;
         let others = self.peers.others();
         let asked = others.iter().map(async |node| {
-            let reply = self.ask_where(node, vm, project).await;
+            let reply = self.claims_of(node, vm, project, LOCATE).await;
             (node, reply)
         });
-        let (own, others) = tokio::join!(self.own_records(), join_all(asked));
-        let mut found = Vec::new();
+        let (own, others) = tokio::join!(self.own_claims(vm, project), join_all(asked));
+        let mut found = own?;
         let mut silent = Vec::new();
-        let mut take =
-            |node: &NodeRecord, signed: Signed<VmRecord>| match self.check_record(node, &signed) {
-                Ok(record) if answers(&record, vm, project) => found.push((record, signed)),
-                Ok(_) => {}
-                Err(problem) => {
-                    let detail = problem.detail;
-                    tracing::warn!(node = %node.name, %detail, "ignored a record of a VM");
-                }
-            };
-        if let Some(node) = self.replica.roster().node(&me) {
-            let asked_for = |signed: &Signed<VmRecord>| {
-                (signed.peek_unverified()).is_ok_and(|record| answers(&record, vm, project))
-            };
-            (own?.into_iter().filter(asked_for)).for_each(|signed| take(node, signed));
-        }
         for (node, reply) in others {
             match reply {
-                Ok(records) => records.into_iter().for_each(|signed| take(node, signed)),
+                Ok(claims) => found.extend(claims),
                 Err(error) => silent.push(format!("{} ({error})", node.name)),
             }
         }
-        let records: Vec<_> = found.iter().map(|(record, _)| record.clone()).collect();
-        if let Some((one, other)) = claimed_twice(&records) {
-            let detail = format!("the nodes {} and {} both have {vm}", one.node, other.node);
-            return Err(Problem::new(ProblemCode::ClaimedTwice, detail));
-        }
+        check_claims(vm, &found)?;
         match found.into_iter().next() {
-            Some((_, signed)) => Ok(signed),
+            Some(claim) => Ok(claim.signed),
             None if silent.is_empty() => Err(Problem::new(
                 ProblemCode::NotFound,
                 format!("there is no VM {vm}"),
@@ -153,6 +206,64 @@ impl FleetNode {
                     silent.join(", ")
                 );
                 Err(Problem::new(ProblemCode::Unreachable, detail))
+            }
+        }
+    }
+
+    /// The VMs that other nodes have of one of these names or ids. For a request that can do
+    /// without the answer: it waits for no node that has just been silent, and not long for others.
+    pub(crate) async fn elsewhere(&self, vms: &[VmRef], project: &Name) -> Vec<Claim> {
+        let mut others = self.peers.others();
+        others.retain(|node| !self.peers.seen(&node.id).is_silent);
+        let asked = others.iter().flat_map(|node| {
+            let ask = async move |vm| {
+                let claims = self.claims_of(node, vm, project, self.quote_timeout());
+                claims.await.unwrap_or_default()
+            };
+            vms.iter().map(ask)
+        });
+        join_all(asked).await.into_iter().flatten().collect()
+    }
+
+    /// The node on which an earlier request made the VM. Nobody else may make it while a node that
+    /// could have it does not answer: also one that this node cannot reach may have been the first to
+    /// get the request.
+    pub(crate) async fn holder_of(
+        &self,
+        vm: VmId,
+        project: &Name,
+    ) -> Result<Option<Claim>, Problem> {
+        let id = VmRef::Id(vm);
+        let others = self.peers.others();
+        let asked = others.iter().map(async |node| {
+            let reply = self.claims_of(node, &id, project, LOCATE).await;
+            (node, reply)
+        });
+        let (own, others) = tokio::join!(self.own_claims(&id, project), join_all(asked));
+        let mut found = own?;
+        let mut silent = None;
+        for (node, reply) in others {
+            match reply {
+                Ok(claims) => found.extend(claims),
+                Err(error) => {
+                    silent.get_or_insert((node, error));
+                }
+            }
+        }
+        check_claims(&id, &found)?;
+        match (found.into_iter().next(), silent) {
+            (Some(claim), _) => Ok(Some(claim)),
+            (None, None) => Ok(None),
+            (None, Some((node, error))) => {
+                let detail = format!(
+                    "the node {} may have the VM {vm} from an earlier request, and does not \
+                     answer: {error}",
+                    node.name
+                );
+                Err(Problem::new(ProblemCode::OutcomeUnknown, detail).with_hint(
+                    "repeat this once the node is back or removed from the fleet, or create \
+                     another VM without the id",
+                ))
             }
         }
     }

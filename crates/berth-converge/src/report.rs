@@ -99,7 +99,7 @@ pub(crate) fn problem(error: ClientError) -> Problem {
 
     let code = match error {
         ClientError::Api(problem) => return *problem,
-        ClientError::UnknownOutcome => OutcomeUnknown,
+        ClientError::UnknownOutcome | ClientError::MaybeCreated(_) => OutcomeUnknown,
         ClientError::Timeout => Timeout,
         ClientError::Dial(_) | ClientError::UnknownNode(_) => Unreachable,
         ClientError::Lost(_) | ClientError::Reply(_) => Unavailable,

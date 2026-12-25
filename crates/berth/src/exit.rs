@@ -108,6 +108,12 @@ fn hint(error: &anyhow::Error) -> Option<String> {
         return Some(hint.to_owned());
     }
     let error = error.downcast_ref::<ClientError>()?;
+    if let ClientError::MaybeCreated(vm) = error {
+        return Some(format!(
+            "look for it with `berth vm show {vm}`; `berth vm create` with the same name and \
+             `--id {vm}` never makes a second one"
+        ));
+    }
     if matches!(error, ClientError::UnknownOutcome) {
         return Some("it may have worked; look before you try again".to_owned());
     }
@@ -124,7 +130,7 @@ fn code(error: &anyhow::Error) -> u8 {
     let Some(error) = error.downcast_ref::<ClientError>() else {
         return FAILED;
     };
-    if matches!(error, ClientError::Timeout | ClientError::UnknownOutcome) {
+    if matches!(error, ClientError::Timeout) || error.leaves_outcome_open() {
         return UNKNOWN_OUTCOME;
     }
     if error.is_denied() {
@@ -134,7 +140,7 @@ fn code(error: &anyhow::Error) -> u8 {
         Some(ProblemCode::NotFound) => NOT_FOUND,
         Some(ProblemCode::GuestNotFound) => COMMAND_NOT_FOUND,
         Some(ProblemCode::GuestNotAllowed) => COMMAND_NOT_ALLOWED,
-        Some(ProblemCode::OutcomeUnknown | ProblemCode::Timeout) => UNKNOWN_OUTCOME,
+        Some(ProblemCode::Timeout) => UNKNOWN_OUTCOME,
         _ => FAILED,
     }
 }

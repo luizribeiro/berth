@@ -23,10 +23,10 @@ use berth_fleet_core::{
     CallerEvidence, Candidate, CommitReply, Coordinator, CoordinatorIn, CoordinatorOut, Lost,
     NodeAdvert, NodeRecord, OutcomeReply, PlacementAsk, PlacementOutcome, QuoteReply, QuoteRequest,
     REPLY_DEADLINE, RESERVATION_TTL, Refusal, RefusalClass, Reservation, ReserveReply,
-    ReserveRequest, VmRecord, decide, requirements,
+    ReserveRequest, VmRecord, decide, requirements, unsuitable,
 };
 use berth_service::{failpoint, settings};
-use berth_spec::{CompleteSpec, VmSpec};
+use berth_spec::{CompleteSpec, PlacementSpec, VmSpec};
 use berth_store::Expect;
 use berth_types::{Blake3, Bytes64, Millis, Name, NodeId, ReservationId, UnixMillis, VmId, VmRef};
 use futures_util::{
@@ -44,6 +44,7 @@ use crate::{
     errors::internal,
     peers::CallError,
     records::{AbortRecord, CommitRecord, CommitState, forget},
+    routing::Claim,
 };
 
 /// A little longer than the coordinator waits, so that it sees the reason and not only a silence.
@@ -57,6 +58,8 @@ const SWEEP: Duration = Duration::from_secs(5);
 
 /// One create, whoever repeats it.
 struct Placing<'a> {
+    project: Name,
+    name: Name,
     permit: &'a Permit,
     caller: &'a Principal,
     ask: PlacementAsk,
@@ -90,10 +93,10 @@ enum Fate {
     Unknown(String),
 }
 
-fn unknown(node: &dyn std::fmt::Display, why: &str) -> Problem {
+fn unknown(node: &str, vm: VmId, why: &str) -> Problem {
     let detail = format!("the node {node} did not say whether it created the VM: {why}");
-    Problem::new(ProblemCode::OutcomeUnknown, detail)
-        .with_hint("send the same request again to find out")
+    let hint = format!("send the same request again with the id {vm} to find out");
+    Problem::new(ProblemCode::OutcomeUnknown, detail).with_hint(hint)
 }
 
 impl FleetNode {
@@ -118,6 +121,13 @@ impl FleetNode {
         let completed = self.completed(caller, spec, &request.project)?;
         let requirements = requirements(&completed, &facts);
         let placement = &completed.placement;
+        let holder = match request.id {
+            Some(vm) => self.holder_of(vm, &request.project).await?,
+            None => None,
+        };
+        if let Some(holder) = &holder {
+            self.check_holder(caller, holder, placement)?;
+        }
         let near = placement.prefer.near.as_ref();
         let near = self.near(caller, &request.project, near).await;
         let failures = self.peers.recent_failures();
@@ -138,7 +148,49 @@ impl FleetNode {
             .collect();
         let roster = self.replica.roster();
         let decision = decide(&requirements, placement, &candidates, &roster);
+        let decision = match holder {
+            Some(holder) => decision.held_by(&holder.node),
+            None => decision,
+        };
         Ok(PlanReply { decision, pins })
+    }
+
+    /// Whether a repeated request may lead to the VM that an earlier one made.
+    fn check_holder(
+        &self,
+        caller: &Principal,
+        holder: &Claim,
+        placement: &PlacementSpec,
+    ) -> Result<(), Problem> {
+        // Whoever may not see it learns no more than that the id is taken.
+        self.may_see(caller, &holder.target())
+            .map_err(|_| conflict())?;
+        let reasons = unsuitable(placement, &holder.node);
+        if reasons.is_empty() {
+            return Ok(());
+        }
+        let detail = format!(
+            "the VM {} is on the node {} already, which {}",
+            holder.record.vm,
+            holder.node.name,
+            reasons.join(" and ")
+        );
+        Err(Problem::new(ProblemCode::AlreadyExists, detail))
+    }
+
+    /// Another VM has the name. Its node may say so without having it, so whoever is stopped by
+    /// that has to hear which one it is.
+    fn taken(&self, caller: &Principal, claim: &Claim) -> Problem {
+        let Claim { node, record, .. } = claim;
+        tracing::info!(node = %node.name, vm = %record.vm, name = %record.name, "the name is taken");
+        if self.may_see(caller, &claim.target()).is_err() {
+            return conflict();
+        }
+        let detail = format!(
+            "another VM has this name: {} on the node {}, with the id {}",
+            record.name, node.name, record.vm
+        );
+        Problem::new(ProblemCode::AlreadyExists, detail)
     }
 
     /// Every node fills in a spec by itself, so this comes to what the chosen one will make of it.
@@ -187,7 +239,7 @@ impl FleetNode {
         Some(record.node)
     }
 
-    fn quote_timeout(&self) -> Duration {
+    pub(crate) fn quote_timeout(&self) -> Duration {
         Duration::from_millis(self.quote_deadline.0)
     }
 
@@ -238,6 +290,8 @@ impl FleetNode {
         let placing = Placing {
             permit,
             caller,
+            project: request.project.clone(),
+            name: request.name.clone(),
             ask: PlacementAsk {
                 vm,
                 create,
@@ -280,7 +334,7 @@ impl FleetNode {
     }
 
     /// Creates the VM unless an earlier request with the same id did.
-    async fn create_once(&self, placing: Placing<'_>) -> Result<VmCreated, Problem> {
+    async fn create_once(&self, mut placing: Placing<'_>) -> Result<VmCreated, Problem> {
         let vm = placing.ask.vm;
         // A caller that got no answer in time repeats the request while the first one still runs.
         let _one_at_a_time = self.gate_of(vm).lock_owned().await;
@@ -293,13 +347,65 @@ impl FleetNode {
                 }
                 Fate::Placed(record) => return self.finish(&placing, record).await,
                 // Somebody has deleted it since, and a request creates only one VM.
-                Fate::Gone if before.state == CommitState::Placed => return Err(conflict()),
+                Fate::Gone if before.state == CommitState::Placed => {
+                    let detail = format!("the VM {vm} was created before, and is gone since");
+                    return Err(Problem::new(ProblemCode::AlreadyExists, detail));
+                }
                 Fate::Gone => self.forget_commit(vm).await?,
-                Fate::Unknown(why) => return Err(unknown(&before.node, &why)),
+                Fate::Unknown(why) => return Err(unknown(&self.called(before.node), vm, &why)),
             }
         }
-        let record = placed(self.place(&placing).await?)?;
+        self.look_elsewhere(&mut placing).await?;
+        let record = self.placed(vm, self.place(&placing).await?)?;
         self.finish(&placing, record).await
+    }
+
+    /// The node that gets the VM looks only at its own for the name and the id. Best effort, since a
+    /// node that does not answer must not keep all others from getting new VMs.
+    async fn look_elsewhere(&self, placing: &mut Placing<'_>) -> Result<(), Problem> {
+        let vm = VmRef::Id(placing.ask.vm);
+        let name = VmRef::Name(placing.name.clone());
+        let mut claims = self.own_claims(&vm, &placing.project).await?;
+        claims.extend(self.own_claims(&name, &placing.project).await?);
+        claims.extend(self.elsewhere(&[vm, name], &placing.project).await);
+        let (same, others): (Vec<_>, Vec<_>) =
+            (claims.into_iter()).partition(|claim| claim.record.vm == placing.ask.vm);
+        if let Some(other) = others.first() {
+            return Err(self.taken(placing.caller, other));
+        }
+        if let Some(holder) = same.first() {
+            self.check_holder(placing.caller, holder, &placing.ask.placement)?;
+            // A node for which the caller did not sign would refuse to say that it is theirs.
+            if !placing.ask.nodes.contains(&holder.node.id) {
+                return Err(conflict());
+            }
+            placing.ask.nodes = vec![holder.node.id];
+        }
+        Ok(())
+    }
+
+    fn placed(&self, vm: VmId, outcome: PlacementOutcome) -> Result<Signed<VmRecord>, Problem> {
+        let (code, detail) = match outcome {
+            PlacementOutcome::Placed(record, _) => return Ok(record),
+            PlacementOutcome::NoCandidate(decision) => {
+                return Err(Problem::no_candidate(&decision));
+            }
+            PlacementOutcome::Refused(_, refusal) => {
+                let code = match refusal.class {
+                    RefusalClass::Capacity | RefusalClass::Busy => ProblemCode::NoCapacity,
+                    RefusalClass::Policy => ProblemCode::Forbidden,
+                    RefusalClass::Invalid => ProblemCode::Conflict,
+                    RefusalClass::Unsupported => ProblemCode::Unsupported,
+                    RefusalClass::Internal => ProblemCode::Internal,
+                };
+                (code, refusal.reason)
+            }
+            PlacementOutcome::Conflict(_) => return Err(conflict()),
+            PlacementOutcome::OutcomeUnknown(node) => {
+                return Err(unknown(&self.called(node), vm, "the answer was lost"));
+            }
+        };
+        Err(Problem::new(code, detail))
     }
 
     async fn finish(
@@ -335,7 +441,7 @@ impl FleetNode {
         reply.await.map_err(|error| match error {
             // The VM is there, only the signature is too old to ask for it.
             CallError::Refused(problem) if problem.status != 401 => *problem,
-            error => unknown(&record.name, &error.to_string()),
+            error => unknown(record.name.as_str(), request.vm, &error.to_string()),
         })
     }
 
@@ -396,6 +502,11 @@ impl FleetNode {
             Err(_) if self.own_or_peer(commit.node).is_none() => Fate::Gone,
             Err(Lost(why)) => Fate::Unknown(why),
         }
+    }
+
+    /// The name of a node for people.
+    fn called(&self, node: NodeId) -> String {
+        (self.own_or_peer(node)).map_or_else(|| node.to_string(), |node| node.name.to_string())
     }
 
     fn own_or_peer(&self, node: NodeId) -> Option<NodeRecord> {
@@ -724,26 +835,4 @@ fn is_due(commit: &CommitRecord, now: UnixMillis) -> bool {
 
 fn conflict() -> Problem {
     Problem::new(ProblemCode::AlreadyExists, "another VM has this name or id")
-}
-
-fn placed(outcome: PlacementOutcome) -> Result<Signed<VmRecord>, Problem> {
-    let (code, detail) = match outcome {
-        PlacementOutcome::Placed(record, _) => return Ok(record),
-        PlacementOutcome::NoCandidate(decision) => return Err(Problem::no_candidate(&decision)),
-        PlacementOutcome::Refused(_, refusal) => {
-            let code = match refusal.class {
-                RefusalClass::Capacity | RefusalClass::Busy => ProblemCode::NoCapacity,
-                RefusalClass::Policy => ProblemCode::Forbidden,
-                RefusalClass::Invalid => ProblemCode::Conflict,
-                RefusalClass::Unsupported => ProblemCode::Unsupported,
-                RefusalClass::Internal => ProblemCode::Internal,
-            };
-            (code, refusal.reason)
-        }
-        PlacementOutcome::Conflict(_) => return Err(conflict()),
-        PlacementOutcome::OutcomeUnknown(node) => {
-            return Err(unknown(&node, "the answer was lost"));
-        }
-    };
-    Err(Problem::new(code, detail))
 }

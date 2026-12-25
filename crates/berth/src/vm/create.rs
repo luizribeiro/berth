@@ -2,12 +2,12 @@ use anyhow::Context as _;
 use berth_api::{CreateVm, NoPath, NoQuery, PlanReply, PlanRequest, VmCreated, VmPath, ops};
 use berth_client::Client;
 use berth_spec::ImageRef;
-use berth_types::{Name, VmRef};
+use berth_types::{Name, VmId, VmRef};
 
 use super::spec::{EndOptions, SpecOptions};
 use crate::{
     app::App,
-    exit::failed,
+    exit::{failed, usage},
     output::{self, Row},
     parse::LabelOptions,
 };
@@ -30,6 +30,10 @@ pub struct Create {
     spec: SpecOptions,
     #[command(flatten)]
     labels: LabelOptions,
+    /// The id that an earlier command said when it did not hear whether it created the VM. Finds
+    /// that VM, and creates it only if there is none.
+    #[arg(long, value_name = "ID")]
+    id: Option<VmId>,
     /// Show where the VM would run, and why, and create nothing.
     #[arg(long)]
     dry_run: bool,
@@ -49,11 +53,14 @@ pub fn made_up_name(prefix: &str) -> anyhow::Result<Name> {
 
 pub async fn create(app: &App, options: Create) -> anyhow::Result<()> {
     let given = options.positional.or(options.name);
+    if options.id.is_some() && given.is_none() {
+        return Err(usage("--id needs the name of the earlier command too"));
+    }
     let name = given.clone().map_or_else(|| made_up_name("vm"), Ok)?;
     let mut spec = options.spec.spec(options.image)?;
     options.end.add_to(&mut spec);
     let body = CreateVm {
-        id: None,
+        id: options.id,
         name,
         project: options.project.unwrap_or_else(Name::default_project),
         labels: options.labels.labels(),
@@ -75,13 +82,25 @@ pub async fn send(
     let client = app.client().await?;
     if dry_run {
         let request = PlanRequest {
+            id: body.id,
             project: body.project,
             spec: body.spec,
         };
         return plan(app, &client, given, request).await;
     }
+    let name = body.name.clone();
     let created = client.call(&ops::VM_CREATE, NoPath {}, NoQuery {}, body);
-    created_vm(app, &client, created.await?, wait).await
+    let created = created.await.map_err(|error| {
+        let may_exist = error.leaves_outcome_open();
+        let error = anyhow::Error::from(error);
+        if may_exist {
+            // It may be one that berth made up.
+            error.context(format!("the VM {name} may exist"))
+        } else {
+            error
+        }
+    })?;
+    created_vm(app, &client, created, wait).await
 }
 
 /// Waits for a new VM if asked, and prints it.
@@ -168,10 +187,9 @@ async fn plan(
         };
         let project = &request.project;
         // Whoever may create VMs need not be allowed to see them, so a refusal says nothing.
-        if super::get(client, path, Some(project.clone()))
-            .await
-            .is_ok()
-        {
+        let there = super::get(client, path, Some(project.clone())).await;
+        let wanted = request.id.map(|id| id.to_string());
+        if there.is_ok_and(|vm| Some(vm.metadata.id) != wanted) {
             anyhow::bail!("there already is a VM {name} in the project {project}");
         }
     }

@@ -148,6 +148,87 @@ async fn a_repeated_create_finds_the_vm_of_the_first() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_repeated_create_goes_only_where_the_vm_is() {
+    let world = World::fleet(&["berth-1", "berth-2", "berth-3"]).await;
+    with_memory(&world, &[256, 2048, 256]);
+    let create = vm("web", 1500);
+    assert_eq!(world.plan(0, &create).await.unwrap(), [1]);
+    let first = world.create_on(0, &create, &[1]).await.unwrap();
+    assert_eq!(place_of(&first), world.nodes[1].id());
+
+    // The node with the VM has no room for another one, and others have.
+    with_memory(&world, &[65536, 1600, 65536]);
+    assert_eq!(world.plan(2, &create).await.unwrap(), [1]);
+    for at in 0..2 {
+        assert_eq!(world.plan(at, &create).await.unwrap(), [1]);
+        let again = world.create_on(at, &create, &[1]).await.unwrap();
+        assert_eq!(place_of(&again), place_of(&first));
+    }
+    // The answer to an old plan, or a caller that made none.
+    let elsewhere = world.create_on(2, &create, &[0, 2]).await.unwrap_err();
+    assert_eq!(elsewhere.code, ProblemCode::AlreadyExists);
+    let mut other = create.clone();
+    other.spec.placement.require.not_on = [name("berth-2")].into();
+    let refused = world.plan(0, &other).await.unwrap_err();
+    assert_eq!(refused.code, ProblemCode::AlreadyExists);
+    assert!(refused.detail.contains("berth-2"), "{refused:?}");
+    assert_eq!(holders(&world, create.id.unwrap()), [place_of(&first)]);
+
+    // Nobody can say whether the VM is there, also if this node has not reached that one for long:
+    // the caller may have.
+    world.nodes[1].power_off();
+    for id in [
+        create.id.unwrap(),
+        VmId::new(world.clock.now().after(Millis(60_000)), [8; 10]),
+    ] {
+        let mut create = create.clone();
+        create.id = Some(id);
+        let unknown = world.plan(2, &create).await.unwrap_err();
+        assert_eq!(unknown.code, ProblemCode::OutcomeUnknown);
+        assert!(unknown.detail.contains("berth-2"), "{unknown:?}");
+    }
+    let mut new = vm("db", 1500);
+    let id = new.id.take();
+    let chosen = world.plan(2, &new).await.unwrap();
+    assert!(!chosen.is_empty() && !chosen.contains(&1), "{chosen:?}");
+    new.id = id;
+    let created = world.create_on(2, &new, &chosen).await.unwrap();
+    assert_ne!(place_of(&created), world.nodes[1].id());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_deleted_vm_does_not_come_back_with_a_repeated_create() {
+    let world = World::fleet(&["berth-1", "berth-2"]).await;
+    with_memory(&world, &[256, 8192]);
+    let create = vm("web", 1024);
+    world.create(0, &create).await.unwrap();
+    world.nodes[1].fake.state().vms.clear();
+    let gone = world.create(0, &create).await.unwrap_err();
+    assert_eq!(gone.code, ProblemCode::AlreadyExists);
+    assert_eq!(holders(&world, create.id.unwrap()), []);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_name_is_taken_on_all_nodes() {
+    let world = World::fleet(&["berth-1", "berth-2", "berth-3"]).await;
+    with_memory(&world, &[8192, 8192, 8192]);
+    world.create_on(0, &vm("web", 1024), &[1]).await.unwrap();
+    for (at, on) in [(0, 0), (1, 2), (2, 2)] {
+        let second = world.create_on(at, &vm("web", 1024), &[on]).await;
+        let second = second.unwrap_err();
+        assert_eq!(second.code, ProblemCode::AlreadyExists);
+        assert!(second.detail.contains("berth-2"), "{second:?}");
+    }
+    let mut elsewhere = vm("web", 1024);
+    elsewhere.project = name("other");
+    world.create_on(0, &elsewhere, &[2]).await.unwrap();
+
+    // Otherwise one node that is away would stop everybody.
+    world.nodes[1].power_off();
+    world.create_on(0, &vm("web", 1024), &[2]).await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_node_that_dies_after_it_reserved_is_replaced() {
     let world = World::fleet(&["berth-1", "berth-2", "berth-3"]).await;
     with_memory(&world, &[256, 1100, 65536]);
@@ -356,6 +437,7 @@ async fn a_plan_says_why_a_node_was_not_chosen() {
         .permit("placement.plan", &World::alice(), &target)
         .unwrap();
     let request = PlanRequest {
+        id: None,
         project: name("default"),
         spec: vm("web", 1024).spec,
     };
@@ -405,7 +487,14 @@ async fn a_vm_is_near_another_only_for_whoever_may_see_that() {
         let mut spec = vm("web", 1024).spec;
         spec.placement.prefer.near = Some(name(other));
         let project = name("default");
-        let plan = (home.fleet.placement).plan(&permit, PlanRequest { project, spec });
+        let plan = (home.fleet.placement).plan(
+            &permit,
+            PlanRequest {
+                id: None,
+                project,
+                spec,
+            },
+        );
         let chosen = plan.await.unwrap().decision.chosen;
         chosen
             .iter()

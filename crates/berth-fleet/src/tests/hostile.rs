@@ -369,6 +369,50 @@ async fn it_cannot_take_the_vm_of_another_node() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn it_gets_no_vm_that_is_meant_for_others() {
+    let world = world().await;
+    let mut create = vm("web", 1024);
+    create.spec.placement.require.not_on = [name("berth-3")].into();
+    let hostile = &world.nodes[HOSTILE];
+    hostile.fake.run(&create, &World::alice());
+    let refused = world.create(HOME, &create).await.unwrap_err();
+    assert_eq!(refused.code, ProblemCode::AlreadyExists);
+    assert!(refused.detail.contains("berth-3"), "{refused:?}");
+    let refused = world.plan(HOME, &create).await.unwrap_err();
+    assert_eq!(refused.code, ProblemCode::AlreadyExists);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn it_learns_nothing_of_a_vm_for_a_caller_who_may_not_see_it() {
+    let world = world().await;
+    let (hostile, victim) = (&world.nodes[HOSTILE], &world.nodes[VICTIM]);
+    let guest = victim.fake.run(&vm("web", 1024), &World::alice());
+    let id = guest.create.id.unwrap();
+    // Root of the hostile node wants a VM, and gives it the id of one that is there.
+    let mut own = vm("web", 2048);
+    own.id = Some(id);
+    let body = serde_json::to_vec(&own).unwrap();
+    let mut request = crate::peers::request(Method::Post, "/v1/vms", body.clone().into()).unwrap();
+    let target = RequestTarget::Place {
+        via: hostile.id(),
+        nodes: vec![victim.id()],
+    };
+    let root = ChannelPrincipal::LocalAdmin {
+        uid: 0,
+        manifest: None,
+    };
+    let proof = world.sign(&hostile.signer(), &mut request, target, &body, Some(root));
+    let evidence = CallerEvidence {
+        proof,
+        headers: vec![("content-type".into(), "application/json".into())],
+        lease: None,
+    };
+    let asked = reserve(id, body, evidence);
+    let told = ask::<Value>(&world, "/v1/node/created", &asked).await;
+    assert_refused(told, 403);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_revoked_device_creates_nothing_elsewhere() {
     let world = world().await;
     let nodes: Vec<_> = world.nodes.iter().map(|node| node.id()).collect();

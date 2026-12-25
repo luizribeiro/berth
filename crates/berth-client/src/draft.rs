@@ -3,7 +3,7 @@ use std::io;
 use berth_api::{MANAGER_HEADER, Method, Op, OpSpec, PathParams, Payload, ops::PLACEMENT_PLAN};
 use berth_auth::{BodyDigest, NodeRef};
 use berth_transport::UPGRADE_HEADER;
-use berth_types::{Blake3, Name, OperationId, VmRef};
+use berth_types::{Blake3, Name, OperationId, VmId, VmRef};
 use bytes::Bytes;
 use http::{
     HeaderName, HeaderValue, Request,
@@ -42,6 +42,10 @@ pub(crate) struct Draft {
     /// The caller wants the answer of one node to an operation that asks all of them.
     pub(crate) one_node: bool,
     pub(crate) content: Content,
+    /// The VM that the request makes, once its id is fixed.
+    pub(crate) vm: Option<VmId>,
+    /// Whether this client made that id up and no node has seen it, so that no node has the VM.
+    pub(crate) is_new_vm: bool,
     /// Whether any node may have seen the request.
     pub(crate) sent: bool,
 }
@@ -120,6 +124,8 @@ impl Draft {
             node,
             one_node: pair("local") == Some("true"),
             content,
+            vm: None,
+            is_new_vm: false,
             sent: false,
         })
     }
@@ -132,7 +138,8 @@ impl Draft {
     /// The error for a request that got no answer.
     pub(crate) fn unanswered(&self, why: ClientError) -> ClientError {
         if self.sent && !self.is_read() {
-            ClientError::UnknownOutcome
+            self.vm
+                .map_or(ClientError::UnknownOutcome, ClientError::MaybeCreated)
         } else {
             why
         }

@@ -180,6 +180,37 @@ pub struct RejectedNode {
 }
 
 impl Decision {
+    /// Leaves only the node that has the VM already, whether or not it has room for another one.
+    pub fn held_by(self, holder: &NodeRecord) -> Self {
+        let (own, others): (Vec<_>, Vec<_>) =
+            (self.chosen.into_iter()).partition(|scored| scored.node == holder.id);
+        let own = own.into_iter().next().unwrap_or_else(|| ScoredNode {
+            node: holder.id,
+            name: holder.name.clone(),
+            total: 0,
+            headroom: 0,
+            cached: 0,
+            near: 0,
+            history: 0,
+            wishes: 0,
+        });
+        let others = others.into_iter().map(|scored| RejectedNode {
+            node: scored.node,
+            name: scored.name,
+            reasons: vec![format!("the VM is on {} already", holder.name)],
+            unsupported: Vec::new(),
+            excluded: false,
+        });
+        let mut rejected = self.rejected;
+        rejected.retain(|node| node.node != holder.id);
+        rejected.extend(others);
+        rejected.sort_by_key(|rejected| rejected.node);
+        Self {
+            chosen: vec![own],
+            rejected,
+        }
+    }
+
     /// What the VM asks for and no node can do. Empty if a node that is only full, or that did not
     /// answer, may still take the VM later.
     pub fn unsupported(&self) -> Vec<FieldError> {

@@ -78,6 +78,8 @@ pub struct Seen {
     pub path: Option<PathInfo>,
     pub advert: Option<NodeAdvert>,
     pub head: Option<RosterHead>,
+    /// Whether it did not answer the last time that it was asked.
+    pub is_silent: bool,
     failures: Vec<UnixMillis>,
 }
 
@@ -147,6 +149,7 @@ impl Peers {
         self.record(node, |seen, now| {
             seen.online = false;
             seen.path = None;
+            seen.is_silent = true;
             seen.failures.retain(|at| at.0 + FAILURE_MEMORY > now.0);
             seen.failures.push(now);
         });
@@ -251,7 +254,10 @@ impl Peers {
         let io = self.stream(node, until).await?;
         let reply = timeout_at(until, send(io, request)).await;
         let why = match reply {
-            Ok(Ok(reply)) => return Ok(reply),
+            Ok(Ok(reply)) => {
+                self.record(node.id, |seen, _| seen.is_silent = false);
+                return Ok(reply);
+            }
             Ok(Err(error)) => error.to_string(),
             Err(_) => "no answer in time".to_owned(),
         };

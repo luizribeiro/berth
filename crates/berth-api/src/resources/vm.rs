@@ -216,7 +216,8 @@ pub struct MissingCapability {
     pub message: String,
 }
 
-/// A repeated request with the same id creates one VM.
+/// A repeated request with the same id creates one VM. While the first one still runs, only the node
+/// that got it knows of it, so send the second one there or wait for the first to end.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CreateVm {
@@ -268,6 +269,10 @@ pub struct CloneVm {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PlanRequest {
+    /// The id for the VM if an earlier request may have made it. Then only the node that has it is
+    /// chosen, and there is no plan while one that could have it does not answer.
+    #[serde(default)]
+    pub id: Option<VmId>,
     #[serde(default = "Name::default_project")]
     pub project: Name,
     pub spec: VmSpec,

@@ -154,6 +154,7 @@ impl Call {
         let spec = ops::PLACEMENT_PLAN.spec;
         let permit = (self.permit_for(spec, &target, Also::needs(&needs))).await?;
         let request = PlanRequest {
+            id: create.id,
             project: create.project.clone(),
             spec: create.spec.clone(),
         };
@@ -392,8 +393,11 @@ async fn plan(
     request: PlanRequest,
 ) -> Result<PlanReply, Problem> {
     validated(&request)?;
+    if request.id.is_some() && call.guest()?.is_some() {
+        return Err(invalid("a guest cannot choose the id of a VM"));
+    }
     let create = CreateVm {
-        id: None,
+        id: request.id,
         name: Name::root_disk(),
         project: request.project,
         labels: Labels::default(),

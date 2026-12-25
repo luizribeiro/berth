@@ -31,8 +31,14 @@ impl Placed {
         parse(json).map(Self)
     }
 
-    pub(crate) fn plan(&self) -> Result<Draft, ClientError> {
+    pub(crate) fn has_id(&self) -> bool {
+        self.0.id.is_some()
+    }
+
+    /// The question where the VM can run, or for one that may exist already, where it is.
+    pub(crate) fn plan(&self, is_new: bool) -> Result<Draft, ClientError> {
         let content = Content::json(&PlanRequest {
+            id: self.0.id.filter(|_| !is_new),
             project: self.0.project.clone(),
             spec: self.0.spec.clone(),
         })?;
@@ -41,13 +47,16 @@ impl Placed {
 
     /// Fixes which image each name means, and the VM's id, so that the request can be repeated
     /// without making a second VM.
-    pub(crate) fn pinned(self, images: BTreeMap<Name, Sha256>) -> Result<Content, ClientError> {
+    pub(crate) fn pinned(
+        self,
+        images: BTreeMap<Name, Sha256>,
+    ) -> Result<(VmId, Content), ClientError> {
         let Self(mut create) = self;
-        (create.id).get_or_insert_with(|| VmId::new(now(), rand::random()));
+        let id = *(create.id).get_or_insert_with(|| VmId::new(now(), rand::random()));
         for (name, digest) in images {
             create.pins.entry(name).or_insert(digest);
         }
-        Content::json(&create)
+        Ok((id, Content::json(&create)?))
     }
 }
 

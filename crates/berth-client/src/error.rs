@@ -1,7 +1,7 @@
 use berth_api::{Problem, ProblemCode};
 use berth_auth::SignError;
 use berth_transport::{DialError, StreamError, UpgradeError};
-use berth_types::NodeId;
+use berth_types::{NodeId, VmId};
 
 #[derive(Debug, thiserror::Error)]
 pub enum ClientError {
@@ -23,6 +23,9 @@ pub enum ClientError {
     /// The request may or may not have taken effect.
     #[error("no answer to a change; the outcome is unknown")]
     UnknownOutcome,
+    /// The same for a new VM. A request with this id finds it, or makes the only one.
+    #[error("no answer to the request for a new VM; the outcome is unknown")]
+    MaybeCreated(VmId),
     /// Nothing was changed.
     #[error("the connection was lost: {0}")]
     Lost(String),
@@ -41,6 +44,15 @@ impl ClientError {
         match self {
             Self::Api(problem) => Some(problem),
             _ => None,
+        }
+    }
+
+    /// Whether a change may have been made although nobody confirmed it.
+    pub fn leaves_outcome_open(&self) -> bool {
+        match self {
+            Self::UnknownOutcome | Self::MaybeCreated(_) => true,
+            Self::Api(problem) => problem.code == ProblemCode::OutcomeUnknown,
+            _ => false,
         }
     }
 
@@ -66,7 +78,7 @@ impl ClientError {
     pub fn is_transient(&self) -> bool {
         match self {
             Self::Dial(error) => !matches!(error, DialError::Config(_) | DialError::NotAdmitted(_)),
-            Self::Lost(_) | Self::Timeout | Self::UnknownOutcome => true,
+            Self::Lost(_) | Self::Timeout | Self::UnknownOutcome | Self::MaybeCreated(_) => true,
             // The clock of this device may be behind the start of a node that has just restarted.
             Self::Api(problem) => {
                 problem.code == ProblemCode::ProofStale || matches!(problem.status, 429 | 502..=504)

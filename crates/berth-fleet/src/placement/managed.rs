@@ -76,7 +76,9 @@ impl FleetNode {
             match self.fate(&commit).await {
                 Fate::Placed(_) => return Ok(Some(commit.node)),
                 Fate::Gone => {}
-                Fate::Unknown(why) => return Err(unknown(&commit.node, &why)),
+                Fate::Unknown(why) => {
+                    return Err(unknown(&self.called(commit.node), bound.vm, &why));
+                }
             }
         }
         match self.find_vm(&VmRef::Id(bound.vm), &bound.project).await {

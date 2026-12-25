@@ -1266,7 +1266,7 @@
       },
       "CreateVm": {
         "additionalProperties": false,
-        "description": "A repeated request with the same id creates one VM.",
+        "description": "A repeated request with the same id creates one VM. While the first one still runs, only the node\nthat got it knows of it, so send the second one there or wait for the first to end.",
         "properties": {
           "id": {
             "anyOf": [
@@ -3820,6 +3820,18 @@
       "PlanRequest": {
         "additionalProperties": false,
         "properties": {
+          "id": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VmId"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The id for the VM if an earlier request may have made it. Then only the node that has it is\nchosen, and there is no plan while one that could have it does not answer."
+          },
           "project": {
             "$ref": "#/components/schemas/Name",
             "default": "default"

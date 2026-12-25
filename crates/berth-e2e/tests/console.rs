@@ -227,6 +227,7 @@ impl Guest {
         }))
         .unwrap();
         let request = PlanRequest {
+            id: None,
             project: Name::default_project(),
             spec: spec.clone(),
         };

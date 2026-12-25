@@ -460,6 +460,7 @@ dependencies = [
 name = "berth-client"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "berth-api",
  "berth-auth",
  "berth-fleet-core",

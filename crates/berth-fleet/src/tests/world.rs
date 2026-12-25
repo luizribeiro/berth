@@ -13,7 +13,7 @@ use std::{
 use async_trait::async_trait;
 use berth_api::{
     AcceptInvite, ClaimFleet, CreateInvite, CreateVm, Fleet, IMAGE_FACTS_HEADER, JoinFleet, NewKey,
-    PROOF_HEADER, Payload, Problem, ProblemCode, RosterPage, VmCreated, find,
+    PROOF_HEADER, Payload, PlanRequest, Problem, ProblemCode, RosterPage, VmCreated, find,
 };
 use berth_auth::{
     AccessRequest, BodyDigest, ChannelPrincipal, NodeRef, ObservedBody, Permit, Principal,
@@ -677,6 +677,34 @@ impl World {
     /// Alice asks one node for a VM that may run on all of them.
     pub async fn create(&self, at: usize, create: &CreateVm) -> Result<VmCreated, Problem> {
         self.create_managed(at, create, None).await
+    }
+
+    /// The same for a VM that may run only on some of the nodes, as the plan of the client said.
+    pub async fn create_on(
+        &self,
+        at: usize,
+        create: &CreateVm,
+        nodes: &[usize],
+    ) -> Result<VmCreated, Problem> {
+        let nodes = nodes.iter().map(|at| self.nodes[*at].id()).collect();
+        let (body, evidence) = self.evidence(at, create, nodes, None);
+        self.place(at, create, body, evidence, None).await
+    }
+
+    /// Where the VM of a request can go. The indexes are those of the nodes.
+    pub async fn plan(&self, at: usize, create: &CreateVm) -> Result<Vec<usize>, Problem> {
+        let node = &self.nodes[at];
+        let target = Target::new_vm(create.project.clone(), node.id());
+        let permit = node.permit("placement.plan", &Self::alice(), &target)?;
+        let request = PlanRequest {
+            id: create.id,
+            project: create.project.clone(),
+            spec: create.spec.clone(),
+        };
+        let plan = node.fleet.placement.plan(&permit, request).await?;
+        let place = |id| self.nodes.iter().position(|node| node.id() == id).unwrap();
+        let chosen = plan.decision.chosen.into_iter();
+        Ok(chosen.map(|scored| place(scored.node)).collect())
     }
 
     pub async fn create_managed(

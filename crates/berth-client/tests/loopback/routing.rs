@@ -1,7 +1,14 @@
 //! Which node a request goes to, and what its proof allows there.
 
-use std::time::Duration;
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
+    time::Duration,
+};
 
+use async_trait::async_trait;
 use berth_api::{
     CreateVm, DeleteVmQuery, ListQuery, NoBody, NoPath, NoQuery, ProblemCode, ProjectQuery,
     PutQuery, PutRequest,
@@ -11,8 +18,9 @@ use berth_api::{
     },
 };
 use berth_auth::{BodyDigest, NodeRef, RequestTarget, UserSpec};
-use berth_client::{Client, ClientError, ConnectOptions};
-use berth_transport::{Dialer, PathInfo};
+use berth_client::{Client, ClientError, ConnectOptions, RequestSigner};
+use berth_fleet_core::NodeAddr;
+use berth_transport::{Connection, DialError, Dialer, MemoryTransport, PathInfo};
 use berth_types::{Blake3, Name, Sha256};
 
 use crate::{
@@ -421,6 +429,77 @@ async fn a_lost_answer_is_unknown_for_a_change_and_harmless_for_a_read() {
         assert!(matches!(change, Err(ClientError::UnknownOutcome)));
         assert_eq!(fleet.seen().len(), 2);
     }
+}
+
+#[tokio::test]
+async fn a_lost_answer_about_a_new_vm_names_the_vm() {
+    let fleet = Fleet::default();
+    let plan = plan([1]);
+    fleet.start_with(1, [ok(&plan), Answer::HangUp, ok(&plan), Answer::HangUp]);
+    let client = fleet.client([1]);
+    let reply = client.call(&VM_CREATE, NoPath {}, NoQuery {}, create(&[]));
+    let Err(ClientError::MaybeCreated(made_up)) = reply.await else {
+        panic!("the outcome is unknown");
+    };
+    // With the id, the node says first where the VM is, if it is there.
+    let mut again = create(&[]);
+    again.id = Some(made_up);
+    let reply = client.call(&VM_CREATE, NoPath {}, NoQuery {}, again).await;
+    assert!(matches!(reply, Err(ClientError::MaybeCreated(vm)) if vm == made_up));
+    let asked: Vec<_> = (fleet.seen().iter())
+        .map(|seen| serde_json::from_slice::<serde_json::Value>(&seen.body).unwrap()["id"].clone())
+        .collect();
+    let id = serde_json::json!(made_up);
+    assert_eq!(asked, [serde_json::Value::Null, id.clone(), id.clone(), id]);
+}
+
+/// Reaches node 1 only so many times.
+struct LosesFirst {
+    transport: MemoryTransport,
+    left: AtomicUsize,
+}
+
+#[async_trait]
+impl Dialer for LosesFirst {
+    async fn dial(&self, to: &NodeAddr) -> Result<Arc<dyn Connection>, DialError> {
+        if to.node == node(1) {
+            let one_less = |left: usize| left.checked_sub(1);
+            let counted = (self.left).try_update(Ordering::Relaxed, Ordering::Relaxed, one_less);
+            counted.map_err(|_| DialError::Timeout)?;
+        }
+        self.transport.dial(to).await
+    }
+}
+
+#[tokio::test]
+async fn a_new_vm_goes_through_another_node_if_the_first_dies_after_the_plan() {
+    let fleet = Fleet::default();
+    fleet.start_with(1, [ok(&plan([1, 2]))]);
+    fleet.start_with(
+        2,
+        [ok(&plan([2])), status(202, &created(vm_id(1), node(2)))],
+    );
+    let dialer = LosesFirst {
+        transport: fleet.transport.clone(),
+        // Once to see that it is there, and once for the plan.
+        left: 2.into(),
+    };
+    let signer = RequestSigner::device(fleet.id, fleet.device.clone());
+    let options = ConnectOptions::default();
+    let client = Client::with_dialer(Arc::new(dialer), signer, fleet.context([1, 2]), options);
+    let made = client.call(&VM_CREATE, NoPath {}, NoQuery {}, create(&[]));
+    assert_eq!(made.await.unwrap().vm.status.node.id, node(2));
+    // Nobody has seen the id, so the second plan is not a question about the first node.
+    let ids: Vec<_> = (fleet.seen().iter())
+        .map(|seen| serde_json::from_slice::<serde_json::Value>(&seen.body).unwrap()["id"].clone())
+        .collect();
+    let [first, second, made] = &ids[..] else {
+        panic!("{ids:?}");
+    };
+    assert!(
+        first.is_null() && second.is_null() && made.is_string(),
+        "{ids:?}"
+    );
 }
 
 #[tokio::test]
