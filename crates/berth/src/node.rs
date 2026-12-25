@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::{path::PathBuf, time::Duration};
 
 use berth_api::{
     ListQuery, MAX_JSON_BODY, NoBody, NoQuery, Node, NodePath, NodeSettings, NodeSpec, NodeStatus,
@@ -64,6 +64,10 @@ pub enum Command {
         /// Whether guests may talk to the API at all.
         #[arg(long, value_name = "true|false")]
         guest_api: Option<bool>,
+        /// How long all VMs together may take to shut down when the node does, such as 5m. At most
+        /// 25m.
+        #[arg(long, value_parser = parse::duration)]
+        shutdown_timeout: Option<Duration>,
         /// All of the settings from a JSON file, such as a relay for this node to run, or `-`.
         #[arg(long, short)]
         file: Option<PathBuf>,
@@ -130,6 +134,7 @@ pub async fn run(app: &App, command: Command) -> anyhow::Result<()> {
             memory,
             disk,
             guest_api,
+            shutdown_timeout,
             file,
             write,
         } => {
@@ -145,6 +150,9 @@ pub async fn run(app: &App, command: Command) -> anyhow::Result<()> {
             spec.capacity.memory = memory.or(spec.capacity.memory);
             spec.capacity.disk = disk.or(spec.capacity.disk);
             spec.guest_api = guest_api.unwrap_or(spec.guest_api);
+            if let Some(limit) = shutdown_timeout {
+                spec.shutdown_timeout_seconds = Some(limit.as_secs().try_into()?);
+            }
             let labels = write.relabel(Some(&current));
             let same = spec == current.spec && labels == current.metadata.labels;
             if same && !write.adopt {

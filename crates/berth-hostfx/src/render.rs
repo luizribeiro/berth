@@ -209,6 +209,7 @@ impl Render<'_> {
             units.push((VMS_SLICE.to_owned(), self.slice_text()));
             units.push((self.name("kvm.service"), self.kvm()?));
             units.push((self.name("autostart.service"), self.autostart()?));
+            units.push((self.name("shutdown.service"), self.shutdown()?));
             for half in [self.privd_core()?, self.privd_storage()?] {
                 units.extend(half);
             }
@@ -548,6 +549,34 @@ impl Render<'_> {
             seconds(AUTOSTART_PATIENCE),
             self.exec("berth-vmctl", "autostart")?,
             self.environment(&[("BERTH_BUNDLE", self.bundle.source().to_str())])?,
+            hardening("AF_UNIX"),
+        ))
+    }
+
+    /// systemd stops it at the same time as the VMs, and that is the only sign that the host goes
+    /// down.
+    fn shutdown(&self) -> Result<String, HostError> {
+        let writable = self.words(&[self.paths.vm_runtimes()])?;
+        Ok(format!(
+            "[Unit]\n\
+             Description=Limit how long berth VMs hold up a shutdown of the host\n\
+             # To stop it means that the host goes down. An upgrade or a person does not mean that.\n\
+             RefuseManualStop=yes\n\
+             X-StopOnRemoval=false\n\
+             \n\
+             [Service]\n\
+             Type=oneshot\n\
+             RemainAfterExit=yes\n\
+             X-RestartIfChanged=false\n\
+             ExecStop={}\n\
+             {}{}{SYSTEM_HARDENING}{ROOT_HELPER}\
+             CapabilityBoundingSet=\n\
+             ReadWritePaths={writable}\n\
+             \n\
+             [Install]\n\
+             WantedBy=multi-user.target\n",
+            self.exec("berth-vmctl", "limit-stops")?,
+            self.environment(&[])?,
             hardening("AF_UNIX"),
         ))
     }

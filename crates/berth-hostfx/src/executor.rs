@@ -11,7 +11,9 @@ use crate::{
     accounts::{self, Ownership, me},
     facts, files, records,
     render::{drop_in, loosen, relay_unit, remove_vm_units},
-    runtimes, storage,
+    runtimes,
+    shutdown::{self, MAX_SHUTDOWN},
+    storage,
 };
 
 /// Between two looks at a unit that is starting.
@@ -131,7 +133,23 @@ impl<U: UnitManager> Executor<U> {
                 self.set_autostart(&vm, autostart)?;
                 Ok(HostReply::Done)
             }
+            CoreRequest::SetShutdownLimit { limit } => self.set_shutdown_limit(limit),
         }
+    }
+
+    fn set_shutdown_limit(&self, limit: Millis) -> HostResult {
+        if self.paths.mode() == HostMode::User {
+            return Err(refuse(
+                RefusalKind::Unsupported,
+                "the host decides how long the services of a user may take to stop",
+            ));
+        }
+        if limit > MAX_SHUTDOWN {
+            let message = "the VMs get at most 25 minutes when the host goes down";
+            return Err(refuse(RefusalKind::Invalid, message));
+        }
+        shutdown::write_limit(&self.paths, limit)?;
+        Ok(HostReply::Done)
     }
 
     fn apply(&self, launch: &RenderedLaunch, autostart: Option<Autostart>) -> HostResult {

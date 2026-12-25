@@ -374,6 +374,50 @@ ReadWritePaths=/var/lib/berth/vm /run/berth/vm /run/systemd/system
 [Install]
 WantedBy=multi-user.target
 
+### berth-shutdown.service
+[Unit]
+Description=Limit how long berth VMs hold up a shutdown of the host
+# To stop it means that the host goes down. An upgrade or a person does not mean that.
+RefuseManualStop=yes
+X-StopOnRemoval=false
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+X-RestartIfChanged=false
+ExecStop=/opt/berth/bin/berth-vmctl limit-stops
+Environment="BERTH_MODE=system"
+NoNewPrivileges=yes
+LimitCORE=0
+UMask=0077
+RestrictAddressFamilies=AF_UNIX
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ProtectProc=invisible
+ProtectClock=yes
+ProtectControlGroups=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+RestrictRealtime=yes
+LockPersonality=yes
+KeyringMode=private
+SystemCallArchitectures=native
+SystemCallErrorNumber=EPERM
+PrivateNetwork=yes
+PrivateDevices=yes
+PrivateIPC=yes
+RestrictNamespaces=yes
+MemoryDenyWriteExecute=yes
+SystemCallFilter=@system-service
+CapabilityBoundingSet=
+ReadWritePaths=/run/berth/vm
+
+[Install]
+WantedBy=multi-user.target
+
 ### berth-privd-core.socket
 [Unit]
 Description=berth privileged helper for accounts, launch files and units

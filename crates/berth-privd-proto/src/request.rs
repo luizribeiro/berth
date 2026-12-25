@@ -59,6 +59,10 @@ pub enum CoreRequest {
     Applied {
         vm: VmId,
     },
+    /// How long the VMs may take to shut down when the host does. It holds without berthd.
+    SetShutdownLimit {
+        limit: Millis,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

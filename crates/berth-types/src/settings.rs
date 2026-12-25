@@ -7,6 +7,12 @@ use serde::{Deserialize, Serialize};
 /// The longest that a guest may take to shut down, whoever asks for it and in whatever way.
 pub const MAX_GRACEFUL_SECONDS: u32 = 60 * 60;
 
+/// How long the VMs may take to shut down when their host does, unless the host says otherwise.
+pub const SHUTDOWN_SECONDS: u32 = 10 * 60;
+/// systemd turns a machine off half an hour after somebody asked for it, whatever still runs. Until
+/// then the VMs that take longer have to be off, and the disks of the host unmounted.
+pub const MAX_SHUTDOWN_SECONDS: u32 = 25 * 60;
+
 crate::keyed_enum!(
     /// What somebody said for more VMs than one fills in what nobody said for this one. The first
     /// that has a value decides, in the order of the variants.

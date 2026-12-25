@@ -3,6 +3,8 @@ use berth_api::{
     NodeSettingsObject, NodeSpec, Problem, ProjectQuery, PutQuery, PutRequest, ops,
 };
 use berth_auth::Target;
+use berth_privd_proto::HostMode;
+use berth_spec::{FieldError, code};
 
 use super::{
     call::{Also, Call, validated},
@@ -95,6 +97,16 @@ async fn put_settings(
 ) -> Result<Applied<NodeSettingsObject>, Problem> {
     validated(&settings)?;
     let permit = call.permit_found().await?;
+    let is_user = call.deps().host.paths().mode() == HostMode::User;
+    if is_user && settings.spec.shutdown_timeout_seconds.is_some() {
+        return Err(Problem::unprocessable(vec![FieldError {
+            path: "shutdownTimeoutSeconds".to_owned(),
+            code: code::UNSUPPORTED.to_owned(),
+            message: "this node runs as services of a user, and the host decides how long those \
+                      may take to stop"
+                .to_owned(),
+        }]));
+    }
     let options = call.put_options(&query)?;
     let fleet = call.deps().late.fleet()?;
     fleet.put_settings(&permit, settings, options).await

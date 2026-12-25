@@ -282,6 +282,11 @@ impl Paths {
         ["passwd", "group"].map(|name| self.config.with_file_name(name))
     }
 
+    /// How long the VMs may hold up the host when it goes down.
+    pub(crate) fn shutdown_limit(&self) -> PathBuf {
+        self.vms().join("shutdown-limit")
+    }
+
     /// Where the host says which accounts its users may use in namespaces of their own.
     pub(crate) fn subordinate_ids(&self) -> [PathBuf; 2] {
         ["subuid", "subgid"].map(|name| self.config.with_file_name(name))

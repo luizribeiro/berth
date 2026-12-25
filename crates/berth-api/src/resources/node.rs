@@ -104,6 +104,9 @@ pub struct NodeSettings {
     pub relay: Option<RelayServerSpec>,
     /// Whether guests may talk to the API at all.
     pub guest_api: bool,
+    /// How long the VMs together may take to shut down when the node does, whatever each may take
+    /// otherwise. At most 1500, and 600 when absent. Only for a node that runs as a system service.
+    pub shutdown_timeout_seconds: Option<u32>,
 }
 
 impl Default for NodeSettings {
@@ -112,6 +115,7 @@ impl Default for NodeSettings {
             capacity: CapacityOverride::default(),
             relay: None,
             guest_api: true,
+            shutdown_timeout_seconds: None,
         }
     }
 }

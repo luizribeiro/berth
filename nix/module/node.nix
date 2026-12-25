@@ -188,6 +188,10 @@ in
           wantedBy = [ "multi-user.target" ];
           restartIfChanged = false;
         };
+        berth-shutdown = {
+          wantedBy = [ "multi-user.target" ];
+          restartIfChanged = false;
+        };
         berth-privd-storage = {
           restartTriggers = roots;
           unitConfig = waitForRoots;

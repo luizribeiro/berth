@@ -8,7 +8,7 @@ use berth_auth::{
     UserSpec,
 };
 use berth_spec::{FieldError, Issues, VmSpec, code, validate_defaults};
-use berth_types::{GiB, Labels, Name, OnExpire};
+use berth_types::{GiB, Labels, MAX_SHUTDOWN_SECONDS, Name, OnExpire};
 
 use crate::{
     CloneVm, CreateVm, ImageSpec, Manifest, ManifestImageSource, NodeSettings, NodeSpec, PatchVm,
@@ -145,6 +145,10 @@ validate! {
     NodeSpec: |_node, _issues| {}
 
     NodeSettings: |settings, issues| {
+        if (settings.shutdown_timeout_seconds).is_some_and(|limit| limit > MAX_SHUTDOWN_SECONDS) {
+            let message = format!("must be at most {MAX_SHUTDOWN_SECONDS}");
+            issues.add("shutdownTimeoutSeconds", code::OUT_OF_RANGE, message);
+        }
         if let Some(relay) = &settings.relay {
             url(issues, "relay.url", &relay.url);
             if let RelayTls::Files { cert, key } = &relay.tls {
@@ -379,6 +383,14 @@ mod tests {
             problems::<NodeSettings>(settings(json!({ "bytesPerSecond": 0 }))),
             ["relay.limits.bytesPerSecond out_of_range"]
         );
+    }
+
+    #[test]
+    fn a_shutdown_ends_before_the_host_forces_it() {
+        let settings = |seconds| json!({ "shutdownTimeoutSeconds": seconds });
+        assert_eq!(problems::<NodeSettings>(settings(1500)), NONE);
+        let too_long = problems::<NodeSettings>(settings(1501));
+        assert_eq!(too_long, ["shutdownTimeoutSeconds out_of_range"]);
     }
 
     #[test]

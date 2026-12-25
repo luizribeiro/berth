@@ -24,8 +24,8 @@ use tempfile::TempDir;
 use crate::{
     Bundle, Executor, MemoryUnits, Paths, Programs, StartRecord, UnitKind, UnitManager, accounts,
     accounts::{Chown, Owner, Ownership},
-    read_launch, read_stop_request, render_tmpfiles, render_units, runtime, stop_of_run,
-    storage_roots, write_exit, write_start,
+    limit_stops, read_launch, read_stop_request, render_tmpfiles, render_units, runtime,
+    stop_of_run, storage_roots, write_exit, write_start,
 };
 
 const IMAGE: &[u8] = b"pretend this is a disk image";
@@ -1755,6 +1755,44 @@ fn the_limit_of_a_stop_stays_until_it_is_over() {
         read_stop_request(host.paths(), &vm(1)).unwrap(),
         Some(Millis(600_000))
     );
+}
+
+/// A machine that goes down asks nobody how long its VMs may take.
+#[test]
+fn no_vm_holds_up_its_host_for_longer_than_the_host_allows() {
+    let host = Host::new(HostMode::System);
+    for n in 1..=6 {
+        host.define(n);
+        host.ok(host.apply(host.launch(n, 1)));
+        host.mark_started(n, 1);
+    }
+    let stop = |n, graceful| host.ok(host.unit(n, UnitVerb::Stop { graceful }));
+    stop(2, Millis(3_600_000));
+    stop(3, Millis(20_000));
+    std::fs::write(host.paths().current(&vm(4)).join("launch.bin"), b"x").unwrap();
+    // Nobody can write the limit of this one.
+    std::fs::create_dir_all(host.paths().vm_record(&vm(6)).join("stop/x")).unwrap();
+    let limit = || {
+        let mut trouble = 0;
+        limit_stops(host.paths(), |_| trouble += 1).unwrap();
+        let asked = [1, 2, 3, 4, 5].map(|n| {
+            let asked = read_stop_request(host.paths(), &vm(n)).unwrap();
+            asked.map(|asked| asked.0 / 1000)
+        });
+        (asked, trouble)
+    };
+    // What each has of its own is 90 seconds.
+    assert_eq!(limit(), ([None, Some(600), Some(20), None, None], 0));
+    let set = |limit| CoreRequest::SetShutdownLimit { limit };
+    host.ok(set(Millis(60_000)));
+    let all = [Some(60), Some(60), Some(20), Some(60), Some(60)];
+    assert_eq!(limit(), (all, 1));
+    host.ok(host.unit(5, UnitVerb::Start));
+    assert_eq!(read_stop_request(host.paths(), &vm(5)).unwrap(), None);
+
+    assert_eq!(host.refused(set(Millis(1_500_001))), RefusalKind::Invalid);
+    let user = Host::new(HostMode::User);
+    assert_eq!(user.refused(set(Millis(1))), RefusalKind::Unsupported);
 }
 
 #[test]

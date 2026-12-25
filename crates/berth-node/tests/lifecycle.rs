@@ -10,8 +10,8 @@ use std::{
 };
 
 use berth_api::{
-    Applied, CloneVm, DesiredPower, DiskStatus, EventAction, EventQuery, LocateRequest, OpKind,
-    OpState, Operation, PatchVm, Problem, ProblemCode, PutVm, StopReason, Vm,
+    Applied, CloneVm, DesiredPower, DiskStatus, EventAction, EventQuery, LocateRequest,
+    NodeSettings, OpKind, OpState, Operation, PatchVm, Problem, ProblemCode, PutVm, StopReason, Vm,
 };
 use berth_auth::{Principal, Privilege, Target, WorkloadId};
 use berth_fleet_core::ReserveReply;
@@ -953,6 +953,29 @@ async fn an_operation_locks_its_vm() {
         .find(|operation| operation.id == start.id)
         .unwrap();
     assert_eq!(running.state, OpState::Running);
+}
+
+#[tokio::test]
+async fn the_host_knows_how_long_it_may_wait_for_its_vms() {
+    let world = World::new();
+    let (node, fleet) = world.boot_in_fleet().await;
+    let told = || {
+        let requests = world.host.fake.requests().into_iter();
+        let limits = requests.filter_map(|request| match request {
+            HostRequest::Core(CoreRequest::SetShutdownLimit { limit }) => Some(limit.0),
+            _ => None,
+        });
+        limits.collect::<Vec<_>>()
+    };
+    world.host.looked().await;
+    assert_eq!(told(), [600_000]);
+    fleet.set_settings(NodeSettings {
+        shutdown_timeout_seconds: Some(120),
+        ..NodeSettings::default()
+    });
+    world.host.looked().await;
+    assert_eq!(told(), [600_000, 120_000]);
+    drop(node);
 }
 
 #[tokio::test]

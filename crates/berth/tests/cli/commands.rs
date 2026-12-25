@@ -58,6 +58,10 @@ fn commands(node: &Node) -> Vec<(Vec<String>, &'static str)> {
         ("node set attic --pool slow --no-pool fast", "node.put"),
         ("node settings attic", "node.settings.get"),
         ("node settings attic --vcpus 4", "node.settings.put"),
+        (
+            "node settings attic --shutdown-timeout 5m",
+            "node.settings.put",
+        ),
         ("node remove cellar", "node.delete"),
         ("fleet invite list", "invite.list"),
         (

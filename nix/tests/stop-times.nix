@@ -1,4 +1,5 @@
-# How long a guest may take to shut down, with what systemd does about it.
+# How long a guest may take to shut down, for one VM and for the whole host, with what systemd does
+# about it.
 { pkgs, berth }:
 let
   keys = import "${pkgs.path}/nixos/tests/ssh-keys.nix" pkgs;
@@ -37,6 +38,8 @@ in
     import shlex
     import time
 
+    # Where the host keeps it. The API is tested elsewhere.
+    LIMIT = "/var/lib/berth/vm/shutdown-limit"
     NEVER = 100_000
 
 
@@ -151,5 +154,30 @@ in
         assert web.stop("--force") < 20
         host.wait_until_fails("systemctl is-active long.service")
         assert not web.shut_down_cleanly()
+
+    with subtest("a host that goes down waits for its VMs, and not for longer than it may"):
+        # Otherwise no limit of berth would help.
+        for target in ["poweroff.target", "reboot.target"]:
+            assert prop(target, "JobTimeoutUSec") == "30min"
+        host.wait_until_succeeds(f"grep -x 600000 {LIMIT}")
+        # Whoever upgrades berth or tidies up does not mean that the host goes down.
+        host.fail("systemctl stop berth-shutdown.service")
+        host.succeed(f"echo 150000 > {LIMIT}")
+        steady, hung = Vm("steady", 2202, 600), Vm("hung", 2203, 3600)
+        # More than systemd gives a service unless told otherwise.
+        steady.start(needs=100)
+        hung.start(needs=NEVER)
+        web.start(needs=NEVER)
+        host.succeed(berth("vm", "stop", "web", "--grace", "1h", "--no-wait"))
+        host.wait_until_succeeds(f"systemctl show {web.unit} | grep ActiveState=deactivating")
+        time_taken = took(host.shutdown)
+        assert 140 < time_taken < 260, time_taken
+        host.start()
+        host.wait_until_succeeds(berth("vm", "list"))
+        assert steady.shut_down_cleanly()
+        assert not hung.shut_down_cleanly()
+        assert not web.shut_down_cleanly()
+        # berthd says again what the settings of the node are.
+        host.wait_until_succeeds(f"grep -x 600000 {LIMIT}")
   '';
 }

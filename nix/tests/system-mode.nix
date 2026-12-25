@@ -94,6 +94,7 @@ in
         "berth-privd-core.service": 1.5,
         "berth-privd-storage.service": 1.7,
         "berth-autostart.service": 1.3,
+        "berth-shutdown.service": 1.3,
         "berth-kvm.service": 2.0,
         "berth-relay.service": 1.5,
         "berth-vm@{}.service": 2.0,

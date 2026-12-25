@@ -25,6 +25,7 @@ fn requests() -> Vec<HostRequest> {
             autostart: None,
         }
         .into(),
+        CoreRequest::SetShutdownLimit { limit: Millis(6) }.into(),
         StorageRequest::PutPool {
             pool: pool.clone(),
             path: Some("/srv/vms".into()),

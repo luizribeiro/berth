@@ -88,6 +88,7 @@ fn describe_core(request: &CoreRequest) -> String {
             let autostart = autostart.map_or_else(|| "no".into(), |a| a.order.to_string());
             format!("set-autostart vm={vm} autostart={autostart}")
         }
+        CoreRequest::SetShutdownLimit { limit } => format!("set-shutdown-limit ms={limit}"),
     }
 }
 

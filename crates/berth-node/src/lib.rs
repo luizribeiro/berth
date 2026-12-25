@@ -22,8 +22,9 @@ use berth_api::{Problem, ProblemCode};
 use berth_auth::{Principal, SystemAuthority};
 use berth_host::ctl::Closers;
 use berth_node_core::{Ledger, Origin};
+use berth_privd_proto::HostResult;
 use berth_service::{Admission, Deps, VmService};
-use berth_types::{Blake3, OperationId, UnixMillis, VmId};
+use berth_types::{Blake3, Millis, OperationId, UnixMillis, VmId};
 use tokio::sync::Notify;
 
 use admission::Pending;
@@ -59,6 +60,7 @@ pub async fn new(deps: Deps, authority: SystemAuthority) -> Result<NodeServices,
             orphans: BTreeSet::new(),
             damaged: BTreeSet::new(),
             last_advert: 0,
+            shutdown_limit: None,
         }),
         changed: Arc::default(),
         closers: Closers::default(),
@@ -117,6 +119,8 @@ struct State {
     /// Why records could not be read, as far as that was logged.
     damaged: BTreeSet<String>,
     last_advert: u64,
+    /// The last one that the host was told, and how it answered.
+    shutdown_limit: Option<(Millis, HostResult)>,
 }
 
 impl Node {

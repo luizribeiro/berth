@@ -264,6 +264,7 @@ impl HostEffects for TestHost {
                     | CoreRequest::Facts
                     | CoreRequest::ExitRecord { .. }
                     | CoreRequest::Applied { .. }
+                    | CoreRequest::SetShutdownLimit { .. }
             ) | HostRequest::Storage(StorageRequest::Volume(VolumeOp::Usage { .. }))
         );
         if let Some(cut) = changes.then(|| self.is_cut()).flatten() {

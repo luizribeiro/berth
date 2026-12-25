@@ -9,11 +9,11 @@ use berth_api::{
 use berth_auth::{Permit, SystemTask};
 use berth_fleet_core::Capacity;
 use berth_node_core::{Backoff, DesiredVm, ReconcileAction, plan_reconcile, rearm};
-use berth_privd_proto::{CoreRequest, HostReply, UnitState};
+use berth_privd_proto::{CoreRequest, HostReply, RefusalKind, UnitState};
 use berth_service::{DeleteOptions, PowerOptions, PowerVerb, WriteOptions};
 use berth_spec::RunStrategy;
 use berth_store::{Expect, Tx, Version, Versioned};
-use berth_types::{Incarnation, Millis, OnExpire, UnixMillis, VmId};
+use berth_types::{Incarnation, Millis, OnExpire, SHUTDOWN_SECONDS, UnixMillis, VmId};
 
 use crate::{
     Node, State,
@@ -170,6 +170,33 @@ impl Node {
             disk: offers.disk.unwrap_or(has.disk).min(has.disk),
         });
         self.refresh_policies(settings.guest_api).await;
+        let limit = settings
+            .shutdown_timeout_seconds
+            .unwrap_or(SHUTDOWN_SECONDS);
+        self.limit_shutdown(Millis(u64::from(limit) * 1000)).await;
+    }
+
+    /// The host keeps the limit, because it goes down without asking berthd.
+    async fn limit_shutdown(&self, limit: Millis) {
+        let told = self.state().shutdown_limit.clone();
+        let earlier = told.filter(|(told, _)| *told == limit);
+        let earlier = earlier.map(|(_, answer)| answer);
+        if matches!(earlier, Some(Ok(_))) {
+            return;
+        }
+        let set = CoreRequest::SetShutdownLimit { limit };
+        let answer = match self.deps.host.call(set.into()).await {
+            // Nothing can be limited for the services of a user, and berthd does not claim it.
+            Err(refusal) if refusal.kind == RefusalKind::Unsupported => Ok(HostReply::Done),
+            answer => answer,
+        };
+        // A problem that lasts would fill the log.
+        if let Err(refusal) = &answer
+            && earlier.as_ref() != Some(&answer)
+        {
+            tracing::warn!(%refusal, "cannot limit how long a shutdown of the host takes");
+        }
+        self.state().shutdown_limit = Some((limit, answer));
     }
 
     fn report(&self, vm: VmId, trouble: Option<Problem>) {

@@ -10,7 +10,7 @@ mod vmm;
 
 use std::process::ExitCode;
 
-use berth_hostfx::{Executor, Paths, ProcessEnv};
+use berth_hostfx::{Executor, Paths, ProcessEnv, limit_stops};
 use berth_types::VmId;
 use clap::{Parser, Subcommand};
 
@@ -31,6 +31,8 @@ enum Command {
     Cleanup { vm: VmId },
     /// Start the VMs that start with the host, one after the other.
     Autostart,
+    /// Leave no VM more time to stop than the host allows when it goes down.
+    LimitStops,
     /// Write the unit files, for whoever builds a package.
     RenderUnits(render::Args),
 }
@@ -52,6 +54,10 @@ fn run(command: Command) -> anyhow::Result<()> {
         Command::Stop { vm } => stop::run(&paths()?, vm),
         Command::Cleanup { vm } => cleanup::run(&paths()?, vm),
         Command::Autostart => autostart(paths()?),
+        Command::LimitStops => {
+            let report = |error| eprintln!("<4>a VM may take longer to stop: {error}");
+            Ok(limit_stops(&paths()?, report)?)
+        }
         Command::RenderUnits(args) => render::run(&args),
     }
 }
