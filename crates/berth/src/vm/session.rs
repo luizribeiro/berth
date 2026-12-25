@@ -105,6 +105,9 @@ async fn deliver(
 impl Session {
     /// Gives the terminal back before it returns.
     pub async fn run(mut self, stream: ApiStream) -> anyhow::Result<End> {
+        // Before any output: whoever sees some may send a signal at once, and one that nobody
+        // listens for would leave the terminal as it is.
+        let mut signals = Signals::new().context("listening for signals")?;
         let (sender, receiver) = stream.split();
         let (queue, typed) = mpsc::unbounded_channel();
         let room = Rc::new(Semaphore::new(OUTBOX));
@@ -116,7 +119,7 @@ impl Session {
         let mut lost = 0;
         let mut delivery = pin!(deliver(sender, typed, room));
         let end = {
-            let input = self.read(&outbox, &mut lost);
+            let input = self.read(&mut signals, &outbox, &mut lost);
             let output = receive(receiver, &mut terminal);
             // Output first: when both are ready, what the guest said last is not lost.
             tokio::select! {
@@ -140,8 +143,12 @@ impl Session {
     }
 
     /// Never waits for the guest, so a key or a signal that ends the session always does.
-    async fn read(&mut self, outbox: &Outbox, lost: &mut usize) -> anyhow::Result<End> {
-        let mut signals = Signals::new().context("listening for signals")?;
+    async fn read(
+        &mut self,
+        signals: &mut Signals,
+        outbox: &Outbox,
+        lost: &mut usize,
+    ) -> anyhow::Result<End> {
         let mut resized = signal(SignalKind::window_change())?;
         let mut stdin = tokio::io::stdin();
         let mut buffer = vec![0; BUFFER as usize];
