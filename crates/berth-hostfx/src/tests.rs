@@ -665,7 +665,7 @@ fn only_plain_staged_files_become_images() {
     assert_eq!(std::fs::read(&image).unwrap(), other);
     assert_eq!(
         image.metadata().unwrap().permissions().mode() & 0o777,
-        0o444
+        0o440
     );
 
     host.define(1);

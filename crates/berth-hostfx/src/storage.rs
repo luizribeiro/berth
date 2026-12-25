@@ -244,10 +244,11 @@ impl<U: UnitManager> Executor<U> {
         }
         let directory = target.as_deref().unwrap_or(&place);
         self.ownership.make_dir(directory, 0o755, me())?;
+        let daemon = accounts::daemon(paths)?;
         for (name, mode, owner) in [
             ("volumes", 0o700, me()),
-            ("images", 0o755, me()),
-            ("staging", 0o700, accounts::daemon(paths)?),
+            ("images", 0o750, for_daemon(daemon)),
+            ("staging", 0o700, daemon),
         ] {
             self.ownership
                 .make_dir(&directory.join(name), mode, owner)?;
@@ -605,7 +606,10 @@ impl<U: UnitManager> Executor<U> {
             ));
         }
         let temporary = files::temporary(&place)?;
-        let target = files::create_new(&temporary, 0o444)?;
+        // berthd serves images to other nodes. A VM gets its own as a descriptor.
+        let target = files::create_new(&temporary, 0o440)?;
+        self.ownership
+            .give(&target, for_daemon(accounts::daemon(paths)?), &temporary)?;
         let digest = copy_and_hash(&source, &target)
             .and_then(|digest| target.sync_all().map(|()| digest))
             .context("copying", image.staged.as_str());
@@ -644,6 +648,14 @@ impl<U: UnitManager> Executor<U> {
         files::remove_file(&record_path(&path))?;
         files::remove_file(&path)?;
         Ok(HostReply::Done)
+    }
+}
+
+/// Only root changes it and only berthd reads it.
+fn for_daemon(daemon: Owner) -> Owner {
+    Owner {
+        uid: me().uid,
+        gid: daemon.gid,
     }
 }
 
