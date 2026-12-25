@@ -84,7 +84,8 @@ berth vm connect box 8080
 ```
 
 A NixOS guest of your own gets the agent from the module `berth-guest`, with
-`services.berth-guest.enable = true`. In a guest without it, such as the Debian above,
+`services.berth-guest.enable = true`. For other distributions there are
+[packages](docs/guest-agent.md). In a guest without the agent, such as the Debian above,
 berth cannot run commands, and `berth vm ssh` and `berth vm connect` reach only the
 ports that are forwarded, like port 22 there.
 
@@ -137,6 +138,10 @@ The flake builds the programs in two ways:
 - `berth` and `berth-node` are for tests. They build faster, but still contain
   the addresses of public relays that berth never uses.
 
+`guest-agent-packages` are packages of the agent for virtual machines with
+Debian, Fedora, openSUSE, Arch, Alpine and their relatives, see
+[docs/guest-agent.md](docs/guest-agent.md).
+
 ## Development quickstart
 
 The development environment is provided by a Nix flake. With
@@ -166,7 +171,7 @@ Common tasks are available through [just](https://github.com/casey/just):
 | `just schema`             | Regenerate the files that come from the API's types  |
 | `just conformance <name>` | Run the VMM cases against `fake`, `qemu` or `ch`     |
 | `just e2e <file>`         | Run one file of end-to-end tests (needs KVM)         |
-| `just vm <name>`          | Run one NixOS VM test (needs KVM)                    |
+| `just vm <name>`          | Run one test in virtual machines (needs KVM)         |
 
 GitHub Actions runs the same recipes for every push to `main` or `ci/**` and
 every pull request (`.github/workflows/ci.yml`). It finds end-to-end tests,
@@ -184,7 +189,7 @@ xtask/              dependency rules and generated files
 nix/                flake-parts modules; flake.nix imports every file
   module/, guest/   NixOS modules for nodes and guests
   checks/, tests/   flake checks and VM tests, found by file name
-docs/adr/           architecture decisions
+docs/               the guest agent; adr/ has architecture decisions
 flake.nix           flake entry point
 rust-toolchain.toml pinned Rust toolchain, the single source of truth
 Cargo.toml          virtual workspace, shared metadata and lints
