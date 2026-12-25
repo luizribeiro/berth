@@ -182,6 +182,12 @@ fn what_a_change_adds_is_what_the_vm_lacked() {
     assert!(nothing.disks.is_empty() && nothing.nics().is_empty());
     assert_eq!(nothing.placement, PlacementSpec::default());
 
+    new["cpu"]["nested"] = json!(true);
+    let nested = complete(new.clone());
+    assert!(!nested.added_to(&old).nested());
+    assert!(nested.newly_nested(&old));
+    assert!(!nested.newly_nested(&nested) && !old.newly_nested(&nested));
+
     // Another port on an interface that is open already is as good as a new interface.
     new["nics"]["web"]["forwards"]["ssh"] = json!({ "guestPort": 22, "hostAddress": "0.0.0.0" });
     let more = complete(new).added_to(&old);

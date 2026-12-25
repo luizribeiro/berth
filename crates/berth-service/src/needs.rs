@@ -99,6 +99,13 @@ impl Needs {
             uses.push((Privilege::NetworkExpose, network()));
         }
 
+        if spec.nested() {
+            uses.push((
+                Privilege::VmNest,
+                Target::new_vm(create.project.clone(), me),
+            ));
+        }
+
         if spec.placement.target != PlacementTarget::Auto {
             uses.extend(
                 ask.candidates
@@ -118,6 +125,7 @@ impl Needs {
                 storage,
                 host_forwards: u16::try_from(spec.forwards().count()).unwrap_or(u16::MAX),
                 exposes,
+                nested: spec.nested(),
                 nodes: ask.candidates.to_vec(),
                 delegate: spec.delegate.clone(),
             },
@@ -183,7 +191,7 @@ mod tests {
     #[test]
     fn a_spec_needs_a_privilege_for_everything_it_names() {
         let needs = needs(json!({
-            "cpu": { "vcpus": 2 },
+            "cpu": { "vcpus": 2, "nested": true },
             "disks": {
                 "root": { "source": { "image": "debian" } },
                 "swap": { "source": "blank", "size": 4, "storage": "fast" },
@@ -205,21 +213,24 @@ mod tests {
                 "storage.use /storage/fast",
                 "network.use /projects/lab",
                 "network.expose /projects/lab",
+                "vm.nest /projects/lab",
                 &format!("node.target /nodes/{ME}"),
             ]
         );
         let demand = needs.demand;
         assert_eq!((demand.vcpus, demand.disk), (2, GiB(3 + 4)));
         assert_eq!((demand.host_forwards, demand.exposes), (2, true));
+        assert!(demand.nested);
         assert_eq!(demand.images.len(), 1);
         assert_eq!(demand.storage.len(), 2);
     }
 
     #[test]
     fn a_plain_spec_needs_little() {
-        let needs = needs(json!({ "nics": {} })).unwrap();
+        let needs = needs(json!({ "nics": {}, "cpu": { "nested": false } })).unwrap();
         assert_eq!(uses(&needs), [""; 0]);
         assert_eq!((needs.demand.disk, needs.demand.exposes), (GiB(0), false));
+        assert!(!needs.demand.nested);
     }
 
     #[test]

@@ -189,6 +189,9 @@ impl Call {
         if names_user_data || !new.same_credentials(current) {
             uses.push((Privilege::VmCredentials, target.clone()));
         }
+        if new.newly_nested(current) {
+            uses.push((Privilege::VmNest, target.clone()));
+        }
         let for_end = settings::needed_for_end(current, new);
         uses.extend(for_end.map(|privilege| (privilege, target.clone())));
         let permit = self.permit(target, Also::uses(&uses)).await;

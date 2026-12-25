@@ -243,6 +243,9 @@ impl Node {
             if !completed.spec.same_credentials(old.spec()) {
                 permit.require_also(Privilege::VmCredentials)?;
             }
+            if completed.spec.newly_nested(old.spec()) {
+                permit.require_also(Privilege::VmNest)?;
+            }
             if let Some(privilege) = settings::needed_for_end(old.spec(), &completed.spec) {
                 permit.require_also(privilege)?;
             }

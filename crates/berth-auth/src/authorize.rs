@@ -670,6 +670,9 @@ fn new_child<'a>(
             used.target.kind == TargetKind::Network
                 && used.target.project.as_ref() == Some(&spec.project)
         }
+        (Privilege::VmNest, _) => {
+            spec.ceilings.nested && used.target.project.as_ref() == Some(&spec.project)
+        }
         (Privilege::NodeTarget, _) => {
             used.target.kind == TargetKind::Node
                 && (used.target.node).is_some_and(|node| demand.nodes.contains(&node))
@@ -1389,6 +1392,28 @@ mod tests {
                 ceiling("exposes"),
             ),
             (
+                "VMs in the VM",
+                world.clone(),
+                needs(&|d| d.nested = true),
+                ceiling("nested"),
+            ),
+            (
+                "VMs in the VM, of an author who may not allow them",
+                {
+                    let mut world = edit_grant(&|grant| {
+                        grant.entry.spec.ceilings.nested = true;
+                        grant.resolved.creator = Creator::Subject(user("bob"));
+                    });
+                    world.allow("bob", "/", user("bob"), "operator");
+                    world
+                },
+                with(needs(&|d| d.nested = true), &|ask| {
+                    ask.uses
+                        .push((Privilege::VmNest, Target::new_vm(name("lab"), node(1))));
+                }),
+                DenyCode::CreatorLost,
+            ),
+            (
                 "another node",
                 world.clone(),
                 needs(&|d| d.nodes = vec![node(1), node(3)]),
@@ -1469,6 +1494,14 @@ mod tests {
                 world.clone(),
                 with(Ask::create(on_device("alice"), demand()), &|ask| {
                     ask.demand.as_mut().unwrap().exposes = true;
+                }),
+                DenyCode::UseDenied { index: 4 },
+            ),
+            (
+                "VMs in the VM that nobody asked about",
+                world.clone(),
+                with(Ask::create(on_device("alice"), demand()), &|ask| {
+                    ask.demand.as_mut().unwrap().nested = true;
                 }),
                 DenyCode::UseDenied { index: 4 },
             ),

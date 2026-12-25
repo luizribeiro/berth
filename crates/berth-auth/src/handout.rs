@@ -718,6 +718,7 @@ fn check_grant(
         .map(|image| (Privilege::ImageUse, Target::image(image.clone(), cx.me)));
     let networks = (ceilings.networks.iter())
         .map(|_| (Privilege::NetworkUse, Target::within([project.clone()])));
+    let nesting = (ceilings.nested).then(|| (Privilege::VmNest, Target::within([project.clone()])));
     let bound = resolved.bound.keys().map(|vm| {
         let project = projects.get(vm).cloned().map(ScopePath::Project);
         let vm = Target::at(&ScopePath::Vm(*vm), cx.nodes);
@@ -730,6 +731,7 @@ fn check_grant(
     let mut gives = children
         .chain(images)
         .chain(networks)
+        .chain(nesting)
         .chain(storage)
         .chain(targets)
         .chain(bound);
@@ -1083,6 +1085,12 @@ mod tests {
             let result = by_bob(&all_but(Some(missing)), |_, _| {});
             assert_eq!(result, Err(DenyCode::Escalation), "{missing}");
         }
+
+        let nested: fn(&mut GrantSpec, &mut GrantResolved) = |spec, _| spec.ceilings.nested = true;
+        assert_eq!(by_bob(&all_but(None), nested), Ok(()));
+        let without = all_but(Some(Privilege::VmNest));
+        assert_eq!(by_bob(&without, |_, _| {}), Ok(()));
+        assert_eq!(by_bob(&without, nested), Err(DenyCode::Escalation));
 
         // A right on each node of today is not one on the nodes of tomorrow.
         let mut world = all_but(Some(Privilege::NodeTarget));

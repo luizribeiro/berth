@@ -153,7 +153,8 @@ async fn the_converger_writes_exactly_what_root_declared() {
     assert!(count > 0);
 }
 
-/// The service has no `vm.credentials`, and a file that gives a VM new keys has them from root.
+/// The service has neither `vm.credentials` nor `vm.nest`, and a file that gives a VM new keys, or lets it
+/// run VMs, has that from root.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_converger_lets_in_whom_root_declared() {
     let vm = |keys: &[&str]| {
@@ -163,10 +164,11 @@ async fn the_converger_lets_in_whom_root_declared() {
         })
     };
     let manifest = |vm: &Value| json!({ "version": 1, "vms": { "web": vm } });
-    let (old, new) = (
+    let (old, mut new) = (
         vm(&["ssh-ed25519 AAAA vera"]),
         vm(&["ssh-ed25519 AAAA oscar"]),
     );
+    new["spec"]["cpu"] = json!({ "nested": true });
     let nix = Converger::new(&manifest(&old)).await;
     let mut create = old.clone();
     create["name"] = json!("web");
@@ -186,6 +188,7 @@ async fn the_converger_lets_in_whom_root_declared() {
     assert_eq!(changed.status, StatusCode::OK, "{}", changed.body);
     let keys = &changed.body["object"]["spec"]["cloudInit"]["sshAuthorizedKeys"];
     assert_eq!(*keys, new["spec"]["cloudInit"]["sshAuthorizedKeys"]);
+    assert_eq!(changed.body["object"]["spec"]["cpu"]["nested"], true);
 }
 
 /// What others can write to is not what root says.

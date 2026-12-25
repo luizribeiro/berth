@@ -79,13 +79,15 @@ const COMMON: OpSpec = OpSpec {
     response_schema: <NoBody as Payload>::schema,
 };
 
-/// What a spec can name: images, volumes, storage pools, networks and nodes.
+/// What a spec can name: images, volumes, storage pools, networks and nodes. And whether the VM may run
+/// VMs of its own.
 const SPEC_USES: &[Privilege] = &[
     Privilege::ImageUse,
     Privilege::VolumeUse,
     Privilege::StorageUse,
     Privilege::NetworkUse,
     Privilege::NetworkExpose,
+    Privilege::VmNest,
     Privilege::NodeTarget,
 ];
 
@@ -97,6 +99,7 @@ const CHANGE_USES: &[Privilege] = &[
     Privilege::StorageUse,
     Privilege::NetworkUse,
     Privilege::NetworkExpose,
+    Privilege::VmNest,
     Privilege::NodeTarget,
 ];
 
@@ -109,6 +112,7 @@ const CLONE_USES: &[Privilege] = &[
     Privilege::StorageUse,
     Privilege::NetworkUse,
     Privilege::NetworkExpose,
+    Privilege::VmNest,
 ];
 
 /// Whoever may manage a user's keys may also invite a device of that user.

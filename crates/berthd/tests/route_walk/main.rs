@@ -8,6 +8,7 @@ mod guests;
 mod images;
 mod limits;
 mod manifest;
+mod nesting;
 mod permits;
 mod projects;
 mod silence;

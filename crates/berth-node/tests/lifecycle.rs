@@ -140,6 +140,32 @@ async fn nobody_waits_for_the_host_to_see_a_vm_that_is_worked_on() {
     assert_eq!(node.finished(&created.operation).await.error, None);
 }
 
+/// Between the decision and the change somebody else could have switched it off.
+#[tokio::test]
+async fn a_vm_gets_nesting_only_from_a_permit_that_includes_it() {
+    let world = World::new();
+    let node = world.boot().await;
+    let web = id(&node.create("web", json!({})).await);
+    let nest = async |also: &[Privilege], nested: bool| {
+        let permit = node.on_with("vm.patch", web, also).await;
+        let patch = PatchVm {
+            labels: None,
+            spec: Some(json!({ "cpu": { "nested": nested } })),
+        };
+        let changed = node.vms.patch(&permit, patch, WriteOptions::default());
+        let changed = changed.await.map_err(|problem| problem.code)?;
+        Ok((changed.changed, changed.object.status.pending_restart))
+    };
+    assert_eq!(nest(&[], true).await, Err(ProblemCode::Forbidden));
+    let pending = vec!["cpu.nested".to_owned()];
+    let right = [Privilege::VmNest];
+    assert_eq!(nest(&right, true).await, Ok((true, pending)));
+    assert_eq!(nest(&[], true).await.map(|(changed, _)| changed), Ok(false));
+    // It never ran with it.
+    assert_eq!(nest(&[], false).await, Ok((true, vec![])));
+    assert_eq!(nest(&[], true).await, Err(ProblemCode::Forbidden));
+}
+
 /// Whoever may only change a VM could otherwise have berth stop or delete it.
 #[tokio::test]
 async fn an_earlier_end_needs_the_right_to_end_the_vm_now() {

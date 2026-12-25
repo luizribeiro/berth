@@ -223,6 +223,7 @@ mod tests {
                 storage: [].into(),
                 host_forwards: 0,
                 exposes: false,
+                nested: false,
                 nodes: vec![node(ATTIC)],
                 delegate: None,
             },

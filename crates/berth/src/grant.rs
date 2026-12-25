@@ -105,6 +105,9 @@ struct Limits {
     /// Allow VMs that live until somebody deletes them.
     #[arg(long)]
     persistent: bool,
+    /// Allow VMs that can run VMs of their own. They can use much more of the host's kernel.
+    #[arg(long)]
+    nested: bool,
     /// Allow this image.
     #[arg(long, value_name = "IMAGE")]
     image: Vec<Name>,
@@ -172,6 +175,7 @@ impl Limits {
         let max_ttl = self.max_ttl.map(|ttl| ttl.as_secs());
         set(&mut ceilings.max_ttl_seconds, max_ttl);
         ceilings.persistent |= self.persistent;
+        ceilings.nested |= self.nested;
         replace(&mut ceilings.images, self.image);
         replace(&mut ceilings.networks, self.network);
         replace(&mut ceilings.storage, self.storage);
@@ -223,6 +227,13 @@ fn warnings(spec: &GrantSpec) -> Vec<String> {
     }
     if spec.ceilings.persistent {
         warnings.push("the new VMs can live until somebody deletes them".to_owned());
+    }
+    if spec.ceilings.nested {
+        warnings.push(
+            "the new VMs can run VMs of their own, which lets them use much more of the host's \
+             kernel"
+                .to_owned(),
+        );
     }
     warnings
 }
@@ -351,7 +362,7 @@ mod tests {
             (6, MiB(3072))
         );
         assert!(ceilings.networks.is_empty() && ceilings.images.is_empty());
-        assert!(!ceilings.persistent);
+        assert!(!ceilings.persistent && !ceilings.nested);
         assert_eq!(ceilings.nodes, NodeCeiling::Host);
         assert_eq!(spec.privileges.len(), GUEST_GRANTABLE.len());
         assert_eq!(spec.expires_at, None);
@@ -371,6 +382,8 @@ mod tests {
         for reached in ["the internet", "LAN", "other addresses of the host"] {
             assert!(open.contains(reached), "{open}");
         }
-        assert_eq!(of(&["--max-vms", "1", "--image", "debian-13"]), "");
+        let plain = ["--max-vms", "1", "--image", "debian-13"];
+        assert_eq!(of(&plain), "");
+        assert!(of(&[&plain[..], &["--nested"]].concat()).contains("kernel"));
     }
 }

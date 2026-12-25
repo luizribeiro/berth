@@ -379,6 +379,8 @@ fn author_can(cx: &AuthContext<'_>, grant: &GrantEntry, demand: &Demand) -> Resu
             (Privilege::VmCreate, Target::new_vm(project.clone(), *node)),
         ])
     });
+    let nesting =
+        (demand.nested).then(|| (Privilege::VmNest, Target::new_vm(project.clone(), cx.me)));
     let images = (demand.images.keys())
         .map(|image| (Privilege::ImageUse, Target::image(image.clone(), cx.me)));
     let networks = (!demand.networks.is_empty()).then(|| {
@@ -387,7 +389,7 @@ fn author_can(cx: &AuthContext<'_>, grant: &GrantEntry, demand: &Demand) -> Resu
             Target::network(project.clone(), cx.me),
         )
     });
-    let mut needed = on_nodes.chain(images).chain(networks);
+    let mut needed = on_nodes.chain(images).chain(networks).chain(nesting);
     let missing = needed.find(|(privilege, on)| !rights.on(cx, on).contains(privilege));
     missing.map_or(Ok(()), |(privilege, on)| {
         Err(lost(format!(
@@ -709,6 +711,33 @@ mod tests {
     }
 
     #[test]
+    fn a_guest_gets_vms_that_run_vms_only_if_the_author_may_still_have_them() {
+        let nested = Demand {
+            nested: true,
+            ..demand()
+        };
+        let mut world = World::new();
+        let mut book = LeaseBook::default();
+        let parent = guest(&[(1, 1)]);
+        assert!(matches!(
+            try_reserve(&mut book, &world, &parent, &nested, 2),
+            Err(DenyCode::CeilingExceeded { field }) if field == "nested"
+        ));
+        let grant = world.policy.grants.get_mut(&name("agents")).unwrap();
+        grant.entry.spec.ceilings.nested = true;
+        assert!(try_reserve(&mut book, &world, &parent, &nested, 2).is_ok());
+
+        let grant = world.policy.grants.get_mut(&name("agents")).unwrap();
+        grant.resolved.creator = Creator::Subject(user("bob"));
+        world.allow("bob", "/", user("bob"), "operator");
+        assert!(try_reserve(&mut book, &world, &parent, &demand(), 3).is_ok());
+        assert_eq!(
+            try_reserve(&mut book, &world, &parent, &nested, 4),
+            Err(DenyCode::CreatorLost)
+        );
+    }
+
+    #[test]
     fn a_lease_admits_no_more_than_it_was_made_for() {
         let lease = try_reserve(
             &mut LeaseBook::default(),
@@ -723,7 +752,7 @@ mod tests {
         assert_eq!(code(&demand(), 2, NOW), DenyCode::NoGrant);
         assert_eq!(code(&demand(), 1, lease.not_after), DenyCode::Expired);
         type Change = fn(&mut Demand);
-        let more: [(&str, Change); 10] = [
+        let more: [(&str, Change); 11] = [
             ("vcpus", |d| d.vcpus += 1),
             ("memory", |d| d.memory.0 += 1),
             ("disk", |d| d.disk.0 += 1),
@@ -733,6 +762,7 @@ mod tests {
             ("storage", |d| drop(d.storage.replace(name("fast")))),
             ("hostForwards", |d| d.host_forwards += 1),
             ("exposes", |d| d.exposes = true),
+            ("nested", |d| d.nested = true),
             ("delegate", |d| d.delegate = Some(DelegateSpec::default())),
         ];
         for (field, change) in more {

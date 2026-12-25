@@ -202,6 +202,7 @@ mod tests {
                 storage: BTreeSet::new(),
                 host_forwards: 0,
                 exposes: false,
+                nested: false,
                 nodes: vec![node],
                 delegate: None,
             },

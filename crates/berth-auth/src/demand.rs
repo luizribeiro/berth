@@ -38,6 +38,9 @@ pub struct Demand {
     pub host_forwards: u16,
     /// Whether a forward listens on more than the host's loopback address.
     pub exposes: bool,
+    /// Whether the VM may run VMs of its own.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub nested: bool,
     /// The nodes that may run the VM.
     pub nodes: Vec<NodeId>,
     pub delegate: Option<DelegateSpec>,
@@ -86,6 +89,7 @@ impl Demand {
         within(self.storage.is_subset(&ceilings.storage), "storage")?;
         within(self.host_forwards <= ceilings.host_forwards, "hostForwards")?;
         within(!self.exposes, "exposes")?;
+        within(!self.nested || ceilings.nested, "nested")?;
         let allowed_node = |id: &NodeId| match &ceilings.nodes {
             NodeCeiling::Host => id == holder,
             NodeCeiling::Any => cx.nodes.contains_key(id),
@@ -135,6 +139,7 @@ impl Demand {
             (self.storage.is_subset(&leased.storage), "storage"),
             (self.host_forwards <= leased.host_forwards, "hostForwards"),
             (!self.exposes, "exposes"),
+            (!self.nested || leased.nested, "nested"),
             (delegate_fits, "delegate"),
         ];
         fits.iter().find(|(ok, _)| !ok).map(|(_, field)| *field)
@@ -152,7 +157,8 @@ impl Demand {
             && (self.storage.iter())
                 .all(|pool| names(Privilege::StorageUse, ScopePath::Storage(pool.clone())))
             && (self.networks.is_empty() || has(Privilege::NetworkUse))
-            && (!self.exposes || has(Privilege::NetworkExpose));
+            && (!self.exposes || has(Privilege::NetworkExpose))
+            && (!self.nested || has(Privilege::VmNest));
         if covered {
             return Ok(());
         }

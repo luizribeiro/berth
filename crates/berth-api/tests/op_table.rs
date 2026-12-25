@@ -180,6 +180,7 @@ fn a_spec_is_checked_for_everything_it_names() {
             Privilege::StorageUse,
             Privilege::NetworkUse,
             Privilege::NetworkExpose,
+            Privilege::VmNest,
             Privilege::NodeTarget,
         ] {
             assert!(op.uses.contains(&privilege), "{op:?} {privilege}");

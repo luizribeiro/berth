@@ -96,7 +96,8 @@ impl CompleteSpec {
     }
 
     /// Only what this spec has and `old` lacks: its new or changed disks and network interfaces, and
-    /// another placement. Everything else is as it is here.
+    /// another placement. Everything else is as it is here, except for nesting: whether that is
+    /// new is a question about the whole VM, for [`Self::newly_nested`].
     #[must_use]
     pub fn added_to(&self, old: &Self) -> Self {
         let mut added = self.0.clone();
@@ -107,7 +108,13 @@ impl CompleteSpec {
         if added.placement == old.placement {
             added.placement = PlacementSpec::default();
         }
+        added.cpu.nested = Some(false);
         Self(added)
+    }
+
+    /// Whether this lets the guest run VMs of its own, and `old` did not.
+    pub fn newly_nested(&self, old: &Self) -> bool {
+        self.nested() && !old.nested()
     }
 
     pub fn into_inner(self) -> VmSpec {

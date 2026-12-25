@@ -18,6 +18,8 @@ pub struct Ceilings {
     pub max_ttl_seconds: u64,
     /// Whether a child may live without a time to live.
     pub persistent: bool,
+    /// Whether a child may run VMs of its own.
+    pub nested: bool,
     pub images: BTreeSet<Name>,
     pub networks: BTreeSet<NetworkName>,
     pub storage: BTreeSet<Name>,
@@ -60,6 +62,7 @@ impl Ceilings {
             vm_disk: GiB(0),
             max_ttl_seconds: 0,
             persistent: false,
+            nested: false,
             images: BTreeSet::new(),
             networks: BTreeSet::new(),
             storage: BTreeSet::new(),
@@ -82,6 +85,7 @@ impl Ceilings {
             vm_disk: self.vm_disk.min(other.vm_disk),
             max_ttl_seconds: self.max_ttl_seconds.min(other.max_ttl_seconds),
             persistent: self.persistent && other.persistent,
+            nested: self.nested && other.nested,
             images: common(&self.images, &other.images),
             networks: common(&self.networks, &other.networks),
             storage: common(&self.storage, &other.storage),
@@ -123,7 +127,7 @@ mod tests {
     fn the_default_allows_nothing() {
         let none = Ceilings::default();
         assert_eq!(none.max_vms, 0);
-        assert!(!none.persistent);
+        assert!(!none.persistent && !none.nested);
         assert_eq!(serde_json::from_str::<Ceilings>("{}").unwrap(), none);
     }
 
@@ -168,6 +172,7 @@ mod tests {
                 && a.vm_disk <= b.vm_disk
                 && a.max_ttl_seconds <= b.max_ttl_seconds
                 && a.persistent <= b.persistent
+                && a.nested <= b.nested
                 && a.images.is_subset(&b.images)
                 && a.networks.is_subset(&b.networks)
                 && a.storage.is_subset(&b.storage)

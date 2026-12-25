@@ -675,6 +675,7 @@ pub fn ceilings() -> Ceilings {
         vm_disk: GiB(20),
         max_ttl_seconds: 3600,
         persistent: false,
+        nested: false,
         images: [name("debian")].into(),
         networks: ["user".parse().unwrap()].into(),
         storage: [name("rack")].into(),
@@ -713,6 +714,7 @@ pub fn demand(nodes: &[u8]) -> Demand {
         storage: [name("rack")].into(),
         host_forwards: 0,
         exposes: false,
+        nested: false,
         nodes: nodes.iter().copied().map(node).collect(),
         delegate: None,
     }

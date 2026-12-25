@@ -83,8 +83,15 @@ pub fn ceilings() -> impl Strategy<Value = Ceilings> {
         0..3u64,
     );
     let sets = (names(), names(), names(), node_ceiling());
-    (sizes, sets, any::<bool>(), 0..3u16, 0..3u8).prop_map(
-        |(sizes, (images, networks, storage, nodes), persistent, host_forwards, max_depth)| {
+    let flags = (any::<bool>(), any::<bool>());
+    (sizes, sets, flags, 0..3u16, 0..3u8).prop_map(
+        |(
+            sizes,
+            (images, networks, storage, nodes),
+            (persistent, nested),
+            host_forwards,
+            max_depth,
+        )| {
             Ceilings {
                 max_vms: sizes.0,
                 total_vcpus: sizes.1,
@@ -95,6 +102,7 @@ pub fn ceilings() -> impl Strategy<Value = Ceilings> {
                 vm_disk: GiB(sizes.6),
                 max_ttl_seconds: sizes.7,
                 persistent,
+                nested,
                 images,
                 networks: networks
                     .iter()
@@ -287,6 +295,7 @@ pub fn grant(creator: Creator) -> PolicySpec {
                 vm_disk: GiB(20),
                 max_ttl_seconds: 3600,
                 persistent: false,
+                nested: false,
                 images: [name("debian")].into(),
                 networks: ["user".parse().unwrap()].into(),
                 storage: [name("default")].into(),
@@ -316,6 +325,7 @@ pub fn demand() -> Demand {
         storage: [name("default")].into(),
         host_forwards: 0,
         exposes: false,
+        nested: false,
         nodes: vec![node(1)],
         delegate: None,
     }

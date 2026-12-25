@@ -8,6 +8,9 @@ berth_types::keyed_enum!(Privilege {
     VmRead => "vm.read",
     VmCreate => "vm.create",
     VmConfigure => "vm.configure",
+    /// Let a VM run VMs of its own. Such a guest reaches parts of the host's kernel that no other does,
+    /// so this is about more than its own project.
+    VmNest => "vm.nest",
     /// Who gets into a guest that exists: its user, the user's SSH keys and its user data.
     VmCredentials => "vm.credentials",
     VmPower => "vm.power",
@@ -206,6 +209,7 @@ mod tests {
         assert_eq!(
             missing_from(BuiltinRole::Operator),
             [
+                "vm.nest",
                 "vm.unlock",
                 "storage.modify",
                 "network.expose",
