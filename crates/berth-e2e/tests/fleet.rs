@@ -402,6 +402,11 @@ async fn a_vm_goes_where_it_fits_and_answers_from_every_node() {
     let online = nodes.iter().filter(|node| node.status.online);
     let names: BTreeSet<_> = online.map(|node| node.metadata.name.to_string()).collect();
     assert_eq!(names, (0..3).map(called).collect());
+    for node in &nodes {
+        let answers = node.status.id == lab.ids[0];
+        let path = if answers { "local" } else { "direct" };
+        assert_eq!(node.status.path.as_deref(), Some(path));
+    }
 
     let created = create(&alice, vm("big", 1536)).await.unwrap();
     assert_eq!(

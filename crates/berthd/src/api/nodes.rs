@@ -36,7 +36,10 @@ async fn list(call: Call, _: NoPath, query: ListQuery, _: NoBody) -> Result<List
             .iter_mut()
             .find(|item| item.status.id == node.status.id);
         if let Some(heard) = heard {
+            // Each node says that it reaches itself without a network.
+            let path = heard.status.path.take();
             *heard = node;
+            heard.status.path = path;
         }
     }
     Ok(List { items, unreachable })
