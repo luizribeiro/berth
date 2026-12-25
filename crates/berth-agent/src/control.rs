@@ -1,14 +1,19 @@
-use std::io;
+use std::{io, rc::Rc};
 
 use berth_agent_proto::{AgentErrorCode, FromAgent, ToAgent};
 use tokio::{net::UnixStream, select, sync::watch};
 
 use crate::{
+    metadata::Metadata,
     report, system,
     wire::{Frames, agent_error, send},
 };
 
-pub async fn serve(stream: UnixStream, mut boot: watch::Receiver<bool>) -> io::Result<()> {
+pub async fn serve(
+    stream: UnixStream,
+    mut boot: watch::Receiver<bool>,
+    metadata: Rc<Metadata>,
+) -> io::Result<()> {
     let (reader, mut writer) = stream.into_split();
     let mut frames = Frames::new(reader);
     send(&mut writer, &FromAgent::Hello(report::hello())).await?;
@@ -26,7 +31,7 @@ pub async fn serve(stream: UnixStream, mut boot: watch::Receiver<bool>) -> io::R
                 Some(frame) => {
                     let request = frame.message();
                     greeted |= matches!(request, Ok(ToAgent::Hello { .. }));
-                    answer(request).await
+                    answer(request, &metadata).await
                 }
                 None => return Ok(()),
             },
@@ -35,12 +40,16 @@ pub async fn serve(stream: UnixStream, mut boot: watch::Receiver<bool>) -> io::R
     }
 }
 
-async fn answer<E: std::fmt::Display>(request: Result<ToAgent, E>) -> FromAgent {
+async fn answer<E: std::fmt::Display>(
+    request: Result<ToAgent, E>,
+    metadata: &Metadata,
+) -> FromAgent {
     let done = match request {
         Ok(ToAgent::Hello { .. }) => Ok(()),
         Ok(ToAgent::Report) => return FromAgent::Report(Box::new(report::gather())),
         Ok(ToAgent::Shutdown { reboot }) => system::shutdown(reboot).await,
-        Ok(_) => Err(agent_error(
+        Ok(ToAgent::Metadata(new)) => metadata.apply(&new),
+        Ok(ToAgent::Unknown) => Err(agent_error(
             AgentErrorCode::Unsupported,
             "this agent does not know the request",
         )),
@@ -79,7 +88,7 @@ mod tests {
             Self {
                 frames: Frames::new(reader),
                 writer,
-                agent: spawn_local(serve(agent, booted)),
+                agent: spawn_local(serve(agent, booted, Rc::new(Metadata::system()))),
                 boot,
             }
         }

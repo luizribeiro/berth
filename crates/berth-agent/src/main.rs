@@ -1,18 +1,20 @@
 //! Runs as root in a guest and does what the host asks of it over vsock.
 
+mod accounts;
 mod control;
+mod metadata;
 mod report;
 mod sockets;
 mod system;
 mod vsock;
 mod wire;
 
-use std::{future::Future, io, time::Duration};
+use std::{future::Future, io, rc::Rc, time::Duration};
 
 use anyhow::Context;
 use tokio::{net::UnixStream, sync::watch, task::spawn_local, time::sleep};
 
-use crate::{sockets::Sockets, vsock::VsockListener};
+use crate::{metadata::Metadata, sockets::Sockets, vsock::VsockListener};
 
 fn main() -> anyhow::Result<()> {
     if std::env::args().any(|argument| argument == "--version") {
@@ -32,8 +34,9 @@ async fn run() -> anyhow::Result<()> {
         system::wait_until_booted().await;
         booted.send_replace(true);
     });
+    let metadata = Rc::new(Metadata::system());
     serve(sockets.control, "control", |stream| {
-        control::serve(stream, boot.clone())
+        control::serve(stream, boot.clone(), metadata.clone())
     })
     .await;
     Ok(())
