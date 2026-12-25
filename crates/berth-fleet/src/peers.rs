@@ -9,7 +9,7 @@ use std::{
 use berth_api::{AuthKind, Op, PathParams, Payload, PayloadKind, Problem, ProblemCode, RosterHead};
 use berth_auth::{BodyDigest, ChannelPrincipal, Permit, Principal, RequestTarget};
 use berth_client::{ProofScope, RequestSigner};
-use berth_fleet_core::{Lost, NodeAddr, NodeRecord, Roster};
+use berth_fleet_core::{Lost, NodeAddr, NodeAdvert, NodeRecord, Roster};
 use berth_service::Deps;
 use berth_transport::{BoxIo, PathInfo, send};
 use berth_types::{NodeId, UnixMillis};
@@ -72,6 +72,7 @@ pub struct Seen {
     pub online: bool,
     pub at: Option<UnixMillis>,
     pub path: Option<PathInfo>,
+    pub advert: Option<NodeAdvert>,
     pub head: Option<RosterHead>,
     failures: Vec<UnixMillis>,
 }

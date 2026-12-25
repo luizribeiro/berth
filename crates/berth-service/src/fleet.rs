@@ -113,6 +113,8 @@ pub trait FleetService: Send + Sync {
     ) -> Result<Applied<Node>, Problem>;
     async fn remove_node(&self, permit: &Permit, options: WriteOptions) -> Result<(), Problem>;
     fn own_settings(&self) -> Arc<NodeSettings>;
+    /// Who manages them, which may be somebody else than the manager of the node itself.
+    async fn settings_manager(&self) -> Result<Option<Name>, Problem>;
     /// Settings of this node.
     async fn settings(&self, permit: &Permit) -> Result<NodeSettingsObject, Problem>;
     async fn put_settings(

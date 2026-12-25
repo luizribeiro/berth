@@ -7,8 +7,8 @@ use std::{
 
 use berth_api::{AppendChange, Problem, ProblemCode, RosterHead, RosterQuery};
 use berth_auth::{
-    KeyDirectory as _, PolicyObject, PolicySpec, Principal, Signed, Signer as _, SignerId, Target,
-    UserSpec,
+    KeyDirectory as _, PolicyKind, PolicyObject, PolicySpec, Principal, Signed, SignedPayload,
+    Signer as _, SignerId, Target, UserSpec,
 };
 use berth_fleet_core::{ChainStore, Change, Origin, Removed, RosterOp, Tombstone};
 use berth_service::NodeConfig;
@@ -51,6 +51,15 @@ fn next(node: &TestNode, op: RosterOp, by: u8) -> Signed<Change> {
     let roster = node.roster();
     let change = roster.next(op, node.deps.clock.now(), Origin::Authority);
     Signed::sign(&change, &key(by)).unwrap()
+}
+
+/// A change with a field that only a later version knows.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Newer(Change, u8);
+
+impl SignedPayload for Newer {
+    const DOMAIN: &'static str = Change::DOMAIN;
+    const MAX_LEN: usize = Change::MAX_LEN;
 }
 
 /// Adds the authority with the key 77.
@@ -472,6 +481,55 @@ async fn only_one_of_two_new_homes_is_the_home() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_node_says_that_it_cannot_read_a_change() {
+    let world = World::fleet(&["berth-1", "berth-2"]).await;
+    let (home, node) = (&world.nodes[0], &world.nodes[1]);
+    let newer = |by: u8| -> Signed<Change> {
+        let next = next(home, put_user("bob"), 1).peek_unverified().unwrap();
+        let newer = Signed::sign(&Newer(next, 1), &key(by)).unwrap();
+        Signed::from_token(&newer.to_token()).unwrap()
+    };
+    let hear = async |last: Signed<Change>, known: &[Signed<Change>]| {
+        let (epoch, seq, _) = home.roster().head();
+        let sync = berth_api::RosterSync {
+            head: RosterHead {
+                epoch,
+                seq: seq + 1,
+                head: last.digest(),
+            },
+            changes: [known, &[last]].concat(),
+            tombstones: Vec::new(),
+        };
+        let from = Principal::Node { node: home.id() };
+        let permit = node.permit("noderpc.roster", &from, &node.node_target(node.id()));
+        let fleet = &node.fleet.fleet;
+        fleet.answer_roster(&permit.unwrap(), sync).await.unwrap();
+        let own = fleet.nodes(&World::alice(), true).await.unwrap();
+        own[0].status.outdated
+    };
+    assert!(!hear(newer(2), &[]).await, "a stranger says nothing");
+    for whole in [false, true] {
+        let chain = chain(node).await;
+        let known = if whole { chain.changes() } else { &[] };
+        assert!(hear(newer(1), known).await);
+        // Once there is something that it can read, it is up to date again.
+        submit(home, put_user("carol")).await.unwrap();
+        submit(
+            home,
+            RosterOp::DeletePolicy {
+                kind: PolicyKind::User,
+                name: name("carol"),
+            },
+        )
+        .await
+        .unwrap();
+        world.agree().await;
+        let own = node.fleet.fleet.nodes(&World::alice(), true).await.unwrap();
+        assert!(!own[0].status.outdated);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_node_that_missed_a_change_hears_of_it_soon() {
     let world = World::fleet(&["berth-1", "berth-2"]).await;
     let (home, other) = (&world.nodes[0], &world.nodes[1]);
@@ -483,6 +541,34 @@ async fn a_node_that_missed_a_change_hears_of_it_soon() {
     other.power_on();
     eventually("the change arrives", async || knows(other, "bob")).await;
     assert!(back.elapsed() < Duration::from_secs(15));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_removed_node_has_no_access() {
+    let world = World::fleet(&["berth-1", "berth-2", "berth-3"]).await;
+    let gone = world.nodes[2].clone();
+    let target = world.nodes[0].node_target(gone.id());
+    let permit = world.nodes[0].as_root("node.delete", &target);
+    (world.nodes[0].fleet.fleet)
+        .remove_node(&permit, Default::default())
+        .await
+        .unwrap();
+    eventually("all nodes know", async || {
+        let is_gone = |node: &std::sync::Arc<TestNode>| node.roster().node(&gone.id()).is_none();
+        world.nodes.iter().all(is_gone)
+    })
+    .await;
+    let as_node = Principal::Node { node: gone.id() };
+    for node in &world.nodes[..2] {
+        let refused = node.permit("noderpc.roster", &as_node, &node.node_target(node.id()));
+        assert_eq!(refused.unwrap_err().status, 403);
+        let roster = node.roster();
+        assert!(
+            roster
+                .key(&SignerId::Node(gone.id()))
+                .is_none_or(|key| key.revoked)
+        );
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

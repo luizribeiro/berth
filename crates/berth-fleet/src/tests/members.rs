@@ -3,7 +3,7 @@
 use berth_api::{InviteState, Method, Problem, ProblemCode, RosterPage};
 use berth_auth::{RequestTarget, Signed, SignerId, Target};
 use berth_fleet_core::{InviteAccept, InviteKind, Origin};
-use berth_service::NodeConfig;
+use berth_service::{NodeConfig, WriteOptions};
 use berth_types::{DeviceId, InviteId, Millis};
 use proptest::prelude::*;
 
@@ -65,6 +65,27 @@ async fn a_lost_answer_does_not_waste_the_invite() {
     world.join_with(1, &token).await.unwrap();
     world.agree().await;
     assert_eq!(world.nodes[0].roster().nodes().count(), 2);
+
+    // Once it is removed, the same invite tells it nothing more about the fleet.
+    let gone = world.nodes[1].id();
+    let permit = (world.nodes[0]).as_root("node.delete", &world.nodes[0].node_target(gone));
+    (world.nodes[0]
+        .fleet
+        .fleet
+        .remove_node(&permit, WriteOptions::default()))
+    .await
+    .unwrap();
+    eventually("the node knows that it is out", async || {
+        world.nodes[1].roster().node(&gone).is_none()
+    })
+    .await;
+    let refused = world.join_with(1, &token).await.unwrap_err();
+    assert_eq!(refused.status, 403, "{refused:?}");
+
+    // Its own administrator can still bring it into a fleet, also into the same one.
+    world.join(1).await.unwrap();
+    world.agree().await;
+    assert!(world.nodes[0].roster().node(&gone).is_some());
 }
 
 #[tokio::test(flavor = "multi_thread")]

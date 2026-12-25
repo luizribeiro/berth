@@ -1,9 +1,12 @@
 //! A node's membership in its fleet, and the coordinator for placements that start here.
 
+mod appliance;
 mod errors;
 mod genesis;
+mod history;
 mod join;
 mod membership;
+mod nodes;
 mod peers;
 mod placement;
 mod records;
@@ -23,6 +26,7 @@ pub use join::with_hints;
 use join::{Door, Network};
 use membership::Owner;
 use peers::Peers;
+use records::{ONLY, SettingsRecord};
 use replica::Replica;
 
 pub struct FleetServices {
@@ -38,11 +42,14 @@ pub async fn new(deps: Deps) -> Result<FleetServices, Problem> {
 }
 
 async fn open(deps: Deps, door: Arc<dyn Door>) -> Result<FleetServices, Problem> {
-    let replica = Replica::open(&deps).await?;
+    let settings = deps.store.read(|tx| tx.get::<SettingsRecord>(ONLY));
+    let settings = settings.await?.map(|row| row.record.settings);
+    let replica = Replica::open(&deps, settings.unwrap_or_default()).await?;
     let node = Arc::new(FleetNode {
         peers: Peers::new(deps.clone(), replica.clone()),
         replica,
         door,
+        writing: tokio::sync::Mutex::default(),
         deps,
     });
     let admins = &node.deps.config.fleet.admins;
@@ -69,6 +76,8 @@ struct FleetNode {
     replica: Arc<Replica>,
     peers: Peers,
     door: Arc<dyn Door>,
+    /// Held from the look at who manages an object until the object is written.
+    writing: tokio::sync::Mutex<()>,
 }
 
 /// What the services hold. The tasks in the background end when the last one is dropped.

@@ -64,6 +64,11 @@ async fn commands_print_json_that_parses() {
         &["access", "effective", "/"],
         &["context", "list"],
         &["fleet", "status"],
+        &["fleet", "invite", "list"],
+        &["fleet", "relay", "list"],
+        &["node", "list"],
+        &["node", "show", "attic"],
+        &["node", "settings", "attic"],
         &["op", "show", operation],
         &["op", "wait", operation],
         &["vm", "list"],
@@ -96,26 +101,6 @@ async fn commands_print_json_that_parses() {
     assert!(refused.contains("protected"), "{refused}");
     json(&node, &["vm", "set", "web", "--protected", "off"]).await;
     json(&node, &["vm", "delete", "web", "--force"]).await;
-}
-
-/// What this node cannot do. Whoever teaches it something moves the command to the ones that work.
-const NOT_YET: &[&[&str]] = &[
-    &["node", "list"],
-    &["node", "show", "attic"],
-    &["node", "settings", "attic"],
-    &["fleet", "invite", "list"],
-    &["fleet", "relay", "list"],
-];
-
-/// It says so, and never makes something up.
-#[tokio::test]
-#[ignore = "e2e"]
-async fn what_the_node_cannot_do_yet_is_an_error() {
-    let node = node().await;
-    for args in NOT_YET {
-        let error = fails(&node, args, 1).await;
-        assert!(error.contains("not implemented yet"), "{args:?}: {error}");
-    }
 }
 
 #[tokio::test]

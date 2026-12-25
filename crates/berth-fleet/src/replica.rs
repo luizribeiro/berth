@@ -6,12 +6,12 @@ use std::{
     io::{self, Write},
     path::{Path, PathBuf},
     sync::{
-        Arc,
+        Arc, OnceLock,
         atomic::{AtomicBool, Ordering},
     },
 };
 
-use berth_api::Problem;
+use berth_api::{NodeSettings, Problem};
 use berth_auth::{Nodes, Signed};
 use berth_fleet_core::{ChainStore, Roster, RosterError};
 use berth_service::{Clock, Deps};
@@ -21,6 +21,7 @@ use tokio::sync::{Mutex, watch};
 use crate::{
     errors::{internal, roster_problem},
     genesis,
+    history::History,
     records::{HighWater, drop_forgotten, replace_chain, store_chain, stored_chain},
 };
 
@@ -31,6 +32,7 @@ pub struct Live {
     pub facts: Arc<Nodes>,
     /// Another node has a change that this version of berth cannot read.
     pub outdated: bool,
+    history: OnceLock<History>,
 }
 
 impl Live {
@@ -40,7 +42,12 @@ impl Live {
             facts: Arc::new(chain.roster().facts().clone()),
             chain,
             outdated,
+            history: OnceLock::new(),
         }
+    }
+
+    pub fn history(&self) -> &History {
+        self.history.get_or_init(|| History::of(&self.chain))
     }
 }
 
@@ -61,6 +68,7 @@ pub struct Replica {
     high: PathBuf,
     live: watch::Sender<Arc<Live>>,
     rosters: watch::Sender<Arc<Roster>>,
+    settings: watch::Sender<Arc<NodeSettings>>,
     /// Whether the store may have removals that the fleet has forgotten.
     has_forgotten: AtomicBool,
     /// Held from reading the chain until its successor is stored and visible.
@@ -69,7 +77,7 @@ pub struct Replica {
 
 impl Replica {
     /// Loads and verifies what is stored. A node that is in no fleet starts one of its own.
-    pub async fn open(deps: &Deps) -> Result<Arc<Self>, Problem> {
+    pub async fn open(deps: &Deps, settings: NodeSettings) -> Result<Arc<Self>, Problem> {
         let high = deps.host.paths().daemon().join("roster.head");
         let chain = match deps.store.read(stored_chain).await? {
             None => ChainStore::new(genesis::found(deps).await?).map_err(roster_problem)?,
@@ -113,6 +121,7 @@ impl Replica {
             high,
             rosters: watch::Sender::new(live.roster.clone()),
             live: watch::Sender::new(Arc::new(live)),
+            settings: watch::Sender::new(Arc::new(settings)),
             has_forgotten: false.into(),
             writing: Mutex::default(),
         }))
@@ -128,6 +137,14 @@ impl Replica {
 
     pub fn rosters(&self) -> watch::Receiver<Arc<Roster>> {
         self.rosters.subscribe()
+    }
+
+    pub fn settings(&self) -> Arc<NodeSettings> {
+        self.settings.borrow().clone()
+    }
+
+    pub fn set_settings(&self, settings: NodeSettings) {
+        self.settings.send_replace(Arc::new(settings));
     }
 
     /// Runs on its own, because a caller that hangs up between the store and the memory would

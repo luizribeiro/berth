@@ -260,7 +260,12 @@ impl Call {
     pub async fn node_and_manager(&self, node: &NodeRef) -> Result<Target, Problem> {
         let fleet = self.deps().late.fleet()?;
         let mut target = fleet.node_target(node).await?;
-        if self.spec.id != NODE_SETTINGS_PUT.spec.id && target.managed_by.is_none() {
+        if self.spec.id == NODE_SETTINGS_PUT.spec.id {
+            // Only the node itself knows, and decides.
+            if target.node == Some(self.me()) {
+                target.managed_by = fleet.settings_manager().await?;
+            }
+        } else if target.managed_by.is_none() {
             let nodes = fleet.nodes(self.principal()?, false).await?;
             let known = nodes.into_iter();
             let mut known = known.filter(|known| Some(known.status.id) == target.node);

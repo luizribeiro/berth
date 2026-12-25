@@ -1,6 +1,6 @@
 use std::time::{Duration, Instant};
 
-use berth_api::{AuthKind, List, Method, OPS, ProblemCode, Verdict, Vm, ops};
+use berth_api::{AuthKind, List, MANAGER_HEADER, Method, OPS, ProblemCode, Verdict, Vm, ops};
 use berth_auth::{PolicySpec, Privilege, RoleSpec, Use};
 use berth_privd_proto::{CoreRequest, HostRefusal, HostRequest, RefusalKind};
 use berth_service::WriteOptions;
@@ -494,4 +494,43 @@ async fn a_version_is_compared_or_refused() {
     }
     let after = world.idle(&web).await;
     assert_eq!(after.metadata.generation, web.metadata.generation);
+}
+
+#[tokio::test]
+async fn whoever_takes_settings_from_their_manager_may_override() {
+    let world = World::new().await;
+    *world.fleet.settings_manager.lock().unwrap() = Some("tofu".parse().unwrap());
+    let role = RoleSpec {
+        privileges: [Privilege::NodeRead, Privilege::NodeModify].into(),
+        ..RoleSpec::default()
+    };
+    world.fleet.put("tuner", &PolicySpec::Role(role));
+    world
+        .fleet
+        .put("oscar-tunes", &acl("/", user("oscar"), "tuner"));
+    let ask = async |caller, manager: Option<&str>, query: &str| {
+        let path = format!("/v1/nodes/{}/settings{query}", world.me());
+        let mut request = request("PUT", &path, &json!({ "spec": {} }));
+        if let Some(manager) = manager {
+            (request.headers_mut()).insert(MANAGER_HEADER, manager.parse().unwrap());
+        }
+        let answer = world
+            .ask(caller, ops::NODE_SETTINGS_PUT.spec, request)
+            .await;
+        code(&answer.body)
+    };
+    let written = Some(ProblemCode::NotImplemented);
+    let of_another = Some(ProblemCode::ManagedByOther);
+    let tuner = Caller::ForeignOperator;
+    for (caller, manager, query, expected) in [
+        (tuner, Some("tofu"), "", written),
+        (tuner, None, "", of_another),
+        (tuner, None, "?force=true", of_another),
+        (tuner, Some("hand"), "?force=true", of_another),
+        (Caller::Admin, None, "", of_another),
+        (Caller::Admin, None, "?force=true", written),
+    ] {
+        let answer = ask(caller, manager, query).await;
+        assert_eq!(answer, expected, "{caller:?} {manager:?} {query}");
+    }
 }

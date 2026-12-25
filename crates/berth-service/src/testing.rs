@@ -49,6 +49,8 @@ pub struct TestFleet {
     chain: Mutex<ChainStore>,
     roster: watch::Sender<Arc<Roster>>,
     settings: Mutex<Arc<NodeSettings>>,
+    /// What [`FleetService::settings_manager`] answers.
+    pub settings_manager: Mutex<Option<Name>>,
     /// The keys of the nodes that joined, as numbers for [`key`].
     joined: Mutex<BTreeMap<NodeId, u8>>,
     /// What [`FleetService::locate`] finds.
@@ -119,6 +121,7 @@ impl TestFleet {
             me,
             clock,
             settings: Mutex::default(),
+            settings_manager: Mutex::default(),
             joined: Mutex::default(),
             records: Mutex::default(),
             silent: watch::Sender::new(false),
@@ -372,6 +375,10 @@ impl FleetService for TestFleet {
         lock(&self.settings).clone()
     }
 
+    async fn settings_manager(&self) -> Result<Option<Name>, Problem> {
+        Ok(lock(&self.settings_manager).clone())
+    }
+
     async fn settings(&self, permit: &Permit) -> Result<NodeSettingsObject, Problem> {
         permit.require("node.settings.get")?;
         unsupported("node.settings.get")
@@ -381,9 +388,11 @@ impl FleetService for TestFleet {
         &self,
         permit: &Permit,
         _settings: PutRequest<NodeSettings>,
-        _options: WriteOptions,
+        options: WriteOptions,
     ) -> Result<Applied<NodeSettingsObject>, Problem> {
         permit.require("node.settings.put")?;
+        let manager = self.settings_manager().await?;
+        (options.permitted_by(permit)).manager_after(Some(manager.as_ref()))?;
         unsupported("node.settings.put")
     }
 

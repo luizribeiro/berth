@@ -2,13 +2,17 @@
 
 use std::collections::BTreeSet;
 
+use berth_api::NodeSettings;
 use berth_auth::Signed;
 use berth_fleet_core::{ChainStore, Change, Genesis, InviteGrant, Tombstone};
 use berth_store::{Expect, Record, StoreError, Tx};
-use berth_types::{Blake3, Epoch, FleetId, InviteId, UnixMillis};
+use berth_types::{Blake3, Epoch, FleetId, Generation, InviteId, Name, UnixMillis};
 use serde::{Deserialize, Serialize};
 
 use crate::errors::internal;
+
+/// The only key of a kind that has one record.
+pub const ONLY: &str = "own";
 
 macro_rules! record {
     ($type:ty, $kind:literal, |$record:ident| $key:expr) => {
@@ -22,6 +26,14 @@ macro_rules! record {
             }
         }
     };
+}
+
+/// Deletes a record that may be gone already.
+pub fn forget<R: Record>(tx: &mut Tx<'_>, key: &str) -> Result<(), StoreError> {
+    match tx.delete::<R>(key, Expect::Any) {
+        Err(StoreError::Missing) => Ok(()),
+        done => done,
+    }
 }
 
 /// The first link of the chain of the fleet that this node is in.
@@ -112,6 +124,28 @@ pub struct UsedInvite {
 }
 
 record!(UsedInvite, "usedInvite", |record| record.id.to_string());
+
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SettingsRecord {
+    pub settings: NodeSettings,
+    pub generation: Generation,
+    pub managed_by: Option<Name>,
+    pub created_at: UnixMillis,
+}
+
+record!(SettingsRecord, "nodeSettings", |_record| ONLY.to_owned());
+
+/// Who manages a node or a relay. The chain has no place for it, so only the home node knows it.
+#[derive(Serialize, Deserialize)]
+pub struct ManagerRecord {
+    pub object: String,
+    pub manager: Name,
+}
+
+record!(ManagerRecord, "rosterManager", |record| record
+    .object
+    .clone());
 
 /// What was stored of the chain. `None` if this node has never been in a fleet.
 pub fn stored_chain(tx: &Tx<'_>) -> Result<Option<StoredChain>, StoreError> {
