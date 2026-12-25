@@ -116,10 +116,14 @@ pub struct Echo {
     /// Streams that the guest has open.
     pub open: watch::Sender<usize>,
     pub managers: Managers,
+    pub rival: Rival,
 }
 
 /// Who manages which VM, for a test that decides about it.
 pub type Managers = Arc<Mutex<BTreeMap<VmId, Name>>>;
+
+/// What somebody else changes after the next patch was allowed and before it is stored.
+pub type Rival = Arc<Mutex<Option<PatchVm>>>;
 
 #[async_trait]
 impl VmService for Echo {
@@ -155,6 +159,11 @@ impl VmService for Echo {
         patch: PatchVm,
         options: WriteOptions,
     ) -> Result<Applied<Vm>, Problem> {
+        let rival = self.rival.lock().unwrap().take();
+        if let Some(rival) = rival {
+            let theirs = self.vms.patch(permit, rival, WriteOptions::default());
+            theirs.await.unwrap();
+        }
         self.vms.patch(permit, patch, options).await
     }
 

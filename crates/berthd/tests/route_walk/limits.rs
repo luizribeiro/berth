@@ -116,6 +116,54 @@ async fn a_change_can_ask_for_the_version_that_was_read() {
     assert_eq!(bare.status, StatusCode::BAD_REQUEST);
 }
 
+/// What a change needs depends on what it changes, so it is stored only over the version that was
+/// looked at, even if the caller names the next one.
+#[tokio::test]
+async fn a_change_is_allowed_for_the_version_that_it_changes() {
+    let world = World::new().await;
+    let web = world.vm("web").await;
+    let path = format!("/v1/vms/{}", web.metadata.id);
+    let relabeled = |label: &str| json!({ "labels": { "is": label } });
+    let version = |vm: &Value| -> u64 {
+        let version = vm["metadata"]["resourceVersion"].as_str().unwrap();
+        version.parse().unwrap()
+    };
+    let mut last = Vec::new();
+    for label in ["one", "two"] {
+        let patch = request("PATCH", &path, &relabeled(label));
+        let answer = world.send(root(), patch).await;
+        assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
+        last.push(version(&answer.body["object"]));
+    }
+    let next = 2 * last[1] - last[0];
+    let rival = serde_json::from_value(relabeled("theirs")).unwrap();
+    *world.rival.lock().unwrap() = Some(rival);
+    let mut patch = request(
+        "PATCH",
+        &path,
+        &json!({ "spec": { "cpu": { "vcpus": 3 } } }),
+    );
+    let expects = format!("\"{next}\"").parse().unwrap();
+    patch.headers_mut().insert("if-match", expects);
+    let answer = world.send(root(), patch).await;
+    let refused = StatusCode::PRECONDITION_FAILED;
+    assert_eq!(answer.status, refused, "{}", answer.body);
+
+    // Whoever names no version gets a second look.
+    let rival = serde_json::from_value(relabeled("theirs")).unwrap();
+    *world.rival.lock().unwrap() = Some(rival);
+    let patch = request(
+        "PATCH",
+        &path,
+        &json!({ "spec": { "cpu": { "vcpus": 3 } } }),
+    );
+    let answer = world.send(root(), patch).await;
+    assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
+    let after = answer.body["object"].clone();
+    assert_eq!(after["metadata"]["labels"]["is"], "theirs");
+    assert_eq!(after["spec"]["cpu"]["vcpus"], 3);
+}
+
 /// A clock that is ahead makes proofs that are newer than the next start of this node.
 #[tokio::test]
 async fn a_proof_is_used_once_even_across_a_restart() {

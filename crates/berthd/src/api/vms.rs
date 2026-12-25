@@ -223,8 +223,12 @@ impl Call {
                 let new = new(&current)?;
                 self.permit_change(&current.spec, &new).await?
             };
-            let mut seen = options.clone();
-            (seen.if_match).get_or_insert(current.metadata.resource_version);
+            // The caller may expect a version that comes only after this decision.
+            options.check_version(Some(&current.metadata.resource_version))?;
+            let seen = WriteOptions {
+                if_match: Some(current.metadata.resource_version),
+                ..options.clone()
+            };
             match apply(permit, seen).await {
                 Err(problem)
                     if problem.code == ProblemCode::PreconditionFailed
