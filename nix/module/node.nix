@@ -193,7 +193,12 @@ in
           wantedBy = [ "multi-user.target" ];
           restartIfChanged = false;
         };
+        # A switch that stops a helper closes its socket too, and berthd, which is still there for a
+        # moment, starts it again before that. The new socket then cannot listen. A socket whose
+        # settings change therefore keeps the old ones until the host starts again.
+        berth-privd-core.stopIfChanged = false;
         berth-privd-storage = {
+          stopIfChanged = false;
           restartTriggers = roots;
           unitConfig = waitForRoots;
           serviceConfig.ReadWritePaths = optionalRoots;

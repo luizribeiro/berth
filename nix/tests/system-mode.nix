@@ -399,10 +399,14 @@ in
     with subtest("an upgrade leaves VMs and their programs alone"):
         before, old = one.run(), one.program()
         old_daemon = prop("berthd.service", "ExecStart")
+        sockets = ["berth-privd-core.socket", "berth-privd-storage.socket"]
+        listening = [prop(socket, "InvocationID") for socket in sockets]
         switch = "/run/current-system/specialisation/next/bin/switch-to-configuration test"
         host.succeed(switch, timeout=300)
         host.wait_for_unit("berthd.service")
         assert "berth-node-next" in prop("berthd.service", "ExecStart") != old_daemon
+        assert listening == [prop(socket, "InvocationID") for socket in sockets]
+        assert all(prop(socket, "ActiveState") == "active" for socket in sockets)
         assert one.run() == before
         # The old programs stay in the store for as long as a VM needs them.
         roots = host.succeed("readlink --canonicalize /nix/var/nix/gcroots/berth/*").split()
