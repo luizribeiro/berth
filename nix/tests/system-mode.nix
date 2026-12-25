@@ -370,7 +370,9 @@ in
         assert host.succeed("cat /root/secret").strip() == SECRET
 
     with subtest("a deleted VM leaves nothing"):
-        host.succeed(berth("vm", "set", "three", "--protected", "off"), timeout=300)
+        # It cannot start, so berth tries that again and again, and locks the VM each time.
+        settle = berth("vm", "set", "three", "--protected", "off", "--run-strategy", "manual")
+        host.wait_until_succeeds(settle, timeout=300)
         host.succeed(berth("vm", "delete", "three"), timeout=300)
         host.fail(f"test -e /var/lib/berth/vm/{three.id}")
         host.fail(f"test -e /run/berth/vm/{three.id}")
