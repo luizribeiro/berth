@@ -281,6 +281,9 @@ impl Abandon {
     }
 }
 
+/// How long systemd may take to begin what it was told.
+const QUEUED: Millis = Millis(10_000);
+
 /// Waits until the VMM runs its guest. systemd limits how long that may take.
 #[derive(Clone, Debug)]
 pub struct Up {
@@ -288,6 +291,8 @@ pub struct Up {
     /// Moves on while the unit is activating.
     until: Millis,
     seen_activating: bool,
+    /// Since when nothing of the VM has been starting.
+    quiet_since: Option<Millis>,
     /// Set once the start has failed and only the reason is missing.
     failed: Option<Option<Incarnation>>,
 }
@@ -298,6 +303,7 @@ impl Up {
             vm,
             until: Millis(0),
             seen_activating: false,
+            quiet_since: None,
             failed: None,
         }
     }
@@ -311,7 +317,15 @@ impl Up {
         if let Some(incarnation) = self.failed {
             return Progress::Failed(start_failed(incarnation, result));
         }
-        let state = state_of(&self.vm, result).map(|state| {
+        let state = state_of(&self.vm, result);
+        // The VMM comes last, after its proxy and its network.
+        let others_start = state.as_ref().is_some_and(|state| {
+            let others = state.iter().flat_map(|state| [state.proxy, state.net]);
+            others
+                .into_iter()
+                .any(|state| state == ActiveState::Activating)
+        });
+        let state = state.map(|state| {
             state.map_or((ActiveState::Inactive, None), |state| {
                 (state.vmm, state.incarnation)
             })
@@ -326,14 +340,20 @@ impl Up {
                 self.failed = Some(incarnation);
                 return more(Effect::Host(CoreRequest::ExitRecord { vm: self.vm }.into()));
             }
-            Some((ActiveState::Inactive, _)) if self.seen_activating => {
-                return Progress::Failed(Problem::new(
-                    ProblemCode::Conflict,
-                    "the VM was stopped while it was starting",
-                ));
+            Some((ActiveState::Inactive, _)) if !others_start => {
+                let since = *self.quiet_since.get_or_insert(now);
+                // The start may still be in systemd's queue.
+                if self.seen_activating || now >= since.saturating_add(QUEUED) {
+                    return Progress::Failed(Problem::new(
+                        ProblemCode::Conflict,
+                        "the VM was stopped while it was starting",
+                    ));
+                }
             }
-            // The start is still in systemd's queue.
-            Some((ActiveState::Inactive | ActiveState::Deactivating, _)) | None => {}
+            Some((ActiveState::Inactive | ActiveState::Deactivating, _)) => {
+                self.quiet_since = None;
+            }
+            None => {}
         }
         if now < self.until {
             return more(Effect::Wait(POLL));
@@ -446,5 +466,47 @@ impl Down {
         self.killed = true;
         self.until = now.saturating_add(PATIENCE);
         self.ask(UnitVerb::Kill)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use berth_types::{Generation, UnixMillis};
+
+    use super::*;
+
+    /// When the wait for a VM ends that never gets further than this, and how.
+    fn waits_for(vmm: ActiveState, proxy: ActiveState) -> (Millis, Problem) {
+        let vm = VmId::new(UnixMillis(0), [0; 10]);
+        let unit = UnitState {
+            vm,
+            vmm,
+            proxy,
+            net: ActiveState::Inactive,
+            generation: Generation(1),
+            incarnation: None,
+            invocation: String::new(),
+            damage: None,
+        };
+        let mut up = Up::new(vm);
+        up.start(Millis(0));
+        let mut now = Millis(0);
+        loop {
+            match up.answered(now, Ok(HostReply::Units(vec![unit.clone()]))) {
+                Progress::More(_) => now = now.saturating_add(POLL),
+                Progress::Failed(problem) => return (now, problem),
+                Progress::Done(_) => panic!("it does not run"),
+            }
+        }
+    }
+
+    #[test]
+    fn a_start_that_was_cut_short_does_not_hold_the_vm_for_long() {
+        let (time, problem) = waits_for(ActiveState::Inactive, ActiveState::Inactive);
+        assert_eq!((time, problem.code), (QUEUED, ProblemCode::Conflict));
+        // The proxy may take its time, and the VMM begins after it.
+        let (time, problem) = waits_for(ActiveState::Inactive, ActiveState::Activating);
+        assert!(time >= PATIENCE, "{time}");
+        assert_eq!(problem.code, ProblemCode::Timeout);
     }
 }
