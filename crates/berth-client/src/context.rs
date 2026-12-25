@@ -43,7 +43,7 @@ impl Context {
         }
         self.nodes = roster
             .nodes()
-            .map(|node| crate::route::address(roster, node))
+            .map(|node| crate::node_address(roster, node))
             .collect();
         self.relays = roster.relays().cloned().collect();
         self.authorities = roster.authorities().keys().copied().collect();

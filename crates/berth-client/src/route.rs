@@ -2,7 +2,7 @@ use std::{collections::BTreeMap, sync::Arc};
 
 use berth_api::RosterPage;
 use berth_auth::RequestTarget;
-use berth_fleet_core::{NodeAddr, NodeRecord, Roster};
+use berth_fleet_core::{ChainStore, NodeAddr, NodeRecord, Roster};
 use berth_transport::Connection;
 use berth_types::{FleetId, NodeId};
 
@@ -66,7 +66,8 @@ impl Destination {
     }
 }
 
-pub(crate) fn address(roster: &Roster, node: &NodeRecord) -> NodeAddr {
+/// How to reach a node of the fleet.
+pub fn node_address(roster: &Roster, node: &NodeRecord) -> NodeAddr {
     NodeAddr {
         node: node.id,
         transport_key: node.transport_key,
@@ -81,23 +82,16 @@ pub(crate) fn address(roster: &Roster, node: &NodeRecord) -> NodeAddr {
 
 /// Follows every signed change and removal from the genesis, so the node that sent the page need not be
 /// trusted. With `None` it accepts any fleet, which only makes sense on a local socket.
-pub fn verify_roster(fleet: Option<FleetId>, page: &RosterPage) -> Result<Roster, ClientError> {
+pub fn verify_roster(fleet: Option<FleetId>, page: RosterPage) -> Result<ChainStore, ClientError> {
     let invalid =
         |error: &dyn std::fmt::Display| ClientError::Reply(format!("the roster: {error}"));
-    let mut roster = Roster::genesis(&page.genesis).map_err(|error| invalid(&error))?;
-    if let Some(fleet) = fleet.filter(|fleet| roster.fleet_id() != *fleet) {
-        return Err(invalid(&format_args!(
-            "it is of fleet {}, not {fleet}",
-            roster.fleet_id()
-        )));
+    let chain = ChainStore::load(page.genesis, page.changes, page.tombstones, None)
+        .map_err(|error| invalid(&error))?;
+    let sent = chain.roster().fleet_id();
+    if let Some(fleet) = fleet.filter(|fleet| sent != *fleet) {
+        return Err(invalid(&format_args!("it is of fleet {sent}, not {fleet}")));
     }
-    for change in &page.changes {
-        roster.apply(change).map_err(|error| invalid(&error))?;
-    }
-    for tombstone in &page.tombstones {
-        roster.bury(tombstone).map_err(|error| invalid(&error))?;
-    }
-    Ok(roster)
+    Ok(chain)
 }
 
 #[cfg(test)]

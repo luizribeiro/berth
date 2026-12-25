@@ -5,6 +5,7 @@
 mod fleet;
 mod objects;
 mod operations;
+mod roster;
 mod routing;
 mod streams;
 mod uploads;

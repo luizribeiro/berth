@@ -11,7 +11,7 @@ use berth_api::{
     ops::{OPERATION_GET, ROSTER_GET, VM_LOCATE},
 };
 use berth_auth::{NodeRef, RequestTarget, Signed, SignerId, SoftwareKey};
-use berth_fleet_core::{InviteToken, NodeAddr, Roster, VmRecord};
+use berth_fleet_core::{ChainStore, InviteToken, NodeAddr, Roster, VmRecord};
 use berth_transport::{
     ApiStream, BoxIo, Dialer, PathInfo, UnixDialer, UpgradeReply, request_upgrade, send,
 };
@@ -31,7 +31,7 @@ use crate::{
     Upload,
     draft::{Content, Draft, Extras, Hosted},
     place::{Placed, candidates, learn, verify_record},
-    route::{Destination, Learned, Route, address, verify_roster},
+    route::{Destination, Learned, Route, node_address, verify_roster},
     sign::{InviteHello, ProofScope},
 };
 
@@ -390,6 +390,11 @@ impl Client {
 
     /// Fetches the roster and checks every signature in it.
     pub async fn roster(&self) -> Result<Arc<Roster>, ClientError> {
+        Ok(Arc::new(self.chain().await?.roster().clone()))
+    }
+
+    /// Like [`Self::roster`], with the signed records behind it.
+    pub async fn chain(&self) -> Result<ChainStore, ClientError> {
         let query = RosterQuery::default();
         let mut draft = Draft::new(&ROSTER_GET, &NoPath {}, &query, Content::Empty)?;
         let limit = self.timeout();
@@ -407,12 +412,13 @@ impl Client {
             .map_err(|_| ClientError::Timeout)??;
         let page: RosterPage = decode(&bytes)?;
         let fleet = self.context().map(|context| context.fleet);
-        let roster = Arc::new(verify_roster(fleet, &page)?);
+        let chain = verify_roster(fleet, page)?;
+        let roster = chain.roster();
         if let Some(transport) = &self.shared.transport {
             transport.set_relays(&roster.relays().cloned().collect::<Vec<_>>());
         }
-        self.learned().roster = Some(roster.clone());
-        Ok(roster)
+        self.learned().roster = Some(Arc::new(roster.clone()));
+        Ok(chain)
     }
 
     fn learned(&self) -> MutexGuard<'_, Learned> {
@@ -701,7 +707,7 @@ fn nowhere() -> NodeAddr {
 }
 
 fn lookup(roster: &Roster, node: NodeId) -> Option<NodeAddr> {
-    roster.node(&node).map(|node| address(roster, node))
+    roster.node(&node).map(|node| node_address(roster, node))
 }
 
 /// The other kinds are public, or carry their proof in the body.
