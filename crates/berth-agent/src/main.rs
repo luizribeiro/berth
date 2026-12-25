@@ -6,6 +6,7 @@ mod control;
 mod exec;
 mod guest_api;
 mod metadata;
+mod renewal;
 mod report;
 mod sockets;
 mod stream;
@@ -18,7 +19,7 @@ use std::{future::Future, io, rc::Rc, time::Duration};
 use anyhow::Context;
 use tokio::{net::UnixStream, sync::watch, task::spawn_local, time::sleep};
 
-use crate::{metadata::Metadata, sockets::Sockets, vsock::VsockListener};
+use crate::{metadata::Metadata, renewal::Streams, sockets::Sockets, vsock::VsockListener};
 
 fn main() -> anyhow::Result<()> {
     if std::env::args().any(|argument| argument == "--version") {
@@ -40,17 +41,30 @@ async fn run() -> anyhow::Result<()> {
     });
     let metadata = Rc::new(Metadata::system());
     let (key, keys) = watch::channel(None);
-    tokio::join!(
-        serve(sockets.control, "control", |stream| control::serve(
-            stream,
-            boot.clone(),
-            metadata.clone(),
-            key.clone()
-        )),
-        serve(sockets.stream, "stream", stream::serve),
-        guest_api::serve(sockets.guest_api, keys),
-    );
-    Ok(())
+    let streams = Streams::new();
+    let serve_stream = |stream| {
+        let open = streams.open();
+        async move {
+            let _open = open;
+            stream::serve(stream).await
+        }
+    };
+    let serve_all = async {
+        tokio::join!(
+            serve(sockets.control, "control", |stream| control::serve(
+                stream,
+                boot.clone(),
+                metadata.clone(),
+                key.clone()
+            )),
+            serve(sockets.stream, "stream", serve_stream),
+            guest_api::serve(sockets.guest_api, keys),
+        );
+    };
+    tokio::select! {
+        () = serve_all => Ok(()),
+        error = renewal::run(&streams) => Err(error).context("replacing the agent"),
+    }
 }
 
 async fn serve<F>(listener: VsockListener, name: &'static str, handle: impl Fn(UnixStream) -> F)
