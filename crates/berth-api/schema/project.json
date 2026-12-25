@@ -3,10 +3,40 @@
   "title": "ProjectSpec",
   "type": "object",
   "properties": {
+    "defaults": {
+      "description": "What new VMs of the project get if nobody says it for the VM.",
+      "$ref": "#/$defs/VmDefaults"
+    },
     "description": {
       "type": "string",
       "default": ""
     }
   },
-  "additionalProperties": false
+  "additionalProperties": false,
+  "$defs": {
+    "StopDefaults": {
+      "type": "object",
+      "properties": {
+        "gracefulTimeoutSeconds": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    },
+    "VmDefaults": {
+      "description": "What new VMs get when they do not say it themselves.",
+      "type": "object",
+      "properties": {
+        "stop": {
+          "$ref": "#/$defs/StopDefaults"
+        }
+      },
+      "additionalProperties": false
+    }
+  }
 }

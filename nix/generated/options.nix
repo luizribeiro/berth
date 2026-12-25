@@ -73,12 +73,12 @@ let
       "x86_64"
       "aarch64"
     ];
-    Autostart = submodule {
+    AutostartSpec = submodule {
       options = {
-        delaySeconds = mkOption {
-          type = ints.between 0 4294967295;
-          default = 0;
-          description = "How long to wait after the previous VM.";
+        enabled = mkOption {
+          type = nullOr bool;
+          default = null;
+          description = "Whether the VM starts when its host boots. It does not when absent.";
         };
         order = mkOption {
           type = ints.between 0 65535;
@@ -104,6 +104,7 @@ let
       "lifecycle.reset"
       "guest-channel.vsock"
       "lifecycle.readopt"
+      "stop.cause.guest"
       "stop.cause.panic"
     ];
     CapacityOverride = submodule {
@@ -211,23 +212,18 @@ let
         };
       };
     };
-    CpuModel = variants {
-      words = [ "host" ];
-      tags = {
-        named = mkOption {
-          type = str;
-        };
-      };
-    };
+    CpuModel = strMatching "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$";
     CpuSpec = submodule {
       options = {
         model = mkOption {
-          type = types.CpuModel;
-          default = "host";
+          type = nullOr types.CpuModel;
+          default = null;
+          description = "`host`, or a model of QEMU with its version, such as `EPYC-v4`. All that the CPU of the\nhost has when absent.";
         };
         vcpus = mkOption {
-          type = ints.between 0 65535;
-          default = 2;
+          type = nullOr (ints.between 0 65535);
+          default = null;
+          description = "2 when absent.";
         };
       };
     };
@@ -644,8 +640,9 @@ let
     MemorySpec = submodule {
       options = {
         mib = mkOption {
-          type = ints.unsigned;
-          default = 2048;
+          type = nullOr ints.unsigned;
+          default = null;
+          description = "2048 when absent.";
         };
       };
     };
@@ -714,6 +711,10 @@ let
         };
       };
     };
+    OnExpire = enum [
+      "stop"
+      "delete"
+    ];
     OnRemove = enum [
       "deleteData"
       "keepData"
@@ -856,6 +857,11 @@ let
     ];
     ProjectSpec = submodule {
       options = {
+        defaults = mkOption {
+          type = types.VmDefaults;
+          default = { };
+          description = "What new VMs of the project get if nobody says it for the VM.";
+        };
         description = mkOption {
           type = str;
           default = "";
@@ -968,12 +974,20 @@ let
     Sha256 = strMatching "^[0-9a-f]{64}$";
     SignedToken = strMatching "^[A-Za-z0-9_-]+$";
     SignerId = strMatching "^[dtn]_[a-z2-7]{26}$";
-    StopPolicy = submodule {
+    StopDefaults = submodule {
       options = {
         gracefulTimeoutSeconds = mkOption {
-          type = ints.between 0 4294967295;
-          default = 90;
-          description = "How long the guest may take to shut down before it is powered off.";
+          type = nullOr (ints.between 0 4294967295);
+          default = null;
+        };
+      };
+    };
+    StopSpec = submodule {
+      options = {
+        gracefulTimeoutSeconds = mkOption {
+          type = nullOr (ints.between 0 4294967295);
+          default = null;
+          description = "How long the guest may take to shut down before it is powered off. 90 when absent.";
         };
       };
     };
@@ -1068,10 +1082,14 @@ let
         };
       };
     };
-    VmClass = enum [
-      "pet"
-      "sandbox"
-    ];
+    VmDefaults = submodule {
+      options = {
+        stop = mkOption {
+          type = types.StopDefaults;
+          default = { };
+        };
+      };
+    };
     VmEntry = submodule {
       options = {
         labels = mkOption {
@@ -1097,7 +1115,7 @@ let
         };
         spec = mkOption {
           type = types.VmSpec;
-          description = "The desired state of a VM. Every field has a default, so `{}` is valid JSON for it.";
+          description = "What somebody wants a VM to be. Every field may be left out, so `{}` is valid JSON for it.\n[`crate::resolve`] makes a [`crate::CompleteSpec`] of it before anybody decides about it.";
         };
       };
     };
@@ -1110,14 +1128,8 @@ let
           description = "Taken from the root image, or else from the node, when absent.";
         };
         autostart = mkOption {
-          type = nullOr types.Autostart;
-          default = null;
-          description = "Start the VM when its host boots.";
-        };
-        class = mkOption {
-          type = types.VmClass;
-          default = "pet";
-          description = "- `pet`: A long-lived VM that is never created twice.\n- `sandbox`: Disposable, and always with a time to live.";
+          type = types.AutostartSpec;
+          default = { };
         };
         cloudInit = mkOption {
           type = nullOr types.CloudInitSpec;
@@ -1148,30 +1160,40 @@ let
           default = { };
         };
         nics = mkOption {
-          type = mapOf {
+          type = nullOr (mapOf {
             names = "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$";
             values = types.NicSpec;
-          };
-          default = { };
-          description = "No entry means no network.";
+          });
+          default = null;
+          description = "`{}` means no network. One interface named `lan` in the network `user` when absent.";
+        };
+        onExpire = mkOption {
+          type = nullOr types.OnExpire;
+          default = null;
+          description = "What happens then. The VM is stopped when absent, and keeps its disks.";
         };
         placement = mkOption {
           type = types.PlacementSpec;
           default = { };
         };
+        protected = mkOption {
+          type = nullOr bool;
+          default = null;
+          description = "Refuse to delete the VM until this is false. True when absent, except for a VM that is\ndeleted at its end or that a guest made.";
+        };
         runStrategy = mkOption {
-          type = types.RunStrategy;
-          default = "always";
-          description = "- `always`: Started again whenever it stops.\n- `rerunOnFailure`: Started again only when it fails.\n- `manual`: Started and stopped only on request.\n- `halted`: Kept stopped.";
+          type = nullOr types.RunStrategy;
+          default = null;
+          description = "`rerunOnFailure` when absent.\n- `always`: Started again whenever it stops.\n- `rerunOnFailure`: Started again only when it fails, and left off when its user shuts it down.\n- `manual`: Started and stopped only on request.\n- `halted`: Kept stopped.";
         };
         stop = mkOption {
-          type = types.StopPolicy;
+          type = types.StopSpec;
           default = { };
         };
         ttlSeconds = mkOption {
           type = nullOr ints.unsigned;
           default = null;
-          description = "Delete the VM this long after its creation.";
+          description = "How long the VM may exist, counted from its creation. Forever when absent, or an hour if\n`onExpire` is `delete`.";
         };
       };
     };

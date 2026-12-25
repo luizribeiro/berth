@@ -245,16 +245,15 @@
         "aarch64"
       ]
     },
-    "Autostart": {
-      "description": "Start a VM when its host boots.",
+    "AutostartSpec": {
       "type": "object",
       "properties": {
-        "delaySeconds": {
-          "description": "How long to wait after the previous VM.",
-          "type": "integer",
-          "format": "uint32",
-          "default": 0,
-          "minimum": 0
+        "enabled": {
+          "description": "Whether the VM starts when its host boots. It does not when absent.",
+          "type": [
+            "boolean",
+            "null"
+          ]
         },
         "order": {
           "description": "Lower numbers start first.",
@@ -286,6 +285,7 @@
         "lifecycle.reset",
         "guest-channel.vsock",
         "lifecycle.readopt",
+        "stop.cause.guest",
         "stop.cause.panic"
       ]
     },
@@ -435,8 +435,7 @@
           "type": [
             "string",
             "null"
-          ],
-          "default": null
+          ]
         },
         "sshAuthorizedKeys": {
           "type": "array",
@@ -453,53 +452,43 @@
             {
               "type": "null"
             }
-          ],
-          "default": null
+          ]
         },
         "userData": {
           "description": "Passed through as is. Cannot be combined with `user` or `sshAuthorizedKeys`.",
           "type": [
             "string",
             "null"
-          ],
-          "default": null
+          ]
         }
       },
       "additionalProperties": false
     },
     "CpuModel": {
-      "oneOf": [
-        {
-          "type": "string",
-          "enum": [
-            "host"
-          ]
-        },
-        {
-          "type": "object",
-          "properties": {
-            "named": {
-              "type": "string"
-            }
-          },
-          "additionalProperties": false,
-          "required": [
-            "named"
-          ]
-        }
-      ]
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
     },
     "CpuSpec": {
       "type": "object",
       "properties": {
         "model": {
-          "$ref": "#/$defs/CpuModel",
-          "default": "host"
+          "description": "`host`, or a model of QEMU with its version, such as `EPYC-v4`. All that the CPU of the\nhost has when absent.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CpuModel"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "vcpus": {
-          "type": "integer",
+          "description": "2 when absent.",
+          "type": [
+            "integer",
+            "null"
+          ],
           "format": "uint16",
-          "default": 2,
           "maximum": 65535,
           "minimum": 0
         }
@@ -974,7 +963,6 @@
             "null"
           ],
           "format": "uint8",
-          "default": null,
           "maximum": 255,
           "minimum": 0
         },
@@ -989,7 +977,6 @@
             "null"
           ],
           "format": "uint64",
-          "default": null,
           "minimum": 0
         },
         "source": {
@@ -1212,9 +1199,12 @@
       "type": "object",
       "properties": {
         "mib": {
-          "type": "integer",
+          "description": "2048 when absent.",
+          "type": [
+            "integer",
+            "null"
+          ],
           "format": "uint64",
-          "default": 2048,
           "minimum": 0
         }
       },
@@ -1250,8 +1240,7 @@
             {
               "type": "null"
             }
-          ],
-          "default": null
+          ]
         },
         "network": {
           "$ref": "#/$defs/NetworkName",
@@ -1343,6 +1332,13 @@
       },
       "additionalProperties": false
     },
+    "OnExpire": {
+      "type": "string",
+      "enum": [
+        "stop",
+        "delete"
+      ]
+    },
     "OnRemove": {
       "description": "What happens to a VM when its entry disappears.",
       "oneOf": [
@@ -1377,8 +1373,7 @@
             {
               "type": "null"
             }
-          ],
-          "default": null
+          ]
         },
         "strategy": {
           "$ref": "#/$defs/Strategy",
@@ -1399,8 +1394,7 @@
             {
               "type": "null"
             }
-          ],
-          "default": null
+          ]
         },
         "capabilities": {
           "description": "What the VM must have of its backend, such as `identity.vmgenid`. Berth knows what the rest of\nthe spec needs. This is for what only the owner knows, such as a guest that is a domain\ncontroller or a licence that is bound to the SMBIOS UUID.",
@@ -1438,14 +1432,12 @@
         "prefer": {
           "$ref": "#/$defs/PlacementPrefer",
           "default": {
-            "near": null,
             "strategy": "balanced"
           }
         },
         "require": {
           "$ref": "#/$defs/PlacementRequire",
           "default": {
-            "arch": null,
             "capabilities": [],
             "nodeLabels": {},
             "notOn": []
@@ -1513,7 +1505,6 @@
             "null"
           ],
           "format": "uint16",
-          "default": null,
           "maximum": 65535,
           "minimum": 0
         },
@@ -1581,6 +1572,10 @@
     "ProjectSpec": {
       "type": "object",
       "properties": {
+        "defaults": {
+          "description": "What new VMs of the project get if nobody says it for the VM.",
+          "$ref": "#/$defs/VmDefaults"
+        },
         "description": {
           "type": "string",
           "default": ""
@@ -1756,7 +1751,7 @@
           "const": "always"
         },
         {
-          "description": "Started again only when it fails.",
+          "description": "Started again only when it fails, and left off when its user shuts it down.",
           "type": "string",
           "const": "rerunOnFailure"
         },
@@ -1788,14 +1783,30 @@
       "type": "string",
       "pattern": "^[dtn]_[a-z2-7]{26}$"
     },
-    "StopPolicy": {
+    "StopDefaults": {
       "type": "object",
       "properties": {
         "gracefulTimeoutSeconds": {
-          "description": "How long the guest may take to shut down before it is powered off.",
-          "type": "integer",
+          "type": [
+            "integer",
+            "null"
+          ],
           "format": "uint32",
-          "default": 90,
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    },
+    "StopSpec": {
+      "type": "object",
+      "properties": {
+        "gracefulTimeoutSeconds": {
+          "description": "How long the guest may take to shut down before it is powered off. 90 when absent.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
           "minimum": 0
         }
       },
@@ -1875,6 +1886,7 @@
                   "$ref": "#/$defs/Name"
                 }
               },
+              "additionalProperties": false,
               "required": [
                 "name",
                 "node"
@@ -1976,19 +1988,15 @@
       },
       "additionalProperties": false
     },
-    "VmClass": {
-      "oneOf": [
-        {
-          "description": "A long-lived VM that is never created twice.",
-          "type": "string",
-          "const": "pet"
-        },
-        {
-          "description": "Disposable, and always with a time to live.",
-          "type": "string",
-          "const": "sandbox"
+    "VmDefaults": {
+      "description": "What new VMs get when they do not say it themselves.",
+      "type": "object",
+      "properties": {
+        "stop": {
+          "$ref": "#/$defs/StopDefaults"
         }
-      ]
+      },
+      "additionalProperties": false
     },
     "VmEntry": {
       "type": "object",
@@ -2029,7 +2037,7 @@
       "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"
     },
     "VmSpec": {
-      "description": "The desired state of a VM. Every field has a default, so `{}` is valid JSON for it.",
+      "description": "What somebody wants a VM to be. Every field may be left out, so `{}` is valid JSON for it.\n[`crate::resolve`] makes a [`crate::CompleteSpec`] of it before anybody decides about it.",
       "type": "object",
       "properties": {
         "arch": {
@@ -2041,24 +2049,13 @@
             {
               "type": "null"
             }
-          ],
-          "default": null
+          ]
         },
         "autostart": {
-          "description": "Start the VM when its host boots.",
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Autostart"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null
-        },
-        "class": {
-          "$ref": "#/$defs/VmClass",
-          "default": "pet"
+          "$ref": "#/$defs/AutostartSpec",
+          "default": {
+            "order": 0
+          }
         },
         "cloudInit": {
           "anyOf": [
@@ -2068,15 +2065,11 @@
             {
               "type": "null"
             }
-          ],
-          "default": null
+          ]
         },
         "cpu": {
           "$ref": "#/$defs/CpuSpec",
-          "default": {
-            "model": "host",
-            "vcpus": 2
-          }
+          "default": {}
         },
         "delegate": {
           "description": "What the new VM may create itself. Only a creator that holds as much may give it.",
@@ -2087,8 +2080,7 @@
             {
               "type": "null"
             }
-          ],
-          "default": null
+          ]
         },
         "disks": {
           "type": "object",
@@ -2109,30 +2101,39 @@
         },
         "memory": {
           "$ref": "#/$defs/MemorySpec",
-          "default": {
-            "mib": 2048
-          }
+          "default": {}
         },
         "nics": {
-          "description": "No entry means no network.",
-          "type": "object",
+          "description": "`{}` means no network. One interface named `lan` in the network `user` when absent.",
+          "type": [
+            "object",
+            "null"
+          ],
           "additionalProperties": false,
-          "default": {},
           "patternProperties": {
             "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$": {
               "$ref": "#/$defs/NicSpec"
             }
           }
         },
+        "onExpire": {
+          "description": "What happens then. The VM is stopped when absent, and keeps its disks.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/OnExpire"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "placement": {
           "$ref": "#/$defs/PlacementSpec",
           "default": {
             "prefer": {
-              "near": null,
               "strategy": "balanced"
             },
             "require": {
-              "arch": null,
               "capabilities": [],
               "nodeLabels": {},
               "notOn": []
@@ -2140,24 +2141,35 @@
             "target": "auto"
           }
         },
+        "protected": {
+          "description": "Refuse to delete the VM until this is false. True when absent, except for a VM that is\ndeleted at its end or that a guest made.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "runStrategy": {
-          "$ref": "#/$defs/RunStrategy",
-          "default": "always"
+          "description": "`rerunOnFailure` when absent.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RunStrategy"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "stop": {
-          "$ref": "#/$defs/StopPolicy",
-          "default": {
-            "gracefulTimeoutSeconds": 90
-          }
+          "$ref": "#/$defs/StopSpec",
+          "default": {}
         },
         "ttlSeconds": {
-          "description": "Delete the VM this long after its creation.",
+          "description": "How long the VM may exist, counted from its creation. Forever when absent, or an hour if\n`onExpire` is `delete`.",
           "type": [
             "integer",
             "null"
           ],
           "format": "uint64",
-          "default": null,
           "minimum": 0
         }
       },

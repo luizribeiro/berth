@@ -86,6 +86,7 @@
                   "$ref": "#/$defs/Name"
                 }
               },
+              "additionalProperties": false,
               "required": [
                 "name",
                 "node"

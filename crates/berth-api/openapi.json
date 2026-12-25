@@ -714,16 +714,15 @@
         ],
         "type": "object"
       },
-      "Autostart": {
+      "AutostartSpec": {
         "additionalProperties": false,
-        "description": "Start a VM when its host boots.",
         "properties": {
-          "delaySeconds": {
-            "default": 0,
-            "description": "How long to wait after the previous VM.",
-            "format": "uint32",
-            "minimum": 0,
-            "type": "integer"
+          "enabled": {
+            "description": "Whether the VM starts when its host boots. It does not when absent.",
+            "type": [
+              "boolean",
+              "null"
+            ]
           },
           "order": {
             "default": 0,
@@ -832,6 +831,7 @@
           "lifecycle.reset",
           "guest-channel.vsock",
           "lifecycle.readopt",
+          "stop.cause.guest",
           "stop.cause.panic"
         ],
         "type": "string"
@@ -1073,7 +1073,6 @@
         "additionalProperties": false,
         "properties": {
           "hostname": {
-            "default": null,
             "type": [
               "string",
               "null"
@@ -1094,11 +1093,9 @@
               {
                 "type": "null"
               }
-            ],
-            "default": null
+            ]
           },
           "userData": {
-            "default": null,
             "description": "Passed through as is. Cannot be combined with `user` or `sshAuthorizedKeys`.",
             "type": [
               "string",
@@ -1182,40 +1179,32 @@
         "type": "object"
       },
       "CpuModel": {
-        "oneOf": [
-          {
-            "enum": [
-              "host"
-            ],
-            "type": "string"
-          },
-          {
-            "additionalProperties": false,
-            "properties": {
-              "named": {
-                "type": "string"
-              }
-            },
-            "required": [
-              "named"
-            ],
-            "type": "object"
-          }
-        ]
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$",
+        "type": "string"
       },
       "CpuSpec": {
         "additionalProperties": false,
         "properties": {
           "model": {
-            "$ref": "#/components/schemas/CpuModel",
-            "default": "host"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CpuModel"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`host`, or a model of QEMU with its version, such as `EPYC-v4`. All that the CPU of the\nhost has when absent."
           },
           "vcpus": {
-            "default": 2,
+            "description": "2 when absent.",
             "format": "uint16",
             "maximum": 65535,
             "minimum": 0,
-            "type": "integer"
+            "type": [
+              "integer",
+              "null"
+            ]
           }
         },
         "type": "object"
@@ -1306,6 +1295,7 @@
             "additionalProperties": false,
             "properties": {
               "localAdmin": {
+                "additionalProperties": false,
                 "properties": {
                   "node": {
                     "$ref": "#/components/schemas/NodeId"
@@ -1327,6 +1317,20 @@
               "localAdmin"
             ],
             "type": "object"
+          }
+        ]
+      },
+      "CutBy": {
+        "anyOf": [
+          {
+            "enum": [
+              "grant",
+              "unknown"
+            ],
+            "type": "string"
+          },
+          {
+            "type": "string"
           }
         ]
       },
@@ -1388,7 +1392,8 @@
         "type": "object"
       },
       "Demand": {
-        "description": "What a new VM would consume, compared with a grant's ceilings field by field.",
+        "additionalProperties": false,
+        "description": "What a new VM would consume, compared with a grant's ceilings field by field.\n\nHome nodes sign it for nodes of other versions. A field that comes later is left out while it\nasks for nothing, so that those can go on reading what does not use it.",
         "properties": {
           "delegate": {
             "anyOf": [
@@ -1445,9 +1450,6 @@
             },
             "type": "array"
           },
-          "sandbox": {
-            "type": "boolean"
-          },
           "storage": {
             "items": {
               "$ref": "#/components/schemas/Name"
@@ -1456,6 +1458,7 @@
             "uniqueItems": true
           },
           "ttlSeconds": {
+            "description": "When the VM will be deleted. None if it stays, also if it is stopped at its end, because its\ndisks stay as well.",
             "format": "uint64",
             "minimum": 0,
             "type": [
@@ -1479,8 +1482,7 @@
           "storage",
           "hostForwards",
           "exposes",
-          "nodes",
-          "sandbox"
+          "nodes"
         ],
         "type": "object"
       },
@@ -1552,6 +1554,11 @@
           {
             "const": "wrongOp",
             "description": "The permit was issued for another operation.",
+            "type": "string"
+          },
+          {
+            "const": "needsUpdate",
+            "description": "The policy has something that only a newer version of berth can enforce.",
             "type": "string"
           }
         ]
@@ -1714,7 +1721,6 @@
         "additionalProperties": false,
         "properties": {
           "bootOrder": {
-            "default": null,
             "format": "uint8",
             "maximum": 255,
             "minimum": 0,
@@ -1728,7 +1734,6 @@
             "type": "boolean"
           },
           "size": {
-            "default": null,
             "description": "Grows the image to this size, or sets the size of a blank disk.",
             "format": "uint64",
             "minimum": 0,
@@ -1858,6 +1863,28 @@
           "path",
           "code",
           "message"
+        ],
+        "type": "object"
+      },
+      "FieldOrigin": {
+        "properties": {
+          "cutBy": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CutBy"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Who allows no more than the value that is there now."
+          },
+          "from": {
+            "$ref": "#/components/schemas/SettingOrigin"
+          }
+        },
+        "required": [
+          "from"
         ],
         "type": "object"
       },
@@ -2794,10 +2821,13 @@
         "additionalProperties": false,
         "properties": {
           "mib": {
-            "default": 2048,
+            "description": "2048 when absent.",
             "format": "uint64",
             "minimum": 0,
-            "type": "integer"
+            "type": [
+              "integer",
+              "null"
+            ]
           }
         },
         "type": "object"
@@ -2847,6 +2877,10 @@
                 "type": "null"
               }
             ]
+          },
+          "partial": {
+            "description": "Whether the spec has parts that whoever shows it here is too old to know. They would be lost\nif it was written back.",
+            "type": "boolean"
           },
           "project": {
             "anyOf": [
@@ -2939,7 +2973,6 @@
                 "type": "null"
               }
             ],
-            "default": null,
             "description": "Generated once and then kept when absent."
           },
           "network": {
@@ -3228,6 +3261,13 @@
           "name"
         ],
         "type": "object"
+      },
+      "OnExpire": {
+        "enum": [
+          "stop",
+          "delete"
+        ],
+        "type": "string"
       },
       "OpKind": {
         "anyOf": [
@@ -3546,7 +3586,6 @@
                 "type": "null"
               }
             ],
-            "default": null,
             "description": "Prefer the node that runs this VM."
           },
           "strategy": {
@@ -3568,8 +3607,7 @@
               {
                 "type": "null"
               }
-            ],
-            "default": null
+            ]
           },
           "capabilities": {
             "default": [],
@@ -3607,14 +3645,12 @@
           "prefer": {
             "$ref": "#/components/schemas/PlacementPrefer",
             "default": {
-              "near": null,
               "strategy": "balanced"
             }
           },
           "require": {
             "$ref": "#/components/schemas/PlacementRequire",
             "default": {
-              "arch": null,
               "capabilities": [],
               "nodeLabels": {},
               "notOn": []
@@ -3715,7 +3751,6 @@
             "type": "string"
           },
           "hostPort": {
-            "default": null,
             "description": "A free port is chosen when absent.",
             "format": "uint16",
             "maximum": 65535,
@@ -4075,6 +4110,10 @@
       "ProjectSpec": {
         "additionalProperties": false,
         "properties": {
+          "defaults": {
+            "$ref": "#/components/schemas/VmDefaults",
+            "description": "What new VMs of the project get if nobody says it for the VM."
+          },
           "description": {
             "default": "",
             "type": "string"
@@ -5139,107 +5178,6 @@
         ],
         "type": "object"
       },
-      "RunSandbox": {
-        "additionalProperties": false,
-        "description": "A disposable VM. [`sandbox_to_create`] says what it stands for.",
-        "properties": {
-          "id": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/VmId"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null
-          },
-          "image": {
-            "$ref": "#/components/schemas/ImageRef",
-            "description": "Becomes the disk `root`."
-          },
-          "labels": {
-            "additionalProperties": false,
-            "default": {},
-            "patternProperties": {
-              "^[A-Za-z0-9]([A-Za-z0-9._/-]{0,61}[A-Za-z0-9])?$": {
-                "$ref": "#/components/schemas/LabelValue"
-              }
-            },
-            "type": "object"
-          },
-          "name": {
-            "$ref": "#/components/schemas/Name"
-          },
-          "pins": {
-            "additionalProperties": false,
-            "default": {},
-            "patternProperties": {
-              "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$": {
-                "$ref": "#/components/schemas/Sha256"
-              }
-            },
-            "type": "object"
-          },
-          "project": {
-            "$ref": "#/components/schemas/Name",
-            "default": "default"
-          },
-          "spec": {
-            "$ref": "#/components/schemas/VmSpec",
-            "default": {
-              "arch": null,
-              "autostart": null,
-              "class": "pet",
-              "cloudInit": null,
-              "cpu": {
-                "model": "host",
-                "vcpus": 2
-              },
-              "delegate": null,
-              "disks": {},
-              "firmware": {
-                "kind": "uefi",
-                "secureBoot": false
-              },
-              "memory": {
-                "mib": 2048
-              },
-              "nics": {},
-              "placement": {
-                "prefer": {
-                  "near": null,
-                  "strategy": "balanced"
-                },
-                "require": {
-                  "arch": null,
-                  "capabilities": [],
-                  "nodeLabels": {},
-                  "notOn": []
-                },
-                "target": "auto"
-              },
-              "runStrategy": "always",
-              "stop": {
-                "gracefulTimeoutSeconds": 90
-              },
-              "ttlSeconds": null
-            },
-            "description": "Everything else. `class`, `ttlSeconds` and the source of `root` are set from the above."
-          },
-          "ttlSeconds": {
-            "format": "uint64",
-            "minimum": 0,
-            "type": "integer"
-          }
-        },
-        "required": [
-          "name",
-          "image",
-          "ttlSeconds"
-        ],
-        "type": "object"
-      },
       "RunStrategy": {
         "oneOf": [
           {
@@ -5249,7 +5187,7 @@
           },
           {
             "const": "rerunOnFailure",
-            "description": "Started again only when it fails.",
+            "description": "Started again only when it fails, and left off when its user shuts it down.",
             "type": "string"
           },
           {
@@ -5379,6 +5317,21 @@
         ],
         "type": "object"
       },
+      "SettingOrigin": {
+        "anyOf": [
+          {
+            "enum": [
+              "project",
+              "builtIn",
+              "unknown"
+            ],
+            "type": "string"
+          },
+          {
+            "type": "string"
+          }
+        ]
+      },
       "SettleRequest": {
         "additionalProperties": false,
         "description": "Tells the home node where a child landed. The child can act only from there.",
@@ -5456,15 +5409,16 @@
         ],
         "type": "object"
       },
-      "StopPolicy": {
+      "StopDefaults": {
         "additionalProperties": false,
         "properties": {
           "gracefulTimeoutSeconds": {
-            "default": 90,
-            "description": "How long the guest may take to shut down before it is powered off.",
             "format": "uint32",
             "minimum": 0,
-            "type": "integer"
+            "type": [
+              "integer",
+              "null"
+            ]
           }
         },
         "type": "object"
@@ -5476,6 +5430,7 @@
               "guest",
               "guestPanic",
               "requested",
+              "expired",
               "forced",
               "outOfMemory",
               "launchFailed",
@@ -5511,6 +5466,21 @@
           "incarnation",
           "at"
         ],
+        "type": "object"
+      },
+      "StopSpec": {
+        "additionalProperties": false,
+        "properties": {
+          "gracefulTimeoutSeconds": {
+            "description": "How long the guest may take to shut down before it is powered off. 90 when absent.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
         "type": "object"
       },
       "StoragePoolSpec": {
@@ -5656,6 +5626,7 @@
             "description": "A program on one node. The same program on another node is another subject.",
             "properties": {
               "service": {
+                "additionalProperties": false,
                 "properties": {
                   "name": {
                     "$ref": "#/components/schemas/Name"
@@ -5679,12 +5650,21 @@
         ]
       },
       "SystemTask": {
-        "enum": [
-          "ttlReaper",
-          "reconcile",
-          "autostart"
-        ],
-        "type": "string"
+        "oneOf": [
+          {
+            "enum": [
+              "ttlReaper",
+              "reconcile",
+              "autostart"
+            ],
+            "type": "string"
+          },
+          {
+            "const": "ttlStop",
+            "description": "Stops a VM that keeps its disks when its time is up.",
+            "type": "string"
+          }
+        ]
       },
       "TokenId": {
         "pattern": "^t_[a-z2-7]{26}$",
@@ -6112,20 +6092,6 @@
         ],
         "type": "object"
       },
-      "VmClass": {
-        "oneOf": [
-          {
-            "const": "pet",
-            "description": "A long-lived VM that is never created twice.",
-            "type": "string"
-          },
-          {
-            "const": "sandbox",
-            "description": "Disposable, and always with a time to live.",
-            "type": "string"
-          }
-        ]
-      },
       "VmCreated": {
         "properties": {
           "operation": {
@@ -6139,6 +6105,16 @@
           "vm",
           "operation"
         ],
+        "type": "object"
+      },
+      "VmDefaults": {
+        "additionalProperties": false,
+        "description": "What new VMs get when they do not say it themselves.",
+        "properties": {
+          "stop": {
+            "$ref": "#/components/schemas/StopDefaults"
+          }
+        },
         "type": "object"
       },
       "VmId": {
@@ -6171,7 +6147,7 @@
       },
       "VmSpec": {
         "additionalProperties": false,
-        "description": "The desired state of a VM. Every field has a default, so `{}` is valid JSON for it.",
+        "description": "What somebody wants a VM to be. Every field may be left out, so `{}` is valid JSON for it.\n[`crate::resolve`] makes a [`crate::CompleteSpec`] of it before anybody decides about it.",
         "properties": {
           "arch": {
             "anyOf": [
@@ -6182,24 +6158,13 @@
                 "type": "null"
               }
             ],
-            "default": null,
             "description": "Taken from the root image, or else from the node, when absent."
           },
           "autostart": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/Autostart"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "description": "Start the VM when its host boots."
-          },
-          "class": {
-            "$ref": "#/components/schemas/VmClass",
-            "default": "pet"
+            "$ref": "#/components/schemas/AutostartSpec",
+            "default": {
+              "order": 0
+            }
           },
           "cloudInit": {
             "anyOf": [
@@ -6209,15 +6174,11 @@
               {
                 "type": "null"
               }
-            ],
-            "default": null
+            ]
           },
           "cpu": {
             "$ref": "#/components/schemas/CpuSpec",
-            "default": {
-              "model": "host",
-              "vcpus": 2
-            }
+            "default": {}
           },
           "delegate": {
             "anyOf": [
@@ -6228,7 +6189,6 @@
                 "type": "null"
               }
             ],
-            "default": null,
             "description": "What the new VM may create itself. Only a creator that holds as much may give it."
           },
           "disks": {
@@ -6250,30 +6210,39 @@
           },
           "memory": {
             "$ref": "#/components/schemas/MemorySpec",
-            "default": {
-              "mib": 2048
-            }
+            "default": {}
           },
           "nics": {
             "additionalProperties": false,
-            "default": {},
-            "description": "No entry means no network.",
+            "description": "`{}` means no network. One interface named `lan` in the network `user` when absent.",
             "patternProperties": {
               "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$": {
                 "$ref": "#/components/schemas/NicSpec"
               }
             },
-            "type": "object"
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "onExpire": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OnExpire"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What happens then. The VM is stopped when absent, and keeps its disks."
           },
           "placement": {
             "$ref": "#/components/schemas/PlacementSpec",
             "default": {
               "prefer": {
-                "near": null,
                 "strategy": "balanced"
               },
               "require": {
-                "arch": null,
                 "capabilities": [],
                 "nodeLabels": {},
                 "notOn": []
@@ -6281,19 +6250,30 @@
               "target": "auto"
             }
           },
+          "protected": {
+            "description": "Refuse to delete the VM until this is false. True when absent, except for a VM that is\ndeleted at its end or that a guest made.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "runStrategy": {
-            "$ref": "#/components/schemas/RunStrategy",
-            "default": "always"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RunStrategy"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`rerunOnFailure` when absent."
           },
           "stop": {
-            "$ref": "#/components/schemas/StopPolicy",
-            "default": {
-              "gracefulTimeoutSeconds": 90
-            }
+            "$ref": "#/components/schemas/StopSpec",
+            "default": {}
           },
           "ttlSeconds": {
-            "default": null,
-            "description": "Delete the VM this long after its creation.",
+            "description": "How long the VM may exist, counted from its creation. Forever when absent, or an hour if\n`onExpire` is `delete`.",
             "format": "uint64",
             "minimum": 0,
             "type": [
@@ -6434,6 +6414,13 @@
             "format": "uint64",
             "minimum": 0,
             "type": "integer"
+          },
+          "origins": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/FieldOrigin"
+            },
+            "description": "Where the values of the spec came from that nobody chose for this VM, by their paths.",
+            "type": "object"
           },
           "pendingRestart": {
             "description": "Fields whose new value applies at the next restart.",
@@ -11374,63 +11361,6 @@
         "x-berth-guest": "granted",
         "x-berth-privilege": "vm.create",
         "x-berth-runs-on": "any",
-        "x-berth-target": "vm",
-        "x-berth-uses": [
-          "image.use",
-          "volume.use",
-          "storage.use",
-          "network.use",
-          "network.expose",
-          "node.target"
-        ]
-      }
-    },
-    "/v1/sandboxes": {
-      "post": {
-        "operationId": "sandbox.run",
-        "parameters": [
-          {
-            "description": "Whoever will manage the VM, such as `nix`",
-            "in": "header",
-            "name": "berth-manager",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/RunSandbox"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "202": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/VmCreated"
-                }
-              }
-            },
-            "description": "The result"
-          },
-          "default": {
-            "$ref": "#/components/responses/Problem"
-          }
-        },
-        "summary": "Create a disposable VM from an image",
-        "tags": [
-          "sandbox"
-        ],
-        "x-berth-auth": "principal",
-        "x-berth-guest": "granted",
-        "x-berth-privilege": "vm.create",
-        "x-berth-runs-on": "chosen",
         "x-berth-target": "vm",
         "x-berth-uses": [
           "image.use",
