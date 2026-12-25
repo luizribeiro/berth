@@ -22,40 +22,20 @@ in
     # Members may use the host's API with the rights of this VM.
     users.groups.berth = { };
 
-    systemd = {
-      # Held by systemd, so that no other process can take the ports while the agent restarts.
-      sockets.berth-agent = {
-        description = "Sockets of the berth guest agent";
-        wantedBy = [ "sockets.target" ];
-        listenStreams = [
-          "vsock::1000"
-          "vsock::1001"
-          "/run/berth/guest-api.sock"
-        ];
-        socketConfig = {
-          DirectoryMode = "0755";
-          SocketGroup = "berth";
-          SocketMode = "0660";
-        };
-      };
-
-      services.berth-agent = {
-        description = "berth guest agent";
-        wantedBy = [ "multi-user.target" ];
-        requires = [ "berth-agent.socket" ];
-        after = [ "berth-agent.socket" ];
-        path = [ config.systemd.package ];
-        # A command that the host runs through the agent may be the one that switches the system.
-        restartIfChanged = false;
-        startLimitIntervalSec = 0;
-        serviceConfig = {
-          ExecStart = lib.getExe cfg.package;
-          Restart = "always";
-          RestartSec = 1;
-          # The host's commands run in this unit; one that eats all memory must not end the agent.
-          OOMPolicy = "continue";
-          TasksMax = "infinity";
-        };
+    systemd.services.berth-agent = {
+      description = "berth guest agent";
+      wantedBy = [ "multi-user.target" ];
+      path = [ config.systemd.package ];
+      # A command that the host runs through the agent may be the one that switches the system.
+      restartIfChanged = false;
+      startLimitIntervalSec = 0;
+      serviceConfig = {
+        ExecStart = lib.getExe cfg.package;
+        Restart = "always";
+        RestartSec = 1;
+        # The host's commands run in this unit; one that eats all memory must not end the agent.
+        OOMPolicy = "continue";
+        TasksMax = "infinity";
       };
     };
 

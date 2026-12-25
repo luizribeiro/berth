@@ -24,7 +24,6 @@ rustix = { workspace = true, features = [
   "termios",
   "thread",
 ] }
-sd-notify.workspace = true
 serde.workspace = true
 tokio = { workspace = true, features = [
   "io-util",

@@ -338,7 +338,6 @@ dependencies = [
  "berth-types",
  "nix",
  "rustix",
- "sd-notify",
  "serde",
  "tempfile",
  "tokio",

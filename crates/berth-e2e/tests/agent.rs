@@ -736,34 +736,6 @@ async fn a_guest_reboots_through_its_agent() {
 
 #[tokio::test]
 #[ignore = "e2e"]
-async fn an_agent_without_systemds_sockets_opens_its_own() {
-    let guest = Guest::boot().await;
-    let agent = "systemctl show --property MainPID --value berth-agent";
-    let first = guest.ok(agent).await;
-    let program = guest.ok(&format!("readlink /proc/{first}/exe")).await;
-    let script = format!(
-        "systemd-run --quiet --unit=own-sockets --setenv=PATH=\"$PATH\" sh -c \
-         'systemctl stop berth-agent.socket berth-agent.service && exec {program}'; sleep 60"
-    );
-    let mut replace = guest.exec(&command(&script)).await;
-    while replace.try_receive().await.is_some() {}
-
-    let mut control = guest.control().await;
-    control.wait_ready().await;
-    assert_eq!(guest.ok(agent).await, "0");
-    let main = "systemctl show --property MainPID --value own-sockets";
-    let own = guest.ok(main).await;
-    assert_eq!(
-        guest.ok(&format!("readlink /proc/{own}/exe")).await,
-        program
-    );
-    let socket = "stat -c '%U:%G %a' /run/berth/guest-api.sock; ls /run/berth";
-    let seen = guest.ok(socket).await;
-    assert_eq!(seen, "root:berth 660\nguest-api.sock");
-}
-
-#[tokio::test]
-#[ignore = "e2e"]
 async fn berth_shows_when_a_guest_is_ready() {
     async fn berth(node: &Instance, args: &[&str]) -> Vec<u8> {
         let output = node.berth(args).await.unwrap();

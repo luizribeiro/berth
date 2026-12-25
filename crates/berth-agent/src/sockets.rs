@@ -2,7 +2,7 @@ use std::{
     fs::{self, DirBuilder, Permissions},
     io,
     os::{
-        fd::{AsRawFd, FromRawFd, OwnedFd, RawFd},
+        fd::{AsRawFd, OwnedFd},
         unix::{
             fs::{DirBuilderExt, PermissionsExt, chown},
             net::UnixListener as StdUnixListener,
@@ -11,13 +11,10 @@ use std::{
     path::Path,
 };
 
-use anyhow::{Context, bail};
+use anyhow::Context;
 use berth_agent_proto::{AGENT_CONTROL_PORT, AGENT_STREAM_PORT, GUEST_API_SOCKET};
 use nix::{
-    sys::socket::{
-        AddressFamily, Backlog, SockFlag, SockType, SockaddrStorage, VsockAddr, bind, getsockname,
-        listen, socket,
-    },
+    sys::socket::{AddressFamily, Backlog, SockFlag, SockType, VsockAddr, bind, listen, socket},
     unistd::Group,
 };
 use tokio::net::UnixListener;
@@ -36,73 +33,20 @@ pub struct Sockets {
     pub guest_api: UnixListener,
 }
 
-#[derive(Debug, PartialEq, Eq)]
-enum Purpose {
-    Control,
-    Stream,
-    GuestApi,
-}
-
-impl Purpose {
-    fn of(address: &SockaddrStorage) -> Option<Self> {
-        match address.as_vsock_addr() {
-            Some(vsock) => Self::of_port(vsock.port()),
-            None => Self::of_path(address.as_unix_addr()?.path()?),
-        }
-    }
-
-    fn of_port(port: u32) -> Option<Self> {
-        match port {
-            AGENT_CONTROL_PORT => Some(Self::Control),
-            AGENT_STREAM_PORT => Some(Self::Stream),
-            _ => None,
-        }
-    }
-
-    fn of_path(path: &Path) -> Option<Self> {
-        (path == Path::new(GUEST_API_SOCKET)).then_some(Self::GuestApi)
-    }
-}
-
 impl Sockets {
-    /// The sockets that systemd holds for the agent, which then stay open while it restarts. The
-    /// agent opens what it was not given.
-    pub fn take() -> anyhow::Result<Self> {
-        let (mut control, mut stream, mut guest_api) = (None, None, None);
-        for raw in sd_notify::listen_fds()? {
-            let address: SockaddrStorage = getsockname(raw)?;
-            let slot = match Purpose::of(&address) {
-                Some(Purpose::Control) => &mut control,
-                Some(Purpose::Stream) => &mut stream,
-                Some(Purpose::GuestApi) => &mut guest_api,
-                None => bail!("systemd passed a socket that the agent does not know"),
-            };
-            *slot = Some(own(raw));
-        }
-        let vsock = |given: Option<OwnedFd>, port| -> anyhow::Result<VsockListener> {
-            let socket = match given {
-                Some(socket) => socket,
-                None => listen_vsock(port).with_context(|| format!("vsock port {port}"))?,
-            };
+    pub fn open() -> anyhow::Result<Self> {
+        let vsock = |port| -> anyhow::Result<VsockListener> {
+            let socket = listen_vsock(port).with_context(|| format!("vsock port {port}"))?;
             Ok(VsockListener::new(socket)?)
         };
-        let guest_api = match guest_api {
-            Some(socket) => StdUnixListener::from(socket),
-            None => listen_guest_api(Path::new(GUEST_API_SOCKET)).context(GUEST_API_SOCKET)?,
-        };
+        let guest_api = listen_guest_api(Path::new(GUEST_API_SOCKET)).context(GUEST_API_SOCKET)?;
         guest_api.set_nonblocking(true)?;
         Ok(Self {
-            control: vsock(control, AGENT_CONTROL_PORT)?,
-            stream: vsock(stream, AGENT_STREAM_PORT)?,
+            control: vsock(AGENT_CONTROL_PORT)?,
+            stream: vsock(AGENT_STREAM_PORT)?,
             guest_api: UnixListener::from_std(guest_api)?,
         })
     }
-}
-
-#[allow(unsafe_code)]
-fn own(raw: RawFd) -> OwnedFd {
-    // SAFETY: systemd opened the descriptor for this process, and `listen_fds` names each once.
-    unsafe { OwnedFd::from_raw_fd(raw) }
 }
 
 fn listen_vsock(port: u32) -> io::Result<OwnedFd> {
@@ -146,16 +90,6 @@ fn listen_guest_api(path: &Path) -> io::Result<StdUnixListener> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_socket_is_known_by_its_address() {
-        assert_eq!(Purpose::of_port(1000), Some(Purpose::Control));
-        assert_eq!(Purpose::of_port(1001), Some(Purpose::Stream));
-        assert_eq!(Purpose::of_port(22), None);
-        let path = |path| Purpose::of_path(Path::new(path));
-        assert_eq!(path("/run/berth/guest-api.sock"), Some(Purpose::GuestApi));
-        assert_eq!(path("/run/berth/other.sock"), None);
-    }
 
     #[test]
     fn the_guest_api_socket_replaces_a_stale_one_and_is_private() {
