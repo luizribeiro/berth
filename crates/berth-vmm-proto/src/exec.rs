@@ -40,18 +40,23 @@ pub fn encode_exec(channel: u8, payload: &[u8]) -> Result<Vec<u8>, ExecFrameErro
 #[derive(Debug, Default)]
 pub struct ExecDecoder {
     pending: Vec<u8>,
+    /// How much of `pending` was taken. Moving the rest for each frame would let a peer that sends
+    /// tiny ones keep the processor busy.
+    taken: usize,
 }
 
 impl ExecDecoder {
     /// Take every complete frame before pushing more, or `pending` grows without a limit.
     pub fn push(&mut self, bytes: &[u8]) {
+        self.pending.drain(..self.taken);
+        self.taken = 0;
         self.pending.extend_from_slice(bytes);
     }
 
     /// `None` when more bytes are needed. After an error the stream must be closed.
     pub fn take(&mut self) -> Result<Option<ExecFrame>, ExecFrameError> {
-        let Some((&[channel, a, b, c, d], rest)) = self.pending.split_first_chunk::<HEADER_LEN>()
-        else {
+        let pending = &self.pending[self.taken..];
+        let Some((&[channel, a, b, c, d], rest)) = pending.split_first_chunk::<HEADER_LEN>() else {
             return Ok(None);
         };
         if StreamChannel::from_byte(channel).is_none() {
@@ -65,7 +70,7 @@ impl ExecDecoder {
             return Ok(None);
         };
         let payload = payload.to_vec();
-        self.pending.drain(..HEADER_LEN + len);
+        self.taken += HEADER_LEN + len;
         Ok(Some(ExecFrame { channel, payload }))
     }
 }

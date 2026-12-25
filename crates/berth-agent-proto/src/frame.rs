@@ -75,17 +75,23 @@ pub fn encode_message(message: &impl Serialize) -> Result<Vec<u8>, FrameError> {
 #[derive(Debug, Default)]
 pub struct FrameDecoder {
     pending: Vec<u8>,
+    /// How much of `pending` was taken. Moving the rest for each frame would let a peer that sends
+    /// tiny ones keep the processor busy.
+    taken: usize,
 }
 
 impl FrameDecoder {
     /// Take every complete frame before pushing more, or `pending` grows without a limit.
     pub fn push(&mut self, bytes: &[u8]) {
+        self.pending.drain(..self.taken);
+        self.taken = 0;
         self.pending.extend_from_slice(bytes);
     }
 
     /// `None` when more bytes are needed. After an error the connection must be closed.
     pub fn take(&mut self) -> Result<Option<Frame>, FrameError> {
-        let Some((prefix, rest)) = self.pending.split_first_chunk::<LENGTH>() else {
+        let pending = &self.pending[self.taken..];
+        let Some((prefix, rest)) = pending.split_first_chunk::<LENGTH>() else {
             return Ok(None);
         };
         let length = u32::from_be_bytes(*prefix) as usize;
@@ -103,7 +109,7 @@ impl FrameDecoder {
             return Ok(None);
         };
         let payload = payload.to_vec();
-        self.pending.drain(..LENGTH + length);
+        self.taken += LENGTH + length;
         Ok(Some(Frame { kind, payload }))
     }
 }
