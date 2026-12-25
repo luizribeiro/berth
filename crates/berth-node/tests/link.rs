@@ -15,9 +15,9 @@ use berth_service::{PowerOptions, PowerVerb, StreamFrame, StreamRequest, WriteOp
 use berth_spec::VmPhase;
 use berth_types::{AgentHello, Arch, DeviceSlot, GuestReport, Mac, MiB, Millis, NicReport, VmId};
 use berth_vmm_proto::{
-    Ack, AgentCommand, AgentEvent, BackendError, ExecDecoder, FromBackend, GuestRefusal,
-    GuestRefused, Hint, PauseReason, RunState, StopCause, StopMode, StreamKind, ToBackend,
-    VmmCommand, VmmEvent, encode_exec,
+    Ack, AgentCommand, AgentEvent, AgentRefusal, BackendError, ExecDecoder, FromBackend,
+    GuestRefusal, GuestRefused, Hint, PauseReason, RunState, StopCause, StopMode, StreamKind,
+    ToBackend, VmmCommand, VmmEvent, encode_exec,
 };
 use serde_json::json;
 use tokio::{
@@ -380,7 +380,7 @@ async fn a_guest_gets_its_keys_before_it_is_ready_and_a_vm_shows_why_it_did_not(
     let answers = [
         (
             AgentEvent::connected("1.0"),
-            Err(BackendError::refused(refusal)),
+            Err(BackendError::agent_refused(AgentRefusal::NotFound, refusal)),
         ),
         (AgentEvent::ready("1.0", "boot"), Err(unheard)),
         (AgentEvent::ready("1.0", "boot"), Ok(Ack::Done)),

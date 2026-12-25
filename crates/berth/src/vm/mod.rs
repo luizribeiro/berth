@@ -112,6 +112,8 @@ pub enum Command {
     /// Log in to a VM with this device's ssh.
     Ssh(ssh::Ssh),
     /// Run a command in a VM, and exit with its exit code.
+    ///
+    /// As in a shell, that is 127 if the guest has no such command, and 126 if it does not allow it.
     Exec(exec::Exec),
     /// Connect to a port in a VM, whether or not it has a network.
     Connect(connect::Connect),

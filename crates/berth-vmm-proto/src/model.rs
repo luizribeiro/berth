@@ -791,6 +791,7 @@ impl Checker {
             ErrorKind::ControlLost => cut_off,
             ErrorKind::VmmExited(_) => cut_off || state.has_exited(),
             ErrorKind::GuestUnresponsive => command.is_for_agent(),
+            ErrorKind::AgentRefused(_) => command.is_for_agent(),
             ErrorKind::Refused => match command {
                 VmmCommand::Unknown
                 | VmmCommand::Stop(StopMode::Unknown)

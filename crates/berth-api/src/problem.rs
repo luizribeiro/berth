@@ -51,6 +51,11 @@ problem_codes! {
     /// The node that can serve the request is in `hint`.
     Misdirected => "misdirected", 421, "Another node must serve this request";
     Unprocessable => "unprocessable", 422, "The object is not valid";
+    /// The guest has no such command, user or directory.
+    GuestNotFound => "guest_not_found", 422, "The guest does not have this";
+    /// The guest's rights or its administrator forbid it.
+    GuestNotAllowed => "guest_not_allowed", 422, "The guest does not allow this";
+    GuestRefused => "guest_refused", 422, "The guest cannot do this";
     /// Valid, but the backend or the host cannot do it, and will not be able to later.
     Unsupported => "unsupported", 422, "The backend or its host cannot do this";
     RateLimited => "rate_limited", 429, "Too many requests";

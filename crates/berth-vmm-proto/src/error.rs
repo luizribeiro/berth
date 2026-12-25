@@ -46,8 +46,10 @@ pub enum ErrorKind {
     /// The effect may still happen.
     Timeout(Phase),
     GuestUnresponsive,
-    /// The guest, or the endpoint for this client, will not do it.
+    /// The endpoint will not do it for this client.
     Refused,
+    /// The agent answered, and it was no.
+    AgentRefused(AgentRefusal),
     VmmExited(ExitInfo),
     /// A malformed native reply. The VMM must be treated as hostile.
     Protocol,
@@ -56,6 +58,17 @@ pub enum ErrorKind {
     Bug,
     #[serde(other, deserialize_with = "wire::ignored")]
     Unknown,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentRefusal {
+    /// The guest has no such command, user or directory.
+    NotFound,
+    /// The guest's rights or its administrator forbid it.
+    NotAllowed,
+    #[serde(other)]
+    Other,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -157,6 +170,10 @@ impl BackendError {
 
     pub fn refused(message: impl Into<String>) -> Self {
         Self::new(ErrorKind::Refused, Retry::Never, message)
+    }
+
+    pub fn agent_refused(refusal: AgentRefusal, message: impl Into<String>) -> Self {
+        Self::new(ErrorKind::AgentRefused(refusal), Retry::Never, message)
     }
 
     pub fn vmm_exited(exit: ExitInfo) -> Self {

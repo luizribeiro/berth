@@ -6,8 +6,8 @@ use berth_agent_proto::{
 use berth_host::ctl::CtlStream;
 use berth_types::{ExecRequest, GuestReport, MiB, PtySize};
 use berth_vmm_proto::{
-    Ack, AgentCommand, AgentEvent, BackendError, ErrorKind, ExecDecoder, ExecFrame, Hint,
-    MAX_AGENT_TEXT, StreamKind, VmmCommand, encode_exec,
+    Ack, AgentCommand, AgentEvent, AgentRefusal, BackendError, ErrorKind, ExecDecoder, ExecFrame,
+    Hint, MAX_AGENT_TEXT, StreamKind, VmmCommand, encode_exec,
 };
 use serde::{Serialize, de::DeserializeOwned};
 
@@ -209,7 +209,7 @@ async fn the_agent_is_asked_and_its_answers_are_cleaned() {
             guest.say(&FromAgent::Error(error)).await;
         };
         let refused = tokio::join!(asked, answered).0.unwrap_err();
-        assert_eq!(refused.kind, ErrorKind::Refused);
+        assert_eq!(refused.kind, ErrorKind::AgentRefused(AgentRefusal::Other));
         assert_eq!(refused.message, "the guest says: no ");
     })
     .await;
@@ -482,19 +482,24 @@ async fn why_a_stream_did_not_open_is_passed_on() {
     local(async {
         let mut scene = Scene::new().await;
         let client = scene.client.clone();
-        let open = client.open_stream(StreamKind::Connect { port: 80 });
-        let answer = async {
-            let mut guest = scene.dialled(AGENT_STREAM_PORT).await;
-            guest.hear::<StreamOpen>().await;
-            let error = AgentError {
-                code: AgentErrorCode::ConnectionRefused,
-                message: "nobody listens".into(),
+        for (code, refusal) in [
+            (AgentErrorCode::NotFound, AgentRefusal::NotFound),
+            (AgentErrorCode::PermissionDenied, AgentRefusal::NotAllowed),
+            (AgentErrorCode::Refused, AgentRefusal::NotAllowed),
+            (AgentErrorCode::ConnectionRefused, AgentRefusal::Other),
+        ] {
+            let open = client.open_stream(StreamKind::Connect { port: 80 });
+            let answer = async {
+                let mut guest = scene.dialled(AGENT_STREAM_PORT).await;
+                guest.hear::<StreamOpen>().await;
+                let message = "nobody listens".into();
+                let error = AgentError { code, message };
+                guest.say(&StreamAnswer::Error(error)).await;
             };
-            guest.say(&StreamAnswer::Error(error)).await;
-        };
-        let error = tokio::join!(open, answer).0.unwrap_err();
-        let refused = BackendError::refused("the guest says: nobody listens");
-        assert_eq!(error, refused);
+            let error = tokio::join!(open, answer).0.unwrap_err();
+            let refused = BackendError::agent_refused(refusal, "the guest says: nobody listens");
+            assert_eq!(error, refused);
+        }
 
         let open = client.open_stream(StreamKind::Connect { port: 80 });
         let answer = async {
@@ -503,7 +508,7 @@ async fn why_a_stream_did_not_open_is_passed_on() {
             guest.data(FrameKind::Json, br#"{"t":"later"}"#).await;
         };
         let error = tokio::join!(open, answer).0.unwrap_err();
-        assert_eq!(error.kind, ErrorKind::Refused);
+        assert_eq!(error.kind, ErrorKind::AgentRefused(AgentRefusal::Other));
     })
     .await;
 }

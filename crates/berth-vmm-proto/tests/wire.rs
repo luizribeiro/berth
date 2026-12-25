@@ -6,12 +6,12 @@ use berth_types::{
     NicReport, PtySize, SemVer, UnixMillis, VmId,
 };
 use berth_vmm_proto::{
-    Ack, AgentCommand, AgentEvent, BackendError, ClientRole, CloseReason, CmdId, CmdIds, Decoded,
-    EndpointHello, ErrorKind, Fetch, FrameDecoder, FrameError, FrameKind, FromBackend, GuestBudget,
-    GuestPolicy, GuestRefusal, GuestRefused, HEADER_LEN, Hint, Hosting, MAX_AGENT_ITEMS,
-    MAX_AGENT_TEXT, MAX_BODY, MAX_ITEMS, MAX_TEXT, Message, NativeError, Observed, PROTO,
-    PauseReason, Phase, Retry, RunState, StopCause, StopCauseKind, StopMode, StreamId, StreamKind,
-    ToBackend, VmStats, VmmCommand, VmmEvent, encode,
+    Ack, AgentCommand, AgentEvent, AgentRefusal, BackendError, ClientRole, CloseReason, CmdId,
+    CmdIds, Decoded, EndpointHello, ErrorKind, Fetch, FrameDecoder, FrameError, FrameKind,
+    FromBackend, GuestBudget, GuestPolicy, GuestRefusal, GuestRefused, HEADER_LEN, Hint, Hosting,
+    MAX_AGENT_ITEMS, MAX_AGENT_TEXT, MAX_BODY, MAX_ITEMS, MAX_TEXT, Message, NativeError, Observed,
+    PROTO, PauseReason, Phase, Retry, RunState, StopCause, StopCauseKind, StopMode, StreamId,
+    StreamKind, ToBackend, VmStats, VmmCommand, VmmEvent, encode,
 };
 use proptest::{collection::vec, prelude::*};
 use serde_json::{Value, json};
@@ -174,6 +174,10 @@ fn from_backend() -> Vec<FromBackend> {
         ack(Ok(Ack::Stats(VmStats::default()))),
         ack(Err(BackendError::timeout(Phase::Stop))),
         ack(Err(BackendError::unsupported(Cap::Reset))),
+        ack(Err(BackendError::agent_refused(
+            AgentRefusal::NotFound,
+            "no",
+        ))),
         ack(Err(BackendError::native(NativeError {
             system: "qmp".into(),
             class: "GenericError".into(),

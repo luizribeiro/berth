@@ -780,6 +780,21 @@ async fn berth_shows_when_a_guest_is_ready() {
         berth(&node, &["vm", "exec", "guest", "--", "id", "-un"]).await,
         b"root\n"
     );
+    let refused = async |program| {
+        let output = node.berth(&["vm", "exec", "guest", "--", program]).await;
+        let output = output.unwrap();
+        let said = String::from_utf8(output.stderr).unwrap();
+        (output.status.code().unwrap(), said)
+    };
+    let (code, said) = refused("no-such-program").await;
+    assert_eq!(code, 127, "{said}");
+    assert!(said.contains("The guest does not have this"), "{said}");
+    let rules =
+        "rm /etc/berth/agent.toml && printf '[exec]\nenable = false\n' >/etc/berth/agent.toml";
+    berth(&node, &["vm", "exec", "guest", "--", "sh", "-c", rules]).await;
+    let (code, said) = refused("id").await;
+    assert_eq!(code, 126, "{said}");
+    assert!(said.contains("The guest does not allow this"), "{said}");
 
     berth(&node, &["vm", "stop", "guest"]).await;
     let stopped = show(&node).await;

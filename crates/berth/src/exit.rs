@@ -13,6 +13,9 @@ const USAGE: u8 = 2;
 const DENIED: u8 = 3;
 const NOT_FOUND: u8 = 4;
 const UNKNOWN_OUTCOME: u8 = 5;
+/// What a shell says about a command that it did not start.
+const COMMAND_NOT_ALLOWED: u8 = 126;
+const COMMAND_NOT_FOUND: u8 = 127;
 
 /// The arguments are well formed and make no sense.
 #[derive(Debug)]
@@ -129,6 +132,8 @@ fn code(error: &anyhow::Error) -> u8 {
     }
     match error.problem().map(|problem| problem.code) {
         Some(ProblemCode::NotFound) => NOT_FOUND,
+        Some(ProblemCode::GuestNotFound) => COMMAND_NOT_FOUND,
+        Some(ProblemCode::GuestNotAllowed) => COMMAND_NOT_ALLOWED,
         Some(ProblemCode::OutcomeUnknown | ProblemCode::Timeout) => UNKNOWN_OUTCOME,
         _ => FAILED,
     }
@@ -162,10 +167,13 @@ mod tests {
         assert_eq!(of(ProblemCode::Unauthenticated), DENIED);
         assert_eq!(of(ProblemCode::NotFound), NOT_FOUND);
         assert_eq!(of(ProblemCode::OutcomeUnknown), UNKNOWN_OUTCOME);
+        assert_eq!(of(ProblemCode::GuestNotFound), COMMAND_NOT_FOUND);
+        assert_eq!(of(ProblemCode::GuestNotAllowed), COMMAND_NOT_ALLOWED);
         for failed in [
             ProblemCode::NotImplemented,
             ProblemCode::HostUnreachable,
             ProblemCode::AgentUnavailable,
+            ProblemCode::GuestRefused,
             ProblemCode::Unknown,
         ] {
             assert_eq!(of(failed), FAILED, "{failed}");

@@ -16,7 +16,7 @@ pub use budget::{BudgetMeter, GuestBudget};
 pub use command::{
     Ack, AgentCommand, CmdId, CmdIds, StopMode, StreamId, StreamKind, VmStats, VmmCommand,
 };
-pub use error::{BackendError, ErrorKind, NativeError, Phase, Retry};
+pub use error::{AgentRefusal, BackendError, ErrorKind, NativeError, Phase, Retry};
 pub use event::{AgentEvent, CloseReason, Hint, Observed, VmmEvent};
 pub use exec::{ExecDecoder, ExecFrame, ExecFrameError, MAX_EXEC_PAYLOAD, encode_exec};
 pub use frame::{

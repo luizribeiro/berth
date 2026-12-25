@@ -1,7 +1,7 @@
 use std::io;
 
 use berth_agent_proto::{AgentError, AgentErrorCode, Frame, FrameDecoder, encode_message};
-use berth_vmm_proto::{BackendError, MAX_AGENT_TEXT, clean};
+use berth_vmm_proto::{AgentRefusal, BackendError, MAX_AGENT_TEXT, clean};
 use serde::Serialize;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
@@ -30,7 +30,12 @@ pub fn refused(error: &AgentError) -> BackendError {
         AgentErrorCode::Unsupported => "the guest's agent is too old for this",
         _ => "the guest says",
     };
-    BackendError::refused(format!("{who}: {message}"))
+    let refusal = match error.code {
+        AgentErrorCode::NotFound => AgentRefusal::NotFound,
+        AgentErrorCode::PermissionDenied | AgentErrorCode::Refused => AgentRefusal::NotAllowed,
+        _ => AgentRefusal::Other,
+    };
+    BackendError::agent_refused(refusal, format!("{who}: {message}"))
 }
 
 /// Holds at most one frame and what came with its end.

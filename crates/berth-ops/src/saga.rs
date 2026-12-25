@@ -5,7 +5,7 @@ use berth_privd_proto::{
 };
 use berth_spec::ImageRef;
 use berth_types::Millis;
-use berth_vmm_proto::{Ack, BackendError, ErrorKind, VmmCommand, VmmEvent};
+use berth_vmm_proto::{Ack, AgentRefusal, BackendError, ErrorKind, VmmCommand, VmmEvent};
 use serde::{Deserialize, Serialize};
 
 /// What the caller must do. Each is answered by the [`SagaIn`] named with it.
@@ -94,6 +94,11 @@ pub fn vmm_problem(error: BackendError) -> Problem {
         ErrorKind::Rejected(rejections) => return rejections.into(),
         ErrorKind::Unsupported(_) | ErrorKind::Unavailable { .. } => ProblemCode::Unsupported,
         ErrorKind::Refused => ProblemCode::Unprocessable,
+        ErrorKind::AgentRefused(refusal) => match refusal {
+            AgentRefusal::NotFound => ProblemCode::GuestNotFound,
+            AgentRefusal::NotAllowed => ProblemCode::GuestNotAllowed,
+            AgentRefusal::Other => ProblemCode::GuestRefused,
+        },
         ErrorKind::Timeout(_) => ProblemCode::Timeout,
         ErrorKind::GuestUnresponsive => ProblemCode::AgentUnavailable,
         ErrorKind::ResourceExhausted(_) | ErrorKind::ControlLost | ErrorKind::Indeterminate => {

@@ -519,7 +519,7 @@ async fn introduce(
             let now = node.deps.clock.now();
             node.note_link(vm, run, |link| match &answer {
                 Ok(()) => link.unmet = None,
-                Err(error) if error.kind == ErrorKind::Refused => {
+                Err(error) if matches!(error.kind, ErrorKind::AgentRefused(_)) => {
                     let since = link.unmet.as_ref().map_or(now, |(_, since)| *since);
                     link.unmet = Some((error.message.clone(), since));
                 }

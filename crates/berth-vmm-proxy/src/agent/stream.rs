@@ -8,7 +8,7 @@ use std::{
 use berth_agent_proto::{FrameKind, StreamAnswer, StreamControl, StreamOpen, encode};
 use berth_types::StreamChannel;
 use berth_vmm_proto::{
-    BackendError, CloseReason, ExecDecoder, MAX_EXEC_PAYLOAD, StreamKind, encode_exec,
+    AgentRefusal, BackendError, CloseReason, ExecDecoder, MAX_EXEC_PAYLOAD, StreamKind, encode_exec,
 };
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -72,7 +72,7 @@ async fn begin(
         Ok(StreamAnswer::Error(error)) => return Err(refused(&error)),
         Ok(StreamAnswer::Unknown) => {
             let message = "the guest's agent gave an answer that this proxy does not know";
-            return Err(BackendError::refused(message));
+            return Err(BackendError::agent_refused(AgentRefusal::Other, message));
         }
         Err(error) => return Err(unresponsive(&WireError::Broken(error.to_string()))),
     }
