@@ -7,7 +7,7 @@ use berth_lower::{
     ProcessRole, ReadError, SidecarRole, SlotName, SocketFile, StopHints, check, resources,
     slot_name,
 };
-use berth_spec::{CpuModel, FirmwareAbi, GuestAbi, PciDevice, ResolvedVmSpec};
+use berth_spec::{CpuModel, FirmwareAbi, GuestAbi, PciDevice, ResolvedVmSpec, SEED_SERIAL};
 use berth_types::{Arch, DeviceSlot, ImageFormat, MachineType, MiB, Millis, PciAddr, Sha256};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -275,6 +275,12 @@ fn check_spec(spec: &ResolvedVmSpec, rejections: &mut Rejections) {
                 "a serial number has 1 to 20 letters, digits, dots, dashes or underscores",
             );
         }
+        if serial == SEED_SERIAL {
+            wrong(
+                format!("identity.disk_serials.{slot}"),
+                "this serial number belongs to the seed",
+            );
+        }
     }
     for (slot, port) in &identity.ports {
         // Even the last device leaves a port for the seed.
@@ -300,7 +306,7 @@ fn port_count(spec: &ResolvedVmSpec) -> usize {
 
 /// Behind everything else. Guests name disks in the order of their ports, so in front of them it
 /// would be the first disk, and every other name would depend on whether there is a seed. It may
-/// move, because guests look for its label.
+/// move, because guests look for its label or its serial number.
 fn seed_port(spec: &ResolvedVmSpec) -> usize {
     let last = spec.identity.ports.values().max();
     OWN_DEVICES.len() + last.map_or(0, |port| usize::from(*port) + 1)
@@ -554,7 +560,12 @@ impl Argv {
 
         if spec.seed.is_some() {
             self.block(&slot_name("seed"), ImageFormat::Raw, true, &json!({}));
-            let seed = json!({ "driver": "virtio-blk-pci", "id": "seed", "drive": "seed" });
+            let seed = json!({
+                "driver": "virtio-blk-pci",
+                "id": "seed",
+                "drive": "seed",
+                "serial": SEED_SERIAL,
+            });
             self.device(seed_port(spec), seed);
         }
     }
@@ -701,6 +712,8 @@ fn abi(spec: &ResolvedVmSpec) -> GuestAbi {
             .map(|(slot, model)| behind(port_of(spec, slot), model, slot.clone())),
     );
     let identity = &spec.identity;
+    let mut disk_serials = identity.disk_serials.clone();
+    disk_serials.extend((spec.seed).map(|_| (device_slot("seed"), SEED_SERIAL.into())));
     GuestAbi {
         machine: machine(),
         cpu_model: spec.cpu_model.to_string(),
@@ -710,7 +723,7 @@ fn abi(spec: &ResolvedVmSpec) -> GuestAbi {
         firmware: FIRMWARE,
         pci,
         macs: identity.macs.clone(),
-        disk_serials: identity.disk_serials.clone(),
+        disk_serials,
         smbios_uuid: spec.smbios_uuid(),
         vmgenid: spec.vmgenid(),
     }

@@ -12,6 +12,10 @@ use uuid::Uuid;
 
 use crate::{CompleteSpec, CpuModel, FirmwareKind};
 
+/// The serial number of the seed, and of no other disk. A guest runs programs from the seed as root.
+/// It cannot find it by the label, which anybody who can write to a disk may put on that one.
+pub const SEED_SERIAL: &str = "berth-seed";
+
 /// A spec with every choice made: the only input of lowering besides platform facts.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

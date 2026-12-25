@@ -45,7 +45,7 @@ expression: "render(&\nlower(&\n{\n    let mut spec = with_nic(with_disk(bare(),
 -device {"addr":"0x0","bus":"port-2","driver":"pvpanic-pci","id":"pvpanic"}
 -add-fd fd=<seed>,set=<seed>
 -blockdev {"discard":"unmap","driver":"raw","file":{"discard":"unmap","driver":"file","filename":"/dev/fdset/<seed>","read-only":true},"node-name":"seed","read-only":true}
--device {"addr":"0x0","bus":"port-5","drive":"seed","driver":"virtio-blk-pci","id":"seed"}
+-device {"addr":"0x0","bus":"port-5","drive":"seed","driver":"virtio-blk-pci","id":"seed","serial":"berth-seed"}
 -add-fd fd=<base-0>,set=<base-0>
 -blockdev {"backing":null,"discard":"unmap","driver":"qcow2","file":{"discard":"unmap","driver":"file","filename":"/dev/fdset/<base-0>","read-only":true},"node-name":"base-0","read-only":true}
 -add-fd fd=<disk-0>,set=<disk-0>
@@ -65,4 +65,4 @@ fd 10: Listener { socket: Events }
 fd 11: Listener { socket: Serial }
 net: 02:00:00:00:00:01 []
 LaunchLimits { memory_max: MiB(2576), tasks_max: 258, nofile: 4096, cpu_weight: 100 }
-AbiPin { backend: "qemu", machine: MachineType("pc-q35-11.1"), platform_rev: 1, digest: Blake3(a18d73120d4cc628b41429481ffca248d0f6d5d6b1121512692115fbf8571954) }
+AbiPin { backend: "qemu", machine: MachineType("pc-q35-11.1"), platform_rev: 1, digest: Blake3(821a5970ef9c69c5974382818fd7ff01d28212536f805feb277ebc7ae43a9694) }

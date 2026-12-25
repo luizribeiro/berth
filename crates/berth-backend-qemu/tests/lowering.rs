@@ -239,7 +239,14 @@ fn nothing_from_a_spec_can_become_an_option() {
         let reasons = refused(spec, &facts()).into_iter();
         reasons.map(|(path, _)| path).collect::<Vec<_>>()
     };
-    for serial in ["", "@", "a,b", "a\"b", "123456789012345678901"] {
+    for serial in [
+        "",
+        "@",
+        "a,b",
+        "a\"b",
+        "123456789012345678901",
+        "berth-seed",
+    ] {
         let serials = &mut spec.identity.disk_serials;
         serials.insert(slot.clone(), serial.into());
         assert_eq!(

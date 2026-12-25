@@ -9,7 +9,7 @@ use berth_caps::{Cap, CapSet, CpuFacts, HostFacts, Limits, Offer, PlatformFacts,
 use berth_privd_proto::RenderedLaunch;
 use berth_spec::{
     CpuModel, FirmwareKind, GuestIdentity, ResolvedDisk, ResolvedForward, ResolvedNic,
-    ResolvedVmSpec,
+    ResolvedVmSpec, SEED_SERIAL,
 };
 use berth_types::{
     Arch, DeviceSlot, Generation, GiB, ImageFormat, Mac, MiB, Millis, Name, Protocol, RuntimeId,
@@ -245,13 +245,15 @@ pub fn audit<L: Lower>(
     )?;
     let (abi, spec) = (&plan.abi, input.spec);
     let identity = &spec.identity;
+    let mut disk_serials = abi.disk_serials.clone();
+    disk_serials.retain(|_, serial| spec.seed.is_none() || serial != SEED_SERIAL);
     ensure(
         abi.vcpus == spec.vcpus
             && abi.cpu_model == spec.cpu_model.to_string()
             && abi.nested == spec.nested
             && abi.memory == spec.memory
             && abi.macs == identity.macs
-            && abi.disk_serials == identity.disk_serials
+            && disk_serials == identity.disk_serials
             && abi.smbios_uuid == spec.smbios_uuid()
             && abi.vmgenid == spec.vmgenid(),
         "the guest does not get the hardware that it asked for",
