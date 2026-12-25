@@ -8,6 +8,8 @@ Description=berth VM %i
 Wants=berth-vmm-proxy@%i.service berth-net@%i.service
 # At power-off systemd stops the VM first, so the proxy can still ask it to shut down.
 After=berth-vmm-proxy@%i.service berth-net@%i.service
+Wants=berth-kvm.service
+After=berth-kvm.service
 
 [Service]
 Type=exec
@@ -35,6 +37,8 @@ ProtectKernelTunables=yes
 RestrictRealtime=yes
 LockPersonality=yes
 SystemCallArchitectures=native
+# An upgrade of the host never touches a running VM.
+X-RestartIfChanged=false
 # The launcher uses these up before it becomes the VM's account. It also creates a
 # directory with the setgid bit, so RestrictSUIDSGID cannot be set.
 CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE CAP_FOWNER CAP_FSETID CAP_SETGID CAP_SETUID CAP_SETPCAP
@@ -54,6 +58,7 @@ StartLimitIntervalSec=0
 Type=notify
 ExecStart=/opt/berth/bin/berth-launch --role proxy %i
 Restart=always
+RestartPreventExitStatus=78
 RestartSec=1
 Slice=berth-vms.slice
 Environment="BERTH_MODE=system"
@@ -72,6 +77,8 @@ ProtectKernelTunables=yes
 RestrictRealtime=yes
 LockPersonality=yes
 SystemCallArchitectures=native
+# An upgrade of the host never touches a running VM.
+X-RestartIfChanged=false
 # The launcher uses these up before it becomes the VM's account. It also creates a
 # directory with the setgid bit, so RestrictSUIDSGID cannot be set.
 CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE CAP_FOWNER CAP_FSETID CAP_SETGID CAP_SETUID CAP_SETPCAP
@@ -86,12 +93,15 @@ RestrictNamespaces=yes
 Description=berth user-mode network of VM %i
 StopWhenUnneeded=yes
 StartLimitIntervalSec=0
+# passt copies the addresses and routes of the host once, when it starts.
+After=network-online.target
 
 [Service]
 Type=exec
 ExecStart=/opt/berth/bin/berth-launch --role net %i
 # A VM without a NIC has nothing to run here, and the launcher exits cleanly.
 Restart=on-failure
+RestartPreventExitStatus=78
 RestartSec=1
 Slice=berth-vms.slice
 Environment="BERTH_MODE=system"
@@ -110,17 +120,14 @@ ProtectKernelTunables=yes
 RestrictRealtime=yes
 LockPersonality=yes
 SystemCallArchitectures=native
+# An upgrade of the host never touches a running VM.
+X-RestartIfChanged=false
 # The launcher uses these up before it becomes the VM's account. It also creates a
 # directory with the setgid bit, so RestrictSUIDSGID cannot be set.
 CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE CAP_FOWNER CAP_FSETID CAP_SETGID CAP_SETUID CAP_SETPCAP
 MemoryMax=512M
 TasksMax=16
 DevicePolicy=closed
-
-### berth-vms.slice
-[Unit]
-Description=Virtual machines of berth
-Before=slices.target
 
 ### berth-relay.service
 [Unit]
@@ -159,6 +166,8 @@ SystemCallArchitectures=native
 # Nothing ties a VM to this unit: VMs outlive it.
 Description=berth daemon
 After=network.target
+Wants=berth-privd-core.socket berth-privd-storage.socket
+After=berth-privd-core.socket berth-privd-storage.socket
 
 [Service]
 Type=notify
@@ -190,17 +199,59 @@ SystemCallArchitectures=native
 [Install]
 WantedBy=multi-user.target
 
-### berth-autostart.service
+### berth-vms.slice
 [Unit]
-Description=Start berth VMs with the host
-# Not after berthd and not after the network is up: a VM may be the network.
-After=local-fs.target
+Description=Virtual machines of berth
+Before=slices.target
+
+### berth-kvm.service
+[Unit]
+Description=Wait until VMs can use KVM
+# Whatever udev does during the boot can keep it from the driver for minutes. Where no driver
+# fits there is nothing to wait for.
+Wants=modprobe@kvm_amd.service modprobe@kvm_intel.service
+After=modprobe@kvm_amd.service modprobe@kvm_intel.service
+ConditionPathExists=/dev/kvm
 
 [Service]
 Type=oneshot
 RemainAfterExit=yes
+# VMs may use the device only after udev has seen it.
+ExecStart=/nix/store/bundle/udevadm wait --timeout=120 /dev/kvm
+NoNewPrivileges=yes
+LimitCORE=0
+UMask=0077
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+ProtectHome=yes
+PrivateTmp=yes
+ProtectClock=yes
+ProtectControlGroups=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+RestrictRealtime=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+
+### berth-autostart.service
+[Unit]
+Description=Start berth VMs with the host
+# Not after berthd, which a VM does not need. Networks of VMs wait for the target.
+After=local-fs.target
+# berthd starts what is still down, and all of it at once.
+Before=berthd.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+TimeoutStartSec=180
+RemainAfterExit=yes
+# It would start VMs that somebody has stopped since the host booted.
+X-RestartIfChanged=false
 ExecStart=/opt/berth/bin/berth-vmctl autostart
 Environment="BERTH_MODE=system"
+Environment="BERTH_BUNDLE=/nix/store/bundle/bundle.toml"
 NoNewPrivileges=yes
 LimitCORE=0
 UMask=0077
@@ -226,8 +277,9 @@ Description=berth privileged helper for accounts, launch files and units
 
 [Socket]
 ListenStream=/run/berth/privd-core.sock
-SocketUser=berth
-SocketMode=0600
+# The owner of a socket could put another one in its place.
+SocketGroup=berth
+SocketMode=0660
 
 [Install]
 WantedBy=sockets.target
@@ -235,10 +287,15 @@ WantedBy=sockets.target
 ### berth-privd-core.service
 [Unit]
 Description=berth privileged helper for accounts, launch files and units
+StartLimitIntervalSec=0
+Wants=berth-kvm.service
+After=berth-kvm.service
 
 [Service]
 Type=notify
 ExecStart=/opt/berth/bin/berth-privd --instance core
+# berthd asks for the state of its VMs all the time. What changes something is logged.
+LogLevelMax=info
 Environment="BERTH_MODE=system"
 Environment="BERTH_BUNDLE=/nix/store/bundle/bundle.toml"
 NoNewPrivileges=yes
@@ -258,7 +315,7 @@ LockPersonality=yes
 SystemCallArchitectures=native
 PrivateNetwork=yes
 PrivateDevices=yes
-RestrictSUIDSGID=yes
+# To remove what VMs leave in their runtime directories.
 CapabilityBoundingSet=CAP_DAC_OVERRIDE
 
 ### berth-privd-storage.socket
@@ -267,8 +324,9 @@ Description=berth privileged helper for volumes and images
 
 [Socket]
 ListenStream=/run/berth/privd-storage.sock
-SocketUser=berth
-SocketMode=0600
+# The owner of a socket could put another one in its place.
+SocketGroup=berth
+SocketMode=0660
 
 [Install]
 WantedBy=sockets.target
@@ -276,10 +334,13 @@ WantedBy=sockets.target
 ### berth-privd-storage.service
 [Unit]
 Description=berth privileged helper for volumes and images
+StartLimitIntervalSec=0
 
 [Service]
 Type=notify
 ExecStart=/opt/berth/bin/berth-privd --instance storage
+# berthd asks for the state of its VMs all the time. What changes something is logged.
+LogLevelMax=info
 Environment="BERTH_MODE=system"
 Environment="BERTH_BUNDLE=/nix/store/bundle/bundle.toml"
 NoNewPrivileges=yes
@@ -299,5 +360,15 @@ LockPersonality=yes
 SystemCallArchitectures=native
 PrivateNetwork=yes
 PrivateDevices=yes
-RestrictSUIDSGID=yes
 CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE CAP_FOWNER
+
+### tmpfiles.d/berth.conf
+d "/var/lib/berth" 0755 root root -
+d "/var/lib/berth/daemon" 0700 berth berth -
+d "/var/lib/berth/relay" 2750 berth berth-relay -
+d "/var/lib/berth/runtimes" 0755 root root -
+d "/var/lib/berth/vm" 0755 root root -
+d "/var/lib/berth/pools" 0755 root root -
+d "/run/berth" 1775 root berth -
+d "/run/berth/vm" 0755 root root -
+d "/nix/var/nix/gcroots/berth" 0755 root root -

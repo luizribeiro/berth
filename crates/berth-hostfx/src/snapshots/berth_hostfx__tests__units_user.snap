@@ -18,7 +18,7 @@ ExecStopPost=/opt/berth/bin/berth-vmctl cleanup %i
 KillMode=mixed
 # Whether to start again depends on the run strategy, which berthd knows.
 Restart=no
-Slice=berth-default-vms.slice
+Slice=berth-vms.slice
 Environment="BERTH_MODE=user"
 Environment="BERTH_INSTANCE=default"
 Environment="XDG_STATE_HOME=/home/me/.local/state"
@@ -38,8 +38,9 @@ StartLimitIntervalSec=0
 Type=notify
 ExecStart=/opt/berth/bin/berth-launch --role proxy %i
 Restart=always
+RestartPreventExitStatus=78
 RestartSec=1
-Slice=berth-default-vms.slice
+Slice=berth-vms.slice
 Environment="BERTH_MODE=user"
 Environment="BERTH_INSTANCE=default"
 Environment="XDG_STATE_HOME=/home/me/.local/state"
@@ -62,8 +63,9 @@ Type=exec
 ExecStart=/opt/berth/bin/berth-launch --role net %i
 # A VM without a NIC has nothing to run here, and the launcher exits cleanly.
 Restart=on-failure
+RestartPreventExitStatus=78
 RestartSec=1
-Slice=berth-default-vms.slice
+Slice=berth-vms.slice
 Environment="BERTH_MODE=user"
 Environment="BERTH_INSTANCE=default"
 Environment="XDG_STATE_HOME=/home/me/.local/state"
@@ -74,11 +76,6 @@ UMask=0077
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
 MemoryMax=512M
 TasksMax=16
-
-### berth-default-vms.slice
-[Unit]
-Description=Virtual machines of berth
-Before=slices.target
 
 ### berth-default-relay.service
 [Unit]

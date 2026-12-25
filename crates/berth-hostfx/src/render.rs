@@ -1,15 +1,26 @@
 //! The only source of unit text. In user mode berthd writes these files itself; in system mode the
 //! package does, and only the drop-ins of single VMs are written at run time.
 
-use std::{fmt::Write as _, path::PathBuf};
+use std::{
+    fmt::Write as _,
+    path::{Path, PathBuf},
+};
 
 use berth_privd_proto::{HostMode, RenderedLaunch};
 use berth_types::Millis;
 
 use crate::{Bundle, HostError, Paths, UnitKind, error::Context};
 
+/// The accounts of berthd and of the relay in system mode. Their groups have the same names.
+const DAEMON: &str = "berth";
+const RELAY: &str = "berth-relay";
+
 /// Given to systemd on top of what the stop ladder takes by itself.
 const STOP_MARGIN: Millis = Millis(30_000);
+
+/// berthd waits for the VMs that start with the host, but VMs that hang must not keep the API away
+/// from whoever wants to repair them.
+const AUTOSTART_PATIENCE: Millis = Millis(180_000);
 
 /// berth's own programs. They always come from the installed package, unlike those in a [`Bundle`],
 /// which stay the same for as long as a VM runs.
@@ -59,8 +70,35 @@ pub fn daemon_unit(paths: &Paths) -> String {
     }
 }
 
+/// The same for all instances of a user. A slice that is named after one lies in those of others,
+/// as `berth-a-b` does in `berth-a`, and ends with them.
+const VMS_SLICE: &str = "berth-vms.slice";
+
 pub fn relay_unit(paths: &Paths) -> String {
     format!("{}-relay.service", paths.unit_prefix())
+}
+
+/// The directories that exist before any request, as a file for systemd-tmpfiles. Only in system
+/// mode, where root has to make them.
+pub fn render_tmpfiles(paths: &Paths) -> Result<String, HostError> {
+    let mut text = String::new();
+    for (path, mode, user, group) in [
+        (paths.state().to_owned(), "0755", "root", "root"),
+        (paths.daemon(), "0700", DAEMON, DAEMON),
+        // The relay reads what berthd writes, through the group that new files inherit.
+        (paths.relay(), "2750", DAEMON, RELAY),
+        (paths.runtimes(), "0755", "root", "root"),
+        (paths.vms(), "0755", "root", "root"),
+        (paths.pools(), "0755", "root", "root"),
+        // berthd puts its own socket here. With the sticky bit it cannot replace what root made.
+        (paths.runtime().to_owned(), "1775", "root", DAEMON),
+        (paths.vm_runtimes(), "0755", "root", "root"),
+        (paths.gc_roots().to_owned(), "0755", "root", "root"),
+    ] {
+        let path = value(path.to_str())?;
+        let _ = writeln!(text, "d \"{path}\" {mode} {user} {group} -");
+    }
+    Ok(text)
 }
 
 /// What differs from VM to VM. Template units cannot express it.
@@ -104,48 +142,15 @@ impl Render<'_> {
             (UnitKind::Vmm.template(self.paths), self.vmm()?),
             (UnitKind::Proxy.template(self.paths), self.proxy()?),
             (UnitKind::Net.template(self.paths), self.net()?),
-            (self.slice(), self.slice_text()),
             (relay_unit(self.paths), self.relay()?),
             (daemon_unit(self.paths), self.daemon()?),
         ];
         if self.system {
+            units.push((VMS_SLICE.to_owned(), self.slice_text()));
+            units.push((self.name("kvm.service"), self.kvm()?));
             units.push((self.name("autostart.service"), self.autostart()?));
-            for (half, about, socket, capabilities) in [
-                (
-                    "core",
-                    "accounts, launch files and units",
-                    self.paths.privd_core_socket(),
-                    // To remove what VMs leave in their runtime directories.
-                    "CAP_DAC_OVERRIDE",
-                ),
-                (
-                    "storage",
-                    "volumes and images",
-                    self.paths.privd_storage_socket(),
-                    "CAP_CHOWN CAP_DAC_OVERRIDE CAP_FOWNER",
-                ),
-            ] {
-                let name = self.name(&format!("privd-{half}"));
-                let listen = value(socket.to_str())?;
-                units.push((
-                    format!("{name}.socket"),
-                    format!(
-                        "[Unit]\n\
-                         Description=berth privileged helper for {about}\n\
-                         \n\
-                         [Socket]\n\
-                         ListenStream={listen}\n\
-                         SocketUser=berth\n\
-                         SocketMode=0600\n\
-                         \n\
-                         [Install]\n\
-                         WantedBy=sockets.target\n"
-                    ),
-                ));
-                units.push((
-                    format!("{name}.service"),
-                    self.privd(half, about, capabilities)?,
-                ));
+            for half in [self.privd_core()?, self.privd_storage()?] {
+                units.extend(half);
             }
         }
         Ok(units)
@@ -153,10 +158,6 @@ impl Render<'_> {
 
     fn name(&self, suffix: &str) -> String {
         format!("{}-{suffix}", self.paths.unit_prefix())
-    }
-
-    fn slice(&self) -> String {
-        self.name("vms.slice")
     }
 
     fn slice_text(&self) -> String {
@@ -172,6 +173,7 @@ impl Render<'_> {
              Wants={proxy} {net}\n\
              # At power-off systemd stops the VM first, so the proxy can still ask it to shut down.\n\
              After={proxy} {net}\n\
+             {}\
              \n\
              [Service]\n\
              Type=exec\n\
@@ -182,6 +184,11 @@ impl Render<'_> {
              KillMode=mixed\n\
              # Whether to start again depends on the run strategy, which berthd knows.\n\
              Restart=no\n",
+            if self.system {
+                self.after_kvm()
+            } else {
+                String::new()
+            },
             self.exec("berth-launch", "--role vmm %i")?,
             self.exec("berth-vmctl", "bringup %i")?,
             self.exec("berth-vmctl", "stop %i")?,
@@ -209,6 +216,7 @@ impl Render<'_> {
              Type=notify\n\
              ExecStart={}\n\
              Restart=always\n\
+             {LAUNCH_REFUSED}\
              RestartSec=1\n",
             self.exec("berth-launch", "--role proxy %i")?,
         );
@@ -226,13 +234,21 @@ impl Render<'_> {
              Description=berth user-mode network of VM %i\n\
              StopWhenUnneeded=yes\n\
              StartLimitIntervalSec=0\n\
+             {}\
              \n\
              [Service]\n\
              Type=exec\n\
              ExecStart={}\n\
              # A VM without a NIC has nothing to run here, and the launcher exits cleanly.\n\
              Restart=on-failure\n\
+             {LAUNCH_REFUSED}\
              RestartSec=1\n",
+            if self.system {
+                "# passt copies the addresses and routes of the host once, when it starts.\n\
+                 After=network-online.target\n"
+            } else {
+                ""
+            },
             self.exec("berth-launch", "--role net %i")?,
         );
         text += &self.vm_common("AF_UNIX AF_INET AF_INET6 AF_NETLINK")?;
@@ -246,14 +262,15 @@ impl Render<'_> {
     /// For every process that runs, or is about to run, as a VM's account.
     fn vm_common(&self, families: &str) -> Result<String, HostError> {
         let mut text = format!(
-            "Slice={}\n{}{}",
-            self.slice(),
+            "Slice={VMS_SLICE}\n{}{}",
             self.environment(&[])?,
             hardening(families)
         );
         if self.system {
             text += SYSTEM_HARDENING;
-            text += "# The launcher uses these up before it becomes the VM's account. It also creates a\n\
+            text += "# An upgrade of the host never touches a running VM.\n\
+                     X-RestartIfChanged=false\n\
+                     # The launcher uses these up before it becomes the VM's account. It also creates a\n\
                      # directory with the setgid bit, so RestrictSUIDSGID cannot be set.\n\
                      CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE CAP_FOWNER CAP_FSETID \
                      CAP_SETGID CAP_SETUID CAP_SETPCAP\n";
@@ -281,8 +298,14 @@ impl Render<'_> {
             hardening("AF_UNIX AF_INET AF_INET6 AF_NETLINK"),
         );
         if self.system {
-            text += "User=berth-relay\nPrivateDevices=yes\nCapabilityBoundingSet=\nRestrictSUIDSGID=yes\n";
-            text += SYSTEM_HARDENING;
+            let _ = write!(
+                text,
+                "User={RELAY}\n\
+                 PrivateDevices=yes\n\
+                 CapabilityBoundingSet=\n\
+                 RestrictSUIDSGID=yes\n\
+                 {SYSTEM_HARDENING}"
+            );
         }
         Ok(text)
     }
@@ -299,21 +322,31 @@ impl Render<'_> {
              # Nothing ties a VM to this unit: VMs outlive it.\n\
              Description=berth daemon\n\
              After=network.target\n\
-             \n\
+             {}\n\
              [Service]\n\
              Type=notify\n\
              ExecStart={}\n\
              Restart=always\n\
              RestartSec=1\n\
              {}{}",
+            if self.system {
+                self.after_privd()
+            } else {
+                String::new()
+            },
             self.exec("berthd", &args)?,
             self.environment(&[bundle])?,
             hardening("AF_UNIX AF_INET AF_INET6 AF_NETLINK"),
         );
         if self.system {
-            text +=
-                "User=berth\nPrivateDevices=yes\nCapabilityBoundingSet=\nRestrictSUIDSGID=yes\n";
-            text += SYSTEM_HARDENING;
+            let _ = write!(
+                text,
+                "User={DAEMON}\n\
+                 PrivateDevices=yes\n\
+                 CapabilityBoundingSet=\n\
+                 RestrictSUIDSGID=yes\n\
+                 {SYSTEM_HARDENING}"
+            );
         }
         text += if self.system {
             "\n[Install]\nWantedBy=multi-user.target\n"
@@ -323,45 +356,138 @@ impl Render<'_> {
         Ok(text)
     }
 
-    fn autostart(&self) -> Result<String, HostError> {
+    /// A daemon that finds nobody at the sockets ends at once, which fails an upgrade.
+    fn after_privd(&self) -> String {
+        let sockets = ["core", "storage"].map(|half| self.name(&format!("privd-{half}.socket")));
+        let sockets = sockets.join(" ");
+        format!("Wants={sockets}\nAfter={sockets}\n")
+    }
+
+    fn after_kvm(&self) -> String {
+        let kvm = self.name("kvm.service");
+        format!("Wants={kvm}\nAfter={kvm}\n")
+    }
+
+    fn kvm(&self) -> Result<String, HostError> {
+        let udevadm = self.bundle.systemctl().with_file_name("udevadm");
         Ok(format!(
             "[Unit]\n\
-             Description=Start berth VMs with the host\n\
-             # Not after berthd and not after the network is up: a VM may be the network.\n\
-             After=local-fs.target\n\
+             Description=Wait until VMs can use KVM\n\
+             # Whatever udev does during the boot can keep it from the driver for minutes. Where no driver\n\
+             # fits there is nothing to wait for.\n\
+             Wants=modprobe@kvm_amd.service modprobe@kvm_intel.service\n\
+             After=modprobe@kvm_amd.service modprobe@kvm_intel.service\n\
+             ConditionPathExists=/dev/kvm\n\
              \n\
              [Service]\n\
              Type=oneshot\n\
              RemainAfterExit=yes\n\
+             # VMs may use the device only after udev has seen it.\n\
+             ExecStart={} wait --timeout=120 /dev/kvm\n\
+             {}{SYSTEM_HARDENING}",
+            exec_word(udevadm.to_str())?,
+            hardening("AF_UNIX AF_NETLINK"),
+        ))
+    }
+
+    fn autostart(&self) -> Result<String, HostError> {
+        Ok(format!(
+            "[Unit]\n\
+             Description=Start berth VMs with the host\n\
+             # Not after berthd, which a VM does not need. Networks of VMs wait for the target.\n\
+             After=local-fs.target\n\
+             # berthd starts what is still down, and all of it at once.\n\
+             Before={}\n\
+             Wants=network-online.target\n\
+             \n\
+             [Service]\n\
+             Type=oneshot\n\
+             TimeoutStartSec={}\n\
+             RemainAfterExit=yes\n\
+             # It would start VMs that somebody has stopped since the host booted.\n\
+             X-RestartIfChanged=false\n\
              ExecStart={}\n\
              {}{}{SYSTEM_HARDENING}\
              \n\
              [Install]\n\
              WantedBy=multi-user.target\n",
+            daemon_unit(self.paths),
+            seconds(AUTOSTART_PATIENCE),
             self.exec("berth-vmctl", "autostart")?,
-            self.environment(&[])?,
+            self.environment(&[("BERTH_BUNDLE", self.bundle.source().to_str())])?,
             hardening("AF_UNIX"),
         ))
     }
 
-    fn privd(&self, half: &str, about: &str, capabilities: &str) -> Result<String, HostError> {
+    fn privd_core(&self) -> Result<[(String, String); 2], HostError> {
+        self.privd(
+            "core",
+            "accounts, launch files and units",
+            &self.paths.privd_core_socket(),
+            &self.after_kvm(),
+            "# To remove what VMs leave in their runtime directories.\n\
+             CapabilityBoundingSet=CAP_DAC_OVERRIDE\n",
+        )
+    }
+
+    fn privd_storage(&self) -> Result<[(String, String); 2], HostError> {
+        self.privd(
+            "storage",
+            "volumes and images",
+            &self.paths.privd_storage_socket(),
+            "",
+            "CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE CAP_FOWNER\n",
+        )
+    }
+
+    /// The socket and the service of one half.
+    fn privd(
+        &self,
+        half: &str,
+        about: &str,
+        socket: &Path,
+        order: &str,
+        own: &str,
+    ) -> Result<[(String, String); 2], HostError> {
+        let name = self.name(&format!("privd-{half}"));
         let bundle = ("BERTH_BUNDLE", self.bundle.source().to_str());
-        Ok(format!(
+        let listen = value(socket.to_str())?;
+        let socket = format!(
             "[Unit]\n\
              Description=berth privileged helper for {about}\n\
+             \n\
+             [Socket]\n\
+             ListenStream={listen}\n\
+             # The owner of a socket could put another one in its place.\n\
+             SocketGroup={DAEMON}\n\
+             SocketMode=0660\n\
+             \n\
+             [Install]\n\
+             WantedBy=sockets.target\n"
+        );
+        let service = format!(
+            "[Unit]\n\
+             Description=berth privileged helper for {about}\n\
+             StartLimitIntervalSec=0\n\
+             {order}\
              \n\
              [Service]\n\
              Type=notify\n\
              ExecStart={}\n\
+             # berthd asks for the state of its VMs all the time. What changes something is logged.\n\
+             LogLevelMax=info\n\
              {}{}{SYSTEM_HARDENING}\
              PrivateNetwork=yes\n\
              PrivateDevices=yes\n\
-             RestrictSUIDSGID=yes\n\
-             CapabilityBoundingSet={capabilities}\n",
+             {own}",
             self.exec("berth-privd", &format!("--instance {half}"))?,
             self.environment(&[bundle])?,
             hardening("AF_UNIX"),
-        ))
+        );
+        Ok([
+            (format!("{name}.socket"), socket),
+            (format!("{name}.service"), service),
+        ])
     }
 
     fn exec(&self, program: &str, args: &str) -> Result<String, HostError> {
@@ -406,6 +532,9 @@ RestrictRealtime=yes\n\
 LockPersonality=yes\n\
 SystemCallArchitectures=native\n";
 
+/// How berth-launch ends when what it was given is wrong, so another try cannot help.
+const LAUNCH_REFUSED: &str = "RestartPreventExitStatus=78\n";
+
 /// systemd expands `%` in every setting.
 fn value(text: Option<&str>) -> Result<String, HostError> {
     let text = text
@@ -430,8 +559,6 @@ fn exec_word(text: Option<&str>) -> Result<String, HostError> {
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
-
     use super::*;
 
     #[test]

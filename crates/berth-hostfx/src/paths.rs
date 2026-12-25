@@ -253,6 +253,10 @@ impl Paths {
         self.gc_roots.join(runtime.to_string())
     }
 
+    pub(crate) fn gc_roots(&self) -> &Path {
+        &self.gc_roots
+    }
+
     pub(crate) fn vms(&self) -> PathBuf {
         self.state.join("vm")
     }

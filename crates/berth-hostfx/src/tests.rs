@@ -24,7 +24,8 @@ use tempfile::TempDir;
 use crate::{
     Bundle, Executor, MemoryUnits, Paths, Programs, StartRecord, UnitKind, accounts,
     accounts::{Chown, Owner, Ownership},
-    read_launch, read_stop_request, render_units, runtime, storage_roots, write_exit, write_start,
+    read_launch, read_stop_request, render_tmpfiles, render_units, runtime, storage_roots,
+    write_exit, write_start,
 };
 
 const IMAGE: &[u8] = b"pretend this is a disk image";
@@ -1371,6 +1372,13 @@ fn unit_files_are_as_reviewed() {
             .into_iter()
             .map(|(name, text)| format!("### {name}\n{text}\n"))
             .collect();
+        let all = match mode {
+            HostMode::User => all,
+            HostMode::System => {
+                let tmpfiles = render_tmpfiles(&paths(mode, Path::new("/"))).unwrap();
+                format!("{all}### tmpfiles.d/berth.conf\n{tmpfiles}")
+            }
+        };
         let name = format!("units_{mode:?}").to_lowercase();
         insta::assert_snapshot!(name, all.replace(&real, "/nix/store/bundle"));
     }
