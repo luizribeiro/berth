@@ -1,19 +1,17 @@
-use std::{
-    collections::VecDeque,
-    io::{self, IoSlice},
-    mem::MaybeUninit,
-    os::fd::BorrowedFd,
-    sync::Arc,
+use std::{io, sync::Arc};
+
+use berth_vmm_proto::{
+    Decoded, FrameDecoder, FrameError, HEADER_LEN, Header, Message, ToBackend, encode,
+};
+use rustix::net::{SendFlags, send};
+use tokio::{
+    io::{AsyncReadExt, Interest},
+    net::UnixStream,
 };
 
-use berth_vmm_proto::{Decoded, FrameDecoder, FrameError, MAX_FDS, Message, encode};
-use rustix::net::{SendAncillaryBuffer, SendAncillaryMessage, SendFlags, sendmsg};
-use tokio::{io::Interest, net::UnixStream};
-
-use super::fds::{Closer, ReceivedFd, Socket};
+use super::fds::{Closer, Socket};
 
 const READ_SIZE: usize = 16 << 10;
-const FDS: usize = MAX_FDS as usize;
 
 #[derive(Debug, thiserror::Error)]
 pub enum LinkError {
@@ -23,10 +21,18 @@ pub enum LinkError {
     Io(#[from] io::Error),
     #[error(transparent)]
     Frame(#[from] FrameError),
-    #[error("the peer sent more descriptors than it announced")]
-    StrayDescriptors,
-    #[error("the peer announced descriptors that it did not send")]
-    MissingDescriptors,
+}
+
+/// The first message of a client, and nothing of what follows it, which may be no message at all.
+/// `None` for one that only a newer release knows. Only for the side of the proxy, because berthd may
+/// never read from a socket like this.
+pub async fn read_first(client: &mut UnixStream) -> Result<Option<ToBackend>, LinkError> {
+    let mut header = [0; HEADER_LEN];
+    client.read_exact(&mut header).await?;
+    let header = Header::parse(header)?;
+    let mut body = vec![0; header.len as usize];
+    client.read_exact(&mut body).await?;
+    Ok(Decoded { header, body }.message()?)
 }
 
 /// Both directions of a control socket. The two ends of the protocol share it.
@@ -39,33 +45,22 @@ pub(super) fn split_with(socket: UnixStream, closer: Closer) -> (FrameReader, Fr
     let reader = FrameReader {
         socket: Arc::clone(&socket),
         decoder: FrameDecoder::default(),
-        fds: VecDeque::new(),
     };
     (reader, FrameWriter { socket })
 }
 
-/// Holds at most one frame and its descriptors, whatever the peer sends.
+/// Holds at most one frame, whatever the peer sends.
 pub struct FrameReader {
     socket: Arc<Socket>,
     decoder: FrameDecoder,
-    /// In the order they came, which is the order of their frames.
-    fds: VecDeque<ReceivedFd>,
 }
 
 impl FrameReader {
     /// Cancel safe. After an error the connection must be closed.
-    pub async fn read(&mut self) -> Result<(Decoded, Vec<ReceivedFd>), LinkError> {
+    pub async fn read(&mut self) -> Result<Decoded, LinkError> {
         loop {
             if let Some(decoded) = self.decoder.take()? {
-                let count = usize::from(decoded.header.nfds);
-                if self.fds.len() < count {
-                    return Err(LinkError::MissingDescriptors);
-                }
-                return Ok((decoded, self.fds.drain(..count).collect()));
-            }
-            // What is left can only belong to the frame that has begun.
-            if self.fds.len() > FDS || (self.decoder.is_empty() && !self.fds.is_empty()) {
-                return Err(LinkError::StrayDescriptors);
+                return Ok(decoded);
             }
             self.fill().await?;
         }
@@ -73,11 +68,11 @@ impl FrameReader {
 
     async fn fill(&mut self) -> Result<(), LinkError> {
         let mut buffer = [0; READ_SIZE];
-        let Self { socket, fds, .. } = self;
+        let socket = &self.socket;
         socket.closer().ready().await;
         let count = socket
             .stream()?
-            .async_io(Interest::READABLE, || socket.receive(&mut buffer, fds))
+            .async_io(Interest::READABLE, || socket.receive(&mut buffer))
             .await?;
         if count == 0 {
             return Err(LinkError::Closed);
@@ -93,36 +88,18 @@ pub struct FrameWriter {
 
 impl FrameWriter {
     /// Not cancel safe: a frame that was cut off breaks the connection.
-    pub async fn write(
-        &mut self,
-        message: &impl Message,
-        fds: &[BorrowedFd<'_>],
-    ) -> Result<(), LinkError> {
-        self.write_frame(&encode(message)?, fds).await
+    pub async fn write(&mut self, message: &impl Message) -> Result<(), LinkError> {
+        self.write_frame(&encode(message)?).await
     }
 
     /// For frames that were encoded before.
-    pub async fn write_frame(
-        &mut self,
-        frame: &[u8],
-        fds: &[BorrowedFd<'_>],
-    ) -> Result<(), LinkError> {
+    pub async fn write_frame(&mut self, frame: &[u8]) -> Result<(), LinkError> {
         let mut rest = frame;
         while !rest.is_empty() {
-            // The descriptors ride with the first byte.
-            let fds = if rest.len() == frame.len() { fds } else { &[] };
             let stream = self.socket.stream()?;
+            let flags = SendFlags::NOSIGNAL | SendFlags::DONTWAIT;
             let sent = stream
-                .async_io(Interest::WRITABLE, || {
-                    let mut space = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(FDS))];
-                    let mut control = SendAncillaryBuffer::new(&mut space);
-                    if !fds.is_empty() && !control.push(SendAncillaryMessage::ScmRights(fds)) {
-                        return Err(io::ErrorKind::InvalidInput.into());
-                    }
-                    let flags = SendFlags::NOSIGNAL | SendFlags::DONTWAIT;
-                    let parts = [IoSlice::new(rest)];
-                    Ok(sendmsg(stream, &parts, &mut control, flags)?)
-                })
+                .async_io(Interest::WRITABLE, || Ok(send(stream, rest, flags)?))
                 .await?;
             rest = &rest[sent..];
         }

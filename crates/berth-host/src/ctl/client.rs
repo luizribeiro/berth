@@ -7,20 +7,22 @@ use std::{
 };
 
 use berth_hostfx::{HostError, Paths, StartRecord, read_start};
-use berth_types::{Epoch, Millis, VmId};
+use berth_types::{Epoch, Incarnation, Millis, VmId};
 use berth_vmm_proto::{
     Ack, AgentCommand, BackendError, BudgetMeter, ClientRole, CloseReason, CmdId, CmdIds, Decoded,
-    EndpointHello, FromBackend, GuestBudget, GuestPolicy, GuestRefused, MAX_PENDING, PROTO,
+    EndpointHello, Fetch, FromBackend, GuestBudget, GuestPolicy, GuestRefused, MAX_PENDING, PROTO,
     StreamId, StreamKind, ToBackend, VmmCommand, VmmEvent, encode,
 };
 use tokio::{
+    io::AsyncWriteExt,
     net::UnixStream,
-    sync::{Semaphore, mpsc, oneshot},
+    sync::{OwnedSemaphorePermit, Semaphore, mpsc, oneshot},
+    task::JoinSet,
     time::{Instant, sleep, sleep_until, timeout},
 };
 
 use super::{
-    CtlStream, FrameReader, FrameWriter, LinkError, ReceivedFd,
+    CtlStream, FrameReader, FrameWriter, LinkError,
     fds::Closer,
     link,
     queue::{CtlEvents, EventQueue, Overflow, queue},
@@ -114,6 +116,29 @@ impl Target {
             closer: Closer::default(),
         }
     }
+
+    async fn connect(&self) -> io::Result<UnixStream> {
+        (self.dial)().await
+    }
+
+    /// Fetches a stream over a connection of its own. It is not known yet whether the proxy still
+    /// has it; if not, it hangs up.
+    async fn fetch(
+        &self,
+        incarnation: Incarnation,
+        what: Fetch,
+        slot: Option<OwnedSemaphorePermit>,
+    ) -> Result<CtlStream, CtlError> {
+        let fetch = async {
+            let mut stream = CtlStream::new(self.connect().await?, self.closer.clone(), slot);
+            let first = encode(&ToBackend::Fetch { incarnation, what }).map_err(LinkError::from)?;
+            stream.write_all(&first).await?;
+            Ok(stream)
+        };
+        timeout(PATIENCE, fetch)
+            .await
+            .map_err(|_| CtlError::Timeout)?
+    }
 }
 
 /// One client of a VM's control socket. Reconnects by itself, and trusts nothing that comes from
@@ -179,6 +204,7 @@ impl CtlClient {
             pending: BTreeMap::new(),
             policy: None,
             guests: Arc::new(Semaphore::new(MAX_GUESTS)),
+            coming: JoinSet::new(),
         };
         tokio::spawn(driver.run(connection));
         Ok((Self { requests, hello }, listener))
@@ -281,7 +307,7 @@ impl Connection {
     }
 
     async fn write_frame(&mut self, frame: &[u8]) -> Result<(), CtlError> {
-        match timeout(PATIENCE, self.writer.write_frame(frame, &[])).await {
+        match timeout(PATIENCE, self.writer.write_frame(frame)).await {
             Ok(result) => Ok(result?),
             Err(_) => Err(CtlError::Timeout),
         }
@@ -295,13 +321,13 @@ async fn greet(target: &Target) -> Result<Connection, CtlError> {
     };
     let handshake = async {
         let (mut reader, mut writer) =
-            link::split_with((target.dial)().await?, target.closer.clone());
+            link::split_with(target.connect().await?, target.closer.clone());
         let hello = ToBackend::Hello {
             proto: PROTO,
             client: target.role,
         };
-        writer.write(&hello, &[]).await?;
-        let (frame, _) = reader.read().await?;
+        writer.write(&hello).await?;
+        let frame = reader.read().await?;
         match frame.message().map_err(LinkError::from)? {
             Some(FromBackend::Hello(hello)) => Ok((reader, writer, hello)),
             Some(FromBackend::Closing { reason }) => Err(CtlError::Refused(reason)),
@@ -341,6 +367,8 @@ struct Driver {
     pending: BTreeMap<CmdId, Pending>,
     policy: Option<GuestPolicy>,
     guests: Arc<Semaphore>,
+    /// Connections of the guest that are being fetched.
+    coming: JoinSet<Result<CtlStream, CtlError>>,
 }
 
 struct Pending {
@@ -444,9 +472,15 @@ impl Driver {
                     }
                 },
                 frame = connection.reader.read() => {
-                    let (frame, fds) = frame?;
-                    self.receive(connection, &frame, fds)?;
+                    self.receive(connection, &frame?)?;
                 }
+                Some(guest) = self.coming.join_next() => match guest {
+                    Ok(Ok(stream)) => self.push(CtlEvent::Guest(stream), 0)?,
+                    Ok(Err(error)) => {
+                        tracing::debug!(vm = %self.target.vm, %error, "lost a guest's connection");
+                    }
+                    Err(_) => {}
+                },
                 () = until(expiry) => self.expire(),
             }
         }
@@ -527,12 +561,8 @@ impl Driver {
         connection.write_frame(&frame).await
     }
 
-    fn receive(
-        &mut self,
-        connection: &mut Connection,
-        frame: &Decoded,
-        fds: Vec<ReceivedFd>,
-    ) -> Result<(), CtlError> {
+    fn receive(&mut self, connection: &mut Connection, frame: &Decoded) -> Result<(), CtlError> {
+        let run = connection.hello.incarnation;
         let now = millis(connection.since.elapsed());
         // The size of a frame is limited to far less.
         let size = u32::try_from(frame.body.len()).unwrap_or(u32::MAX);
@@ -541,7 +571,10 @@ impl Driver {
         }
         let event = match frame.message().map_err(LinkError::from)? {
             None | Some(FromBackend::Unknown) => return Ok(()),
-            Some(FromBackend::Ack { id, result }) => return self.answer(id, result, fds),
+            Some(FromBackend::Ack { id, result }) => {
+                self.answer(run, id, result);
+                return Ok(());
+            }
             Some(FromBackend::Closing { reason }) => return Err(CtlError::Refused(reason)),
             Some(FromBackend::Event {
                 vm,
@@ -561,17 +594,21 @@ impl Driver {
                 }
                 CtlEvent::Event(event)
             }
-            Some(FromBackend::GuestRequest { .. }) => match self.guest(connection, fds)? {
-                Some(stream) => CtlEvent::Guest(stream),
-                None => return Ok(()),
-            },
+            Some(FromBackend::GuestRequest { conn }) => {
+                self.guest(run, conn);
+                return Ok(());
+            }
             Some(FromBackend::GuestRefused(refused)) if self.is_controller() => {
                 CtlEvent::Refused(refused)
             }
             Some(_) => return Err(CtlError::Protocol("a message out of place")),
         };
+        self.push(event, frame.body.len())
+    }
+
+    fn push(&self, event: CtlEvent, size: usize) -> Result<(), CtlError> {
         self.events
-            .push(event, frame.body.len())
+            .push(event, size)
             .map_err(|Overflow| CtlError::Protocol("events came faster than they were read"))
     }
 
@@ -579,58 +616,51 @@ impl Driver {
         self.target.role == ClientRole::Controller
     }
 
-    /// `None` for a connection that nobody may serve now.
-    fn guest(
-        &self,
-        connection: &Connection,
-        fds: Vec<ReceivedFd>,
-    ) -> Result<Option<CtlStream>, CtlError> {
-        let run = connection.hello.incarnation;
+    /// Leaves a connection that nobody may serve now to the proxy, which gives it up.
+    fn guest(&mut self, run: Incarnation, conn: u64) {
         let allowed = self
             .policy
             .is_some_and(|policy| policy.self_enabled && policy.incarnation == run);
         let slot = Arc::clone(&self.guests).try_acquire_owned();
-        let (true, Ok(slot), Some(fd)) = (allowed, slot, fds.into_iter().next()) else {
-            return Ok(None);
-        };
-        CtlStream::new(fd, Some(slot))
-            .map(Some)
-            .map_err(|_| CtlError::Protocol("a descriptor that is not a stream"))
+        if let (true, Ok(slot)) = (allowed, slot) {
+            let target = Arc::clone(&self.target);
+            let what = Fetch::Guest { conn };
+            (self.coming).spawn(async move { target.fetch(run, what, Some(slot)).await });
+        }
     }
 
-    fn answer(
-        &mut self,
-        id: CmdId,
-        result: Result<Ack, BackendError>,
-        fds: Vec<ReceivedFd>,
-    ) -> Result<(), CtlError> {
-        // Its caller may have given up. The descriptor closes, which tells the proxy.
+    fn answer(&mut self, run: Incarnation, id: CmdId, result: Result<Ack, BackendError>) {
+        // Its caller may have given up, and then the proxy gives up the stream.
         let Some(pending) = self.pending.remove(&id) else {
-            return Ok(());
+            return;
         };
-        let opens = matches!(pending.command, VmmCommand::OpenStream { .. });
-        let reply = match (result, fds.into_iter().next()) {
-            (Ok(Ack::Stream(_)), Some(fd)) if opens => {
-                let Ok(stream) = CtlStream::new(fd, None) else {
-                    let what = "a descriptor that is not a stream";
-                    pending.fail(BackendError::protocol(what));
-                    return Err(CtlError::Protocol(what));
-                };
-                Ok(Reply::Stream(stream))
+        let asked = match pending.command {
+            VmmCommand::OpenStream { stream, .. } => Some(stream),
+            _ => None,
+        };
+        let reply = match result {
+            Ok(Ack::Stream(stream)) if asked == Some(stream) => {
+                let target = Arc::clone(&self.target);
+                tokio::spawn(async move {
+                    let fetched = target.fetch(run, Fetch::Stream(stream), None).await;
+                    let reply = fetched.map(Reply::Stream).map_err(|error| {
+                        tracing::debug!(vm = %target.vm, %error, "cannot fetch a stream");
+                        BackendError::control_lost()
+                    });
+                    let _ = pending.reply.send(reply);
+                });
+                return;
             }
-            (Ok(Ack::Stream(_)), _) => {
-                pending.fail(BackendError::protocol("a stream for another command"));
-                return Ok(());
-            }
-            (Ok(ack), _) => Ok(Reply::Ack(ack)),
-            (Err(error), _) => Err(error),
+            Ok(Ack::Stream(_)) => Err(BackendError::protocol("a stream for another command")),
+            Ok(ack) => Ok(Reply::Ack(ack)),
+            Err(error) => Err(error),
         };
         let _ = pending.reply.send(reply);
-        Ok(())
     }
 
     /// The connection is gone. What may have happened already is not sent again.
     fn interrupt(&mut self) {
+        self.coming = JoinSet::new();
         let doubtful = self
             .pending
             .extract_if(.., |_, command| command.sent && !command.may_repeat());

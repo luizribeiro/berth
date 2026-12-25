@@ -6,7 +6,6 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     io,
     net::{SocketAddr, TcpListener},
-    os::fd::AsFd,
     sync::{
         Arc, Mutex,
         atomic::{AtomicU64, Ordering},
@@ -32,7 +31,7 @@ use berth_fleet_core::{
 };
 use berth_host::{
     FakeEffects, HostEffects,
-    ctl::{FrameReader, FrameWriter, split},
+    ctl::{FrameReader, FrameWriter, read_first, split},
 };
 use berth_hostfx::{Bundle, Paths, UnitKind, prepare_user, read_start};
 use berth_privd_proto::{
@@ -1134,7 +1133,7 @@ impl Proxy {
                 continue;
             }
             let (mut reader, mut writer) = split(socket);
-            let (hello, _) = reader.read().await.unwrap();
+            let hello = reader.read().await.unwrap();
             let hello = hello.message::<ToBackend>().unwrap();
             let Some(ToBackend::Hello { client, .. }) = hello else {
                 panic!("{hello:?}");
@@ -1153,7 +1152,7 @@ impl Proxy {
             };
             let hello = FromBackend::Hello(hello);
             // Fails for a client that left while it waited here.
-            if writer.write(&hello, &[]).await.is_ok() {
+            if writer.write(&hello).await.is_ok() {
                 return Self {
                     vm,
                     reader,
@@ -1165,7 +1164,7 @@ impl Proxy {
     }
 
     pub async fn next(&mut self) -> ToBackend {
-        let (message, _) = self.reader.read().await.unwrap();
+        let message = self.reader.read().await.unwrap();
         message.message().unwrap().unwrap()
     }
 
@@ -1181,13 +1180,23 @@ impl Proxy {
     }
 
     pub async fn send(&mut self, message: &FromBackend) {
-        self.writer.write(message, &[]).await.unwrap();
+        self.writer.write(message).await.unwrap();
     }
 
-    /// Hands over one end of a new socket and keeps the other one.
-    pub async fn hand_over(&mut self, message: &FromBackend) -> UnixStream {
-        let (own, theirs) = UnixStream::pair().unwrap();
-        self.writer.write(message, &[theirs.as_fd()]).await.unwrap();
-        own
+    /// Returns what the node fetches after this message.
+    pub async fn offer(&mut self, world: &World, message: &FromBackend) -> UnixStream {
+        self.send(message).await;
+        loop {
+            let (of, mut stream) = world.host.fake.accept_ctl().await.unwrap();
+            if of != self.vm {
+                continue;
+            }
+            let first = read_first(&mut stream).await.unwrap();
+            let Some(ToBackend::Fetch { what, .. }) = first else {
+                panic!("{first:?}");
+            };
+            assert_eq!(Some(what), message.offer());
+            return stream;
+        }
     }
 }

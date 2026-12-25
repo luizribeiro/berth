@@ -1,7 +1,6 @@
 //! One client of the control socket.
 
 use std::{
-    os::fd::{AsFd, OwnedFd},
     sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},
@@ -20,14 +19,9 @@ const WRITE_TIME: Duration = Duration::from_secs(10);
 const MAX_FRAMES: usize = 1024;
 const MAX_BYTES: usize = 4 << 20;
 
-struct Outgoing {
-    frame: Vec<u8>,
-    fds: Vec<OwnedFd>,
-}
-
 /// The connection ends when this is dropped, at once.
 pub struct Session {
-    queue: mpsc::Sender<Outgoing>,
+    queue: mpsc::Sender<Vec<u8>>,
     /// Waiting in the queue.
     bytes: Arc<AtomicUsize>,
     task: JoinHandle<()>,
@@ -57,10 +51,10 @@ impl Session {
 
     /// `false` for a client that is too slow. Its connection must be closed.
     #[must_use]
-    pub fn send(&self, frame: Vec<u8>, fds: Vec<OwnedFd>) -> bool {
+    pub fn send(&self, frame: Vec<u8>) -> bool {
         let size = frame.len();
         let waiting = self.bytes.fetch_add(size, Ordering::Relaxed);
-        waiting + size <= MAX_BYTES && self.queue.try_send(Outgoing { frame, fds }).is_ok()
+        waiting + size <= MAX_BYTES && self.queue.try_send(frame).is_ok()
     }
 
     /// Ends the connection after everything that was sent.
@@ -79,7 +73,7 @@ impl Session {
 async fn read(id: SessionId, mut reader: FrameReader, notices: &mpsc::Sender<Notice>) {
     loop {
         let message = match reader.read().await {
-            Ok((frame, _)) => frame.message(),
+            Ok(frame) => frame.message(),
             Err(error) => {
                 tracing::debug!(session = id.0, %error, "a client left");
                 return;
@@ -102,12 +96,11 @@ async fn read(id: SessionId, mut reader: FrameReader, notices: &mpsc::Sender<Not
 
 async fn write(
     mut writer: FrameWriter,
-    mut frames: mpsc::Receiver<Outgoing>,
+    mut frames: mpsc::Receiver<Vec<u8>>,
     waiting: &AtomicUsize,
 ) {
-    while let Some(Outgoing { frame, fds }) = frames.recv().await {
-        let fds: Vec<_> = fds.iter().map(AsFd::as_fd).collect();
-        let written = timeout(WRITE_TIME, writer.write_frame(&frame, &fds)).await;
+    while let Some(frame) = frames.recv().await {
+        let written = timeout(WRITE_TIME, writer.write_frame(&frame)).await;
         if !matches!(written, Ok(Ok(()))) {
             return;
         }

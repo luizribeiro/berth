@@ -3,11 +3,11 @@ use berth_types::{Epoch, Generation, Incarnation, Millis, VmId};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Ack, AgentCommand, BackendError, CloseReason, CmdId, FrameKind, GuestBudget, Message, StopMode,
+    Ack, AgentCommand, BackendError, CloseReason, CmdId, GuestBudget, Message, StopMode, StreamId,
     VmmCommand, VmmEvent, clean, wire,
 };
 
-pub const PROTO: ProtoVersion = ProtoVersion { major: 1, minor: 0 };
+pub const PROTO: ProtoVersion = ProtoVersion { major: 2, minor: 0 };
 
 /// Commands that may wait for an answer at the same time.
 pub const MAX_PENDING: usize = 64;
@@ -38,6 +38,12 @@ pub enum ToBackend {
         proto: ProtoVersion,
         client: ClientRole,
     },
+    /// In place of `Hello`: everything after this frame, in both directions, belongs to what is
+    /// fetched. The endpoint closes the connection if there is no such thing.
+    Fetch {
+        incarnation: Incarnation,
+        what: Fetch,
+    },
     /// Until this comes from the controller, nothing that a guest sends is forwarded.
     GuestPolicy(GuestPolicy),
     Cmd {
@@ -47,6 +53,20 @@ pub enum ToBackend {
         timeout: Option<Millis>,
         cmd: VmmCommand,
     },
+    #[serde(other, deserialize_with = "wire::ignored")]
+    Unknown,
+}
+
+/// What waits in the endpoint for a connection of its own. No descriptor ever travels, because its
+/// sender would keep a duplicate, with which it can change the socket under whoever reads it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(tag = "t", content = "c", rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum Fetch {
+    /// After [`Ack::Stream`].
+    Stream(StreamId),
+    /// After [`FromBackend::GuestRequest`].
+    Guest { conn: u64 },
     #[serde(other, deserialize_with = "wire::ignored")]
     Unknown,
 }
@@ -108,8 +128,7 @@ pub enum FromBackend {
         seq: u64,
         event: VmmEvent,
     },
-    /// One HTTP/1.1 connection from the guest, already filtered; its descriptor rides with the
-    /// frame. Sent with [`crate::FrameKind::GuestRequest`].
+    /// One HTTP/1.1 connection from the guest, already filtered, waits to be fetched.
     GuestRequest {
         conn: u64,
     },
@@ -188,25 +207,28 @@ pub enum Hosting {
     Unknown,
 }
 
-impl Message for ToBackend {
-    fn frame(&self) -> Option<(FrameKind, u8)> {
+impl FromBackend {
+    /// What waits to be fetched once the client has this message.
+    pub const fn offer(&self) -> Option<Fetch> {
         match self {
-            Self::Unknown => None,
-            _ => Some((FrameKind::Message, 0)),
+            Self::GuestRequest { conn } => Some(Fetch::Guest { conn: *conn }),
+            Self::Ack {
+                result: Ok(Ack::Stream(stream)),
+                ..
+            } => Some(Fetch::Stream(*stream)),
+            _ => None,
         }
     }
 }
 
+impl Message for ToBackend {
+    fn is_known(&self) -> bool {
+        *self != Self::Unknown
+    }
+}
+
 impl Message for FromBackend {
-    fn frame(&self) -> Option<(FrameKind, u8)> {
-        match self {
-            Self::Unknown => None,
-            Self::GuestRequest { .. } => Some((FrameKind::GuestRequest, 1)),
-            Self::Ack {
-                result: Ok(Ack::Stream(_)),
-                ..
-            } => Some((FrameKind::Message, 1)),
-            _ => Some((FrameKind::Message, 0)),
-        }
+    fn is_known(&self) -> bool {
+        *self != Self::Unknown
     }
 }

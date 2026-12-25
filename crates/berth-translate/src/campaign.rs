@@ -305,7 +305,7 @@ impl<T: Translate, V: Simulation<T>> Campaign<T, V> {
         let Some(session) = self.session else {
             return Ok(());
         };
-        let message = through_the_wire(message, 0)?;
+        let message = through_the_wire(message)?;
         self.step(EndpointIn::Frame(session, &message))
     }
 
@@ -365,7 +365,10 @@ impl<T: Translate, V: Simulation<T>> Campaign<T, V> {
                     self.release(*fd)?;
                     self.received = Some(*fd);
                 }
-                let frame = through_the_wire(&*frame, fds.len())?;
+                let frame = through_the_wire(&*frame)?;
+                if usize::from(frame.offer().is_some()) != fds.len() {
+                    return Err(format!("{} streams come with {frame:?}", fds.len()));
+                }
                 self.observe(frame)?;
                 Ok(None)
             }
@@ -437,14 +440,11 @@ impl<T: Translate, V: Simulation<T>> Campaign<T, V> {
     }
 }
 
-fn through_the_wire<M: Message>(message: &M, fds: usize) -> Result<M, String> {
+fn through_the_wire<M: Message>(message: &M) -> Result<M, String> {
     let mut decoder = FrameDecoder::default();
     decoder.push(&encode(message).map_err(|error| error.to_string())?);
     let decoded = decoder.take().map_err(|error| error.to_string())?;
     let decoded = decoded.ok_or("half a frame")?;
-    if usize::from(decoded.header.nfds) != fds {
-        return Err(format!("a frame with {fds} descriptors promises others"));
-    }
     let message = decoded.message().map_err(|error| error.to_string())?;
     message.ok_or_else(|| "a frame of an unknown kind".into())
 }

@@ -1,9 +1,6 @@
 use std::{
     fs, io,
-    os::{
-        fd::{AsFd, OwnedFd},
-        unix::fs::PermissionsExt,
-    },
+    os::{fd::AsFd, unix::fs::PermissionsExt},
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -12,6 +9,7 @@ use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWriteExt, copy, sink},
     net::{UnixListener, UnixStream},
+    sync::oneshot,
     time::{sleep, timeout},
 };
 
@@ -20,6 +18,8 @@ const HANDSHAKE: Duration = Duration::from_secs(3);
 /// `OK ` and a port.
 const MAX_ANSWER: usize = 32;
 const LOOK_AGAIN: Duration = Duration::from_secs(1);
+/// Longer than berthd tries to connect.
+const FETCH_TIME: Duration = Duration::from_secs(10);
 /// For the guest to take what a client sent just before it left.
 const LAST_INPUT: Duration = Duration::from_secs(5);
 
@@ -34,10 +34,22 @@ pub fn bind(path: &Path, mode: u32) -> io::Result<UnixListener> {
     Ok(listener)
 }
 
-/// One end for this process, and one to give away.
-pub fn stream_pair() -> io::Result<(UnixStream, OwnedFd)> {
-    let (ours, theirs) = UnixStream::pair()?;
-    Ok((ours, theirs.into_std()?.into()))
+/// Takes the connection over which a client fetches a stream. Without one the stream ends.
+pub type Offer = oneshot::Sender<UnixStream>;
+
+/// What waits for an [`Offer`] to be taken.
+pub struct Offered(oneshot::Receiver<UnixStream>);
+
+pub fn offer() -> (Offer, Offered) {
+    let (offer, offered) = oneshot::channel();
+    (offer, Offered(offered))
+}
+
+impl Offered {
+    /// `None` when the client does not come.
+    pub async fn fetched(self) -> Option<UnixStream> {
+        timeout(FETCH_TIME, self.0).await.ok()?.ok()
+    }
 }
 
 /// Returns when the other side has closed the socket altogether. The end of what it sends does not
@@ -107,5 +119,17 @@ impl VsockPort {
             answer.push(stream.read_u8().await?);
         }
         Ok(answer.starts_with(b"OK ") && answer.ends_with(b"\n"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn a_stream_that_nobody_fetches_ends() {
+        let (offer, offered) = offer();
+        assert!(offered.fetched().await.is_none());
+        assert!(offer.is_closed());
     }
 }

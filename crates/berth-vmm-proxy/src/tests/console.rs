@@ -1,5 +1,8 @@
-use berth_host::ctl::CtlStream;
-use berth_vmm_proto::{ErrorKind, StreamKind};
+use berth_host::ctl::{CtlStream, FrameReader, FrameWriter, split};
+use berth_vmm_proto::{
+    Ack, CmdId, ErrorKind, Fetch, FromBackend, PROTO, StreamId, StreamKind, ToBackend, VmmCommand,
+    encode,
+};
 
 use super::*;
 use crate::ring::REPLAY;
@@ -228,6 +231,87 @@ async fn what_was_typed_just_before_leaving_arrives() {
         within(serial.read_exact(&mut vec![0; typed]))
             .await
             .unwrap();
+    })
+    .await;
+}
+
+struct Raw {
+    reader: FrameReader,
+    writer: FrameWriter,
+}
+
+impl Raw {
+    async fn connect(rig: &Rig) -> Self {
+        let (reader, writer) = split(rig.host.connect_ctl(rig.vm).await.unwrap());
+        let mut raw = Self { reader, writer };
+        let hello = ToBackend::Hello {
+            proto: PROTO,
+            client: ClientRole::Controller,
+        };
+        raw.writer.write(&hello).await.unwrap();
+        raw
+    }
+
+    /// Opens a stream and leaves it where it is.
+    async fn offered(&mut self, rig: &Rig, stream: StreamId) {
+        let kind = StreamKind::Serial { port: 0, replay: 0 };
+        let cmd = ToBackend::Cmd {
+            id: CmdId(stream.0.into()),
+            vm: rig.vm,
+            timeout: None,
+            cmd: VmmCommand::OpenStream { stream, kind },
+        };
+        self.writer.write(&cmd).await.unwrap();
+        loop {
+            let frame = within(self.reader.read()).await.unwrap();
+            if let Some(FromBackend::Ack { result, .. }) = frame.message().unwrap() {
+                return assert_eq!(result, Ok(Ack::Stream(stream)));
+            }
+        }
+    }
+}
+
+/// Asks for a stream and types at once.
+async fn fetch(rig: &Rig, incarnation: Incarnation, what: Fetch, typed: &[u8]) -> UnixStream {
+    let mut stream = rig.host.connect_ctl(rig.vm).await.unwrap();
+    let first = encode(&ToBackend::Fetch { incarnation, what }).unwrap();
+    stream.write_all(&[&first, typed].concat()).await.unwrap();
+    stream
+}
+
+#[tokio::test]
+async fn a_stream_is_fetched_once_and_only_in_its_run() {
+    local(async {
+        let (mut rig, _proxy) = Rig::started().await;
+        let mut serial = rig.vmm().serial().await;
+        let mut client = Raw::connect(&rig).await;
+        client.offered(&rig, StreamId(1)).await;
+        client.offered(&rig, StreamId(2)).await;
+
+        let own = rig.incarnation();
+        let other = Incarnation::new(UnixMillis(1), [99; 10]);
+        for (run, what) in [
+            (other, Fetch::Stream(StreamId(1))),
+            (own, Fetch::Stream(StreamId(3))),
+            (own, Fetch::Guest { conn: 1 }),
+        ] {
+            let mut nothing = fetch(&rig, run, what, b"no").await;
+            // Closed, whatever comes before that.
+            let read = within(nothing.read(&mut [0; 8])).await;
+            assert!(!matches!(read, Ok(1..)), "{what:?}");
+        }
+
+        let first = Fetch::Stream(StreamId(1));
+        let mut stream = fetch(&rig, own, first, b"root\n").await;
+        assert_eq!(read_until(&mut serial, "root\n").await, "root\n");
+        serial.write_all(b"# ").await.unwrap();
+        assert_eq!(read_until(&mut stream, "# ").await, "# ");
+        let mut again = fetch(&rig, own, first, b"no").await;
+        let read = within(again.read(&mut [0; 8])).await;
+        assert!(!matches!(read, Ok(1..)));
+
+        let _second = fetch(&rig, own, Fetch::Stream(StreamId(2)), b"ls\n").await;
+        assert_eq!(read_until(&mut serial, "ls\n").await, "ls\n");
     })
     .await;
 }

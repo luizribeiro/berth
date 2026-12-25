@@ -7,11 +7,11 @@ use berth_types::{
 };
 use berth_vmm_proto::{
     Ack, AgentCommand, AgentEvent, BackendError, ClientRole, CloseReason, CmdId, CmdIds, Decoded,
-    EndpointHello, ErrorKind, FrameDecoder, FrameError, FrameKind, FromBackend, GuestBudget,
+    EndpointHello, ErrorKind, Fetch, FrameDecoder, FrameError, FrameKind, FromBackend, GuestBudget,
     GuestPolicy, GuestRefusal, GuestRefused, HEADER_LEN, Hint, Hosting, MAX_AGENT_ITEMS,
-    MAX_AGENT_TEXT, MAX_BODY, MAX_FDS, MAX_ITEMS, MAX_TEXT, Message, NativeError, Observed, PROTO,
-    PauseReason, Phase, Retry, RunState, StopCause, StopCauseKind, StopMode, StreamEnd, StreamId,
-    StreamKind, ToBackend, VmStats, VmmCommand, VmmEvent, encode,
+    MAX_AGENT_TEXT, MAX_BODY, MAX_ITEMS, MAX_TEXT, Message, NativeError, Observed, PROTO,
+    PauseReason, Phase, Retry, RunState, StopCause, StopCauseKind, StopMode, StreamId, StreamKind,
+    ToBackend, VmStats, VmmCommand, VmmEvent, encode,
 };
 use proptest::{collection::vec, prelude::*};
 use serde_json::{Value, json};
@@ -31,10 +31,10 @@ fn decode(bytes: &[u8]) -> Result<Option<Decoded>, FrameError> {
 }
 
 /// The bytes of a frame with any header.
-fn frame(kind: u8, nfds: u8, body: &Value) -> Vec<u8> {
+fn frame(kind: u8, body: &Value) -> Vec<u8> {
     let body = body.to_string();
     let mut bytes = (body.len() as u32).to_be_bytes().to_vec();
-    bytes.extend([nfds, kind, 0, 0]);
+    bytes.extend([0, kind, 0, 0]);
     bytes.extend(body.as_bytes());
     bytes
 }
@@ -97,6 +97,14 @@ fn to_backend() -> Vec<ToBackend> {
         ToBackend::Hello {
             proto: PROTO,
             client: ClientRole::Controller,
+        },
+        ToBackend::Fetch {
+            incarnation: incarnation(),
+            what: Fetch::Stream(StreamId(4)),
+        },
+        ToBackend::Fetch {
+            incarnation: incarnation(),
+            what: Fetch::Guest { conn: 3 },
         },
         ToBackend::GuestPolicy(GuestPolicy {
             incarnation: incarnation(),
@@ -162,7 +170,7 @@ fn from_backend() -> Vec<FromBackend> {
             caps: [Cap::BootUefi, Cap::Pause].into(),
         }),
         ack(Ok(Ack::Done)),
-        ack(Ok(Ack::Stream(StreamEnd::Fd { index: 0 }))),
+        ack(Ok(Ack::Stream(StreamId(4)))),
         ack(Ok(Ack::Stats(VmStats::default()))),
         ack(Err(BackendError::timeout(Phase::Stop))),
         ack(Err(BackendError::unsupported(Cap::Reset))),
@@ -219,7 +227,7 @@ fn every_message_survives_its_frame() {
 fn the_layout_is_fixed() {
     let bytes = encode(&FromBackend::GuestRequest { conn: 3 }).unwrap();
     let body = br#"{"t":"guest_request","c":{"conn":3}}"#;
-    assert_eq!(bytes[..HEADER_LEN], [0, 0, 0, body.len() as u8, 1, 1, 0, 0]);
+    assert_eq!(bytes[..HEADER_LEN], [0, 0, 0, body.len() as u8, 0, 0, 0, 0]);
     assert_eq!(&bytes[HEADER_LEN..], body);
 }
 
@@ -229,9 +237,6 @@ fn oversized_frames_are_refused_from_their_header_alone() {
     let mut header = [0; HEADER_LEN];
     header[..4].copy_from_slice(&too_long);
     assert_eq!(decode(&header), Err(FrameError::TooLarge));
-    header = [0; HEADER_LEN];
-    header[4] = MAX_FDS + 1;
-    assert_eq!(decode(&header), Err(FrameError::TooManyFds));
 
     let huge = command(VmmCommand::OpenStream {
         stream: StreamId(1),
@@ -247,27 +252,22 @@ fn oversized_frames_are_refused_from_their_header_alone() {
 }
 
 #[test]
-fn a_frame_must_carry_the_descriptors_that_its_message_promises() {
-    let request = json!({ "t": "guest_request", "c": { "conn": 3 } });
-    let closing = json!({ "t": "closing", "c": { "reason": { "t": "requested" } } });
-    for (kind, nfds, body, valid) in [
-        (1, 1, &request, true),
-        (1, 0, &request, false),
-        (0, 1, &request, false),
-        (0, 0, &closing, true),
-        (0, 2, &closing, false),
-        (1, 1, &closing, false),
-    ] {
-        let decoded = decode(&frame(kind, nfds, body)).unwrap().unwrap();
-        let message = decoded.message::<FromBackend>();
-        assert_eq!(message.is_ok(), valid, "{kind} {nfds} {body}");
-    }
+fn a_client_fetches_exactly_what_was_offered() {
+    let offers: Vec<_> = from_backend()
+        .iter()
+        .filter_map(FromBackend::offer)
+        .collect();
+    let [stream, guest] = offers[..] else {
+        panic!("{offers:?}");
+    };
+    assert_eq!(stream, Fetch::Stream(StreamId(4)));
+    assert_eq!(guest, Fetch::Guest { conn: 3 });
 }
 
 #[test]
 fn messages_of_a_newer_release_are_recognised_as_unknown() {
     let read = |body: Value| {
-        decode(&frame(0, 0, &body))
+        decode(&frame(0, &body))
             .unwrap()
             .unwrap()
             .message::<FromBackend>()
@@ -316,13 +316,13 @@ fn messages_of_a_newer_release_are_recognised_as_unknown() {
         );
     }
 
-    let decoded = decode(&frame(9, 2, &unknown)).unwrap().unwrap();
+    let decoded = decode(&frame(9, &unknown)).unwrap().unwrap();
     assert_eq!(decoded.header.kind, FrameKind::Unknown(9));
     assert_eq!(decoded.message::<FromBackend>(), Ok(None));
 
     let newer =
         json!({ "t": "cmd", "c": { "id": 7, "vm": vm(), "timeout": 5000, "cmd": unknown } });
-    let decoded = decode(&frame(0, 0, &newer)).unwrap().unwrap();
+    let decoded = decode(&frame(0, &newer)).unwrap().unwrap();
     assert_eq!(
         decoded.message::<ToBackend>(),
         Ok(Some(command(VmmCommand::Unknown)))
@@ -343,7 +343,7 @@ fn raw_vsock_never_crosses_the_control_socket() {
     );
     let mut forged = serde_json::to_value(open(StreamKind::Connect { port: 1000 })).unwrap();
     forged["c"]["cmd"]["c"]["kind"]["t"] = "vsock".into();
-    let decoded = decode(&frame(0, 0, &forged)).unwrap().unwrap();
+    let decoded = decode(&frame(0, &forged)).unwrap().unwrap();
     assert_eq!(
         decoded.message::<ToBackend>(),
         Ok(Some(open(StreamKind::Unknown)))

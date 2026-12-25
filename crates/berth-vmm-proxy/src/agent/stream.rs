@@ -24,17 +24,19 @@ use tokio::{
 };
 
 use super::wire::{Frames, WireError, send};
-use crate::sockets::{DialError, VsockPort, abandoned, drain, stream_pair};
+use crate::sockets::{DialError, Offered, VsockPort, abandoned, drain};
 
 const PIECE: usize = 16 << 10;
 /// How long berthd may take to read the last output of a command.
 const LAST_READ: Duration = Duration::from_secs(30);
 
-/// Opens an exec or connect stream. The future carries its bytes and must run until it ends.
+/// Opens an exec or connect stream. The future carries its bytes once its client comes, and must run
+/// until it ends.
 pub async fn open(
     port: &VsockPort,
     kind: StreamKind,
-) -> Result<(OwnedFd, impl Future<Output = CloseReason> + Send + 'static), BackendError> {
+    client: Offered,
+) -> Result<impl Future<Output = CloseReason> + Send + 'static, BackendError> {
     let request = match kind {
         StreamKind::Exec(request) => StreamOpen::Exec(request),
         StreamKind::Connect { port } => StreamOpen::Connect { port },
@@ -47,13 +49,14 @@ pub async fn open(
             DialError::NoGuest => "the guest's agent does not answer",
         })
     })?;
-    begin(guest, request).await
+    begin(guest, request, client).await
 }
 
 async fn begin(
     guest: UnixStream,
     request: StreamOpen,
-) -> Result<(OwnedFd, impl Future<Output = CloseReason> + Send + 'static), BackendError> {
+    client: Offered,
+) -> Result<impl Future<Output = CloseReason> + Send + 'static, BackendError> {
     let (reader, mut writer) = guest.into_split();
     let mut frames = Frames::new(reader);
     let unresponsive = |error: WireError| BackendError::guest_unresponsive(error.to_string());
@@ -76,17 +79,17 @@ async fn begin(
         }
         Err(error) => return Err(unresponsive(WireError::Broken(error.to_string()))),
     }
-    let failed = |error: io::Error| BackendError::bug(error.to_string());
-    let (host, theirs) = stream_pair().map_err(failed)?;
     let guest = Guest { frames, writer };
-    let carry = async move {
+    Ok(async move {
+        let Some(host) = client.fetched().await else {
+            return CloseReason::Requested;
+        };
         let result = match request {
             StreamOpen::Exec(_) => exec(guest, host).await,
             _ => connect(guest, host).await,
         };
         result.err().unwrap_or(CloseReason::PeerClosed)
-    };
-    Ok((theirs, carry))
+    })
 }
 
 struct Guest {
@@ -271,6 +274,7 @@ mod tests {
     use proptest::{collection::vec, prelude::*, test_runner::TestRunner};
 
     use super::*;
+    use crate::sockets::offer;
 
     fn hostile_bytes() -> impl Strategy<Value = Vec<u8>> {
         let error = AgentError {
@@ -326,16 +330,17 @@ mod tests {
             drain(&mut guest).await;
         };
         let serve = async {
-            let (theirs, carry) = match begin(ours, request).await {
-                Ok(opened) => opened,
+            let (mut host, client) = UnixStream::pair().unwrap();
+            let (offer, offered) = offer();
+            offer.send(client).unwrap();
+            let carry = match begin(ours, request, offered).await {
+                Ok(carry) => carry,
                 Err(error) => {
                     assert!(error.message.len() <= 2 * MAX_AGENT_TEXT);
                     assert!(!error.message.contains(char::is_control));
                     return;
                 }
             };
-            let host = std::os::unix::net::UnixStream::from(theirs);
-            let mut host = UnixStream::from_std(host).unwrap();
             let read = async move {
                 let mut output = Vec::new();
                 host.read_to_end(&mut output).await.unwrap();

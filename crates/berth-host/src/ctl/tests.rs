@@ -3,7 +3,7 @@ use std::{
     io::{IoSlice, Write},
     mem::MaybeUninit,
     net::{TcpListener, TcpStream},
-    os::fd::{AsFd, AsRawFd, BorrowedFd},
+    os::fd::{AsFd, BorrowedFd, OwnedFd},
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -15,13 +15,13 @@ use berth_types::{Epoch, Millis, UnixMillis, VmId};
 use berth_vmm_proto::{
     Ack, AgentCommand, BackendError, ClientRole, CloseReason, CmdId, EndpointHello, ErrorKind,
     FromBackend, GuestBudget, GuestPolicy, GuestRefusal, GuestRefused, HEADER_LEN, Hosting,
-    MAX_BODY, MAX_PENDING, PROTO, ProtoVersion, RunState, StreamEnd, StreamKind, ToBackend,
+    MAX_BODY, MAX_PENDING, PROTO, ProtoVersion, RunState, StreamId, StreamKind, ToBackend,
     VmmCommand, VmmEvent, encode,
 };
 use proptest::{collection::vec, prelude::*, test_runner::TestRunner};
 use rustix::net::{
-    RecvFlags, SendAncillaryBuffer, SendAncillaryMessage, SendFlags, recv, sendmsg,
-    sockopt::{set_socket_linger, set_socket_passcred},
+    SendAncillaryBuffer, SendAncillaryMessage, SendFlags, sendmsg,
+    sockopt::{set_socket_linger, set_socket_oobinline},
 };
 use tempfile::TempDir;
 use tokio::{
@@ -102,26 +102,48 @@ impl Stage {
     /// Takes the next connection without a word.
     async fn accept(&self) -> Proxy {
         let accepted = timeout(SOON, self.host.accept_ctl()).await.unwrap();
-        let (reader, writer) = split(accepted.unwrap().1);
-        Proxy {
-            reader,
-            writer,
-            vm: self.vm,
-            seq: 0,
-        }
+        Proxy::new(accepted.unwrap().1, self.vm)
     }
 
     async fn serve(&self) -> Proxy {
         loop {
             let mut proxy = self.accept().await;
-            let hello = proxy.read().await.unwrap();
-            assert!(matches!(hello, ToBackend::Hello { proto: PROTO, .. }));
+            match proxy.read().await {
+                Some(ToBackend::Hello { proto: PROTO, .. }) => {}
+                // Of a client that is gone.
+                Some(ToBackend::Fetch { .. }) | None => continue,
+                other => panic!("{other:?}"),
+            }
             let hello = FromBackend::Hello(self.hello());
             // Fails for a client that left while it waited here.
-            if proxy.writer.write(&hello, &[]).await.is_ok() {
+            if proxy.writer.write(&hello).await.is_ok() {
                 return proxy;
             }
         }
+    }
+
+    /// Offers a stream with this message, and returns its end once the client has fetched it.
+    async fn offer(&self, proxy: &mut Proxy, message: &FromBackend) -> UnixStream {
+        proxy.write(message).await;
+        let accepted = timeout(SOON, self.host.accept_ctl()).await.unwrap();
+        let mut stream = accepted.unwrap().1;
+        let fetched = timeout(SOON, read_first(&mut stream)).await.unwrap();
+        let fetch = ToBackend::Fetch {
+            incarnation: self.hello().incarnation,
+            what: message.offer().unwrap(),
+        };
+        assert_eq!(fetched.unwrap(), Some(fetch));
+        stream
+    }
+
+    /// Answers the next command, which has to ask for a stream.
+    async fn open(&self, proxy: &mut Proxy) -> UnixStream {
+        let (id, command) = proxy.command().await;
+        let VmmCommand::OpenStream { stream, .. } = command else {
+            panic!("{command:?}");
+        };
+        let result = Ok(Ack::Stream(stream));
+        self.offer(proxy, &FromBackend::Ack { id, result }).await
     }
 
     async fn connect(&self) -> (CtlClient, CtlEvents, Proxy) {
@@ -147,14 +169,28 @@ impl Stage {
 struct Proxy {
     reader: FrameReader,
     writer: FrameWriter,
+    /// For what no honest proxy sends.
+    raw: OwnedFd,
     vm: VmId,
     seq: u64,
 }
 
 impl Proxy {
+    fn new(socket: UnixStream, vm: VmId) -> Self {
+        let raw = socket.as_fd().try_clone_to_owned().unwrap();
+        let (reader, writer) = split(socket);
+        Self {
+            reader,
+            writer,
+            raw,
+            vm,
+            seq: 0,
+        }
+    }
+
     async fn read(&mut self) -> Option<ToBackend> {
         let frame = timeout(SOON, self.reader.read()).await.unwrap();
-        frame.ok()?.0.message().unwrap()
+        frame.ok()?.message().unwrap()
     }
 
     async fn command(&mut self) -> (CmdId, VmmCommand) {
@@ -165,11 +201,7 @@ impl Proxy {
     }
 
     async fn write(&mut self, message: &FromBackend) {
-        self.write_with(message, &[]).await;
-    }
-
-    async fn write_with(&mut self, message: &FromBackend, fds: &[BorrowedFd<'_>]) {
-        self.writer.write(message, fds).await.unwrap();
+        self.writer.write(message).await.unwrap();
     }
 
     async fn ack(&mut self, id: CmdId) {
@@ -224,25 +256,9 @@ async fn commands_events_and_streams_pass() {
 
     let kind = StreamKind::Serial { port: 0, replay: 5 };
     for _ in 0..2 {
-        let (ours, theirs) = UnixStream::pair().unwrap();
-        let answer = async {
-            let (id, command) = proxy.command().await;
-            let VmmCommand::OpenStream {
-                stream,
-                kind: asked,
-            } = command
-            else {
-                panic!("{command:?}");
-            };
-            assert_eq!(asked, kind);
-            let result = Ok(Ack::Stream(StreamEnd::Fd { index: 0 }));
-            let ack = FromBackend::Ack { id, result };
-            proxy.write_with(&ack, &[theirs.as_fd()]).await;
-            drop(theirs);
-            stream
-        };
-        let (stream, _id) = tokio::join!(client.open_stream(kind.clone()), answer);
-        let (mut stream, mut ours) = (stream.unwrap(), ours);
+        let opened = client.open_stream(kind.clone());
+        let (stream, mut ours) = tokio::join!(opened, stage.open(&mut proxy));
+        let mut stream = stream.unwrap();
         ours.write_all(b"login:").await.unwrap();
         let mut login = [0; 6];
         stream.read_exact(&mut login).await.unwrap();
@@ -365,71 +381,38 @@ async fn too_many_commands_are_refused() {
 async fn a_guest_gets_through_only_under_its_policy() {
     let stage = Stage::new().await;
     let (client, mut events, mut proxy) = stage.connect().await;
-    let request = FromBackend::GuestRequest { conn: 1 };
+    let request = |conn| FromBackend::GuestRequest { conn };
 
-    // Without a policy the connection is closed.
-    let (mut ours, theirs) = UnixStream::pair().unwrap();
-    proxy.write_with(&request, &[theirs.as_fd()]).await;
-    drop(theirs);
-    assert_eq!(ours.read(&mut [0; 8]).await.unwrap(), 0);
-
+    // Without a policy nobody fetches the connection.
+    proxy.write(&request(1)).await;
+    proxy.event(running()).await;
+    assert!(matches!(next(&mut events).await, CtlEvent::Event(_)));
     client.set_guest_policy(stage.policy()).await;
     assert!(matches!(
         proxy.read().await,
         Some(ToBackend::GuestPolicy(_))
     ));
     let mut open = Vec::new();
-    for _ in 0..32 {
-        let (_, theirs) = UnixStream::pair().unwrap();
-        proxy.write_with(&request, &[theirs.as_fd()]).await;
+    for conn in 2..34 {
+        let ours = stage.offer(&mut proxy, &request(conn)).await;
         let CtlEvent::Guest(stream) = next(&mut events).await else {
             panic!("no stream");
         };
-        open.push(stream);
+        open.push((ours, stream));
     }
-    let (mut ours, theirs) = UnixStream::pair().unwrap();
-    proxy.write_with(&request, &[theirs.as_fd()]).await;
-    drop(theirs);
-    assert_eq!(ours.read(&mut [0; 8]).await.unwrap(), 0);
+    // One too many is left alone as well.
+    proxy.write(&request(34)).await;
+    proxy.event(running()).await;
+    assert!(matches!(next(&mut events).await, CtlEvent::Event(_)));
 
     open.pop();
-    let (_ours, theirs) = UnixStream::pair().unwrap();
-    proxy.write_with(&request, &[theirs.as_fd()]).await;
+    let _ours = stage.offer(&mut proxy, &request(35)).await;
     assert!(matches!(next(&mut events).await, CtlEvent::Guest(_)));
 
     let refused = GuestRefused::new(GuestRefusal::Malformed, "GET", "/", 3);
     let message = FromBackend::GuestRefused(refused.clone());
     proxy.write(&message).await;
     assert!(matches!(next(&mut events).await, CtlEvent::Refused(got) if got == refused));
-}
-
-/// The stream shares its open file description with the proxy, which may do anything to it.
-#[tokio::test]
-async fn a_descriptor_that_turns_blocking_stalls_nobody() {
-    let stage = Stage::new().await;
-    let (client, _events, mut proxy) = stage.connect().await;
-    let (ours, theirs) = std::os::unix::net::UnixStream::pair().unwrap();
-    let answer = async {
-        let (id, _) = proxy.command().await;
-        let result = Ok(Ack::Stream(StreamEnd::Fd { index: 0 }));
-        let ack = FromBackend::Ack { id, result };
-        proxy.write_with(&ack, &[theirs.as_fd()]).await;
-    };
-    let open = client.open_stream(StreamKind::Connect { port: 1 });
-    let mut stream = tokio::join!(open, answer).0.unwrap();
-    theirs.set_nonblocking(false).unwrap();
-    let mut buffer = [0; 8];
-    // Not ready, then ready with nothing to read after the first byte.
-    for _ in 0..2 {
-        let wait = Duration::from_millis(50);
-        timeout(wait, stream.read(&mut buffer)).await.unwrap_err();
-        (&ours).write_all(b"x").unwrap();
-        assert_eq!(stream.read(&mut buffer).await.unwrap(), 1);
-    }
-    let flood = async { while stream.write_all(&[0; 4096]).await.is_ok() {} };
-    timeout(Duration::from_millis(200), flood)
-        .await
-        .unwrap_err();
 }
 
 /// How long it takes to close the last descriptor of a socket from [`lingering`].
@@ -448,19 +431,22 @@ fn lingering() -> (TcpStream, TcpStream) {
 
 /// Sends one byte with the descriptors, as many as the kernel allows.
 fn send_fds(to: impl AsFd, fds: &[BorrowedFd<'_>]) {
-    send_fds_with(to, fds, SendFlags::empty());
+    send_fds_with(to, fds, SendFlags::empty()).unwrap();
 }
 
-fn send_fds_with(to: impl AsFd, fds: &[BorrowedFd<'_>], flags: SendFlags) {
+fn send_fds_with(
+    to: impl AsFd,
+    fds: &[BorrowedFd<'_>],
+    flags: SendFlags,
+) -> rustix::io::Result<usize> {
     let mut space = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(253))];
     let mut control = SendAncillaryBuffer::new(&mut space);
     assert!(control.push(SendAncillaryMessage::ScmRights(fds)));
-    sendmsg(to, &[IoSlice::new(b"x")], &mut control, flags).unwrap();
+    sendmsg(to, &[IoSlice::new(b"x")], &mut control, flags)
 }
 
 fn stream_of(theirs: UnixStream, closer: &Closer) -> CtlStream {
-    let fd = ReceivedFd::new(theirs.into_std().unwrap().into(), closer.clone());
-    CtlStream::new(fd, None).unwrap()
+    CtlStream::new(theirs, closer.clone(), None)
 }
 
 /// The runtime of these tests has one thread, so whatever blocks it takes at least [`LINGER`].
@@ -469,27 +455,23 @@ async fn no_descriptor_stalls_the_runtime() {
     let start = Instant::now();
     let stage = Stage::new().await;
 
-    // In place of a stream.
     let (client, _events, mut proxy) = stage.connect().await;
-    let (socket, _peer) = lingering();
-    let answer = async {
-        let (id, _) = proxy.command().await;
-        let result = Ok(Ack::Stream(StreamEnd::Fd { index: 0 }));
-        let ack = FromBackend::Ack { id, result };
-        proxy.write_with(&ack, &[socket.as_fd()]).await;
-        drop(socket);
-    };
     let open = client.open_stream(StreamKind::Connect { port: 1 });
-    tokio::join!(open, answer).0.unwrap_err();
-    assert!(start.elapsed() < LINGER, "in place of a stream");
+    let (stream, ours) = tokio::join!(open, stage.open(&mut proxy));
+    let mut stream = stream.unwrap();
+    let (socket, _peer) = lingering();
+    send_fds(&ours, &[socket.as_fd()]);
+    drop(socket);
+    stream.read(&mut [0; 8]).await.unwrap_err();
+    assert!(start.elapsed() < LINGER, "on a stream that was fetched");
 
-    // Among more than a frame may have.
+    // Among as many as can be sent.
     let (ours, theirs) = UnixStream::pair().unwrap();
     let (mut reader, _writer) = split(theirs);
     let (socket, _peer) = lingering();
     send_fds(
         &ours,
-        &[&[ours.as_fd(); 200][..], &[socket.as_fd()]].concat(),
+        &[&[ours.as_fd(); 252][..], &[socket.as_fd()]].concat(),
     );
     drop(socket);
     let read = async {
@@ -521,107 +503,27 @@ async fn no_descriptor_stalls_the_runtime() {
     }
 }
 
-/// The kernel closes in the thread that reads what does not fit or what the read passes by. The proxy
-/// has a duplicate of every stream, with which it can bring that about.
+/// A read leaves out an urgent byte, and the kernel closes what came with it in the thread that reads.
+/// The proxy cannot bring that about, whatever it does to its own end.
 #[tokio::test]
-async fn options_of_a_socket_do_not_stall_the_runtime() {
+async fn an_urgent_byte_does_not_stall_the_runtime() {
     let start = Instant::now();
-
-    // The credentials come first in the buffer, before the most descriptors that can be sent.
-    let (ours, theirs) = UnixStream::pair().unwrap();
-    set_socket_passcred(&theirs, true).unwrap();
-    let mut stream = stream_of(theirs, &Closer::default());
+    let stage = Stage::new().await;
+    let (client, _events, mut proxy) = stage.connect().await;
+    let open = client.open_stream(StreamKind::Connect { port: 1 });
+    let (stream, ours) = tokio::join!(open, stage.open(&mut proxy));
+    let mut stream = stream.unwrap();
+    set_socket_oobinline(&ours, false).unwrap();
     let (socket, _peer) = lingering();
-    send_fds(
-        &ours,
-        &[&[ours.as_fd(); 252][..], &[socket.as_fd()]].concat(),
-    );
+    send_fds_with(&ours, &[socket.as_fd()], SendFlags::OOB).unwrap();
     drop(socket);
-    stream.read(&mut [0; 8]).await.unwrap_err();
-    assert!(start.elapsed() < LINGER, "after the credentials");
-
-    // An urgent byte, which a read leaves out.
-    let (ours, theirs) = UnixStream::pair().unwrap();
-    let (mut reader, _writer) = split(theirs);
-    let (socket, _peer) = lingering();
-    send_fds_with(&ours, &[socket.as_fd()], SendFlags::OOB);
-    drop(socket);
-    let _ = timeout(Duration::from_millis(100), reader.read()).await;
-    assert!(start.elapsed() < LINGER, "with an urgent byte");
-
-    // The proxy has read the urgent byte itself, so the stream looks empty and is not.
-    let (ours, theirs) = UnixStream::pair().unwrap();
-    let (socket, _peer) = lingering();
-    send_fds_with(&ours, &[socket.as_fd()], SendFlags::OOB);
-    drop(socket);
-    recv(&theirs, &mut [0_u8; 1][..], RecvFlags::OOB).unwrap();
-    drop(stream_of(theirs, &Closer::default()));
-    assert!(start.elapsed() < LINGER, "in a stream that looks empty");
-}
-
-/// `SO_PASSPIDFD`, for which rustix has no function.
-#[allow(unsafe_code)]
-fn pass_pidfd(socket: impl AsFd) {
-    unsafe extern "C" {
-        fn setsockopt(fd: i32, level: i32, name: i32, value: *const i32, len: u32) -> i32;
-    }
-    let fd = socket.as_fd().as_raw_fd();
-    // SAFETY: the value is an int that lives for the call.
-    assert_eq!(unsafe { setsockopt(fd, 1, 76, &1, 4) }, 0);
-}
-
-/// Every read of a socket with this option opens a descriptor.
-#[tokio::test]
-async fn a_descriptor_of_the_sender_is_not_left_open() {
-    let (mut ours, theirs) = UnixStream::pair().unwrap();
-    pass_pidfd(&theirs);
-    let mut stream = stream_of(theirs, &Closer::default());
-    ours.write_all(b"x").await.unwrap();
-    stream.read(&mut [0; 8]).await.unwrap_err();
-    let is_left = || {
-        let files = std::fs::read_dir("/proc/self/fd").unwrap();
-        files.flatten().any(|file| {
-            let target = std::fs::read_link(file.path()).unwrap_or_default();
-            target.to_string_lossy().contains("pidfd")
-        })
-    };
-    let closed = async {
-        while is_left() {
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
-    };
-    timeout(SOON, closed).await.unwrap();
+    let read = timeout(SOON, stream.read(&mut [0; 8])).await;
+    read.unwrap().unwrap_err();
+    assert!(start.elapsed() < LINGER);
 }
 
 fn open_files() -> usize {
     std::fs::read_dir("/proc/self/fd").unwrap().count()
-}
-
-/// While its descriptors are being closed, a proxy cannot send more.
-#[tokio::test]
-async fn descriptors_that_wait_to_be_closed_are_limited() {
-    let (ours, theirs) = UnixStream::pair().unwrap();
-    let (mut reader, _writer) = split(theirs);
-    let (socket, _peer) = lingering();
-    let frame = encode(&FromBackend::GuestRequest { conn: 1 }).unwrap();
-    let (_reader, mut writer) = split(ours);
-    let sent = async {
-        writer.write_frame(&frame, &[socket.as_fd()]).await.unwrap();
-        drop(socket);
-        let file = tempfile::tempfile().unwrap();
-        loop {
-            writer.write_frame(&frame, &[file.as_fd()]).await.unwrap();
-        }
-    };
-    let mut count = 0;
-    let read = async {
-        while reader.read().await.is_ok() {
-            count += 1;
-        }
-    };
-    let both = async { tokio::join!(read, sent) };
-    timeout(Duration::from_secs(1), both).await.unwrap_err();
-    assert!((8..100).contains(&count), "{count}");
 }
 
 /// Sends as many descriptors as fit, the first of which takes long to close. Returns what must stay
@@ -695,7 +597,6 @@ async fn hostile_proxies_are_dropped() {
     });
     let mut oversized = (MAX_BODY as u32 + 1).to_be_bytes().to_vec();
     oversized.extend([0; 4]);
-    let request = frame(&FromBackend::GuestRequest { conn: 1 });
     // Of the largest size, and from a newer release, so nothing else is wrong with it.
     let mut unknown = (MAX_BODY as u32).to_be_bytes().to_vec();
     unknown.extend([0, 9, 0, 0]);
@@ -714,23 +615,19 @@ async fn hostile_proxies_are_dropped() {
             }),
             0,
         ),
-        (
-            "no descriptor",
-            [request.clone(), request.clone()].concat(),
-            0,
-        ),
-        ("two descriptors for one", request, 2),
-        ("a descriptor for nothing", event(1), 1),
+        ("a descriptor", event(1), 1),
+        ("several descriptors", Vec::new(), 4),
         ("too many events", (1..5000).flat_map(event).collect(), 0),
         ("too many bytes", unknown.repeat(8), 0),
     ];
     let stage = Stage::new().await;
     for (name, bytes, fds) in cases {
         let (client, mut events, mut proxy) = stage.connect().await;
-        let (socket, _other) = UnixStream::pair().unwrap();
-        let fds = vec![socket.as_fd(); fds];
         // Fails when the client leaves early.
-        let _ = proxy.writer.write_frame(&bytes, &fds).await;
+        let _ = proxy.writer.write_frame(&bytes).await;
+        if fds > 0 {
+            send_fds(&proxy.raw, &vec![proxy.raw.as_fd(); fds]);
+        }
         eprintln!("{name}");
         proxy.dropped().await;
         while !matches!(next(&mut events).await, CtlEvent::Lost) {}
@@ -739,33 +636,23 @@ async fn hostile_proxies_are_dropped() {
 }
 
 #[tokio::test]
-async fn a_descriptor_must_be_a_stream() {
-    let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("listening");
-    let listener = std::os::unix::net::UnixListener::bind(path).unwrap();
-    let file = tempfile::tempfile().unwrap();
-    let datagram = std::os::unix::net::UnixDatagram::unbound().unwrap();
-    let tcp = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+async fn a_stream_that_nobody_asked_for_is_not_fetched() {
     let stage = Stage::new().await;
-    for fd in [
-        file.as_fd(),
-        datagram.as_fd(),
-        tcp.as_fd(),
-        listener.as_fd(),
-    ] {
-        let (client, events, mut proxy) = stage.connect().await;
-        let answer = async {
-            let (id, _) = proxy.command().await;
-            let result = Ok(Ack::Stream(StreamEnd::Fd { index: 0 }));
-            let ack = FromBackend::Ack { id, result };
-            proxy.write_with(&ack, &[fd]).await;
-            proxy.dropped().await;
-        };
-        let open = client.open_stream(StreamKind::Connect { port: 1 });
-        let stream = tokio::join!(open, answer).0;
-        assert_eq!(stream.unwrap_err().kind, ErrorKind::Protocol);
-        leave(client, events).await;
-    }
+    let (client, _events, mut proxy) = stage.connect().await;
+    let result = Ok(Ack::Stream(StreamId(99)));
+    let wrong = async {
+        for _ in 0..2 {
+            let (id, result) = (proxy.command().await.0, result.clone());
+            proxy.write(&FromBackend::Ack { id, result }).await;
+        }
+    };
+    let commands = async {
+        let stream = client.open_stream(StreamKind::Connect { port: 1 }).await;
+        let probe = client.command(VmmCommand::Probe, COMMAND).await;
+        (stream.unwrap_err().kind, probe.unwrap_err().kind)
+    };
+    let (kinds, ()) = tokio::join!(commands, wrong);
+    assert_eq!(kinds, (ErrorKind::Protocol, ErrorKind::Protocol));
 }
 
 #[tokio::test]
@@ -796,12 +683,7 @@ async fn connecting_fails_for_the_right_reason() {
             loop {
                 let mut proxy = stage.accept().await;
                 proxy.read().await;
-                let (socket, _) = UnixStream::pair().unwrap();
-                let fds: &[_] = match &reply {
-                    FromBackend::GuestRequest { .. } => &[socket.as_fd()],
-                    _ => &[],
-                };
-                proxy.write_with(&reply, fds).await;
+                proxy.write(&reply).await;
             }
         };
         let error = tokio::select! {
@@ -839,13 +721,7 @@ fn the_blocking_client_talks_to_a_real_socket() {
     let (hello, vm) = (stage.hello(), stage.vm);
     runtime.spawn(async move {
         let listener = tokio::net::UnixListener::bind(socket).unwrap();
-        let (reader, writer) = split(listener.accept().await.unwrap().0);
-        let mut proxy = Proxy {
-            reader,
-            writer,
-            vm,
-            seq: 0,
-        };
+        let mut proxy = Proxy::new(listener.accept().await.unwrap().0, vm);
         proxy.read().await;
         proxy.write(&FromBackend::Hello(hello)).await;
         for _ in 0..2 {
@@ -934,12 +810,12 @@ fn no_bytes_break_the_client() {
         let (client, mut events, mut proxy) = stage.connect().await;
         client.set_guest_policy(stage.policy()).await;
         proxy.read().await;
-        let (socket, _other) = UnixStream::pair().unwrap();
         // Fails when the client leaves early.
-        let _ = proxy
-            .writer
-            .write_frame(&bytes, &vec![socket.as_fd(); fds])
-            .await;
+        let _ = proxy.writer.write_frame(&bytes).await;
+        if fds > 0 {
+            let fds = vec![proxy.raw.as_fd(); fds];
+            let _ = send_fds_with(&proxy.raw, &fds, SendFlags::NOSIGNAL);
+        }
         drop(proxy);
         // A driver that panicked would end the events without this.
         let mut count = 0;

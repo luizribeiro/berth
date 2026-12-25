@@ -19,7 +19,8 @@ use crate::{
     ChannelId, CodecIn, CodecOut, In, NativeIn, NativePlanOf, Out, StreamRecipe, TimerId, Translate,
 };
 
-/// A descriptor the shell holds; the core only passes the token around.
+/// An open stream that the shell holds until its client fetches it; the core only passes the token
+/// around.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct FdToken(pub u32);
 
@@ -68,6 +69,7 @@ pub enum EndpointOut<N> {
     Frame {
         session: SessionId,
         frame: Box<FromBackend>,
+        /// What the frame offers, see [`FromBackend::offer`].
         fds: Vec<FdToken>,
     },
     /// After everything sent to it so far.

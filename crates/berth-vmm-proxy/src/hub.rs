@@ -4,12 +4,12 @@
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
     io,
-    os::fd::OwnedFd,
     sync::Arc,
     time::Duration,
 };
 
 use berth_agent_proto::{AGENT_CONTROL_PORT, AGENT_STREAM_PORT};
+use berth_host::ctl::read_first;
 use berth_hostfx::{Paths, StartRecord, daemon_uid, read_exit, read_start};
 use berth_lower::{ControlPlan, NativePlan, RuntimeView};
 use berth_translate::{
@@ -18,8 +18,8 @@ use berth_translate::{
 };
 use berth_types::{Millis, VmId};
 use berth_vmm_proto::{
-    Ack, AgentEvent, BackendError, ClientRole, CloseReason, ExitInfo, GuestPolicy, GuestRefused,
-    Hint, Hosting, StreamId, StreamKind, ToBackend, encode,
+    Ack, AgentEvent, BackendError, ClientRole, CloseReason, ExitInfo, Fetch, GuestPolicy,
+    GuestRefused, Hint, Hosting, StreamId, StreamKind, ToBackend, encode,
 };
 use rustix::process::geteuid;
 use tokio::{
@@ -38,7 +38,7 @@ use crate::{
     native::{Link, NativeEvent, NativeNotice, Target},
     ring::Ring,
     session::Session,
-    sockets::VsockPort,
+    sockets::{Offer, VsockPort, offer},
     tasks::Task,
 };
 
@@ -53,17 +53,21 @@ const LAST_WORDS: Duration = Duration::from_millis(500);
 const LAG: Duration = Duration::from_millis(100);
 /// For clients to read the last frames of a run.
 const GOODBYE: Duration = Duration::from_secs(1);
+/// For a client to say what it wants.
+const GREETING: Duration = Duration::from_secs(5);
 
 /// What the parts of the proxy tell the hub.
 pub enum Notice {
+    /// A client that this account may let in, and its first message.
+    Client(UnixStream, BTreeSet<ClientRole>, ToBackend),
     Frame(SessionId, ToBackend),
     Detached(SessionId),
     /// With the serial number of the [`Opening`].
-    Opened(StreamId, u64, Result<OwnedFd, BackendError>),
+    Opened(StreamId, u64, Result<Offer, BackendError>),
     StreamEnded(StreamId, u64, Ended),
     AgentReply(berth_translate::AgentCall, Result<Ack, BackendError>),
     Agent(AgentEvent),
-    GuestConnection(OwnedFd),
+    GuestConnection(Offer),
     GuestRefused(GuestRefused),
     Hint(Hint),
 }
@@ -95,11 +99,11 @@ enum Input<N> {
     Frame(SessionId, ToBackend),
     Detached(SessionId),
     Native(ChannelId, NativeEvent<N>),
-    Opened(StreamId, Result<OwnedFd, BackendError>),
+    Opened(StreamId, Result<Offer, BackendError>),
     StreamEnded(StreamId, Ended),
     AgentReply(berth_translate::AgentCall, Result<Ack, BackendError>),
     Agent(AgentEvent),
-    GuestConnection(OwnedFd),
+    GuestConnection(Offer),
     GuestRefused(GuestRefused),
     Hint(Hint),
     Exited(ExitInfo),
@@ -141,8 +145,10 @@ pub struct Hub<'a, T: Translate> {
     /// The control connection closed. What the VMM said before that on the other one comes first,
     /// because it may be why, and the two sockets are read in any order.
     control_closed: Option<(CloseReason, Instant)>,
-    fds: BTreeMap<FdToken, OwnedFd>,
-    /// For sessions, streams, links and descriptors.
+    /// What the endpoint has not offered to a client yet.
+    fds: BTreeMap<FdToken, Offer>,
+    offers: BTreeMap<Fetch, Offer>,
+    /// For sessions, streams, links and offers.
     serial: u64,
     exit: Exit,
     look_closer_until: Instant,
@@ -196,6 +202,7 @@ where
             links: BTreeMap::new(),
             control_closed: None,
             fds: BTreeMap::new(),
+            offers: BTreeMap::new(),
             serial: 0,
             exit: Exit::None,
             look_closer_until: Instant::now(),
@@ -408,11 +415,32 @@ where
         if roles.is_empty() {
             return tracing::warn!(uid, "refused a client");
         }
+        let notices = self.notices.clone();
+        self.tasks.spawn(async move {
+            let mut client = client;
+            // What a newer client says first is no message that this proxy could answer.
+            if let Ok(Ok(Some(first))) = timeout(GREETING, read_first(&mut client)).await {
+                let _ = notices.send(Notice::Client(client, roles, first)).await;
+            }
+        });
+    }
+
+    fn greet(&mut self, client: UnixStream, roles: BTreeSet<ClientRole>, first: ToBackend) {
+        if let ToBackend::Fetch { incarnation, what } = first {
+            // The connection closes if there is no such stream, or if it has ended.
+            if incarnation == self.start.incarnation
+                && let Some(offer) = self.offers.remove(&what)
+            {
+                let _ = offer.send(client);
+            }
+            return;
+        }
         self.serial += 1;
         let id = SessionId(self.serial);
         let session = Session::start(id, client, self.notices.clone());
         self.sessions.insert(id, session);
         self.feed(Input::Attached(id, roles));
+        self.feed(Input::Frame(id, first));
     }
 
     fn roles(&self, uid: u32) -> BTreeSet<ClientRole> {
@@ -444,6 +472,7 @@ where
 
     fn notice(&mut self, notice: Notice) {
         let input = match notice {
+            Notice::Client(client, roles, first) => return self.greet(client, roles, first),
             Notice::Frame(session, frame) => Input::Frame(session, frame),
             Notice::Detached(session) => {
                 self.sessions.remove(&session);
@@ -467,7 +496,7 @@ where
             }
             Notice::AgentReply(call, result) => Input::AgentReply(call, result),
             Notice::Agent(event) => Input::Agent(event),
-            Notice::GuestConnection(fd) => Input::GuestConnection(fd),
+            Notice::GuestConnection(offer) => Input::GuestConnection(offer),
             Notice::GuestRefused(refused) => Input::GuestRefused(refused),
             Notice::Hint(hint) => Input::Hint(hint),
         };
@@ -574,7 +603,7 @@ where
                 EndpointIn::Native(channel, event)
             }
             Input::Opened(stream, result) => {
-                EndpointIn::Opened(stream, result.map(|fd| self.keep(fd)))
+                EndpointIn::Opened(stream, result.map(|offer| self.keep(offer)))
             }
             Input::StreamEnded(stream, Ended { reason, lost }) => {
                 if lost > 0 {
@@ -588,7 +617,7 @@ where
             }
             Input::AgentReply(call, result) => EndpointIn::AgentReply(call, result),
             Input::Agent(event) => EndpointIn::Agent(event),
-            Input::GuestConnection(fd) => EndpointIn::GuestConnection(self.keep(fd)),
+            Input::GuestConnection(offer) => EndpointIn::GuestConnection(self.keep(offer)),
             Input::GuestRefused(refused) => EndpointIn::GuestRefused(refused),
             Input::Hint(hint) => EndpointIn::Hint(hint),
             Input::Exited(exit) => EndpointIn::Exited(exit),
@@ -597,11 +626,11 @@ where
         self.endpoint.handle(now, input, out);
     }
 
-    fn keep(&mut self, fd: OwnedFd) -> FdToken {
+    fn keep(&mut self, offer: Offer) -> FdToken {
         self.serial += 1;
         // They live for one step of the endpoint, so the lower half of the number is enough.
         let token = FdToken(self.serial as u32);
-        self.fds.insert(token, fd);
+        self.fds.insert(token, offer);
         token
     }
 
@@ -613,10 +642,13 @@ where
                 frame,
                 fds,
             } => {
-                let fds = fds.iter().filter_map(|fd| self.fds.remove(fd)).collect();
+                // Before the client can hear of it.
+                let offers = fds.iter().filter_map(|fd| self.fds.remove(fd));
+                self.offers.retain(|_, offer| !offer.is_closed());
+                self.offers.extend(frame.offer().into_iter().zip(offers));
                 let client = self.sessions.get(&session)?;
                 let sent = match encode(&*frame) {
-                    Ok(frame) => client.send(frame, fds),
+                    Ok(frame) => client.send(frame),
                     Err(error) => {
                         tracing::error!(%error, "a frame that cannot be sent");
                         false
@@ -673,12 +705,8 @@ where
             let error = BackendError::refused("this VM does not have that console");
             return Input::Opened(stream, Err(error));
         };
-        let (theirs, serve) = match console.attach(*replay) {
-            Ok(attached) => attached,
-            Err(error) => {
-                return Input::Opened(stream, Err(BackendError::bug(error.to_string())));
-            }
-        };
+        let (offer, offered) = offer();
+        let serve = console.attach(*replay, offered);
         let notices = self.notices.clone();
         self.start_stream(stream, async move |serial| {
             let ended = serve.await;
@@ -686,19 +714,20 @@ where
                 .send(Notice::StreamEnded(stream, serial, ended))
                 .await;
         });
-        Input::Opened(stream, Ok(theirs))
+        Input::Opened(stream, Ok(offer))
     }
 
     fn open_stream(&mut self, stream: StreamId, kind: StreamKind) {
         let port = self.vsock(AGENT_STREAM_PORT);
         let notices = self.notices.clone();
         self.start_stream(stream, async move |serial| {
+            let (offer, offered) = offer();
             let opened = match port {
-                Ok(port) => agent::open(&port, kind).await,
+                Ok(port) => agent::open(&port, kind, offered).await,
                 Err(error) => Err(error),
             };
             let (opened, carry) = match opened {
-                Ok((theirs, carry)) => (Ok(theirs), Some(carry)),
+                Ok(carry) => (Ok(offer), Some(carry)),
                 Err(error) => (Err(error), None),
             };
             let _ = notices.send(Notice::Opened(stream, serial, opened)).await;

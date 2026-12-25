@@ -6,7 +6,7 @@ use berth_caps::{Cap, CapReport, Limits, Relaxation};
 use berth_types::{Epoch, Incarnation, MiB, UnixMillis};
 use berth_vmm_proto::{
     Ack, BackendError, CloseReason, CmdId, ErrorKind, NativeError, Observed, PauseReason, Phase,
-    Retry, RunClass, RunState, StopCause, StopCauseKind, StopMode, StreamEnd, StreamId, StreamKind,
+    Retry, RunClass, RunState, StopCause, StopCauseKind, StopMode, StreamId, StreamKind,
     VmmCommand, VmmEvent,
     model::{Checker, FaultClass, GuestAction, Input, Observation, Violation, validate},
 };
@@ -160,7 +160,7 @@ fn an_ordinary_life() {
             state(RunState::Running),
             ack(4, Ack::Done),
             send(5, serial(1)),
-            ack(5, Ack::Stream(StreamEnd::Fd { index: 0 })),
+            ack(5, Ack::Stream(StreamId(1))),
             send(6, VmmCommand::Probe),
             observed(RunState::Running),
             ack(6, Ack::Done),

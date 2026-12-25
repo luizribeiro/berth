@@ -14,19 +14,17 @@ mod wire;
 
 pub use budget::{BudgetMeter, GuestBudget};
 pub use command::{
-    Ack, AgentCommand, CmdId, CmdIds, StopMode, StreamEnd, StreamId, StreamKind, VmStats,
-    VmmCommand,
+    Ack, AgentCommand, CmdId, CmdIds, StopMode, StreamId, StreamKind, VmStats, VmmCommand,
 };
 pub use error::{BackendError, ErrorKind, NativeError, Phase, Retry};
 pub use event::{AgentEvent, CloseReason, Hint, Observed, VmmEvent};
 pub use exec::{ExecDecoder, ExecFrame, ExecFrameError, MAX_EXEC_PAYLOAD, encode_exec};
 pub use frame::{
-    Decoded, FrameDecoder, FrameError, FrameKind, HEADER_LEN, Header, MAX_BODY, MAX_FDS, Message,
-    encode,
+    Decoded, FrameDecoder, FrameError, FrameKind, HEADER_LEN, Header, MAX_BODY, Message, encode,
 };
 pub use message::{
-    ClientRole, EndpointHello, FromBackend, GuestPolicy, GuestRefusal, GuestRefused, Hosting,
-    MAX_PENDING, PROTO, ProtoVersion, ToBackend,
+    ClientRole, EndpointHello, Fetch, FromBackend, GuestPolicy, GuestRefusal, GuestRefused,
+    Hosting, MAX_PENDING, PROTO, ProtoVersion, ToBackend,
 };
 pub use state::{
     ExitInfo, LaunchStage, PauseReason, RunClass, RunState, StopCause, StopCauseKind, Verdict,

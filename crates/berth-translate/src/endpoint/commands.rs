@@ -1,7 +1,7 @@
 use berth_types::{Blake3, Millis};
 use berth_vmm_proto::{
     Ack, AgentCommand, BackendError, ClientRole, CloseReason, CmdId, FromBackend, Hint,
-    MAX_PENDING, Phase, StopMode, StreamEnd, StreamId, StreamKind, Verdict, VmmCommand, VmmEvent,
+    MAX_PENDING, Phase, StopMode, StreamId, StreamKind, Verdict, VmmCommand, VmmEvent,
 };
 
 use super::{
@@ -253,7 +253,7 @@ impl<T: Translate> Endpoint<T> {
                 let Some(entry) = self.forget(key) else {
                     return out.push(EndpointOut::DropFd(fd));
                 };
-                let result = Ok(Ack::Stream(StreamEnd::Fd { index: 0 }));
+                let result = Ok(Ack::Stream(stream));
                 self.remember(key, entry.fingerprint, &result);
                 out.push(EndpointOut::Frame {
                     session: entry.session,

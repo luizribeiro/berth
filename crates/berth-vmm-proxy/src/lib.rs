@@ -1,5 +1,5 @@
 //! Stands between one VMM and berthd, as the VM's own account. Everything that the VMM or the guest
-//! writes is parsed here, and berthd gets typed frames and descriptors.
+//! writes is parsed here, and berthd gets typed frames and streams.
 
 mod agent;
 mod clock;
@@ -140,7 +140,7 @@ async fn refuse(client: UnixStream, reason: CloseReason) {
     let (mut reader, mut writer) = split(client);
     // A client that is still sending would not get the answer.
     if reader.read().await.is_ok() {
-        let _ = writer.write(&FromBackend::Closing { reason }, &[]).await;
+        let _ = writer.write(&FromBackend::Closing { reason }).await;
     }
 }
 

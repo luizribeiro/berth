@@ -175,18 +175,11 @@ pub enum Ack {
     /// The VM already was in the requested state.
     NoChange,
     BroughtUp,
-    Stream(StreamEnd),
+    /// The stream waits to be fetched, see [`crate::ToBackend::Fetch`].
+    Stream(StreamId),
     Stats(VmStats),
     #[serde(other, deserialize_with = "wire::ignored")]
     Unknown,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "t", content = "c", rename_all = "snake_case")]
-#[non_exhaustive]
-pub enum StreamEnd {
-    /// The descriptor with this index among those attached to the frame.
-    Fd { index: u8 },
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

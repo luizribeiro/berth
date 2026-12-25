@@ -16,7 +16,7 @@ use berth_spec::VmPhase;
 use berth_types::{Millis, VmId};
 use berth_vmm_proto::{
     Ack, AgentCommand, AgentEvent, ExecDecoder, FromBackend, GuestRefusal, GuestRefused, StopCause,
-    StopMode, StreamEnd, StreamKind, ToBackend, VmmCommand, VmmEvent, encode_exec,
+    StopMode, StreamKind, ToBackend, VmmCommand, VmmEvent, encode_exec,
 };
 use serde_json::json;
 use tokio::{
@@ -58,7 +58,7 @@ async fn a_guest_is_served_as_the_run_that_its_proxy_belongs_to() {
     let run = node.vm(vm).await.status.incarnation.unwrap();
 
     let guest = FromBackend::GuestRequest { conn: 1 };
-    let mut guest = proxy.hand_over(&guest).await;
+    let mut guest = proxy.offer(&world, &guest).await;
     let refused = GuestRefused::new(GuestRefusal::OverBudget, "GET", "/v1/vms?key=1", 3);
     proxy.send(&FromBackend::GuestRefused(refused)).await;
     let mut attached = node
@@ -666,18 +666,19 @@ async fn a_vmm_that_had_to_be_told_to_quit_did_not_stop_when_asked() {
 }
 
 /// Lets the proxy answer the next request for a stream.
-async fn answer_stream(proxy: &mut Proxy, expected: &StreamKind) -> UnixStream {
+async fn answer_stream(world: &World, proxy: &mut Proxy, expected: &StreamKind) -> UnixStream {
     let ToBackend::Cmd {
         id,
-        cmd: VmmCommand::OpenStream { kind, .. },
+        cmd: VmmCommand::OpenStream { stream, kind },
         ..
     } = proxy.next().await
     else {
         panic!("not a stream");
     };
     assert_eq!(&kind, expected);
-    let result = Ok(Ack::Stream(StreamEnd::Fd { index: 0 }));
-    proxy.hand_over(&FromBackend::Ack { id, result }).await
+    let result = Ok(Ack::Stream(stream));
+    let ack = FromBackend::Ack { id, result };
+    proxy.offer(world, &ack).await
 }
 
 #[tokio::test]
@@ -695,7 +696,7 @@ async fn streams_carry_what_the_guest_and_the_caller_say() {
     let kind = StreamKind::Serial { port: 0, replay: 9 };
     let (stream, mut guest) = tokio::join!(
         node.vms.stream(&permit, request),
-        answer_stream(&mut proxy, &kind)
+        answer_stream(&world, &mut proxy, &kind)
     );
     let mut stream = stream.unwrap();
     guest.write_all(b"login: ").await.unwrap();
@@ -718,7 +719,7 @@ async fn streams_carry_what_the_guest_and_the_caller_say() {
     let (stream, mut guest) = tokio::join!(
         node.vms
             .stream(&permit, StreamRequest::Connect { port: 80 }),
-        answer_stream(&mut proxy, &kind)
+        answer_stream(&world, &mut proxy, &kind)
     );
     let mut stream = stream.unwrap();
     let eof = frame(StreamChannel::Control, br#"{"t":"stdinEof"}"#);
@@ -741,7 +742,7 @@ async fn streams_carry_what_the_guest_and_the_caller_say() {
     let kind = StreamKind::Exec(exec.clone());
     let (stream, mut guest) = tokio::join!(
         node.vms.stream(&permit, StreamRequest::Exec(exec)),
-        answer_stream(&mut proxy, &kind)
+        answer_stream(&world, &mut proxy, &kind)
     );
     let mut stream = stream.unwrap();
     let large = vec![b'x'; 100 << 10];

@@ -261,8 +261,8 @@ proptest! {
             for output in out {
                 match output {
                     EndpointOut::Frame { session, frame, fds } => {
-                        let bytes = encode(&*frame).unwrap();
-                        prop_assert_eq!(usize::from(bytes[4]), fds.len());
+                        encode(&*frame).unwrap();
+                        prop_assert_eq!(usize::from(frame.offer().is_some()), fds.len());
                         for fd in fds {
                             prop_assert!(held.remove(&fd), "{:?} twice", fd);
                         }

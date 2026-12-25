@@ -4,7 +4,7 @@
 use std::{
     future::pending,
     io,
-    os::fd::{AsFd, OwnedFd},
+    os::fd::AsFd,
     path::PathBuf,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::Duration,
@@ -23,7 +23,7 @@ use tokio::{
 
 use crate::{
     ring::{PIECE, Ring},
-    sockets::{abandoned, hung_up, stream_pair},
+    sockets::{Offered, abandoned, hung_up},
 };
 
 const FIRST_RETRY: Duration = Duration::from_millis(20);
@@ -78,25 +78,30 @@ impl Console {
         (Self { shared, typed }, link)
     }
 
-    /// A stream that begins with up to `replay` bytes of the past, and what serves it.
+    /// Serves a stream that begins with up to `replay` bytes of the past, once its client comes.
     pub fn attach(
         &self,
         replay: u32,
-    ) -> io::Result<(OwnedFd, impl Future<Output = Ended> + Send + 'static)> {
-        let (ours, theirs) = stream_pair()?;
-        let state = ours.as_fd().try_clone_to_owned()?;
+        client: Offered,
+    ) -> impl Future<Output = Ended> + Send + 'static {
         let console = self.clone();
         let from = self.shared.ring().replay(replay.into());
-        let serve = async move {
-            let (reader, writer) = ours.into_split();
+        async move {
             let ended = |reason| Ended { reason, lost: 0 };
+            let Some(client) = client.fetched().await else {
+                return ended(CloseReason::Requested);
+            };
+            let state = match client.as_fd().try_clone_to_owned() {
+                Ok(state) => state,
+                Err(error) => return ended(CloseReason::Io(error.to_string())),
+            };
+            let (reader, writer) = client.into_split();
             tokio::select! {
                 ended = console.output(writer, from) => ended,
                 reason = console.input(reader) => ended(reason),
                 () = abandoned(&state, pending()) => ended(CloseReason::Requested),
             }
-        };
-        Ok((theirs, serve))
+        }
     }
 
     async fn output(&self, mut client: OwnedWriteHalf, mut at: u64) -> Ended {

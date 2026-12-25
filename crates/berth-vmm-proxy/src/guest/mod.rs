@@ -1,5 +1,5 @@
-//! The guest's way to the API. A connection carries one request, which goes to berthd over a socket of
-//! its own that the control connection hands over.
+//! The guest's way to the API. A connection carries one request, which berthd fetches over a connection
+//! of its own.
 
 mod http;
 mod websocket;
@@ -7,7 +7,7 @@ mod websocket;
 use std::{
     future::pending,
     io,
-    os::fd::{AsFd, OwnedFd},
+    os::fd::AsFd,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::Duration,
 };
@@ -29,7 +29,7 @@ use self::{
 use crate::{
     clock::Clock,
     hub::Notice,
-    sockets::{abandoned, drain, hung_up, stream_pair},
+    sockets::{abandoned, drain, hung_up, offer},
 };
 
 /// For the whole head, and for each further piece of the body.
@@ -142,8 +142,10 @@ impl Door {
         let (request, rest) = timeout(READ_TIME, self.read_head(guest)).await??;
         let _running = self.admit(&request).map_err(End::Refused)?;
 
-        let (mut berthd, theirs) = stream_pair()?;
-        self.hand_over(theirs).await?;
+        let (offer, offered) = offer();
+        let notice = Notice::GuestConnection(offer);
+        self.notices.send(notice).await.map_err(|_| End::Gone)?;
+        let mut berthd = offered.fetched().await.ok_or(End::Gone)?;
         // berthd may answer and hang up before it has read everything.
         let _ = berthd.write_all(&request.head()).await;
         if request.waits && rest.len() < request.body {
@@ -182,11 +184,6 @@ impl Door {
             let _ = timeout(FAREWELL, farewell).await;
         }
         passed
-    }
-
-    async fn hand_over(&self, stream: OwnedFd) -> Result<(), End> {
-        let notice = Notice::GuestConnection(stream);
-        self.notices.send(notice).await.map_err(|_| End::Gone)
     }
 
     /// Returns also what came after the head.

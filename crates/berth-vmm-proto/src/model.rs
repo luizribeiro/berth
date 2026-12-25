@@ -356,7 +356,7 @@ impl Checker {
             Some(known) if known != command => {
                 self.misused.insert(id);
             }
-            // Its descriptor is gone, so nobody can give the same answer again.
+            // It can be fetched only once, so nobody can give the same answer again.
             Some(VmmCommand::OpenStream { .. }) if matches!(self.replies.get(&id), Some(Ok(_))) => {
                 self.misused.insert(id);
             }

@@ -4,16 +4,15 @@ use std::{
     task::{Context, Poll, ready},
 };
 
-use rustix::net::{SendFlags, Shutdown, send, shutdown};
 use tokio::{
     io::{AsyncRead, AsyncWrite, Interest, ReadBuf},
+    net::UnixStream,
     sync::OwnedSemaphorePermit,
 };
 
-use super::fds::{ReceivedFd, Socket};
+use super::fds::{Closer, Socket};
 
-/// A socket that a proxy handed over. The proxy keeps a duplicate and can make it blocking at any
-/// time, so every call here says for itself that it must not wait.
+/// A connection to a proxy that carries a stream of the VM, and no messages.
 pub struct CtlStream {
     socket: Socket,
     /// Nothing is read before this is over.
@@ -22,25 +21,22 @@ pub struct CtlStream {
 }
 
 impl CtlStream {
-    pub(super) fn new(fd: ReceivedFd, slot: Option<OwnedSemaphorePermit>) -> io::Result<Self> {
-        Ok(Self {
-            socket: fd.into_socket()?,
+    pub(super) fn new(
+        stream: UnixStream,
+        closer: Closer,
+        slot: Option<OwnedSemaphorePermit>,
+    ) -> Self {
+        Self {
+            socket: Socket::new(stream, closer),
             pause: None,
             _slot: slot,
-        })
+        }
     }
 }
 
 impl fmt::Debug for CtlStream {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_tuple("CtlStream").field(&self.socket).finish()
-    }
-}
-
-fn finished(result: io::Result<usize>) -> Option<io::Result<usize>> {
-    match result {
-        Err(error) if error.kind() == io::ErrorKind::WouldBlock => None,
-        result => Some(result),
     }
 }
 
@@ -61,16 +57,16 @@ impl AsyncRead for CtlStream {
             let stream = self.socket.stream()?;
             ready!(stream.poll_read_ready(cx))?;
             let space = buffer.initialize_unfilled();
-            let mut fds = Vec::new();
-            let received =
-                stream.try_io(Interest::READABLE, || self.socket.receive(space, &mut fds));
-            if !fds.is_empty() {
-                // Nobody sends any here but to do harm.
-                self.socket.close();
-                return Poll::Ready(Err(io::ErrorKind::InvalidData.into()));
-            }
-            if let Some(result) = finished(received) {
-                return Poll::Ready(result.map(|count| buffer.advance(count)));
+            match stream.try_io(Interest::READABLE, || self.socket.receive(space)) {
+                Ok(count) => {
+                    buffer.advance(count);
+                    return Poll::Ready(Ok(()));
+                }
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => {}
+                Err(error) => {
+                    self.socket.close();
+                    return Poll::Ready(Err(error));
+                }
             }
         }
     }
@@ -78,30 +74,22 @@ impl AsyncRead for CtlStream {
 
 impl AsyncWrite for CtlStream {
     fn poll_write(
-        self: Pin<&mut Self>,
+        mut self: Pin<&mut Self>,
         cx: &mut Context<'_>,
         bytes: &[u8],
     ) -> Poll<io::Result<usize>> {
-        let stream = self.socket.stream()?;
-        loop {
-            ready!(stream.poll_write_ready(cx))?;
-            let flags = SendFlags::DONTWAIT | SendFlags::NOSIGNAL;
-            let sent = stream.try_io(Interest::WRITABLE, || Ok(send(stream, bytes, flags)?));
-            if let Some(result) = finished(sent) {
-                return Poll::Ready(result);
-            }
-        }
+        Pin::new(self.socket.stream_mut()?).poll_write(cx, bytes)
     }
 
-    fn poll_flush(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-        Poll::Ready(Ok(()))
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(self.socket.stream_mut()?).poll_flush(cx)
     }
 
-    fn poll_shutdown(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-        Poll::Ready(match shutdown(self.socket.stream()?, Shutdown::Write) {
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        match ready!(Pin::new(self.socket.stream_mut()?).poll_shutdown(cx)) {
             // The other side was faster.
-            Err(rustix::io::Errno::NOTCONN) => Ok(()),
-            result => result.map_err(Into::into),
-        })
+            Err(error) if error.kind() == io::ErrorKind::NotConnected => Poll::Ready(Ok(())),
+            result => Poll::Ready(result),
+        }
     }
 }

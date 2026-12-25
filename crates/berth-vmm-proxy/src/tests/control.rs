@@ -254,7 +254,7 @@ async fn a_client_that_does_not_read_is_dropped() {
         let proto = berth_vmm_proto::PROTO;
         let client = ClientRole::Controller;
         let hello = ToBackend::Hello { proto, client };
-        writer.write(&hello, &[]).await.unwrap();
+        writer.write(&hello).await.unwrap();
         let flood = async {
             for id in 0.. {
                 let cmd = ToBackend::Cmd {
@@ -263,7 +263,7 @@ async fn a_client_that_does_not_read_is_dropped() {
                     timeout: None,
                     cmd: VmmCommand::Unknown,
                 };
-                if writer.write(&cmd, &[]).await.is_err() {
+                if writer.write(&cmd).await.is_err() {
                     return;
                 }
             }

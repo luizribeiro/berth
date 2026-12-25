@@ -12,8 +12,8 @@ use berth_types::{Incarnation, Millis, UnixMillis, VmId};
 use berth_vmm_proto::{
     Ack, AgentCommand, AgentEvent, BackendError, ClientRole, CloseReason, CmdId, ErrorKind,
     ExitInfo, FromBackend, GuestBudget, GuestPolicy, GuestRefusal, GuestRefused, Hint, MAX_PENDING,
-    PROTO, Phase, ProtoVersion, Retry, RunClass, StopCause, StopCauseKind, StopMode, StreamEnd,
-    StreamId, StreamKind, ToBackend, VmmCommand, VmmEvent,
+    PROTO, Phase, ProtoVersion, Retry, RunClass, StopCause, StopCauseKind, StopMode, StreamId,
+    StreamKind, ToBackend, VmmCommand, VmmEvent,
 };
 
 type Output = EndpointOut<FakeOut>;
@@ -365,11 +365,11 @@ fn streams_are_handed_out_once_and_closed_with_their_owner() {
         }]
     ));
     let out = rig.put(EndpointIn::Opened(StreamId(1), Ok(FdToken(7))));
-    let ack = Ok(Ack::Stream(StreamEnd::Fd { index: 0 }));
+    let ack = Ok(Ack::Stream(StreamId(1)));
     assert_eq!(replies(&out), [ack]);
     assert!(matches!(&out[..], [EndpointOut::Frame { fds, .. }] if fds[..] == [FdToken(7)]));
 
-    // The descriptor is gone, so the reply cannot be repeated.
+    // It can be fetched only once, so the reply cannot be repeated.
     let id = rig.ids;
     assert!(refused(&rig.command_as(BERTHD, id, serial(1))));
     assert!(refused(&rig.command(serial(1))));
