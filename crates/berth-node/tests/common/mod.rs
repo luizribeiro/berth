@@ -40,9 +40,11 @@ use berth_privd_proto::{
     StorageRequest, UnitVerb, VolumeOp,
 };
 use berth_service::{
-    Admission, Backend, BoxRead, Clock, Deps, GuestRefusals, ImageContent, ImageSource,
-    ImportImage, KeptVolume, Late, NodeConfig, NodeIdentity, PowerOptions, PowerVerb, Services,
-    StorageService, SystemClock, VmService, VolumeBase, WorkloadService, WriteOptions,
+    Admission, Backend, BoxRead, Clock, Deps, FleetService, GuestRefusals, ImageContent,
+    ImageSource, ImportImage, KeptVolume, Late, NodeConfig, NodeIdentity, PlacementService,
+    PowerOptions, PowerVerb, Services, StorageService, SystemClock, VmService, VolumeBase,
+    WorkloadService, WriteOptions,
+    testing::{TestFleet, TestPlacement},
 };
 use berth_spec::{CloudInitSpec, ImageRef, VmPhase};
 use berth_store::{Expect, Record, Store};
@@ -303,9 +305,8 @@ impl World {
         }
     }
 
-    /// Starts berthd. The one before ends with the runtime that it ran in.
-    pub async fn boot(&self) -> Node {
-        let deps = Deps {
+    fn deps(&self) -> Deps {
+        Deps {
             store: self.store.clone(),
             host: self.host.clone(),
             clock: self.clock.clone(),
@@ -318,17 +319,39 @@ impl World {
             config: Arc::new(NodeConfig::default()),
             backend: Backend::Fake,
             late: Late::default(),
-        };
-        let fleet = berth_fleet::new(deps.clone()).await.unwrap();
+        }
+    }
+
+    /// Starts berthd. The one before ends with the runtime that it ran in.
+    pub async fn boot(&self) -> Node {
+        let deps = self.deps();
+        let own = berth_fleet::new(deps.clone()).await.unwrap();
+        self.start(deps, own.fleet, own.placement).await
+    }
+
+    /// Starts berthd in a fleet whose projects the test decides.
+    pub async fn boot_in_fleet(&self) -> (Node, Arc<TestFleet>) {
+        let deps = self.deps();
+        let fleet = TestFleet::new(&deps);
+        let placement = Arc::new(TestPlacement(deps.clone()));
+        (self.start(deps, fleet.clone(), placement).await, fleet)
+    }
+
+    async fn start(
+        &self,
+        deps: Deps,
+        fleet: Arc<dyn FleetService>,
+        placement: Arc<dyn PlacementService>,
+    ) -> Node {
         let authority = SystemAuthority::for_wiring();
         let node = berth_node::new(deps.clone(), authority).await.unwrap();
         deps.late.fill(Services {
             vms: node.vms.clone(),
             admission: node.admission.clone(),
-            placement: fleet.placement,
+            placement,
             storage: self.storage.clone(),
             access: berth_access::new(deps.clone()),
-            fleet: fleet.fleet,
+            fleet,
             workload: self.workload.clone(),
             dialer: Arc::new(MemoryTransport::default()),
         });

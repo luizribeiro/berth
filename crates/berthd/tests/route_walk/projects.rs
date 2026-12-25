@@ -156,6 +156,7 @@ async fn a_node_that_answered_takes_nothing_new() {
     world.delete_vm(&web).await;
     assert_eq!(world.asked_by_attic("close").await.body, empty);
     let closed = Some(ProblemCode::Conflict);
+    assert_eq!(refused(&world.new_vm("late").await), closed);
     assert_eq!(refused(&world.new_volume("late").await), closed);
     assert_eq!(world.asked_by_attic("open").await.body, empty);
     world.vm("web").await;

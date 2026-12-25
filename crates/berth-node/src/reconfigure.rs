@@ -400,6 +400,7 @@ impl Node {
         };
         let (operation, claim) = self.operation(&mut row, Change::from(op))?;
         let (for_store, lock) = (operation.clone(), row.lock.clone());
+        let (roster, at) = (self.deps.late.fleet()?.roster(), self.deps.clock.now());
         let now = self.deps.clock.monotonic();
         {
             let ledger = &mut self.state().ledger;
@@ -415,7 +416,7 @@ impl Node {
             let mut original = current.ok_or(StoreError::Stale)?.record;
             original.lock = lock;
             tx.put(&original, Expect::Version(stored.version))?;
-            store_new(tx, &row, &for_store)
+            store_new(tx, &roster, at, &row, &for_store)
         });
         if let Err(error) = stored.await {
             self.state().ledger.release(&vm);

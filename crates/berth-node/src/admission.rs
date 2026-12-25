@@ -10,15 +10,15 @@ use berth_auth::{
 };
 use berth_fleet_core::{
     CommitReply, NodeAdvert, OutcomeReply, QuoteReply, QuoteRequest, RESERVATION_TTL, Refusal,
-    RefusalClass, Reservation, ReserveReply, ReserveRequest, VmRecord, requirements,
+    RefusalClass, Reservation, ReserveReply, ReserveRequest, Roster, VmRecord, requirements,
 };
 use berth_node_core::{Demand, Held, LedgerError, LedgerState};
 use berth_ops::VmOp;
-use berth_service::{Admission, Ask, Needs, failpoint};
+use berth_service::{Admission, Ask, Needs, failpoint, projects::check_project};
 use berth_spec::{DiskSource, ImageRef, RunStrategy, VmSpec, spec_hash};
 use berth_store::{Expect, StoreError, Tx};
 use berth_types::{
-    Blake3, Epoch, FleetId, GiB, Labels, Millis, Name, ReservationId, VmId, VolumeRef,
+    Blake3, Epoch, FleetId, GiB, Labels, Millis, Name, ReservationId, UnixMillis, VmId, VolumeRef,
 };
 
 use crate::{
@@ -323,6 +323,12 @@ impl Node {
             let refusal = refuse(RefusalClass::Invalid, STALE_ID, Some("id"));
             return Ok(ReserveReply::Refuse(refusal));
         }
+        let (roster, now) = (self.deps.late.fleet()?.roster(), self.deps.clock.now());
+        let wanted = project.clone();
+        let check = move |tx: &Tx<'_>| check_project(tx, roster.policy(), &wanted, now);
+        if let Err(error) = self.deps.store.read(check).await {
+            return no_project(error).map(ReserveReply::Refuse);
+        }
         let is_named = |other: &VmRow| other.is_named(&project, &create.name);
         if self.rows().await?.iter().any(|row| is_named(&row.record)) {
             return Ok(ReserveReply::Conflict);
@@ -485,8 +491,28 @@ impl Node {
     }
 }
 
-/// Fails if another VM of the project has the name.
-pub fn store_new(tx: &mut Tx<'_>, row: &VmRow, operation: &OperationRow) -> Result<(), StoreError> {
+/// The refusal of a VM whose project is not there, or any other error.
+fn no_project(error: StoreError) -> Result<Refusal, Problem> {
+    let StoreError::Refused(problem) = error else {
+        return Err(error.into());
+    };
+    let class = match problem.code {
+        // Another node may have heard of the project already.
+        ProblemCode::NotFound => RefusalClass::Policy,
+        _ => RefusalClass::Invalid,
+    };
+    Ok(refuse(class, problem.detail, Some("project")))
+}
+
+/// Fails if another VM of the project has the name, or if the project takes nothing new.
+pub fn store_new(
+    tx: &mut Tx<'_>,
+    roster: &Roster,
+    now: UnixMillis,
+    row: &VmRow,
+    operation: &OperationRow,
+) -> Result<(), StoreError> {
+    check_project(tx, roster.policy(), &row.project, now)?;
     let others = tx.list::<VmRow>()?;
     if (others.iter()).any(|other| other.record.is_named(&row.project, &row.name)) {
         return Err(StoreError::Exists);
@@ -609,10 +635,11 @@ impl Admission for Handle {
         let (operation, claim) = self.0.operation(&mut row, Change::from(op))?;
         let signed = row.signed.clone();
         let for_store = operation.clone();
+        let (roster, now) = (self.deps.late.fleet()?.roster(), self.deps.clock.now());
         let stored = self
             .deps
             .store
-            .write(move |tx| store_new(tx, &row, &for_store));
+            .write(move |tx| store_new(tx, &roster, now, &row, &for_store));
         if let Err(error) = stored.await {
             self.state().ledger.release(&vm);
             return match error {
@@ -621,7 +648,7 @@ impl Admission for Handle {
                     let refusal = refuse(RefusalClass::Invalid, reason, Some("name"));
                     Ok(CommitReply::Refuse(refusal))
                 }
-                error => Err(error.into()),
+                error => no_project(error).map(CommitReply::Refuse),
             };
         }
         failpoint!("create.after_commit");

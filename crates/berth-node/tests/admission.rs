@@ -3,19 +3,20 @@
 
 mod common;
 
-use berth_api::{CreateVm, ProblemCode, Vm};
+use berth_api::{AskProject, CreateVm, ProblemCode, ProjectStep, Vm};
 use berth_auth::{
     Ceilings, ChannelPrincipal, Creator, GrantResolved, GrantSpec, Lease, Nodes, OwnerChain,
-    Policy, PolicyObject, PolicySpec, Principal, Privilege, Signed, SoftwareKey, Target,
-    WorkloadId,
+    Policy, PolicyKind, PolicyObject, PolicySpec, Principal, Privilege, ProjectSpec, Signed,
+    SoftwareKey, Target, WorkloadId,
 };
 use berth_fleet_core::{
-    CommitReply, OutcomeReply, RESERVATION_TTL, RefusalClass, Reservation, ReserveReply,
-    ReserveRequest,
+    CommitReply, OutcomeReply, RESERVATION_TTL, Refusal, RefusalClass, Reservation, ReserveReply,
+    ReserveRequest, RosterOp,
 };
 use berth_privd_proto::{CoreRequest, HostRequest, StorageRequest, VolumeOp};
-use berth_service::{Ask, DeleteOptions, Needs};
+use berth_service::{Ask, DeleteOptions, FleetService, Needs, PowerVerb, projects::close_project};
 use berth_spec::VmPhase;
+use berth_store::Tx;
 use berth_types::{
     Bytes64, GiB, Incarnation, Labels, LeaseId, MiB, Millis, UnixMillis, VmId, VmRef,
 };
@@ -280,7 +281,8 @@ fn lease(node: &Node, who: &WorkloadId, child: VmId, memory: u32) -> Signed<Leas
 #[tokio::test]
 async fn a_guest_gets_what_was_set_aside_for_it_and_no_more() {
     let world = World::new();
-    let node = world.boot().await;
+    let (node, fleet) = world.boot_in_fleet().await;
+    fleet.put("lab", &PolicySpec::Project(ProjectSpec::default()));
     let parent = node.new_id();
     let creator = node.admin().creator(&Nodes::new()).unwrap();
     let who = WorkloadId {
@@ -371,6 +373,76 @@ async fn a_guest_gets_what_was_set_aside_for_it_and_no_more() {
         vm.status.expires_at,
         Some(vm.metadata.created_at.after(Millis(60_000)))
     );
+}
+
+#[tokio::test]
+async fn a_vm_needs_a_project_that_stays() {
+    let world = World::new();
+    let (node, fleet) = world.boot_in_fleet().await;
+    let in_lab = |called| json!({ "name": called, "project": "lab", "spec": {} });
+    let refused = |refusal: Refusal, class| {
+        assert_eq!(
+            (refusal.class, refusal.field.as_deref()),
+            (class, Some("project"))
+        );
+    };
+    // Another node may have heard of the project already, so the next one is asked.
+    match node.reserve(node.new_id(), &in_lab("web")).await.unwrap() {
+        ReserveReply::Refuse(refusal) => refused(refusal, RefusalClass::Policy),
+        reply => panic!("{reply:?}"),
+    }
+    fleet.put("lab", &PolicySpec::Project(ProjectSpec::default()));
+    let web = node.begin(node.new_id(), in_lab("web")).await;
+    assert_eq!(node.finished(&web.operation).await.error, None);
+
+    let close = async || {
+        let created_at = fleet.roster().policy().projects[&name("lab")].created_at;
+        let now = node.deps.clock.now();
+        let ask = AskProject {
+            project: name("lab"),
+            created_at,
+            asked_at: now,
+            step: ProjectStep::Close,
+        };
+        let write = move |tx: &mut Tx<'_>| close_project(tx, &ask, now);
+        node.deps.store.write(write).await.unwrap();
+    };
+    // The project closes after the node promised to take the VM.
+    let late = node.new_id();
+    let reservation = match node.reserve(late, &in_lab("late")).await.unwrap() {
+        ReserveReply::Reserved(reservation) => reservation,
+        reply => panic!("{reply:?}"),
+    };
+    close().await;
+    match node.admission.commit(reservation).await.unwrap() {
+        CommitReply::Refuse(refusal) => refused(refusal, RefusalClass::Invalid),
+        reply => panic!("{reply:?}"),
+    }
+    match node.reserve(node.new_id(), &in_lab("new")).await.unwrap() {
+        ReserveReply::Refuse(refusal) => refused(refusal, RefusalClass::Invalid),
+        reply => panic!("{reply:?}"),
+    }
+    let outcome = node.admission.outcome(late).await.unwrap();
+    assert!(matches!(outcome, OutcomeReply::Unknown), "{outcome:?}");
+
+    // A copy is a new VM as well, and it is stored in a way of its own.
+    let web = id(&web.vm);
+    node.power(web, PowerVerb::Stop).await;
+    let copy = async |called| {
+        let permit = node.on_credentials("vm.clone", web).await;
+        node.vms.clone_vm(&permit, node.a_clone(called)).await
+    };
+    assert_eq!(copy("copy").await.unwrap_err().code, ProblemCode::Conflict);
+    // What is in the project already goes on.
+    node.power(web, PowerVerb::Start).await;
+    node.power(web, PowerVerb::Stop).await;
+    fleet.apply(RosterOp::DeletePolicy {
+        kind: PolicyKind::Project,
+        name: name("lab"),
+    });
+    assert_eq!(copy("copy").await.unwrap_err().code, ProblemCode::NotFound);
+    fleet.put("lab", &PolicySpec::Project(ProjectSpec::default()));
+    copy("copy").await.unwrap();
 }
 
 fn with_grant(policy: &Policy, holder: VmId, node: berth_types::NodeId) -> Policy {
