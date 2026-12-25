@@ -74,7 +74,7 @@ pub enum Command {
 
 #[derive(Debug, clap::Args)]
 pub struct About {
-    /// Needed when the name of the file does not end in `.qcow2` or `.raw`.
+    /// Needed when the name of the file does not end in `.qcow2`, `.raw` or `.iso`.
     #[arg(long, value_enum)]
     format: Option<FormatArg>,
     /// The architecture of the guest inside.
@@ -109,7 +109,7 @@ impl About {
         let path = name.split(['?', '#']).next().unwrap_or_default();
         match path.rsplit_once('.') {
             Some((_, "qcow2")) => Ok(ImageFormat::Qcow2),
-            Some((_, "raw")) => Ok(ImageFormat::Raw),
+            Some((_, "raw" | "iso")) => Ok(ImageFormat::Raw),
             _ => Err(usage(format!(
                 "say with --format qcow2 or --format raw what {name} is"
             ))),
@@ -305,6 +305,7 @@ mod tests {
             from_name("https://x.example/d.raw?v=1.qcow2"),
             Some(ImageFormat::Raw)
         );
+        assert_eq!(from_name("debian.iso"), Some(ImageFormat::Raw));
         for unclear in ["debian.img", "debian", "raw"] {
             assert_eq!(from_name(unclear), None, "{unclear}");
         }
