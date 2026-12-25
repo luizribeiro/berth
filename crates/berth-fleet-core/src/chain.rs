@@ -4,8 +4,7 @@ use berth_auth::Signed;
 use berth_types::{Blake3, Epoch, NodeId, UnixMillis};
 
 use crate::{
-    Change, Genesis, Origin, Removed, Roster, RosterError, RosterOp, Tombstone,
-    state::{State, outdated},
+    Change, Genesis, Origin, Removed, Roster, RosterError, RosterOp, Tombstone, state::State,
 };
 
 /// The signed records behind a [`Roster`], in the form in which nodes store and exchange them.
@@ -145,18 +144,23 @@ pub fn follow(chain: &ChainStore, incoming: &[Signed<Change>]) -> Result<Followe
     let Some(first) = incoming.first() else {
         return Ok(unchanged(None));
     };
-    // Its signature is checked below, against the state that it follows.
-    let first = first.peek_unverified().map_err(outdated)?;
     let known = chain.changes.len() as u64;
-    let base = (first.seq.checked_sub(1).filter(|base| *base <= known)).ok_or(
-        RosterError::OutOfOrder {
-            expected: known + 1,
-            got: first.seq,
-        },
-    )?;
-    if first.prev != chain.digest_at(base) {
-        return Err(RosterError::Fork);
-    }
+    // Its signature is checked below, against the state that it follows.
+    let base = match first.peek_unverified() {
+        Ok(first) => {
+            let base = first.seq.checked_sub(1).filter(|base| *base <= known);
+            let base = base.ok_or(RosterError::OutOfOrder {
+                expected: known + 1,
+                got: first.seq,
+            })?;
+            if first.prev != chain.digest_at(base) {
+                return Err(RosterError::Fork);
+            }
+            base
+        }
+        // One that this version cannot read is the next one, because all others are here.
+        Err(_) => known,
+    };
     let after = chain.after(base);
     let same = (after.iter().zip(incoming))
         .take_while(|(own, other)| own.digest() == other.digest())
@@ -176,27 +180,39 @@ pub fn follow(chain: &ChainStore, incoming: &[Signed<Change>]) -> Result<Followe
     let (mut verified, mut vouched) = (0, 0);
     let mut stopped = None;
     let mut opener = None;
+    // Whoever was the home once can go on signing on a branch of its own.
+    let mut is_told = dropped.is_empty();
     for change in incoming {
-        let by_authority = state.authorities.contains_key(change.claimed_key());
+        // An authority that signs a change has seen the ones before it. What a buried home signed
+        // after the last such change has nobody else's word for it.
+        let has_word = state.authorities.contains_key(change.claimed_key())
+            || !state.is_buried(&state.home, chain.roster.buried());
         if let Err(error) = state.advance(change) {
-            stopped = Some(error);
+            is_told |= ours.authorities.contains_key(change.claimed_key());
+            stopped = Some(if has_word {
+                error
+            } else {
+                RosterError::NotAllowed
+            });
             break;
         }
         verified += 1;
         if state.opening == state.head {
             opener.get_or_insert(change.claimed_key());
         }
-        // An authority that signs a change has seen the ones before it. What a buried home signed
-        // after the last such change has nobody else's word for it.
-        if by_authority || !state.is_buried(&state.home, chain.roster.buried()) {
+        if has_word {
             vouched = verified;
         }
     }
     if vouched < verified {
         stopped.get_or_insert(RosterError::NotAllowed);
     }
+    let left_aside = |stopped| match stopped {
+        Some(RosterError::Outdated) if !is_told => unchanged(Some(RosterError::Fork)),
+        stopped => unchanged(stopped),
+    };
     if vouched == 0 {
-        return Ok(unchanged(stopped));
+        return Ok(left_aside(stopped));
     }
     let changes = [kept, &incoming[..vouched]].concat();
     if vouched < incoming.len() {
@@ -212,7 +228,7 @@ pub fn follow(chain: &ChainStore, incoming: &[Signed<Change>]) -> Result<Followe
             other => other.is_gt(),
         };
         if !wins {
-            return Ok(unchanged(stopped));
+            return Ok(left_aside(stopped));
         }
     }
     Ok(Followed {
@@ -236,7 +252,7 @@ mod tests {
 
     use super::*;
     use crate::testing::{
-        ATTIC, CELLAR, CI, HOME, Lab, NOW, ROOT, name, node, public, put_user, sign,
+        ATTIC, CELLAR, CI, HOME, Lab, NOW, ROOT, name, newer, node, public, put_user, sign,
     };
 
     fn ci() -> SignerId {
@@ -371,6 +387,47 @@ mod tests {
         assert_eq!(followed.added, 1);
         assert_eq!(followed.stopped, Some(RosterError::NotAllowed));
         assert!(same(&followed.chain, &lab.0));
+    }
+
+    #[test]
+    fn a_change_that_nobody_here_can_read_is_no_mistake_of_the_sender() {
+        let mut lab = Lab::new();
+        let newer = |lab: &Lab, by| newer(by, lab.change(put_user("carol")));
+        for by in [HOME, ROOT] {
+            let last = [newer(&lab, by)];
+            for incoming in [last.to_vec(), [lab.0.changes(), &last].concat()] {
+                let followed = follow(&lab.0, &incoming).unwrap();
+                assert_eq!(followed.stopped, Some(RosterError::Outdated));
+                assert!(same(&followed.chain, &lab.0));
+            }
+        }
+        let mut bent = newer(&lab, HOME).to_token().into_bytes();
+        let last = bent.len() - 2;
+        bent[last] = if bent[last] == b'A' { b'B' } else { b'A' };
+        let bent = Signed::from_token(&String::from_utf8(bent).unwrap()).unwrap();
+        let stopped = |lab: &Lab, last| follow(&lab.0, &[last]).unwrap().stopped.unwrap();
+        assert!(matches!(stopped(&lab, bent), RosterError::Signature(_)));
+        let stranger = newer(&lab, ATTIC);
+        assert_eq!(stopped(&lab, stranger), RosterError::NotAllowed);
+
+        // A home that was replaced convinces nobody, wherever its branch begins.
+        let seq = lab.roster().head().1;
+        let after = moved(&lab, ATTIC, seq);
+        let mut old = lab.clone();
+        for _ in 0..2 {
+            let branch = [old.0.changes(), &[newer(&old, HOME)]].concat();
+            let followed = follow(&after.0, &branch).unwrap();
+            assert_eq!(followed.stopped, Some(RosterError::Fork));
+            old.push(HOME, put_user("mallory"));
+        }
+        let branch = [after.0.changes(), &[newer(&after, ATTIC)]].concat();
+        let followed = follow(&lab.0, &branch).unwrap();
+        let outdated = Some(RosterError::Outdated);
+        assert_eq!((followed.added, followed.stopped), (1, outdated));
+
+        lab.bury(Removed::Node(node(HOME)));
+        let last = newer(&lab, HOME);
+        assert_eq!(stopped(&lab, last), RosterError::NotAllowed);
     }
 
     #[test]

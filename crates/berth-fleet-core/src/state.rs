@@ -794,8 +794,8 @@ mod tests {
         InviteAccept, KeyBinding, Origin, Roster,
         testing::{
             ALICE, ATTIC, BOB, CELLAR, CI, HOME, LATER, Lab, NOBODY, NOW, ROOT, accept_node,
-            add_key, device, device_spec, invite, name, node, node_invite, public, put, record,
-            sign, token, token_spec,
+            add_key, device, device_spec, invite, name, newer, node, node_invite, public, put,
+            record, sign, token, token_spec,
         },
     };
 
@@ -1572,30 +1572,8 @@ mod tests {
 
     #[test]
     fn a_change_from_a_newer_version_is_told_from_a_bad_one() {
-        #[derive(Debug, serde::Serialize, serde::Deserialize)]
-        struct Newer {
-            fleet: FleetId,
-            epoch: Epoch,
-            seq: u64,
-            prev: Blake3,
-            at: UnixMillis,
-            op: u32,
-        }
-        impl berth_auth::SignedPayload for Newer {
-            const DOMAIN: &'static str = <Change as berth_auth::SignedPayload>::DOMAIN;
-            const MAX_LEN: usize = <Change as berth_auth::SignedPayload>::MAX_LEN;
-        }
         let lab = Lab::new();
-        let now = lab.change(a_role());
-        let newer = Newer {
-            fleet: now.fleet,
-            epoch: now.epoch,
-            seq: now.seq,
-            prev: now.prev,
-            at: now.at,
-            op: 99,
-        };
-        let from = |by: u8| Signed::from_token(&sign(by, &newer).to_token()).unwrap();
+        let from = |by| newer(by, lab.change(a_role()));
         let mut roster = lab.roster().clone();
         assert_eq!(roster.apply(&from(HOME)), Err(RosterError::Outdated));
         assert_eq!(roster.apply(&from(NOBODY)), Err(RosterError::NotAllowed));

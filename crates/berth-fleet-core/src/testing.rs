@@ -10,6 +10,7 @@ use berth_caps::{Cap, Limits, Offer};
 use berth_types::{
     Arch, Blake3, Epoch, FleetId, Labels, MiB, Name, NodeId, ReservationId, UnixMillis, VmId,
 };
+use serde::{Deserialize, Serialize};
 
 use crate::{
     Assurance, ChainStore, Change, Genesis, InviteAccept, InviteGrant, InviteKind, KeyBinding,
@@ -46,6 +47,19 @@ pub fn public(n: u8) -> PublicKey {
 
 pub fn sign<T: SignedPayload>(by: u8, payload: &T) -> Signed<T> {
     Signed::sign(payload, &key(by)).unwrap()
+}
+
+/// A change with a field that only a later version knows.
+#[derive(Serialize, Deserialize)]
+struct Newer(Change, u8);
+
+impl SignedPayload for Newer {
+    const DOMAIN: &'static str = Change::DOMAIN;
+    const MAX_LEN: usize = Change::MAX_LEN;
+}
+
+pub fn newer(by: u8, change: Change) -> Signed<Change> {
+    Signed::from_token(&sign(by, &Newer(change, 1)).to_token()).unwrap()
 }
 
 pub fn name(text: &str) -> Name {
