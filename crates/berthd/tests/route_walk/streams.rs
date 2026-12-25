@@ -139,14 +139,14 @@ async fn a_revoked_device_loses_what_it_has_open() {
     assert!(matches!(&ended, StreamError::Ended(_)), "{ended:?}");
 }
 
-/// Only a command can be controlled, and what the guest says is not for the client to send.
+/// A console has nothing to control, and what the guest says is not for the client to send.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_client_sends_only_what_the_stream_takes() {
     let world = World::new().await;
     let web = world.vm("web").await;
     for (spec, channel, taken) in [
         (ops::VM_CONSOLE.spec, StreamChannel::Control, false),
-        (ops::VM_CONNECT.spec, StreamChannel::Control, false),
+        (ops::VM_CONNECT.spec, StreamChannel::Control, true),
         (ops::VM_EXEC.spec, StreamChannel::Control, true),
         (ops::VM_CONSOLE.spec, StreamChannel::Stdout, false),
         (ops::VM_EXEC.spec, StreamChannel::Stderr, false),

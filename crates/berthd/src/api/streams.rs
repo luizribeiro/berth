@@ -70,7 +70,8 @@ async fn open(call: Call, request: StreamRequest) -> Result<Reply, Problem> {
         None => call.permit(target, Also::NOTHING).await?,
     };
     let (reply, io) = call.accept_stream()?;
-    let takes_control = matches!(request, StreamRequest::Exec(_));
+    // Whoever connects to a port may end one direction and go on in the other, as in TCP.
+    let takes_control = !matches!(request, StreamRequest::Console { .. });
     let stream = call.deps().late.vms()?.stream(&permit, request).await?;
     tokio::spawn(async move {
         if let Ok(io) = io.await {
