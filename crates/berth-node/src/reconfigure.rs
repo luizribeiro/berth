@@ -12,7 +12,7 @@ use berth_privd_proto::UnitState;
 use berth_service::{About, WriteOptions, projects::hear_of_project, settings};
 use berth_spec::{
     CompleteSpec, Completed, DiskSource, FieldError, ImageRef, PlacementRequire, PlacementSpec,
-    SpecChange, VmSpec, code, mint,
+    SpecChange, VmSpec, code, mint_copy,
 };
 use berth_store::{Expect, StoreError, Version, Versioned};
 use berth_types::{Blake3, Generation, Labels};
@@ -620,7 +620,7 @@ impl Node {
         Definition {
             generation: Generation(1),
             launch: Generation(1),
-            identity: mint(None, &spec, &mut rand::rng()),
+            identity: mint_copy(&original.identity, &spec, &mut rand::rng()),
             has: Granted {
                 caps: needs.caps.into_keys().collect(),
                 unknown: needs.unknown.into_keys().collect(),

@@ -20,7 +20,7 @@ pub use resolve::{
     validate_defaults,
 };
 pub use resolved::{
-    GuestIdentity, ResolvedDisk, ResolvedForward, ResolvedNic, ResolvedVmSpec, mint,
+    GuestIdentity, ResolvedDisk, ResolvedForward, ResolvedNic, ResolvedVmSpec, mint, mint_copy,
 };
 use validate::canonical_json;
 pub use validate::{FieldError, Issues, MAX_TTL_SECONDS, code, spec_hash, validate};

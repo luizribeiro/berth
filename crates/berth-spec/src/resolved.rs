@@ -93,7 +93,8 @@ pub struct ResolvedForward {
     pub guest_port: u16,
 }
 
-/// What makes this guest itself. Minted once, kept for life, and never shared with a clone.
+/// What makes this guest itself. Minted once and kept for life. A copy of the VM shares
+/// only the ports.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GuestIdentity {
@@ -107,10 +108,31 @@ pub struct GuestIdentity {
     pub ports: BTreeMap<DeviceSlot, u8>,
 }
 
-/// Fills only what `existing` lacks, and forgets devices that are not in the spec. A clone passes
-/// `None` and shares nothing with its source.
+/// Fills only what `existing` lacks, and forgets devices that are not in the spec. For a new VM that
+/// is a copy of another one there is [`mint_copy`].
 pub fn mint(
     existing: Option<&GuestIdentity>,
+    spec: &CompleteSpec,
+    rng: &mut impl CryptoRng,
+) -> GuestIdentity {
+    mint_in_place(existing, existing, spec, rng)
+}
+
+/// For a copy of a VM. It shares nothing with the original by which anybody could take one for the
+/// other. Its devices are where the original has them, because the system on its disks knows them by
+/// that: Linux names network interfaces after their place.
+pub fn mint_copy(
+    original: &GuestIdentity,
+    spec: &CompleteSpec,
+    rng: &mut impl CryptoRng,
+) -> GuestIdentity {
+    mint_in_place(None, Some(original), spec, rng)
+}
+
+/// The devices that `places` has stay where they are there.
+fn mint_in_place(
+    existing: Option<&GuestIdentity>,
+    places: Option<&GuestIdentity>,
     spec: &CompleteSpec,
     rng: &mut impl CryptoRng,
 ) -> GuestIdentity {
@@ -146,7 +168,7 @@ pub fn mint(
         vmgenid: existing.map_or_else(|| random_uuid(rng), |identity| identity.vmgenid),
         macs,
         disk_serials,
-        ports: assign_ports(existing, &disks, &nics),
+        ports: assign_ports(places, &disks, &nics),
     }
 }
 
@@ -282,6 +304,15 @@ mod tests {
     }
 
     #[test]
+    fn a_copy_has_its_devices_where_the_original_has_them() {
+        let first = mint(None, &spec(&["root"], &["lan"]), &mut rng(1));
+        let spec = spec(&["data", "root"], &["lan"]);
+        let grown = mint(Some(&first), &spec, &mut rng(2));
+        assert_eq!(grown.ports[&"disk-data".parse().unwrap()], 2);
+        assert_eq!(mint_copy(&grown, &spec, &mut rng(3)).ports, grown.ports);
+    }
+
+    #[test]
     fn a_declared_mac_wins_over_a_generated_one() {
         let first = mint(None, &spec(&[], &["lan"]), &mut rng(1));
         let mac = "52:54:00:12:34:56".parse().unwrap();
@@ -297,7 +328,7 @@ mod tests {
 
     proptest! {
         #[test]
-        fn minting_again_changes_nothing_and_clones_share_nothing(
+        fn minting_again_changes_nothing_and_a_copy_can_be_told_apart(
             disks in device_names(),
             nics in device_names(),
             seed: u64,
@@ -315,7 +346,7 @@ mod tests {
             let ports: BTreeSet<_> = identity.ports.values().collect();
             prop_assert_eq!(ports.len(), disks.len() + nics.len());
 
-            let clone = mint(None, &spec, &mut rng(seed ^ 1));
+            let clone = mint_copy(&identity, &spec, &mut rng(seed ^ 1));
             prop_assert_ne!(clone.smbios_uuid, identity.smbios_uuid);
             prop_assert_ne!(clone.vmgenid, identity.vmgenid);
             for (slot, mac) in &identity.macs {

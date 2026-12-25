@@ -743,6 +743,33 @@ async fn the_disks_of_a_vm_say_what_the_guest_knows_them_by() {
     }
 }
 
+#[tokio::test]
+async fn a_clone_has_its_devices_where_the_original_has_them() {
+    let world = World::new();
+    let node = world.boot().await;
+    let vm = id(&node.create("web", json!({ "nics": { "lan": {} } })).await);
+    let disk = json!({ "disks": { "data": { "source": "blank", "size": 1 } } });
+    let changed = node.patch(vm, disk, WriteOptions::default()).await;
+    changed.unwrap();
+    node.power(vm, PowerVerb::Restart).await;
+    node.power(vm, PowerVerb::Stop).await;
+    let copy = node.try_clone(vm, node.a_clone("copy")).await.unwrap();
+    node.power(id(&copy), PowerVerb::Start).await;
+
+    let launches = launches(&world);
+    let places = |launch: &RenderedLaunch| -> Vec<_> {
+        let args = format!("{:?}", launch.vmm.argv);
+        let devices = args.match_indices("device=").map(|(at, _)| &args[at..]);
+        // The slot, the model and the port.
+        let device = |text: &str| text.splitn(4, ',').take(3).collect::<Vec<_>>().join(",");
+        devices.map(device).collect()
+    };
+    let (copy, original) = (launches.last().unwrap(), &launches[launches.len() - 2]);
+    assert_ne!(copy.vm, original.vm);
+    assert_eq!(places(original).len(), 2, "{:?}", places(original));
+    assert_eq!(places(copy), places(original));
+}
+
 fn launches(world: &World) -> Vec<RenderedLaunch> {
     let requests = world.host.fake.requests().into_iter();
     let launches = requests.filter_map(|request| match request {
