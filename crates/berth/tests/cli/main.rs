@@ -6,4 +6,6 @@ mod commands;
 mod failures;
 mod replies;
 mod server;
+mod streams;
+mod terminal;
 mod usage;

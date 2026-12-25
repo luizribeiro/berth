@@ -3,12 +3,13 @@
 use std::{
     ffi::OsStr,
     path::{Path, PathBuf},
+    pin::Pin,
     process::{Output, Stdio},
     sync::{Arc, Mutex},
 };
 
 use berth_api::{Method, OPS, OpSpec, Problem, ProblemCode};
-use berth_transport::{Listener, ServerLimits, UnixTransport, serve};
+use berth_transport::{ApiStream, Listener, ServerLimits, UnixTransport, accept_upgrade, serve};
 use bytes::Bytes;
 use http::{Request, Response};
 use http_body_util::{BodyExt, Full};
@@ -40,8 +41,12 @@ impl Seen {
     }
 }
 
+type Talk = Box<dyn FnOnce(ApiStream) -> Pin<Box<dyn Future<Output = ()> + Send>> + Send>;
+
 pub enum Answer {
     Reply(u16, Bytes),
+    /// Accepts the stream and talks on it.
+    Stream(Talk),
     HangUp,
 }
 
@@ -56,6 +61,13 @@ pub fn status(status: u16, body: &impl Serialize) -> Answer {
 pub fn problem(code: ProblemCode) -> Answer {
     let problem = Problem::new(code, "because the test says so");
     status(problem.status, &problem)
+}
+
+pub fn stream<F>(talk: impl FnOnce(ApiStream) -> F + Send + 'static) -> Answer
+where
+    F: Future<Output = ()> + Send + 'static,
+{
+    Answer::Stream(Box::new(move |stream| Box::pin(talk(stream))))
 }
 
 type Script = Arc<dyn Fn(&Seen) -> Answer + Send + Sync>;
@@ -92,6 +104,11 @@ impl Node {
             let never = std::future::pending();
             serve(&listener, service, ServerLimits::default(), never).await;
         });
+    }
+
+    /// The directory of the test, which is also the home directory of the program.
+    pub fn dir(&self) -> &Path {
+        self.dir.path()
     }
 
     pub fn path(&self, name: &str) -> PathBuf {
@@ -197,8 +214,9 @@ fn operation(method: &http::Method, path: &str) -> &'static OpSpec {
 async fn handle(
     script: Script,
     log: Arc<Mutex<Vec<Seen>>>,
-    request: Request<Incoming>,
+    mut request: Request<Incoming>,
 ) -> Result<Response<Full<Bytes>>, std::io::Error> {
+    let upgrade = accept_upgrade(&mut request).ok();
     let (head, body) = request.into_parts();
     let body = body.collect().await.map_err(std::io::Error::other)?;
     let query = head.uri.query().unwrap_or_default();
@@ -214,6 +232,11 @@ async fn handle(
             let mut reply = Response::new(Full::new(body));
             *reply.status_mut() = status.try_into().unwrap();
             Ok(reply)
+        }
+        Answer::Stream(talk) => {
+            let (reply, io) = upgrade.expect("the client asked for a stream");
+            tokio::spawn(async move { talk(ApiStream::server(io.await.unwrap()).await).await });
+            Ok(reply.map(|_| Full::default()))
         }
     }
 }

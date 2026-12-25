@@ -1,4 +1,6 @@
+mod console;
 mod create;
+mod session;
 mod set;
 mod spec;
 
@@ -86,6 +88,8 @@ pub enum Command {
     },
     /// Release the lock of an operation that is stuck.
     Unlock(Which),
+    /// Attach to the serial console. Press Ctrl-] and then a dot to leave.
+    Console(console::Console),
 }
 
 #[derive(Clone, Debug, clap::Args)]
@@ -191,6 +195,7 @@ pub async fn run(app: &App, command: Command) -> anyhow::Result<()> {
             let vm = client.call(&ops::VM_UNLOCK, which.path(), query, NoBody);
             print(app, &vm.await?)
         }
+        Command::Console(options) => console::console(app, options).await,
     }
 }
 

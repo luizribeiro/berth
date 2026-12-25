@@ -6,6 +6,7 @@ mod history;
 mod object;
 mod output;
 mod parse;
+mod terminal;
 mod vm;
 
 use std::{process::ExitCode, time::Duration};
