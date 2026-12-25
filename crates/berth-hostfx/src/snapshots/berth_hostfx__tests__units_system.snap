@@ -26,8 +26,10 @@ NoNewPrivileges=yes
 LimitCORE=0
 UMask=0077
 RestrictAddressFamilies=AF_UNIX
+ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes
+ProtectProc=invisible
 ProtectClock=yes
 ProtectControlGroups=yes
 ProtectHostname=yes
@@ -36,17 +38,35 @@ ProtectKernelModules=yes
 ProtectKernelTunables=yes
 RestrictRealtime=yes
 LockPersonality=yes
+KeyringMode=private
 SystemCallArchitectures=native
+SystemCallErrorNumber=EPERM
 # An upgrade of the host never touches a running VM.
 X-RestartIfChanged=false
+# Of berth and of the running system, a VM sees its own directories.
+RuntimeDirectory=berth/vm/%i
+RuntimeDirectoryPreserve=yes
+# PrivateDevices leaves the /dev/shm of the host in place, where files stay.
+TemporaryFileSystem=/run:ro /var:ro /dev/shm:ro
+BindPaths=/run/berth/vm/%i
+BindReadOnlyPaths=/var/lib/berth/vm/%i /var/lib/berth/runtimes /var/lib/berth/account:/var/lib/berth/daemon
+# Whoever reaches the Nix daemon can make it run things.
+InaccessiblePaths=-/nix/var -/boot -/sys/bus -/sys/firmware -/sys/kernel
 # The launcher uses these up before it becomes the VM's account. It also creates a
 # directory with the setgid bit, so RestrictSUIDSGID cannot be set.
 CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE CAP_FOWNER CAP_FSETID CAP_SETGID CAP_SETUID CAP_SETPCAP
 OOMScoreAdjust=-800
 PrivateNetwork=yes
-DevicePolicy=closed
+PrivateIPC=yes
+# The launcher opens the disks as root and hands them over. The VM's account may not
+# enter the directories they are in.
+BindPaths=/var/lib/berth/pools
+TemporaryFileSystem=/etc:ro
+PrivateDevices=yes
+BindPaths=/dev/kvm
 DeviceAllow=/dev/kvm rw
 RestrictNamespaces=yes
+SystemCallFilter=@system-service
 
 ### berth-vmm-proxy@.service
 [Unit]
@@ -66,8 +86,10 @@ NoNewPrivileges=yes
 LimitCORE=0
 UMask=0077
 RestrictAddressFamilies=AF_UNIX
+ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes
+ProtectProc=invisible
 ProtectClock=yes
 ProtectControlGroups=yes
 ProtectHostname=yes
@@ -76,17 +98,33 @@ ProtectKernelModules=yes
 ProtectKernelTunables=yes
 RestrictRealtime=yes
 LockPersonality=yes
+KeyringMode=private
 SystemCallArchitectures=native
+SystemCallErrorNumber=EPERM
 # An upgrade of the host never touches a running VM.
 X-RestartIfChanged=false
+# Of berth and of the running system, a VM sees its own directories.
+RuntimeDirectory=berth/vm/%i
+RuntimeDirectoryPreserve=yes
+# PrivateDevices leaves the /dev/shm of the host in place, where files stay.
+TemporaryFileSystem=/run:ro /var:ro /dev/shm:ro
+BindPaths=/run/berth/vm/%i
+BindReadOnlyPaths=/var/lib/berth/vm/%i /var/lib/berth/runtimes /var/lib/berth/account:/var/lib/berth/daemon
+# Whoever reaches the Nix daemon can make it run things.
+InaccessiblePaths=-/nix/var -/boot -/sys/bus -/sys/firmware -/sys/kernel
 # The launcher uses these up before it becomes the VM's account. It also creates a
 # directory with the setgid bit, so RestrictSUIDSGID cannot be set.
 CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE CAP_FOWNER CAP_FSETID CAP_SETGID CAP_SETUID CAP_SETPCAP
 MemoryMax=256M
 TasksMax=64
+BindReadOnlyPaths=/run/systemd/notify
+TemporaryFileSystem=/etc:ro
 PrivateNetwork=yes
-DevicePolicy=closed
+PrivateIPC=yes
+PrivateDevices=yes
+MemoryDenyWriteExecute=yes
 RestrictNamespaces=yes
+SystemCallFilter=@system-service
 
 ### berth-net@.service
 [Unit]
@@ -109,8 +147,10 @@ NoNewPrivileges=yes
 LimitCORE=0
 UMask=0077
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes
+ProtectProc=invisible
 ProtectClock=yes
 ProtectControlGroups=yes
 ProtectHostname=yes
@@ -119,15 +159,32 @@ ProtectKernelModules=yes
 ProtectKernelTunables=yes
 RestrictRealtime=yes
 LockPersonality=yes
+KeyringMode=private
 SystemCallArchitectures=native
+SystemCallErrorNumber=EPERM
 # An upgrade of the host never touches a running VM.
 X-RestartIfChanged=false
+# Of berth and of the running system, a VM sees its own directories.
+RuntimeDirectory=berth/vm/%i
+RuntimeDirectoryPreserve=yes
+# PrivateDevices leaves the /dev/shm of the host in place, where files stay.
+TemporaryFileSystem=/run:ro /var:ro /dev/shm:ro
+BindPaths=/run/berth/vm/%i
+BindReadOnlyPaths=/var/lib/berth/vm/%i /var/lib/berth/runtimes /var/lib/berth/account:/var/lib/berth/daemon
+# Whoever reaches the Nix daemon can make it run things.
+InaccessiblePaths=-/nix/var -/boot -/sys/bus -/sys/firmware -/sys/kernel
 # The launcher uses these up before it becomes the VM's account. It also creates a
 # directory with the setgid bit, so RestrictSUIDSGID cannot be set.
 CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE CAP_FOWNER CAP_FSETID CAP_SETGID CAP_SETUID CAP_SETPCAP
 MemoryMax=512M
 TasksMax=16
-DevicePolicy=closed
+TemporaryFileSystem=/etc:ro
+BindReadOnlyPaths=-/etc/resolv.conf
+PrivateDevices=yes
+MemoryDenyWriteExecute=yes
+# passt locks itself into namespaces and an empty root directory.
+RestrictNamespaces=user mnt ipc uts pid
+SystemCallFilter=@system-service @mount
 
 ### berth-relay.service
 [Unit]
@@ -146,11 +203,10 @@ LimitCORE=0
 UMask=0077
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
 User=berth-relay
-PrivateDevices=yes
-CapabilityBoundingSet=
-RestrictSUIDSGID=yes
+ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes
+ProtectProc=invisible
 ProtectClock=yes
 ProtectControlGroups=yes
 ProtectHostname=yes
@@ -159,7 +215,19 @@ ProtectKernelModules=yes
 ProtectKernelTunables=yes
 RestrictRealtime=yes
 LockPersonality=yes
+KeyringMode=private
 SystemCallArchitectures=native
+SystemCallErrorNumber=EPERM
+CapabilityBoundingSet=
+PrivateDevices=yes
+PrivateIPC=yes
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+MemoryDenyWriteExecute=yes
+SystemCallFilter=@system-service
+TemporaryFileSystem=/var/lib/berth:ro
+BindReadOnlyPaths=/var/lib/berth/relay
+InaccessiblePaths=-/nix/var
 
 ### berthd.service
 [Unit]
@@ -181,11 +249,10 @@ LimitCORE=0
 UMask=0077
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
 User=berth
-PrivateDevices=yes
-CapabilityBoundingSet=
-RestrictSUIDSGID=yes
+ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes
+ProtectProc=invisible
 ProtectClock=yes
 ProtectControlGroups=yes
 ProtectHostname=yes
@@ -194,7 +261,19 @@ ProtectKernelModules=yes
 ProtectKernelTunables=yes
 RestrictRealtime=yes
 LockPersonality=yes
+KeyringMode=private
 SystemCallArchitectures=native
+SystemCallErrorNumber=EPERM
+CapabilityBoundingSet=
+PrivateDevices=yes
+PrivateIPC=yes
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+MemoryDenyWriteExecute=yes
+SystemCallFilter=@system-service
+# The directories below belong to root, except those where berthd has to write.
+ReadWritePaths=/var/lib/berth/daemon /var/lib/berth/relay /var/lib/berth/pools /run/berth
+InaccessiblePaths=-/nix/var/nix/daemon-socket
 
 [Install]
 WantedBy=multi-user.target
@@ -222,8 +301,10 @@ NoNewPrivileges=yes
 LimitCORE=0
 UMask=0077
 RestrictAddressFamilies=AF_UNIX AF_NETLINK
+ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes
+ProtectProc=invisible
 ProtectClock=yes
 ProtectControlGroups=yes
 ProtectHostname=yes
@@ -232,7 +313,15 @@ ProtectKernelModules=yes
 ProtectKernelTunables=yes
 RestrictRealtime=yes
 LockPersonality=yes
+KeyringMode=private
 SystemCallArchitectures=native
+SystemCallErrorNumber=EPERM
+CapabilityBoundingSet=
+PrivateIPC=yes
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+MemoryDenyWriteExecute=yes
+SystemCallFilter=@system-service
 
 ### berth-autostart.service
 [Unit]
@@ -256,8 +345,10 @@ NoNewPrivileges=yes
 LimitCORE=0
 UMask=0077
 RestrictAddressFamilies=AF_UNIX
+ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes
+ProtectProc=invisible
 ProtectClock=yes
 ProtectControlGroups=yes
 ProtectHostname=yes
@@ -266,7 +357,17 @@ ProtectKernelModules=yes
 ProtectKernelTunables=yes
 RestrictRealtime=yes
 LockPersonality=yes
+KeyringMode=private
 SystemCallArchitectures=native
+SystemCallErrorNumber=EPERM
+PrivateNetwork=yes
+PrivateDevices=yes
+PrivateIPC=yes
+RestrictNamespaces=yes
+MemoryDenyWriteExecute=yes
+SystemCallFilter=@system-service
+CapabilityBoundingSet=
+ReadWritePaths=/var/lib/berth/vm /run/berth/vm /run/systemd/system
 
 [Install]
 WantedBy=multi-user.target
@@ -302,8 +403,10 @@ NoNewPrivileges=yes
 LimitCORE=0
 UMask=0077
 RestrictAddressFamilies=AF_UNIX
+ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes
+ProtectProc=invisible
 ProtectClock=yes
 ProtectControlGroups=yes
 ProtectHostname=yes
@@ -312,11 +415,21 @@ ProtectKernelModules=yes
 ProtectKernelTunables=yes
 RestrictRealtime=yes
 LockPersonality=yes
+KeyringMode=private
 SystemCallArchitectures=native
+SystemCallErrorNumber=EPERM
 PrivateNetwork=yes
 PrivateDevices=yes
+PrivateIPC=yes
+RestrictNamespaces=yes
+MemoryDenyWriteExecute=yes
+SystemCallFilter=@system-service
 # To remove what VMs leave in their runtime directories.
 CapabilityBoundingSet=CAP_DAC_OVERRIDE
+# Tells whether this host can run VMs.
+BindPaths=-/dev/kvm
+DeviceAllow=/dev/kvm rw
+ReadWritePaths=/var/lib/berth/vm /var/lib/berth/runtimes /run/berth/vm /run/systemd/system -/nix/var/nix/gcroots/berth
 
 ### berth-privd-storage.socket
 [Unit]
@@ -347,8 +460,10 @@ NoNewPrivileges=yes
 LimitCORE=0
 UMask=0077
 RestrictAddressFamilies=AF_UNIX
+ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes
+ProtectProc=invisible
 ProtectClock=yes
 ProtectControlGroups=yes
 ProtectHostname=yes
@@ -357,14 +472,22 @@ ProtectKernelModules=yes
 ProtectKernelTunables=yes
 RestrictRealtime=yes
 LockPersonality=yes
+KeyringMode=private
 SystemCallArchitectures=native
+SystemCallErrorNumber=EPERM
 PrivateNetwork=yes
 PrivateDevices=yes
+PrivateIPC=yes
+RestrictNamespaces=yes
+MemoryDenyWriteExecute=yes
+SystemCallFilter=@system-service
 CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE CAP_FOWNER
+ReadWritePaths=/var/lib/berth/pools
 
 ### tmpfiles.d/berth.conf
-d "/var/lib/berth" 0755 root root -
+d "/var/lib/berth" 0750 root berth -
 d "/var/lib/berth/daemon" 0700 berth berth -
+d "/var/lib/berth/account" 0700 berth berth -
 d "/var/lib/berth/relay" 2750 berth berth-relay -
 d "/var/lib/berth/runtimes" 0755 root root -
 d "/var/lib/berth/vm" 0755 root root -

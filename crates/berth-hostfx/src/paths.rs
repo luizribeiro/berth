@@ -211,6 +211,12 @@ impl Paths {
         self.state.join("daemon")
     }
 
+    /// An empty directory that has the owner of [`Self::daemon`]. The units of a VM see it in that
+    /// place, so they learn berthd's account and nothing else.
+    pub(crate) fn daemon_account(&self) -> PathBuf {
+        self.state.join("account")
+    }
+
     pub fn database(&self) -> PathBuf {
         self.daemon().join("berth.db")
     }

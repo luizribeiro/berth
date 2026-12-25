@@ -83,8 +83,11 @@ pub fn relay_unit(paths: &Paths) -> String {
 pub fn render_tmpfiles(paths: &Paths) -> Result<String, HostError> {
     let mut text = String::new();
     for (path, mode, user, group) in [
-        (paths.state().to_owned(), "0755", "root", "root"),
+        // Whoever is not berth has no business in here. Units that run as another account get
+        // their part of it mounted.
+        (paths.state().to_owned(), "0750", "root", DAEMON),
         (paths.daemon(), "0700", DAEMON, DAEMON),
+        (paths.daemon_account(), "0700", DAEMON, DAEMON),
         // The relay reads what berthd writes, through the group that new files inherit.
         (paths.relay(), "2750", DAEMON, RELAY),
         (paths.runtimes(), "0755", "root", "root"),
@@ -196,11 +199,22 @@ impl Render<'_> {
         );
         text += &self.vm_common("AF_UNIX")?;
         if self.system {
-            text += "OOMScoreAdjust=-800\n\
-                     PrivateNetwork=yes\n\
-                     DevicePolicy=closed\n\
-                     DeviceAllow=/dev/kvm rw\n\
-                     RestrictNamespaces=yes\n";
+            let pools = value(self.paths.pools().to_str())?;
+            let _ = write!(
+                text,
+                "OOMScoreAdjust=-800\n\
+                 PrivateNetwork=yes\n\
+                 PrivateIPC=yes\n\
+                 # The launcher opens the disks as root and hands them over. The VM's account may not\n\
+                 # enter the directories they are in.\n\
+                 BindPaths={pools}\n\
+                 {HIDDEN_ETC}\
+                 PrivateDevices=yes\n\
+                 BindPaths=/dev/kvm\n\
+                 DeviceAllow=/dev/kvm rw\n\
+                 RestrictNamespaces=yes\n\
+                 SystemCallFilter=@system-service\n"
+            );
         }
         Ok(text)
     }
@@ -223,7 +237,17 @@ impl Render<'_> {
         text += &self.vm_common("AF_UNIX")?;
         text += "MemoryMax=256M\nTasksMax=64\n";
         if self.system {
-            text += "PrivateNetwork=yes\nDevicePolicy=closed\nRestrictNamespaces=yes\n";
+            let _ = write!(
+                text,
+                "BindReadOnlyPaths=/run/systemd/notify\n\
+                 {HIDDEN_ETC}\
+                 PrivateNetwork=yes\n\
+                 PrivateIPC=yes\n\
+                 PrivateDevices=yes\n\
+                 MemoryDenyWriteExecute=yes\n\
+                 RestrictNamespaces=yes\n\
+                 SystemCallFilter=@system-service\n"
+            );
         }
         Ok(text)
     }
@@ -254,7 +278,16 @@ impl Render<'_> {
         text += &self.vm_common("AF_UNIX AF_INET AF_INET6 AF_NETLINK")?;
         text += "MemoryMax=512M\nTasksMax=16\n";
         if self.system {
-            text += "DevicePolicy=closed\n";
+            let _ = write!(
+                text,
+                "{HIDDEN_ETC}\
+                 BindReadOnlyPaths=-/etc/resolv.conf\n\
+                 PrivateDevices=yes\n\
+                 MemoryDenyWriteExecute=yes\n\
+                 # passt locks itself into namespaces and an empty root directory.\n\
+                 RestrictNamespaces=user mnt ipc uts pid\n\
+                 SystemCallFilter=@system-service @mount\n"
+            );
         }
         Ok(text)
     }
@@ -267,13 +300,31 @@ impl Render<'_> {
             hardening(families)
         );
         if self.system {
-            text += SYSTEM_HARDENING;
-            text += "# An upgrade of the host never touches a running VM.\n\
-                     X-RestartIfChanged=false\n\
-                     # The launcher uses these up before it becomes the VM's account. It also creates a\n\
-                     # directory with the setgid bit, so RestrictSUIDSGID cannot be set.\n\
-                     CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE CAP_FOWNER CAP_FSETID \
-                     CAP_SETGID CAP_SETUID CAP_SETPCAP\n";
+            let state = value(self.paths.vms().to_str())?;
+            let account = value(self.paths.daemon_account().to_str())?;
+            let daemon = value(self.paths.daemon().to_str())?;
+            let runtimes = value(self.paths.runtimes().to_str())?;
+            let runtime = value(self.paths.vm_runtimes().to_str())?;
+            let directory = runtime.strip_prefix("/run/").unwrap_or(&runtime);
+            let _ = write!(
+                text,
+                "{SYSTEM_HARDENING}\
+                 # An upgrade of the host never touches a running VM.\n\
+                 X-RestartIfChanged=false\n\
+                 # Of berth and of the running system, a VM sees its own directories.\n\
+                 RuntimeDirectory={directory}/%i\n\
+                 RuntimeDirectoryPreserve=yes\n\
+                 # PrivateDevices leaves the /dev/shm of the host in place, where files stay.\n\
+                 TemporaryFileSystem=/run:ro /var:ro /dev/shm:ro\n\
+                 BindPaths={runtime}/%i\n\
+                 BindReadOnlyPaths={state}/%i {runtimes} {account}:{daemon}\n\
+                 # Whoever reaches the Nix daemon can make it run things.\n\
+                 InaccessiblePaths=-/nix/var -/boot -/sys/bus -/sys/firmware -/sys/kernel\n\
+                 # The launcher uses these up before it becomes the VM's account. It also creates a\n\
+                 # directory with the setgid bit, so RestrictSUIDSGID cannot be set.\n\
+                 CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE CAP_FOWNER CAP_FSETID \
+                 CAP_SETGID CAP_SETUID CAP_SETPCAP\n"
+            );
         }
         Ok(text)
     }
@@ -298,13 +349,16 @@ impl Render<'_> {
             hardening("AF_UNIX AF_INET AF_INET6 AF_NETLINK"),
         );
         if self.system {
+            let state = value(self.paths.state().to_str())?;
+            let relay = value(self.paths.relay().to_str())?;
             let _ = write!(
                 text,
                 "User={RELAY}\n\
-                 PrivateDevices=yes\n\
-                 CapabilityBoundingSet=\n\
-                 RestrictSUIDSGID=yes\n\
-                 {SYSTEM_HARDENING}"
+                 {SYSTEM_HARDENING}\
+                 {UNPRIVILEGED}\
+                 TemporaryFileSystem={state}:ro\n\
+                 BindReadOnlyPaths={relay}\n\
+                 InaccessiblePaths=-/nix/var\n"
             );
         }
         Ok(text)
@@ -339,13 +393,20 @@ impl Render<'_> {
             hardening("AF_UNIX AF_INET AF_INET6 AF_NETLINK"),
         );
         if self.system {
+            let writable = self.words(&[
+                self.paths.daemon(),
+                self.paths.relay(),
+                self.paths.pools(),
+                self.paths.runtime().to_owned(),
+            ])?;
             let _ = write!(
                 text,
                 "User={DAEMON}\n\
-                 PrivateDevices=yes\n\
-                 CapabilityBoundingSet=\n\
-                 RestrictSUIDSGID=yes\n\
-                 {SYSTEM_HARDENING}"
+                 {SYSTEM_HARDENING}\
+                 {UNPRIVILEGED}\
+                 # The directories below belong to root, except those where berthd has to write.\n\
+                 ReadWritePaths={writable}\n\
+                 InaccessiblePaths=-/nix/var/nix/daemon-socket\n"
             );
         }
         text += if self.system {
@@ -384,13 +445,24 @@ impl Render<'_> {
              RemainAfterExit=yes\n\
              # VMs may use the device only after udev has seen it.\n\
              ExecStart={} wait --timeout=120 /dev/kvm\n\
-             {}{SYSTEM_HARDENING}",
+             {}{SYSTEM_HARDENING}\
+             CapabilityBoundingSet=\n\
+             PrivateIPC=yes\n\
+             RestrictNamespaces=yes\n\
+             RestrictSUIDSGID=yes\n\
+             MemoryDenyWriteExecute=yes\n\
+             SystemCallFilter=@system-service\n",
             exec_word(udevadm.to_str())?,
             hardening("AF_UNIX AF_NETLINK"),
         ))
     }
 
     fn autostart(&self) -> Result<String, HostError> {
+        let writable = self.words(&[
+            self.paths.vms(),
+            self.paths.vm_runtimes(),
+            self.paths.units().to_owned(),
+        ])?;
         Ok(format!(
             "[Unit]\n\
              Description=Start berth VMs with the host\n\
@@ -407,7 +479,9 @@ impl Render<'_> {
              # It would start VMs that somebody has stopped since the host booted.\n\
              X-RestartIfChanged=false\n\
              ExecStart={}\n\
-             {}{}{SYSTEM_HARDENING}\
+             {}{}{SYSTEM_HARDENING}{ROOT_HELPER}\
+             CapabilityBoundingSet=\n\
+             ReadWritePaths={writable}\n\
              \n\
              [Install]\n\
              WantedBy=multi-user.target\n",
@@ -420,23 +494,40 @@ impl Render<'_> {
     }
 
     fn privd_core(&self) -> Result<[(String, String); 2], HostError> {
+        let writable = self.words(&[
+            self.paths.vms(),
+            self.paths.runtimes(),
+            self.paths.vm_runtimes(),
+            self.paths.units().to_owned(),
+        ])?;
+        let gc_roots = value(self.paths.gc_roots().to_str())?;
         self.privd(
             "core",
             "accounts, launch files and units",
             &self.paths.privd_core_socket(),
             &self.after_kvm(),
-            "# To remove what VMs leave in their runtime directories.\n\
-             CapabilityBoundingSet=CAP_DAC_OVERRIDE\n",
+            &format!(
+                "# To remove what VMs leave in their runtime directories.\n\
+                 CapabilityBoundingSet=CAP_DAC_OVERRIDE\n\
+                 # Tells whether this host can run VMs.\n\
+                 BindPaths=-/dev/kvm\n\
+                 DeviceAllow=/dev/kvm rw\n\
+                 ReadWritePaths={writable} -{gc_roots}\n"
+            ),
         )
     }
 
     fn privd_storage(&self) -> Result<[(String, String); 2], HostError> {
+        let pools = self.words(&[self.paths.pools()])?;
         self.privd(
             "storage",
             "volumes and images",
             &self.paths.privd_storage_socket(),
             "",
-            "CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE CAP_FOWNER\n",
+            &format!(
+                "CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE CAP_FOWNER\n\
+                 ReadWritePaths={pools}\n"
+            ),
         )
     }
 
@@ -476,10 +567,7 @@ impl Render<'_> {
              ExecStart={}\n\
              # berthd asks for the state of its VMs all the time. What changes something is logged.\n\
              LogLevelMax=info\n\
-             {}{}{SYSTEM_HARDENING}\
-             PrivateNetwork=yes\n\
-             PrivateDevices=yes\n\
-             {own}",
+             {}{}{SYSTEM_HARDENING}{ROOT_HELPER}{own}",
             self.exec("berth-privd", &format!("--instance {half}"))?,
             self.environment(&[bundle])?,
             hardening("AF_UNIX"),
@@ -488,6 +576,14 @@ impl Render<'_> {
             (format!("{name}.socket"), socket),
             (format!("{name}.service"), service),
         ])
+    }
+
+    fn words(&self, paths: &[PathBuf]) -> Result<String, HostError> {
+        let words: Vec<_> = paths
+            .iter()
+            .map(|path| value(path.to_str()))
+            .collect::<Result<_, _>>()?;
+        Ok(words.join(" "))
     }
 
     fn exec(&self, program: &str, args: &str) -> Result<String, HostError> {
@@ -520,8 +616,10 @@ fn hardening(families: &str) -> String {
 
 /// A user's own systemd cannot apply these.
 const SYSTEM_HARDENING: &str = "\
+ProtectSystem=strict\n\
 ProtectHome=yes\n\
 PrivateTmp=yes\n\
+ProtectProc=invisible\n\
 ProtectClock=yes\n\
 ProtectControlGroups=yes\n\
 ProtectHostname=yes\n\
@@ -530,10 +628,35 @@ ProtectKernelModules=yes\n\
 ProtectKernelTunables=yes\n\
 RestrictRealtime=yes\n\
 LockPersonality=yes\n\
-SystemCallArchitectures=native\n";
+KeyringMode=private\n\
+SystemCallArchitectures=native\n\
+SystemCallErrorNumber=EPERM\n";
 
 /// How berth-launch ends when what it was given is wrong, so another try cannot help.
 const LAUNCH_REFUSED: &str = "RestartPreventExitStatus=78\n";
+
+/// For services that run as an account of their own and need nothing from the hardware.
+const UNPRIVILEGED: &str = "\
+CapabilityBoundingSet=\n\
+PrivateDevices=yes\n\
+PrivateIPC=yes\n\
+RestrictNamespaces=yes\n\
+RestrictSUIDSGID=yes\n\
+MemoryDenyWriteExecute=yes\n\
+SystemCallFilter=@system-service\n";
+
+/// For root's own programs, which only change files and talk to systemd. RestrictSUIDSGID would
+/// also forbid openat2, with which they open what less privileged accounts wrote.
+const ROOT_HELPER: &str = "\
+PrivateNetwork=yes\n\
+PrivateDevices=yes\n\
+PrivateIPC=yes\n\
+RestrictNamespaces=yes\n\
+MemoryDenyWriteExecute=yes\n\
+SystemCallFilter=@system-service\n";
+
+/// Only passt needs anything from there.
+const HIDDEN_ETC: &str = "TemporaryFileSystem=/etc:ro\n";
 
 /// systemd expands `%` in every setting.
 fn value(text: Option<&str>) -> Result<String, HostError> {
