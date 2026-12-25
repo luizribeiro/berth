@@ -7,7 +7,7 @@ use std::{
 };
 
 use berth_types::{
-    Autostart, CutBy, FieldOrigin, MiB, Name, OnExpire, Origins, SettingOrigin, VmDefaults,
+    Autostart, CutBy, FieldOrigin, MiB, Name, OnExpire, Origins, Reach, SettingOrigin, VmDefaults,
 };
 use serde::{Deserialize, Deserializer, Serialize, de::Error as _};
 use serde_json::Value;
@@ -21,7 +21,7 @@ use crate::{
 pub mod built_in {
     use std::collections::BTreeMap;
 
-    use berth_types::{MiB, Name, OnExpire};
+    use berth_types::{MiB, Name, OnExpire, Reach};
 
     use super::Asker;
     use crate::{CpuModel, NicSpec, RunStrategy};
@@ -41,6 +41,14 @@ pub mod built_in {
 
     /// Only for a VM that is deleted then. One that stays has no end.
     pub const TTL_SECONDS: u64 = 3600;
+
+    /// What does not stay is there to try something, which may be hostile to the rest of the network.
+    pub fn reach(on_expire: OnExpire) -> Reach {
+        match on_expire {
+            OnExpire::Delete => Reach::Internet,
+            OnExpire::Stop => Reach::Lan,
+        }
+    }
 
     /// A guest could not take the protection away again.
     pub fn protected(asker: Asker, on_expire: OnExpire) -> bool {
@@ -69,14 +77,21 @@ impl TryFrom<VmSpec> for CompleteSpec {
     type Error = FieldError;
 
     fn try_from(mut spec: VmSpec) -> Result<Self, FieldError> {
-        match each_field(&mut Missing(&mut spec)) {
-            ControlFlow::Break(path) => Err(FieldError {
-                path: path.to_owned(),
+        let missing = match each_field(&mut Missing(&mut spec)) {
+            ControlFlow::Break(path) => Some(path.to_owned()),
+            ControlFlow::Continue(()) => {
+                let mut nics = spec.nics.iter().flatten();
+                let missing = nics.find(|(_, nic)| nic.reach.is_none());
+                missing.map(|(name, _)| path::reach(name))
+            }
+        };
+        missing.map_or(Ok(Self(spec)), |path| {
+            Err(FieldError {
+                path,
                 code: code::REQUIRED.to_owned(),
                 message: "is missing in a complete spec".to_owned(),
-            }),
-            ControlFlow::Continue(()) => Ok(Self(spec)),
-        }
+            })
+        })
     }
 }
 
@@ -96,9 +111,10 @@ impl CompleteSpec {
     }
 
     /// Only what this spec has and `old` lacks: its new or changed disks and network interfaces, and
-    /// another placement. When a VM boots from a disk says nothing about whose data that is.
-    /// Everything else is as it is here, except for nesting: whether that is new is a question about
-    /// the whole VM, for [`Self::newly_nested`].
+    /// another placement. When a VM boots from a disk says nothing about whose data that is. An
+    /// interface that reaches less than before is not changed by that, and one that is changed
+    /// otherwise reaches more here only if that is new. Everything else is as it is here, except for
+    /// nesting: whether that is new is a question about the whole VM, for [`Self::newly_nested`].
     #[must_use]
     pub fn added_to(&self, old: &Self) -> Self {
         let unordered = |disk: &crate::DiskSpec| crate::DiskSpec {
@@ -109,7 +125,18 @@ impl CompleteSpec {
         (added.disks)
             .retain(|name, disk| old.disks.get(name).map(unordered) != Some(unordered(disk)));
         if let Some(nics) = &mut added.nics {
-            nics.retain(|name, nic| old.nics().get(name) != Some(nic));
+            nics.retain(|name, nic| {
+                let Some(had) = old.nics().get(name) else {
+                    return true;
+                };
+                if nic.reach() > had.reach() {
+                    return true;
+                }
+                nic.reach = had.reach;
+                let is_changed = nic != had;
+                nic.reach = Some(Reach::Internet);
+                is_changed
+            });
         }
         if added.placement == old.placement {
             added.placement = PlacementSpec::default();
@@ -125,6 +152,11 @@ impl CompleteSpec {
 
     pub fn into_inner(self) -> VmSpec {
         self.0
+    }
+
+    /// The furthest that the guest gets over any of its interfaces.
+    pub fn reach(&self) -> Option<Reach> {
+        self.nics().values().map(NicSpec::reach).max()
     }
 
     pub fn vcpus(&self) -> u16 {
@@ -266,7 +298,9 @@ pub fn rewrite(
         asked,
         kept: Origins::new(),
     };
+    let silent = keep.silent_reaches();
     let ControlFlow::Continue(()) = each_field(&mut keep);
+    keep.keep_reaches(&silent);
     let completed = checked(fill(keep.asked, keep.kept, asker, levels))?;
     if let SpecChange::Put(asked) = change {
         check_repeated(asked, &completed.spec)?;
@@ -289,9 +323,16 @@ fn check_repeated(asked: &VmSpec, got: &CompleteSpec) -> Result<(), Vec<FieldErr
         ),
     ];
     let unclear = repeated.into_iter().filter(|(_, same)| !same);
+    let unclear = unclear.map(|(path, _)| path.to_owned());
+    let nics = asked.nics.iter().flatten();
+    let reaches = nics.filter(|(name, nic)| {
+        let got = got.nics().get(*name).and_then(|got| got.reach);
+        nic.reach.is_some() && nic.reach != got
+    });
+    let unclear = unclear.chain(reaches.map(|(name, _)| path::reach(name)));
     let errors: Vec<_> = unclear
-        .map(|(path, _)| FieldError {
-            path: path.to_owned(),
+        .map(|path| FieldError {
+            path,
             code: code::CONFLICT.to_owned(),
             message:
                 "the VM has this only because of its former end; leave it out to get what goes \
@@ -422,8 +463,8 @@ trait EachField {
     }
 }
 
-/// The only list of these fields. One that is missing here is noticed when [`fill`] has a value for
-/// it, by a test.
+/// The only list of these fields, besides the reach of each interface, which has no path that is always
+/// the same. One that is missing here is noticed when [`fill`] has a value for it, by a test.
 fn each_field<E: EachField>(each: &mut E) -> ControlFlow<E::Break> {
     each.field(path::VCPUS, |spec| &mut spec.cpu.vcpus)?;
     each.field(path::CPU_MODEL, |spec| &mut spec.cpu.model)?;
@@ -441,6 +482,12 @@ fn each_field<E: EachField>(each: &mut E) -> ControlFlow<E::Break> {
 }
 
 mod path {
+    use berth_types::Name;
+
+    pub fn reach(nic: &Name) -> String {
+        format!("nics.{nic}.reach")
+    }
+
     pub const VCPUS: &str = "cpu.vcpus";
     pub const CPU_MODEL: &str = "cpu.model";
     pub const NESTED: &str = "cpu.nested";
@@ -510,6 +557,42 @@ impl Keep<'_> {
             SpecChange::Put(_) => now.is_none() || now == had,
             SpecChange::Declared(_) => now.is_none(),
             SpecChange::Patch(patch) => !names(patch, path),
+        }
+    }
+
+    /// The interfaces that reach what a default says, and of which the change does not say it.
+    fn silent_reaches(&self) -> Vec<Name> {
+        let nics = self.stored.nics.iter().flatten();
+        let silent = nics.filter(|(name, had)| {
+            let path = path::reach(name);
+            let now = self.asked.nics.as_ref().and_then(|nics| nics.get(*name));
+            let now = now.and_then(|nic| nic.reach);
+            let is_silent = match self.change {
+                SpecChange::Put(_) => now.is_none() || now == had.reach,
+                SpecChange::Declared(_) => now.is_none(),
+                SpecChange::Patch(patch) => !names(patch, &path),
+            };
+            is_silent && self.origins.contains_key(&path)
+        });
+        silent.map(|(name, _)| name.clone()).collect()
+    }
+
+    /// With another end, a VM can come to reach less by itself, and never more: whoever keeps one that
+    /// was only there to try something has not said that it may see the neighbours.
+    fn keep_reaches(&mut self, silent: &[Name]) {
+        let end = |spec: &VmSpec| spec.on_expire.unwrap_or(built_in::ON_EXPIRE);
+        let after = end(&self.asked);
+        let most = (end(&self.stored) != after).then(|| built_in::reach(after));
+        let (stored, asked) = (&self.stored.nics, &mut self.asked.nics);
+        for name in silent {
+            let had = stored.as_ref().and_then(|nics| nics.get(name));
+            let nic = asked.as_mut().and_then(|nics| nics.get_mut(name));
+            let path = path::reach(name);
+            if let (Some(had), Some(nic), Some(origin)) = (had, nic, self.origins.get(&path)) {
+                let had = had.reach();
+                nic.reach = Some(most.map_or(had, |most| had.min(most)));
+                self.kept.insert(path, *origin);
+            }
         }
     }
 }
@@ -660,8 +743,20 @@ fn fill(mut spec: VmSpec, origins: Origins, asker: Asker, levels: &[Level<'_>]) 
             fill.cut(path::TTL_SECONDS, ttl_seconds, max_ttl_seconds);
         }
     }
-    let by_default = built_in::protected(asker, on_expire.unwrap_or(built_in::ON_EXPIRE));
+    let end = on_expire.unwrap_or(built_in::ON_EXPIRE);
+    let by_default = built_in::protected(asker, end);
     fill.field(path::PROTECTED, protected, |_| None, by_default);
+    for (name, nic) in nics.iter_mut().flatten() {
+        let NicSpec {
+            reach,
+            // Always there.
+            network: _,
+            forwards: _,
+            // Chosen by the node.
+            mac: _,
+        } = nic;
+        fill.field(&path::reach(name), reach, |_| None, built_in::reach(end));
+    }
     Completed {
         spec: CompleteSpec(spec),
         origins: fill.origins,

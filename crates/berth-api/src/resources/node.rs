@@ -5,7 +5,7 @@ use std::{
 
 use berth_caps::CapSet;
 use berth_fleet_core::Capacity;
-use berth_types::{Arch, GiB, MiB, Name, NodeId, UnixMillis};
+use berth_types::{Arch, GiB, MiB, Name, NodeId, Reach, UnixMillis};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -37,8 +37,9 @@ pub struct NodeStatus {
     #[serde(deserialize_with = "lenient::set")]
     pub caps: CapSet,
     pub isolation: Isolation,
-    /// What a guest on the `user` network can reach.
-    pub guest_reach: String,
+    /// What the `reach` of a network interface can be here. The node keeps a guest from the rest.
+    #[serde(deserialize_with = "lenient::set")]
+    pub guest_reach: BTreeSet<Reach>,
     /// The node follows an older policy, because it cannot read the newest change.
     pub outdated: bool,
     /// Only from the node itself.

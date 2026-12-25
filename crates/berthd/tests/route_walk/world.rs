@@ -9,7 +9,7 @@ use std::{
 
 use berth_api::{
     AuditRecord, List, OpScope, OpSpec, PROOF_HEADER, PayloadKind, Problem, ProblemCode, Vm,
-    VmCreated,
+    VmCreated, ops,
 };
 use berth_auth::{
     AclSpec, BodyDigest, BuiltinRole, ChannelPrincipal, PolicySpec, Privilege, ProjectSpec,
@@ -406,6 +406,23 @@ impl World {
         assert_eq!(answer.status, StatusCode::ACCEPTED, "{}", answer.body);
         let created: VmCreated = serde_json::from_value(answer.body).unwrap();
         self.idle(&created.vm).await
+    }
+
+    /// A small VM in the project `lab`, with this part of a spec.
+    pub async fn create_as(&self, caller: Caller, called: &str, spec: &Value) -> Answer {
+        let id = berth_types::VmId::new(self.deps.clock.now(), rand::random());
+        let mut spec = spec.clone();
+        spec["memory"] = json!({ "mib": 128 });
+        let body = json!({ "id": id, "name": called, "project": "lab", "spec": spec });
+        let create = request("POST", "/v1/vms", &body);
+        self.ask(caller, ops::VM_CREATE.spec, create).await
+    }
+
+    pub async fn change_as(&self, caller: Caller, vm: &Vm, spec: &Value) -> Answer {
+        self.idle(vm).await;
+        let path = format!("/v1/vms/{}", vm.metadata.id);
+        let patch = request("PATCH", &path, &json!({ "spec": spec }));
+        self.ask(caller, ops::VM_PATCH.spec, patch).await
     }
 
     /// The VM once no operation runs on it.

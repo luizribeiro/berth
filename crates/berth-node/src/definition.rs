@@ -15,8 +15,8 @@ use berth_spec::{
 };
 use berth_store::Expect;
 use berth_types::{
-    Arch, DeviceSlot, Generation, GiB, GuestMetadata, ImageFormat, Millis, Name, Reach, Sha256,
-    VmId, VolumeId,
+    Arch, DeviceSlot, Generation, GiB, GuestMetadata, ImageFormat, Millis, Name, Sha256, VmId,
+    VolumeId,
 };
 
 use crate::{
@@ -174,6 +174,8 @@ impl Definition {
                 network: _,
                 // Is in the identity.
                 mac: _,
+                // Has a default, and is taken with it.
+                reach: _,
                 forwards,
             } = nic;
             let forwards = forwards.values().zip(&mut hosts);
@@ -193,7 +195,7 @@ impl Definition {
             });
             ResolvedNic {
                 slot: DeviceSlot::nic(name),
-                reach: Reach::Lan,
+                reach: nic.reach(),
                 forwards: forwards.collect(),
             }
         });

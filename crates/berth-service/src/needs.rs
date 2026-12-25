@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use berth_api::{CreateVm, Problem, ProblemCode};
 use berth_auth::{Demand, Nodes, Privilege, ScopePath, Target};
 use berth_spec::{CompleteSpec, DiskSource, FieldError, ImageRef, PlacementTarget, code};
-use berth_types::{GiB, Name, NodeId, Sha256, VolumeRef};
+use berth_types::{GiB, Name, NodeId, Reach, Sha256, VolumeRef};
 
 /// Everything that decides what a create needs.
 #[derive(Clone, Debug)]
@@ -95,7 +95,9 @@ impl Needs {
         if !networks.is_empty() {
             uses.push((Privilege::NetworkUse, network()));
         }
-        if exposes {
+        // `all` opens services of the host to a guest, which is no smaller matter than a port of the guest
+        // that is open to everybody.
+        if exposes || spec.reach() == Some(Reach::All) {
             uses.push((Privilege::NetworkExpose, network()));
         }
 
@@ -231,6 +233,16 @@ mod tests {
         assert_eq!(uses(&needs), [""; 0]);
         assert_eq!((needs.demand.disk, needs.demand.exposes), (GiB(0), false));
         assert!(!needs.demand.nested);
+    }
+
+    #[test]
+    fn a_guest_that_reaches_the_host_needs_the_right_that_opens_a_vm() {
+        for (reach, uses_expose) in [("internet", false), ("lan", false), ("all", true)] {
+            let needs = needs(json!({ "nics": { "lan": { "reach": reach } } })).unwrap();
+            let expose = "network.expose /projects/lab".to_owned();
+            assert_eq!(uses(&needs).contains(&expose), uses_expose, "{reach}");
+            assert!(!needs.demand.exposes);
+        }
     }
 
     #[test]

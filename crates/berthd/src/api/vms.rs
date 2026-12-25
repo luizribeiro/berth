@@ -11,7 +11,7 @@ use berth_service::{
     DeleteOptions, PowerOptions, PowerVerb, UNKNOWN_IMAGE, WriteOptions, settings,
 };
 use berth_spec::{CompleteSpec, FieldError, SpecChange, VmSpec, code};
-use berth_types::{Labels, MAX_GRACEFUL_SECONDS, Millis, Name, VmId};
+use berth_types::{Labels, MAX_GRACEFUL_SECONDS, Millis, Name, Reach, VmId};
 use serde_json::json;
 
 use super::{
@@ -201,6 +201,10 @@ impl Call {
         }
         if new.newly_nested(current) {
             uses.push((Privilege::VmNest, target.clone()));
+        }
+        if spec.reach() == Some(Reach::All) {
+            // For the node, which asks about the VM and not about the networks of its project.
+            uses.push((Privilege::NetworkExpose, target.clone()));
         }
         let for_end = settings::needed_for_end(current, new);
         uses.extend(for_end.map(|privilege| (privilege, target.clone())));

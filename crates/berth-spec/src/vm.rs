@@ -1,7 +1,9 @@
 use std::{collections::BTreeMap, fmt, net::Ipv4Addr, str::FromStr};
 
 use berth_auth::DelegateSpec;
-use berth_types::{Arch, GiB, Mac, MiB, Name, NetworkName, OnExpire, ParseError, Protocol, Sha256};
+use berth_types::{
+    Arch, GiB, Mac, MiB, Name, NetworkName, OnExpire, ParseError, Protocol, Reach, Sha256,
+};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -227,7 +229,18 @@ pub struct NicSpec {
     /// Generated once and then kept when absent.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mac: Option<Mac>,
+    /// Where the guest gets. `internet` for a VM that is deleted at its end, else `lan`. `all` includes
+    /// the host itself and takes the right `network.expose`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reach: Option<Reach>,
     pub forwards: BTreeMap<Name, PortForward>,
+}
+
+impl NicSpec {
+    /// No more than somebody decided.
+    pub fn reach(&self) -> Reach {
+        self.reach.unwrap_or(Reach::Internet)
+    }
 }
 
 impl Default for NicSpec {
@@ -235,6 +248,7 @@ impl Default for NicSpec {
         Self {
             network: NetworkName::user(),
             mac: None,
+            reach: None,
             forwards: BTreeMap::new(),
         }
     }

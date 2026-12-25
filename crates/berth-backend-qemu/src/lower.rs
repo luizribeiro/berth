@@ -103,6 +103,8 @@ impl NativePlan for QemuArgv {
             Cap::CpuModels,
             Cap::Nested,
             Cap::NestedOff,
+            Cap::ReachInternet,
+            Cap::ReachLan,
             Cap::SmbiosIdentity,
             Cap::VmGenId,
         ];
@@ -112,11 +114,13 @@ impl NativePlan for QemuArgv {
 
 /// Only what this file does and a conformance case has shown. A capability that is not here is
 /// refused, which costs its user a sentence.
-const CAPS: [Cap; 19] = [
+const CAPS: [Cap; 21] = [
     Cap::BootUefi,
     Cap::PersistentNvram,
     Cap::SerialConsole,
     Cap::StableMac,
+    Cap::ReachInternet,
+    Cap::ReachLan,
     Cap::DiskSerial,
     Cap::SmbiosIdentity,
     Cap::VmGenId,

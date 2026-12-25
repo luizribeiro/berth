@@ -709,7 +709,7 @@ fn status(kind: &str, spec: &Value) -> Value {
         "node" => json!({
             "id": id(1), "home": true, "online": true, "arch": "x86_64", "kernel": "6.18",
             "version": "0.1.0", "capacity": capacity, "free": capacity, "caps": [],
-            "isolation": "user", "guestReach": "", "outdated": false, "hostConfig": null,
+            "isolation": "user", "guestReach": [], "outdated": false, "hostConfig": null,
             "os": null, "path": null, "lastSeen": null,
         }),
         "role" => json!({ "builtin": false }),

@@ -277,7 +277,7 @@ fn hash(spec: Value) -> berth_types::Blake3 {
 fn the_hash_of_a_spec_is_stable() {
     assert_eq!(
         hash(json!({})).to_string(),
-        "f81a7eb595932b6532904078aeea8930b1dd21d56de98ddd68a72635c3e449c3"
+        "927d00f7726159190dafff6c5265c8b01f92c1e222d0aa306275d9f03a8cf7cd"
     );
 }
 

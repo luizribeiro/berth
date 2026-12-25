@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use berth_caps::{Cap, Needs, Rejection};
-use berth_types::{Arch, DeviceSlot, MiB, Name};
+use berth_types::{Arch, DeviceSlot, MiB, Name, Reach};
 
 use crate::{
     CompleteSpec, CpuModel, CpuSpec, DiskSource, DiskSpec, FieldError, FirmwareKind, FirmwareSpec,
@@ -103,10 +103,12 @@ impl CompleteSpec {
                 network: _,
                 // Chosen or not, the guest sees one that stays the same.
                 mac: _,
+                // Has a default, and is asked for with it.
+                reach: _,
                 // Carried by a process of berth's own.
                 forwards: _,
             } = nic;
-            add_nic(&mut needs, name.as_str());
+            add_nic(&mut needs, name.as_str(), nic.reach());
         }
         match self.run_strategy() {
             // Without `GuestPanicEvent` a VM that crashed stays off, and its status says so. Without
@@ -178,10 +180,10 @@ impl ResolvedVmSpec {
         for nic in nics {
             let ResolvedNic {
                 slot,
-                reach: _,
+                reach,
                 forwards: _,
             } = nic;
-            add_nic(&mut needs, name_of(slot));
+            add_nic(&mut needs, name_of(slot), *reach);
         }
         needs.keep(has);
         needs
@@ -269,9 +271,18 @@ fn add_disk(needs: &mut Needs, name: &str, ordered: bool, is_overlay: bool) {
     }
 }
 
-fn add_nic(needs: &mut Needs, name: &str) {
+fn add_nic(needs: &mut Needs, name: &str, reach: Reach) {
     needs.nics = needs.nics.saturating_add(1);
     needs.ask(Cap::StableMac, format!("nics.{name}"));
+    let limit = match reach {
+        Reach::Internet => Some(Cap::ReachInternet),
+        Reach::Lan => Some(Cap::ReachLan),
+        // There is nothing to keep from the guest that a host could fail to keep.
+        Reach::All => None,
+    };
+    if let Some(limit) = limit {
+        needs.ask(limit, format!("nics.{name}.reach"));
+    }
 }
 
 /// The name in the spec of the disk or network interface in a slot.
@@ -304,7 +315,11 @@ mod tests {
                 Cap::DiskSerial,
                 "disks.root",
             ),
-            (json!({ "nics": { "lan": {} } }), Cap::StableMac, "nics.lan"),
+            (
+                json!({ "nics": { "lan": { "reach": "all" } } }),
+                Cap::StableMac,
+                "nics.lan",
+            ),
             (
                 json!({ "cpu": { "model": "EPYC-v4" } }),
                 Cap::CpuModels,
@@ -341,6 +356,24 @@ mod tests {
                 .map(|(cap, field)| (*cap, field.as_str()))
                 .collect();
             assert_eq!(more, [(cap, field)]);
+        }
+    }
+
+    /// A host that cannot keep it from getting further must not run it.
+    #[test]
+    fn an_interface_asks_for_the_limit_of_its_reach() {
+        let limits = [Cap::ReachInternet, Cap::ReachLan];
+        for (reach, limit) in [
+            (json!(null), Some(Cap::ReachLan)),
+            (json!("internet"), Some(Cap::ReachInternet)),
+            (json!("lan"), Some(Cap::ReachLan)),
+            (json!("all"), None),
+        ] {
+            let needs = needs(json!({ "nics": { "web": { "reach": reach } } }));
+            let mut asked = needs.caps.iter().filter(|(cap, _)| limits.contains(cap));
+            let expected = limit.map(|limit| (limit, "nics.web.reach"));
+            let first = asked.next().map(|(cap, field)| (*cap, field.as_str()));
+            assert_eq!((first, asked.next()), (expected, None));
         }
     }
 

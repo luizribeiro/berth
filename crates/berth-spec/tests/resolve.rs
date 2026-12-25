@@ -4,7 +4,9 @@ use berth_spec::{
     Asker, CompleteSpec, Completed, FieldError, Level, PlacementSpec, RunStrategy, SpecChange,
     VmSpec, merge, validate,
 };
-use berth_types::{Autostart, CutBy, FieldOrigin, MiB, OnExpire, SettingOrigin, VmDefaults};
+use berth_types::{
+    Autostart, CutBy, FieldOrigin, MiB, Name, OnExpire, Reach, SettingOrigin, VmDefaults,
+};
 use proptest::prelude::*;
 use serde_json::{Value, json};
 
@@ -59,7 +61,7 @@ fn a_vm_of_which_nobody_says_anything_gets_the_documented_values() {
     let nics = serde_json::to_value(vm.spec.nics()).unwrap();
     assert_eq!(
         nics,
-        json!({ "lan": { "network": "user", "forwards": {} } })
+        json!({ "lan": { "network": "user", "reach": "lan", "forwards": {} } })
     );
     let built_in = FieldOrigin::from(SettingOrigin::BuiltIn);
     assert!(vm.origins.values().all(|origin| *origin == built_in));
@@ -70,7 +72,7 @@ fn a_vm_of_which_nobody_says_anything_gets_the_documented_values() {
         ((OnExpire::Stop, None), None)
     );
     assert!(vm.spec.protected() && !vm.spec.nested());
-    assert_eq!(vm.origins.len(), 10);
+    assert_eq!(vm.origins.len(), 11);
 }
 
 #[test]
@@ -108,8 +110,92 @@ fn a_stored_spec_says_everything() {
     let again: CompleteSpec = serde_json::from_value(spec.clone()).unwrap();
     assert_eq!(serde_json::to_value(again).unwrap(), spec);
     spec["cpu"].as_object_mut().unwrap().remove("vcpus");
-    let error = serde_json::from_value::<CompleteSpec>(spec).unwrap_err();
+    let error = serde_json::from_value::<CompleteSpec>(spec.clone()).unwrap_err();
     assert!(error.to_string().contains("cpu.vcpus"), "{error}");
+    spec["cpu"]["vcpus"] = json!(2);
+    spec["nics"]["lan"].as_object_mut().unwrap().remove("reach");
+    let error = serde_json::from_value::<CompleteSpec>(spec).unwrap_err();
+    assert!(error.to_string().contains("nics.lan.reach"), "{error}");
+}
+
+fn lan() -> Name {
+    "lan".parse().unwrap()
+}
+
+/// What the interface `lan` reaches, and where that is from.
+fn reach(vm: &Completed) -> (Reach, Option<SettingOrigin>) {
+    (vm.spec.nics()[&lan()].reach(), from(vm, "nics.lan.reach"))
+}
+
+const BUILT_IN: Option<SettingOrigin> = Some(SettingOrigin::BuiltIn);
+
+#[test]
+fn a_vm_that_is_deleted_at_its_end_reaches_the_internet_only() {
+    let resolve = |spec| reach(&resolve(&parse(spec), &[]).unwrap());
+    assert_eq!(resolve(json!({})), (Reach::Lan, BUILT_IN));
+    let named = json!({ "nics": { "lan": {} }, "onExpire": "stop" });
+    assert_eq!(resolve(named), (Reach::Lan, BUILT_IN));
+    let delete = json!({ "onExpire": "delete" });
+    assert_eq!(resolve(delete.clone()), (Reach::Internet, BUILT_IN));
+    for (said, expected) in [("lan", Reach::Lan), ("all", Reach::All)] {
+        let mut spec = delete.clone();
+        spec["nics"] = json!({ "lan": { "reach": said } });
+        assert_eq!(resolve(spec), (expected, None));
+    }
+}
+
+#[test]
+fn another_end_never_opens_a_network_by_itself() {
+    let stays = resolve(&VmSpec::default(), &[]).unwrap();
+    let temporary = resolve(&parse(json!({ "onExpire": "delete" })), &[]).unwrap();
+    let delete = json!({ "onExpire": "delete", "protected": false });
+    let stop = json!({ "onExpire": "stop" });
+    for (vm, end) in [(&stays, &delete), (&temporary, &stop)] {
+        let declared = parse(end.clone());
+        let changes = [
+            patch(vm, end, &[]),
+            put(vm, end.clone(), &[]),
+            rewrite(vm, SpecChange::Declared(&declared), &[]).unwrap(),
+        ];
+        for after in changes {
+            assert_eq!(reach(&after), (Reach::Internet, BUILT_IN));
+        }
+    }
+    // Whoever takes the value back gets what goes with the end that the VM has.
+    let kept = patch(&temporary, &stop, &[]);
+    let forget = json!({ "nics": { "lan": { "reach": null } } });
+    assert_eq!(reach(&patch(&kept, &forget, &[])), (Reach::Lan, BUILT_IN));
+
+    let chosen = json!({ "nics": { "lan": { "reach": "lan" } } });
+    let chosen = patch(&stays, &chosen, &[]);
+    assert_eq!(reach(&chosen), (Reach::Lan, None));
+    assert_eq!(reach(&patch(&chosen, &delete, &[])), (Reach::Lan, None));
+
+    // Whoever writes back what was read may mean it or not.
+    let mut read = serde_json::to_value(&stays.spec).unwrap();
+    merge(&mut read, delete);
+    let errors = rewrite(&stays, SpecChange::Put(&parse(read)), &[]).unwrap_err();
+    assert_eq!(errors[0].path, "nics.lan.reach");
+}
+
+#[test]
+fn a_change_of_an_interface_leaves_its_reach() {
+    let ssh = json!({ "ssh": { "guestPort": 22 } });
+    let vm = resolve(&parse(json!({ "onExpire": "delete" })), &[]).unwrap();
+    let vm = patch(&vm, &json!({ "onExpire": "stop" }), &[]);
+    let spec = json!({ "nics": { "lan": { "forwards": ssh }, "web": {} } });
+    let declared = parse(spec.clone());
+    for after in [
+        patch(&vm, &spec, &[]),
+        put(&vm, spec.clone(), &[]),
+        rewrite(&vm, SpecChange::Declared(&declared), &[]).unwrap(),
+    ] {
+        assert_eq!(reach(&after), (Reach::Internet, BUILT_IN));
+        assert_eq!(after.spec.forwards().count(), 1);
+        let web = &after.spec.nics()[&"web".parse::<Name>().unwrap()];
+        assert_eq!(web.reach(), Reach::Lan);
+        assert_eq!(reach(&after.for_clone()), reach(&after));
+    }
 }
 
 /// A default changes after the VM was made. One test for each way to write to the VM.
@@ -196,9 +282,20 @@ fn what_a_change_adds_is_what_the_vm_lacked() {
 
     // Another port on an interface that is open already is as good as a new interface.
     new["nics"]["web"]["forwards"]["ssh"] = json!({ "guestPort": 22, "hostAddress": "0.0.0.0" });
-    let more = complete(new).added_to(&old);
+    let more = complete(new.clone()).added_to(&old);
     assert_eq!(more.nics().len(), 1);
     assert_eq!(more.forwards().count(), 2);
+    // What it reaches is not new.
+    assert_eq!(more.reach(), Some(Reach::Internet));
+    new["nics"]["web"]["reach"] = json!("all");
+    let open = complete(new.clone());
+    assert_eq!(open.added_to(&old).reach(), Some(Reach::All));
+    assert_eq!(open.added_to(&open).reach(), None);
+    new["nics"]["web"]["reach"] = json!("internet");
+    assert!(complete(new.clone()).added_to(&open).nics().is_empty());
+    new["nics"]["web"]["forwards"] = json!({});
+    let less = complete(new).added_to(&open);
+    assert_eq!(less.reach(), Some(Reach::Internet));
 }
 
 #[test]
@@ -402,6 +499,7 @@ fn a_put_does_not_take_what_a_former_end_brought_to_another_one() {
     let child = berth_spec::resolve(&VmSpec::default(), guest, &[]).unwrap();
     let mut read = serde_json::to_value(&child.spec).unwrap();
     read["onExpire"] = json!("delete");
+    read.as_object_mut().unwrap().remove("nics");
     let change = parse(read);
     let once = berth_spec::rewrite(&child, SpecChange::Put(&change), guest, &[]).unwrap();
     let twice = berth_spec::rewrite(&once, SpecChange::Put(&change), guest, &[]);
@@ -473,7 +571,12 @@ fn autostart_has_an_order_only_if_it_is_on() {
 /// A spec that says some of the fields that have a default.
 fn asked() -> impl Strategy<Value = Value> {
     let some = |value: BoxedStrategy<Value>| prop::option::of(value);
-    let nics = prop_oneof![Just(json!({})), Just(json!({ "lan": {} }))];
+    let nics = prop_oneof![
+        Just(json!({})),
+        Just(json!({ "lan": {} })),
+        Just(json!({ "lan": { "reach": "internet" } })),
+        Just(json!({ "lan": { "reach": "lan" } })),
+    ];
     let strategy = prop::sample::select(vec!["always", "rerunOnFailure", "manual", "halted"]);
     let fields = (
         some((1..=8u16).prop_map(Value::from).boxed()),
@@ -571,7 +674,8 @@ proptest! {
             Ok(once) => once,
             Err(errors) => {
                 // Only what belongs to the former end of the VM can be in the way.
-                let known = |error: &FieldError| ["ttlSeconds", "protected"].contains(&&*error.path);
+                let known = ["ttlSeconds", "protected", "nics.lan.reach"];
+                let known = |error: &FieldError| known.contains(&&*error.path);
                 prop_assert!(errors.iter().all(known), "{errors:?}");
                 let end = second["onExpire"].as_str().unwrap_or("stop");
                 prop_assert_ne!(vm.spec.on_expire().to_string(), end);

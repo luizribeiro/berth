@@ -22,23 +22,6 @@ fn assert_refused(answer: &Answer) {
     assert!(detail.contains("vm.nest"), "{detail}");
 }
 
-impl World {
-    async fn create_as(&self, caller: Caller, called: &str, cpu: &Value) -> Answer {
-        let id = berth_types::VmId::new(self.deps.clock.now(), rand::random());
-        let spec = json!({ "memory": { "mib": 128 }, "cpu": cpu["cpu"] });
-        let body = json!({ "id": id, "name": called, "project": "lab", "spec": spec });
-        let create = request("POST", "/v1/vms", &body);
-        self.ask(caller, ops::VM_CREATE.spec, create).await
-    }
-
-    async fn change_as(&self, caller: Caller, vm: &Vm, spec: &Value) -> Answer {
-        self.idle(vm).await;
-        let path = format!("/v1/vms/{}", vm.metadata.id);
-        let patch = request("PATCH", &path, &json!({ "spec": spec }));
-        self.ask(caller, ops::VM_PATCH.spec, patch).await
-    }
-}
-
 #[tokio::test(flavor = "multi_thread")]
 async fn a_new_vm_that_runs_vms_takes_a_right_of_its_own() {
     let world = World::new().await;

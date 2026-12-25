@@ -53,6 +53,8 @@ pub fn without<T>(cap: Cap, case: impl FnOnce() -> T) -> T {
     case()
 }
 
+const NO_GUEST: &str = "no guest runs in the fake";
+
 pub struct FakeBench {
     vm: VmId,
     facts: PlatformFacts<FakeFacts>,
@@ -65,8 +67,11 @@ impl Bench for FakeBench {
     type T = FakeTranslate;
     type W = FakeWorld;
 
-    const SHOWN_ELSEWHERE: &'static [(Cap, &'static str)] =
-        &[(Cap::VsockChannel, "no guest runs in the fake")];
+    const SHOWN_ELSEWHERE: &'static [(Cap, &'static str)] = &[
+        (Cap::VsockChannel, NO_GUEST),
+        (Cap::ReachInternet, NO_GUEST),
+        (Cap::ReachLan, NO_GUEST),
+    ];
 
     fn facts() -> anyhow::Result<PlatformFacts<FakeFacts>> {
         let facts = FakeFacts {

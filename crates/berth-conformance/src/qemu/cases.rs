@@ -48,8 +48,11 @@ pub fn catalogue() -> Vec<Case> {
         )
     }];
     macro_rules! add {
-        ($($case:ident [$($cap:ident),*]),+ $(,)?) => {
-            cases.extend([$(Case::new(stringify!($case), &[$(Cap::$cap),*], $case)),+]);
+        ($($case:ident [$($cap:ident),*] $(shows [$($shown:ident),+])?),+ $(,)?) => {
+            cases.extend([$(
+                Case::new(stringify!($case), &[$(Cap::$cap),*], $case)
+                    $(.shows(&[$(Cap::$shown),+]))?
+            ),+]);
         };
     }
     add![
@@ -65,7 +68,7 @@ pub fn catalogue() -> Vec<Case> {
         guest_learns_nothing_about_its_host [],
         guest_has_a_network_before_its_host [],
         guest_finds_names_once_its_host_does [],
-        guest_reaches_only_what_its_vm_may [],
+        guest_reaches_only_what_its_vm_may [] shows [ReachInternet, ReachLan],
         guest_reaches_no_more_when_its_host_changes [],
         guest_keeps_its_connections_when_the_way_is_back [],
         guest_reaches_the_internet_through_a_vpn_of_its_host [],

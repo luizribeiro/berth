@@ -9,7 +9,7 @@ use std::{
 
 use anyhow::{Context, anyhow, bail};
 use berth_caps::{Cap, CapReport, CapSet, Offer, PlatformFacts, Rejections};
-use berth_lower::Lower;
+use berth_lower::{Lower, props};
 use berth_spec::{
     CpuModel, FirmwareKind, GuestAbi, GuestIdentity, ResolvedDisk, ResolvedForward, ResolvedNic,
     ResolvedVmSpec,
@@ -166,7 +166,7 @@ impl Shape {
     fn within(mut self, offer: &Offer) -> Self {
         self.disks.truncate(offer.limits.max_disks.into());
         let nic = offer.limits.max_nics > 0 && offer.has(Cap::StableMac).is_ok();
-        self.nic = nic.then_some(Reach::Internet);
+        self.nic = nic.then(|| props::reach(offer));
         self
     }
 

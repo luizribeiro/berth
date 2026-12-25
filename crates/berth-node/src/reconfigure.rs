@@ -15,7 +15,7 @@ use berth_spec::{
     SpecChange, VmSpec, code, mint_copy,
 };
 use berth_store::{Expect, StoreError, Version, Versioned};
-use berth_types::{Blake3, Generation, Labels};
+use berth_types::{Blake3, Generation, Labels, Reach};
 use serde_json::{Value, json};
 
 use crate::{
@@ -245,6 +245,10 @@ impl Node {
             }
             if completed.spec.newly_nested(old.spec()) {
                 permit.require_also(Privilege::VmNest)?;
+            }
+            let added = completed.spec.added_to(old.spec());
+            if added.reach() == Some(Reach::All) {
+                permit.require_also(Privilege::NetworkExpose)?;
             }
             if let Some(privilege) = settings::needed_for_end(old.spec(), &completed.spec) {
                 permit.require_also(privilege)?;

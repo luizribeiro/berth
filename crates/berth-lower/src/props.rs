@@ -325,11 +325,24 @@ pub fn example(arch: Arch) -> ResolvedVmSpec {
     spec
 }
 
+/// What an interface may reach if the backend offers little.
+pub fn reach(offer: &Offer) -> Reach {
+    let limits = [
+        (Reach::Lan, Cap::ReachLan),
+        (Reach::Internet, Cap::ReachInternet),
+    ];
+    let kept = limits.iter().find(|(_, cap)| offer.has(*cap).is_ok());
+    kept.map_or(Reach::All, |(reach, _)| *reach)
+}
+
 /// [`example`] without what the backend does not offer, so that one that offers little can still be
 /// asked about the rest. Fails if it can have no VM at all.
 pub fn offered(offer: &Offer) -> Result<ResolvedVmSpec, Rejections> {
     let mut spec = example(offer.arch);
     spec.nested = offer.has(Cap::NestedOff).is_err();
+    for nic in &mut spec.nics {
+        nic.reach = reach(offer);
+    }
     let limits = &offer.limits;
     spec.vcpus = spec.vcpus.min(limits.max_vcpus);
     spec.memory = spec.memory.min(limits.max_memory);
@@ -500,8 +513,11 @@ fn variations(spec: &ResolvedVmSpec, cpu: &CpuModel) -> Vec<Variation> {
             "nics.reach",
             host,
             with(spec, |spec| {
-                let reach = |nic: &mut ResolvedNic| nic.reach = Reach::Internet;
-                spec.nics.iter_mut().for_each(reach);
+                for nic in &mut spec.nics {
+                    // Every backend can do without a limit.
+                    let is_limited = nic.reach != Reach::All;
+                    nic.reach = if is_limited { Reach::All } else { Reach::Lan };
+                }
             }),
         ),
         (

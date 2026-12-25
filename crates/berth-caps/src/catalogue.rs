@@ -83,6 +83,14 @@ caps! {
         lacks "has no serial console", instead Some("log in over SSH");
     StableMac => "abi.mac" [], "The guest sees the MAC address from its identity.",
         lacks "cannot give a guest a MAC address that stays the same", instead None;
+    ReachInternet => "net.reach-internet" [],
+        "The guest reaches public addresses, and neither the local network nor the host.",
+        lacks "cannot keep a guest away from the local network",
+        instead Some("set reach to all if you trust the guest with everything that the host reaches");
+    ReachLan => "net.reach-lan" [],
+        "The guest reaches the local network, and not the host or what only the host reaches.",
+        lacks "cannot keep a guest away from its host",
+        instead Some("set reach to all if you trust the guest with everything that the host reaches");
     DiskSerial => "abi.disk-serial" [], "The guest sees the disk serial from its identity.",
         lacks "cannot give a disk the serial number that the guest knows it by", instead None;
     SmbiosIdentity => "abi.smbios" [], "The guest sees the SMBIOS UUID from its identity.",
