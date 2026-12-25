@@ -350,6 +350,9 @@ in
     host.wait_for_unit("berthd.service")
     host.wait_for_unit("multi-user.target")
 
+    with subtest("berthd finds nothing wrong with its programs"):
+        host.fail("journalctl -u berthd.service | grep -i 'passt'")
+
     with subtest("a listed user runs a VM"):
         host.succeed(berth("image", "import", "guest", "/etc/guest.qcow2"), timeout=300)
         one = Vm("one", 2201, order=2)

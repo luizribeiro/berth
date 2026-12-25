@@ -367,6 +367,8 @@ async fn guest_cannot_reach_the_loopback_of_its_host() {
     }
     let connected = "berth-test-still-connected";
     node.wait_console(&vm, connected).await.unwrap();
+    // berthd warns about a passt that it does not trust with this.
+    assert!(!node.log().contains("passt"), "{}", node.log());
     ok(&node, &["vm", "delete", "web", "--force"]).await;
     leaves_nothing(node).await;
 }

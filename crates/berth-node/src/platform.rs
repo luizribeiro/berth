@@ -83,7 +83,7 @@ where
     L::Facts: Send + Sync,
 {
     let answer = match &L::PROBE {
-        Some(probe) => ask_vmm(probe, programs).await?,
+        Some(probe) => ask_program(probe, programs).await?,
         None => Vec::new(),
     };
     let facts = L::interpret(host, &answer).map_err(|error| internal(error.to_string()))?;
@@ -93,10 +93,10 @@ where
     ))
 }
 
-/// The probe ends by itself. A VMM that hangs must not keep berthd from starting for good.
+/// A probe ends by itself. A program that hangs must not keep berthd from starting for good.
 const PROBE_TIME: Duration = Duration::from_secs(60);
 
-async fn ask_vmm(
+async fn ask_program(
     probe: &Probe,
     programs: &BTreeMap<BundleProgram, String>,
 ) -> Result<Vec<u8>, Problem> {
@@ -133,6 +133,39 @@ async fn ask_vmm(
     Ok(output.stdout)
 }
 
+const PASST: Probe = Probe {
+    program: BundleProgram::Passt,
+    args: &["--version"],
+    input: "",
+};
+
+/// Before 2026_12_04, passt gives guests the services on the host's 127.0.0.1 under the address
+/// `::ffff:127.0.0.1`, unless it was patched as in berth's own bundle. Distributions write the date in
+/// different ways.
+fn keeps_loopback_closed(version: &str) -> bool {
+    let version = version.replace('_', "");
+    let mut numbers = version.split(|c: char| !c.is_ascii_digit());
+    let date = numbers.find(|digits| digits.len() == 8);
+    version.contains("+drops-v4-mapped") || date.is_some_and(|date| date >= "20261204")
+}
+
+/// Only a warning: a distribution may have corrected an older version without saying so there.
+async fn check_passt(programs: &BTreeMap<BundleProgram, String>) {
+    let answer = match ask_program(&PASST, programs).await {
+        Ok(answer) => answer,
+        Err(problem) => return tracing::warn!(%problem, "cannot tell the version of passt"),
+    };
+    let answer = String::from_utf8_lossy(&answer);
+    let version = answer.lines().next().unwrap_or_default();
+    if !keeps_loopback_closed(version) {
+        tracing::warn!(
+            version,
+            "guests may reach services on this host's 127.0.0.1 through this passt; \
+             use 2026_12_04 or newer, or the one of berth's own bundle"
+        );
+    }
+}
+
 /// Memory that VMs never get, so the host itself and its page cache keep working.
 fn host_reserve(memory: MiB) -> MiB {
     MiB((memory.0 / 16).clamp(256, 4096))
@@ -158,6 +191,9 @@ impl Platform {
             },
             memory: raw.memory,
         };
+        if deps.backend != Backend::Fake {
+            check_passt(&raw.programs).await;
+        }
         let (caps, backend) = match deps.backend {
             Backend::Fake => on::<FakeLower>(&host, &raw.programs).await?,
             Backend::Qemu => on::<QemuLower>(&host, &raw.programs).await?,
@@ -257,7 +293,7 @@ mod tests {
             input: "what can you do?",
         };
         let programs = [(BundleProgram::Qemu, program.to_owned())].into();
-        ask_vmm(&probe, &programs).await
+        ask_program(&probe, &programs).await
     }
 
     #[tokio::test]
@@ -269,6 +305,27 @@ mod tests {
         ] {
             let problem = ask(program, args).await.unwrap_err();
             assert!(problem.detail.contains(reason), "{problem:?}");
+        }
+    }
+
+    #[test]
+    fn a_passt_that_opens_the_loopback_is_known_by_its_version() {
+        for version in [
+            "passt 2026_12_04.a39d958",
+            "passt 2027_01_05.0123456",
+            "passt 0.0~git20270105.0123456-1",
+            "passt 0^20270105.g0123456-1.fc44.x86_64",
+            "passt 2026_07_16.090d739+drops-v4-mapped",
+        ] {
+            assert!(keeps_loopback_closed(version), "{version}");
+        }
+        for version in [
+            "passt 2026_07_16.090d739",
+            "passt 0.0~git20250503.587980c-2",
+            "passt unknown version",
+            "",
+        ] {
+            assert!(!keeps_loopback_closed(version), "{version}");
         }
     }
 }
