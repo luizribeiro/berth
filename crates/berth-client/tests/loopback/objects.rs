@@ -103,6 +103,7 @@ pub fn plan(nodes: impl IntoIterator<Item = u8>) -> PlanReply {
         cached: 1,
         near: 1,
         history: 1,
+        wishes: 1,
     });
     PlanReply {
         decision: Decision {

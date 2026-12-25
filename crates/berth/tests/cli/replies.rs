@@ -105,7 +105,7 @@ fn plan() -> Value {
         "decision": {
             "chosen": [{
                 "node": NODE, "name": "attic", "total": 900, "headroom": 800, "cached": 1000,
-                "near": 1000, "history": 1000,
+                "near": 1000, "history": 1000, "wishes": 1000,
             }],
             "rejected": [{ "node": NODE, "name": "cellar", "reasons": ["wrong pool"] }],
         },

@@ -161,6 +161,8 @@ pub struct ScoredNode {
     pub near: u32,
     /// Weight 10: few recent failures.
     pub history: u32,
+    /// Weight 10: how much of what the VM should have and can do without it gets there.
+    pub wishes: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -370,14 +372,24 @@ fn score(
     };
     let near = (candidate.rtt).map_or(0, |rtt| FULL - per_mille(rtt.0, 100));
     let history = FULL.saturating_sub(candidate.recent_failures.saturating_mul(250));
+    let wanted = &requirements.needs.wishes;
+    let granted = (offer.offer()).map(|offer| offer.grant(&requirements.needs));
+    let granted = granted.unwrap_or_default();
+    let granted = granted.iter().filter(|cap| wanted.contains_key(cap));
+    let wishes = match wanted.len() {
+        0 => FULL,
+        all => per_mille(granted.count() as u64, all as u64),
+    };
+    let total = 40 * headroom + 30 * cached + 20 * near + 10 * history + 10 * wishes;
     ScoredNode {
         node: record.id,
         name: record.name.clone(),
-        total: (40 * headroom + 30 * cached + 20 * near + 10 * history) / 100,
+        total: total / 110,
         headroom,
         cached,
         near,
         history,
+        wishes,
     }
 }
 
@@ -682,11 +694,16 @@ mod tests {
         fn offer(candidate: &mut Candidate) -> &mut NodeAdvert {
             candidate.offer.as_mut().unwrap()
         }
-        let table: [(&str, Bend); 4] = [
+        let table: [(&str, Bend); 5] = [
             ("headroom", |c| offer(c).free.memory = MiB(4096)),
             ("cached", |c| offer(c).images.clear()),
             ("near", |c| c.rtt = Some(Millis(50))),
             ("history", |c| c.recent_failures = 1),
+            ("wishes", |c| {
+                let mut without = testing::offer();
+                without.caps.remove(&Cap::VmGenId);
+                offer(c).offer = offer_json(&without);
+            }),
         ];
         let lab = lab();
         for (term, worsen) in table {
@@ -712,6 +729,9 @@ mod tests {
         offer.free = capacity(6, 6144, 90);
         attic.rtt = Some(Millis(25));
         attic.recent_failures = 2;
+        let mut without = testing::offer();
+        without.caps.remove(&Cap::VmGenId);
+        attic.offer.as_mut().unwrap().offer = offer_json(&without);
         let scored = |strategy: &str| {
             let spec = placement(json!({ "prefer": { "strategy": strategy } }));
             let candidates = std::slice::from_ref(&attic);
@@ -721,7 +741,9 @@ mod tests {
         // Half of the vCPUs and of the memory are left, and 80 of 100 GiB of disk.
         assert_eq!((balanced.headroom, balanced.cached), (500, 0));
         assert_eq!((balanced.near, balanced.history), (750, 500));
-        assert_eq!(balanced.total, (40 * 500 + 20 * 750 + 10 * 500) / 100);
+        assert_eq!(balanced.wishes, 500);
+        let total = 40 * 500 + 20 * 750 + 10 * 500 + 10 * 500;
+        assert_eq!(balanced.total, total / 110);
         attic.offer.as_mut().unwrap().free = capacity(8, 6144, 90);
         let spec = placement(json!({ "prefer": { "strategy": "pack" } }));
         let packed = decide(&needs(), &spec, std::slice::from_ref(&attic), lab.roster());
@@ -769,8 +791,8 @@ mod tests {
             let spec = placement(json!({ "prefer": { "strategy": strategy } }));
             let decision = decide(&needs(), &spec, &candidates, lab.roster());
             for node in &decision.chosen {
-                let terms = [node.total, node.headroom, node.cached, node.near, node.history];
-                prop_assert!(terms.into_iter().all(|term| term <= FULL));
+                let terms = [node.headroom, node.cached, node.near, node.history, node.wishes];
+                prop_assert!(terms.into_iter().chain([node.total]).all(|term| term <= FULL));
             }
             prop_assert!(decision.chosen.is_sorted_by_key(|node| Reverse(node.total)));
         }

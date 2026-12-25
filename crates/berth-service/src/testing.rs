@@ -525,6 +525,7 @@ impl PlacementService for TestPlacement {
             cached: 0,
             near: 0,
             history: 0,
+            wishes: 0,
         };
         Ok(PlanReply {
             decision: Decision {

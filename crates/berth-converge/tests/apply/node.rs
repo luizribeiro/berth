@@ -460,7 +460,7 @@ impl State {
         }
         let node = json!({
             "node": id(1), "name": "attic", "total": 1,
-            "headroom": 1, "cached": 1, "near": 1, "history": 1,
+            "headroom": 1, "cached": 1, "near": 1, "history": 1, "wishes": 1,
         });
         json!({ "decision": { "chosen": [node], "rejected": [] }, "pins": pins })
     }

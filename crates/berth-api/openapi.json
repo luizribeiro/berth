@@ -5305,6 +5305,12 @@
             "format": "uint32",
             "minimum": 0,
             "type": "integer"
+          },
+          "wishes": {
+            "description": "Weight 10: how much of what the VM should have and can do without it gets there.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
           }
         },
         "required": [
@@ -5314,7 +5320,8 @@
           "headroom",
           "cached",
           "near",
-          "history"
+          "history",
+          "wishes"
         ],
         "type": "object"
       },

@@ -111,11 +111,11 @@ pub async fn created_vm(
     super::print(app, &super::get(client, path, None).await?)
 }
 
-struct Offer([String; 7]);
+struct Offer([String; 8]);
 
 impl Row for Offer {
     const HEADER: &'static [&'static str] = &[
-        "NODE", "SCORE", "HEADROOM", "CACHED", "NEAR", "HISTORY", "WHY NOT",
+        "NODE", "SCORE", "HEADROOM", "CACHED", "NEAR", "HISTORY", "WISHES", "WHY NOT",
     ];
 
     fn cells(&self) -> Vec<String> {
@@ -131,16 +131,28 @@ fn offers(plan: &PlanReply) -> Vec<Offer> {
             node.cached,
             node.near,
             node.history,
+            node.wishes,
         ];
-        let [total, headroom, cached, near, history] = scores.map(|score| score.to_string());
+        let [total, headroom, cached, near, history, wishes] =
+            scores.map(|score| score.to_string());
         let name = node.name.to_string();
-        Offer([name, total, headroom, cached, near, history, String::new()])
+        Offer([
+            name,
+            total,
+            headroom,
+            cached,
+            near,
+            history,
+            wishes,
+            String::new(),
+        ])
     });
     let rejected = plan.decision.rejected.iter().map(|node| {
         let empty = String::new;
         Offer([
             node.name.to_string(),
             "-".into(),
+            empty(),
             empty(),
             empty(),
             empty(),
@@ -198,6 +210,7 @@ mod tests {
                     cached: 1000,
                     near: 0,
                     history: 1000,
+                    wishes: 500,
                 }],
                 rejected: vec![RejectedNode {
                     node,
@@ -213,9 +226,9 @@ mod tests {
         assert_eq!(
             table.lines().collect::<Vec<_>>(),
             [
-                "NODE    SCORE  HEADROOM  CACHED  NEAR  HISTORY  WHY NOT",
-                "attic   900    800       1000    0     1000",
-                "cellar  -                                       needs 2 GiB more; wrong pool",
+                "NODE    SCORE  HEADROOM  CACHED  NEAR  HISTORY  WISHES  WHY NOT",
+                "attic   900    800       1000    0     1000     500",
+                "cellar  -                                               needs 2 GiB more; wrong pool",
             ]
         );
     }
