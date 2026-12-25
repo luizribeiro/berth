@@ -60,6 +60,7 @@ fn resource<S, T>(kind: Kind, object: &NamedPolicy, spec: S, status: T) -> Resou
             managed_by: entry.managed_by.clone(),
             created_at: entry.created_at,
             owner: None,
+            partial: object.partial,
         },
         spec,
         status,

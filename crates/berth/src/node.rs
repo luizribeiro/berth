@@ -150,7 +150,7 @@ pub async fn run(app: &App, command: Command) -> anyhow::Result<()> {
             if same && !write.adopt {
                 return output::object(&current, app.format());
             }
-            let client = client.if_match(&current.metadata.resource_version)?;
+            let client = client.replacing(&current.metadata)?;
             let body = PutRequest { labels, spec };
             let path = NodePath { node: node.clone() };
             let query = write.query(None);

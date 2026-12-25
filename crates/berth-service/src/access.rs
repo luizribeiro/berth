@@ -27,6 +27,8 @@ pub struct NamedPolicy {
     pub entry: PolicyEntry<PolicySpec>,
     /// Only for a grant: what its names meant when it was written.
     pub resolved: Option<GrantResolved>,
+    /// Whether the spec has parts that only a newer version knows.
+    pub partial: bool,
 }
 
 impl NamedPolicy {

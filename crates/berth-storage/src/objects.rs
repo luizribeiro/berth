@@ -232,6 +232,7 @@ pub fn resource<R: Object, S, T>(stored: &Versioned<R>, spec: S, status: T) -> R
             managed_by: meta.managed_by.clone(),
             created_at: meta.created_at,
             owner: None,
+            partial: false,
         },
         spec,
         status,

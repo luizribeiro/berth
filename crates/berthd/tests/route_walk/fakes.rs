@@ -267,6 +267,7 @@ fn picture(node: NodeId, called: Name, size: u64, used_by: Vec<VmId>) -> Image {
             managed_by: None,
             created_at: UnixMillis(0),
             owner: None,
+            partial: false,
         },
         spec: ImageSpec {
             url: None,

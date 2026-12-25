@@ -39,6 +39,7 @@ fn named<S: Clone>(
             revoked: entry.revoked,
         },
         resolved: None,
+        partial: false,
     }
 }
 
@@ -68,7 +69,7 @@ pub fn objects(policy: &Policy, kind: PolicyKind) -> Vec<NamedPolicy> {
                 .collect()
         };
     }
-    match kind {
+    let mut objects: Vec<_> = match kind {
         PolicyKind::Project => all!(projects, PolicySpec::Project),
         PolicyKind::User => all!(users, PolicySpec::User),
         PolicyKind::Group => all!(groups, PolicySpec::Group),
@@ -93,7 +94,11 @@ pub fn objects(policy: &Policy, kind: PolicyKind) -> Vec<NamedPolicy> {
                 }
             })
             .collect(),
+    };
+    for object in &mut objects {
+        object.partial = policy.unknown_in(kind, &object.name).next().is_some();
     }
+    objects
 }
 
 pub fn object(policy: &Policy, kind: PolicyKind, name: &Name) -> Option<NamedPolicy> {
@@ -724,6 +729,27 @@ mod tests {
             let again = setup.delete(&root, kind, called).await;
             assert_eq!(code(again), ProblemCode::NotFound, "{kind}");
         }
+    }
+
+    #[test]
+    fn an_object_that_is_known_only_in_part_says_so() {
+        let mut policy = Policy::default();
+        for (called, spec) in [("ops", r#"{"until":9}"#), ("staff", "{}")] {
+            let newer = PolicyObject {
+                kind: PolicyKind::Group,
+                name: name(called),
+                labels: Labels::default(),
+                managed_by: None,
+                spec_json: spec.into(),
+                resolved_json: Vec::new(),
+            };
+            policy.put_read(&newer, newer.read(), UnixMillis(1));
+        }
+        let partial = |called| {
+            let group = object(&policy, PolicyKind::Group, &name(called));
+            group.unwrap().partial
+        };
+        assert!(partial("ops") && !partial("staff"));
     }
 
     #[tokio::test]

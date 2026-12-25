@@ -70,7 +70,20 @@ fn survives<T: Serialize + DeserializeOwned + PartialEq + std::fmt::Debug>(reply
     );
     let mut tomorrow = reply.clone();
     from_the_future(&mut tomorrow);
-    assert_eq!(read::<T>(&tomorrow), today);
+    let mut read = serde_json::to_value(read::<T>(&tomorrow)).expect("JSON");
+    forget_that_it_is_partial(&mut read);
+    assert_eq!(read, serde_json::to_value(&today).expect("JSON"));
+}
+
+fn forget_that_it_is_partial(json: &mut Value) {
+    match json {
+        Value::Object(fields) => {
+            fields.remove("partial");
+            fields.values_mut().for_each(forget_that_it_is_partial);
+        }
+        Value::Array(items) => items.iter_mut().for_each(forget_that_it_is_partial),
+        _ => {}
+    }
 }
 
 #[test]
@@ -80,6 +93,19 @@ fn unknown_fields_in_replies_are_ignored() {
     survives::<Applied<Vm>>(&json!({ "changed": true, "object": vm() }));
     survives::<VmCreated>(&json!({ "vm": vm(), "operation": operation() }));
     survives::<Operation>(&operation());
+}
+
+#[test]
+fn an_object_of_which_something_was_left_out_says_so() {
+    assert!(!read::<Vm>(&vm()).metadata.partial);
+    let mut newer = vm();
+    newer["status"]["mood"] = "calm".into();
+    assert!(!read::<Vm>(&newer).metadata.partial, "nobody writes that");
+    newer["spec"]["cpu"]["sockets"] = 2.into();
+    let vm: Vm = read(&newer);
+    assert!(vm.metadata.partial);
+    let shown = serde_json::to_value(vm).expect("JSON");
+    assert!(read::<Vm>(&shown).metadata.partial);
 }
 
 #[test]

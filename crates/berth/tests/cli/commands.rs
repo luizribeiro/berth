@@ -279,6 +279,34 @@ async fn a_change_keeps_what_it_does_not_name_and_sees_other_writers() {
     assert_eq!(body["labels"], Value::Null);
 }
 
+/// It can do that for itself, or the node says that it did.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_is_known_only_in_part_is_shown_and_not_written_back() {
+    let change = |object: &mut Value, by_node: bool| {
+        if by_node {
+            object["metadata"]["partial"] = true.into();
+        } else {
+            object["spec"]["until"] = 9.into();
+        }
+    };
+    for by_node in [false, true] {
+        let node = Node::start(move |seen| match everything(seen) {
+            Answer::Reply(status, body) if seen.op.id == "group.get" => {
+                let mut group = serde_json::from_slice(&body).unwrap();
+                change(&mut group, by_node);
+                Answer::Reply(status, group.to_string().into())
+            }
+            answer => answer,
+        });
+        let shown = node.json(&["access", "group", "show", "ops"]).await;
+        assert_eq!(shown["metadata"]["partial"], true);
+        let set = ["access", "group", "set", "ops", "--add", "ida"];
+        let refused = node.fails(&set, 1).await;
+        assert!(refused.contains("a newer berth wrote ops"), "{refused}");
+        assert!(node.seen().iter().all(|seen| seen.op.id == "group.get"));
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn what_does_not_exist_is_created_from_the_options() {
     let node = Node::start(|seen| match seen.op.id {

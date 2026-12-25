@@ -311,8 +311,8 @@ impl Run<'_> {
         object: Existing<K::Spec>,
     ) -> Result<Outcome, ClientError> {
         let Existing { metadata, spec, .. } = object;
-        let client = self.client.if_match(&metadata.resource_version)?;
         if K::ENROLLED {
+            let client = self.client.replacing(&metadata)?;
             let query = PutQuery {
                 project: metadata.project,
                 dry_run: self.options.dry_run,
@@ -324,6 +324,7 @@ impl Run<'_> {
                 async || K::put(&client, &metadata.name, query.clone(), body.clone()).await;
             return patiently(release).await.map(|_| Outcome::Released);
         }
+        let client = self.client.if_match(&metadata.resource_version)?;
         let query = DeleteQuery {
             project: metadata.project,
             dry_run: self.options.dry_run,

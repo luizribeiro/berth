@@ -144,6 +144,7 @@ impl Node {
                 managed_by: row.manager,
                 created_at: row.created_at,
                 owner: OwnerInfo::of(&row.chain),
+                partial: false,
             },
             spec: row.definition.spec.into_inner(),
             status,

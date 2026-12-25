@@ -11,7 +11,11 @@ use berth_fleet_core::KeyBinding;
 use berth_spec::VmSpec;
 use berth_types::{Generation, Labels, Name, NodeId, UnixMillis, VmId};
 use schemars::JsonSchema;
-use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde::{
+    Deserialize, Deserializer, Serialize,
+    de::{DeserializeOwned, Error as _},
+};
+use serde_json::Value;
 
 pub use access::*;
 pub use fleet::*;
@@ -21,7 +25,7 @@ pub use storage::*;
 pub use vm::*;
 pub use workload::*;
 
-use crate::{Payload, lenient, payload};
+use crate::{Payload, payload};
 
 berth_types::keyed_enum!(Kind {
     Vm => "vm",
@@ -45,18 +49,46 @@ berth_types::keyed_enum!(Kind {
 } else Unknown);
 
 /// The shape of everything the API stores: what was asked for, and what is.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(
-    rename_all = "camelCase",
-    bound(deserialize = "S: DeserializeOwned + JsonSchema, T: Deserialize<'de>")
-)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
 #[schemars(rename = "{S}Resource")]
 pub struct Resource<S, T> {
     pub kind: Kind,
     pub metadata: Metadata,
-    #[serde(deserialize_with = "lenient::spec")]
     pub spec: S,
     pub status: T,
+}
+
+impl<'de, S, T> Deserialize<'de> for Resource<S, T>
+where
+    S: DeserializeOwned + JsonSchema,
+    T: Deserialize<'de>,
+{
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Sent<T> {
+            kind: Kind,
+            metadata: Metadata,
+            spec: Value,
+            status: T,
+        }
+
+        let Sent {
+            kind,
+            mut metadata,
+            spec,
+            status,
+        } = Sent::deserialize(deserializer)?;
+        let spec = berth_auth::lenient::read(spec).map_err(D::Error::custom)?;
+        metadata.partial |= !spec.unknown.is_empty();
+        Ok(Self {
+            kind,
+            metadata,
+            spec: spec.value,
+            status,
+        })
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -73,6 +105,10 @@ pub struct Metadata {
     pub managed_by: Option<Name>,
     pub created_at: UnixMillis,
     pub owner: Option<OwnerInfo>,
+    /// Whether the spec has parts that whoever shows it here is too old to know. They would be lost
+    /// if it was written back.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub partial: bool,
 }
 
 /// The VM whose guest created this object, and the VMs above it.

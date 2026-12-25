@@ -264,7 +264,7 @@ where
         Applied<Resource<S, T>>: Payload + DeserializeOwned,
     {
         let writer = match current {
-            Some(current) => client.if_match(&current.metadata.resource_version)?,
+            Some(current) => client.replacing(&current.metadata)?,
             None => client.clone(),
         };
         writer

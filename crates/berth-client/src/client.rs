@@ -5,9 +5,9 @@ use std::{
 };
 
 use berth_api::{
-    AuthKind, NoBody, NoPath, Op, OpScope, OpState, Operation, OperationPath, OperationQuery,
-    PathParams, Payload, PayloadKind, PlanReply, Problem, ProblemCode, ProjectQuery, RosterPage,
-    RosterQuery, Upgrade, VmPath,
+    AuthKind, Metadata, NoBody, NoPath, Op, OpScope, OpState, Operation, OperationPath,
+    OperationQuery, PathParams, Payload, PayloadKind, PlanReply, Problem, ProblemCode,
+    ProjectQuery, RosterPage, RosterQuery, Upgrade, VmPath,
     ops::{OPERATION_GET, ROSTER_GET, VM_LOCATE},
 };
 use berth_auth::{NodeRef, RequestTarget, Signed, SignerId, SoftwareKey};
@@ -227,6 +227,20 @@ impl Client {
         let mut client = self.clone();
         client.extras.if_match = Some(value);
         Ok(client)
+    }
+
+    /// The same for a change that writes the whole object back. It is refused if this program or the
+    /// node that showed the object does not know all of it.
+    pub fn replacing(&self, metadata: &Metadata) -> Result<Self, ClientError> {
+        if metadata.partial {
+            let detail = format!(
+                "a newer berth wrote {}, and writing it with this one would drop what only that one \
+                 knows; update berth here and on the node that you talk to",
+                metadata.name
+            );
+            return Err(Problem::new(ProblemCode::NotImplemented, detail).into());
+        }
+        self.if_match(&metadata.resource_version)
     }
 
     /// Everything that the returned client creates belongs to this manager.

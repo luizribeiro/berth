@@ -830,6 +830,7 @@ fn metadata(id: String, name: Name, project: Option<Name>) -> Metadata {
         managed_by: None,
         created_at: UnixMillis(1),
         owner: None,
+        partial: false,
     }
 }
 

@@ -48,6 +48,7 @@ pub fn vm(id: VmId, vm_name: &Name, host: NodeId) -> Vm {
             managed_by: None,
             created_at: UnixMillis(0),
             owner: None,
+            partial: false,
         },
         spec: VmSpec::default(),
         status: VmStatus {
