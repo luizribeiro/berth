@@ -1,5 +1,5 @@
 use berth_agent_proto::{
-    AGENT_CONTROL_PORT, AGENT_STREAM_PORT, AgentError, AgentErrorCode, AgentHello, Frame,
+    AGENT_CONTROL_PORT, AGENT_STREAM_PORT, AgentError, AgentErrorCode, AgentHello, ApiKey, Frame,
     FrameDecoder, FrameKind, FromAgent, MAX_FRAME, StreamAnswer, StreamControl, StreamOpen,
     ToAgent, encode, encode_message,
 };
@@ -14,7 +14,7 @@ use serde::{Serialize, de::DeserializeOwned};
 use super::*;
 
 /// The guest's end of a stream, which speaks the agent's protocol, or something else.
-struct Guest {
+pub struct Guest {
     stream: UnixStream,
     decoder: FrameDecoder,
 }
@@ -82,6 +82,35 @@ fn report() -> GuestReport {
     }
 }
 
+impl Rig {
+    /// The guest's end of the next connection to the agent.
+    async fn dialled(&mut self, wanted: u32) -> Guest {
+        loop {
+            let (port, stream) = self.vmm().sidecar.as_ref().unwrap().accept().await;
+            if port == wanted {
+                return Guest::new(stream);
+            }
+        }
+    }
+
+    /// The agent's end of the control connection, and what the host tells the agent alone.
+    pub async fn agent(&mut self) -> (Guest, ApiKey) {
+        let mut guest = self.dialled(AGENT_CONTROL_PORT).await;
+        guest.say(&FromAgent::Hello(hello())).await;
+        let ToAgent::Hello {
+            incarnation,
+            api_key,
+            ..
+        } = guest.hear().await
+        else {
+            panic!("the host does not say hello");
+        };
+        assert_eq!(incarnation, self.incarnation());
+        guest.say(&FromAgent::Done).await;
+        (guest, api_key)
+    }
+}
+
 /// A running VM, a client and the guest's end of the agent's control connection.
 struct Scene {
     rig: Rig,
@@ -104,25 +133,12 @@ impl Scene {
         }
     }
 
-    /// The guest's end of the next connection to the agent.
     async fn dialled(&mut self, wanted: u32) -> Guest {
-        loop {
-            let (port, stream) = self.rig.vmm().sidecar.as_ref().unwrap().accept().await;
-            if port == wanted {
-                return Guest::new(stream);
-            }
-        }
+        self.rig.dialled(wanted).await
     }
 
     async fn agent(&mut self) -> Guest {
-        let mut guest = self.dialled(AGENT_CONTROL_PORT).await;
-        guest.say(&FromAgent::Hello(hello())).await;
-        let ToAgent::Hello { incarnation, .. } = guest.hear().await else {
-            panic!("the host does not say hello");
-        };
-        assert_eq!(incarnation, self.rig.incarnation());
-        guest.say(&FromAgent::Done).await;
-        guest
+        self.rig.agent().await.0
     }
 
     /// The agent of a guest that is up, which has told what it is asked first.

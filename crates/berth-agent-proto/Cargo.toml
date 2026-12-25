@@ -11,6 +11,7 @@ description = "Frames and messages between a node and the guest agent"
 berth-types.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+subtle.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]

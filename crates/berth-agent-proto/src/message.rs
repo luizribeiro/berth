@@ -21,12 +21,16 @@
 use berth_types::{AgentHello, ExecRequest, GuestMetadata, GuestReport, Incarnation};
 use serde::{Deserialize, Deserializer, Serialize, de::IgnoredAny};
 
+use crate::ApiKey;
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "t", content = "c", rename_all = "snake_case")]
 pub enum ToAgent {
     Hello {
         proto: u16,
         incarnation: Incarnation,
+        /// For the agent and nobody else in the guest. It replaces the one before.
+        api_key: ApiKey,
     },
     Shutdown {
         reboot: bool,
@@ -123,6 +127,17 @@ mod tests {
             json!({ "t": "shutdown", "c": { "reboot": true } }),
         );
         round_trips(&ToAgent::Report, json!({ "t": "report" }));
+        let incarnation = Incarnation::new(UnixMillis(1), [1; 10]);
+        round_trips(
+            &ToAgent::Hello {
+                proto: 1,
+                incarnation,
+                api_key: ApiKey::new([7; 32]),
+            },
+            json!({ "t": "hello", "c": {
+                "proto": 1, "incarnation": incarnation, "api_key": vec![7; 32],
+            } }),
+        );
         round_trips(
             &FromAgent::Hello(AgentHello {
                 proto: 1,

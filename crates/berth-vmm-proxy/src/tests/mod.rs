@@ -8,6 +8,7 @@ mod guest;
 use std::{cell::RefCell, collections::BTreeMap, io, rc::Rc, sync::Arc, time::Duration};
 
 use async_trait::async_trait;
+use berth_agent_proto::ApiKey;
 use berth_backend_fake::{FakeFacts, FakeLower, FakeOut, FakePlan, FakeTranslate, FakeVmm, Mood};
 use berth_host::{
     HostEffects,
@@ -69,6 +70,8 @@ struct Rig {
     vm: VmId,
     plan: FakePlan,
     vmm: Option<TestVmm>,
+    /// Once it was greeted.
+    agent: Option<(agent::Guest, ApiKey)>,
     runs: u8,
 }
 
@@ -113,6 +116,7 @@ impl Rig {
             vm,
             plan: plan(),
             vmm: None,
+            agent: None,
             runs: 0,
         }
     }

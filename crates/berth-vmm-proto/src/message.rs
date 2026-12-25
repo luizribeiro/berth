@@ -186,6 +186,8 @@ impl GuestRefused {
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum GuestRefusal {
+    /// From somebody in the guest who is not its agent.
+    WithoutKey,
     Malformed,
     RefusedHeader,
     TooLarge,

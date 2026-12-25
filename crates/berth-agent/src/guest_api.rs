@@ -1,23 +1,30 @@
-use std::{io, sync::Arc};
+use std::{io, sync::Arc, time::Duration};
 
-use berth_agent_proto::{GUEST_API_PORT, GUEST_HTTP_LIMITS};
+use berth_agent_proto::{ApiKey, GUEST_API_PORT, GUEST_HTTP_LIMITS};
 use tokio::{
-    io::copy_bidirectional_with_sizes,
+    io::{AsyncWriteExt, copy_bidirectional_with_sizes},
     net::{UnixListener, UnixStream},
-    sync::Semaphore,
+    sync::{Semaphore, watch},
     task::spawn_local,
+    time::timeout,
 };
 
 use crate::{back_off, vsock::connect_to_host, wire::MAX_WRITE};
 
+/// For the host to say hello, which it does soon after the agent has started.
+const KEY_TIME: Duration = Duration::from_secs(10);
+
 /// Carries connections to the host, which decides what they may do. Who may open one is up to the
-/// mode of the socket.
-pub async fn serve(listener: UnixListener) {
-    forward(listener, || connect_to_host(GUEST_API_PORT)).await;
+/// mode of the socket, because the host takes none without the key.
+pub async fn serve(listener: UnixListener, key: watch::Receiver<Option<ApiKey>>) {
+    forward(listener, key, || connect_to_host(GUEST_API_PORT)).await;
 }
 
-async fn forward<F>(listener: UnixListener, connect: impl Fn() -> F)
-where
+async fn forward<F>(
+    listener: UnixListener,
+    key: watch::Receiver<Option<ApiKey>>,
+    connect: impl Fn() -> F + Clone + 'static,
+) where
     F: Future<Output = io::Result<UnixStream>> + 'static,
 {
     // The host accepts no more than this, and a local user must not exhaust the agent.
@@ -33,9 +40,17 @@ where
                 continue;
             }
         };
-        let host = connect();
+        let (key, connect) = (key.clone(), connect.clone());
         spawn_local(async move {
             let _slot = slot;
+            let Some(key) = wait_for_key(key).await else {
+                return eprintln!("the host has not said hello, so its API cannot be used");
+            };
+            let host = async {
+                let mut host = connect().await?;
+                host.write_all(key.as_bytes()).await?;
+                io::Result::Ok(host)
+            };
             match host.await {
                 // How the connection ends is between the client and the host.
                 Ok(mut host) => drop(
@@ -48,15 +63,16 @@ where
     }
 }
 
+async fn wait_for_key(mut key: watch::Receiver<Option<ApiKey>>) -> Option<ApiKey> {
+    let key = timeout(KEY_TIME, key.wait_for(Option::is_some)).await;
+    key.ok()?.ok()?.clone()
+}
+
 #[cfg(test)]
 mod tests {
-    use std::{cell::RefCell, rc::Rc, time::Duration};
+    use std::{cell::RefCell, rc::Rc};
 
-    use tokio::{
-        io::{AsyncReadExt, AsyncWriteExt},
-        task::LocalSet,
-        time::{sleep, timeout},
-    };
+    use tokio::{io::AsyncReadExt, task::LocalSet, time::sleep};
 
     use super::*;
 
@@ -76,15 +92,20 @@ mod tests {
             };
             timeout(PATIENCE, reached).await.unwrap();
         };
+        let (key, keys) = watch::channel(None);
         let test = async {
-            spawn_local(forward(listener, move || {
+            spawn_local(forward(listener, keys, move || {
                 let (agent, host) = UnixStream::pair().unwrap();
                 connected.borrow_mut().push(host);
                 async { Ok(agent) }
             }));
             let most = GUEST_HTTP_LIMITS.max_conns;
-            let mut clients = Vec::new();
-            for _ in 0..=most {
+            let mut clients = vec![UnixStream::connect(&path).await.unwrap()];
+            sleep(Duration::from_millis(100)).await;
+            assert_eq!(hosts.borrow().len(), 0, "the host has not told the key");
+            key.send_replace(Some(ApiKey::new([1; ApiKey::LEN])));
+            count(1).await;
+            for _ in 0..most {
                 clients.push(UnixStream::connect(&path).await.unwrap());
             }
             count(most).await;
@@ -93,6 +114,9 @@ mod tests {
 
             let mut host = hosts.borrow_mut().remove(0);
             clients[0].write_all(b"ping").await.unwrap();
+            let mut said = [0; ApiKey::LEN];
+            host.read_exact(&mut said).await.unwrap();
+            assert_eq!(said, [1; ApiKey::LEN]);
             let mut heard = [0; 4];
             host.read_exact(&mut heard).await.unwrap();
             assert_eq!(&heard, b"ping");
@@ -100,8 +124,16 @@ mod tests {
             clients[0].read_exact(&mut heard).await.unwrap();
             assert_eq!(&heard, b"pong");
 
+            // The agent has greeted a host again, and what waits uses the new key.
+            key.send_replace(Some(ApiKey::new([2; ApiKey::LEN])));
             drop((host, clients.remove(0)));
             count(most).await;
+            let mut last = hosts.borrow_mut().pop().unwrap();
+            timeout(PATIENCE, last.read_exact(&mut said))
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(said, [2; ApiKey::LEN]);
         };
         LocalSet::new().run_until(test).await;
     }

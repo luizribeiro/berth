@@ -1,6 +1,6 @@
 use std::{io, rc::Rc};
 
-use berth_agent_proto::{AgentErrorCode, FromAgent, ToAgent};
+use berth_agent_proto::{AgentErrorCode, ApiKey, FromAgent, ToAgent};
 use tokio::{net::UnixStream, select, sync::watch};
 
 use crate::{
@@ -13,6 +13,7 @@ pub async fn serve(
     stream: UnixStream,
     mut boot: watch::Receiver<bool>,
     metadata: Rc<Metadata>,
+    key: watch::Sender<Option<ApiKey>>,
 ) -> io::Result<()> {
     let (reader, mut writer) = stream.into_split();
     let mut frames = Frames::new(reader);
@@ -30,7 +31,10 @@ pub async fn serve(
             frame = frames.next() => match frame? {
                 Some(frame) => {
                     let request = frame.message();
-                    greeted |= matches!(request, Ok(ToAgent::Hello { .. }));
+                    if let Ok(ToAgent::Hello { api_key, .. }) = &request {
+                        greeted = true;
+                        key.send_replace(Some(api_key.clone()));
+                    }
                     answer(request, &metadata).await
                 }
                 None => return Ok(()),
@@ -78,18 +82,21 @@ mod tests {
         writer: OwnedWriteHalf,
         agent: JoinHandle<io::Result<()>>,
         boot: watch::Sender<bool>,
+        key: watch::Receiver<Option<ApiKey>>,
     }
 
     impl Host {
         fn new() -> Self {
             let (host, agent) = UnixStream::pair().unwrap();
             let (boot, booted) = watch::channel(false);
+            let (told, key) = watch::channel(None);
             let (reader, writer) = host.into_split();
             Self {
                 frames: Frames::new(reader),
                 writer,
-                agent: spawn_local(serve(agent, booted, Rc::new(Metadata::system()))),
+                agent: spawn_local(serve(agent, booted, Rc::new(Metadata::system()), told)),
                 boot,
+                key,
             }
         }
 
@@ -132,9 +139,12 @@ mod tests {
                 let hello = ToAgent::Hello {
                     proto: 1,
                     incarnation: Incarnation::new(UnixMillis(1), [1; 10]),
+                    api_key: ApiKey::new([7; ApiKey::LEN]),
                 };
+                assert_eq!(*host.key.borrow(), None);
                 let done = host.ask(encode_message(&hello).unwrap()).await;
                 assert_eq!(done, FromAgent::Done);
+                assert_eq!(*host.key.borrow(), Some(ApiKey::new([7; ApiKey::LEN])));
                 assert_eq!(host.next().await, FromAgent::Ready);
 
                 let report = host.ask(encode_message(&ToAgent::Report).unwrap()).await;

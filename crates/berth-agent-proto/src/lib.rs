@@ -2,6 +2,7 @@
 
 mod filter;
 mod frame;
+mod key;
 mod message;
 
 pub use berth_types::{
@@ -12,6 +13,7 @@ pub use filter::{
     GUEST_HTTP_LIMITS, GuestHttpLimits, GuestRoute, REFUSED_HEADERS, is_refused_header,
 };
 pub use frame::{Frame, FrameDecoder, FrameError, FrameKind, MAX_FRAME, encode, encode_message};
+pub use key::ApiKey;
 pub use message::{AgentError, AgentErrorCode, FromAgent, StreamAnswer, StreamOpen, ToAgent};
 
 pub const PROTO: u16 = 1;
@@ -20,7 +22,8 @@ pub const PROTO: u16 = 1;
 pub const AGENT_CONTROL_PORT: u32 = 1000;
 pub const AGENT_STREAM_PORT: u32 = 1001;
 
-/// Where the host (CID 2) listens for API requests from the guest.
+/// Where the host (CID 2) listens for API requests from the guest. Each connection begins with the
+/// [`ApiKey`].
 pub const GUEST_API_PORT: u32 = 1083;
 
 /// The socket inside the guest that `berth` talks to.

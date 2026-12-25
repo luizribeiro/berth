@@ -461,12 +461,9 @@ where
             .peer_cred()
             .is_ok_and(|peer| peer.uid() == geteuid().as_raw());
         if is_sidecar && matches!(self.exit, Exit::None) {
-            match self.door.enter(&guest) {
-                Ok(slot) => {
-                    self.tasks.spawn(Arc::clone(&self.door).serve(guest, slot));
-                }
-                Err(refused) => self.feed(Input::GuestRefused(refused)),
-            }
+            let stranger = self.door.enter();
+            self.tasks
+                .spawn(Arc::clone(&self.door).serve(guest, stranger));
         }
     }
 
@@ -555,6 +552,7 @@ where
                 port,
                 incarnation,
                 self.site.clock,
+                Arc::clone(&self.door),
                 requests,
                 notices,
             ));

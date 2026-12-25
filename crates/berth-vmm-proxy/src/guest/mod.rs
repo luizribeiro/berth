@@ -5,6 +5,7 @@ mod http;
 mod websocket;
 
 use std::{
+    collections::VecDeque,
     future::pending,
     io,
     os::fd::AsFd,
@@ -12,13 +13,13 @@ use std::{
     time::Duration,
 };
 
-use berth_agent_proto::{GUEST_HTTP_LIMITS, GuestRoute};
+use berth_agent_proto::{ApiKey, GUEST_HTTP_LIMITS, GuestRoute};
 use berth_api::ProblemCode;
-use berth_vmm_proto::{BudgetMeter, GuestPolicy, GuestRefusal, GuestRefused};
+use berth_vmm_proto::{BudgetMeter, GuestPolicy, GuestRefusal};
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
     net::{UnixStream, unix::OwnedReadHalf},
-    sync::{OwnedSemaphorePermit, Semaphore, mpsc, watch},
+    sync::{OwnedSemaphorePermit, Semaphore, mpsc, oneshot, watch},
     time::timeout,
 };
 
@@ -32,6 +33,11 @@ use crate::{
     sockets::{abandoned, drain, hung_up, offer},
 };
 
+/// For the agent to say the key, which it does at once.
+const KEY_TIME: Duration = Duration::from_secs(5);
+/// How many connections may be without the key at a time. The next one takes the place of the oldest,
+/// so that somebody else in the guest who opens many keeps the agent out only while it speaks.
+const MAX_STRANGERS: usize = 64;
 /// For the whole head, and for each further piece of the body.
 const READ_TIME: Duration = Duration::from_secs(15);
 /// How long the guest may leave a piece of the answer unread.
@@ -42,8 +48,11 @@ const CHUNK: usize = 16 << 10;
 /// berthd's own limit is far below this.
 const MAX_ANSWER_HEAD: usize = 64 << 10;
 
-/// Closed until a policy comes, and again when berthd goes away.
+/// Closed until a policy comes, and again when berthd goes away. Only the guest's agent has the key,
+/// so who in the guest may ask is up to the guest.
 pub struct Door {
+    key: Mutex<Option<ApiKey>>,
+    strangers: Mutex<VecDeque<oneshot::Sender<()>>>,
     policy: watch::Receiver<Option<GuestPolicy>>,
     meter: Mutex<Option<(GuestPolicy, Meter)>>,
     slots: Arc<Semaphore>,
@@ -53,6 +62,9 @@ pub struct Door {
 }
 
 type Meter = Arc<Mutex<BudgetMeter>>;
+
+/// The place of a connection that has not said the key yet. Resolves when somebody else needs it.
+pub type Stranger = oneshot::Receiver<()>;
 
 /// One request that the budget counts for as long as this lives.
 struct Running(Meter);
@@ -65,6 +77,18 @@ impl Drop for Running {
 
 fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Tells the guest why, and hangs up.
+async fn farewell(guest: &mut UnixStream, refused: &Refused) {
+    let farewell = async {
+        guest.write_all(&http::answer(refused)).await?;
+        guest.shutdown().await?;
+        // Closing with something unread would take the answer away from the guest.
+        drain(guest).await;
+        io::Result::Ok(())
+    };
+    let _ = timeout(FAREWELL, farewell).await;
 }
 
 enum End {
@@ -92,6 +116,8 @@ impl Door {
         notices: mpsc::Sender<Notice>,
     ) -> Self {
         Self {
+            key: Mutex::default(),
+            strangers: Mutex::default(),
             policy,
             meter: Mutex::default(),
             slots: Arc::new(Semaphore::new(GUEST_HTTP_LIMITS.max_conns)),
@@ -101,21 +127,48 @@ impl Door {
         }
     }
 
-    /// Room for one more connection. A guest that gets none has its answer when this returns: with a
-    /// task or a place in a queue for each, it could fill the memory of the proxy.
-    pub fn enter(&self, guest: &UnixStream) -> Result<OwnedSemaphorePermit, GuestRefused> {
-        Arc::clone(&self.slots).try_acquire_owned().map_err(|_| {
-            let refused = Refused::before_reading(
-                ProblemCode::RateLimited,
-                GuestRefusal::TooManyConnections,
-                "this VM has too many connections to the API",
-            );
-            let _ = guest.try_write(&http::answer(&refused));
-            refused.notice()
-        })
+    /// For an agent that has just said hello. Whoever had a key before, such as the agent of the run
+    /// before a restart of the guest, needs the new one.
+    pub fn new_key(&self) -> ApiKey {
+        let key = ApiKey::new(rand::random());
+        *locked(&self.key) = Some(key.clone());
+        key
     }
 
-    pub async fn serve(self: Arc<Self>, mut guest: UnixStream, _slot: OwnedSemaphorePermit) {
+    /// Room for one more connection. This never waits and there is never more than so much, or a guest
+    /// could fill the memory of the proxy.
+    pub fn enter(&self) -> Stranger {
+        let (place, stranger) = oneshot::channel();
+        let mut strangers = locked(&self.strangers);
+        strangers.retain(|place| !place.is_closed());
+        if strangers.len() == MAX_STRANGERS {
+            strangers.pop_front();
+        }
+        strangers.push_back(place);
+        stranger
+    }
+
+    pub async fn serve(self: Arc<Self>, mut guest: UnixStream, mut stranger: Stranger) {
+        let slot = tokio::select! {
+            _ = &mut stranger => return,
+            slot = self.admit_agent(&mut guest) => slot,
+        };
+        let _slot = match slot {
+            Ok(slot) => slot,
+            Err(End::Refused(refused)) => {
+                let goodbye = async {
+                    self.report(&refused).await;
+                    farewell(&mut guest, &refused).await;
+                };
+                tokio::select! {
+                    _ = stranger => {}
+                    () = goodbye => {}
+                }
+                return;
+            }
+            Err(_) => return,
+        };
+        drop(stranger);
         let Err(End::Refused(refused)) = self.handle(&mut guest).await else {
             return;
         };
@@ -123,14 +176,42 @@ impl Door {
         if refused.code != ProblemCode::Unavailable {
             self.report(&refused).await;
         }
-        let farewell = async {
-            guest.write_all(&http::answer(&refused)).await?;
-            guest.shutdown().await?;
-            // Closing with something unread would take the answer away from the guest.
-            drain(&mut guest).await;
-            io::Result::Ok(())
+        farewell(&mut guest, &refused).await;
+    }
+
+    /// Only who has said the key gets one of the slots.
+    async fn admit_agent(&self, guest: &mut UnixStream) -> Result<OwnedSemaphorePermit, End> {
+        let (mut said, mut length) = ([0; ApiKey::LEN], 0);
+        let key = async {
+            while length < said.len() {
+                match guest.read(&mut said[length..]).await {
+                    Ok(0) | Err(_) => break,
+                    Ok(more) => length += more,
+                }
+            }
         };
-        let _ = timeout(FAREWELL, farewell).await;
+        let _ = timeout(KEY_TIME, key).await;
+        if length == 0 {
+            return Err(End::Gone);
+        }
+        // Whoever knows of no key may well say less than one is long.
+        let is_whole = length == said.len();
+        let is_key = locked(&self.key).as_ref().is_some_and(|key| key.is(&said));
+        if !(is_whole && is_key) {
+            return Err(End::Refused(Refused::before_reading(
+                ProblemCode::Forbidden,
+                GuestRefusal::WithoutKey,
+                "only the guest's agent can connect here; programs use /run/berth/guest-api.sock",
+            )));
+        }
+        let slot = Arc::clone(&self.slots).try_acquire_owned();
+        slot.map_err(|_| {
+            End::Refused(Refused::before_reading(
+                ProblemCode::RateLimited,
+                GuestRefusal::TooManyConnections,
+                "this VM has too many connections to the API",
+            ))
+        })
     }
 
     async fn report(&self, refused: &Refused) {

@@ -1,4 +1,4 @@
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 
 use berth_agent_proto::{AgentHello, FrameKind, FromAgent, PROTO, ToAgent};
 use berth_translate::AgentCall;
@@ -16,6 +16,7 @@ use tokio::{
 use super::wire::{Frames, WireError, send};
 use crate::{
     clock::Clock,
+    guest::Door,
     hub::Notice,
     sockets::{DialError, VsockPort},
 };
@@ -62,6 +63,7 @@ pub async fn run(
     port: VsockPort,
     incarnation: Incarnation,
     clock: Clock,
+    door: Arc<Door>,
     mut requests: mpsc::Receiver<Request>,
     notices: mpsc::Sender<Notice>,
 ) {
@@ -81,7 +83,7 @@ pub async fn run(
                     phase: TalkPhase::New,
                     answers: false,
                 };
-                let end = talk.run(incarnation, &mut requests, &notices).await;
+                let end = talk.run(incarnation, &door, &mut requests, &notices).await;
                 tracing::debug!(error = %end, "lost the guest's agent");
                 if talk.phase == TalkPhase::Ready {
                     retry = FIRST_RETRY;
@@ -212,10 +214,11 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Talk<R, W> {
     async fn run(
         &mut self,
         incarnation: Incarnation,
+        door: &Door,
         requests: &mut mpsc::Receiver<Request>,
         notices: &mpsc::Sender<Notice>,
     ) -> WireError {
-        let hello = match timeout(ANSWER_TIME, self.greet(incarnation)).await {
+        let hello = match timeout(ANSWER_TIME, self.greet(incarnation, door)).await {
             Ok(Ok(hello)) => hello,
             Ok(Err(error)) => return error,
             Err(_) => return WireError::Silent,
@@ -253,14 +256,22 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Talk<R, W> {
         }
     }
 
-    async fn greet(&mut self, incarnation: Incarnation) -> Result<AgentHello, WireError> {
+    async fn greet(
+        &mut self,
+        incarnation: Incarnation,
+        door: &Door,
+    ) -> Result<AgentHello, WireError> {
         let FromAgent::Hello(hello) = self.next().await? else {
             return Err(WireError::Broken(
                 "the first message must be a hello".into(),
             ));
         };
-        let proto = PROTO;
-        send(&mut self.writer, &ToAgent::Hello { proto, incarnation }).await?;
+        let greeting = ToAgent::Hello {
+            proto: PROTO,
+            incarnation,
+            api_key: door.new_key(),
+        };
+        send(&mut self.writer, &greeting).await?;
         match self.next().await? {
             FromAgent::Done => Ok(hello),
             FromAgent::Error(error) => {
@@ -358,6 +369,7 @@ mod tests {
             UnixListener,
             unix::{OwnedReadHalf, OwnedWriteHalf},
         },
+        sync::watch,
     };
 
     use super::*;
@@ -408,6 +420,11 @@ mod tests {
         }
     }
 
+    fn door(clock: Clock, notices: &mpsc::Sender<Notice>) -> Door {
+        let (_, policy) = watch::channel(None);
+        Door::new(policy, clock, notices.clone())
+    }
+
     #[tokio::test(start_paused = true)]
     async fn an_agent_that_hangs_is_lost_when_it_misses_twice() {
         let dir = tempfile::tempdir().unwrap();
@@ -417,7 +434,9 @@ mod tests {
         let (notices, mut inbox) = mpsc::channel(32);
         let (_agent, requests) = Agent::new();
         let run_of_vm = Incarnation::new(UnixMillis(1), [1; 10]);
-        tokio::spawn(run(port, run_of_vm, Clock::start(), requests, notices));
+        let clock = Clock::start();
+        let door = Arc::new(door(clock, &notices));
+        tokio::spawn(run(port, run_of_vm, clock, door, requests, notices));
         let mut next = async || match inbox.recv().await {
             Some(Notice::Agent(event)) => event,
             _ => panic!("not about the agent"),
@@ -534,7 +553,7 @@ mod tests {
         };
         let (notices, mut inbox) = mpsc::channel(32);
         let incarnation = Incarnation::new(UnixMillis(1), [1; 10]);
-        let Ok(hello) = talk.greet(incarnation).await else {
+        let Ok(hello) = talk.greet(incarnation, &door(clock, &notices)).await else {
             return;
         };
         let shutdown = AgentCommand::Shutdown { reboot: true };

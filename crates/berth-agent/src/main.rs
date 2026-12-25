@@ -39,14 +39,16 @@ async fn run() -> anyhow::Result<()> {
         booted.send_replace(true);
     });
     let metadata = Rc::new(Metadata::system());
+    let (key, keys) = watch::channel(None);
     tokio::join!(
         serve(sockets.control, "control", |stream| control::serve(
             stream,
             boot.clone(),
-            metadata.clone()
+            metadata.clone(),
+            key.clone()
         )),
         serve(sockets.stream, "stream", stream::serve),
-        guest_api::serve(sockets.guest_api),
+        guest_api::serve(sockets.guest_api, keys),
     );
     Ok(())
 }

@@ -21,6 +21,7 @@ berth-translate.workspace = true
 berth-types.workspace = true
 berth-vmm-proto.workspace = true
 httparse.workspace = true
+rand.workspace = true
 rustix = { workspace = true, features = ["event", "fs", "process"] }
 sd-notify.workspace = true
 serde.workspace = true
