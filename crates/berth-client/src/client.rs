@@ -383,11 +383,22 @@ impl Client {
         operation: &Operation,
         limit: Duration,
     ) -> Result<Operation, ClientError> {
+        self.wait_with(operation, limit, |_| {}).await
+    }
+
+    /// Like [`Self::wait`], and shows every state of the operation on the way.
+    pub async fn wait_with(
+        &self,
+        operation: &Operation,
+        limit: Duration,
+        mut seen: impl FnMut(&Operation),
+    ) -> Result<Operation, ClientError> {
         let deadline = Instant::now() + limit;
         let mut pause = Duration::from_millis(50);
         let mut latest = operation.clone();
         let hosted = Hosted::Operation(operation.id);
         self.learned().remember(hosted, operation.node);
+        seen(&latest);
         while !matches!(latest.state, OpState::Succeeded | OpState::Failed) {
             sleep_until(deadline.min(Instant::now() + pause)).await;
             pause = (pause * 2).min(Duration::from_secs(1));
@@ -400,7 +411,10 @@ impl Client {
             let request = self.call(&OPERATION_GET, path, query, NoBody);
             match timeout_at(deadline, request).await {
                 Err(_) => return Err(ClientError::Timeout),
-                Ok(Ok(operation)) => latest = operation,
+                Ok(Ok(operation)) => {
+                    latest = operation;
+                    seen(&latest);
+                }
                 Ok(Err(error)) if error.is_transient() => {
                     tracing::debug!(%error, "asking again for an operation");
                 }

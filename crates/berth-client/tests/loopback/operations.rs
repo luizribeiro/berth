@@ -78,9 +78,15 @@ async fn waiting_asks_the_host_until_the_operation_has_finished() {
     let client = fleet.client([1, 2]);
     let query = DeleteVmQuery::default();
     let started = client.call(&VM_DELETE, by_name("web"), query, NoBody).await;
+    let started = started.unwrap();
     let limit = Duration::from_secs(20);
-    let finished = client.wait(&started.unwrap(), limit).await.unwrap();
-    assert_eq!(finished.state, OpState::Failed);
+    let mut states = Vec::new();
+    let finished = client.wait_with(&started, limit, |operation| {
+        states.push(operation.state);
+    });
+    assert_eq!(finished.await.unwrap().state, OpState::Failed);
+    let running = OpState::Running;
+    assert_eq!(states, [running, running, OpState::Failed]);
     let trace = fleet.trace();
     assert_eq!(trace.len(), 8);
     assert!(
