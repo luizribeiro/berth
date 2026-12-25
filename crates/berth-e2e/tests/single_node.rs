@@ -12,8 +12,8 @@ use std::{
 };
 
 use berth_api::{
-    CreateVm, DesiredPower, List, NoBody, NoPath, NoQuery, OpState, Operation, PowerQuery,
-    ProblemCode, Vm, VmCreated, VmPath, ops,
+    CreateVm, DesiredPower, List, NoBody, NoPath, NoQuery, OpState, Operation, PatchVm, PowerQuery,
+    ProblemCode, PutQuery, Vm, VmCreated, VmPath, ops,
 };
 use berth_client::ClientError;
 use berth_e2e::Instance;
@@ -213,5 +213,29 @@ async fn more_than_the_host_has_is_refused() {
     assert!(refused.contains("memory"), "{refused}");
     let list: List<Vm> = read(&node, &["vm", "list"]).await;
     assert_eq!(list.items, []);
+    leaves_nothing(node).await;
+}
+
+#[tokio::test]
+#[ignore = "e2e"]
+async fn a_restart_brings_what_was_changed_before() {
+    let node = fake().await;
+    ok(&node, &["vm", "create", "web", "--memory", "256M"]).await;
+    let client = node.client().await.unwrap();
+    let patch = PatchVm {
+        labels: None,
+        spec: Some(json!({ "memory": { "mib": 512 } })),
+    };
+    let patched = client.call(&ops::VM_PATCH, path_of("web"), PutQuery::default(), patch);
+    let pending = patched.await.unwrap().object;
+    assert_eq!(pending.status.phase, VmPhase::Running);
+    assert_eq!(pending.status.pending_restart, ["memory.mib"]);
+    let query = PowerQuery::default();
+    let restart = client.call(&ops::VM_RESTART, path_of("web"), query, NoBody);
+    finished(&node, &restart.await.unwrap()).await;
+    let vm = settled(&node, "web", VmPhase::Running).await;
+    assert_eq!(vm.status.pending_restart, Vec::<String>::new());
+    assert_ne!(vm.status.incarnation, pending.status.incarnation);
+    ok(&node, &["vm", "delete", "web", "--force"]).await;
     leaves_nothing(node).await;
 }
