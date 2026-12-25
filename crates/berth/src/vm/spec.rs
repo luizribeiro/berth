@@ -64,23 +64,25 @@ pub struct SpecOptions {
 /// When the VM ends, and how.
 #[derive(Debug, Default, clap::Args)]
 pub struct EndOptions {
-    /// Stop the VM this long after its creation, such as 8h. It keeps its disks.
+    /// Stop the VM after this time, such as 8h. It keeps its disks.
     #[arg(long, value_name = "TIME", value_parser = parse::duration, group = "end")]
     stop_after: Option<Duration>,
-    /// Delete the VM with its disks this long after its creation, such as 2h.
+    /// Delete the VM with its disks after this time, such as 2h.
     #[arg(long, value_name = "TIME", value_parser = parse::duration, group = "end")]
     delete_after: Option<Duration>,
 }
 
 impl EndOptions {
+    pub fn end(&self) -> Option<(Duration, OnExpire)> {
+        let stop = self.stop_after.map(|after| (after, OnExpire::Stop));
+        stop.or_else(|| Some((self.delete_after?, OnExpire::Delete)))
+    }
+
     pub fn add_to(&self, spec: &mut VmSpec) {
-        let end = match (self.stop_after, self.delete_after) {
-            (Some(after), _) => (after, OnExpire::Stop),
-            (None, Some(after)) => (after, OnExpire::Delete),
-            (None, None) => return,
-        };
-        spec.ttl_seconds = Some(end.0.as_secs());
-        spec.on_expire = Some(end.1);
+        if let Some((after, end)) = self.end() {
+            spec.ttl_seconds = Some(after.as_secs());
+            spec.on_expire = Some(end);
+        }
     }
 }
 

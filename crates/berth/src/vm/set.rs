@@ -1,16 +1,16 @@
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, time::Duration};
 
 use anyhow::Context as _;
 use berth_api::{MAX_JSON_BODY, PatchVm, Vm, ops};
 use berth_caps::CapKey;
 use berth_spec::PlacementRequire;
-use berth_types::{GiB, MiB, Name};
+use berth_types::{GiB, MiB, Name, OnExpire};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
 use super::{
     Which,
-    spec::{RunStrategyOption, Switch},
+    spec::{EndOptions, RunStrategyOption, Switch},
 };
 use crate::{
     app::App,
@@ -38,9 +38,11 @@ pub struct Set {
     /// Whether the VM is protected from being deleted.
     #[arg(long, value_enum)]
     protected: Option<Switch>,
-    /// How long the VM may exist after its creation, such as 2h, or `never`.
-    #[arg(long, value_parser = ttl)]
-    ttl: Option<Ttl>,
+    #[command(flatten)]
+    end: EndOptions,
+    /// Keep a VM that has an end: it stays as it is, and is protected from being deleted.
+    #[arg(long, group = "end")]
+    keep: bool,
     /// Give the VM this of its backend too, such as identity.vmgenid. It keeps what it has.
     #[arg(long, value_name = "CAPABILITY", value_parser = parse::capability())]
     require_capability: Vec<CapKey>,
@@ -50,19 +52,6 @@ pub struct Set {
     file: Option<std::path::PathBuf>,
     #[command(flatten)]
     write: Write,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Ttl {
-    Never,
-    Seconds(u64),
-}
-
-fn ttl(text: &str) -> Result<Ttl, String> {
-    if text == "never" {
-        return Ok(Ttl::Never);
-    }
-    parse::duration(text).map(|ttl| Ttl::Seconds(ttl.as_secs()))
 }
 
 fn disk(text: &str) -> Result<(Name, GiB), String> {
@@ -96,13 +85,17 @@ impl Set {
             let strategy = berth_spec::RunStrategy::from(strategy);
             field(spec, &["runStrategy"], serde_json::to_value(strategy)?)?;
         }
+        if self.keep {
+            field(spec, &["onExpire"], serde_json::to_value(OnExpire::Stop)?)?;
+            field(spec, &["ttlSeconds"], Value::Null)?;
+            field(spec, &["protected"], true.into())?;
+        }
+        if let Some((after, end)) = self.end.end() {
+            field(spec, &["onExpire"], serde_json::to_value(end)?)?;
+            field(spec, &["ttlSeconds"], after.as_secs().into())?;
+        }
         if let Some(switch) = self.protected {
             field(spec, &["protected"], (switch == Switch::On).into())?;
-        }
-        match self.ttl {
-            Some(Ttl::Never) => field(spec, &["ttlSeconds"], Value::Null)?,
-            Some(Ttl::Seconds(seconds)) => field(spec, &["ttlSeconds"], seconds.into())?,
-            None => {}
         }
         Ok(patch)
     }
@@ -120,6 +113,13 @@ impl Set {
         let path = ["placement", "require", "capabilities"];
         let spec = patch.as_object_mut().context("a patch is an object")?;
         field(spec, &path, serde_json::to_value(all)?)
+    }
+
+    /// What a person says counts from now, and the lifetime of a VM from its creation.
+    fn add_age(&self, patch: &mut Value, age: Duration) {
+        if let Some((after, _)) = self.end.end() {
+            patch["ttlSeconds"] = age.saturating_add(after).as_secs().into();
+        }
     }
 }
 
@@ -150,6 +150,10 @@ pub async fn set(app: &App, options: Set) -> anyhow::Result<()> {
     let which = &options.which;
     let current = which.get(&client).await?;
     options.insist(&mut patch, &current.spec.placement.require)?;
+    // This clock and the server's are at most a minute and a half apart, because the server refuses
+    // a request that was signed at another time.
+    let age = (parse::now().0).saturating_sub(current.metadata.created_at.0);
+    options.add_age(&mut patch, Duration::from_millis(age));
     let labels = options.write.relabel(Some(&current));
     let body = PatchVm {
         labels: relabels.then_some(labels),
@@ -185,10 +189,13 @@ mod tests {
         set: Set,
     }
 
+    const DAY: Duration = Duration::from_secs(24 * 60 * 60);
+
     fn patch(args: &[&str]) -> anyhow::Result<Value> {
-        Line::try_parse_from([&["set", "web"], args].concat())?
-            .set
-            .patch()
+        let set = Line::try_parse_from([&["set", "web"], args].concat())?.set;
+        let mut patch = set.patch()?;
+        set.add_age(&mut patch, DAY);
+        Ok(patch)
     }
 
     #[test]
@@ -199,8 +206,6 @@ mod tests {
             "4G",
             "--disk-size",
             "data=50G",
-            "--ttl",
-            "never",
             "--protected",
             "off",
         ];
@@ -209,7 +214,6 @@ mod tests {
             json!({
                 "memory": { "mib": 4096 },
                 "disks": { "data": { "size": 50 } },
-                "ttlSeconds": null,
                 "protected": false,
             })
         );
@@ -237,6 +241,26 @@ mod tests {
             };
             set.insist(&mut patch, &current).unwrap();
             assert_eq!(patch["placement"]["require"]["capabilities"], all);
+        }
+    }
+
+    #[test]
+    fn an_end_counts_from_now() {
+        let end = |on_expire: &str, ttl_seconds: u64| {
+            let patch = json!({ "onExpire": on_expire, "ttlSeconds": ttl_seconds });
+            Some(patch)
+        };
+        let day = DAY.as_secs();
+        let ok = |args: &[&str]| patch(args).ok();
+        assert_eq!(ok(&["--stop-after", "1h"]), end("stop", day + 3600));
+        assert_eq!(ok(&["--delete-after", "2h"]), end("delete", day + 7200));
+        let kept = json!({ "onExpire": "stop", "ttlSeconds": null, "protected": true });
+        assert_eq!(ok(&["--keep"]), Some(kept));
+        for both in [
+            &["--keep", "--stop-after", "1h"][..],
+            &["--stop-after", "1h", "--delete-after", "1h"],
+        ] {
+            assert_eq!(ok(both), None);
         }
     }
 
