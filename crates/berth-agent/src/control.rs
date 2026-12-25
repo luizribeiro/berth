@@ -1,26 +1,44 @@
 use std::io;
 
 use berth_agent_proto::{AgentErrorCode, FromAgent, ToAgent};
-use tokio::net::UnixStream;
+use tokio::{net::UnixStream, select, sync::watch};
 
 use crate::{
-    report,
+    report, system,
     wire::{Frames, agent_error, send},
 };
 
-pub async fn serve(stream: UnixStream) -> io::Result<()> {
+pub async fn serve(stream: UnixStream, mut boot: watch::Receiver<bool>) -> io::Result<()> {
     let (reader, mut writer) = stream.into_split();
     let mut frames = Frames::new(reader);
     send(&mut writer, &FromAgent::Hello(report::hello())).await?;
-    while let Some(frame) = frames.next().await? {
-        send(&mut writer, &answer(frame.message())).await?;
+    let (mut greeted, mut announced) = (false, false);
+    loop {
+        let answer = select! {
+            booted = boot.wait_for(|booted| *booted), if greeted && !announced => {
+                announced = true;
+                if booted.is_err() {
+                    continue;
+                }
+                FromAgent::Ready
+            }
+            frame = frames.next() => match frame? {
+                Some(frame) => {
+                    let request = frame.message();
+                    greeted |= matches!(request, Ok(ToAgent::Hello { .. }));
+                    answer(request).await
+                }
+                None => return Ok(()),
+            },
+        };
+        send(&mut writer, &answer).await?;
     }
-    Ok(())
 }
 
-fn answer<E: std::fmt::Display>(request: Result<ToAgent, E>) -> FromAgent {
+async fn answer<E: std::fmt::Display>(request: Result<ToAgent, E>) -> FromAgent {
     let done = match request {
         Ok(ToAgent::Hello { .. }) => Ok(()),
+        Ok(ToAgent::Shutdown { reboot }) => system::shutdown(reboot).await,
         Ok(_) => Err(agent_error(
             AgentErrorCode::Unsupported,
             "this agent does not know the request",
@@ -49,16 +67,19 @@ mod tests {
         frames: Frames,
         writer: OwnedWriteHalf,
         agent: JoinHandle<io::Result<()>>,
+        boot: watch::Sender<bool>,
     }
 
     impl Host {
         fn new() -> Self {
             let (host, agent) = UnixStream::pair().unwrap();
+            let (boot, booted) = watch::channel(false);
             let (reader, writer) = host.into_split();
             Self {
                 frames: Frames::new(reader),
                 writer,
-                agent: spawn_local(serve(agent)),
+                agent: spawn_local(serve(agent, booted)),
+                boot,
             }
         }
 
@@ -86,7 +107,7 @@ mod tests {
     }
 
     #[tokio::test(flavor = "current_thread")]
-    async fn requests_are_answered_in_order() {
+    async fn requests_are_answered_in_order_and_readiness_is_announced_once() {
         LocalSet::new()
             .run_until(async {
                 let mut host = Host::new();
@@ -96,12 +117,15 @@ mod tests {
                 assert_eq!(hello.proto, berth_agent_proto::PROTO);
                 assert_eq!(hello.boot_id.len(), 36);
 
+                // The guest has booted, but the host has not said hello.
+                host.boot.send_replace(true);
                 let hello = ToAgent::Hello {
                     proto: 1,
                     incarnation: Incarnation::new(UnixMillis(1), [1; 10]),
                 };
                 let done = host.ask(encode_message(&hello).unwrap()).await;
                 assert_eq!(done, FromAgent::Done);
+                assert_eq!(host.next().await, FromAgent::Ready);
 
                 let newer = encode(FrameKind::Json, br#"{"t":"freeze","c":{"ms":5}}"#).unwrap();
                 assert_eq!(code(host.ask(newer).await), AgentErrorCode::Unsupported);

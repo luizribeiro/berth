@@ -66,3 +66,15 @@ pub fn agent_error(code: AgentErrorCode, message: impl Into<String>) -> AgentErr
         message: message.into(),
     }
 }
+
+/// `what` says what was tried, as in "cannot run sh".
+pub fn io_error(what: &str, error: &io::Error) -> AgentError {
+    let code = match error.kind() {
+        io::ErrorKind::NotFound | io::ErrorKind::NotADirectory => AgentErrorCode::NotFound,
+        io::ErrorKind::PermissionDenied => AgentErrorCode::PermissionDenied,
+        io::ErrorKind::InvalidInput => AgentErrorCode::Invalid,
+        io::ErrorKind::ConnectionRefused => AgentErrorCode::ConnectionRefused,
+        _ => AgentErrorCode::Failed,
+    };
+    agent_error(code, format!("{what}: {error}"))
+}

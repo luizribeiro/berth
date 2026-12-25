@@ -3,13 +3,14 @@
 mod control;
 mod report;
 mod sockets;
+mod system;
 mod vsock;
 mod wire;
 
 use std::{future::Future, io, time::Duration};
 
 use anyhow::Context;
-use tokio::{net::UnixStream, task::spawn_local, time::sleep};
+use tokio::{net::UnixStream, sync::watch, task::spawn_local, time::sleep};
 
 use crate::{sockets::Sockets, vsock::VsockListener};
 
@@ -26,7 +27,15 @@ fn main() -> anyhow::Result<()> {
 
 async fn run() -> anyhow::Result<()> {
     let sockets = Sockets::take().context("opening the agent's sockets")?;
-    serve(sockets.control, "control", control::serve).await;
+    let (booted, boot) = watch::channel(false);
+    spawn_local(async move {
+        system::wait_until_booted().await;
+        booted.send_replace(true);
+    });
+    serve(sockets.control, "control", |stream| {
+        control::serve(stream, boot.clone())
+    })
+    .await;
     Ok(())
 }
 
