@@ -142,6 +142,11 @@ impl Name {
     pub fn root_disk() -> Self {
         Self("root".to_owned())
     }
+
+    /// The network interface of a VM that names none.
+    pub fn default_nic() -> Self {
+        Self("lan".to_owned())
+    }
 }
 
 impl NetworkName {

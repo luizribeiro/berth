@@ -255,13 +255,13 @@ fn hash(spec: Value) -> berth_types::Blake3 {
 fn the_hash_of_a_spec_is_stable() {
     assert_eq!(
         hash(json!({})).to_string(),
-        "2b60608b19cc9114c2fa86ee4bd5fbda68926965dc4e71f55fbd29da0b9fef5f"
+        "bad66b797fa6a6edd683ab4f4b43e5016562a000fb42e480a49fdb59ef3691a6"
     );
 }
 
 #[test]
 fn equal_specs_have_one_hash_and_different_ones_do_not() {
-    let written_out = json!({ "arch": null, "cpu": { "vcpus": 2, "model": "host" }, "nics": {} });
+    let written_out = json!({ "arch": null, "cpu": { "vcpus": 2, "model": "host" } });
     assert_eq!(hash(written_out), hash(json!({})));
     let one = json!({ "disks": { "a": blank(), "b": blank() } });
     let other = json!({ "disks": { "b": blank(), "a": blank() } });

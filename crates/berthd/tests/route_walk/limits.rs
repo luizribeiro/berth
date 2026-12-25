@@ -189,6 +189,7 @@ async fn a_right_is_not_saved_by_a_race() {
         world.idle(&web).await
     };
     as_root("POST", &format!("{path}/stop?force=true"), &Value::Null).await;
+    as_root("PATCH", &path, &json!({ "spec": { "nics": {} } })).await;
     let nic = json!({ "spec": { "nics": { "lan": {} } } });
     let ask = async || {
         let patch = request("PATCH", &path, &nic);
@@ -327,7 +328,7 @@ async fn read(world: &World, path: &str) -> Value {
 async fn a_caller_who_hangs_up_leaves_no_vm_locked() {
     let world = World::new().await;
     for attempt in 0..60 {
-        let body = json!({ "name": format!("vm{attempt}"), "spec": { "memory": { "mib": 128 } } });
+        let body = json!({ "name": format!("vm{attempt}"), "spec": { "memory": { "mib": 128 }, "nics": {} } });
         let create = world.send(root(), request("POST", "/v1/vms", &body));
         let patience = Duration::from_micros(attempt * 100);
         let _ = timeout(patience, create).await;

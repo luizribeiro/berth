@@ -19,7 +19,7 @@ pub struct VmSpec {
     pub memory: MemorySpec,
     pub firmware: FirmwareSpec,
     pub disks: BTreeMap<Name, DiskSpec>,
-    /// `{}` means no network, which is also the default.
+    /// `{}` means no network. One interface named `lan` in the network `user` when absent.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub nics: Option<BTreeMap<Name, NicSpec>>,
     #[serde(skip_serializing_if = "Option::is_none")]

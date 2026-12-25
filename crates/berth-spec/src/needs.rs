@@ -272,7 +272,8 @@ mod tests {
 
     #[test]
     fn each_field_asks_for_its_own_capability() {
-        let plain = needs(json!({}));
+        let bare = json!({ "nics": {} });
+        let plain = needs(bare.clone());
         let base: BTreeSet<_> = plain.caps.keys().copied().collect();
         assert_eq!((plain.arch, plain.cpu_model), (None, None));
         for (spec, cap, field) in [
@@ -303,7 +304,9 @@ mod tests {
                 "placement.require.capabilities",
             ),
         ] {
-            let needs = needs(spec);
+            let mut one = bare.clone();
+            crate::merge(&mut one, spec);
+            let needs = needs(one);
             let more: Vec<_> = needs
                 .caps
                 .iter()

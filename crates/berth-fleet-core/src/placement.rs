@@ -516,6 +516,7 @@ mod tests {
             &spec(json!({
                 "cpu": { "vcpus": 4 },
                 "memory": { "mib": 1024 },
+                "nics": {},
                 "disks": {
                     "a": { "source": { "image": "debian" } },
                     "b": { "source": { "image": "tools" }, "size": 5, "storage": "fast" },

@@ -17,7 +17,6 @@ use crate::{
     parse::{self, Label},
 };
 
-const SSH_PORT: u16 = 22;
 /// The server refuses more user data than this.
 const MAX_USER_DATA: u64 = 64 << 10;
 
@@ -42,8 +41,8 @@ pub struct SpecOptions {
     /// A cloud-init file that is passed on as it is.
     #[arg(long, value_name = "FILE", conflicts_with_all = ["ssh_key", "user"])]
     user_data: Option<std::path::PathBuf>,
-    /// `user` reaches the internet, the host's network and the host. `none` reaches nothing. A VM
-    /// with an image gets `user` unless you choose.
+    /// `user` reaches the internet, the host's network and the host, and is what a VM gets unless
+    /// you choose. `none` reaches nothing.
     #[arg(long)]
     network: Option<NetworkName>,
     /// Make a port of the guest a port of the host, as 8080:80, or 80 for any free port. The host
@@ -202,10 +201,7 @@ impl SpecOptions {
             put_disk(&mut spec, Name::root_disk(), DiskSource::Image(image), None);
         }
         disks(&mut spec, self.disk)?;
-        let network = self
-            .network
-            .or_else(|| (plain && has_image).then(NetworkName::user));
-        nics(&mut spec, network, self.forward)?;
+        nics(&mut spec, self.network, self.forward)?;
         if self.user.is_some() || !self.ssh_key.is_empty() || self.user_data.is_some() {
             cloud_init(&mut spec, self.user, &self.ssh_key, self.user_data)?;
         }
@@ -271,19 +267,12 @@ fn nics(
         return Ok(());
     }
     if let Some(network) = network {
-        let ssh = PortForward {
-            protocol: berth_types::Protocol::default(),
-            host_address: std::net::Ipv4Addr::LOCALHOST,
-            host_port: None,
-            guest_port: SSH_PORT,
-        };
         let nic = NicSpec {
             network,
-            mac: None,
-            forwards: BTreeMap::from([(name("ssh")?, ssh)]),
+            ..NicSpec::default()
         };
         let nics = spec.nics.get_or_insert_default();
-        nics.insert(name("lan")?, nic);
+        nics.insert(Name::default_nic(), nic);
     }
     if forwards.is_empty() {
         return Ok(());
@@ -291,7 +280,7 @@ fn nics(
     let nics = spec.nics.get_or_insert_default();
     let nic = match nics.first_entry() {
         Some(nic) => nic.into_mut(),
-        None => nics.entry(name("lan")?).or_default(),
+        None => nics.entry(Name::default_nic()).or_default(),
     };
     for ForwardOption(forward) in forwards {
         let key = name(&format!("port-{}", forward.guest_port))?;
@@ -379,15 +368,16 @@ mod tests {
     }
 
     #[test]
-    fn a_vm_with_an_image_can_be_reached_and_knows_its_name() {
+    fn a_vm_with_an_image_knows_its_name_and_the_server_chooses_its_network() {
         let json = serde_json::to_value(spec(Some("debian-13"), &["--disk", "20G"])).unwrap();
         assert_eq!(
             json["disks"]["root"]["source"],
             json!({ "image": "debian-13" })
         );
         assert_eq!(json["disks"]["root"]["size"], 20);
-        assert_eq!(json["nics"]["lan"]["network"], "user");
-        assert_eq!(json["nics"]["lan"]["forwards"]["ssh"]["guestPort"], 22);
+        assert_eq!(json.get("nics"), None);
+        let own = serde_json::to_value(spec(None, &["--network", "user"])).unwrap();
+        assert_eq!(own["nics"]["lan"]["network"], "user");
         assert_eq!(json["cloudInit"]["hostname"], "web");
     }
 
@@ -426,7 +416,6 @@ mod tests {
                 "port-443 127.0.0.1 None 443",
                 "port-53 0.0.0.0 Some(53) 53",
                 "port-80 127.0.0.1 Some(8080) 80",
-                "ssh 127.0.0.1 None 22",
             ]
         );
         for bad in ["", "0", "x:80", "80:", "::1:80:80", "70000"] {

@@ -56,7 +56,11 @@ fn a_vm_of_which_nobody_says_anything_gets_the_documented_values() {
     assert_eq!((vm.spec.vcpus(), vm.spec.memory()), (2, MiB(2048)));
     assert_eq!(vm.spec.graceful_timeout_seconds(), 90);
     assert_eq!(vm.spec.run_strategy(), RunStrategy::Always);
-    assert!(vm.spec.nics().is_empty());
+    let nics = serde_json::to_value(vm.spec.nics()).unwrap();
+    assert_eq!(
+        nics,
+        json!({ "lan": { "network": "user", "forwards": {} } })
+    );
     let built_in = FieldOrigin::from(SettingOrigin::BuiltIn);
     assert!(vm.origins.values().all(|origin| *origin == built_in));
     assert_eq!(vm.spec.autostart(), None);

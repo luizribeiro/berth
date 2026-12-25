@@ -19,10 +19,12 @@ use crate::{
 
 /// What a VM gets if nobody says anything.
 pub mod built_in {
-    use berth_types::{MiB, OnExpire};
+    use std::collections::BTreeMap;
+
+    use berth_types::{MiB, Name, OnExpire};
 
     use super::Asker;
-    use crate::{CpuModel, RunStrategy};
+    use crate::{CpuModel, NicSpec, RunStrategy};
 
     pub const VCPUS: u16 = 2;
     pub const CPU_MODEL: CpuModel = CpuModel::Host;
@@ -31,6 +33,11 @@ pub mod built_in {
     pub const GRACEFUL_TIMEOUT_SECONDS: u32 = 90;
     pub const AUTOSTART: bool = false;
     pub const ON_EXPIRE: OnExpire = OnExpire::Stop;
+    /// The interface that a VM gets if nobody says that it should have none.
+    pub fn nics() -> BTreeMap<Name, NicSpec> {
+        [(Name::default_nic(), NicSpec::default())].into()
+    }
+
     /// Only for a VM that is deleted then. One that stays has no end.
     pub const TTL_SECONDS: u64 = 3600;
 
@@ -580,7 +587,7 @@ fn fill(mut spec: VmSpec, origins: Origins, asker: Asker, levels: &[Level<'_>]) 
     fill.field(path::VCPUS, vcpus, |_| None, built_in::VCPUS);
     fill.field(path::CPU_MODEL, model, |_| None, built_in::CPU_MODEL);
     fill.field(path::MEMORY, mib, |_| None, built_in::MEMORY);
-    fill.field(path::NICS, nics, |_| None, BTreeMap::new());
+    fill.field(path::NICS, nics, |_| None, built_in::nics());
     let strategy = built_in::RUN_STRATEGY;
     fill.field(path::RUN_STRATEGY, run_strategy, |_| None, strategy);
     fill.field(
