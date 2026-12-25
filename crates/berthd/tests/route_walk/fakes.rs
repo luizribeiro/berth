@@ -3,6 +3,7 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     net::{Ipv4Addr, SocketAddrV4},
+    path::Path,
     pin::Pin,
     sync::{Arc, Mutex},
 };
@@ -439,6 +440,7 @@ impl StorageService for Pictures {
         &self,
         _metadata: &GuestMetadata,
         _cloud_init: &CloudInitSpec,
+        _agent: Option<&Path>,
     ) -> Result<Vec<u8>, Problem> {
         Ok(Vec::new())
     }

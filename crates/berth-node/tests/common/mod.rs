@@ -6,6 +6,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     io,
     net::{SocketAddr, TcpListener},
+    path::Path,
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -1057,6 +1058,7 @@ impl StorageService for Storage {
         &self,
         metadata: &GuestMetadata,
         _cloud_init: &CloudInitSpec,
+        _agent: Option<&Path>,
     ) -> Result<Vec<u8>, Problem> {
         Ok(serde_json::to_vec(metadata).unwrap())
     }

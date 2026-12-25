@@ -425,7 +425,7 @@ impl Node {
         };
         let storage = self.deps.late.storage()?;
         let iso = storage
-            .build_seed(&metadata(row, row.spec()), cloud_init)
+            .build_seed(&metadata(row, row.spec()), cloud_init, None)
             .await?;
         Ok(Some(VolumeOp::WriteSeed {
             id,

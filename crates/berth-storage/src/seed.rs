@@ -1,4 +1,7 @@
-//! The NoCloud data source of cloud-init: a volume labelled `cidata` with two files.
+//! The NoCloud data source of cloud-init: a volume labelled `cidata` with files for it, and maybe
+//! with the guest agent.
+
+use std::{collections::BTreeMap, path::Path};
 
 use berth_api::{Problem, ProblemCode};
 use berth_privd_proto::MAX_SEED;
@@ -57,7 +60,32 @@ fn yaml(value: &impl Serialize) -> Result<String, Problem> {
     Ok(text)
 }
 
-pub fn build(metadata: &GuestMetadata, spec: &CloudInitSpec) -> Result<Vec<u8>, Problem> {
+/// Files by their names.
+pub type Files = BTreeMap<String, Vec<u8>>;
+
+/// What installs the guest agent: `vendor-data`, which cloud-init runs, and the files that it needs.
+pub async fn agent_files(directory: &Path) -> Result<Files, Problem> {
+    let read = async {
+        let mut files = Files::new();
+        let mut entries = tokio::fs::read_dir(directory).await?;
+        while let Some(entry) = entries.next_entry().await? {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            files.insert(name, tokio::fs::read(entry.path()).await?);
+        }
+        Ok::<_, std::io::Error>(files)
+    };
+    read.await.map_err(|error| {
+        let detail = format!("the guest agent in {}: {error}", directory.display());
+        Problem::new(ProblemCode::Internal, detail)
+    })
+}
+
+/// `files` go onto the volume besides.
+pub fn build(
+    metadata: &GuestMetadata,
+    spec: &CloudInitSpec,
+    mut files: Files,
+) -> Result<Vec<u8>, Problem> {
     let hostname = [&spec.hostname, &metadata.hostname]
         .into_iter()
         .find_map(Option::as_deref);
@@ -69,10 +97,11 @@ pub fn build(metadata: &GuestMetadata, spec: &CloudInitSpec) -> Result<Vec<u8>, 
         Some(user_data) => user_data.clone(),
         None => cloud_config(metadata, spec)?,
     };
-    let files = [
-        ("meta-data", meta_data.as_bytes()),
-        ("user-data", user_data.as_bytes()),
-    ];
+    files.insert("meta-data".into(), meta_data.into());
+    files.insert("user-data".into(), user_data.into());
+    let files: Vec<_> = (files.iter())
+        .map(|(name, content)| (name.as_str(), content.as_slice()))
+        .collect();
     let image = iso::image("cidata", &files);
     if image.len() > MAX_SEED {
         let detail = format!("the cloud-init data takes more than {MAX_SEED} bytes");
@@ -155,7 +184,7 @@ mod tests {
     }
 
     fn files(spec: &CloudInitSpec) -> (String, String) {
-        let image = build(&metadata(), spec).unwrap();
+        let image = build(&metadata(), spec, Files::new()).unwrap();
         let text = String::from_utf8_lossy(&image).replace('\0', "");
         let at = text.find("{\"instance-id\"").unwrap();
         let (meta_data, user_data) = text[at..].split_once('}').unwrap();
@@ -238,8 +267,25 @@ mod tests {
             user_data: Some("x".repeat(MAX_SEED)),
             ..CloudInitSpec::default()
         };
-        let problem = build(&metadata(), &spec).unwrap_err();
+        let problem = build(&metadata(), &spec, Files::new()).unwrap_err();
         assert_eq!(problem.status, 422);
+    }
+
+    #[tokio::test]
+    async fn the_guest_agent_is_beside_the_data_of_the_user() {
+        let directory = tempfile::tempdir().unwrap();
+        for name in ["vendor-data", "agent.deb"] {
+            std::fs::write(directory.path().join(name), format!("this is {name}")).unwrap();
+        }
+        let agent = agent_files(directory.path()).await.unwrap();
+        let image = build(&metadata(), &CloudInitSpec::default(), agent).unwrap();
+        let text = String::from_utf8_lossy(&image);
+        for part in ["this is vendor-data", "this is agent.deb", "#cloud-config"] {
+            assert!(text.contains(part), "{part}");
+        }
+
+        let missing = agent_files(&directory.path().join("missing")).await;
+        assert_eq!(missing.unwrap_err().status, 500);
     }
 
     #[test]

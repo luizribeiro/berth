@@ -1,5 +1,6 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
+    path::Path,
     sync::{Arc, Mutex, OnceLock, PoisonError, Weak},
     time::Duration,
 };
@@ -332,7 +333,12 @@ impl StorageService for Handle {
         &self,
         metadata: &GuestMetadata,
         cloud_init: &CloudInitSpec,
+        agent: Option<&Path>,
     ) -> Result<Vec<u8>, Problem> {
-        seed::build(metadata, cloud_init)
+        let files = match agent {
+            Some(directory) => seed::agent_files(directory).await?,
+            None => seed::Files::new(),
+        };
+        seed::build(metadata, cloud_init, files)
     }
 }

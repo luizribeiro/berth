@@ -1,6 +1,6 @@
 use serde::{Serialize, de::DeserializeOwned};
 
-pub const MAX_FRAME: usize = 2 << 20;
+pub const MAX_FRAME: usize = 8 << 20;
 const HEADER: usize = 4;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]

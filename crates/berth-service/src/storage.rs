@@ -1,5 +1,6 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
+    path::Path,
     pin::Pin,
 };
 
@@ -136,10 +137,11 @@ pub trait StorageService: Send + Sync {
     ) -> Result<Applied<StoragePool>, Problem>;
     async fn delete_pool(&self, permit: &Permit, options: WriteOptions) -> Result<(), Problem>;
 
-    /// A NoCloud seed as an ISO 9660 image.
+    /// A NoCloud seed as an ISO 9660 image. It installs the guest agent from the directory `agent`.
     async fn build_seed(
         &self,
         metadata: &GuestMetadata,
         cloud_init: &CloudInitSpec,
+        agent: Option<&Path>,
     ) -> Result<Vec<u8>, Problem>;
 }

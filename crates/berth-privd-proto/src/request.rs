@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::RenderedLaunch;
 
-pub const MAX_SEED: usize = 1 << 20;
+pub const MAX_SEED: usize = 4 << 20;
 
 /// A storage pool: a directory on this node.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
