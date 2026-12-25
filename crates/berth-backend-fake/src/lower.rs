@@ -188,8 +188,8 @@ impl Lower for FakeLower {
         ];
         args.extend(spec.smbios_uuid().map(|uuid| format!("smbios={uuid}")));
         args.extend(spec.vmgenid().map(|id| format!("vmgenid={id}")));
-        if let CpuModel::Named(model) = &spec.cpu_model {
-            args.push(format!("cpu={model}"));
+        if spec.cpu_model != CpuModel::Host {
+            args.push(format!("cpu={}", spec.cpu_model));
         }
         let without = input.facts.native.without.iter();
         args.extend(without.map(|cap| format!("without={cap}")));
@@ -236,10 +236,7 @@ impl Lower for FakeLower {
             platform_rev: 1,
             abi: GuestAbi {
                 machine: machine(),
-                cpu_model: match &spec.cpu_model {
-                    CpuModel::Host => "host".into(),
-                    CpuModel::Named(model) => model.clone(),
-                },
+                cpu_model: spec.cpu_model.to_string(),
                 vcpus: spec.vcpus,
                 memory: spec.memory,
                 firmware: FIRMWARE,

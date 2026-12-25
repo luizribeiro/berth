@@ -7,7 +7,7 @@ use std::fmt::Write as _;
 use berth_backend_qemu::{QemuArgv, QemuFacts, QemuLower};
 use berth_caps::{Cap, Need, PlatformFacts};
 use berth_lower::{Arg, LaunchPlan, Lower, LowerInput, SocketFile, props};
-use berth_spec::{CpuModel, ResolvedForward, ResolvedNic, ResolvedVmSpec};
+use berth_spec::{ResolvedForward, ResolvedNic, ResolvedVmSpec};
 use berth_types::{Arch, DeviceSlot, ImageFormat, Mac, MiB, Protocol, UnixMillis, VmId};
 use common::{QCOW2, bare, facts, lower, name, next_port, volume, with_disk};
 use proptest::prelude::*;
@@ -133,7 +133,7 @@ golden! {
     }),
     golden_named_cpu: {
         let mut spec = bare();
-        spec.cpu_model = CpuModel::Named("EPYC-v4".into());
+        spec.cpu_model = "EPYC-v4".parse().unwrap();
         spec.vcpus = 16;
         spec.memory = MiB(65536);
         spec
@@ -148,7 +148,7 @@ fn no_field_of_a_spec_is_ignored() {
 #[test]
 fn what_the_host_lacks_is_named() {
     let mut spec = bare();
-    spec.cpu_model = CpuModel::Named("Skylake-Server-v5".into());
+    spec.cpu_model = "Skylake-Server-v5".parse().unwrap();
     let mut facts = facts();
     let cpu = Need::CpuModel("Skylake-Server-v5".into());
     assert_eq!(refused(&spec, &facts), [("cpu.model".to_owned(), cpu)]);
@@ -175,7 +175,7 @@ fn a_host_without_usable_cpu_models_only_loses_the_named_ones() {
         };
         props::audit::<QemuLower>(&input).unwrap().unwrap();
         props::every_field_counts::<QemuLower>(&facts).unwrap();
-        spec.cpu_model = CpuModel::Named("EPYC-v4".into());
+        spec.cpu_model = "EPYC-v4".parse().unwrap();
         let cpu = Need::Cap(Cap::CpuModels);
         assert_eq!(refused(&spec, &facts), [("cpu.model".to_owned(), cpu)]);
     }
@@ -184,18 +184,11 @@ fn a_host_without_usable_cpu_models_only_loses_the_named_ones() {
 #[test]
 fn nothing_from_a_spec_can_become_an_option() {
     let mut spec = with_disk(bare(), "root", None);
-    spec.cpu_model = CpuModel::Named("host,kvm=off".into());
     let slot = spec.disks[0].slot.clone();
     let paths = |spec: &ResolvedVmSpec| {
-        let mut facts = facts();
-        if let CpuModel::Named(model) = &spec.cpu_model {
-            facts.native.cpu_models = Some([model.clone()].into());
-        }
-        let reasons = refused(spec, &facts).into_iter();
+        let reasons = refused(spec, &facts()).into_iter();
         reasons.map(|(path, _)| path).collect::<Vec<_>>()
     };
-    assert_eq!(paths(&spec), ["cpu.model"]);
-    spec.cpu_model = CpuModel::Host;
     for serial in ["", "@", "a,b", "a\"b", "123456789012345678901"] {
         let serials = &mut spec.identity.disk_serials;
         serials.insert(slot.clone(), serial.into());
@@ -322,7 +315,7 @@ fn readback_sees_a_wrong_rendering() {
     }
 
     let mut spec = bare();
-    spec.cpu_model = CpuModel::Named("EPYC-v4".into());
+    spec.cpu_model = "EPYC-v4".parse().unwrap();
     let wrong = change(&lower(&spec).native, "enforce=on", "enforce=off");
     QemuLower::readback(&wrong).unwrap_err();
 }

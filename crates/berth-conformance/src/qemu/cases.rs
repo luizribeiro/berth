@@ -76,7 +76,7 @@ fn launcher_refuses_a_crafted_overlay() -> anyhow::Result<()> {
 /// host still has what they say.
 fn vm_never_runs_with_less_than_its_launch_file_says() -> anyhow::Result<()> {
     // It has instructions that no other processor ever had.
-    let cpu = CpuModel::Named("KnightsMill".into());
+    let cpu: CpuModel = "KnightsMill".parse()?;
     let bench = QemuBench::with_cpu(Host::new()?, &Shape::small(), cpu)?;
     let (code, output) = bench.refused()?;
     ensure!(code == Some(1), "exit code {code:?}: {output}");

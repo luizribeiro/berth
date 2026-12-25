@@ -77,6 +77,10 @@ type Disk = (VolumeId, Option<(u8, bool)>, u64, bool, Option<u8>);
 /// A CPU model that the test facts of every backend have.
 pub const NAMED_CPU: &str = "EPYC-v4";
 
+pub fn named_cpu() -> CpuModel {
+    NAMED_CPU.parse().unwrap_or(CpuModel::Host)
+}
+
 /// Specs as the node resolves them: complete, consistent and with distinct volumes.
 pub fn spec(arch: Arch) -> impl Strategy<Value = ResolvedVmSpec> {
     let name = || "[a-z]([a-z0-9-]{0,20}[a-z0-9])?".prop_map(|name| name.parse::<Name>());
@@ -94,10 +98,7 @@ pub fn spec(arch: Arch) -> impl Strategy<Value = ResolvedVmSpec> {
         any::<bool>(),
         option::of(1u8..4),
     );
-    let cpu = prop_oneof![
-        Just(CpuModel::Host),
-        Just(CpuModel::Named(NAMED_CPU.to_owned()))
-    ];
+    let cpu = prop_oneof![Just(CpuModel::Host), Just(named_cpu())];
     let shape = (1u16..=64, cpu, 128u64..=65536, any::<bool>(), 1u64..100);
     let devices = (
         names(0..6),
@@ -247,13 +248,9 @@ pub fn audit<L: Lower>(
     )?;
     let (abi, spec) = (&plan.abi, input.spec);
     let identity = &spec.identity;
-    let cpu_model = match &spec.cpu_model {
-        CpuModel::Host => "host",
-        CpuModel::Named(model) => model,
-    };
     ensure(
         abi.vcpus == spec.vcpus
-            && abi.cpu_model == cpu_model
+            && abi.cpu_model == spec.cpu_model.to_string()
             && abi.memory == spec.memory
             && abi.macs == identity.macs
             && abi.disk_serials == identity.disk_serials
@@ -380,7 +377,7 @@ struct Variation {
 
 /// The spec once for each of its fields, with another value in that field. The patterns name every
 /// field, so that a new one does not compile before somebody has decided what it changes.
-fn variations(spec: &ResolvedVmSpec, cpu: &str) -> Vec<Variation> {
+fn variations(spec: &ResolvedVmSpec, cpu: &CpuModel) -> Vec<Variation> {
     let ResolvedVmSpec {
         // Only for people and for berth itself.
         vm: _,
@@ -464,9 +461,7 @@ fn variations(spec: &ResolvedVmSpec, cpu: &str) -> Vec<Variation> {
         (
             "cpu_model",
             vmm,
-            with(spec, |spec| {
-                spec.cpu_model = CpuModel::Named(cpu.to_owned())
-            }),
+            with(spec, |spec| spec.cpu_model.clone_from(cpu)),
         ),
         (
             "nvram",
@@ -616,9 +611,11 @@ pub fn every_field_counts<L: Lower>(facts: &PlatformFacts<L::Facts>) -> Result<(
         };
     };
     let plan = lower(&spec).map_err(|why| format!("{} refuses what it offers: {why}", L::ID))?;
-    let cpu = report.cpu_models.first().map_or(NAMED_CPU, String::as_str);
+    let mut cpus = report.cpu_models.iter();
+    let cpu = cpus.find_map(|name| name.parse().ok());
+    let cpu = cpu.unwrap_or_else(named_cpu);
     let mut ignored = Vec::new();
-    for Variation { field, shows, spec } in variations(&spec, cpu) {
+    for Variation { field, shows, spec } in variations(&spec, &cpu) {
         match lower(&spec) {
             Ok(changed) => {
                 let same = shows.iter().filter(|part| part.is_same(&plan, &changed));

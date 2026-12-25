@@ -103,7 +103,7 @@ async fn a_create_that_fails_says_why_and_leaves_nothing_behind() {
 #[ignore = "e2e"]
 async fn what_the_backend_cannot_do_is_refused_with_field_and_reason() {
     let node = fake().await;
-    let spec = json!({ "cpu": { "model": { "named": "Abacus-v1" } } });
+    let spec = json!({ "cpu": { "model": "Abacus-v1" } });
     let file = spec_file(&node, "web", &spec);
     let error = fails(&node, &["vm", "create", "web", "--file", &file], 1).await;
     for part in ["cpu.model", "Abacus-v1", "name another model"] {

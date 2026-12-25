@@ -167,15 +167,18 @@ fn hardware(spec: &VmSpec, issues: &mut Issues) {
     if (spec.cpu.vcpus).is_some_and(|vcpus| !(1..=255).contains(&vcpus)) {
         issues.add("cpu.vcpus", code::OUT_OF_RANGE, "must be 1 to 255");
     }
-    if let Some(CpuModel::Named(model)) = &spec.cpu.model {
-        let valid = |b: u8| b.is_ascii_alphanumeric() || b"._-".contains(&b);
-        if !(1..=64).contains(&model.len()) || !model.bytes().all(valid) {
-            issues.add(
-                "cpu.model.named",
-                code::INVALID,
-                "must be 1 to 64 letters, digits, dots, dashes or underscores",
-            );
+    match &spec.cpu.model {
+        Some(CpuModel::Common(_)) => issues.add(
+            "cpu.model",
+            code::UNSUPPORTED,
+            "a common CPU is only needed to move VMs while they run, which berth cannot do yet",
+        ),
+        Some(CpuModel::Named(model)) => {
+            if let Some(problem) = model.problem() {
+                issues.add("cpu.model", code::INVALID, problem);
+            }
         }
+        None | Some(CpuModel::Host) => {}
     }
     if (spec.memory.mib).is_some_and(|mib| !(MIN_MEMORY..=MAX_MEMORY).contains(&mib)) {
         issues.add(

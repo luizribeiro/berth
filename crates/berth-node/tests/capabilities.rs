@@ -65,7 +65,7 @@ impl Node {
 }
 
 fn a_named_cpu() -> Value {
-    json!({ "cpu": { "model": { "named": "EPYC-v4" } } })
+    json!({ "cpu": { "model": "EPYC-v4" } })
 }
 
 #[tokio::test]

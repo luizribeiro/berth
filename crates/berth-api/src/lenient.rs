@@ -56,7 +56,7 @@ where
 
 #[cfg(test)]
 mod tests {
-    use berth_spec::{CpuModel, DiskSource, VmSpec};
+    use berth_spec::{DiskSource, VmSpec};
     use serde::Serialize;
     use serde_json::json;
 
@@ -70,7 +70,7 @@ mod tests {
     fn fields_from_a_newer_release_are_ignored_at_every_depth() {
         let spec = read(json!({
             "numa": { "nodes": 2 },
-            "cpu": { "vcpus": 4, "sockets": 2, "model": { "named": "EPYC" } },
+            "cpu": { "vcpus": 4, "sockets": 2, "model": "EPYC-v4" },
             "disks": { "root": {
                 "source": { "image": "debian-13" }, "size": 5, "cache": "none",
             } },
@@ -80,7 +80,7 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(spec.cpu.vcpus, Some(4));
-        assert_eq!(spec.cpu.model, Some(CpuModel::Named("EPYC".into())));
+        assert_eq!(spec.cpu.model, Some("EPYC-v4".parse().unwrap()));
         let root = &spec.disks[&"root".parse().unwrap()];
         assert!(matches!(root.source, DiskSource::Image(_)));
         assert_eq!(spec.forwards().next().unwrap().2.guest_port, 22);

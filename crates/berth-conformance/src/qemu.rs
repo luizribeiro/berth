@@ -101,7 +101,7 @@ impl QemuBench {
         let mut facts = host.facts()?;
         if let CpuModel::Named(model) = &cpu {
             let models = facts.native.cpu_models.get_or_insert_default();
-            models.insert(model.clone());
+            models.insert(model.to_string());
         }
         let vm = Self::new_vm()?;
         let pool = PoolId(Name::default_storage());

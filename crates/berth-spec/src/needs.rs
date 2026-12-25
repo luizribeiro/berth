@@ -207,9 +207,9 @@ fn hardware(hardware: &Hardware<'_>) -> Needs {
     needs.ask(Cap::ReadoptAfterControllerCrash, "");
     match hardware.cpu_model {
         CpuModel::Host => {}
-        CpuModel::Named(model) => {
+        model @ (CpuModel::Common(_) | CpuModel::Named(_)) => {
             needs.ask(Cap::CpuModels, "cpu.model");
-            needs.cpu_model = Some(model.clone());
+            needs.cpu_model = Some(model.to_string());
         }
     }
     needs
@@ -281,7 +281,7 @@ mod tests {
             ),
             (json!({ "nics": { "lan": {} } }), Cap::StableMac, "nics.lan"),
             (
-                json!({ "cpu": { "model": { "named": "EPYC-v4" } } }),
+                json!({ "cpu": { "model": "EPYC-v4" } }),
                 Cap::CpuModels,
                 "cpu.model",
             ),

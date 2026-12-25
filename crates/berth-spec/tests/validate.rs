@@ -29,7 +29,7 @@ fn good_specs_pass() {
         json!({
             "class": "sandbox",
             "ttlSeconds": 600,
-            "cpu": { "vcpus": 4, "model": { "named": "Skylake-Server-v5" } },
+            "cpu": { "vcpus": 4, "model": "Skylake-Server-v5" },
             "disks": {
                 "root": { "source": { "image": "debian-13" }, "size": 20, "bootOrder": 1 },
                 "iso": { "source": { "image": "tools" }, "readOnly": true, "bootOrder": 2 },
@@ -80,9 +80,10 @@ fn each_rule_names_the_field_that_breaks_it() {
         ),
         (json!({ "cpu": { "vcpus": 0 } }), "cpu.vcpus out_of_range"),
         (json!({ "cpu": { "vcpus": 256 } }), "cpu.vcpus out_of_range"),
+        (json!({ "cpu": { "model": "EPYC" } }), "cpu.model invalid"),
         (
-            json!({ "cpu": { "model": { "named": "host,+vmx" } } }),
-            "cpu.model.named invalid",
+            json!({ "cpu": { "model": "x86-64-v3" } }),
+            "cpu.model unsupported",
         ),
         (
             json!({ "memory": { "mib": 127 } }),

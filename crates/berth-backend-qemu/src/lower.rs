@@ -241,11 +241,6 @@ fn check_spec(spec: &ResolvedVmSpec, rejections: &mut Rejections) {
         let allowed = |b: u8| b.is_ascii_alphanumeric() || b"._-".contains(&b);
         !text.is_empty() && text.bytes().all(allowed)
     };
-    if let CpuModel::Named(model) = &spec.cpu_model
-        && !plain(model)
-    {
-        wrong("cpu.model".into(), "this is not the name of a CPU model");
-    }
     let identity = &spec.identity;
     for (slot, serial) in &identity.disk_serials {
         if serial.len() > MAX_SERIAL || !plain(serial) {
@@ -388,7 +383,7 @@ impl Argv {
         let vcpus = spec.vcpus;
         let cpu = match &spec.cpu_model {
             CpuModel::Host => "host".to_owned(),
-            CpuModel::Named(model) => format!("{model},{ENFORCE}"),
+            model => format!("{model},{ENFORCE}"),
         };
         self.option("-cpu", cpu);
         self.option(
@@ -690,10 +685,7 @@ fn abi(spec: &ResolvedVmSpec) -> GuestAbi {
     let identity = &spec.identity;
     GuestAbi {
         machine: machine(),
-        cpu_model: match &spec.cpu_model {
-            CpuModel::Host => "host".into(),
-            CpuModel::Named(model) => model.clone(),
-        },
+        cpu_model: spec.cpu_model.to_string(),
         vcpus: spec.vcpus,
         memory: spec.memory,
         firmware: FIRMWARE,

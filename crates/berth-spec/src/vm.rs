@@ -5,7 +5,7 @@ use berth_types::{Arch, GiB, Mac, MiB, Name, NetworkName, ParseError, Protocol, 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::PlacementSpec;
+use crate::{CpuModel, PlacementSpec};
 
 /// What somebody wants a VM to be. Every field may be left out, so `{}` is valid JSON for it.
 /// [`crate::resolve`] makes a [`crate::CompleteSpec`] of it before anybody decides about it.
@@ -122,16 +122,10 @@ pub struct CpuSpec {
     /// 2 when absent.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub vcpus: Option<u16>,
-    /// The CPU of the host when absent.
+    /// `host`, or a model of QEMU with its version, such as `EPYC-v4`. All that the CPU of the
+    /// host has when absent.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub model: Option<CpuModel>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub enum CpuModel {
-    Host,
-    Named(String),
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

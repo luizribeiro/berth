@@ -3,7 +3,7 @@
 use anyhow::{Context, bail, ensure};
 use berth_caps::{Cap, Need, Rejections};
 use berth_lower::{Lower, LowerInput, props};
-use berth_spec::{CompleteSpec, CpuModel, RunStrategy, VmSpec};
+use berth_spec::{CompleteSpec, RunStrategy, VmSpec};
 use berth_vmm_proto::{AgentCommand, ErrorKind, StopMode, StreamId, StreamKind, VmmCommand};
 use libtest_mimic::Completion;
 
@@ -60,7 +60,7 @@ pub fn is_refused<B: Bench>(cap: Cap) -> anyhow::Result<Completion> {
 
     let mut spec = props::example(facts.host.arch);
     spec.disks[1].boot_order = Some(1);
-    spec.cpu_model = CpuModel::Named(props::NAMED_CPU.to_owned());
+    spec.cpu_model = props::named_cpu();
     let input = LowerInput {
         spec: &spec,
         facts: &facts,
