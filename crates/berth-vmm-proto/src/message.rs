@@ -1,4 +1,4 @@
-use berth_caps::{BackendId, CapSet, known_caps};
+use berth_caps::{BackendId, CapSet, known};
 use berth_types::{Epoch, Generation, Incarnation, Millis, VmId};
 use serde::{Deserialize, Serialize};
 
@@ -153,7 +153,7 @@ pub struct EndpointHello {
     pub generation: Generation,
     pub incarnation: Incarnation,
     /// What this instance can do. Other commands are `Unsupported`.
-    #[serde(deserialize_with = "known_caps")]
+    #[serde(deserialize_with = "known")]
     pub caps: CapSet,
 }
 

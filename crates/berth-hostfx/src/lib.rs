@@ -4,6 +4,7 @@
 mod accounts;
 mod bundle;
 mod config;
+mod cpu;
 mod error;
 mod executor;
 mod facts;

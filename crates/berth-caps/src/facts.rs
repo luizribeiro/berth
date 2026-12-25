@@ -1,7 +1,9 @@
-use std::{fmt, str::FromStr};
+use std::{collections::BTreeSet, fmt, str::FromStr};
 
 use berth_types::{Arch, MiB, ParseError, SemVer};
 use serde::{Deserialize, Serialize};
+
+use crate::CpuLabel;
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct BackendId(String);
@@ -55,8 +57,8 @@ pub struct HostFacts {
     pub arch: Arch,
     pub kernel: String,
     pub kvm: bool,
-    /// The host is itself a virtual machine.
-    pub virtual_machine: bool,
+    /// Whether the host is itself a virtual machine. Only x86 processors say it.
+    pub virtual_machine: Option<bool>,
     /// KVM lets a guest run VMs of its own.
     pub nesting: bool,
     pub cpu: CpuFacts,
@@ -66,8 +68,17 @@ pub struct HostFacts {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CpuFacts {
     pub vendor: String,
-    pub model: String,
+    /// What people call it.
+    pub name: String,
+    /// As the kernel lists them.
+    pub features: BTreeSet<String>,
     pub threads: u16,
+}
+
+impl CpuFacts {
+    pub fn label(&self) -> CpuLabel {
+        CpuLabel::new(&self.name, &self.features)
+    }
 }
 
 /// What one VM can have at most, as its spec counts it: the disk with what cloud-init should do comes

@@ -12,7 +12,7 @@ mod vm;
 
 pub use abi::{AbiPin, FirmwareAbi, GuestAbi, PciDevice};
 pub use berth_auth::DelegateSpec;
-pub use cpu::{CommonCpu, CpuModel, CpuModelName};
+pub use cpu::{CpuModel, CpuModelName};
 pub use merge::merge;
 pub use placement::{PlacementPrefer, PlacementRequire, PlacementSpec, PlacementTarget, Strategy};
 pub use resolve::{

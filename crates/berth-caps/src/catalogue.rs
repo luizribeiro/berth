@@ -1,16 +1,21 @@
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, str::FromStr};
 
 use serde::{Deserialize, Deserializer};
 
 pub type CapSet = BTreeSet<Cap>;
 
-/// For `#[serde(deserialize_with)]` in replies: skips capabilities that only a newer release knows.
-pub fn known_caps<'de, D: Deserializer<'de>>(deserializer: D) -> Result<CapSet, D::Error> {
-    let keys = BTreeSet::<String>::deserialize(deserializer)?;
-    Ok(keys.iter().filter_map(|key| key.parse().ok()).collect())
+/// For `#[serde(deserialize_with)]` in what others say: skips the words that only a newer release
+/// knows, such as a capability.
+pub fn known<'de, T, D>(deserializer: D) -> Result<BTreeSet<T>, D::Error>
+where
+    T: FromStr + Ord,
+    D: Deserializer<'de>,
+{
+    let words = BTreeSet::<String>::deserialize(deserializer)?;
+    Ok(words.iter().filter_map(|word| word.parse().ok()).collect())
 }
 
-/// Like [`known_caps`], for pairs.
+/// Like [`known`], for pairs.
 pub(crate) fn known_pairs<'de, D: Deserializer<'de>>(
     deserializer: D,
 ) -> Result<Vec<(Cap, Cap)>, D::Error> {
@@ -148,7 +153,7 @@ mod tests {
     #[test]
     fn caps_of_a_newer_release_are_skipped() {
         let mut json = serde_json::Deserializer::from_str(r#"["snapshot.memory","stop.acpi"]"#);
-        assert_eq!(known_caps(&mut json).unwrap(), [Cap::AcpiShutdown].into());
+        assert_eq!(known(&mut json).unwrap(), CapSet::from([Cap::AcpiShutdown]));
     }
 
     #[test]

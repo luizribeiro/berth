@@ -4,7 +4,7 @@ use berth_privd_proto::{BundleProgram, HostFactsRaw};
 use berth_types::{Arch, MiB};
 use rustix::fs::Access;
 
-use crate::{Bundle, HostError, error::Context};
+use crate::{Bundle, HostError, cpu::Cpu, error::Context};
 
 pub(crate) fn gather(bundle: &Bundle) -> Result<HostFactsRaw, HostError> {
     let uname = rustix::system::uname();
@@ -32,7 +32,8 @@ pub(crate) fn gather(bundle: &Bundle) -> Result<HostFactsRaw, HostError> {
             .iter()
             .any(|path| read(path).is_ok_and(|value| is_on(&value))),
         cpu_vendor: cpu.vendor,
-        cpu_model: cpu.model,
+        cpu_name: cpu.name,
+        cpu_features: cpu.features,
         cpu_threads: std::thread::available_parallelism()
             .ok()
             .and_then(|threads| threads.get().try_into().ok())
@@ -59,35 +60,6 @@ fn is_on(parameter: &str) -> bool {
     matches!(parameter.trim_end(), "1" | "Y")
 }
 
-struct Cpu {
-    vendor: String,
-    model: String,
-    virtual_machine: bool,
-}
-
-impl Cpu {
-    /// ARM kernels name neither the vendor nor the model.
-    fn parse(cpuinfo: &str) -> Self {
-        let field = |name| {
-            cpuinfo
-                .lines()
-                .filter_map(|line| line.split_once(':'))
-                .find(|(key, _)| key.trim() == name)
-                .map(|(_, value)| value.trim().to_owned())
-        };
-        Self {
-            vendor: field("vendor_id")
-                .or_else(|| field("CPU implementer"))
-                .unwrap_or_default(),
-            model: field("model name")
-                .or_else(|| field("CPU part"))
-                .unwrap_or_default(),
-            virtual_machine: field("flags")
-                .is_some_and(|flags| flags.split(' ').any(|flag| flag == "hypervisor")),
-        }
-    }
-}
-
 fn parse_memory(meminfo: &str) -> Result<MiB, HostError> {
     meminfo
         .lines()
@@ -100,19 +72,6 @@ fn parse_memory(meminfo: &str) -> Result<MiB, HostError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_cpu_flag_tells_a_virtual_host() {
-        let host = "vendor_id\t: AuthenticAMD\nmodel name\t: AMD Ryzen 9\nflags\t\t: fpu svm\n";
-        let cpu = Cpu::parse(host);
-        assert_eq!(
-            (cpu.vendor.as_str(), cpu.model.as_str()),
-            ("AuthenticAMD", "AMD Ryzen 9")
-        );
-        assert!(!cpu.virtual_machine);
-        assert!(Cpu::parse(&host.replace("svm", "hypervisor svm")).virtual_machine);
-        assert_eq!(Cpu::parse("CPU implementer\t: 0x41\n").vendor, "0x41");
-    }
 
     #[test]
     fn both_modules_say_whether_guests_may_run_vms() {

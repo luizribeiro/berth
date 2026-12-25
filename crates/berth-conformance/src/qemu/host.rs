@@ -120,7 +120,8 @@ impl Host {
             nesting: raw.nesting,
             cpu: CpuFacts {
                 vendor: raw.cpu_vendor,
-                model: raw.cpu_model,
+                name: raw.cpu_name,
+                features: raw.cpu_features,
                 threads: raw.cpu_threads,
             },
             memory: raw.memory,

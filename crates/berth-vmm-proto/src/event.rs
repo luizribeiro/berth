@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use berth_caps::{CapSet, known_caps};
+use berth_caps::{CapSet, known};
 use berth_types::{DeviceSlot, GuestReport, Incarnation, MachineType, SemVer};
 use serde::{Deserialize, Serialize};
 
@@ -92,7 +92,7 @@ pub struct Observed {
     pub machine: Option<MachineType>,
     #[serde(deserialize_with = "wire::list")]
     pub devices: Vec<DeviceSlot>,
-    #[serde(deserialize_with = "known_caps")]
+    #[serde(deserialize_with = "known")]
     pub caps: CapSet,
     /// Console bytes dropped because a reader was too slow.
     #[serde(deserialize_with = "wire::map")]

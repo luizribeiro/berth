@@ -1,5 +1,6 @@
 use std::{fmt, str::FromStr};
 
+use berth_caps::CommonCpu;
 use berth_types::ParseError;
 
 /// The CPU that a guest sees.
@@ -10,15 +11,6 @@ pub enum CpuModel {
     Common(CommonCpu),
     Named(CpuModelName),
 }
-
-berth_types::keyed_enum!(
-    /// What the processors of several makers have in common, so that a VM can move between them.
-    CommonCpu {
-        V2 => "x86-64-v2",
-        V3 => "x86-64-v3",
-        V4 => "x86-64-v4",
-    }
-);
 
 impl fmt::Display for CpuModel {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

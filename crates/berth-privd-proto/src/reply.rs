@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use berth_types::{Arch, Generation, Incarnation, MiB, RuntimeId, UnixMillis, VmId};
 use serde::{Deserialize, Serialize};
@@ -38,12 +38,15 @@ pub struct HostFactsRaw {
     pub arch: Arch,
     pub kernel: String,
     pub kvm: bool,
-    /// The host is itself a virtual machine.
-    pub virtual_machine: bool,
+    /// Whether the host is itself a virtual machine. Only x86 processors say it.
+    pub virtual_machine: Option<bool>,
     /// KVM lets a guest run VMs of its own.
     pub nesting: bool,
     pub cpu_vendor: String,
-    pub cpu_model: String,
+    /// What people call the processor.
+    pub cpu_name: String,
+    /// As the kernel lists them.
+    pub cpu_features: BTreeSet<String>,
     pub cpu_threads: u16,
     pub memory: MiB,
     /// The current bundle, for the launch of a new generation.

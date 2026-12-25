@@ -1,7 +1,7 @@
 //! What must hold for every backend, and the inputs to try it with.
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     net::{Ipv4Addr, SocketAddrV4},
 };
 
@@ -41,11 +41,12 @@ pub fn host(arch: Arch) -> HostFacts {
         arch,
         kernel: "6.18.0".into(),
         kvm: true,
-        virtual_machine: false,
+        virtual_machine: Some(false),
         nesting: true,
         cpu: CpuFacts {
             vendor: "GenuineIntel".into(),
-            model: "Test".into(),
+            name: "Test".into(),
+            features: BTreeSet::new(),
             threads: 64,
         },
         memory: MiB(256 << 10),

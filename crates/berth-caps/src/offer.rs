@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     BackendId, Cap, CapSet, Limits, Need, Needs, Rejection, Rejections, catalogue::known_pairs,
-    known_caps,
+    known,
 };
 
 /// What a backend can do on one host, as every node of the fleet may know it.
@@ -14,7 +14,7 @@ use crate::{
 pub struct Offer {
     pub backend: BackendId,
     pub arch: Arch,
-    #[serde(deserialize_with = "known_caps")]
+    #[serde(deserialize_with = "known")]
     pub caps: CapSet,
     /// Why the host lacks what the backend has elsewhere, by the key of the capability.
     pub lacking: BTreeMap<String, String>,
@@ -199,11 +199,12 @@ mod tests {
                 arch: Arch::X86_64,
                 kernel: "6.18.0".into(),
                 kvm: true,
-                virtual_machine: false,
+                virtual_machine: Some(false),
                 nesting: true,
                 cpu: CpuFacts {
                     vendor: "AuthenticAMD".into(),
-                    model: "Test".into(),
+                    name: "Test".into(),
+                    features: BTreeSet::new(),
                     threads: 8,
                 },
                 memory: MiB(8192),
