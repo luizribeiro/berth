@@ -1,5 +1,5 @@
 //! Images from their upload to the guest that boots from them.
-//! fixtures: debian-cloud-image xorriso
+//! fixtures: alpine-cloud-image debian-cloud-image xorriso
 #![allow(clippy::unwrap_used)]
 
 use std::{
@@ -440,7 +440,7 @@ async fn other_programs_can_read_the_seed() {
     delete_vm(&client, &vm, false).await;
 }
 
-fn ssh(key: &Path, port: u16, command: &str) -> Output {
+fn ssh(key: &Path, port: u16, user: &str, command: &str) -> Output {
     Command::new("ssh")
         .args(["-F", "/dev/null", "-o", "IdentitiesOnly=yes"])
         .args(["-o", "StrictHostKeyChecking=no"])
@@ -448,14 +448,19 @@ fn ssh(key: &Path, port: u16, command: &str) -> Output {
         .args(["-o", "ConnectTimeout=3", "-o", "BatchMode=yes"])
         .args(["-o", "LogLevel=ERROR", "-i"])
         .arg(key)
-        .args(["-p", &port.to_string(), "debian@127.0.0.1", command])
+        .args(["-p", &port.to_string(), "-l", user, "127.0.0.1", command])
         .output()
         .unwrap()
 }
 
-#[tokio::test]
-#[ignore = "e2e"]
-async fn a_debian_guest_lets_in_the_key_it_was_given() {
+/// Boots a guest from an image, and logs in with a new key as soon as it lets somebody in. `asked` is
+/// the user that the spec names, and `user` the one to log in as. Returns what the commands said.
+async fn log_in(
+    fixture_name: &str,
+    asked: Option<&str>,
+    user: &str,
+    commands: &[&str],
+) -> Vec<String> {
     let (_node, client) = start(false).await;
     let keys = tempfile::tempdir().unwrap();
     let key = keys.path().join("id");
@@ -468,43 +473,69 @@ async fn a_debian_guest_lets_in_the_key_it_was_given() {
     let mut file = File::open(key.with_extension("pub")).unwrap();
     file.read_to_string(&mut public).unwrap();
 
-    let image = tokio::fs::File::open(fixture("debian-cloud-image")).await;
+    let image = tokio::fs::File::open(fixture(fixture_name)).await;
     let upload = Upload::new(image.unwrap()).await.unwrap();
-    let (path, query) = (image_path("debian"), query(upload.sha256()));
+    let (path, query) = (image_path("system"), query(upload.sha256()));
     let image = client.upload(&ops::IMAGE_IMPORT, path, query, upload).await;
     assert_eq!(image.unwrap().status.state, ImageState::Ready);
 
-    let spec = json!({
+    let mut spec = json!({
         "cpu": { "vcpus": 2 },
         "memory": { "mib": 1024 },
-        "disks": {
-            "root": { "source": { "image": "debian" }, "size": 8, "bootOrder": 1 },
-        },
+        "disks": { "root": { "source": { "image": "system" }, "size": 8 } },
         "nics": { "lan": { "forwards": { "ssh": { "guestPort": 22 } } } },
         "cloudInit": { "hostname": "berth-test", "sshAuthorizedKeys": [public.trim()] },
     });
+    if let Some(asked) = asked {
+        spec["cloudInit"]["user"] = json!(asked);
+    }
     let planned = plan(&client, &spec).await;
     let vm = run(&client, create("web", spec, &planned)).await.unwrap();
     let forward = vm.status.forwards.iter().find(|it| it.guest_port == 22);
     let port = forward.unwrap().host.port();
 
-    let mut last = ssh(&key, port, "hostname");
+    let mut last = ssh(&key, port, user, "true");
     for _ in 0..90 {
         if last.status.success() {
             break;
         }
         sleep(Duration::from_secs(1)).await;
-        last = ssh(&key, port, "hostname");
+        last = ssh(&key, port, user, "true");
     }
     assert!(last.status.success(), "{last:?}");
-    assert_eq!(last.stdout, b"berth-test\n");
-    // The disk grew to what the spec says.
-    let size = ssh(
-        &key,
-        port,
-        "lsblk --bytes --nodeps --noheadings -o SIZE /dev/vda",
-    );
-    let size = String::from_utf8(size.stdout).unwrap();
-    assert_eq!(size.trim(), (8u64 << 30).to_string());
+    let answers = commands.iter().map(|command| {
+        let said = ssh(&key, port, user, command);
+        assert!(said.status.success(), "{command}: {said:?}");
+        String::from_utf8(said.stdout).unwrap().trim().to_owned()
+    });
+    let answers = answers.collect();
     delete_vm(&client, &vm, false).await;
+    answers
+}
+
+const DISK_SIZE: &str = "lsblk --bytes --nodeps --noheadings -o SIZE /dev/vda";
+
+#[tokio::test]
+#[ignore = "e2e"]
+async fn a_debian_guest_lets_in_the_key_it_was_given() {
+    let commands = ["hostname", DISK_SIZE];
+    let answers = log_in("debian-cloud-image", None, "debian", &commands).await;
+    // The disk grew to what the spec says.
+    assert_eq!(answers, ["berth-test", &(8u64 << 30).to_string()]);
+}
+
+#[tokio::test]
+#[ignore = "e2e"]
+async fn the_user_of_a_debian_guest_has_bash_and_may_become_root() {
+    let commands = ["echo $SHELL", "sudo -n id -u"];
+    let answers = log_in("debian-cloud-image", Some("luca"), "luca", &commands).await;
+    assert_eq!(answers, ["/bin/bash", "0"]);
+}
+
+#[tokio::test]
+#[ignore = "e2e"]
+async fn the_user_of_a_guest_without_bash_and_sudo_can_log_in_and_become_root() {
+    let commands = ["echo $SHELL", "doas -n id -u"];
+    let answers = log_in("alpine-cloud-image", Some("luca"), "luca", &commands).await;
+    assert_eq!(answers, ["/bin/ash", "0"]);
 }
