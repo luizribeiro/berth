@@ -18,6 +18,7 @@ use berth_types::{Blake3, GiB, Labels, Name, NodeId, Sha256, UnixMillis, VmId, V
 use super::{
     call::{Also, Call, validated},
     routes::{Routes, invalid},
+    vms::redacted,
 };
 
 pub fn add(routes: &mut Routes) {
@@ -270,8 +271,6 @@ async fn place(call: Call, wanted: Wanted) -> Result<VmCreated, Problem> {
 }
 
 impl Call {
-    /// A manager that asks again gets the VM that it made before. Whoever only creates VMs has no
-    /// right to see that one.
     async fn create(
         &self,
         permit: &Permit,
@@ -289,26 +288,38 @@ impl Call {
         let asked = create.id.map(|id| id.to_string());
         let manager = self.manager()?;
         let placement = self.deps().late.placement()?;
+        let (labels, spec) = (create.labels.clone(), create.spec.clone());
         let created = placement.create(permit, create, body, evidence, manager);
         let created = created.await?;
         if self.guest()?.is_some() {
             return Ok(created);
         }
-        let rights = self.privileges(target)?;
+        // A manager that asks again gets the VM that it made before.
         let is_new = asked.as_ref() == Some(&created.vm.metadata.id);
-        if !is_new && !rights.contains(&Privilege::VmRead) {
+        if !is_new && !self.has(Privilege::VmRead, target) {
             let detail = "the manager has a VM of this name, which the caller may not read";
             let denied = Denied::new(DenyCode::NoRole, detail);
             return Err(self.deny(target, denied).await?);
         }
-        Ok(if rights.contains(&Privilege::VmCredentials) {
-            created
+        Ok(self.made(target, created, labels, spec))
+    }
+
+    /// The answer to whoever made a VM. A repeated request gets the VM as it is by now, and nobody
+    /// here can tell which request is the first, so each answer has only what the caller may read.
+    pub fn made(
+        &self,
+        target: &Target,
+        created: VmCreated,
+        labels: Labels,
+        spec: VmSpec,
+    ) -> VmCreated {
+        let VmCreated { vm, operation } = created;
+        let vm = if self.has(Privilege::VmRead, target) {
+            redacted(self, vm, target)
         } else {
-            VmCreated {
-                vm: created.vm.without_user_data(),
-                ..created
-            }
-        })
+            vm.as_asked(labels, spec)
+        };
+        VmCreated { vm, operation }
     }
 }
 

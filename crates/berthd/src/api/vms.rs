@@ -43,7 +43,7 @@ pub fn add(routes: &mut Routes) {
 }
 
 /// User data often holds passwords, so whoever sees it can log in.
-fn redacted(call: &Call, vm: Vm, target: &Target) -> Vm {
+pub(super) fn redacted(call: &Call, vm: Vm, target: &Target) -> Vm {
     if call.has(Privilege::VmCredentials, target) {
         vm
     } else {
@@ -351,13 +351,16 @@ async fn clone(
     });
     uses.push((Privilege::VmConfigure, source.clone()));
     uses.push((Privilege::VmCredentials, source.clone()));
-    uses.push((Privilege::VmCreate, Target::new_vm(project, call.me())));
+    let target = Target::new_vm(project, call.me());
+    uses.push((Privilege::VmCreate, target.clone()));
     let permit = call.permit(source, Also::uses(&uses)).await?;
     let now = call.deps().clock.now();
     clone
         .id
         .get_or_insert_with(|| VmId::new(now, rand::random()));
-    call.deps().late.vms()?.clone_vm(&permit, clone).await
+    let labels = clone.labels.clone();
+    let created = call.deps().late.vms()?.clone_vm(&permit, clone).await?;
+    Ok(call.made(&target, created, labels, copy.spec))
 }
 
 async fn operations(

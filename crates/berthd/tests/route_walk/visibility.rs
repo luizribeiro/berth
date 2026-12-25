@@ -1,8 +1,9 @@
 //! What somebody hears about things that are none of their business.
 
-use berth_api::{List, OpScope, Operation, Verdict, Vm, ops};
-use berth_auth::{DenyCode, PolicySpec, Principal};
+use berth_api::{List, OpScope, Operation, Verdict, Vm, VmCreated, ops};
+use berth_auth::{DenyCode, PolicySpec, Principal, Privilege, RoleSpec};
 use berth_service::FleetService as _;
+use berth_types::VmId;
 use http::StatusCode;
 use serde_json::{Value, json};
 
@@ -342,4 +343,77 @@ async fn every_decision_is_in_the_log() {
             .acl
             .contains_key(&name("alice"))
     );
+}
+
+/// Whoever may make VMs, but not read them, could otherwise repeat an old request to see what others
+/// have made of his VM since.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_repeated_request_shows_no_more_than_a_look() {
+    let world = World::new().await;
+    // He is an operator in `yard`.
+    let oscar = Caller::ForeignOperator;
+    let maker = |more: &[Privilege]| {
+        let privileges = [Privilege::VmCreate, Privilege::NetworkUse];
+        let role = RoleSpec {
+            privileges: privileges.iter().chain(more).copied().collect(),
+            ..RoleSpec::default()
+        };
+        world.fleet.put("maker", &PolicySpec::Role(role));
+    };
+    maker(&[]);
+    let entry = acl("/projects/lab", user("oscar"), "maker");
+    world.fleet.put("oscar-lab", &entry);
+    let source = world.vm_in("yard", "source").await;
+    let path = format!("/v1/vms/{}", source.metadata.id);
+    let stop = request("POST", &format!("{path}/stop?force=true"), &Value::Null);
+    let stop = world.send(root(), stop).await;
+    assert_eq!(stop.status, StatusCode::ACCEPTED, "{}", stop.body);
+    world.idle(&source).await;
+
+    let labels = json!({ "made": "by-oscar" });
+    let id = || VmId::new(world.deps.clock.now(), rand::random());
+    let new = json!({
+        "id": id(), "name": "new", "project": "lab", "labels": labels,
+        "spec": { "cloudInit": { "userData": "password: of-oscar" } },
+    });
+    let copy = json!({ "id": id(), "name": "copy", "project": "lab", "labels": labels });
+    let clone = format!("{path}/clone");
+    for (op, path, body) in [
+        (ops::VM_CREATE.spec, "/v1/vms", new),
+        (ops::VM_CLONE.spec, clone.as_str(), copy),
+    ] {
+        let ask = async || {
+            let answer = world.ask(oscar, op, request("POST", path, &body)).await;
+            assert_eq!(answer.status, StatusCode::ACCEPTED, "{}", answer.body);
+            serde_json::from_value::<VmCreated>(answer.body).unwrap()
+        };
+        let made = ask().await;
+        assert_eq!(made.vm.metadata.id, body["id"]);
+        assert_eq!(json!(made.vm.metadata.labels), labels);
+        world.idle(&made.vm).await;
+        let theirs = json!({ "labels": { "is": "theirs" }, "spec": { "cloudInit": {
+            "hostname": "theirs", "userData": "password: only-for-lab",
+        } } });
+        let of_vm = format!("/v1/vms/{}", made.vm.metadata.id);
+        let patch = request("PATCH", &of_vm, &theirs);
+        let patched = world.send(root(), patch).await;
+        assert_eq!(patched.status, StatusCode::OK, "{}", patched.body);
+        let get = request("GET", &of_vm, &Value::Null);
+        let get = world.ask(oscar, ops::VM_GET.spec, get).await;
+        assert_eq!(get.status, StatusCode::FORBIDDEN, "{}", get.body);
+        assert_eq!(ask().await.vm, made.vm);
+
+        // With each right he sees what a look at the VM would show.
+        maker(&[Privilege::VmRead]);
+        let seen = ask().await.vm;
+        let cloud_init = seen.spec.cloud_init.unwrap();
+        assert_eq!(
+            (cloud_init.hostname, cloud_init.user_data),
+            (Some("theirs".into()), None)
+        );
+        maker(&[Privilege::VmRead, Privilege::VmCredentials]);
+        let seen = ask().await.vm.spec.cloud_init.unwrap();
+        assert_eq!(seen.user_data.unwrap(), "password: only-for-lab");
+        maker(&[]);
+    }
 }

@@ -6,7 +6,7 @@ use berth_api::{
 };
 use berth_auth::{Creator, OwnerChain, OwnerLink, Privilege, PrivilegeSet};
 use berth_spec::VmPhase;
-use berth_types::{NodeId, UnixMillis, VmId};
+use berth_types::{Labels, NodeId, UnixMillis, VmId};
 use proptest::prelude::*;
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
@@ -147,7 +147,11 @@ fn user_data_can_be_left_out_of_a_reply() {
     let vm: Vm = read(&vm());
     let user_data = |vm: &Vm| vm.spec.cloud_init.as_ref()?.user_data.clone();
     assert!(user_data(&vm).is_some());
-    assert_eq!(user_data(&vm.without_user_data()), None);
+    assert_eq!(user_data(&vm.clone().without_user_data()), None);
+    assert_eq!(
+        user_data(&vm.clone().as_asked(Labels::default(), vm.spec)),
+        None
+    );
 }
 
 #[test]

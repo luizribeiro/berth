@@ -9,7 +9,7 @@ use berth_types::{
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::{Operation, Resource, payload::json_payload};
+use crate::{Metadata, Operation, Resource, payload::json_payload};
 
 pub type Vm = Resource<VmSpec, VmStatus>;
 
@@ -22,6 +22,44 @@ impl Vm {
             cloud_init.user_data = None;
         }
         self
+    }
+
+    /// For whoever made the VM and may not read it: what the request said, or the spec of the
+    /// original for a copy, and nothing about what others have changed since or how the VM is doing.
+    #[must_use]
+    pub fn as_asked(self, labels: Labels, spec: VmSpec) -> Self {
+        let status = VmStatus {
+            phase: VmPhase::Unknown,
+            desired_power: DesiredPower::Unknown,
+            node: self.status.node,
+            observed_generation: Generation(0),
+            incarnation: None,
+            last_stop: None,
+            agent: AgentStatus {
+                state: AgentState::Unknown,
+                ..AgentStatus::default()
+            },
+            forwards: Vec::new(),
+            pending_restart: Vec::new(),
+            expires_at: None,
+            lock: None,
+            conditions: Vec::new(),
+            user_data_digest: None,
+            abi: None,
+        };
+        let metadata = Metadata {
+            labels,
+            generation: Generation(1),
+            resource_version: String::new(),
+            ..self.metadata
+        };
+        let vm = Self {
+            metadata,
+            spec,
+            status,
+            ..self
+        };
+        vm.without_user_data()
     }
 }
 
