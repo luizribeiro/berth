@@ -1140,10 +1140,49 @@ fn a_directory_is_only_one_pool() {
     };
     host.ok(put("one", srv.join("vms")));
     let two = put("two", other.join("vms"));
-    assert_eq!(host.refused(two.clone()), RefusalKind::Exists);
+    assert_eq!(host.refused(two.clone()), RefusalKind::Invalid);
+    let inside = put("two", other.join("vms/inside"));
+    assert_eq!(host.refused(inside), RefusalKind::Invalid);
+    // The same through a mount, which has no other path that berth could compare.
+    let id = |name: &str| host.paths().pool_id(&PoolId(name.parse().unwrap()));
+    let marker = srv.join("again/.berth-pool");
+    std::fs::create_dir(srv.join("again")).unwrap();
+    std::fs::set_permissions(srv.join("again"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::copy(id("one"), marker).unwrap();
+    let again = put("two", srv.join("again"));
+    assert_eq!(host.refused(again), RefusalKind::Exists);
+
     let pool = PoolId("one".parse().unwrap());
     host.call(StorageRequest::DropPool { pool }).unwrap();
     host.ok(two);
+}
+
+/// Whatever is removed with a VM or by a reboot would take the pool with it.
+#[test]
+fn a_pool_is_not_among_what_berth_has_itself() {
+    let mut host = Host::new(HostMode::System);
+    host.define(1);
+    let (state, runtime) = (host.paths().state(), host.paths().runtime());
+    let inside = [
+        state.to_owned(),
+        host.paths().vm_state(&vm(1)),
+        runtime.join("pool"),
+    ];
+    let roots = [state, runtime].map(|path| path.parent().unwrap().to_owned());
+    for root in &roots {
+        std::fs::create_dir_all(root).unwrap();
+        std::fs::set_permissions(root, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    host.executor = host.executor.with_storage_roots(roots.into());
+    for path in inside {
+        let put = StorageRequest::PutPool {
+            pool: PoolId("inside".parse().unwrap()),
+            path: Some(path.display().to_string()),
+        };
+        let refusal = host.call(put).unwrap_err();
+        assert_eq!(refusal.kind, RefusalKind::Invalid, "{}", refusal.message);
+        assert!(refusal.message.contains("overlaps"), "{}", refusal.message);
+    }
 }
 
 #[test]

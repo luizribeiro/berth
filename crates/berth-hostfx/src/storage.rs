@@ -302,9 +302,19 @@ impl<U: UnitManager> Executor<U> {
         // Or it would begin anew in the directory where its disk belongs.
         check_there(paths, pool)?;
         if let Some(target) = &target {
+            let target = self.real(target);
+            let overlaps = |other: &Path| other.starts_with(&target) || target.starts_with(other);
+            for own in [paths.state(), paths.runtime()] {
+                if overlaps(&own.canonicalize().unwrap_or_else(|_| own.to_owned())) {
+                    return Err(refuse(
+                        RefusalKind::Invalid,
+                        format!("the path overlaps with {}", own.display()),
+                    ));
+                }
+            }
             for other in pools(paths)?.iter().filter(|other| *other != pool) {
-                let link = paths.pool(other).read_link().unwrap_or_default();
-                if link.starts_with(target) || (link != Path::new("") && target.starts_with(link)) {
+                let link = paths.pool(other).read_link().ok();
+                if link.is_some_and(|link| overlaps(&self.real(&link))) {
                     return Err(refuse(
                         RefusalKind::Invalid,
                         format!("the path overlaps with pool {}", other.0),
@@ -374,6 +384,16 @@ impl<U: UnitManager> Executor<U> {
                     format!("{} is not inside a storage root", path.display()),
                 )
             })
+    }
+
+    /// Without the links that lead to a storage root. Inside of one a pool follows none.
+    fn real(&self, path: &Path) -> PathBuf {
+        let real = || {
+            let root = self.root_of(path).ok()?;
+            let rest = path.strip_prefix(root).ok()?;
+            Some(root.canonicalize().ok()?.join(rest))
+        };
+        real().unwrap_or_else(|| path.to_owned())
     }
 
     fn below_a_root(&self, path: &str) -> Result<PathBuf, HostRefusal> {
