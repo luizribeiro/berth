@@ -6,8 +6,12 @@ use std::{
     time::Duration,
 };
 
-use berth_api::{AuthKind, Op, PathParams, Payload, PayloadKind, Problem, ProblemCode, RosterHead};
-use berth_auth::{BodyDigest, ChannelPrincipal, Permit, Principal, RequestTarget};
+use berth_api::{
+    AuthKind, Op, PROOF_HEADER, PathParams, Payload, PayloadKind, Problem, ProblemCode, RosterHead,
+};
+use berth_auth::{
+    BodyDigest, ChannelPrincipal, Permit, Principal, RequestProof, RequestTarget, Signed,
+};
 use berth_client::{ProofScope, RequestSigner};
 use berth_fleet_core::{Lost, NodeAddr, NodeAdvert, NodeRecord, Roster};
 use berth_service::Deps;
@@ -15,7 +19,7 @@ use berth_transport::{BoxIo, PathInfo, send};
 use berth_types::{NodeId, UnixMillis};
 use bytes::Bytes;
 use http::{
-    HeaderValue, Request, Response,
+    HeaderName, HeaderValue, Request, Response,
     header::{CONTENT_TYPE, HOST},
 };
 use http_body_util::{BodyExt, Full, Limited};
@@ -321,4 +325,16 @@ pub fn request(
         headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
     }
     Ok(request)
+}
+
+/// Passes on a proof that somebody else signed.
+pub fn attach(
+    request: &mut Request<Full<Bytes>>,
+    proof: &Signed<RequestProof>,
+) -> Result<(), Problem> {
+    let value = HeaderValue::from_str(&proof.to_token());
+    let value = value.map_err(|error| internal(error.to_string()))?;
+    let name = HeaderName::from_static(PROOF_HEADER);
+    request.headers_mut().insert(name, value);
+    Ok(())
 }

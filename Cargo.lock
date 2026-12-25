@@ -586,6 +586,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.24",
  "tokio",
+ "tokio-util",
  "tracing",
  "zeroize",
 ]

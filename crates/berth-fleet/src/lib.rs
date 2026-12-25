@@ -12,6 +12,7 @@ mod placement;
 mod records;
 mod relays;
 mod replica;
+mod routing;
 mod service;
 mod sync;
 #[cfg(test)]

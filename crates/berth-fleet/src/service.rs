@@ -2,9 +2,9 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use berth_api::{
-    AcceptInvite, AppendChange, Applied, ClaimFleet, CreateInvite, Fleet, Invite, JoinFleet, Node,
-    NodeSettings, NodeSettingsObject, NodeSpec, Problem, PutRequest, Relay, RelaySpec, RosterHead,
-    RosterPage, RosterQuery, RosterSync, VmCreated,
+    AcceptInvite, AppendChange, Applied, AskProject, ClaimFleet, CreateInvite, Fleet, Invite,
+    JoinFleet, Node, NodeSettings, NodeSettingsObject, NodeSpec, Problem, ProjectContents,
+    PutRequest, Relay, RelaySpec, RosterHead, RosterPage, RosterQuery, RosterSync, VmCreated,
 };
 use berth_auth::{NodeRef, Nodes, Permit, Principal, Signed, Target};
 use berth_fleet_core::{
@@ -209,29 +209,36 @@ impl FleetService for Handle {
         self.drop_relay(permit, options).await
     }
 
-    async fn locate(&self, _vm: &VmRef, _project: &Name) -> Result<Signed<VmRecord>, Problem> {
-        Err(Problem::not_implemented("fleet.locate"))
+    async fn locate(&self, vm: &VmRef, project: &Name) -> Result<Signed<VmRecord>, Problem> {
+        self.find_vm(vm, project).await
     }
 
-    async fn forward(&self, _request: ForwardRequest) -> Result<ForwardReply, Problem> {
-        Err(Problem::not_implemented("fleet.forward"))
+    async fn forward(&self, request: ForwardRequest) -> Result<ForwardReply, Problem> {
+        self.pass_on(request).await
     }
 
     async fn fanout(
         &self,
-        _path_and_query: &str,
-        _caller: FanoutCaller,
+        path_and_query: &str,
+        caller: FanoutCaller,
     ) -> Result<Vec<FanoutReply>, Problem> {
-        Err(Problem::not_implemented("fleet.fanout"))
+        self.ask_all(path_and_query, &caller).await
+    }
+
+    async fn ask_project(
+        &self,
+        ask: AskProject,
+    ) -> Result<Vec<FanoutReply<ProjectContents>>, Problem> {
+        self.look_into(ask).await
     }
 
     async fn open_image(
         &self,
-        _node: NodeId,
-        _digest: &Sha256,
-        _name: Option<&Name>,
+        node: NodeId,
+        digest: &Sha256,
+        name: Option<&Name>,
     ) -> Result<ImageContent, Problem> {
-        Err(Problem::not_implemented("fleet.open_image"))
+        self.fetch_image(node, digest, name).await
     }
 
     async fn answer_quote(

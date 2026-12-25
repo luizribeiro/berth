@@ -12,7 +12,7 @@ use std::{
 
 use async_trait::async_trait;
 use berth_api::{
-    AcceptInvite, ClaimFleet, CreateInvite, Fleet, IMAGE_FACTS_HEADER, JoinFleet, NewKey,
+    AcceptInvite, ClaimFleet, CreateInvite, CreateVm, Fleet, IMAGE_FACTS_HEADER, JoinFleet, NewKey,
     PROOF_HEADER, Problem, ProblemCode, RosterPage, find,
 };
 use berth_auth::{
@@ -33,7 +33,7 @@ use berth_transport::{
     Connection, DialError, Dialer, MemoryTransport, PeerIdentity, ServerLimits, accept_upgrade,
     send, serve,
 };
-use berth_types::{DeviceId, Labels, Millis, Name, NodeId, UnixMillis};
+use berth_types::{DeviceId, Labels, MiB, Millis, Name, NodeId, UnixMillis, VmId};
 use bytes::Bytes;
 use http::{HeaderValue, Method, Request, Response, header::UPGRADE};
 use http_body_util::{BodyExt as _, Full};
@@ -385,6 +385,11 @@ impl TestNode {
                 let permit = permit("noderpc.locate")?;
                 json(berth_service::VmService::held(&**fake, &permit, read(&body)?).await?)
             }
+            "/v1/node/project" => {
+                let permit = permit("noderpc.project")?;
+                let access: &dyn berth_service::AccessService = &**fake;
+                json(access.answer_project(&permit, read(&body)?).await?)
+            }
             path if path.starts_with("/v1/images/by-digest/") => {
                 let permit = permit("image.content")?;
                 let digest = path.split('/').nth(4).unwrap().parse().unwrap();
@@ -668,6 +673,17 @@ impl World {
         let token = request.headers().get(PROOF_HEADER).unwrap();
         Signed::from_token(token.to_str().unwrap()).unwrap()
     }
+}
+
+pub fn vm(called: &str, memory: u64) -> CreateVm {
+    let mut create: CreateVm = serde_json::from_value(serde_json::json!({
+        "name": called,
+        "spec": { "memory": { "mib": memory } },
+    }))
+    .unwrap();
+    create.id = Some(VmId::new(UnixMillis(1), rand::random()));
+    assert_eq!(create.spec.memory.mib, Some(MiB(memory)));
+    create
 }
 
 pub async fn eventually(what: &str, done: impl AsyncFnMut() -> bool) {

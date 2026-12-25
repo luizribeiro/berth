@@ -162,6 +162,20 @@ impl Fake {
         }
     }
 
+    /// Has the VM from now on, without a placement.
+    pub fn run(&self, create: &CreateVm, by: &Principal) -> Guest {
+        let vm = create.id.unwrap();
+        let guest = Guest {
+            create: create.clone(),
+            body: Blake3::of(&serde_json::to_vec(create).unwrap()),
+            by: by.clone(),
+            manager: None,
+            signed: self.sign(&self.record(create, vm, by)),
+        };
+        self.state().vms.insert(vm, guest.clone());
+        guest
+    }
+
     fn view(&self, vm: VmId, guest: &Guest) -> Vm {
         let now = self.deps.clock.now();
         Resource {
@@ -694,6 +708,21 @@ impl AccessService for Fake {
         _dry_run: bool,
     ) -> Result<Applied<RevokedKey>, Problem> {
         unused()
+    }
+
+    async fn answer_project(
+        &self,
+        permit: &Permit,
+        ask: AskProject,
+    ) -> Result<ProjectContents, Problem> {
+        permit.require("noderpc.project")?;
+        let state = self.state();
+        let vms = state.vms.values();
+        let vms = vms.filter(|guest| guest.create.project == ask.project);
+        Ok(ProjectContents {
+            vms: vms.count() as u64,
+            volumes: 0,
+        })
     }
 
     async fn audit(&self, record: AuditRecord) -> Result<(), Problem> {
