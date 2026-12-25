@@ -4,11 +4,11 @@ use std::collections::BTreeSet;
 
 use berth_api::{NoBody, NoPath, NoQuery, ProblemCode, RosterPage, ops::WHOAMI_GET};
 use berth_auth::{NodeRef, Signed, Signer};
-use berth_client::{Client, ConnectOptions, verify_roster};
+use berth_client::{Client, ConnectOptions, ContextStore, verify_roster};
 use berth_fleet_core::{
     Assurance, Genesis, NodeRecord, Origin, RelayRecord, Removed, Roster, RosterOp, Tombstone,
 };
-use berth_types::{Arch, InviteId, Labels, UnixMillis};
+use berth_types::{Arch, Epoch, InviteId, Labels, UnixMillis};
 
 use crate::{
     fleet::{Fleet, addr, name, node, node_key, ok, problem},
@@ -107,6 +107,21 @@ async fn the_roster_comes_from_the_node_that_was_chosen() {
 }
 
 #[tokio::test]
+async fn an_older_roster_than_the_last_one_is_refused() {
+    let mut fleet = Fleet::default();
+    let page = page(1);
+    let chain = verify_roster(None, page.clone()).unwrap();
+    let (epoch, seq, _) = chain.roster().head();
+    fleet.id = chain.roster().fleet_id();
+    fleet.start(1, move |_| ok(&page));
+    let client = fleet.client([1]);
+    client.since(Some((epoch, seq))).roster().await.unwrap();
+    let error = client.since(Some((epoch, seq + 1))).roster().await;
+    let error = error.unwrap_err().to_string();
+    assert!(error.contains("has seen change 2"), "{error}");
+}
+
+#[tokio::test]
 async fn a_socket_leads_to_one_node() {
     let fleet = Fleet::default();
     let dialer = std::sync::Arc::new(fleet.transport.clone());
@@ -143,4 +158,51 @@ fn a_removal_outlives_the_authority_that_signed_it() {
 
     let chain = verify_roster(None, page).unwrap();
     assert!(chain.roster().buried().contains(&tombstone.what));
+}
+
+#[test]
+fn a_context_takes_over_newer_rosters_only() {
+    let roster = |relays| verify_roster(None, page(relays)).unwrap().roster().clone();
+    let dir = tempfile::tempdir().unwrap();
+    let store = ContextStore::new(dir.path());
+    let mut context = Fleet::default().context([3]);
+    context.fleet = roster(0).fleet_id();
+    store.put(&context).unwrap();
+
+    assert_eq!(store.seen(&context.name).unwrap(), None);
+    store.refresh(&context.name, &roster(2)).unwrap();
+    assert_eq!(store.seen(&context.name).unwrap(), Some((Epoch(0), 2)));
+    let after = store.get(&context.name).unwrap();
+    assert_eq!(after.relays.len(), 2);
+    assert_eq!(after.nodes[0].node, node(1));
+    assert_eq!(after.authorities, [node_key(1).public()]);
+
+    let error = store.refresh(&context.name, &roster(1)).unwrap_err();
+    assert!(error.to_string().contains("has seen change 2"), "{error}");
+    assert_eq!(store.get(&context.name).unwrap(), after);
+
+    context.fleet = crate::fleet::FLEET;
+    store.put(&context).unwrap();
+    assert!(store.refresh(&context.name, &roster(2)).is_err());
+}
+
+/// The node that is asked for the address may be the one that lags behind.
+#[tokio::test]
+async fn an_older_roster_gives_no_address_either() {
+    let mut fleet = Fleet::default();
+    let old = page(0);
+    fleet.id = verify_roster(None, old.clone())
+        .unwrap()
+        .roster()
+        .fleet_id();
+    fleet.start(2, move |_| ok(&old));
+    fleet.start(1, |_| ok(&serde_json::json!({})));
+    let client = fleet.client([2]);
+    let chosen = client.at(&NodeRef::Id(node(1))).await.unwrap();
+    let chosen = chosen.since(Some((Epoch(0), 2)));
+    let asked = chosen
+        .call(&WHOAMI_GET, NoPath {}, NoQuery {}, NoBody)
+        .await;
+    let error = asked.map(|_| ()).unwrap_err().to_string();
+    assert!(error.contains("has seen change 2"), "{error}");
 }

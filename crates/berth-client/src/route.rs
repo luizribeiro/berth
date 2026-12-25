@@ -2,9 +2,9 @@ use std::{collections::BTreeMap, sync::Arc};
 
 use berth_api::RosterPage;
 use berth_auth::RequestTarget;
-use berth_fleet_core::{ChainStore, NodeAddr, NodeRecord, Roster};
+use berth_fleet_core::{ChainStore, NodeAddr, NodeRecord, Roster, RosterError};
 use berth_transport::Connection;
-use berth_types::{FleetId, NodeId};
+use berth_types::{Epoch, FleetId, NodeId};
 
 use crate::{ClientError, Context, RequestSigner, draft::Hosted};
 
@@ -83,15 +83,34 @@ pub fn node_address(roster: &Roster, node: &NodeRecord) -> NodeAddr {
 /// Follows every signed change and removal from the genesis, so the node that sent the page need not be
 /// trusted. With `None` it accepts any fleet, which only makes sense on a local socket.
 pub fn verify_roster(fleet: Option<FleetId>, page: RosterPage) -> Result<ChainStore, ClientError> {
+    verify_since(fleet, page, None)
+}
+
+/// Like [`verify_roster`], and refuses a roster that ends before what this device has `seen`.
+pub(crate) fn verify_since(
+    fleet: Option<FleetId>,
+    page: RosterPage,
+    seen: Option<(Epoch, u64)>,
+) -> Result<ChainStore, ClientError> {
     let invalid =
         |error: &dyn std::fmt::Display| ClientError::Reply(format!("the roster: {error}"));
-    let chain = ChainStore::load(page.genesis, page.changes, page.tombstones, None)
-        .map_err(|error| invalid(&error))?;
+    let chain = ChainStore::load(page.genesis, page.changes, page.tombstones, seen);
+    let chain = chain.map_err(|error| match (error, seen) {
+        (RosterError::RolledBack, Some(seen)) => rolled_back(seen),
+        (error, _) => invalid(&error),
+    })?;
     let sent = chain.roster().fleet_id();
     if let Some(fleet) = fleet.filter(|fleet| sent != *fleet) {
         return Err(invalid(&format_args!("it is of fleet {sent}, not {fleet}")));
     }
     Ok(chain)
+}
+
+pub(crate) fn rolled_back((epoch, seq): (Epoch, u64)) -> ClientError {
+    ClientError::Context(format!(
+        "this device has seen change {seq} of epoch {epoch}, and the node that answers has an \
+         older roster"
+    ))
 }
 
 #[cfg(test)]

@@ -16,7 +16,7 @@ use berth_transport::{
     ApiStream, BoxIo, Dialer, PathInfo, UnixDialer, UpgradeReply, request_upgrade, send,
 };
 use berth_transport_iroh::{IrohConfig, IrohTransport, PathPolicy};
-use berth_types::{Name, NodeId, VmRef};
+use berth_types::{Epoch, Name, NodeId, VmRef};
 use bytes::Bytes;
 use futures_util::{StreamExt, stream::FuturesUnordered};
 use http::{HeaderValue, Response};
@@ -31,7 +31,7 @@ use crate::{
     Upload,
     draft::{Content, Draft, Extras, Hosted},
     place::{Placed, candidates, learn, verify_record},
-    route::{Destination, Learned, Route, node_address, verify_roster},
+    route::{Destination, Learned, Route, node_address, verify_since},
     sign::{InviteHello, ProofScope},
 };
 
@@ -59,6 +59,8 @@ pub struct Client {
     shared: Arc<Shared>,
     extras: Extras,
     options: Arc<ConnectOptions>,
+    /// Epoch and sequence number of the newest roster that this device has seen.
+    seen: Option<(Epoch, u64)>,
 }
 
 struct Shared {
@@ -82,7 +84,10 @@ impl Client {
         options: ConnectOptions,
     ) -> Result<Self, ClientError> {
         match selection {
-            Selection::Context(name) => Self::fleet(&contexts.get(name)?, options).await,
+            Selection::Context(name) => {
+                let client = Self::fleet(&contexts.get(name)?, options).await?;
+                Ok(client.since(contexts.seen(name)?))
+            }
             Selection::Guest => Self::local_with(Path::new(GUEST_SOCKET), options).await,
             Selection::Socket(path) => Self::local_with(path, options).await,
         }
@@ -177,6 +182,7 @@ impl Client {
                 learned: Mutex::default(),
             }),
             options: Arc::new(options),
+            seen: None,
         }
     }
 
@@ -189,6 +195,16 @@ impl Client {
 
     pub fn options(&self) -> &ConnectOptions {
         &self.options
+    }
+
+    /// Refuses a roster that ends before this change. A node that was removed since, or one that
+    /// is behind, would otherwise bring back keys that are revoked.
+    #[must_use]
+    pub fn since(&self, seen: Option<(Epoch, u64)>) -> Self {
+        Self {
+            seen,
+            ..self.clone()
+        }
     }
 
     /// Whose key signs the requests. `None` on a channel that identifies the caller itself.
@@ -436,10 +452,14 @@ impl Client {
             Route::Channel(node) => Destination::channel(node.clone()),
             Route::Fleet { .. } => Destination::node(self.entry().await?),
         };
-        self.chain_from(from).await
+        self.chain_from(from, self.seen).await
     }
 
-    async fn chain_from(&self, from: Destination) -> Result<ChainStore, ClientError> {
+    async fn chain_from(
+        &self,
+        from: Destination,
+        seen: Option<(Epoch, u64)>,
+    ) -> Result<ChainStore, ClientError> {
         let query = RosterQuery::default();
         let mut draft = Draft::new(&ROSTER_GET, &NoPath {}, &query, Content::Empty)?;
         let limit = self.timeout();
@@ -452,7 +472,7 @@ impl Client {
             .map_err(|_| ClientError::Timeout)??;
         let page: RosterPage = decode(&bytes)?;
         let fleet = self.context().map(|context| context.fleet);
-        let chain = verify_roster(fleet, page)?;
+        let chain = verify_since(fleet, page, seen)?;
         let roster = chain.roster();
         let mut learned = self.learned();
         // Clones may ask several nodes at once, and the slowest need not know the most.
@@ -657,7 +677,7 @@ impl Client {
         }
         // Any node will do, because the one that is wanted cannot be asked yet.
         let from = Destination::node(self.any_node().await?);
-        let chain = self.chain_from(from).await?;
+        let chain = self.chain_from(from, self.seen).await?;
         lookup(chain.roster(), node).ok_or(ClientError::UnknownNode(node))
     }
 

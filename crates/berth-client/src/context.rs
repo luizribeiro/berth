@@ -4,16 +4,17 @@ use std::{
     os::unix::fs::{DirBuilderExt, PermissionsExt},
     path::{Path, PathBuf},
     sync::Arc,
+    time::Duration,
 };
 
 use berth_auth::{PublicKey, SoftwareKey};
 use berth_fleet_core::{NodeAddr, RelayRecord, Roster};
-use berth_types::{FleetId, Name};
+use berth_types::{Epoch, FleetId, Name};
 use serde::{Deserialize, Serialize};
 use tempfile::NamedTempFile;
 use zeroize::Zeroizing;
 
-use crate::{ClientError, RequestSigner};
+use crate::{ClientError, RequestSigner, route::rolled_back};
 
 /// Larger than any context or key, and small enough to read at once.
 const MAX_FILE: u64 = 1 << 20;
@@ -127,6 +128,16 @@ fn replace(path: &Path, content: &[u8]) -> io::Result<()> {
     Ok(())
 }
 
+/// A context as its file has it.
+#[derive(Serialize, Deserialize)]
+struct Stored {
+    #[serde(flatten)]
+    context: Context,
+    /// Epoch and sequence number of the newest roster that was taken over.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    roster: Option<(Epoch, u64)>,
+}
+
 /// The contexts in the user's configuration directory.
 #[derive(Clone, Debug)]
 pub struct ContextStore {
@@ -158,6 +169,15 @@ impl ContextStore {
     }
 
     pub fn get(&self, name: &Name) -> Result<Context, ClientError> {
+        Ok(self.read(name)?.context)
+    }
+
+    /// Epoch and sequence number of the newest roster that was stored.
+    pub fn seen(&self, name: &Name) -> Result<Option<(Epoch, u64)>, ClientError> {
+        Ok(self.read(name)?.roster)
+    }
+
+    fn read(&self, name: &Name) -> Result<Stored, ClientError> {
         let path = self.file(name);
         let file = match File::open(&path) {
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
@@ -167,22 +187,49 @@ impl ContextStore {
         };
         let mut text = String::new();
         file.take(MAX_FILE).read_to_string(&mut text)?;
-        let context: Context = toml::from_str(&text)
+        let stored: Stored = toml::from_str(&text)
             .map_err(|error| ClientError::Context(format!("{}: {error}", path.display())))?;
-        if context.name != *name {
+        if stored.context.name != *name {
             return Err(ClientError::Context(format!(
                 "{} is named {} inside",
                 path.display(),
-                context.name
+                stored.context.name
             )));
         }
-        Ok(context)
+        Ok(stored)
     }
 
     pub fn put(&self, context: &Context) -> Result<(), ClientError> {
-        let text = toml::to_string(context)
+        self.write(&Stored {
+            context: context.clone(),
+            roster: None,
+        })
+    }
+
+    fn write(&self, stored: &Stored) -> Result<(), ClientError> {
+        let text = toml::to_string(stored)
             .map_err(|error| ClientError::Context(format!("cannot be written: {error}")))?;
-        Ok(replace(&self.file(&context.name), text.as_bytes())?)
+        Ok(replace(&self.file(&stored.context.name), text.as_bytes())?)
+    }
+
+    /// Stores what a verified roster says about the fleet. Refuses a roster that is older than one
+    /// that was stored before, because a node that was removed since could offer it.
+    pub fn refresh(&self, name: &Name, roster: &Roster) -> Result<(), ClientError> {
+        let mut stored = self.read(name)?;
+        let (epoch, seq, _) = roster.head();
+        if let Some(seen) = stored.roster.filter(|seen| (epoch, seq) < *seen) {
+            return Err(rolled_back(seen));
+        }
+        stored.context.update(roster)?;
+        stored.roster = Some((epoch, seq));
+        self.write(&stored)
+    }
+
+    /// How long ago the context was written or refreshed.
+    pub fn age(&self, name: &Name) -> Result<Duration, ClientError> {
+        let written = fs::metadata(self.file(name))?.modified()?;
+        // A clock that was set back makes it new, not broken.
+        Ok(written.elapsed().unwrap_or_default())
     }
 
     /// Also forgets that it was the current one. The key stays.
