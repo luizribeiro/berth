@@ -537,7 +537,17 @@ impl Node {
     }
 
     pub async fn begin(&self, vm: VmId, body: Value) -> VmCreated {
-        match self.reserve(vm, &body).await.unwrap() {
+        // Another test may hold a port for a moment, see `occupy`.
+        let used = |problem: &Problem| problem.detail.starts_with("another program on this host");
+        let reply = self
+            .eventually("the ports are free", async || {
+                match self.reserve(vm, &body).await {
+                    Err(problem) if used(&problem) => None,
+                    reply => Some(reply),
+                }
+            })
+            .await;
+        match reply.unwrap() {
             ReserveReply::Reserved(reservation) => {
                 let reply = self.admission.commit(reservation).await.unwrap();
                 assert!(matches!(reply, CommitReply::Committed(_)), "{reply:?}");
