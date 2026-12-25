@@ -48,6 +48,18 @@ pub fn later(by: Duration) -> UnixMillis {
     UnixMillis(now().0.saturating_add(by))
 }
 
+/// A point in time, or how long ago it was.
+pub fn past(text: &str) -> Result<UnixMillis, String> {
+    if let Ok(ago) = duration(text) {
+        let ago = u64::try_from(ago.as_millis()).unwrap_or(u64::MAX);
+        return Ok(UnixMillis(now().0.saturating_sub(ago)));
+    }
+    let time = text.parse::<Timestamp>().ok();
+    time.and_then(|time| u64::try_from(time.as_millisecond()).ok())
+        .map(UnixMillis)
+        .ok_or_else(|| "expected a time such as 2027-01-31T12:00:00Z, or 1h for an hour ago".into())
+}
+
 /// `key=value`
 pub fn pair<K, V>(text: &str) -> Result<(K, V), String>
 where
@@ -118,6 +130,15 @@ mod tests {
             assert!(memory(text).is_err(), "{text}");
         }
         assert!(duration("1 h").is_err());
+    }
+
+    #[test]
+    fn a_past_time_is_absolute_or_relative() {
+        assert_eq!(past("1970-01-01T00:00:01Z"), Ok(UnixMillis(1000)));
+        let hour_ago = past("1h").unwrap().0;
+        assert!(now().0 - hour_ago >= 3_600_000);
+        assert!(past("yesterday").is_err());
+        assert!(past("1900-01-01T00:00:00Z").is_err());
     }
 
     #[test]

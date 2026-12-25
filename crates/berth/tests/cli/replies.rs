@@ -210,8 +210,20 @@ fn other(op: &str) -> Value {
             "kind": { "device": { "user": "ana", "rolesCeiling": null } },
             "notAfter": 1_700_000_000_000_u64, "state": "open",
         }] }),
+        "audit.list" => json!({ "items": [{
+            "at": 1, "node": NODE, "requestId": "r", "principal": null, "op": "vm.get",
+            "target": "vm web", "verdict": { "deny": { "code": "noRole" } },
+            "peer": "localSocket", "proof": null,
+        }] }),
         _ => panic!("no reply for {op}"),
     }
+}
+
+pub fn event(seq: u64) -> Value {
+    json!({
+        "seq": seq, "at": 1, "kind": "vm", "action": "created", "id": VM, "name": null,
+        "project": null, "message": "two\nlines",
+    })
 }
 
 /// A node on which everything exists and works.
@@ -225,6 +237,7 @@ pub fn everything(seen: &Seen) -> Answer {
         })),
         ("get", Some(object)) => ok(&object),
         ("put" | "patch", Some(object)) => ok(&json!({ "changed": true, "object": object })),
+        ("watch", _) => Answer::Reply(200, format!("{}\n", event(1)).into()),
         _ if seen.op.success == 204 => Answer::Reply(204, bytes::Bytes::new()),
         _ => status(seen.op.success, &other(seen.op.id)),
     }

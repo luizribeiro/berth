@@ -4,7 +4,7 @@ use berth_api::ProblemCode;
 use serde_json::{Value, json};
 
 use crate::{
-    replies::{NODE, OPERATION, VM, everything, vm},
+    replies::{NODE, OPERATION, VM, event, everything, vm},
     server::{Answer, Node, ok, problem},
 };
 
@@ -100,6 +100,8 @@ fn commands(node: &Node) -> Vec<(Vec<String>, &'static str)> {
         ("grant bind lab db", "grant.put"),
         ("grant unbind lab web", "grant.put"),
         ("grant delete lab", "grant.delete"),
+        ("audit --since 1h --denied --limit 5", "audit.list"),
+        ("events --since 3", "event.watch"),
         ("op list", "operation.list"),
         (&format!("op show {OPERATION}"), "operation.get"),
         (
@@ -322,6 +324,27 @@ async fn an_operation_is_found_on_the_node_that_runs_it() {
     assert_eq!(shown["state"], "running");
     let unknown = "018bcfe5-6800-7000-8000-0000000000ff";
     node.fails(&["op", "show", unknown], 4).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn every_event_is_one_line() {
+    let events = |_: &_| {
+        let text = format!("{}\n{}\n", event(1), event(2));
+        Answer::Reply(200, text.into())
+    };
+    let node = Node::start(events);
+    let text = node
+        .ok(&["--output", "json", "events", "--project", "lab"])
+        .await;
+    let seqs: Vec<_> = text
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap()["seq"].clone())
+        .collect();
+    assert_eq!(seqs, [1, 2]);
+    assert_eq!(node.last("event.watch").query("project"), Some("lab"));
+    let text = node.ok(&["events"]).await;
+    assert_eq!(text.lines().count(), 2, "{text}");
+    assert!(text.contains(r"two\nlines"), "{text}");
 }
 
 #[tokio::test(flavor = "multi_thread")]

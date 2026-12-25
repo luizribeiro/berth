@@ -24,7 +24,11 @@ async fn the_exit_code_says_what_kind_of_failure_it_was() {
         (ProblemCode::Timeout, 5),
     ] {
         let node = Node::start(move |_| problem(code));
-        for args in [&["vm", "show", "web"][..], &["vm", "delete", "web"]] {
+        for args in [
+            &["vm", "show", "web"][..],
+            &["vm", "delete", "web"],
+            &["audit"],
+        ] {
             let error = node.fails(args, exit).await;
             assert!(error.contains("because the test says so"), "{error}");
         }

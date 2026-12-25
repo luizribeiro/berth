@@ -111,6 +111,10 @@ enum Command {
     Context(context::Command),
     /// Show who you are to the node that answers.
     Whoami,
+    /// Show what was allowed and what was denied.
+    Audit(history::Audit),
+    /// Follow changes as they happen.
+    Events(history::Events),
     /// Show operations, or wait for one.
     #[command(subcommand)]
     Op(history::Operations),
@@ -155,6 +159,8 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
         Command::Logout(options) => login::logout(&app, options).await,
         Command::Context(command) => context::run(&app, command),
         Command::Whoami => access::whoami(&app).await,
+        Command::Audit(options) => history::audit(&app, options).await,
+        Command::Events(options) => history::events(&app, options).await,
         Command::Op(command) => history::operations(&app, command).await,
         Command::Version => app::version(&app).await,
         Command::Completions { shell } => {
