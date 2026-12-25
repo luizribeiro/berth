@@ -583,6 +583,8 @@ impl Render<'_> {
             "",
             &format!(
                 "CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE CAP_FOWNER\n\
+                 # Or a crash could leave a directory above a pool that berthd may not enter.\n\
+                 UMask=0022\n\
                  ReadWritePaths={pools}\n"
             ),
         )

@@ -482,6 +482,8 @@ RestrictNamespaces=yes
 MemoryDenyWriteExecute=yes
 SystemCallFilter=@system-service
 CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE CAP_FOWNER
+# Or a crash could leave a directory above a pool that berthd may not enter.
+UMask=0022
 ReadWritePaths=/var/lib/berth/pools
 
 ### tmpfiles.d/berth.conf
