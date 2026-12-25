@@ -1,5 +1,6 @@
 mod console;
 mod create;
+mod exec;
 mod session;
 mod set;
 mod spec;
@@ -90,6 +91,8 @@ pub enum Command {
     Unlock(Which),
     /// Attach to the serial console. Press Ctrl-] and then a dot to leave.
     Console(console::Console),
+    /// Run a command in a VM, and exit with its exit code.
+    Exec(exec::Exec),
 }
 
 #[derive(Clone, Debug, clap::Args)]
@@ -196,6 +199,7 @@ pub async fn run(app: &App, command: Command) -> anyhow::Result<()> {
             print(app, &vm.await?)
         }
         Command::Console(options) => console::console(app, options).await,
+        Command::Exec(options) => exec::exec(app, options).await,
     }
 }
 

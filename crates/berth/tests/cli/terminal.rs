@@ -9,6 +9,7 @@ use std::{
 };
 
 use berth_api::StreamChannel;
+use berth_types::StreamControl;
 use rustix::{
     fs::{Mode, OFlags, open},
     process::{Pid, Signal, kill_process},
@@ -278,5 +279,42 @@ async fn a_node_that_dies_does_not_keep_the_terminal() {
     let mut terminal = Terminal::start(&node, &["vm", "console", "web"]);
     let code = terminal.wait();
     assert_ne!(code, Some(0));
+    assert!(terminal.is_as_before());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_command_in_a_terminal_hears_of_its_size() {
+    let node = Node::start(|_| {
+        stream(async |mut stream| {
+            let hello = b"ready".as_slice().into();
+            stream.send(StreamChannel::Stdout, hello).await.unwrap();
+            while let Ok(Some((channel, data))) = stream.recv().await {
+                let resize = (channel == StreamChannel::Control)
+                    .then(|| serde_json::from_slice(&data).unwrap());
+                if let Some(StreamControl::Resize(size)) = resize {
+                    let code = i32::from(size.cols) + i32::from(size.rows);
+                    let exited = StreamControl::Exited {
+                        code: Some(code),
+                        signal: None,
+                    };
+                    let exited = serde_json::to_vec(&exited).unwrap().into();
+                    stream.send(StreamChannel::Control, exited).await.unwrap();
+                }
+            }
+        })
+    });
+    let args = ["vm", "exec", "--tty", "web", "sh"];
+    let mut terminal = Terminal::start(&node, &args);
+    terminal.expect("ready");
+    let request = node.last("vm.exec").query("request").unwrap().to_owned();
+    let request: serde_json::Value = serde_json::from_str(&request).unwrap();
+    assert_eq!(
+        request["pty"],
+        serde_json::json!({ "cols": 100, "rows": 30 })
+    );
+    resize(&terminal.program, 70, 20);
+    // The kernel tells only the foreground group of the session, which a test does not have.
+    terminal.signal(Signal::WINCH);
+    assert_eq!(terminal.wait(), Some(90));
     assert!(terminal.is_as_before());
 }
