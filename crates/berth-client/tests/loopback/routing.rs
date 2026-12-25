@@ -146,6 +146,25 @@ async fn a_change_of_policy_finds_the_home_node_and_remembers_it() {
 }
 
 #[tokio::test]
+async fn the_manager_can_be_chosen_after_connecting() {
+    let fleet = Fleet::default();
+    fleet.start(1, |_| problem(ProblemCode::Forbidden));
+    let options = ConnectOptions {
+        manager: Some(name("nix")),
+        ..ConnectOptions::default()
+    };
+    let nix = fleet.client_with([1], options);
+    let cli = nix.managed_by(name("cli"));
+    for (client, manager) in [(&nix, "nix"), (&cli, "cli")] {
+        let path = berth_api::NamePath { name: name("ana") };
+        let put = client.call(&USER_PUT, path, PutQuery::default(), a_user());
+        put.await.unwrap_err();
+        let last = fleet.seen().pop().unwrap();
+        assert_eq!(last.headers["berth-manager"], manager);
+    }
+}
+
+#[tokio::test]
 async fn a_request_for_a_vm_follows_it_and_then_goes_straight_there() {
     let fleet = Fleet::default();
     let host = vm(vm_id(1), &name("web"), node(2));

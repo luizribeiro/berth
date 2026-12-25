@@ -229,6 +229,15 @@ impl Client {
         Ok(client)
     }
 
+    /// Everything that the returned client creates belongs to this manager.
+    #[must_use]
+    pub fn managed_by(&self, manager: Name) -> Self {
+        let mut client = self.clone();
+        client.extras.manager = Some(manager.clone());
+        Arc::make_mut(&mut client.options).manager = Some(manager);
+        client
+    }
+
     /// Asks this node for whatever any node could answer. Shares the connections.
     pub async fn at(&self, node: &NodeRef) -> Result<Self, ClientError> {
         if let Route::Channel(_) = self.shared.route {
