@@ -57,6 +57,7 @@ let
     "node.limits.vm.ttlSeconds"
     "node.limits.vm.vcpus"
     "node.listen.iroh"
+    "node.log"
     "node.storageRoots"
     "node.localAdmins"
     "node.manifest"

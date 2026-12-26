@@ -12,7 +12,7 @@ use std::{
 use berth_api::HostConfigView;
 use berth_auth::PublicKey;
 use berth_spec::validate_limits;
-use berth_types::{Name, SettingLimits};
+use berth_types::{LogLevel, Name, SettingLimits};
 use serde::{Deserialize, de::DeserializeOwned};
 
 /// In bytes. Longer files are refused before they are parsed.
@@ -34,6 +34,8 @@ pub struct NodeConfig {
     /// For every VM on this node, whatever the fleet allows. Whoever owns the machine has the last
     /// word about it, so no API changes them.
     pub limits: SettingLimits,
+    /// What berthd says about itself. `info` when absent.
+    pub log: Option<LogLevel>,
     pub fleet: FleetConfig,
 }
 
@@ -134,6 +136,7 @@ impl NodeConfig {
             local_admins: self.local_admins.clone(),
             manifest: self.manifest.as_ref().map(text),
             limits: self.limits.clone(),
+            log: self.log,
             fleet_admins: self.fleet.admins.keys().cloned().collect(),
             join_token_file: self.fleet.join_token_file.as_ref().map(text),
             host_hints: self.fleet.host_hints.clone(),
@@ -250,6 +253,7 @@ mod tests {
             storageRoots = ["/srv/vms"]
             localAdmins = [1000]
             manifest = "/etc/berth/manifest.json"
+            log = "debug"
             listen.iroh = "0.0.0.0:7845"
 
             [limits.agent]
@@ -293,6 +297,7 @@ mod tests {
                 "storageRoots": ["/srv/vms"],
                 "localAdmins": [1000],
                 "manifest": "/etc/berth/manifest.json",
+                "log": "debug",
                 "limits": {
                     "agent": { "install": ["off"] },
                     "vm": {

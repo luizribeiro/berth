@@ -9,8 +9,8 @@ use berth_auth::lenient;
 use berth_caps::{CpuLabel, Offer};
 use berth_fleet_core::{Capacity, Machine};
 use berth_types::{
-    Arch, GiB, MiB, Millis, Name, NodeId, Overcommit, Reach, SettingLimits, Sha256, UnixMillis,
-    VmDefaults,
+    Arch, GiB, LogLevel, MiB, Millis, Name, NodeId, Overcommit, Reach, SettingLimits, Sha256,
+    UnixMillis, VmDefaults,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -96,6 +96,9 @@ pub struct HostConfigView {
     /// For every VM on this node, whatever the fleet allows.
     #[serde(default, deserialize_with = "crate::lenient::spec")]
     pub limits: SettingLimits,
+    /// What berthd writes to its log. `info` when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub log: Option<LogLevel>,
     pub fleet_admins: BTreeSet<Name>,
     pub join_token_file: Option<String>,
     #[schemars(with = "BTreeMap<String, Vec<String>>")]

@@ -71,6 +71,22 @@ in
           It is then reached through a relay, and by the nodes that it is connected to.
         '';
       };
+      log = mkOption {
+        type = types.nullOr (
+          types.enum [
+            "error"
+            "warn"
+            "info"
+            "debug"
+            "trace"
+          ]
+        );
+        default = null;
+        description = ''
+          The least that berthd writes to its log about itself: `info` unless set. The environment
+          variable `RUST_LOG` of the service goes before it, and can name single parts.
+        '';
+      };
       storageRoots = mkOption {
         # Without `..`, which berth refuses, and characters that mean something to systemd.
         type = types.listOf (types.strMatching "(/[.]?[A-Za-z0-9_+@-][A-Za-z0-9._+@-]*)+");

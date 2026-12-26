@@ -8,7 +8,7 @@ use berth_privd_proto::HostMode;
 use berth_service::{Backend, Deps, Late, NodeConfig, NodeIdentity, SystemClock};
 use berth_store::Store;
 use berth_transport::{ServerLimits, UnixTransport, serve};
-use berth_types::{InstanceName, Name, NodeId, VmId};
+use berth_types::{InstanceName, LogLevel, Name, NodeId, VmId};
 use clap::ValueEnum;
 use hyper::service::service_fn;
 use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
@@ -67,16 +67,20 @@ fn allow_many_files() {
     }
 }
 
+/// What the libraries say below `info` would hide everything else. `RUST_LOG` can name them.
+fn default_log(level: LogLevel) -> String {
+    format!("{},berth={level}", level.min(LogLevel::Info))
+}
+
+fn log_filter(level: Option<LogLevel>, by_hand: Option<&str>) -> EnvFilter {
+    let of_file = default_log(level.unwrap_or(LogLevel::Info));
+    let by_hand = by_hand.filter(|text| !text.is_empty());
+    EnvFilter::builder()
+        .with_default_directive(LevelFilter::INFO.into())
+        .parse_lossy(by_hand.unwrap_or(&of_file))
+}
+
 pub fn main(args: RunArgs) -> anyhow::Result<()> {
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            EnvFilter::builder()
-                .with_default_directive(LevelFilter::INFO.into())
-                .from_env_lossy(),
-        )
-        .with_writer(std::io::stderr)
-        .init();
-    allow_many_files();
     let mode = match args.mode {
         Mode::User => HostMode::User,
         Mode::System => HostMode::System,
@@ -84,6 +88,12 @@ pub fn main(args: RunArgs) -> anyhow::Result<()> {
     let paths = Paths::new(mode, args.instance.as_ref(), &ProcessEnv)?;
     let config = NodeConfig::load(&paths.node_config())
         .with_context(|| format!("reading {}", paths.node_config().display()))?;
+    let by_hand = std::env::var(EnvFilter::DEFAULT_ENV).ok();
+    tracing_subscriber::fmt()
+        .with_env_filter(log_filter(config.log, by_hand.as_deref()))
+        .with_writer(std::io::stderr)
+        .init();
+    allow_many_files();
     let backend = args.backend.into();
     let (store, host) = open(&paths, backend)?;
     #[cfg(feature = "failpoints")]
@@ -283,6 +293,21 @@ mod tests {
         std::fs::write(paths.database(), "").unwrap();
         check_database(&paths).unwrap();
         drop(Store::open(&paths.database()).unwrap());
+    }
+
+    #[test]
+    fn the_file_says_what_is_logged_unless_somebody_looks_for_a_mistake() {
+        let filter = |level, by_hand| log_filter(level, by_hand).to_string();
+        for (level, expected) in [
+            (None, "berth=info,info"),
+            (Some(LogLevel::Error), "berth=error,error"),
+            (Some(LogLevel::Trace), "berth=trace,info"),
+        ] {
+            assert_eq!(filter(level, None), expected);
+            assert_eq!(filter(level, Some("")), expected);
+        }
+        let by_hand = filter(Some(LogLevel::Error), Some("berth_node=trace"));
+        assert_eq!(by_hand, "berth_node=trace");
     }
 
     #[test]

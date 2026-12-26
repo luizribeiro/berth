@@ -218,6 +218,17 @@ crate::keyed_enum!(
 );
 
 crate::keyed_enum!(
+    /// The least that a message has to be about to be written to a log.
+    LogLevel {
+        Error => "error",
+        Warn => "warn",
+        Info => "info",
+        Debug => "debug",
+        Trace => "trace",
+    }
+);
+
+crate::keyed_enum!(
     /// What happens to a VM when its lifetime is over.
     OnExpire {
         /// It stops and keeps its disks.
