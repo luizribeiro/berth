@@ -8,6 +8,7 @@ use rustix::fs::{XattrFlags, setxattr};
 
 use crate::{
     accounts,
+    login::default_user,
     wire::{agent_error, io_error},
 };
 
@@ -43,12 +44,26 @@ impl Metadata {
     }
 
     pub fn apply(&self, metadata: &GuestMetadata) -> Result<(), AgentError> {
-        let user = metadata.user.as_ref().map_or("root", |user| user.as_str());
-        let have_keys = authorized_keys(&metadata.ssh_authorized_keys)
-            .and_then(|keys| self.set_ssh_keys(user, &keys));
+        let user = metadata.user.as_ref().map(ToString::to_string);
+        let keys = authorized_keys(&metadata.ssh_authorized_keys);
+        let have_keys = keys.and_then(|keys| match user.or_else(default_user) {
+            Some(user) => self.set_ssh_keys(&user, &keys),
+            // The host says it again once the guest is ready, and by then the user is there.
+            None => self.keep_from_everybody(&keys),
+        });
         // Each is of use without the other.
         let has_name = hostname(metadata).and_then(|name| name.map_or(Ok(()), set_hostname));
         have_keys.and(has_name)
+    }
+
+    fn keep_from_everybody(&self, keys: &str) -> Result<(), AgentError> {
+        replace_files(&self.ssh_keys, None)
+            .map_err(|error| io_error("cannot remove the SSH keys", &error))?;
+        if keys.is_empty() {
+            return Ok(());
+        }
+        let message = "cloud-init has not made the user of the image yet";
+        Err(agent_error(AgentErrorCode::NotFound, message))
     }
 
     /// The keys that were there before are gone afterwards, also if this fails because of the user.
@@ -209,6 +224,15 @@ mod tests {
             .set_ssh_keys("no-such-user", "ssh-ed25519 A\n");
         assert_eq!(error.unwrap_err().code, AgentErrorCode::NotFound);
         assert_eq!(guest.users(), Vec::<OsString>::new());
+    }
+
+    #[test]
+    fn nobody_has_the_keys_before_their_user_is_there() {
+        let guest = Guest::new();
+        let error = guest.metadata.keep_from_everybody("ssh-ed25519 A\n");
+        assert_eq!(error.unwrap_err().code, AgentErrorCode::NotFound);
+        assert_eq!(guest.users(), Vec::<OsString>::new());
+        guest.metadata.keep_from_everybody("").unwrap();
     }
 
     #[test]

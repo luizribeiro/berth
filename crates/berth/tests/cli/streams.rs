@@ -246,14 +246,13 @@ async fn ssh_gets_a_proxy_command_and_host_keys_of_this_vm() {
         "{text}"
     );
 
-    // Nobody was created with this VM, so its agent has given the keys to root.
-    let without = |ready: bool| {
+    // Nobody was created with this VM, so its agent says who has the keys.
+    let without = |state: &'static str, user: Option<&'static str>| {
         let node = Node::start(move |seen| {
             let mut vm = vm();
             vm["spec"]["cloudInit"] = json!({});
-            if !ready {
-                vm["status"]["agent"]["state"] = "absent".into();
-            }
+            vm["status"]["agent"]["state"] = state.into();
+            vm["status"]["agent"]["user"] = json!(user);
             if seen.op.id == "vm.get" {
                 ok(&vm)
             } else {
@@ -264,12 +263,20 @@ async fn ssh_gets_a_proxy_command_and_host_keys_of_this_vm() {
         fs::copy(&ssh, node.path("bin/ssh")).unwrap();
         node
     };
-    for (ready, words) in [(true, &["-l", "root", "--", VM][..]), (false, &["--", VM])] {
-        let output = without(ready).berth(&["vm", "ssh", "web"]).await;
+    for (state, user, words) in [
+        ("ready", Some("debian"), &["-l", "debian", "--", VM][..]),
+        // The guest does not let its agent report anything.
+        ("ready", None, &["-l", "root", "--", VM]),
+        ("connected", None, &["-l", "root", "--", VM]),
+        ("absent", None, &["--", VM]),
+    ] {
+        let output = without(state, user).berth(&["vm", "ssh", "web"]).await;
+        let said = String::from_utf8(output.stderr).unwrap();
+        assert_eq!(said.contains("without --ssh-key"), user.is_some(), "{said}");
         let text = String::from_utf8(output.stdout).unwrap();
         let lines: Vec<_> = text.lines().collect();
         assert!(lines.ends_with(words), "{text}");
-        assert_eq!(lines.contains(&"-l"), ready, "{text}");
+        assert_eq!(lines.contains(&"-l"), words.contains(&"-l"), "{text}");
     }
 
     // The keys of a VM go with it.

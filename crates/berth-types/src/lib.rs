@@ -21,7 +21,9 @@ pub use ids::{
     DeviceId, FleetId, Incarnation, InviteId, LeaseId, NodeId, ObjectId, OperationId,
     ReservationId, TokenId, UniqueName, VmId, VmRef, VolumeId, VolumeRef,
 };
-pub use names::{DEFAULT_PROJECT, InstanceName, LabelKey, LabelValue, Labels, Name, NetworkName};
+pub use names::{
+    DEFAULT_PROJECT, InstanceName, LabelKey, LabelValue, Labels, LoginName, Name, NetworkName,
+};
 pub use net::{Mac, PciAddr, Protocol};
 pub use platform::{Arch, Autostart, DeviceSlot, ImageFormat, MachineType, SemVer};
 pub use settings::{

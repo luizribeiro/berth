@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Arch, Mac, MiB, Name, VmId};
+use crate::{Arch, LoginName, Mac, MiB, Name, VmId};
 
 /// Given to the guest by the host. Never contains a secret.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -36,6 +36,9 @@ pub struct GuestReport {
     pub nics: Vec<NicReport>,
     pub disk_serials: Vec<String>,
     pub smbios_uuid: Option<String>,
+    /// Who logs in if the host names nobody. The host's SSH keys are for that user then.
+    #[serde(default)]
+    pub login: Option<LoginName>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

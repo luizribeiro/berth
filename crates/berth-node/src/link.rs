@@ -148,6 +148,7 @@ impl Link {
                     self.agent.state = AgentState::Connected;
                 }
                 self.agent.version = Some(report.agent.version);
+                self.agent.user = report.login;
                 let nics = report.nics.into_iter();
                 self.agent.addresses = nics.flat_map(|nic| nic.addresses).collect();
             }

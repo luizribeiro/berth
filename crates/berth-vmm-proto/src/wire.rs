@@ -69,6 +69,7 @@ pub(crate) fn clean_report(report: &mut GuestReport) {
         uptime_ms: _,
         cpus: _,
         memory: _,
+        login: _,
     } = report;
     nics.truncate(MAX_AGENT_ITEMS);
     disk_serials.truncate(MAX_AGENT_ITEMS);

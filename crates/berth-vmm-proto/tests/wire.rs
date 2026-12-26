@@ -78,6 +78,7 @@ fn report() -> GuestReport {
         }],
         disk_serials: vec!["root".into()],
         smbios_uuid: None,
+        login: None,
     }
 }
 

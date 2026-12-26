@@ -82,6 +82,7 @@ pub async fn run(
                     clock,
                     phase: TalkPhase::New,
                     answers: false,
+                    report_at: Instant::now() + REPORT_EVERY,
                 };
                 let end = talk.run(incarnation, &door, &mut requests, &notices).await;
                 tracing::debug!(error = %end, "lost the guest's agent");
@@ -200,6 +201,9 @@ struct Talk<R, W> {
     phase: TalkPhase,
     /// Whether it ever answered a question.
     answers: bool,
+    /// When it is asked for news the next time. That does not wait until a guest is ready: whoever
+    /// logs in to find out why it does not get there needs to know as whom.
+    report_at: Instant,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -226,11 +230,10 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Talk<R, W> {
         self.phase = TalkPhase::Greeted;
         let connected = AgentEvent::connected(&hello.version);
         let _ = notices.send(Notice::Agent(connected)).await;
-        let mut report_at = Instant::now();
         loop {
             let result = tokio::select! {
-                () = sleep_until(report_at), if self.phase == TalkPhase::Ready => {
-                    report_at = Instant::now() + REPORT_EVERY;
+                () = sleep_until(self.report_at) => {
+                    self.report_at = Instant::now() + REPORT_EVERY;
                     // The report itself is a notice.
                     let (_, result) = self.ask(&hello, AgentCommand::Report, notices).await;
                     result
@@ -283,6 +286,7 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Talk<R, W> {
 
     async fn announce(&mut self, hello: &AgentHello, notices: &mpsc::Sender<Notice>) {
         if std::mem::replace(&mut self.phase, TalkPhase::Ready) != TalkPhase::Ready {
+            self.report_at = Instant::now();
             let ready = AgentEvent::ready(&hello.version, &hello.boot_id);
             let _ = notices.send(Notice::Agent(ready)).await;
         }
@@ -392,11 +396,17 @@ mod tests {
 
         /// Of a guest that is up.
         async fn greets(sidecar: &UnixListener) -> Self {
+            let mut guest = Self::begins(sidecar).await;
+            guest.say(FromAgent::Ready).await;
+            guest
+        }
+
+        /// One that is not ready yet.
+        async fn begins(sidecar: &UnixListener) -> Self {
             let mut guest = Self::dialled(sidecar).await;
             guest.say(FromAgent::Hello(hello())).await;
             assert!(matches!(guest.hears().await, ToAgent::Hello { .. }));
             guest.say(FromAgent::Done).await;
-            guest.say(FromAgent::Ready).await;
             guest
         }
 
@@ -467,6 +477,33 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn a_guest_that_does_not_get_ready_is_asked_as_well() {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("vsock");
+        let sidecar = UnixListener::bind(&socket).unwrap();
+        let port = VsockPort { socket, port: 1 };
+        let (notices, _inbox) = mpsc::channel(32);
+        let (_agent, requests) = Agent::new();
+        let run_of_vm = Incarnation::new(UnixMillis(1), [1; 10]);
+        let clock = Clock::start();
+        let door = Arc::new(door(clock, &notices));
+        tokio::spawn(run(port, run_of_vm, clock, door, requests, notices));
+
+        let mut guest = Guest::begins(&sidecar).await;
+        let started = Instant::now();
+        assert_eq!(guest.hears().await, ToAgent::Report);
+        assert!(started.elapsed() >= REPORT_EVERY);
+        guest
+            .say(FromAgent::Report(Box::new(report(hello()))))
+            .await;
+        // What it said while it was starting may be wrong by now.
+        guest.say(FromAgent::Ready).await;
+        let ready = Instant::now();
+        assert_eq!(guest.hears().await, ToAgent::Report);
+        assert!(ready.elapsed() < ANSWER_TIME);
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn a_stream_that_the_agent_does_not_answer_is_given_up() {
         let dir = tempfile::tempdir().unwrap();
         let socket = dir.path().join("vsock");
@@ -503,6 +540,7 @@ mod tests {
             nics: vec![nic; 100],
             disk_serials: vec!["\0".into(); 100],
             smbios_uuid: Some("u".into()),
+            login: None,
         }
     }
 
@@ -547,6 +585,7 @@ mod tests {
             clock,
             phase: TalkPhase::New,
             answers: false,
+            report_at: Instant::now(),
         };
         let (notices, mut inbox) = mpsc::channel(32);
         let incarnation = Incarnation::new(UnixMillis(1), [1; 10]);

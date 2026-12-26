@@ -9,6 +9,7 @@ use tokio::{
 };
 
 use crate::{
+    login::has_set_up,
     renewal::Work,
     wire::{agent_error, io_error},
 };
@@ -20,10 +21,22 @@ fn has_systemd() -> bool {
     Path::new("/run/systemd/system").is_dir()
 }
 
+/// For cloud-init, which may also have broken off.
+const SET_UP: Duration = Duration::from_secs(5 * 60);
+
 /// Returns once the guest started everything it starts at boot, also if some of it failed. A
-/// system without systemd has no such moment, so it counts as booted when its agent runs.
+/// system without systemd has no such moment, so it counts as booted when its agent runs and
+/// cloud-init is done, which starts the agent before it has made the users.
 pub async fn wait_until_booted() {
     if !has_systemd() {
+        let is_set_up = async {
+            while !has_set_up() {
+                sleep(Duration::from_millis(500)).await;
+            }
+        };
+        if timeout(SET_UP, is_set_up).await.is_err() {
+            eprintln!("cloud-init is not done yet, but nobody waits for it any longer");
+        }
         return;
     }
     loop {

@@ -4,8 +4,8 @@ use berth_caps::CpuLabel;
 use berth_fleet_core::Decision;
 use berth_spec::{AbiPin, VmPhase, VmSpec};
 use berth_types::{
-    Blake3, Generation, Incarnation, Labels, Name, NodeId, OperationId, Origins, Protocol, Sha256,
-    UnixMillis, VmId,
+    Blake3, Generation, Incarnation, Labels, LoginName, Name, NodeId, OperationId, Origins,
+    Protocol, Sha256, UnixMillis, VmId,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -153,6 +153,10 @@ pub struct AgentStatus {
     pub version: Option<String>,
     /// What the guest says its addresses are.
     pub addresses: Vec<String>,
+    /// Who logs in to the guest if its spec names no user, as its agent said last. Absent before the
+    /// guest was ready once.
+    #[serde(default)]
+    pub user: Option<LoginName>,
     /// Why it is lost.
     #[serde(default)]
     pub reason: Option<String>,

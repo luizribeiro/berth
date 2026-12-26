@@ -5,6 +5,7 @@ mod connect;
 mod control;
 mod exec;
 mod guest_api;
+mod login;
 mod metadata;
 mod renewal;
 mod report;

@@ -1,7 +1,7 @@
 use berth_types::{
     Arch, Autostart, Blake3, Bytes64, DeviceSlot, FleetId, GiB, GuestMetadata, InstanceName,
-    LabelKey, LabelValue, Labels, Mac, MiB, Millis, Name, NodeId, ObjectId, ParseError, RuntimeId,
-    SemVer, Sha256, UniqueName, UnixMillis, VmId, VmRef,
+    LabelKey, LabelValue, Labels, LoginName, Mac, MiB, Millis, Name, NodeId, ObjectId, ParseError,
+    RuntimeId, SemVer, Sha256, UniqueName, UnixMillis, VmId, VmRef,
 };
 use proptest::prelude::*;
 use serde::{Serialize, de::DeserializeOwned};
@@ -95,6 +95,26 @@ fn names_reject_everything_but_dns_labels() {
     }
     assert!("a".repeat(63).parse::<Name>().is_ok());
     assert!("a".repeat(25).parse::<InstanceName>().is_err());
+}
+
+#[test]
+fn a_login_name_is_no_option_and_no_path() {
+    let long = "a".repeat(33);
+    for bad in [
+        "", "-l", ".ssh", "a/b", "a b", "a$(id)", "%h", "ä", "a\0", &long,
+    ] {
+        assert!(bad.parse::<LoginName>().is_err(), "{bad:?}");
+    }
+    for good in [
+        "root",
+        "ec2-user",
+        "_apt",
+        "cloud_user",
+        "J.Doe",
+        &long[1..],
+    ] {
+        assert!(good.parse::<LoginName>().is_ok(), "{good:?}");
+    }
 }
 
 #[test]

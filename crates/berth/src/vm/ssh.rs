@@ -3,20 +3,22 @@ use std::{fs, os::unix::process::CommandExt as _, path::PathBuf, process::Comman
 use anyhow::Context as _;
 use berth_api::{AgentState, Vm};
 use berth_client::Selection;
-use berth_types::VmId;
+use berth_spec::DiskSource;
+use berth_types::{Name, VmId};
 
 use super::Which;
 use crate::{
     Global,
     app::{App, directory},
+    output,
 };
 
 #[derive(Debug, clap::Args)]
 pub struct Ssh {
     #[command(flatten)]
     which: Which,
-    /// The user to log in as. When absent, the one that was created with the VM, or root if the
-    /// guest has berth's agent.
+    /// The user to log in as. When absent, the one that was created with the VM, or whoever the
+    /// guest's agent names: the user that its image is made for, or root.
     #[arg(long, short)]
     user: Option<String>,
     /// The port of the guest's ssh server.
@@ -43,6 +45,13 @@ pub async fn ssh(app: &App, options: Ssh) -> anyhow::Result<()> {
     let berth = berth.to_str().context("the path of this program")?;
     let known_hosts = known_hosts.to_str().context("the path of the host keys")?;
     let user = options.user.or_else(|| login(&vm));
+    if has_no_key(&vm) {
+        let name = &vm.metadata.name;
+        output::note(format!(
+            "berth: {name} was made without --ssh-key, so it may let nobody in; \
+             `berth vm exec --tty {name} sh` needs no key"
+        ));
+    }
 
     let mut ssh = Command::new("ssh");
     ssh.args([
@@ -65,18 +74,31 @@ pub async fn ssh(app: &App, options: Ssh) -> anyhow::Result<()> {
     Err(ssh.exec()).context("running ssh")
 }
 
-/// Who has the keys of the VM. Without a user in the spec the agent gives them to root, and
-/// cloud-init to a user that only the image knows.
+/// Who has the keys of the VM.
 fn login(vm: &Vm) -> Option<String> {
     let created = vm.spec.cloud_init.as_ref();
-    if let Some(user) = created.and_then(|cloud_init| cloud_init.user.as_ref()) {
-        return Some(user.to_string());
+    let created = created.and_then(|cloud_init| cloud_init.user.as_ref());
+    let agent = &vm.status.agent;
+    let named = agent.user.as_ref().map(ToString::to_string);
+    if let Some(user) = created.map(ToString::to_string).or(named) {
+        return Some(user);
     }
-    let has_agent = matches!(
-        vm.status.agent.state,
-        AgentState::Connected | AgentState::Ready
-    );
-    has_agent.then(|| "root".to_owned())
+    // It gives the keys to root for as long as it knows of nobody else.
+    let is_there = matches!(agent.state, AgentState::Connected | AgentState::Ready);
+    is_there.then(|| "root".to_owned())
+}
+
+/// Whether an image for clouds, which has no password either, was started without a key. Nobody
+/// knows what is on a disk that was there before.
+fn has_no_key(vm: &Vm) -> bool {
+    let root = vm.spec.disks.get(&Name::root_disk());
+    let is_new = root.is_some_and(|disk| matches!(disk.source, DiskSource::Image(_)));
+    let user = vm.status.agent.user.as_ref();
+    let is_for_clouds = user.is_some_and(|user| user.as_str() != "root");
+    let has_key = vm.spec.cloud_init.as_ref().is_some_and(|cloud_init| {
+        !cloud_init.ssh_authorized_keys.is_empty() || cloud_init.user_data.is_some()
+    });
+    is_new && is_for_clouds && !has_key
 }
 
 /// One file for each VM, because names are used again and ids are not.

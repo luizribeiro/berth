@@ -73,6 +73,15 @@ fn is_dns_label(text: &str, max: usize) -> bool {
         && is_lower_alnum(bytes[bytes.len() - 1])
 }
 
+fn is_login_name(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    (1..=32).contains(&bytes.len())
+        && bytes
+            .iter()
+            .all(|&b| b.is_ascii_alphanumeric() || b"_.-".contains(&b))
+        && !b".-".contains(&bytes[0])
+}
+
 fn is_label_key(text: &str) -> bool {
     let bytes = text.as_bytes();
     (1..=63).contains(&bytes.len())
@@ -105,6 +114,15 @@ bounded_string!(
     "^[a-z0-9]([a-z0-9-]{0,22}[a-z0-9])?$",
     |text| is_dns_label(text, 24),
     "must be 1 to 24 characters from a-z, 0-9 and '-', without a leading or trailing '-'"
+);
+bounded_string!(
+    /// An account in a guest. It becomes an argument of ssh and the name of a file, so it cannot
+    /// begin with what would make it an option or a hidden file.
+    LoginName,
+    "LoginName",
+    "^[A-Za-z0-9_][A-Za-z0-9_.-]{0,31}$",
+    is_login_name,
+    "must be 1 to 32 characters from A-Z, a-z, 0-9 and '_.-', without a leading '.' or '-'"
 );
 bounded_string!(
     NetworkName,

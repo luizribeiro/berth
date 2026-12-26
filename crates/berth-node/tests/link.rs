@@ -305,11 +305,13 @@ async fn an_agent_that_is_lost_leaves_the_reason_and_no_addresses() {
         nics: vec![nic],
         disk_serials: Vec::new(),
         smbios_uuid: None,
+        login: Some("debian".parse().unwrap()),
     };
     let report = agent(AgentEvent::report(report), AgentState::Connected).await;
     assert_eq!((report.since, report.reason), (starts.since, None));
     let ready = agent(AgentEvent::ready("1.0", "boot"), AgentState::Ready).await;
     assert_eq!(ready.addresses, ["10.0.2.15"]);
+    assert_eq!(ready.user, Some("debian".parse().unwrap()));
 
     world.clock.pass(Millis(1_000));
     let lost = agent(AgentEvent::lost("it hung up"), AgentState::Lost).await;
