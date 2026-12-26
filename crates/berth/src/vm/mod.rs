@@ -560,7 +560,14 @@ fn describe_agent(agent: &AgentStatus) -> String {
     let version = agent.version.as_ref();
     let version = version.map_or_else(String::new, |version| format!(" ({version})"));
     match agent.state {
-        AgentState::Absent => "none has answered".to_owned(),
+        AgentState::Absent => match &agent.reason {
+            Some(why) => format!("none: {why}"),
+            None => "none has answered".to_owned(),
+        },
+        AgentState::Starting => {
+            let why = agent.reason.as_ref().map(|why| format!("; {why}"));
+            format!("not there yet{}", why.unwrap_or_default())
+        }
         AgentState::Connected => format!("the guest is still starting{version}"),
         AgentState::Lost => {
             let since = agent

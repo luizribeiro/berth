@@ -548,6 +548,8 @@ impl Node {
             drop: Vec::new(),
             last_run: None,
             last_stop: None,
+            had_agent: None,
+            agent_user: None,
             must_claim: false,
             failure: None,
             lock: None,

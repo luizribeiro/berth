@@ -108,6 +108,9 @@ fn check(vm: &Vm, port: u16) -> anyhow::Result<()> {
         AgentState::Lost => output::note(format!(
             "berth: the guest agent in {name} does not answer now; connections work once it does"
         )),
+        AgentState::Starting => output::note(format!(
+            "berth: the guest agent in {name} is still starting; connections work once it answers"
+        )),
         AgentState::Absent if is_young => output::note(format!(
             "berth: no guest agent has answered in {name} yet; connections work once one does"
         )),

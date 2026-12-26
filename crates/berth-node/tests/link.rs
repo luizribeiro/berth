@@ -5,7 +5,7 @@ mod common;
 
 use std::{sync::Arc, time::Duration};
 
-use berth_api::{AgentState, OpState, ProblemCode, StopReason, StreamChannel};
+use berth_api::{AgentState, OpState, Problem, ProblemCode, StopReason, StreamChannel};
 use berth_host::HostEffects;
 use berth_hostfx::{UnitKind, UnitManager as _};
 use berth_privd_proto::{
@@ -13,13 +13,13 @@ use berth_privd_proto::{
 };
 use berth_service::{PowerOptions, PowerVerb, StreamFrame, StreamRequest, WriteOptions};
 use berth_spec::VmPhase;
-use berth_types::{AgentHello, Arch, DeviceSlot, GuestReport, Mac, MiB, Millis, NicReport, VmId};
+use berth_types::{DeviceSlot, Millis, VmId};
 use berth_vmm_proto::{
     Ack, AgentCommand, AgentEvent, AgentRefusal, BackendError, ExecDecoder, FromBackend,
     GuestRefusal, GuestRefused, Hint, PauseReason, RunState, StopCause, StopMode, StreamKind,
     ToBackend, VmmCommand, VmmEvent, encode_exec,
 };
-use serde_json::json;
+use serde_json::{Value, json};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::UnixStream,
@@ -29,7 +29,11 @@ use common::{Gate, Node, Proxy, World, berthd, id};
 
 /// A VM and its proxy, which has heard what the guest may do.
 async fn linked(world: &World, node: &Node) -> (VmId, Proxy) {
-    let vm = id(&node.create("web", json!({ "runStrategy": "manual" })).await);
+    linked_as(world, node, json!({ "runStrategy": "manual" })).await
+}
+
+async fn linked_as(world: &World, node: &Node, spec: Value) -> (VmId, Proxy) {
+    let vm = id(&node.create("web", spec).await);
     start(node, vm).await;
     let proxy = connected(world, vm).await;
     (vm, proxy)
@@ -95,36 +99,72 @@ async fn a_guest_is_served_as_the_run_that_its_proxy_belongs_to() {
     );
 }
 
+/// What somebody hears who runs a command in a guest that does not answer.
+async fn refused(node: &Node, vm: VmId, proxy: &mut Proxy) -> (ProblemCode, String, String) {
+    let refuses = async {
+        let ToBackend::Cmd { id, .. } = proxy.next().await else {
+            panic!("not a command");
+        };
+        let result = Err(BackendError::guest_unresponsive("it does not answer"));
+        proxy.send(&FromBackend::Ack { id, result }).await;
+    };
+    let problem = tokio::join!(runs(node, vm), refuses).0;
+    (problem.code, problem.detail, problem.hint.unwrap())
+}
+
+/// Why a command cannot run.
+async fn runs(node: &Node, vm: VmId) -> Problem {
+    let permit = node.on("vm.exec", vm).await;
+    let exec = serde_json::from_value(json!({ "argv": ["true"] })).unwrap();
+    let stream = node.vms.stream(&permit, StreamRequest::Exec(exec)).await;
+    stream.err().unwrap()
+}
+
+#[tokio::test]
+async fn whoever_comes_before_the_proxy_comes_too_early() {
+    let world = World::new();
+    let node = world.boot().await;
+    let vm = id(&node.create("web", json!({})).await);
+    let early = runs(&node, vm).await;
+    assert_eq!(early.code, ProblemCode::GuestStarting, "{early:?}");
+    world.clock.pass(Millis(6 * 60_000));
+    let late = runs(&node, vm).await;
+    assert_ne!(late.code, ProblemCode::GuestStarting, "{late:?}");
+}
+
+#[tokio::test]
+async fn an_agent_that_nobody_told_berth_of_may_still_come() {
+    let world = World::new();
+    let node = world.boot().await;
+    let spec = json!({ "runStrategy": "manual", "agent": { "install": "off" } });
+    let (vm, mut proxy) = linked_as(&world, &node, spec).await;
+    let (code, detail, _) = refused(&node, vm, &mut proxy).await;
+    assert_eq!(code, ProblemCode::AgentUnavailable);
+    assert!(detail.ends_with("may still be starting"), "{detail}");
+    world.clock.pass(Millis(6 * 60_000));
+    let (_, detail, _) = refused(&node, vm, &mut proxy).await;
+    assert!(detail.ends_with("agent.install is off"), "{detail}");
+}
+
 #[tokio::test]
 async fn whoever_wants_something_of_a_guest_without_an_agent_learns_why_it_fails() {
     let world = World::new();
+    world.host.has_guest_agent();
     let node = world.boot().await;
-    let (vm, mut proxy) = linked(&world, &node).await;
-    let permit = node.on("vm.exec", vm).await;
-    let refused = async |proxy: &mut Proxy| {
-        let exec = serde_json::from_value(json!({ "argv": ["true"] })).unwrap();
-        let refuses = async {
-            let ToBackend::Cmd { id, .. } = proxy.next().await else {
-                panic!("not a command");
-            };
-            let result = Err(BackendError::guest_unresponsive("it does not answer"));
-            proxy.send(&FromBackend::Ack { id, result }).await;
-        };
-        let stream = node.vms.stream(&permit, StreamRequest::Exec(exec));
-        let problem = tokio::join!(stream, refuses).0.err().unwrap();
-        assert_eq!(problem.code, ProblemCode::AgentUnavailable);
-        (problem.detail, problem.hint.unwrap())
-    };
-    let (detail, hint) = refused(&mut proxy).await;
-    assert!(
-        detail.contains("the guest may still be starting"),
-        "{detail}"
-    );
+    let image = format!("sha256:{}", world.storage.add_image("system", 1));
+    let disks = json!({ "root": { "source": { "image": image }, "size": 1 } });
+    let spec = json!({ "runStrategy": "manual", "disks": disks });
+    let (vm, mut proxy) = linked_as(&world, &node, spec).await;
+    let refused = async |proxy: &mut Proxy| refused(&node, vm, proxy).await;
+    let (code, detail, hint) = refused(&mut proxy).await;
+    assert_eq!(code, ProblemCode::GuestStarting, "{detail}");
     assert_eq!(hint, "`berth vm console web` needs no agent");
     world.clock.pass(Millis(6 * 60_000));
-    let (detail, _) = refused(&mut proxy).await;
-    let expected = "no guest agent has answered in web, so berth cannot run commands in it";
-    assert_eq!(detail, expected);
+    let (code, detail, _) = refused(&mut proxy).await;
+    assert_eq!(code, ProblemCode::AgentUnavailable);
+    let expected = "no guest agent has answered in web, so berth cannot run commands in it: the \
+                    guest has not taken it; it may have no cloud-init";
+    assert!(detail.starts_with(expected), "{detail}");
 
     let is = async |state| {
         node.eventually("the node heard it", async || {
@@ -143,14 +183,14 @@ async fn whoever_wants_something_of_a_guest_without_an_agent_learns_why_it_fails
     proxy.tell(VmmEvent::Agent(lost)).await;
     is(AgentState::Lost).await;
     world.clock.pass(Millis(3 * 60_000));
-    let (detail, _) = refused(&mut proxy).await;
+    let (_, detail, _) = refused(&mut proxy).await;
     let expected = "the guest agent in web has not answered for 3 min: the agent hung up";
     assert_eq!(detail, expected);
 
     let role = "vsock".to_owned();
     let hint = Hint::SidecarExited { role, code: None };
     proxy.tell(VmmEvent::Hint(hint)).await;
-    let (detail, hint) = refused(&mut proxy).await;
+    let (_, detail, hint) = refused(&mut proxy).await;
     assert!(detail.contains("broke on the host"), "{detail}");
     assert_eq!(hint, "`berth vm restart web` brings it back");
 }
@@ -283,30 +323,7 @@ async fn an_agent_that_is_lost_leaves_the_reason_and_no_addresses() {
     };
     let starts = agent(AgentEvent::connected("1.0"), AgentState::Connected).await;
     assert_eq!(starts.version.as_deref(), Some("1.0"));
-    let nic = NicReport {
-        name: "eth0".into(),
-        mac: Mac::new([2; 6]),
-        addresses: vec!["10.0.2.15".into()],
-    };
-    let hello = AgentHello {
-        proto: 1,
-        version: "1.0".into(),
-        boot_id: "boot".into(),
-    };
-    let report = GuestReport {
-        agent: hello,
-        arch: Arch::X86_64,
-        kernel: String::new(),
-        hostname: "web".into(),
-        machine_id: String::new(),
-        uptime_ms: 5,
-        cpus: 1,
-        memory: MiB(512),
-        nics: vec![nic],
-        disk_serials: Vec::new(),
-        smbios_uuid: None,
-        login: Some("debian".parse().unwrap()),
-    };
+    let report = common::report("debian");
     let report = agent(AgentEvent::report(report), AgentState::Connected).await;
     assert_eq!((report.since, report.reason), (starts.since, None));
     let ready = agent(AgentEvent::ready("1.0", "boot"), AgentState::Ready).await;
@@ -474,7 +491,8 @@ async fn the_vmm_tells_why_it_ended() {
     let _proxy = connected(&world, vm).await;
     let up = node.vm(vm).await;
     assert_ne!(up.status.incarnation, down.status.incarnation);
-    assert_eq!(up.status.agent, Default::default());
+    let agent = up.status.agent;
+    assert_eq!((agent.state, agent.version), (AgentState::Absent, None));
 }
 
 fn is_exit_record(request: &HostRequest) -> bool {

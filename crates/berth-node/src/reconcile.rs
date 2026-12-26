@@ -288,10 +288,16 @@ impl Node {
     ) -> Result<(), Problem> {
         let mut row = stored.record.clone();
         row.follow(Some(unit));
+        let heard = self.heard(row.id);
+        if let Some(heard) = heard.filter(|heard| Some(heard.run) == unit.incarnation) {
+            row.learn_of_agent(&heard);
+        }
+        let notes = |row: &VmRow| {
+            let of_agent = (row.had_agent, row.agent_user.clone());
+            (row.last_run, row.must_claim, of_agent)
+        };
         let old = &stored.record;
-        if (row.last_run, &row.running, row.must_claim)
-            == (old.last_run, &old.running, old.must_claim)
-        {
+        if notes(&row) == notes(old) && row.running == old.running {
             return Ok(());
         }
         self.store_if_unchanged(row, stored.version).await

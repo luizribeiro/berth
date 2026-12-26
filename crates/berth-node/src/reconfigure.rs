@@ -609,6 +609,8 @@ impl Node {
         let mut row = row.ok_or_else(begun)?;
         row.labels = clone.labels;
         row.desired_power = DesiredPower::Stopped;
+        row.had_agent = original.had_agent;
+        row.agent_user = original.agent_user;
         let op = VmOp::Clone {
             vm,
             source,

@@ -1,6 +1,7 @@
 //! Owns the records of the VMs that run here. VMMs are systemd units, so they outlive this process.
 
 mod admission;
+mod agent;
 mod definition;
 mod events;
 mod limits;

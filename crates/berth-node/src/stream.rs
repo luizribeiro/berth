@@ -55,13 +55,14 @@ impl Node {
             StreamRequest::Connect { port } => StreamKind::Connect { port },
         };
         self.check_cap(&unit, kind.needs())?;
-        let client = self.client(vm).await.map_err(vmm_problem)?;
+        let client = self.client(vm).await;
+        let client = client.map_err(|error| self.no_proxy(&row, &unit, error))?;
         let stream = match client.open_stream(kind).await {
             Ok(stream) => stream,
             Err(error) if error.kind == ErrorKind::GuestUnresponsive => {
                 return match through_forward(&row, &unit, port).await {
                     Some((forward, stream)) => Ok(carry(vm, stream, false, Some(forward))),
-                    None => Err(self.no_agent(&row, wanted, &error)),
+                    None => Err(self.no_agent(&row, &wanted, &error)),
                 };
             }
             Err(error) => return Err(vmm_problem(error)),

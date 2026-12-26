@@ -157,7 +157,7 @@ pub struct AgentStatus {
     /// guest was ready once.
     #[serde(default)]
     pub user: Option<LoginName>,
-    /// Why it is lost.
+    /// Why it is not there.
     #[serde(default)]
     pub reason: Option<String>,
     /// Since when it is in this state, as far as the node that runs the VM saw it.
@@ -168,9 +168,11 @@ pub struct AgentStatus {
 berth_types::keyed_enum!(
     #[derive(Default)]
     AgentState {
-        /// Never seen since the VM started. Most images have no agent.
+        /// Never seen since the VM started.
         #[default]
         Absent => "absent",
+        /// The guest is still starting, and is to have one.
+        Starting => "starting",
         /// It answers, and the guest is still starting.
         Connected => "connected",
         /// Connected, and the guest reported that it is ready.

@@ -12,8 +12,9 @@ use berth_privd_proto::UnitState;
 use berth_spec::{AbiPin, CompleteSpec, Completed, GuestIdentity, ImageRef, spec_hash};
 use berth_store::Record;
 use berth_types::{
-    Blake3, Generation, GiB, ImageFormat, Incarnation, Labels, MiB, Millis, Name, NodeId, OnExpire,
-    OperationId, Origins, RuntimeId, Sha256, UniqueName, UnixMillis, VmId, VolumeId,
+    Blake3, Generation, GiB, ImageFormat, Incarnation, Labels, LoginName, MiB, Millis, Name,
+    NodeId, OnExpire, OperationId, Origins, RuntimeId, Sha256, UniqueName, UnixMillis, VmId,
+    VolumeId,
 };
 use serde::{Deserialize, Serialize};
 
@@ -56,6 +57,10 @@ pub struct VmRow {
     /// The latest start that this node saw.
     pub last_run: Option<Incarnation>,
     pub last_stop: Option<StopRecord>,
+    /// Whether an agent answered in an earlier run. Not known before one took long enough to tell.
+    pub had_agent: Option<bool>,
+    /// Who logs in according to the agent that answered last, for as long as the next one starts.
+    pub agent_user: Option<LoginName>,
     /// Whether others may have the CPUs and the memory of the definition, so that the VM has to claim
     /// them before it starts with it: it was down after its time was over, or a change that failed
     /// put back a definition that needs more. Written down, or a clock that is set back would let

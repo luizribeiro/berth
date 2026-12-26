@@ -96,7 +96,9 @@ impl Node {
             });
         }
         let expires_at = row.expires_at();
-        let (agent, mut from_link) = self.link_status(row.id, running);
+        let (heard, mut from_link) = self.link_status(row.id, running);
+        let incarnation = running.and_then(|unit| unit.incarnation);
+        let agent = row.agent_status(incarnation, heard, self.deps.clock.now());
         conditions.append(&mut from_link);
         if let Some(unit) = running
             && row.spec().run_strategy() == RunStrategy::RerunOnFailure
@@ -147,9 +149,8 @@ impl Node {
                 }),
         );
         let mut phase = phase(&row, unit);
-        let run = running.and_then(|unit| unit.incarnation);
         if phase == VmPhase::Running
-            && let Some(mut why) = run.and_then(|run| self.pause(&row, run))
+            && let Some(mut why) = incarnation.and_then(|run| self.pause(&row, run))
         {
             phase = VmPhase::Paused;
             conditions.append(&mut why);
@@ -177,7 +178,7 @@ impl Node {
                 name: node.map_or_else(|| self.deps.node.name.clone(), |node| node.name.clone()),
             },
             observed_generation,
-            incarnation: running.and_then(|unit| unit.incarnation),
+            incarnation,
             last_stop,
             agent,
             disks: (row.spec().disks.keys())
@@ -369,6 +370,7 @@ impl Node {
         self.hear_out(vm).await;
         let stop = self.stop_of(row, requested, true).await?;
         let last_run = row.last_run;
+        let heard = self.heard(vm);
         if stop != row.last_stop || row.running.is_some() {
             let (now, last_stop, node) = (self.deps.clock.now(), stop.clone(), self.clone());
             let write = self.deps.store.write(move |tx| {
@@ -381,6 +383,12 @@ impl Node {
                 // A run that began and ended while nobody looked is news as well.
                 let run = last_stop.as_ref().map(|stop| stop.incarnation);
                 row.last_run = run.or(row.last_run);
+                if let (Some(heard), Some(stop)) = (heard, &last_stop)
+                    && heard.run == stop.incarnation
+                {
+                    row.learn_of_agent(&heard);
+                    row.learn_of_silence(&heard, stop.at);
+                }
                 row.last_stop = last_stop;
                 tx.put(&row, Expect::Version(version))?;
                 if let Some(stop) = &row.last_stop {

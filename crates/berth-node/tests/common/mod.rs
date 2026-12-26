@@ -51,9 +51,9 @@ use berth_spec::{CloudInitSpec, ImageRef, VmPhase};
 use berth_store::{Expect, Record, Store, StoreError, Tx};
 use berth_transport::{BoxIo, MemoryTransport};
 use berth_types::{
-    Autostart, Blake3, Bytes64, Epoch, Generation, GiB, GuestMetadata, ImageFormat, Incarnation,
-    Labels, Millis, Name, NodeId, OperationId, RuntimeId, Sha256, UniqueName, UnixMillis, VmId,
-    VmRef, VolumeId, VolumeRef,
+    AgentHello, Arch, Autostart, Blake3, Bytes64, Epoch, Generation, GiB, GuestMetadata,
+    GuestReport, ImageFormat, Incarnation, Labels, Mac, MiB, Millis, Name, NicReport, NodeId,
+    OperationId, RuntimeId, Sha256, UniqueName, UnixMillis, VmId, VmRef, VolumeId, VolumeRef,
 };
 use berth_vmm_proto::{
     ClientRole, EndpointHello, FromBackend, Hosting, PROTO, ToBackend, VmmEvent,
@@ -110,6 +110,8 @@ pub struct TestHost {
     /// has otherwise, do not survive a reboot.
     autostarts: Mutex<Option<BTreeMap<VmId, Autostart>>>,
     guest_agent: Mutex<Option<String>>,
+    /// By how much the ends of runs seem to be later.
+    ends_later: AtomicU64,
     /// Guests do not shut down when they are asked.
     pub deaf: AtomicBool,
 }
@@ -191,6 +193,11 @@ impl TestHost {
     /// The next berthd has the guest agent and can install it.
     pub fn has_guest_agent(&self) {
         *self.guest_agent.lock().unwrap() = Some("/agent".into());
+    }
+
+    /// From now on runs seem to last longer than they do.
+    pub fn ends_later(&self, by: Millis) {
+        self.ends_later.store(by.0, Ordering::SeqCst);
     }
 
     /// The next berthd belongs to another version of berth.
@@ -302,6 +309,11 @@ impl HostEffects for TestHost {
                 facts.kernel.push_str(&format!(" without={cap}"));
             }
         }
+        if let HostReply::Exit(Some(exit)) = &mut reply {
+            exit.at = exit
+                .at
+                .after(Millis(self.ends_later.load(Ordering::SeqCst)));
+        }
         Ok(reply)
     }
 
@@ -338,6 +350,32 @@ pub fn name(text: &str) -> Name {
     text.parse().unwrap()
 }
 
+/// What the agent of a guest tells in which `login` is who logs in.
+pub fn report(login: &str) -> GuestReport {
+    GuestReport {
+        agent: AgentHello {
+            proto: 1,
+            version: "1.0".into(),
+            boot_id: "boot".into(),
+        },
+        arch: Arch::X86_64,
+        kernel: String::new(),
+        hostname: "web".into(),
+        machine_id: String::new(),
+        uptime_ms: 5,
+        cpus: 1,
+        memory: MiB(512),
+        nics: vec![NicReport {
+            name: "eth0".into(),
+            mac: Mac::new([2; 6]),
+            addresses: vec!["10.0.2.15".into()],
+        }],
+        disk_serials: Vec::new(),
+        smbios_uuid: None,
+        login: Some(login.parse().unwrap()),
+    }
+}
+
 impl World {
     pub fn new() -> Self {
         let root = tempfile::Builder::new()
@@ -357,6 +395,7 @@ impl World {
             lacks: Mutex::default(),
             autostarts: Mutex::default(),
             guest_agent: Mutex::default(),
+            ends_later: AtomicU64::default(),
             deaf: AtomicBool::new(false),
         });
         let key = Arc::new(SoftwareKey::generate(&mut rand::rng()));

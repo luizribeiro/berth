@@ -68,6 +68,8 @@ problem_codes! {
     HomeUnreachable => "home_unreachable", 503, "The home node could not be reached";
     NoCapacity => "no_capacity", 503, "No node can take this VM";
     Unavailable => "unavailable", 503, "Temporarily unavailable";
+    /// Nobody in the guest answers yet, and berth expects that somebody will soon.
+    GuestStarting => "guest_starting", 503, "The guest is still starting";
     /// Nobody in the guest answered, so nothing happened there.
     AgentUnavailable => "agent_unavailable", 503, "The guest cannot be reached";
     Timeout => "timeout", 504, "Timed out";

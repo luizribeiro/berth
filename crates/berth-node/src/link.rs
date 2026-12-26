@@ -8,13 +8,13 @@ use std::{
     time::Duration,
 };
 
-use berth_api::{AgentState, AgentStatus, Condition, Problem, ProblemCode, StopReason};
+use berth_api::{AgentState, AgentStatus, Condition, Problem, StopReason};
 use berth_caps::Cap;
 use berth_host::ctl::{CtlClient, CtlEvent, CtlEvents};
 use berth_privd_proto::{ExitRecord, StopStep, UnitState};
 use berth_service::{Backend, GuestRefusals};
 use berth_spec::FieldError;
-use berth_types::{DeviceSlot, Incarnation, Millis, Protocol, UnixMillis, VmId};
+use berth_types::{DeviceSlot, Incarnation, Millis, UnixMillis, VmId};
 use berth_vmm_proto::{
     Ack, AgentCommand, AgentEvent, BackendError, ClientRole, EndpointHello, ErrorKind, ExitInfo,
     GuestBudget, GuestPolicy, Hint, PauseReason, RunState, StopCause, StopMode, VmmCommand,
@@ -38,9 +38,6 @@ const SILENCE: Millis = Millis(10_000);
 /// For a VMM or an agent to do as it is told.
 const ANSWER: Millis = Millis(10_000);
 const MAX_HINTS: usize = 32;
-/// How long a guest may take to start before a missing agent is no surprise any more.
-const BOOT: Millis = Millis(5 * 60_000);
-const SSH_PORT: u16 = 22;
 /// How often a guest whose disk found no space on the host tries again.
 const SPACE_AGAIN: Millis = Millis(30_000);
 
@@ -70,6 +67,17 @@ pub struct Link {
     cause: Option<StopCause>,
     /// Ends the connection, and with it everything that the guest asked for through it.
     _task: JoinSet<()>,
+}
+
+pub struct Heard {
+    pub run: Incarnation,
+    pub agent: AgentStatus,
+    /// The proxy was there to tell of it.
+    pub greeted: bool,
+    /// Nothing can reach the agent any more, however well it is.
+    pub lost_vsock: bool,
+    /// The proxy was there and is gone.
+    pub lost: bool,
 }
 
 impl Link {
@@ -391,45 +399,16 @@ impl Node {
         }
     }
 
-    /// Why nobody in the guest answers, for somebody who wanted to do something there.
-    pub fn no_agent(&self, row: &VmRow, wanted: String, error: &BackendError) -> Problem {
-        let name = &row.name;
-        let now = self.deps.clock.now();
+    /// What the proxy said of the agent in the present run of the VM.
+    pub fn heard(&self, vm: VmId) -> Option<Heard> {
         let state = self.state();
-        let link = state.links.get(&row.id);
-        let problem = |detail| Problem::new(ProblemCode::AgentUnavailable, detail);
-        if link.is_some_and(|link| link.lost_vsock) {
-            let detail = format!("the connection to the guest agent of {name} broke on the host");
-            return problem(detail).with_hint(format!("`berth vm restart {name}` brings it back"));
-        }
-        let is_young = link.is_some_and(|link| now < link.run.time().after(BOOT));
-        let agent = link.map(|link| link.agent.clone()).unwrap_or_default();
-        let detail = match agent.state {
-            AgentState::Ready => format!("cannot reach the guest in {name}: {}", error.message),
-            AgentState::Lost if agent.version.is_some() => {
-                let since = agent.since.unwrap_or(now);
-                let reason = agent.reason.unwrap_or_default();
-                match lasted(since, now) {
-                    Some(time) => {
-                        format!("the guest agent in {name} has not answered for {time}: {reason}")
-                    }
-                    None => format!("the guest agent in {name} has just gone: {reason}"),
-                }
-            }
-            _ if is_young => format!(
-                "the guest agent in {name} does not answer yet; the guest may still be starting"
-            ),
-            _ => format!("no guest agent has answered in {name}, so berth cannot {wanted}"),
-        };
-        let has_ssh = row.spec().forwards().any(|(_, _, forward)| {
-            forward.protocol == Protocol::Tcp && forward.guest_port == SSH_PORT
-        });
-        let hint = if has_ssh {
-            format!("`berth vm ssh {name}` and `berth vm console {name}` need no agent")
-        } else {
-            format!("`berth vm console {name}` needs no agent")
-        };
-        problem(detail).with_hint(hint)
+        state.links.get(&vm).map(|link| Heard {
+            run: link.run,
+            agent: link.agent.clone(),
+            greeted: link.greeted.load(Ordering::Acquire),
+            lost_vsock: link.lost_vsock,
+            lost: link.lost,
+        })
     }
 
     /// Whether the proxy may still tell something about the VM.
@@ -466,16 +445,6 @@ impl Node {
         let hints = link.map_or(&[][..], |link| &link.hints);
         let cause = cause.unwrap_or_else(|| info.explain(hints));
         explain(&cause, exit.stop, requested)
-    }
-}
-
-/// For people, who do not count a day in seconds. `None` for a moment.
-fn lasted(since: UnixMillis, now: UnixMillis) -> Option<String> {
-    match now.0.saturating_sub(since.0) / 1_000 {
-        ..2 => None,
-        seconds @ ..120 => Some(format!("{seconds} s")),
-        seconds @ ..7_200 => Some(format!("{} min", seconds / 60)),
-        seconds => Some(format!("{} h", seconds / 3_600)),
     }
 }
 
@@ -684,23 +653,4 @@ fn explain(cause: &StopCause, step: Option<StopStep>, requested: bool) -> (StopR
         _ => (StopReason::Unknown, "nobody knows why the VM ended".into()),
     };
     (reason, detail)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_time_is_told_in_the_unit_that_people_would_choose() {
-        for (seconds, expected) in [
-            (0, None),
-            (2, Some("2 s")),
-            (119, Some("119 s")),
-            (120, Some("2 min")),
-            (7_200, Some("2 h")),
-        ] {
-            let said = lasted(UnixMillis(5_000), UnixMillis(5_000 + seconds * 1_000));
-            assert_eq!(said.as_deref(), expected, "{seconds}");
-        }
-    }
 }

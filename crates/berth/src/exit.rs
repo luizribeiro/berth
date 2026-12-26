@@ -179,6 +179,7 @@ mod tests {
             ProblemCode::NotImplemented,
             ProblemCode::HostUnreachable,
             ProblemCode::AgentUnavailable,
+            ProblemCode::GuestStarting,
             ProblemCode::GuestRefused,
             ProblemCode::Unknown,
         ] {
