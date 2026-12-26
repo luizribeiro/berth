@@ -108,7 +108,7 @@ let
         enabled = mkOption {
           type = nullOr bool;
           default = null;
-          description = "Whether the VM starts when its host boots. It does not when absent.";
+          description = "Whether the host starts the VM when it boots, without berthd. When absent, berthd starts a\nVM that was running before, as `runStrategy` says.";
         };
         order = mkOption {
           type = ints.between 0 65535;
@@ -252,7 +252,7 @@ let
         userData = mkOption {
           type = nullOr str;
           default = null;
-          description = "Passed through as is. Cannot be combined with `user` or `sshAuthorizedKeys`.";
+          description = "Passed through as is. Cannot be combined with `user` or `sshAuthorizedKeys`. Everybody on\nthe machine can read what is declared in Nix, so no password or token goes in there.";
         };
       };
     };
