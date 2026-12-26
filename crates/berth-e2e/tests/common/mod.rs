@@ -4,7 +4,7 @@
 
 use std::{process::Output, time::Duration};
 
-use berth_api::Vm;
+use berth_api::{AgentState, Grant, Vm};
 use berth_e2e::{Instance, InstanceOptions};
 use berth_spec::VmPhase;
 use serde::de::DeserializeOwned;
@@ -19,6 +19,16 @@ pub async fn start(fake: bool) -> Instance {
     let options = InstanceOptions {
         fake,
         node_name: Some("attic".into()),
+        ..InstanceOptions::default()
+    };
+    Instance::start(options).await.unwrap()
+}
+
+/// A node that others can join.
+pub async fn listening(name: &str) -> Instance {
+    let options = InstanceOptions {
+        listen: true,
+        node_name: Some(name.into()),
         ..InstanceOptions::default()
     };
     Instance::start(options).await.unwrap()
@@ -61,6 +71,47 @@ pub async fn settled(node: &Instance, vm: &str, phase: VmPhase) -> Vm {
         assert!(Instant::now() < deadline, "not {phase}: {now:?}");
         sleep(Duration::from_millis(50)).await;
     }
+}
+
+/// Waits until the agent in the VM answers.
+pub async fn agent(node: &Instance, vm: &str) -> Vm {
+    let deadline = Instant::now() + Duration::from_secs(120);
+    loop {
+        let shown: Vm = read(node, &["vm", "show", vm]).await;
+        if shown.status.agent.state == AgentState::Ready {
+            return shown;
+        }
+        assert!(Instant::now() < deadline, "{vm}: {:?}", shown.status);
+        sleep(Duration::from_millis(500)).await;
+    }
+}
+
+/// Waits until nothing counts against the grant, which is a moment after the last VM is gone. Only
+/// the home node knows.
+pub async fn unused(home: &Instance, grant: &str) {
+    let deadline = Instant::now() + Duration::from_secs(60);
+    loop {
+        let shown: Grant = read(home, &["grant", "show", grant]).await;
+        let usage = shown.status.usage.unwrap();
+        if usage.vms == 0 {
+            return;
+        }
+        assert!(Instant::now() < deadline, "{grant}: {usage:?}");
+        sleep(Duration::from_millis(100)).await;
+    }
+}
+
+/// Runs a script as root in a VM.
+pub async fn try_inside(node: &Instance, vm: &str, script: &str) -> Output {
+    let args = ["vm", "exec", vm, "--no-stdin", "--", "bash", "-c", script];
+    node.berth(&args).await.unwrap()
+}
+
+pub async fn inside(node: &Instance, vm: &str, script: &str) -> String {
+    let output = try_inside(node, vm, script).await;
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{script}: {stderr}");
+    String::from_utf8(output.stdout).unwrap()
 }
 
 /// What still exists of VMs while the daemon runs.
