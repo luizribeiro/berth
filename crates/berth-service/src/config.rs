@@ -198,9 +198,24 @@ fn parse<T: DeserializeOwned>(text: &str) -> Result<T, ConfigError> {
         let before = error.span().and_then(|span| text.get(..span.start));
         ConfigError::Syntax {
             line: before.unwrap_or_default().matches('\n').count() + 1,
-            message: error.message().to_owned(),
+            message: without_secrets(error.message()),
         }
     })
+}
+
+/// The parser quotes what it found in a wrong place. That can be an invite, or a part of one.
+fn without_secrets(message: &str) -> String {
+    const LONGEST_NAME: usize = 24;
+    let is_token = |c: char| c.is_ascii_alphanumeric() || "-_".contains(c);
+    let words = message.split_inclusive(|c| !is_token(c));
+    let shown = words.map(|word| {
+        let token = word.trim_end_matches(|c| !is_token(c));
+        match token.len() > LONGEST_NAME {
+            true => format!("...{}", &word[token.len()..]),
+            false => word.to_owned(),
+        }
+    });
+    shown.collect()
 }
 
 #[cfg(test)]
@@ -309,7 +324,7 @@ mod tests {
 
     #[test]
     fn an_invite_never_gets_into_a_message() {
-        let secret = "i_supersecret";
+        let secret = "berth-invite-AAAA-supersecret_AAAA";
         let seed = Seed::parse(&format!("joinToken = \"{secret}\"")).unwrap();
         assert_eq!(seed.join_token.as_ref().unwrap().expose(), secret);
         assert!(!format!("{seed:?}").contains(secret));
@@ -318,9 +333,13 @@ mod tests {
             format!("joinToken = \"{secret}"),
             format!("joinToken = {secret}"),
             format!("joinToken = [\"{secret}\"]"),
+            format!("node = \"{secret}\""),
+            format!("node.name = \"{secret}\""),
+            format!("{secret} = 1"),
+            format!("[node.{secret}]"),
         ] {
             let message = error(Seed::parse(&broken));
-            assert!(!message.contains(secret), "{message}");
+            assert!(!message.contains("supersecret"), "{message}");
         }
     }
 
