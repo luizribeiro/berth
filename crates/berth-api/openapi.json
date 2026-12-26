@@ -3810,6 +3810,15 @@
           },
           "limits": {
             "$ref": "#/components/schemas/Limits"
+          },
+          "nestedCpuModels": {
+            "default": [],
+            "description": "Those of them that a guest with VMs of its own can have.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "uniqueItems": true
           }
         },
         "required": [
