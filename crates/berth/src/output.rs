@@ -91,7 +91,7 @@ fn foreign(who: &str, text: &str) -> String {
 }
 
 /// Characters that move the cursor, or change the order in which text is shown.
-fn is_unsafe(c: char) -> bool {
+pub fn is_unsafe(c: char) -> bool {
     c.is_control()
         || matches!(
             c,

@@ -208,6 +208,11 @@ ops! {
         [VmConsole, Vm, Granted, Host] { success: 101 }
         "Attach to the serial console";
 
+    VM_LOG: "vm.log" Get "/v1/vms/{vm}/log"
+        (VmPath, LogQuery, NoBody) -> VmLog
+        [VmConsole, Vm, Granted, Host]
+        "Read what the serial console has shown, also of a VM that is stopped";
+
     VM_EXEC: "vm.exec" Get "/v1/vms/{vm}/exec"
         (VmPath, ExecQuery, NoBody) -> Upgrade
         [VmExec, Vm, Granted, Host] { success: 101 }

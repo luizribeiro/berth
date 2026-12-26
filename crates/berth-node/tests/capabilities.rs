@@ -274,6 +274,9 @@ async fn an_action_that_the_backend_lacks_is_refused_and_changes_nothing() {
         let refused = node.vms.stream(&permit, request).await.err().unwrap();
         is_unsupported(&refused, text);
     }
+    let permit = node.on("vm.log", vm).await;
+    let refused = node.vms.log(&permit, false).await.unwrap_err();
+    is_unsupported(&refused, "serial console");
     assert_eq!(node.operations().await, before);
 }
 

@@ -4,6 +4,7 @@ mod console;
 mod copy;
 mod create;
 mod exec;
+mod log;
 mod parts;
 mod session;
 mod set;
@@ -114,6 +115,12 @@ pub enum Command {
     Unlock(Which),
     /// Attach to the serial console. Press Ctrl-] and then a dot to leave.
     Console(console::Console),
+    /// Show what the serial console has shown, also of a VM that is stopped.
+    ///
+    /// That is the last 1 MiB of the run that the VM is in, or of its last one. The node keeps one
+    /// more run, and forgets both when it boots or the VM is deleted. Colors and everything else that
+    /// is meant for a terminal are left out, but not with `--output json`.
+    Log(log::Log),
     /// Log in to a VM with this device's ssh.
     Ssh(ssh::Ssh),
     /// Run a command in a VM, and exit with its exit code.
@@ -259,6 +266,7 @@ pub async fn run(app: &App, command: Command) -> anyhow::Result<()> {
             print(app, &vm)
         }
         Command::Console(options) => console::console(app, options).await,
+        Command::Log(options) => log::log(app, options).await,
         Command::Ssh(options) => ssh::ssh(app, options).await,
         Command::Exec(options) => exec::exec(app, options).await,
         Command::Cp(options) => copy::copy(app, options).await,

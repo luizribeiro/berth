@@ -3,7 +3,7 @@ use std::{collections::BTreeMap, sync::Arc};
 use async_trait::async_trait;
 use berth_api::{
     Applied, CloneVm, DesiredPower, Event, EventQuery, LocateReply, LocateRequest, Operation,
-    PatchVm, Problem, ProblemCode, PutVm, Vm, VmCreated,
+    PatchVm, Problem, ProblemCode, PutVm, Vm, VmCreated, VmLog,
 };
 use berth_auth::{Permit, Principal, Signed, Target};
 use berth_caps::Cap;
@@ -411,6 +411,11 @@ impl VmService for Handle {
     async fn stream(&self, permit: &Permit, request: StreamRequest) -> Result<VmStream, Problem> {
         permit.require(request.op())?;
         self.open(permit.vm_id()?, request).await
+    }
+
+    async fn log(&self, permit: &Permit, previous: bool) -> Result<VmLog, Problem> {
+        permit.require("vm.log")?;
+        self.0.log(permit.vm_id()?, previous).await
     }
 
     async fn grow_volume(&self, growth: Growth, dry_run: bool) -> Result<(), Problem> {

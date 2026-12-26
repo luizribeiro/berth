@@ -3,10 +3,12 @@ use std::{
     time::Duration,
 };
 
-use berth_api::{AgentState, Problem, ProblemCode, StreamChannel};
+use berth_api::{AgentState, Problem, ProblemCode, StreamChannel, VmLog};
+use berth_caps::Cap;
 use berth_ops::vmm_problem;
-use berth_privd_proto::{ActiveState, UnitState};
+use berth_privd_proto::{ActiveState, CoreRequest, HostReply, UnitState};
 use berth_service::{StreamFrame, StreamRequest, VmStream};
+use berth_spec::FieldError;
 use berth_types::{Protocol, StreamControl, VmId};
 use berth_vmm_proto::{ErrorKind, ExecDecoder, MAX_EXEC_PAYLOAD, StreamKind, encode_exec};
 use tokio::{
@@ -16,7 +18,11 @@ use tokio::{
     time::timeout,
 };
 
-use crate::{Node, records::VmRow};
+use crate::{
+    Node,
+    platform::{ask, unexpected},
+    records::VmRow,
+};
 
 const CHUNK: usize = 32 << 10;
 /// Frames that wait for a slow reader, in each direction. Then the guest has to wait.
@@ -26,11 +32,44 @@ const DIAL: Duration = Duration::from_secs(2);
 const LAST_WORDS: Duration = Duration::from_secs(5);
 
 impl Node {
-    pub async fn open(&self, vm: VmId, request: StreamRequest) -> Result<VmStream, Problem> {
-        let Some(unit) = self.unit(vm).await? else {
-            return Err(Problem::new(ProblemCode::Conflict, "the VM is not running"));
+    /// The host has the output, so this neither needs a VM that runs nor disturbs one.
+    pub async fn log(&self, vm: VmId, previous: bool) -> Result<VmLog, Problem> {
+        let request = CoreRequest::ConsoleLog {
+            vm,
+            before: previous,
         };
+        match ask(&self.deps, request).await? {
+            HostReply::Console(Some(log)) => Ok(VmLog {
+                incarnation: log.incarnation,
+                text: String::from_utf8_lossy(&log.output).into_owned(),
+            }),
+            HostReply::Console(None) => {
+                (self.platform.offer.has(Cap::SerialConsole))
+                    .map_err(|why| Problem::unsupported(vec![FieldError::unsupported("", why)]))?;
+                let detail = if previous {
+                    "there is no output of an earlier run since the node booted"
+                } else {
+                    "the VM has shown nothing on its console since the node booted"
+                };
+                Err(Problem::new(ProblemCode::Conflict, detail))
+            }
+            _ => Err(unexpected()),
+        }
+    }
+
+    pub async fn open(&self, vm: VmId, request: StreamRequest) -> Result<VmStream, Problem> {
+        let unit = self.unit(vm).await?;
         let row = self.row(vm).await?.record;
+        let Some(unit) = unit else {
+            let problem = Problem::new(ProblemCode::Conflict, "the VM is not running");
+            return Err(match request {
+                StreamRequest::Console { .. } => problem.with_hint(format!(
+                    "`berth vm log {}` shows what its console has shown last",
+                    row.name
+                )),
+                _ => problem,
+            });
+        };
         let port = match request {
             StreamRequest::Connect { port } => Some(port),
             _ => None,

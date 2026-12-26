@@ -115,6 +115,11 @@ query! {
         /// Send this much of the recorded output first.
         replay_bytes: Option<u32>,
     }
+    LogQuery {
+        project: Option<Name>,
+        /// The run before, such as the one that ended when the node started the VM again.
+        previous: bool,
+    }
     ExecQuery {
         project: Option<Name>,
         /// A [`berth_types::ExecRequest`] as JSON. Part of the URL, so the proof and the audit log

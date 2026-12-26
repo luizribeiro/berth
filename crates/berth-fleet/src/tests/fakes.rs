@@ -550,6 +550,10 @@ impl VmService for Fake {
         unused()
     }
 
+    async fn log(&self, _: &Permit, _: bool) -> Result<VmLog, Problem> {
+        unused()
+    }
+
     async fn grow_volume(&self, _: Growth, _: bool) -> Result<(), Problem> {
         unused()
     }

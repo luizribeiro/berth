@@ -124,6 +124,17 @@ pub struct NodeSummary {
     pub name: Name,
 }
 
+/// The last output of a serial console, at most 1 MiB.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct VmLog {
+    /// The run of the VM that it comes from.
+    pub incarnation: Incarnation,
+    /// As the guest wrote it, with everything that is meant for a terminal. What is no UTF-8 is
+    /// replaced.
+    pub text: String,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct StopRecord {
@@ -327,5 +338,6 @@ json_payload!(
     PatchVm,
     PlanReply,
     PlanRequest,
-    VmCreated
+    VmCreated,
+    VmLog,
 );

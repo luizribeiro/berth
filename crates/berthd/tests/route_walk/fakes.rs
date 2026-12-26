@@ -13,7 +13,7 @@ use berth_api::{
     Applied, CloneVm, Event, EventQuery, Image, ImageSpec, ImageState, ImageStatus, Kind,
     LeaseReply, LeaseRequest, LocateReply, LocateRequest, Metadata, Operation, PatchVm, Problem,
     ProblemCode, PutRequest, PutVm, Quota, SelfInfo, SelfMetadata, SettleRequest, StoragePool,
-    StoragePoolSpec, UnleaseRequest, Vm, VmCreated, Volume, VolumeSpec,
+    StoragePoolSpec, UnleaseRequest, Vm, VmCreated, VmLog, Volume, VolumeSpec,
 };
 use berth_auth::{Demand, Lease, Permit, Principal, Signed, Target, WorkloadId};
 use berth_fleet_core::{ImageFacts, VmRecord};
@@ -249,6 +249,10 @@ impl VmService for Echo {
             output,
             forward,
         })
+    }
+
+    async fn log(&self, permit: &Permit, previous: bool) -> Result<VmLog, Problem> {
+        self.vms.log(permit, previous).await
     }
 
     async fn grow_volume(&self, growth: Growth, dry_run: bool) -> Result<(), Problem> {

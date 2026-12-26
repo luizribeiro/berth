@@ -3,7 +3,7 @@ use std::{collections::BTreeMap, net::SocketAddrV4};
 use async_trait::async_trait;
 use berth_api::{
     Applied, CloneVm, Event, EventQuery, LocateReply, LocateRequest, Operation, PatchVm, Problem,
-    PutVm, StreamChannel, Vm, VmCreated,
+    PutVm, StreamChannel, Vm, VmCreated, VmLog,
 };
 use berth_auth::{Permit, Principal, Signed, Target};
 use berth_fleet_core::VmRecord;
@@ -136,6 +136,8 @@ pub trait VmService: Send + Sync {
         seen: &str,
     ) -> Result<VmCreated, Problem>;
     async fn stream(&self, permit: &Permit, request: StreamRequest) -> Result<VmStream, Problem>;
+    /// What the serial console has shown, also of a VM that is stopped.
+    async fn log(&self, permit: &Permit, previous: bool) -> Result<VmLog, Problem>;
     /// Lets the VM that uses the volume have it in its new size. Without one, this only says whether
     /// the VMs of this node could ever. The caller has authorized the growth.
     async fn grow_volume(&self, growth: Growth, dry_run: bool) -> Result<(), Problem>;

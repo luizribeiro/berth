@@ -41,6 +41,9 @@ berth vm exec web -- uname -a
 berth vm console web
 ```
 
+`berth vm log web` shows what the console has shown, also once the VM is stopped or
+has crashed, and with `--previous` what it showed the time before.
+
 The VM keeps running when berthd stops or crashes, and its disk stays when you
 stop it:
 

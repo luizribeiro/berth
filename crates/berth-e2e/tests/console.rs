@@ -271,6 +271,12 @@ impl Guest {
         self.node.client().await.unwrap()
     }
 
+    async fn berth(&self, args: &[&str]) -> String {
+        let output = self.node.berth(args).await.unwrap();
+        assert!(output.status.success(), "{args:?}: {output:?}");
+        String::from_utf8(output.stdout).unwrap()
+    }
+
     async fn show(&self) -> Vm {
         let client = self.client().await;
         let query = ProjectQuery::default();
@@ -365,6 +371,19 @@ async fn a_console_is_shared_and_outlives_everything_but_the_vm() {
     guest.still_runs().await;
     console.say("three").await;
     console.until("got three\n").await;
+
+    // Nobody had to look at the console in time to see how a run ended.
+    guest.berth(&["vm", "stop", "web", "--force"]).await;
+    let last = guest.berth(&["vm", "log", "web"]).await;
+    assert!(last.contains("Linux version"), "{}", tail(&last));
+    assert!(last.ends_with("got three\n"), "{}", tail(&last));
+    guest.berth(&["vm", "start", "web"]).await;
+    let mut console = guest.console(EVERYTHING).await;
+    console.until("Linux version").await;
+    assert_eq!(guest.berth(&["vm", "log", "web", "--previous"]).await, last);
+    let now = guest.berth(&["vm", "log", "web"]).await;
+    assert!(now.contains("Linux version"), "{}", tail(&now));
+    assert!(!now.contains("got three"), "{}", tail(&now));
     guest.clean_up().await;
 }
 

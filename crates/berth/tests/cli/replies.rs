@@ -232,6 +232,7 @@ fn other(op: &str) -> Value {
             json!({ "vm": vm(), "operation": operation("succeeded") })
         }
         "vm.unlock" => vm(),
+        "vm.log" => json!({ "incarnation": VM, "text": "\x1b[1mlogin:\x1b[0m " }),
         "image.import" => image(),
         "placement.plan" => plan(),
         "settings.show" => json!({

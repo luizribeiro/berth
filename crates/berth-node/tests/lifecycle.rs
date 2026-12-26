@@ -13,11 +13,12 @@ use std::{
 use berth_api::{
     Applied, CloneVm, DesiredPower, DiskStatus, EventAction, EventQuery, LocateRequest,
     NodeSettings, OpKind, OpState, Operation, PatchVm, Problem, ProblemCode, PutVm, StopReason, Vm,
+    VmLog,
 };
 use berth_auth::{Permit, Principal, Privilege, Target, WorkloadId};
 use berth_fleet_core::ReserveReply;
 use berth_host::HostEffects as _;
-use berth_hostfx::{UnitKind, UnitManager as _, find_volume};
+use berth_hostfx::{Ring, UnitKind, UnitManager as _, find_volume};
 use berth_privd_proto::{
     ActiveState, CoreRequest, HostRefusal, HostRequest, LaunchResourceKind, RefusalKind,
     RenderedLaunch, StorageRequest, UnitVerb, VolumeFormat, VolumeOp,
@@ -28,7 +29,8 @@ use berth_service::{
 };
 use berth_spec::{CompleteSpec, VmPhase, VmSpec, merge, spec_hash};
 use berth_types::{
-    Blake3, DeviceSlot, GiB, Labels, Manager, MiB, Millis, NodeId, VmId, VmRef, VolumeId,
+    Blake3, DeviceSlot, GiB, Incarnation, Labels, Manager, MiB, Millis, NodeId, UnixMillis, VmId,
+    VmRef, VolumeId,
 };
 use serde_json::{Value, json};
 
@@ -3041,6 +3043,7 @@ async fn every_call_needs_the_permit_for_it() {
         let op = request.op();
         refused.push((op, vms.stream(&read, request).await.err()));
     }
+    refused.push(("log", vms.log(&read, false).await.err()));
     let locate = LocateRequest {
         vm: VmRef::Id(vm),
         project: name("default"),
@@ -3050,6 +3053,41 @@ async fn every_call_needs_the_permit_for_it() {
         let code = problem.map(|problem| problem.code);
         assert_eq!(code, Some(ProblemCode::Forbidden), "{call}");
     }
+}
+
+#[tokio::test]
+async fn the_console_of_a_vm_that_is_down_can_be_read() {
+    let world = World::new();
+    let node = world.boot().await;
+    let created = node.create("web", json!({})).await;
+    let vm = id(&created);
+    let log = async |previous| {
+        let permit = node.on("vm.log", vm).await;
+        node.vms.log(&permit, previous).await
+    };
+    let nothing = log(false).await.unwrap_err();
+    assert_eq!(nothing.code, ProblemCode::Conflict);
+    assert!(nothing.detail.contains("shown nothing"), "{nothing:?}");
+
+    let runs = [1, 2].map(|n| Incarnation::new(UnixMillis(1), [n; 10]));
+    let directory = world.host.paths().vm_private(&vm);
+    std::fs::create_dir_all(&directory).unwrap();
+    for (run, text) in runs.iter().zip([&b"\x1b[31mpanic\xff"[..], b"login: "]) {
+        Ring::open(&directory, *run).unwrap().append(text).unwrap();
+    }
+    node.power(vm, PowerVerb::Stop).await;
+    let wrote = |run: usize, text: &str| VmLog {
+        incarnation: runs[run],
+        text: text.to_owned(),
+    };
+    assert_eq!(log(false).await, Ok(wrote(1, "login: ")));
+    assert_eq!(log(true).await, Ok(wrote(0, "\x1b[31mpanic\u{fffd}")));
+
+    let permit = node.on("vm.console", vm).await;
+    let request = StreamRequest::Console { replay_bytes: 0 };
+    let refused = node.vms.stream(&permit, request).await.err().unwrap();
+    assert_eq!(refused.code, ProblemCode::Conflict);
+    assert!(refused.hint.unwrap().contains("berth vm log web"));
 }
 
 #[tokio::test]

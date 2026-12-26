@@ -34,6 +34,7 @@ fn commands(node: &Node) -> Vec<(Vec<String>, &'static str)> {
         ("vm delete web --keep-volumes", "vm.delete"),
         ("vm clone web copy", "vm.clone"),
         ("vm unlock web", "vm.unlock"),
+        ("vm log web --previous", "vm.log"),
         ("sandbox run debian-13 --delete-after 5m", "vm.create"),
         ("vm create web --delete-after 5m", "vm.create"),
         ("sandbox run debian-13 --dry-run", "placement.plan"),
@@ -1208,6 +1209,16 @@ async fn a_name_from_elsewhere_cannot_reach_the_terminal() {
         assert!(shown.contains("owned"));
         assert!(!shown.contains(['\x1b', '\x07', '\u{9b}']), "{shown:?}");
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_output_of_a_guest_is_only_text() {
+    let node = Node::start(everything);
+    assert_eq!(node.ok(&["vm", "log", "web"]).await, "login: \n");
+    assert_eq!(node.last("vm.log").query("previous"), Some("false"));
+    let log = node.json(&["vm", "log", "web", "--previous"]).await;
+    assert_eq!(log["text"], "\x1b[1mlogin:\x1b[0m ");
+    assert_eq!(node.last("vm.log").query("previous"), Some("true"));
 }
 
 /// With a line break in it, text of a node would look as if berth said it.
