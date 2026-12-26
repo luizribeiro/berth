@@ -20,6 +20,9 @@
           ];
           pname = "berth-node";
           nativeBuildInputs = [ pkgs.makeBinaryWrapper ];
+          # A quarter of them would be the names of functions, for backtraces that nobody asks for. The
+          # message of a panic has its file and line without them.
+          stripAllList = [ "bin" ];
           # For `berthd user up`. Units name the bundle themselves, so nothing that runs as root is
           # wrapped.
           postInstall = ''
