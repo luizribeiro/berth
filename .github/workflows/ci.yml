@@ -113,6 +113,10 @@ jobs:
       # The last one is for the VM tests, which get it from the cache of this job.
       - run: nix build $NIXFLAGS --no-link .#berth .#berth-node .#berth-bundle .#berth-qemu-tcg
       - run: nix flake check $NIXFLAGS
+      # The job "packages" builds these only on main, where it is too late to learn that they do not evaluate.
+      - run: |
+          nix build $NIXFLAGS --dry-run .#packages.aarch64-linux.{berth,berth-node,berth-bundle} \
+            .#checks.aarch64-linux.{node-closure,qemu-parts} .#packages.aarch64-darwin.berth
 
   vm:
     needs: plan

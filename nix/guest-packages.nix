@@ -8,14 +8,16 @@
       ...
     }:
     let
-      inherit (pkgs.stdenv.hostPlatform) isLinux linuxArch;
+      inherit (pkgs.stdenv.hostPlatform) isLinux;
+      # The packages and the targets of Rust have the name that `uname -m` prints.
+      hostArch = pkgs.stdenv.hostPlatform.uname.processor;
       crossCompilers = {
         x86_64 = pkgs.pkgsCross.musl64.stdenv.cc;
         aarch64 = pkgs.pkgsCross.aarch64-multiplatform-musl.stdenv.cc;
       };
       agentFor =
         arch:
-        if arch == linuxArch then
+        if arch == hostArch then
           config.packages.berth-agent
         else
           config.packages.berth-agent.override (native: {
@@ -43,7 +45,7 @@
     in
     {
       packages = lib.optionalAttrs isLinux rec {
-        guest-agent-packages = packagesFor linuxArch;
+        guest-agent-packages = packagesFor hostArch;
         guest-agent-setup = installer.setup guest-agent-packages;
         guest-agent-release = installer.release (
           map packagesFor [

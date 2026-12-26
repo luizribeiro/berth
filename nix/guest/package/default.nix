@@ -7,7 +7,7 @@
   shellcheck-minimal,
   nfpm,
   agent,
-  # Of the machines that the agent was built for, as Linux calls it.
+  # Of the machines that the agent was built for, as `uname -m` prints it.
   arch,
   version,
 }:

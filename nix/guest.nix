@@ -26,7 +26,7 @@
         berth-agent = berthBuild {
           crates = [ "berth-agent" ];
           env = {
-            CARGO_BUILD_TARGET = "${pkgs.stdenv.hostPlatform.linuxArch}-unknown-linux-musl";
+            CARGO_BUILD_TARGET = pkgs.pkgsStatic.stdenv.hostPlatform.rust.rustcTarget;
             CARGO_PROFILE_RELEASE_CODEGEN_UNITS = "1";
             CARGO_PROFILE_RELEASE_LTO = "true";
             CARGO_PROFILE_RELEASE_OPT_LEVEL = "s";
