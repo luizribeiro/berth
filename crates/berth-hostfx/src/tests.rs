@@ -10,10 +10,10 @@ use std::{
 };
 
 use berth_privd_proto::{
-    ActiveState, AdmitImage, Arg, BundleProgram, CoreRequest, ExitRecord, HostMode, HostReply,
-    HostRequest, HostResult, LAUNCH_VERSION, LaunchLimits, LaunchProcess, LaunchResource,
-    LaunchResourceKind, LaunchStop, PROTO, PoolId, ProcessRole, RefusalKind, RenderedLaunch,
-    StorageRequest, UnitState, UnitVerb, VolumeFormat, VolumeOp, VolumeReply,
+    ActiveState, AdmitImage, Arg, BundleProgram, ConsoleLog, CoreRequest, ExitRecord, HostMode,
+    HostReply, HostRequest, HostResult, LAUNCH_VERSION, LaunchLimits, LaunchProcess,
+    LaunchResource, LaunchResourceKind, LaunchStop, PROTO, PoolId, ProcessRole, RefusalKind,
+    RenderedLaunch, StorageRequest, UnitState, UnitVerb, VolumeFormat, VolumeOp, VolumeReply,
 };
 use berth_types::{
     Autostart, Blake3, DeviceSlot, Generation, GiB, ImageFormat, Incarnation, MiB, Millis, Name,
@@ -22,7 +22,8 @@ use berth_types::{
 use tempfile::TempDir;
 
 use crate::{
-    Bundle, Executor, MemoryUnits, Paths, Programs, StartRecord, UnitKind, UnitManager, accounts,
+    Bundle, Executor, MemoryUnits, Paths, Programs, Ring, StartRecord, UnitKind, UnitManager,
+    accounts,
     accounts::{Chown, Owner, Ownership},
     finish_run, limit_stops, memory, read_launch, read_stop_request, render_tmpfiles, render_units,
     runtime, stop_of_run, storage_roots, write_exit, write_start,
@@ -863,6 +864,62 @@ fn with_data(host: &Host, volume: u8) -> (PathBuf, PathBuf) {
     let mut file = File::options().append(true).open(&path).unwrap();
     file.write_all(b"precious").unwrap();
     (path.clone(), path.with_extension("toml"))
+}
+
+#[test]
+fn the_output_of_a_console_can_be_read_after_the_vm_has_ended() {
+    for mode in [HostMode::User, HostMode::System] {
+        let host = Host::new(mode);
+        host.ok(CoreRequest::AllocateUid { vm: vm(1) });
+        let read = |before| host.call(CoreRequest::ConsoleLog { vm: vm(1), before });
+        assert_eq!(read(false), Ok(HostReply::Console(None)), "never started");
+
+        host.mark_started(1, 1);
+        let directory = host.paths().vm_private(&vm(1));
+        let run = |n| Incarnation::new(UnixMillis(5), [n; 10]);
+        for (n, text) in [(1, "panic"), (2, "login: ")] {
+            let mut ring = Ring::open(&directory, run(n)).unwrap();
+            ring.append(text.as_bytes()).unwrap();
+        }
+        let files = ["console.before", "console.ring"].map(|name| directory.join(name));
+        if mode == HostMode::System {
+            let refused = read(false).unwrap_err().kind;
+            assert_eq!(refused, RefusalKind::Invalid, "not the file of the VM");
+            let owner = accounts::vm_owner(host.paths(), &vm(1)).unwrap();
+            for path in &files {
+                let file = File::open(path).unwrap();
+                let ownership = &host.executor.ownership;
+                ownership.give(&file, owner, path).unwrap();
+            }
+        }
+        let wrote = |n, text: &str| {
+            Ok(HostReply::Console(Some(ConsoleLog {
+                incarnation: run(n),
+                output: text.into(),
+            })))
+        };
+        assert_eq!(read(false), wrote(2, "login: "));
+        assert_eq!(read(true), wrote(1, "panic"));
+
+        let secret = host.root.path().join("secret");
+        std::fs::write(&secret, "x".repeat(100)).unwrap();
+        let replace: [&dyn Fn(&Path); 4] = [
+            &|path| std::os::unix::fs::symlink(&secret, path).unwrap(),
+            &|path| std::fs::create_dir(path).unwrap(),
+            &|path| std::fs::write(path, "short").unwrap(),
+            &make_fifo,
+        ];
+        for replace in replace {
+            std::fs::rename(&files[1], directory.join("kept")).unwrap();
+            replace(&files[1]);
+            assert!(read(false).is_err());
+            let removed = std::fs::remove_file(&files[1]);
+            (removed.or_else(|_| std::fs::remove_dir(&files[1]))).unwrap();
+            std::fs::rename(directory.join("kept"), &files[1]).unwrap();
+        }
+        host.ok(CoreRequest::Forget { vm: vm(1) });
+        assert_eq!(read(false), Ok(HostReply::Console(None)));
+    }
 }
 
 #[test]

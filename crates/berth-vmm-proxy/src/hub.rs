@@ -10,7 +10,7 @@ use std::{
 
 use berth_agent_proto::{AGENT_CONTROL_PORT, AGENT_STREAM_PORT};
 use berth_host::ctl::read_first;
-use berth_hostfx::{Paths, StartRecord, daemon_uid, read_exit, read_start};
+use berth_hostfx::{Paths, Ring, StartRecord, daemon_uid, read_exit, read_start};
 use berth_lower::{ControlPlan, NativePlan, RuntimeView};
 use berth_translate::{
     ChannelId, CodecIn, CodecOut, Endpoint, EndpointIn, EndpointInfo, EndpointOut, FdToken,
@@ -36,7 +36,6 @@ use crate::{
     guest::Door,
     hints::HintLog,
     native::{Link, NativeEvent, NativeNotice, Target},
-    ring::Ring,
     session::Session,
     sockets::{Offer, VsockPort, offer},
     tasks::Task,
@@ -388,12 +387,8 @@ where
         let Ok(StreamRecipe::Connect { socket }) = self.endpoint.translator().stream(&port) else {
             return;
         };
-        let path = self
-            .site
-            .paths
-            .vm_private(&self.site.vm)
-            .join("console.ring");
-        match Ring::open(&path, self.start.incarnation) {
+        let directory = self.site.paths.vm_private(&self.site.vm);
+        match Ring::open(&directory, self.start.incarnation) {
             Ok(ring) => {
                 let socket = self.site.paths.vm_socket(&self.site.vm, socket);
                 let up = watch::Sender::new(false);

@@ -6,11 +6,11 @@
 use std::{collections::BTreeSet, fmt::Debug, fmt::Write as _};
 
 use berth_privd_proto::{
-    ActiveState, AdmitImage, Arg, BundleProgram, CoreRequest, ExitRecord, HostFactsRaw, HostMode,
-    HostRefusal, HostReply, HostRequest, HostResult, LAUNCH_VERSION, LaunchLimits, LaunchProcess,
-    LaunchResource, LaunchResourceKind, LaunchStop, PROTO, PoolId, ProcessRole, RefusalKind,
-    RenderedLaunch, SidecarRole, SocketFile, StopStep, StorageRequest, UnitState, UnitVerb,
-    VolumeFormat, VolumeOp, VolumeReply, encode,
+    ActiveState, AdmitImage, Arg, BundleProgram, ConsoleLog, CoreRequest, ExitRecord, HostFactsRaw,
+    HostMode, HostRefusal, HostReply, HostRequest, HostResult, LAUNCH_VERSION, LaunchLimits,
+    LaunchProcess, LaunchResource, LaunchResourceKind, LaunchStop, PROTO, PoolId, ProcessRole,
+    RefusalKind, RenderedLaunch, SidecarRole, SocketFile, StopStep, StorageRequest, UnitState,
+    UnitVerb, VolumeFormat, VolumeOp, VolumeReply, encode,
 };
 use berth_types::{
     Arch, Autostart, Blake3, Generation, GiB, ImageFormat, Incarnation, MiB, Millis, Protocol,
@@ -99,6 +99,7 @@ fn name(request: &HostRequest) -> &'static str {
             CoreRequest::Applied { .. } => "applied",
             CoreRequest::SetShutdownLimit { .. } => "set shutdown limit",
             CoreRequest::SetMemoryLimit { .. } => "set memory limit",
+            CoreRequest::ConsoleLog { .. } => "console log",
         },
         HostRequest::Storage(request) => match request {
             StorageRequest::Hello { .. } => "hello of the storage",
@@ -123,7 +124,7 @@ fn name(request: &HostRequest) -> &'static str {
     }
 }
 
-const REQUESTS: usize = 32;
+const REQUESTS: usize = 33;
 
 fn requests() -> Vec<HostRequest> {
     let (vm, id, size) = (vm(), volume(2), GiB(9));
@@ -157,6 +158,7 @@ fn requests() -> Vec<HostRequest> {
         CoreRequest::SetMemoryLimit {
             limit: Some(MiB(4096)),
         },
+        CoreRequest::ConsoleLog { vm, before: true },
     ];
     let storage = [
         StorageRequest::Hello { proto: PROTO },
@@ -273,6 +275,7 @@ fn replies() -> Vec<(&'static str, HostReply)> {
         HostReply::Units(_) => "units",
         HostReply::Exit(_) => "exit",
         HostReply::Applied(_) => "applied",
+        HostReply::Console(_) => "console",
     };
     let replies = [
         HostReply::Hello {
@@ -293,6 +296,10 @@ fn replies() -> Vec<(&'static str, HostReply)> {
         HostReply::Units(vec![unit]),
         HostReply::Exit(Some(exit(None))),
         HostReply::Applied(Some(Generation(3))),
+        HostReply::Console(Some(ConsoleLog {
+            incarnation: run(),
+            output: vec![0, 255, 10],
+        })),
     ];
     replies.map(|reply| (name(&reply), reply)).into()
 }

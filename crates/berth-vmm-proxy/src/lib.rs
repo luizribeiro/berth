@@ -8,7 +8,6 @@ mod guest;
 mod hints;
 mod hub;
 mod native;
-mod ring;
 mod session;
 mod sockets;
 mod tasks;

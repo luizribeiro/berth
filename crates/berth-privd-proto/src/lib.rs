@@ -14,8 +14,8 @@ pub use launch::{
     SocketFile, VolumeFormat,
 };
 pub use reply::{
-    ActiveState, EXIT_VERSION, ExitError, ExitRecord, HostFactsRaw, HostMode, HostRefusal,
-    HostReply, HostResult, RefusalKind, StopStep, UnitState, VolumeReply,
+    ActiveState, ConsoleLog, EXIT_VERSION, ExitError, ExitRecord, HostFactsRaw, HostMode,
+    HostRefusal, HostReply, HostResult, RefusalKind, StopStep, UnitState, VolumeReply,
 };
 pub use request::{
     AdmitImage, CoreRequest, HostRequest, MAX_SEED, PoolId, StorageRequest, UnitVerb, VolumeOp,

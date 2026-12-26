@@ -10,6 +10,7 @@ use std::{
     time::Duration,
 };
 
+use berth_hostfx::Ring;
 use berth_vmm_proto::CloseReason;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -21,10 +22,7 @@ use tokio::{
     time::sleep,
 };
 
-use crate::{
-    ring::{PIECE, Ring},
-    sockets::{Offered, abandoned, hung_up},
-};
+use crate::sockets::{Offered, abandoned, hung_up};
 
 const FIRST_RETRY: Duration = Duration::from_millis(20);
 const MAX_RETRY: Duration = Duration::from_secs(1);
@@ -107,7 +105,7 @@ impl Console {
     async fn output(&self, mut client: OwnedWriteHalf, mut at: u64) -> Ended {
         let ended = |reason| Ended { reason, lost: 0 };
         let mut end = self.shared.end.subscribe();
-        let mut buffer = vec![0; PIECE];
+        let mut buffer = vec![0; Ring::PIECE];
         loop {
             end.borrow_and_update();
             let count = {
@@ -210,7 +208,7 @@ async fn carry(
 ) -> io::Error {
     let (mut reader, mut writer) = serial.into_split();
     let output = async {
-        let mut buffer = vec![0; PIECE];
+        let mut buffer = vec![0; Ring::PIECE];
         loop {
             let count = reader.read(&mut buffer).await?;
             if count == 0 {

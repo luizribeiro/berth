@@ -657,6 +657,7 @@ dependencies = [
  "berth-types",
  "insta",
  "postcard",
+ "proptest",
  "rustix",
  "serde",
  "serde_json",

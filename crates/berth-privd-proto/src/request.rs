@@ -68,6 +68,11 @@ pub enum CoreRequest {
     SetMemoryLimit {
         limit: Option<MiB>,
     },
+    /// The last output of the VM's console, or of the run before that.
+    ConsoleLog {
+        vm: VmId,
+        before: bool,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

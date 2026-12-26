@@ -23,6 +23,14 @@ pub enum HostReply {
     Exit(Option<ExitRecord>),
     /// `None` if there is none, or if it is damaged.
     Applied(Option<Generation>),
+    Console(Option<ConsoleLog>),
+}
+
+/// At most 1 MiB. Whatever the guest and its VMM made of it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConsoleLog {
+    pub incarnation: Incarnation,
+    pub output: Vec<u8>,
 }
 
 /// Whether berth runs as one user, or as a system service with accounts of its own.

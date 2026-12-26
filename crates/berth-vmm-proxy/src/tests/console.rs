@@ -1,11 +1,11 @@
 use berth_host::ctl::{CtlStream, FrameReader, FrameWriter, split};
+use berth_hostfx::Ring;
 use berth_vmm_proto::{
     Ack, CmdId, ErrorKind, Fetch, FromBackend, PROTO, StreamId, StreamKind, ToBackend, VmmCommand,
     encode,
 };
 
 use super::*;
-use crate::ring::REPLAY;
 
 async fn open(client: &CtlClient, replay: u32) -> CtlStream {
     let kind = StreamKind::Serial { port: 0, replay };
@@ -128,11 +128,11 @@ async fn a_slow_reader_is_dropped_and_holds_nobody_up() {
         assert_eq!(stream_closed(&mut events).await, CloseReason::TooSlow);
         let mut rest = Vec::new();
         within(slow.read_to_end(&mut rest)).await.unwrap();
-        assert!(rest.len() < REPLAY as usize);
+        assert!(rest.len() < Ring::REPLAY as usize);
 
         // The whole replay is still to be had.
         let mut stream = open(&client, u32::MAX).await;
-        let mut replay = vec![0; REPLAY as usize];
+        let mut replay = vec![0; Ring::REPLAY as usize];
         within(stream.read_exact(&mut replay)).await.unwrap();
         assert!(replay.iter().all(|byte| *byte == b'x'));
     })

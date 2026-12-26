@@ -9,7 +9,7 @@ use berth_types::{Autostart, Generation, MiB, Millis, VmId};
 use crate::{
     Bundle, Env, HostError, Paths, Systemctl, UnitKind, UnitManager,
     accounts::{self, Ownership, me},
-    facts, files, memory, records,
+    console, facts, files, memory, records,
     render::{drop_ins, loosen, relay_unit, remove_vm_units, vms_slice},
     runtimes,
     shutdown::{self, MAX_SHUTDOWN},
@@ -139,6 +139,12 @@ impl<U: UnitManager> Executor<U> {
             }
             CoreRequest::SetShutdownLimit { limit } => self.set_shutdown_limit(limit),
             CoreRequest::SetMemoryLimit { limit } => self.set_memory_limit(limit),
+            CoreRequest::ConsoleLog { vm, before } => Ok(HostReply::Console(console::log(
+                &self.paths,
+                &self.ownership,
+                &vm,
+                before,
+            )?)),
         }
     }
 

@@ -44,6 +44,7 @@ pub fn level(request: &HostRequest) -> Level {
             | CoreRequest::Facts
             | CoreRequest::UnitStates
             | CoreRequest::ExitRecord { .. }
+            | CoreRequest::ConsoleLog { .. }
             | CoreRequest::Applied { .. },
         )
         | HostRequest::Storage(
@@ -83,6 +84,7 @@ fn describe_core(request: &CoreRequest) -> String {
         },
         CoreRequest::UnitStates => "unit-states".into(),
         CoreRequest::ExitRecord { vm } => format!("exit-record vm={vm}"),
+        CoreRequest::ConsoleLog { vm, before } => format!("console-log vm={vm} before={before}"),
         CoreRequest::Applied { vm } => format!("applied vm={vm}"),
         CoreRequest::Relay { run } => format!("relay run={run}"),
         CoreRequest::Forget { vm } => format!("forget vm={vm}"),
