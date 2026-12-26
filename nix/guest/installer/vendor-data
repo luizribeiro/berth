@@ -7,10 +7,13 @@ for serial in /sys/block/*/serial; do
   [ "$(cat "$serial" 2>/dev/null)" != berth-seed ] || device=/dev/$(basename "${serial%/serial}")
 done
 [ "$device" ] || exit 0
-seed=$(mktemp -d)
+# The user data is on the disk, whose files everybody may read. Only root gets into this directory.
+private=$(mktemp -d)
+seed=$private/seed
+mkdir "$seed"
 if mount -o ro "$device" "$seed"; then
   sh "$seed/install.sh" --if-never
   umount "$seed"
 fi
-rmdir "$seed"
+rmdir "$seed" "$private"
 exit 0
