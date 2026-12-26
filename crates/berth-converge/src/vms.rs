@@ -13,7 +13,7 @@ use berth_types::{Name, VmRef};
 
 use crate::{
     Outcome, failpoint,
-    ledger::Declared,
+    ledger::{Declared, Made},
     report::{differences, document, problem},
     run::{Run, is_code, left_behind, patiently},
 };
@@ -82,7 +82,7 @@ impl Run<'_> {
                 }) => {
                     if let Some(made) = vm {
                         self.note(|ledger| {
-                            ledger.identify_vm(&entry.project, name, Some(&made.id))
+                            ledger.identify_vm(&entry.project, name, Made::Yes(made.id))
                         });
                     }
                     started
@@ -231,9 +231,8 @@ impl Run<'_> {
                 vm: None,
             });
         }
-        // This can end before the new id is known. The old one would then say that the new VM is
-        // somebody else's.
-        self.note(|ledger| ledger.identify_vm(&entry.project, name, None));
+        // This can end before the new id is known.
+        self.note(|ledger| ledger.identify_vm(&entry.project, name, Made::Maybe));
         let create = CreateVm {
             id: None,
             name: name.clone(),
@@ -248,7 +247,15 @@ impl Run<'_> {
                 .call(&VM_CREATE, NoPath {}, NoQuery {}, create.clone()))
             .await
         });
-        let created = created.await?;
+        let created = match created.await {
+            Ok(created) => created,
+            Err(error) => {
+                if !error.leaves_outcome_open() {
+                    self.note(|ledger| ledger.identify_vm(&entry.project, name, Made::No));
+                }
+                return Err(error);
+            }
+        };
         failpoint::after_create();
         Ok(Applied {
             outcome: Outcome::Created,

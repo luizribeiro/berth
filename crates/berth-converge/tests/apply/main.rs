@@ -911,6 +911,30 @@ async fn a_vm_that_was_made_again_goes_even_if_the_reply_got_lost() {
     assert!(!bench.node.has(path));
 }
 
+#[tokio::test]
+async fn a_vm_that_could_not_be_made_leaves_that_of_another_machine_alone() {
+    let path = "/v1/vms/web";
+    let vm = |on_remove: &str| json!({ "vms": { "web": { "spec": {}, "onRemove": on_remove } } });
+    let bench = Bench::new();
+    let request = "POST /v1/vms".to_owned();
+    let refusal = Problem::new(ProblemCode::NoCapacity, "no node has room");
+    (bench.node.state().refuse).insert(request, refusal);
+    assert!(bench.apply(&vm("deleteData")).await.failed());
+    bench.node.state().refuse.clear();
+
+    let elsewhere = tempfile::tempdir().unwrap();
+    let another_machine = ApplyOptions {
+        state_dir: Some(elsewhere.path().to_owned()),
+        ..bench.options()
+    };
+    let made = bench.try_apply(&vm("keepData"), &another_machine).await;
+    assert!(made.unwrap().changed());
+
+    let report = bench.apply(&json!({})).await;
+    assert!(!report.changed(), "{report}");
+    assert!(bench.node.has(path));
+}
+
 /// A run can end anywhere, for example because the disk is full or the power fails.
 #[tokio::test]
 async fn a_volume_that_should_stay_is_safe_before_anything_else_is_done() {
