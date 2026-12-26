@@ -1,0 +1,106 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "FleetSettings",
+  "description": "What counts for the VMs of the whole fleet.",
+  "type": "object",
+  "properties": {
+    "defaults": {
+      "description": "What new VMs get if nobody says it for the VM, its project or its node.",
+      "$ref": "#/$defs/VmDefaults"
+    },
+    "limits": {
+      "description": "What no VM may go beyond, whoever asks.",
+      "$ref": "#/$defs/SettingLimits"
+    },
+    "projectLimits": {
+      "description": "More limits for the VMs of single projects. They are here and not in the projects, so whoever\nmay change a project cannot lift its limits, and a project that is deleted and made again\nstill has them. The project need not exist yet.",
+      "type": "object",
+      "additionalProperties": false,
+      "default": {},
+      "patternProperties": {
+        "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$": {
+          "$ref": "#/$defs/SettingLimits"
+        }
+      }
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "SettingLimits": {
+      "description": "What nobody may go beyond, administrators included. What is absent has no limit.",
+      "type": "object",
+      "properties": {
+        "vm": {
+          "$ref": "#/$defs/VmLimits"
+        }
+      },
+      "additionalProperties": false
+    },
+    "StopDefaults": {
+      "type": "object",
+      "properties": {
+        "gracefulTimeoutSeconds": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    },
+    "VmDefaults": {
+      "description": "What new VMs get when they do not say it themselves.",
+      "type": "object",
+      "properties": {
+        "stop": {
+          "$ref": "#/$defs/StopDefaults"
+        }
+      },
+      "additionalProperties": false
+    },
+    "VmLimits": {
+      "description": "The most that one VM may have.",
+      "type": "object",
+      "properties": {
+        "diskGib": {
+          "description": "For all disks of the VM together, volumes included.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "memoryMib": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "ttlSeconds": {
+          "description": "Counted from when the VM is made. With this, every new VM needs an end.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "vcpus": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

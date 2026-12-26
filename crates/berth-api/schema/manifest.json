@@ -24,6 +24,18 @@
         }
       }
     },
+    "fleetSettings": {
+      "description": "All defaults and limits that the fleet has for its VMs, also for those of single projects.\nThey replace what somebody has set by hand, so a limit that is not in here is lifted.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/FleetSettings"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
     "grants": {
       "type": "object",
       "additionalProperties": false,
@@ -1007,6 +1019,32 @@
       },
       "additionalProperties": false
     },
+    "FleetSettings": {
+      "description": "What counts for the VMs of the whole fleet.",
+      "type": "object",
+      "properties": {
+        "defaults": {
+          "description": "What new VMs get if nobody says it for the VM, its project or its node.",
+          "$ref": "#/$defs/VmDefaults"
+        },
+        "limits": {
+          "description": "What no VM may go beyond, whoever asks.",
+          "$ref": "#/$defs/SettingLimits"
+        },
+        "projectLimits": {
+          "description": "More limits for the VMs of single projects. They are here and not in the projects, so whoever\nmay change a project cannot lift its limits, and a project that is deleted and made again\nstill has them. The project need not exist yet.",
+          "type": "object",
+          "additionalProperties": false,
+          "default": {},
+          "patternProperties": {
+            "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$": {
+              "$ref": "#/$defs/SettingLimits"
+            }
+          }
+        }
+      },
+      "additionalProperties": false
+    },
     "GrantSpec": {
       "description": "Lets the VMs it is bound to create VMs of their own.",
       "type": "object",
@@ -1298,6 +1336,10 @@
             "memory": null,
             "vcpus": null
           }
+        },
+        "defaults": {
+          "description": "For new VMs on this node, before those of the fleet and after those of the project.",
+          "$ref": "#/$defs/VmDefaults"
         },
         "guestApi": {
           "description": "Whether guests may talk to the API at all.",
@@ -1796,6 +1838,16 @@
       "type": "string",
       "pattern": "^/(|images|access|fleet|(projects|pools|storage|nodes|vms|images|volumes)/[a-z0-9_-]+)$"
     },
+    "SettingLimits": {
+      "description": "What nobody may go beyond, administrators included. What is absent has no limit.",
+      "type": "object",
+      "properties": {
+        "vm": {
+          "$ref": "#/$defs/VmLimits"
+        }
+      },
+      "additionalProperties": false
+    },
     "Sha256": {
       "type": "string",
       "pattern": "^[0-9a-f]{64}$"
@@ -2056,6 +2108,48 @@
       "required": [
         "spec"
       ]
+    },
+    "VmLimits": {
+      "description": "The most that one VM may have.",
+      "type": "object",
+      "properties": {
+        "diskGib": {
+          "description": "For all disks of the VM together, volumes included.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "memoryMib": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "ttlSeconds": {
+          "description": "Counted from when the VM is made. With this, every new VM needs an end.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "vcpus": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
     },
     "VmRef": {
       "type": "string",

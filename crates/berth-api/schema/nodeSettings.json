@@ -12,6 +12,10 @@
         "vcpus": null
       }
     },
+    "defaults": {
+      "description": "For new VMs on this node, before those of the fleet and after those of the project.",
+      "$ref": "#/$defs/VmDefaults"
+    },
     "guestApi": {
       "description": "Whether guests may talk to the API at all.",
       "type": "boolean",
@@ -162,6 +166,30 @@
           ]
         }
       ]
+    },
+    "StopDefaults": {
+      "type": "object",
+      "properties": {
+        "gracefulTimeoutSeconds": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    },
+    "VmDefaults": {
+      "description": "What new VMs get when they do not say it themselves.",
+      "type": "object",
+      "properties": {
+        "stop": {
+          "$ref": "#/$defs/StopDefaults"
+        }
+      },
+      "additionalProperties": false
     }
   }
 }

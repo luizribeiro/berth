@@ -356,6 +356,22 @@
         ],
         "type": "object"
       },
+      "AppliedFleetSettingsResource": {
+        "description": "The result of a write, or of a dry run.",
+        "properties": {
+          "changed": {
+            "type": "boolean"
+          },
+          "object": {
+            "$ref": "#/components/schemas/FleetSettingsResource"
+          }
+        },
+        "required": [
+          "changed",
+          "object"
+        ],
+        "type": "object"
+      },
       "AppliedGrantSpecResource": {
         "description": "The result of a write, or of a dry run.",
         "properties": {
@@ -1440,6 +1456,9 @@
           {
             "enum": [
               "grant",
+              "project",
+              "node",
+              "fleet",
               "unknown"
             ],
             "type": "string"
@@ -2113,6 +2132,56 @@
         "pattern": "^f_[a-z2-7]{26}$",
         "type": "string"
       },
+      "FleetSettings": {
+        "additionalProperties": false,
+        "description": "What counts for the VMs of the whole fleet.",
+        "properties": {
+          "defaults": {
+            "$ref": "#/components/schemas/VmDefaults",
+            "description": "What new VMs get if nobody says it for the VM, its project or its node."
+          },
+          "limits": {
+            "$ref": "#/components/schemas/SettingLimits",
+            "description": "What no VM may go beyond, whoever asks."
+          },
+          "projectLimits": {
+            "additionalProperties": false,
+            "default": {},
+            "description": "More limits for the VMs of single projects. They are here and not in the projects, so whoever\nmay change a project cannot lift its limits, and a project that is deleted and made again\nstill has them. The project need not exist yet.",
+            "patternProperties": {
+              "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$": {
+                "$ref": "#/components/schemas/SettingLimits"
+              }
+            },
+            "type": "object"
+          }
+        },
+        "type": "object"
+      },
+      "FleetSettingsResource": {
+        "description": "The shape of everything the API stores: what was asked for, and what is.",
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/Kind"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/Metadata"
+          },
+          "spec": {
+            "$ref": "#/components/schemas/FleetSettings"
+          },
+          "status": {
+            "$ref": "#/components/schemas/NoStatus"
+          }
+        },
+        "required": [
+          "kind",
+          "metadata",
+          "spec",
+          "status"
+        ],
+        "type": "object"
+      },
       "ForwardStatus": {
         "properties": {
           "guestPort": {
@@ -2407,6 +2476,11 @@
               "string",
               "null"
             ]
+          },
+          "limits": {
+            "$ref": "#/components/schemas/SettingLimits",
+            "default": {},
+            "description": "For every VM on this node, whatever the fleet allows."
           },
           "listen": {
             "type": [
@@ -2860,6 +2934,7 @@
               "relay",
               "node",
               "nodeSettings",
+              "fleetSettings",
               "invite",
               "unknown"
             ],
@@ -3247,6 +3322,10 @@
               "memory": null,
               "vcpus": null
             }
+          },
+          "defaults": {
+            "$ref": "#/components/schemas/VmDefaults",
+            "description": "For new VMs on this node, before those of the fleet and after those of the project."
           },
           "guestApi": {
             "default": true,
@@ -4588,6 +4667,29 @@
         ],
         "type": "object"
       },
+      "PutFleetSettings": {
+        "additionalProperties": false,
+        "description": "Creates or replaces an object. Its name and project come from the URL.",
+        "properties": {
+          "labels": {
+            "additionalProperties": false,
+            "default": {},
+            "patternProperties": {
+              "^[A-Za-z0-9]([A-Za-z0-9._/-]{0,61}[A-Za-z0-9])?$": {
+                "$ref": "#/components/schemas/LabelValue"
+              }
+            },
+            "type": "object"
+          },
+          "spec": {
+            "$ref": "#/components/schemas/FleetSettings"
+          }
+        },
+        "required": [
+          "spec"
+        ],
+        "type": "object"
+      },
       "PutGrantSpec": {
         "additionalProperties": false,
         "description": "Creates or replaces an object. Its name and project come from the URL.",
@@ -5088,7 +5190,7 @@
           },
           "unsupported": {
             "default": [],
-            "description": "Those of the reasons that no time changes: what the backend or the host cannot do.",
+            "description": "Those of the reasons that no time changes: what the backend or the host cannot do, and what\nthe limits of the node do not allow.",
             "items": {
               "$ref": "#/components/schemas/FieldError"
             },
@@ -5691,11 +5793,83 @@
         ],
         "type": "object"
       },
+      "SettingInForce": {
+        "properties": {
+          "cutBy": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CutBy"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whose limit made the default smaller."
+          },
+          "from": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SettingOrigin"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "limit": {
+            "description": "The most that any VM may have, in the unit of the field. For `disks`, it is the size of all\nof them together in GiB."
+          },
+          "limitFrom": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SettingOrigin"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "managedBy": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Name"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Who looks after the object that the value is from."
+          },
+          "path": {
+            "description": "Of the field in the spec of a VM.",
+            "type": "string"
+          },
+          "value": {
+            "description": "What a new VM gets if nobody says it for this one. Absent if it gets nothing then."
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "type": "object"
+      },
+      "SettingLimits": {
+        "additionalProperties": false,
+        "description": "What nobody may go beyond, administrators included. What is absent has no limit.",
+        "properties": {
+          "vm": {
+            "$ref": "#/components/schemas/VmLimits"
+          }
+        },
+        "type": "object"
+      },
       "SettingOrigin": {
         "anyOf": [
           {
             "enum": [
               "project",
+              "node",
+              "fleet",
               "builtIn",
               "unknown"
             ],
@@ -5705,6 +5879,43 @@
             "type": "string"
           }
         ]
+      },
+      "SettingsInForce": {
+        "description": "What counts for the VMs of a project, from all who have a say in it.",
+        "properties": {
+          "node": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NodeSummary"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The node whose own defaults and limits are in this too. They are left out when nobody asked\nabout a node."
+          },
+          "project": {
+            "$ref": "#/components/schemas/Name"
+          },
+          "settings": {
+            "items": {
+              "$ref": "#/components/schemas/SettingInForce"
+            },
+            "type": "array"
+          },
+          "unknown": {
+            "description": "What only a newer version of the answering node understands. If it can be a limit, this node\nmakes no VM in the project.",
+            "items": {
+              "$ref": "#/components/schemas/UnknownSetting"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "project",
+          "settings"
+        ],
+        "type": "object"
       },
       "SettleRequest": {
         "additionalProperties": false,
@@ -6269,6 +6480,23 @@
         "minimum": 0,
         "type": "integer"
       },
+      "UnknownSetting": {
+        "properties": {
+          "from": {
+            "$ref": "#/components/schemas/SettingOrigin",
+            "description": "Whose object has it."
+          },
+          "path": {
+            "description": "In the object.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "from",
+          "path"
+        ],
+        "type": "object"
+      },
       "UnleaseRequest": {
         "additionalProperties": false,
         "properties": {
@@ -6596,6 +6824,48 @@
       "VmId": {
         "format": "uuid",
         "type": "string"
+      },
+      "VmLimits": {
+        "additionalProperties": false,
+        "description": "The most that one VM may have.",
+        "properties": {
+          "diskGib": {
+            "description": "For all disks of the VM together, volumes included.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "memoryMib": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "ttlSeconds": {
+            "description": "Counted from when the VM is made. With this, every new VM needs an end.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "vcpus": {
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
       },
       "VmPhase": {
         "anyOf": [
@@ -8643,6 +8913,58 @@
         ]
       }
     },
+    "/v1/access/projects/{name}/settings": {
+      "get": {
+        "operationId": "settings.show",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Name"
+            }
+          },
+          {
+            "description": "Also with what this node says. It answers itself.",
+            "in": "query",
+            "name": "node",
+            "schema": {
+              "default": null,
+              "pattern": "^(n_[a-z2-7]{26}|[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)$",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SettingsInForce"
+                }
+              }
+            },
+            "description": "The result"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "summary": "Show which defaults and limits count for the VMs of a project, and who set them",
+        "tags": [
+          "settings"
+        ],
+        "x-berth-auth": "principal",
+        "x-berth-guest": "never",
+        "x-berth-privilege": "project.read",
+        "x-berth-runs-on": "host",
+        "x-berth-target": "project"
+      }
+    },
     "/v1/access/roles": {
       "get": {
         "operationId": "role.list",
@@ -10282,6 +10604,142 @@
         "x-berth-privilege": null,
         "x-berth-runs-on": "any",
         "x-berth-target": "fleet"
+      }
+    },
+    "/v1/fleet/settings": {
+      "get": {
+        "operationId": "fleet.settings.get",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FleetSettingsResource"
+                }
+              }
+            },
+            "description": "The result"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "summary": "Show the defaults and limits of the fleet",
+        "tags": [
+          "fleet"
+        ],
+        "x-berth-auth": "principal",
+        "x-berth-guest": "never",
+        "x-berth-privilege": "fleet.read",
+        "x-berth-runs-on": "any",
+        "x-berth-target": "fleet"
+      },
+      "put": {
+        "operationId": "fleet.settings.put",
+        "parameters": [
+          {
+            "description": "Take over an object that has no manager.",
+            "in": "query",
+            "name": "adopt",
+            "schema": {
+              "default": false,
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "Return the result without storing it.",
+            "in": "query",
+            "name": "dryRun",
+            "schema": {
+              "default": false,
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "Take over an object of another manager.",
+            "in": "query",
+            "name": "force",
+            "schema": {
+              "default": false,
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "project",
+            "schema": {
+              "default": null,
+              "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "description": "Give the object up: only its manager is removed.",
+            "in": "query",
+            "name": "release",
+            "schema": {
+              "default": false,
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "Whoever manages the object, such as `nix`",
+            "in": "header",
+            "name": "berth-manager",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Refuse if the object has another version",
+            "in": "header",
+            "name": "if-match",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PutFleetSettings"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppliedFleetSettingsResource"
+                }
+              }
+            },
+            "description": "The result"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "summary": "Replace the defaults and limits of the fleet",
+        "tags": [
+          "fleet"
+        ],
+        "x-berth-auth": "principal",
+        "x-berth-guest": "never",
+        "x-berth-privilege": "fleet.modify",
+        "x-berth-runs-on": "home",
+        "x-berth-target": "fleet",
+        "x-berth-uses": [
+          "fleet.read"
+        ]
       }
     },
     "/v1/images": {

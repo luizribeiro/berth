@@ -549,6 +549,28 @@ let
         };
       };
     };
+    FleetSettings = submodule {
+      options = {
+        defaults = mkOption {
+          type = types.VmDefaults;
+          default = { };
+          description = "What new VMs get if nobody says it for the VM, its project or its node.";
+        };
+        limits = mkOption {
+          type = types.SettingLimits;
+          default = { };
+          description = "What no VM may go beyond, whoever asks.";
+        };
+        projectLimits = mkOption {
+          type = mapOf {
+            names = "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$";
+            values = types.SettingLimits;
+          };
+          default = { };
+          description = "More limits for the VMs of single projects. They are here and not in the projects, so whoever\nmay change a project cannot lift its limits, and a project that is deleted and made again\nstill has them. The project need not exist yet.";
+        };
+      };
+    };
     GrantSpec = submodule {
       options = {
         bind = mkOption {
@@ -688,6 +710,11 @@ let
           type = types.CapacityOverride;
           default = { };
           description = "Offers less than the machine has. Absent fields are detected.";
+        };
+        defaults = mkOption {
+          type = types.VmDefaults;
+          default = { };
+          description = "For new VMs on this node, before those of the fleet and after those of the project.";
         };
         guestApi = mkOption {
           type = bool;
@@ -985,6 +1012,15 @@ let
       "halted"
     ];
     ScopePath = strMatching "^/(|images|access|fleet|(projects|pools|storage|nodes|vms|images|volumes)/[a-z0-9_-]+)$";
+    SettingLimits = submodule {
+      options = {
+        vm = mkOption {
+          type = types.VmLimits;
+          default = { };
+          description = "The most that one VM may have.";
+        };
+      };
+    };
     Sha256 = strMatching "^[0-9a-f]{64}$";
     SignedToken = strMatching "^[A-Za-z0-9_-]+$";
     SignerId = strMatching "^[dtn]_[a-z2-7]{26}$";
@@ -1133,6 +1169,28 @@ let
         };
       };
     };
+    VmLimits = submodule {
+      options = {
+        diskGib = mkOption {
+          type = nullOr ints.unsigned;
+          default = null;
+          description = "For all disks of the VM together, volumes included.";
+        };
+        memoryMib = mkOption {
+          type = nullOr ints.unsigned;
+          default = null;
+        };
+        ttlSeconds = mkOption {
+          type = nullOr ints.unsigned;
+          default = null;
+          description = "Counted from when the VM is made. With this, every new VM needs an end.";
+        };
+        vcpus = mkOption {
+          type = nullOr (ints.between 0 65535);
+          default = null;
+        };
+      };
+    };
     VmRef = strMatching "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$";
     VmSpec = submodule {
       options = {
@@ -1257,6 +1315,7 @@ in
   fleetWide = [
     "acl"
     "devices"
+    "fleetSettings"
     "grants"
     "groups"
     "nodes"
@@ -1281,6 +1340,11 @@ in
         values = types.DeclaredKeyDeviceSpec;
       };
       default = { };
+    };
+    fleetSettings = mkOption {
+      type = nullOr types.FleetSettings;
+      default = null;
+      description = "All defaults and limits that the fleet has for its VMs, also for those of single projects.\nThey replace what somebody has set by hand, so a limit that is not in here is lifted.";
     };
     grants = mkOption {
       type = mapOf {
