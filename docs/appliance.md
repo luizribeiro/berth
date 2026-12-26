@@ -68,6 +68,13 @@ other disk**. None of this helps if the machine starts from the other disk, or i
 so late that the other one was the only one. So keep strangers away from the machine, and protect the
 settings of its firmware.
 
+The screen and the first serial port show the node's name, addresses and fleet, why a seed was
+refused, and the command with which an administrator from the seed logs in:
+
+```sh
+berth login --at ADDRESS --user alice --device-key laptop.pem --direct 192.0.2.10:7845
+```
+
 ## What is on the disk
 
 | Partition              | Size             | Content                                         |

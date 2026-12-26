@@ -69,12 +69,39 @@ in
         # So the search finds a door where there is one.
         t.assertIn("unit-backdoor", Path("${closure image}").read_text())
 
-    with subtest("without a seed the node is a fleet of its own"):
+    with subtest("without a seed the node is a fleet of its own and says so on the console"):
         boot(machine, new_disk("unclaimed"))
         machine.wait_for_unit(booted)
         machine.wait_for_unit("berthd.service")
+        machine.wait_for_console_text("nobody has claimed this node", timeout=timedelta(minutes=5))
         t.assertFalse(berth(machine, "fleet", "status")["claimed"])
         t.assertEqual("", machine.succeed("systemctl list-units --failed --plain --quiet"))
+
+    with subtest("the console says what is wrong with a seed, and a correct one still works"):
+        def apply(seed):
+            store = f"echo {shlex.quote(seed)} > /run/credstore/berth.seed"
+            machine.succeed("mkdir -p /run/credstore", store)
+            # systemd allows only so many attempts in a short time.
+            machine.execute("systemctl reset-failed berth-seed.service berthd.service")
+            machine.execute("systemctl restart berth-seed.service")
+            machine.execute("systemctl restart --no-block berthd.service")
+
+        for seed, answer in [
+            ("nodes = 1", "berth.seed is refused: line 1: unknown field .nodes."),
+            ("node.nome = 'attic'", "unknown field .nome."),
+        ]:
+            apply(seed)
+            machine.wait_for_console_text(answer, timeout=timedelta(minutes=5))
+        # A disk with the right label, but nothing that can be mounted.
+        machine.succeed(
+            "rm /run/credstore/berth.seed",
+            "ln -s ../../mapper/usr /dev/disk/by-label/BERTH-SEED",
+        )
+        machine.execute("systemctl restart berth-seed.service")
+        machine.succeed("journalctl --unit berth-seed --grep 'has no FAT file system'")
+        machine.succeed("rm /dev/disk/by-label/BERTH-SEED")
+        apply(Path("${seed}").read_text())
+        machine.wait_for_file("/var/lib/berth-os/claimed", timeout=timedelta(minutes=5))
         machine.shutdown()
 
     medium = Path(os.environ["TMPDIR"]) / "medium.img"

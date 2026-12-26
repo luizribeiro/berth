@@ -30,6 +30,7 @@ in
     ./disk.nix
     ./os-status.nix
     ./seed.nix
+    ./status.nix
   ];
 
   options.berth.appliance = {
