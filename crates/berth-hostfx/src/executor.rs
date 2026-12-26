@@ -16,6 +16,7 @@ use crate::{
     storage,
 };
 
+const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// Between two looks at a unit that is starting.
 const POLL: Duration = Duration::from_millis(200);
 
@@ -88,13 +89,13 @@ impl<U: UnitManager> Executor<U> {
         if proto != PROTO {
             return Err(refuse(
                 RefusalKind::Unsupported,
-                format!("protocol {proto} is not {PROTO}"),
+                format!("berth-privd {VERSION} speaks protocol {PROTO}, and berthd {proto}"),
             ));
         }
         Ok(HostReply::Hello {
             proto: PROTO,
             mode: self.paths.mode(),
-            version: env!("CARGO_PKG_VERSION").to_owned(),
+            version: VERSION.to_owned(),
         })
     }
 

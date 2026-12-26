@@ -3,9 +3,9 @@ use std::{
     os::unix::net::{UnixListener, UnixStream},
     sync::{
         Arc, Mutex, PoisonError,
-        atomic::{AtomicU64, AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use berth_hostfx::{Executor, UnitManager};
@@ -44,6 +44,9 @@ pub struct Limits {
     pub idle: Duration,
     /// berthd uses one. A second one appears when berthd was restarted.
     pub connections: usize,
+    /// How soon after its start the process may make room for the version that is installed. systemd
+    /// gives a socket up whose service starts too often.
+    pub settled: Duration,
 }
 
 impl Default for Limits {
@@ -51,6 +54,7 @@ impl Default for Limits {
         Self {
             idle: Duration::from_secs(60),
             connections: 8,
+            settled: Duration::from_secs(10),
         }
     }
 }
@@ -68,6 +72,8 @@ struct Shared<U: UnitManager> {
     limits: Limits,
     connections: AtomicUsize,
     requests: AtomicU64,
+    /// berthd speaks another protocol, so one of the two was updated and still runs the old version.
+    is_outdated: AtomicBool,
     log: Box<dyn Log>,
 }
 
@@ -93,16 +99,30 @@ impl<U: UnitManager + 'static> Server<U> {
                 limits,
                 connections: AtomicUsize::new(0),
                 requests: AtomicU64::new(0),
+                is_outdated: AtomicBool::new(false),
                 log,
             }),
         }
     }
 
-    /// Returns when nobody has needed it for a while.
+    /// Returns when nobody has needed it for a while, or when berthd needs another version. systemd
+    /// then starts the one that is installed for whoever connects next.
     pub fn serve(&self, listener: &UnixListener) -> io::Result<()> {
         let shared = &self.shared;
+        let start = Instant::now();
         loop {
             if wait_for(listener, shared.limits.idle)? {
+                if shared.is_outdated.load(Ordering::Acquire)
+                    && start.elapsed() >= shared.limits.settled
+                {
+                    shared.log.line(
+                        Level::Warning,
+                        "makes room for the version that is installed",
+                    );
+                    // The end of the process must not cut a request of another connection short.
+                    std::mem::forget(shared.turn.lock());
+                    return Ok(());
+                }
                 let (stream, _) = listener.accept()?;
                 shared.admit(stream)?;
             } else if shared.connections.load(Ordering::Acquire) == 0 {
@@ -232,6 +252,9 @@ impl<U: UnitManager + 'static> Shared<U> {
             self.executor.handle(request)
         };
         *greeted |= is_hello && result.is_ok();
+        if is_hello && result.is_err() {
+            self.is_outdated.store(true, Ordering::Release);
+        }
         result
     }
 }

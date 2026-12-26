@@ -56,6 +56,7 @@ struct Privd {
 const PATIENT: Limits = Limits {
     idle: PATIENCE,
     connections: 3,
+    settled: PATIENCE,
 };
 
 fn me() -> u32 {
@@ -221,6 +222,31 @@ fn nothing_happens_before_a_hello_of_the_right_version() {
     assert_eq!(client.refused(allocate.clone()), RefusalKind::Unsupported);
     client.call(CORE).unwrap();
     assert_eq!(client.call(allocate), Ok(HostReply::Uid(me())));
+}
+
+#[test]
+fn it_makes_room_for_the_installed_version_when_berthd_speaks_another_protocol() {
+    let settled = Duration::from_millis(300);
+    let start = Instant::now();
+    let privd = Privd::start(Half::Core, me(), Limits { settled, ..PATIENT });
+    let mut good = privd.greeted(CORE);
+    let refused = privd
+        .connect()
+        .call(CoreRequest::Hello { proto: PROTO + 1 });
+    let refusal = refused.unwrap_err();
+    assert_eq!(refusal.kind, RefusalKind::Unsupported);
+    let versions = format!("speaks protocol {PROTO}, and berthd {}", PROTO + 1);
+    assert!(refusal.message.contains(&versions), "{refusal}");
+    good.call(CoreRequest::UnitStates).unwrap();
+
+    // The one that finds nobody any more waits in the socket for the next process.
+    while !privd.thread.is_finished() {
+        assert!(start.elapsed() < PATIENCE);
+        UnixStream::connect(privd.socket()).ok();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(start.elapsed() >= settled);
+    privd.thread.join().unwrap().unwrap();
 }
 
 /// One request for each kind of refusal that the executor has, except a full disk.

@@ -141,6 +141,7 @@ fn a_launch_file_reads_back_unchanged() {
 fn version_2_stays_readable() {
     let bytes = include_bytes!("launch-v2.bin");
     assert_eq!(RenderedLaunch::from_bytes(bytes).unwrap(), launch());
+    assert_eq!(launch().to_bytes().unwrap(), bytes);
 }
 
 #[test]

@@ -116,12 +116,16 @@ impl Half {
         let (stream, result) = exchange(stream, &hello)
             .await
             .map_err(|error| self.lost(&error))?;
-        match result? {
-            HostReply::Hello { proto: PROTO, .. } => Ok(stream),
-            other => Err(HostRefusal::new(
-                RefusalKind::Unsupported,
-                format!("berth-privd is of another version: {other:?}"),
-            )),
+        match result {
+            Ok(HostReply::Hello { proto: PROTO, .. }) => Ok(stream),
+            Ok(HostReply::Hello { proto, version, .. }) => Err(another_version(&format!(
+                "berth-privd {version} speaks protocol {proto}, and berthd {PROTO}"
+            ))),
+            Err(refusal) if refusal.kind == RefusalKind::Unsupported => {
+                Err(another_version(&refusal.message))
+            }
+            Ok(_) => Err(another_version("berth-privd did not answer the hello")),
+            Err(refusal) => Err(refusal),
         }
     }
 
@@ -131,6 +135,16 @@ impl Half {
             format!("berth-privd at {}: {error}", self.socket.display()),
         )
     }
+}
+
+/// After an update, until both run the version that is installed. So it is as temporary as a
+/// berth-privd that cannot be reached, and no request may fail for good because of it.
+fn another_version(difference: &str) -> HostRefusal {
+    let message = format!(
+        "{difference}. An update has not reached both of them: run `systemctl restart \
+         berth-privd-core berth-privd-storage berthd`, which leaves the VMs running"
+    );
+    HostRefusal::new(RefusalKind::Io, message)
 }
 
 async fn exchange(mut stream: UnixStream, frame: &[u8]) -> io::Result<(UnixStream, HostResult)> {
@@ -252,6 +266,34 @@ mod tests {
             client.call(CoreRequest::UnitStates.into()).await.unwrap();
         }
         assert_eq!(connections.load(Ordering::Relaxed), 3);
+    }
+
+    #[tokio::test]
+    async fn a_server_of_another_version_is_a_problem_that_passes() {
+        let hello = HostReply::Hello {
+            proto: PROTO + 1,
+            mode: HostMode::System,
+            version: "9.0.0".into(),
+        };
+        let refusal = HostRefusal::new(RefusalKind::Unsupported, "berth-privd 9.0.0 speaks 2");
+        for answer in [Ok(hello), Err(refusal)] {
+            let root = tempfile::tempdir().unwrap();
+            let paths = paths(root.path());
+            let listener = UnixListener::bind(paths.privd_core_socket()).unwrap();
+            tokio::spawn(async move {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let frame = encode::<HostResult>(&answer).unwrap();
+                stream.write_all(&frame).await.unwrap();
+                stream.read_to_end(&mut Vec::new()).await.unwrap();
+            });
+            let client = PrivdClient::served_by(paths, me());
+            let asked = client.call(CoreRequest::UnitStates.into()).await;
+            let refusal = asked.unwrap_err();
+            assert_eq!(refusal.kind, RefusalKind::Io);
+            for part in ["9.0.0", "systemctl restart berth-privd-core"] {
+                assert!(refusal.message.contains(part), "{refusal}");
+            }
+        }
     }
 
     #[tokio::test]
