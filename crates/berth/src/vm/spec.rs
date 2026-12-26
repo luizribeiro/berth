@@ -13,7 +13,7 @@ use berth_spec::{
     CloudInitSpec, CpuModel, DiskSource, DiskSpec, ImageRef, NicSpec, PlacementTarget, PortForward,
     RunStrategy, VmSpec,
 };
-use berth_types::{GiB, MiB, Name, NetworkName, OnExpire, Reach};
+use berth_types::{AgentInstall, GiB, MiB, Name, NetworkName, OnExpire, Reach};
 use clap::ValueEnum;
 
 use crate::{
@@ -51,6 +51,11 @@ pub struct SpecOptions {
     /// A cloud-init file that is passed on as it is.
     #[arg(long, value_name = "FILE", conflicts_with_all = ["ssh_key", "user"])]
     user_data: Option<std::path::PathBuf>,
+    /// Whether the guest gets berth's agent when it boots first, for `vm exec` and `vm ssh`. If the
+    /// image has cloud-init, it does unless you, the project, the node or the fleet say `off`. A
+    /// system on a volume gets it only if you say `on`, and cloud-init then sets it up as a new one.
+    #[arg(long, value_enum)]
+    agent: Option<Switch>,
     /// `user` is what a VM gets unless you choose, and `--reach` says how far it gets there. `none`
     /// reaches nothing.
     #[arg(long)]
@@ -190,6 +195,15 @@ pub enum Switch {
     Off,
 }
 
+impl From<Switch> for AgentInstall {
+    fn from(switch: Switch) -> Self {
+        match switch {
+            Switch::On => Self::On,
+            Switch::Off => Self::Off,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
 pub enum RunStrategyOption {
     Always,
@@ -278,6 +292,7 @@ impl SpecOptions {
         if let Some(time) = self.stop_timeout {
             spec.stop.graceful_timeout_seconds = Some(time.as_secs().try_into()?);
         }
+        spec.agent.install = self.agent.map(Into::into).or(spec.agent.install);
         let protected = self.protected.map(|switch| switch == Switch::On);
         spec.protected = protected.or(spec.protected);
         let has_image = image.is_some();
@@ -295,7 +310,7 @@ impl SpecOptions {
         if self.user.is_some() || !self.ssh_key.is_empty() || self.user_data.is_some() {
             cloud_init(&mut spec, self.user, &self.ssh_key, self.user_data)?;
         }
-        if plain && has_image {
+        if plain && has_image && spec.has_system() {
             // An image takes the name of its VM from cloud-init, even if there is nothing else.
             spec.cloud_init.get_or_insert_default();
         }
@@ -476,6 +491,23 @@ mod tests {
         // A name here would stay when the VM is copied.
         assert_eq!(json["cloudInit"]["hostname"], json!(null));
         assert!(json["cloudInit"].is_object());
+    }
+
+    #[test]
+    fn an_installer_gets_no_data_that_it_may_take_for_answers() {
+        let args = ["--disk", "system=20G", "--boot", "root,system"];
+        assert_eq!(spec(Some("debian-13-netinst"), &args).cloud_init, None);
+        let args = [&args[..], &["--user", "ana"]].concat();
+        let asked = spec(Some("debian-13-netinst"), &args).cloud_init;
+        assert_eq!(asked.unwrap().user, Some("ana".parse().unwrap()));
+    }
+
+    #[test]
+    fn whoever_says_nothing_about_the_agent_leaves_it_to_others() {
+        let install = |args: &[&str]| spec(None, args).agent.install;
+        assert_eq!(install(&[]), None);
+        assert_eq!(install(&["--agent", "off"]), Some(AgentInstall::Off));
+        assert_eq!(install(&["--agent", "on"]), Some(AgentInstall::On));
     }
 
     #[test]
