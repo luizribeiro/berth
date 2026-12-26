@@ -405,6 +405,14 @@ in
         # Somebody stopped it, so it stays down although it is the first in order.
         assert prop(four.unit, "ActiveState") == "inactive"
 
+    with subtest("a weight counts for a VM that runs"):
+        before = one.run()
+        host.succeed(berth("vm", "set", "one", "--cpu-weight", "200"), timeout=300)
+        assert [prop(unit, "CPUWeight") for unit in one.units] == ["200"] * 3
+        kinds = [condition["kind"] for condition in show("one")["status"]["conditions"]]
+        assert "cpuWeight" not in kinds, kinds
+        assert one.run() == before
+
     with subtest("an upgrade leaves VMs and their programs alone"):
         before, old = one.run(), one.program()
         old_daemon = prop("berthd.service", "ExecStart")
