@@ -32,7 +32,8 @@ enum Command {
 
 #[derive(Debug, clap::Args)]
 struct Source {
-    /// A JSON file that declares objects, or `-`.
+    /// A JSON file that declares objects, or `-`. The README of berth has an example, and
+    /// crates/berth-api/schema/manifest.json in its source names every field.
     #[arg(long, short)]
     file: PathBuf,
     /// Whose objects these are. Objects of another manager are left alone.

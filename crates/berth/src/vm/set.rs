@@ -56,7 +56,7 @@ pub struct Set {
     #[arg(long, value_name = "CAPABILITY", value_parser = parse::capability())]
     require_capability: Vec<CapKey>,
     /// Anything else: a JSON file with the part of the spec that changes, or `-`. A null removes
-    /// what it names.
+    /// what it names. `berth -o json vm show` prints the whole spec.
     #[arg(long, short, value_name = "FILE")]
     file: Option<std::path::PathBuf>,
     #[command(flatten)]

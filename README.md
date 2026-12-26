@@ -193,6 +193,62 @@ of its own:
 It can also declare VMs, networks, disks and who may do what. A switch makes them,
 next to what you make with `berth`: see [Declaring objects in Nix](docs/nix.md).
 
+## Objects in a file
+
+Without NixOS, a JSON file can declare the same objects:
+
+```json
+{
+  "images": {
+    "debian-13": {
+      "source": { "url": "https://cloud.debian.org/images/cloud/trixie/20261217-2695/debian-13-genericcloud-amd64-20261217-2695.qcow2" },
+      "sha256": "439392024a2d372cd83d32f115196f3eec70436ae98a5d3adbf3f9232b1b4369",
+      "format": "qcow2"
+    }
+  },
+  "vms": {
+    "web": {
+      "spec": {
+        "cpu": { "vcpus": 2 },
+        "memory": { "mib": 2048 },
+        "disks": { "root": { "source": { "image": "debian-13" }, "size": 10 } },
+        "nics": { "lan": { "forwards": { "ssh": { "hostPort": 2222, "guestPort": 22 } } } },
+        "cloudInit": { "user": "me", "sshAuthorizedKeys": ["ssh-ed25519 AAAA..."] }
+      }
+    }
+  }
+}
+```
+
+```sh
+berth apply diff --file lab.json     # what it would change
+berth apply --file lab.json
+```
+
+A later run changes what is different in the file by then. Changing such an object by hand
+needs `--force`. A VM or a volume that leaves the file stays, unless you say `--prune`; see
+[what happens then](docs/nix.md#removing-an-entry).
+
+[The schema of the file](crates/berth-api/schema/manifest.json) names every field, and an
+editor can check the file with it. The spec of a VM in it is also what
+`berth vm create --file` takes, and `berth vm set --file` takes a part of one.
+
+## Disks in another place
+
+berth keeps images and disks in its own state directory. For a pool on another disk, name a
+directory above it in the `node.toml` of the node, which `berthd` reads when it starts. For
+your own berthd that is `~/.local/state/berth/default/node.toml`, and on NixOS it is
+`services.berth.node.storageRoots`:
+
+```toml
+storageRoots = ["/srv/vms"]
+```
+
+```sh
+berth storage set fast --path /srv/vms/fast
+berth volume set data --storage fast --size 100G
+```
+
 ## On a machine of its own
 
 The appliance is an image for a disk: a whole operating system that does nothing but
@@ -310,8 +366,9 @@ She then says with `--project lab` where her VMs are. `berth access effective /p
 ## What does not work yet
 
 These do not exist yet: networks between VMs, so a VM reaches another one of the
-same machine only with `--reach all` and through a forwarded port; guests without
-UEFI; snapshots, backups and migration; graphical consoles; passing devices through;
+same machine only with `--reach all`, and through a port that is forwarded on an
+address of the machine's network, such as `--forward 192.0.2.10:8080:80`, where
+everybody in that network reaches it; guests without UEFI; snapshots, backups and migration; graphical consoles; passing devices through;
 backends other than QEMU; and the web UI.
 
 ## Planned platforms

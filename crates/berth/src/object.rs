@@ -117,7 +117,7 @@ impl Write {
 #[derive(Clone, Debug, Default, clap::Args)]
 pub struct SpecFile {
     /// Take the whole spec from a JSON file, or from standard input for `-`. Other options win
-    /// over it.
+    /// over it. It looks like the `spec` that `-o json` prints of an object.
     #[arg(long, short)]
     pub file: Option<PathBuf>,
 }
