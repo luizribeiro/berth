@@ -19,7 +19,7 @@ use berth_api::{
     Applied, AuditRecord, CloneVm, CreateVm, Image, ImageSpec, ImageState, ImageStatus, Kind,
     LeaseReply, LeaseRequest, Metadata, OpState, Operation, PatchVm, Problem, ProblemCode,
     PutRequest, Quota, SelfInfo, SelfMetadata, SettleRequest, StoragePool, StoragePoolSpec,
-    UnleaseRequest, Vm, VmCreated, Volume, VolumeSpec, VolumeStatus, find,
+    StoragePoolStatus, UnleaseRequest, Vm, VmCreated, Volume, VolumeSpec, VolumeStatus, find,
 };
 use berth_auth::{
     AccessRequest, AuthContext, BodyDigest, ChannelPrincipal, Demand, Lease, MAX_PROOF_LIFETIME,
@@ -413,6 +413,7 @@ impl World {
                 volumes: Mutex::default(),
                 bases: Mutex::default(),
                 unkeepable: Mutex::default(),
+                pools: Mutex::default(),
             }),
             host,
             store: Store::in_memory().unwrap(),
@@ -885,6 +886,7 @@ pub struct Storage {
     bases: Mutex<BTreeMap<VolumeId, VolumeBase>>,
     /// A volume that cannot be recorded.
     pub unkeepable: Mutex<Option<Name>>,
+    pools: Mutex<Vec<StoragePool>>,
 }
 
 impl Storage {
@@ -900,6 +902,28 @@ impl Storage {
         };
         self.images.lock().unwrap().insert(name(called), facts);
         digest
+    }
+
+    pub async fn add_pool(&self, called: &str) -> PoolId {
+        let pool = PoolId(name(called));
+        let make = StorageRequest::PutPool {
+            pool: pool.clone(),
+            path: None,
+        };
+        self.host.call(make.into()).await.unwrap();
+        self.pools.lock().unwrap().push(StoragePool {
+            kind: Kind::StoragePool,
+            metadata: metadata(called.to_owned(), name(called), None),
+            spec: StoragePoolSpec::default(),
+            status: StoragePoolStatus {
+                node: self.node,
+                total: 0,
+                used: 0,
+                free: 0,
+                problem: None,
+            },
+        });
+        pool
     }
 
     async fn add_volume(&self, called: &str, project: UniqueName, size: u64) -> VolumeId {
@@ -1140,7 +1164,7 @@ impl StorageService for Storage {
     }
 
     async fn pools(&self, _principal: &Principal) -> Result<Vec<StoragePool>, Problem> {
-        Ok(Vec::new())
+        Ok(self.pools.lock().unwrap().clone())
     }
 
     async fn pool(&self, _permit: &Permit) -> Result<StoragePool, Problem> {

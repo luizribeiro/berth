@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use berth_api::{AskProject, ProjectStep, StoragePool, StoragePoolSpec, Volume, VolumeSpec};
 use berth_service::projects::{ProjectsAfterJoin, close_project};
 use berth_types::{GiB, VolumeRef};
@@ -272,6 +274,23 @@ async fn the_default_pool_is_always_there() {
     assert_eq!(pools[0].metadata, labelled.metadata);
     let stale = put().await.unwrap_err();
     assert_eq!(stale.code, ProblemCode::PreconditionFailed);
+}
+
+#[tokio::test]
+async fn a_pool_on_a_broken_disk_says_so_and_hides_no_other() {
+    let node = Fixture::new().await;
+    node.put_pool("attic", None).await.unwrap();
+    let place = node.directory.path().join("berth/test/pools/attic");
+    std::fs::remove_dir_all(&place).unwrap();
+    // Every access fails, as it does with an I/O error.
+    std::os::unix::fs::symlink(&place, &place).unwrap();
+    let pools = node.service.pools(&user(0)).await.unwrap();
+    let problems = pools.iter().map(|pool| {
+        let problem = pool.status.problem.as_deref().unwrap_or_default();
+        (pool.metadata.name.as_str(), problem.contains("attic"))
+    });
+    let problems: BTreeMap<_, _> = problems.collect();
+    assert_eq!(problems, [("attic", true), ("default", false)].into());
 }
 
 #[tokio::test]

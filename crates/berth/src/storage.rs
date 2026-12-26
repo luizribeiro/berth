@@ -1,6 +1,6 @@
 use berth_api::{
-    ListQuery, PoolPath, ProjectQuery, PutRequest, StoragePool, StoragePoolSpec, StoragePoolStatus,
-    ops,
+    ListQuery, NoBody, NoPath, PoolPath, ProjectQuery, PutRequest, StoragePool, StoragePoolSpec,
+    StoragePoolStatus, ops,
 };
 use berth_types::Name;
 
@@ -50,11 +50,13 @@ impl Row for StoragePool {
     const HEADER: &'static [&'static str] = &["NAME", "FREE", "USED", "TOTAL", "PATH", "NODE"];
 
     fn cells(&self) -> Vec<String> {
+        let is_known = self.status.problem.is_none();
+        let size = |bytes| output::maybe(is_known.then(|| output::bytes(bytes)).as_ref());
         vec![
             self.metadata.name.to_string(),
-            output::bytes(self.status.free),
-            output::bytes(self.status.used),
-            output::bytes(self.status.total),
+            size(self.status.free),
+            size(self.status.used),
+            size(self.status.total),
             output::maybe(self.spec.path.as_ref()),
             self.status.node.to_string(),
         ]
@@ -63,7 +65,21 @@ impl Row for StoragePool {
 
 pub async fn run(app: &App, command: Command) -> anyhow::Result<()> {
     match command {
-        Command::List => POOLS.list(app, ListQuery::default()).await,
+        Command::List => {
+            let client = app.client().await?;
+            let pools = client.call(&POOLS.list, NoPath {}, ListQuery::default(), NoBody);
+            let pools = pools.await?;
+            output::list(&pools, app.format())?;
+            for pool in &pools.items {
+                if let Some(problem) = &pool.status.problem {
+                    let name = &pool.metadata.name;
+                    output::warn(format!(
+                        "nobody can use the storage pool {name} now: {problem}"
+                    ));
+                }
+            }
+            Ok(())
+        }
         Command::Show { pool } => POOLS.show(app, PoolPath { pool }, None).await,
         Command::Set {
             pool,

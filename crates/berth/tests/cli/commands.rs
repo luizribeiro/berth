@@ -821,6 +821,24 @@ async fn whoever_takes_a_disk_out_of_a_vm_hears_where_it_is() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_pool_that_nobody_can_use_is_listed_with_the_reason() {
+    let node = Node::start(|_| {
+        let whole = replies::object("storage").unwrap();
+        let mut broken = whole.clone();
+        broken["metadata"]["name"] = "attic".into();
+        broken["status"]["problem"] = "input/output error".into();
+        ok(&json!({ "items": [broken, whole], "unreachable": [] }))
+    });
+    let output = node.berth(&["storage", "list"]).await;
+    assert!(output.status.success());
+    let table = String::from_utf8(output.stdout).unwrap();
+    let row = table.lines().find(|line| line.starts_with("attic"));
+    assert!(!row.unwrap().contains(" B "), "{table}");
+    let said = String::from_utf8(output.stderr).unwrap();
+    assert!(said.contains("attic now: input/output error"), "{said}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn whoever_changes_how_far_a_guest_gets_names_no_interface() {
     let node = Node::start(everything);
     node.ok(&["vm", "set", "web", "--reach", "all"]).await;

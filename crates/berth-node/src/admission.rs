@@ -333,9 +333,13 @@ impl Node {
         let pools = self.storage().await?;
         for (pool, size) in wanted {
             let reason = match pools.get(&pool) {
-                Some(free) if *free >= size => continue,
-                Some(free) => {
+                Some(Ok(free)) if *free >= size => continue,
+                Some(Ok(free)) => {
                     format!("{free} GiB are free in the storage pool {pool}, and {size} are needed")
+                }
+                Some(Err(problem)) => {
+                    let why = &problem.detail;
+                    format!("the storage pool {pool} cannot be used now: {why}")
                 }
                 None => format!("there is no storage pool {pool}"),
             };
@@ -611,7 +615,10 @@ pub fn store_new(
 #[async_trait]
 impl Admission for Handle {
     async fn advert(&self) -> Result<Signed<NodeAdvert>, Problem> {
-        let mut storage = self.storage().await?;
+        let storage = self.storage().await?.into_iter();
+        let mut storage: BTreeMap<_, _> = storage
+            .filter_map(|(name, free)| Some((name, free.ok()?)))
+            .collect();
         let image_names = self.local_images().await;
         let fleet = self.fleet()?;
         let now = self.deps.clock.now();

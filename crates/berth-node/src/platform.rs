@@ -329,8 +329,9 @@ impl Node {
         Ok(())
     }
 
-    /// The pools with what is really free in them, whatever the VMs were promised.
-    pub async fn storage(&self) -> Result<BTreeMap<Name, GiB>, Problem> {
+    /// The pools with what is really free in them, whatever the VMs were promised. A disk that is
+    /// broken keeps no VM from the others. It is the host that does not answer if none can be used.
+    pub async fn storage(&self) -> Result<BTreeMap<Name, Result<GiB, Problem>>, Problem> {
         let pools = match self.deps.late.storage() {
             Ok(storage) => storage.pools(&self.itself()).await,
             Err(problem) => Err(problem),
@@ -342,8 +343,13 @@ impl Node {
         let names: BTreeSet<_> = names.chain([Name::default_storage()]).collect();
         let mut storage = BTreeMap::new();
         for name in names {
-            let (_, free) = usage(&self.deps, &name).await?;
-            storage.insert(name, free);
+            let usage = usage(&self.deps, &name).await;
+            storage.insert(name, usage.map(|(_, free)| free));
+        }
+        if storage.values().all(Result::is_err)
+            && let Some((_, Err(problem))) = storage.pop_first()
+        {
+            return Err(problem);
         }
         Ok(storage)
     }

@@ -18,7 +18,8 @@ use berth_fleet_core::ReserveReply;
 use berth_host::HostEffects as _;
 use berth_hostfx::{UnitKind, UnitManager as _};
 use berth_privd_proto::{
-    ActiveState, CoreRequest, HostRefusal, HostRequest, RefusalKind, RenderedLaunch, UnitVerb,
+    ActiveState, CoreRequest, HostRefusal, HostRequest, RefusalKind, RenderedLaunch,
+    StorageRequest, UnitVerb, VolumeOp,
 };
 use berth_service::{
     Clock as _, DeleteOptions, PowerOptions, PowerVerb, StorageService as _, StreamRequest,
@@ -1822,6 +1823,50 @@ async fn disks_can_outlive_their_vm() {
     assert!(resources.contains(&image.to_string()), "{resources}");
     node.delete(rescue).await;
     assert_eq!(world.leftovers().len(), 4, "{:?}", world.leftovers());
+}
+
+#[tokio::test]
+async fn a_broken_disk_keeps_no_vm_from_the_other_pools() {
+    let world = World::new();
+    let node = world.boot().await;
+    let broken = world.storage.add_pool("attic").await;
+    world.storage.add_pool("shed").await;
+    let volumes = world.host.paths().volumes(&broken);
+    let place = volumes.parent().unwrap();
+    std::fs::remove_dir_all(place).unwrap();
+    // Every access fails, as it does with an I/O error.
+    std::os::unix::fs::symlink(place, place).unwrap();
+
+    let on = |pool: &str| {
+        let disk = json!({ "source": "blank", "size": 1, "storage": pool });
+        json!({ "disks": { "root": disk } })
+    };
+    node.create("web", on("shed")).await;
+    let body = create("db", on("attic"));
+    let refused = node.reserve(node.new_id(), &body).await.unwrap();
+    let ReserveReply::Refuse(refusal) = refused else {
+        panic!("{refused:?}");
+    };
+    let why = "the storage pool attic cannot be used now: ";
+    assert!(refusal.reason.starts_with(why), "{refusal:?}");
+
+    // Of a node that does not hear from its host, nobody may learn that it has no pools.
+    for _ in 0..3 {
+        let is_usage = |request: &HostRequest| {
+            matches!(
+                request,
+                HostRequest::Storage(StorageRequest::Volume(VolumeOp::Usage { .. }))
+            )
+        };
+        let lost = HostRefusal::new(RefusalKind::Io, "nobody answers");
+        world.host.fake.refuse_next(is_usage, lost);
+    }
+    let unknown = node.admission.advert().await.unwrap_err();
+    assert_eq!(unknown.detail, "nobody answers");
+    let advert = node.admission.advert().await.unwrap();
+    let facts = advert.peek_unverified().unwrap().facts().unwrap();
+    let pools: Vec<_> = facts.storage.keys().map(|pool| pool.as_str()).collect();
+    assert_eq!(pools, ["default", "shed"]);
 }
 
 /// Every volume with the VM that has it.

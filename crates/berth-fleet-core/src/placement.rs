@@ -352,7 +352,7 @@ fn shortages(requirements: &Requirements, facts: &AdvertFacts) -> Vec<String> {
                 let what = format!("GiB in the storage pool {pool}");
                 short(&what, needed.0, there.free.0)
             }
-            None => Some(format!("has no storage pool {pool}")),
+            None => Some(format!("has no storage pool {pool} that works")),
         },
     ));
     reasons.into_iter().flatten().collect()
@@ -629,7 +629,10 @@ mod tests {
                 |a| a.storage = pool(9),
                 "needs 10 GiB in the storage pool default and has 9 free",
             ),
-            (|a| a.storage.clear(), "has no storage pool default"),
+            (
+                |a| a.storage.clear(),
+                "has no storage pool default that works",
+            ),
             (
                 |a| {
                     a.offers[0].caps.remove(&Cap::StableMac);

@@ -103,21 +103,30 @@ impl Storage {
 
     async fn pool_view(&self, stored: &Versioned<PoolRow>) -> Result<StoragePool, Problem> {
         let pool = PoolId(stored.record.name.clone());
-        let usage = self.ask(VolumeOp::Usage { pool }).await?;
-        let HostReply::Volume(VolumeReply::Usage { total, used, free }) = usage else {
-            return Err(internal("the host answered another question"));
-        };
-        let status = StoragePoolStatus {
-            node: self.deps.node.id,
-            total,
-            used,
-            free,
-        };
+        let mut status = self.unknown_status();
+        match self.ask(VolumeOp::Usage { pool }).await {
+            Ok(HostReply::Volume(VolumeReply::Usage { total, used, free })) => {
+                (status.total, status.used, status.free) = (total, used, free);
+            }
+            Ok(_) => return Err(internal("the host answered another question")),
+            // One that cannot be read, such as a broken disk, hides no other pool.
+            Err(problem) => status.problem = Some(problem.detail),
+        }
         Ok(objects::resource(
             stored,
             stored.record.spec.clone(),
             status,
         ))
+    }
+
+    fn unknown_status(&self) -> StoragePoolStatus {
+        StoragePoolStatus {
+            node: self.deps.node.id,
+            total: 0,
+            used: 0,
+            free: 0,
+            problem: None,
+        }
     }
 
     pub async fn pool_target(&self, pool: &Name) -> Result<Target, Problem> {
@@ -180,12 +189,7 @@ impl Storage {
         let object = if !unmade {
             self.pool_view(&object).await?
         } else {
-            let status = StoragePoolStatus {
-                node: self.deps.node.id,
-                total: 0,
-                used: 0,
-                free: 0,
-            };
+            let status = self.unknown_status();
             objects::resource(&object, object.record.spec.clone(), status)
         };
         Ok(Applied { changed, object })

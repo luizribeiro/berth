@@ -134,7 +134,7 @@ fn plan() -> Value {
 }
 
 /// The object that `get`, `put` and `list` of a kind return.
-fn object(kind: &str) -> Option<Value> {
+pub fn object(kind: &str) -> Option<Value> {
     let none = json!({});
     Some(match kind {
         "vm" => vm(),

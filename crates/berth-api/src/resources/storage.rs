@@ -78,7 +78,7 @@ pub struct StoragePoolSpec {
     pub path: Option<String>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct StoragePoolStatus {
     pub node: NodeId,
@@ -88,4 +88,8 @@ pub struct StoragePoolStatus {
     pub used: u64,
     /// In bytes.
     pub free: u64,
+    /// Why nobody can use the pool now, for example because its disk is not mounted. Nobody knows
+    /// then what is in it, and the numbers are 0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub problem: Option<String>,
 }
