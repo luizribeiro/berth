@@ -56,6 +56,7 @@ open_enum!(ImageState);
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct VolumeSpec {
+    /// In GiB. It can only grow, also while a VM uses the volume.
     pub size: GiB,
     #[serde(default = "Name::default_storage")]
     pub storage: Name,

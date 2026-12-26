@@ -8,7 +8,7 @@ use berth_api::{
 use berth_auth::{Permit, Principal, Signed, Target};
 use berth_fleet_core::VmRecord;
 use berth_store::{StoreError, Tx};
-use berth_types::{ExecRequest, Millis, Name, OperationId, VmId, VmRef};
+use berth_types::{ExecRequest, GiB, Millis, Name, OperationId, VmId, VmRef, VolumeId};
 use bytes::Bytes;
 use tokio::sync::mpsc;
 
@@ -79,6 +79,14 @@ pub struct VmStream {
     pub forward: Option<SocketAddrV4>,
 }
 
+/// A volume of the storage service that is about to become larger.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Growth {
+    pub volume: VolumeId,
+    pub size: GiB,
+    pub is_on_image: bool,
+}
+
 /// The VMs of this node.
 #[async_trait]
 pub trait VmService: Send + Sync {
@@ -128,6 +136,9 @@ pub trait VmService: Send + Sync {
         seen: &str,
     ) -> Result<VmCreated, Problem>;
     async fn stream(&self, permit: &Permit, request: StreamRequest) -> Result<VmStream, Problem>;
+    /// Lets the VM that uses the volume have it in its new size. Without one, this only says whether
+    /// the VMs of this node could ever. The caller has authorized the growth.
+    async fn grow_volume(&self, growth: Growth, dry_run: bool) -> Result<(), Problem>;
 
     /// Every operation. The caller authorizes each item.
     async fn operations(&self, principal: &Principal) -> Result<Vec<Operation>, Problem>;

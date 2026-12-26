@@ -23,7 +23,7 @@ use berth_host::FakeEffects;
 use berth_hostfx::{Env, Paths};
 use berth_privd_proto::{HostMode, HostRefusal, HostRequest, PoolId, RefusalKind, StorageRequest};
 use berth_service::{
-    Backend, Clock, Deps, ImageContent, Late, NodeConfig, NodeIdentity, StorageService,
+    Backend, Clock, Deps, Growth, ImageContent, Late, NodeConfig, NodeIdentity, StorageService,
     WriteOptions, projects::project_named,
 };
 use berth_spec::{Asker, GuestIdentity, VmSpec, mint, resolve};
@@ -83,6 +83,17 @@ struct TestWorld {
     policy: Arc<Mutex<Policy>>,
     settings: Arc<Mutex<ImageSettings>>,
     peer: Arc<Mutex<Option<Peer>>>,
+    /// What the VMs heard of volumes that became larger. Those that are busy refuse it.
+    growths: Arc<Mutex<Vec<Growth>>>,
+    are_busy: Arc<Mutex<bool>>,
+    records: Arc<Mutex<Option<Records>>>,
+}
+
+/// Where a VM that uses a volume writes down that it grew.
+#[derive(Clone)]
+struct Records {
+    store: Store,
+    storage: Arc<Storage>,
 }
 
 /// Another node that has images.
@@ -132,6 +143,23 @@ impl World for TestWorld {
 
     async fn all_vms(&self) -> Result<Vec<Vm>, Problem> {
         self.vms().await
+    }
+
+    async fn grow_volume(&self, growth: Growth, dry_run: bool) -> Result<(), Problem> {
+        if *lock(&self.are_busy) {
+            return Err(Problem::new(ProblemCode::Locked, "the VM is busy"));
+        }
+        if !dry_run {
+            lock(&self.growths).push(growth);
+        }
+        let records = lock(&self.records).clone().filter(|_| !dry_run);
+        if let Some(Records { store, storage }) = records {
+            let Growth { volume, size, .. } = growth;
+            store
+                .write(move |tx| storage.has_grown(tx, volume, size))
+                .await?;
+        }
+        Ok(())
     }
 
     fn privileges(&self, who: &Principal, target: &Target) -> Result<PrivilegeSet, Problem> {

@@ -5,7 +5,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use berth_api::{ImageSettings, Problem, Vm};
 use berth_auth::{Policy, Principal, Privilege, PrivilegeSet, Target, effective_on};
-use berth_service::{Deps, ImageContent, projects::hear_of_project};
+use berth_service::{Deps, Growth, ImageContent, projects::hear_of_project};
 use berth_types::{Name, NodeId, Sha256};
 
 #[async_trait]
@@ -14,6 +14,8 @@ pub trait World: Send + Sync {
     async fn vms(&self) -> Result<Vec<Vm>, Problem>;
     /// Fails if the node cannot read one of its VMs, because that one may use anything.
     async fn all_vms(&self) -> Result<Vec<Vm>, Problem>;
+    /// Lets the VM that uses a volume have it in its new size.
+    async fn grow_volume(&self, growth: Growth, dry_run: bool) -> Result<(), Problem>;
     fn privileges(&self, who: &Principal, target: &Target) -> Result<PrivilegeSet, Problem>;
     fn pool_target(&self, pool: Name) -> Result<Target, Problem>;
     fn policy(&self) -> Result<Arc<Policy>, Problem>;
@@ -46,6 +48,10 @@ impl World for Services {
     async fn all_vms(&self) -> Result<Vec<Vm>, Problem> {
         self.0.late.vms()?.records().await?;
         self.vms().await
+    }
+
+    async fn grow_volume(&self, growth: Growth, dry_run: bool) -> Result<(), Problem> {
+        self.0.late.vms()?.grow_volume(growth, dry_run).await
     }
 
     fn privileges(&self, who: &Principal, target: &Target) -> Result<PrivilegeSet, Problem> {

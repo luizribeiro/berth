@@ -15,9 +15,9 @@ use serde::{Deserialize, Deserializer, Serialize, de::Error as _};
 use serde_json::Value;
 
 use crate::{
-    AgentSpec, AutostartSpec, CpuModel, CpuSpec, FieldError, MemorySpec, NicSpec, PlacementSpec,
-    RunStrategy, StopSpec, VmSize, VmSpec, code, grown_over_limit, limits::who_forbids, merge,
-    strictest, validate,
+    AgentSpec, AutostartSpec, CpuModel, CpuSpec, DiskSource, FieldError, MemorySpec, NicSpec,
+    PlacementSpec, RunStrategy, StopSpec, VmSize, VmSpec, code, grown_over_limit,
+    limits::who_forbids, merge, strictest, validate,
 };
 
 /// What a VM gets if nobody says anything.
@@ -234,6 +234,14 @@ impl CompleteSpec {
     /// A disk has no default that depends on the others, so changing them leaves a spec complete.
     pub fn disks_mut(&mut self) -> &mut BTreeMap<Name, crate::DiskSpec> {
         &mut self.0.disks
+    }
+
+    /// The size of a volume that the spec only names is the volume's own.
+    pub fn grow_disk(&mut self, name: &Name, size: GiB) {
+        let disk = self.0.disks.get_mut(name);
+        if let Some(disk) = disk.filter(|disk| !matches!(disk.source, DiskSource::Volume(_))) {
+            disk.size = disk.size.max(Some(size));
+        }
     }
 
     /// Nothing in it has a default.

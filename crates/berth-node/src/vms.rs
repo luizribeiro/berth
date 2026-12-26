@@ -10,7 +10,7 @@ use berth_caps::Cap;
 use berth_fleet_core::VmRecord;
 use berth_ops::{Define, VmOp};
 use berth_service::{
-    About, DeleteOptions, PowerOptions, PowerVerb, StreamRequest, VmService, VmStream,
+    About, DeleteOptions, Growth, PowerOptions, PowerVerb, StreamRequest, VmService, VmStream,
     WriteOptions, projects::ProjectsAfterJoin, settings,
 };
 use berth_spec::{RunStrategy, SpecChange};
@@ -411,6 +411,10 @@ impl VmService for Handle {
     async fn stream(&self, permit: &Permit, request: StreamRequest) -> Result<VmStream, Problem> {
         permit.require(request.op())?;
         self.open(permit.vm_id()?, request).await
+    }
+
+    async fn grow_volume(&self, growth: Growth, dry_run: bool) -> Result<(), Problem> {
+        self.0.grow_volume(growth, dry_run).await
     }
 
     async fn operations(&self, _principal: &Principal) -> Result<Vec<Operation>, Problem> {

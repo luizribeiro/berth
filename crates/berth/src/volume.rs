@@ -35,7 +35,8 @@ pub enum Command {
     Set {
         #[command(flatten)]
         which: Which,
-        /// For example 20G. Only for a new volume: the size of one cannot change yet.
+        /// For example 20G. A volume that exists grows to that, also under a VM that runs. Nothing
+        /// makes it smaller. A volume on an image needs a writable start if it grew while detached.
         #[arg(long, value_parser = parse::disk)]
         size: Option<GiB>,
         /// The storage pool that holds it.

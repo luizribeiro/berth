@@ -18,9 +18,9 @@ use berth_api::{
 use berth_auth::{Demand, Lease, Permit, Principal, Signed, Target, WorkloadId};
 use berth_fleet_core::{ImageFacts, VmRecord};
 use berth_service::{
-    BoxRead, DeleteOptions, GuestRefusals, ImageContent, ImageSource, ImportImage, PowerOptions,
-    PowerVerb, StorageService, StreamRequest, VmService, VmStream, WorkloadService, WriteOptions,
-    projects::ProjectsAfterJoin,
+    BoxRead, DeleteOptions, Growth, GuestRefusals, ImageContent, ImageSource, ImportImage,
+    PowerOptions, PowerVerb, StorageService, StreamRequest, VmService, VmStream, WorkloadService,
+    WriteOptions, projects::ProjectsAfterJoin,
 };
 use berth_spec::{CloudInitSpec, GuestIdentity, ImageRef};
 use berth_store::{StoreError, Tx};
@@ -249,6 +249,10 @@ impl VmService for Echo {
             output,
             forward,
         })
+    }
+
+    async fn grow_volume(&self, growth: Growth, dry_run: bool) -> Result<(), Problem> {
+        self.vms.grow_volume(growth, dry_run).await
     }
 
     async fn operations(&self, principal: &Principal) -> Result<Vec<Operation>, Problem> {

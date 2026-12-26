@@ -1,6 +1,8 @@
 use std::collections::BTreeMap;
 
-use berth_api::{AskProject, ProjectStep, StoragePool, StoragePoolSpec, Volume, VolumeSpec};
+use berth_api::{
+    Applied, AskProject, ProjectStep, StoragePool, StoragePoolSpec, Volume, VolumeSpec,
+};
 use berth_service::projects::{ProjectsAfterJoin, close_project};
 use berth_store::{Expect, Record, Tx};
 use berth_types::{GiB, VolumeId, VolumeRef};
@@ -29,6 +31,28 @@ impl Fixture {
         };
         let options = WriteOptions::default();
         Ok(self.service.put_volume(&permit, put, options).await?.object)
+    }
+
+    async fn put_known(
+        &self,
+        known: &Volume,
+        size: u64,
+        dry_run: bool,
+    ) -> Result<Applied<Volume>, Problem> {
+        let permit = self.volume_permit("volume.put", known.metadata.name.as_str());
+        let put = PutRequest {
+            labels: known.metadata.labels.clone(),
+            spec: VolumeSpec {
+                size: GiB(size),
+                ..known.spec.clone()
+            },
+        };
+        let options = WriteOptions {
+            if_match: Some(known.metadata.resource_version.clone()),
+            dry_run,
+            ..WriteOptions::default()
+        };
+        (self.service.put_volume(&permit.await, put, options)).await
     }
 
     pub(super) async fn delete_volume(&self, volume: &str) -> Result<(), Problem> {
@@ -75,7 +99,7 @@ impl Fixture {
 }
 
 #[tokio::test]
-async fn a_volume_stays_as_it_was_made() {
+async fn a_volume_is_what_was_asked_for() {
     let node = Fixture::new().await;
     let volume = node.put_volume("data", 5).await.unwrap();
     assert_eq!(volume.metadata.project, Some(name("lab")));
@@ -85,8 +109,8 @@ async fn a_volume_stays_as_it_was_made() {
 
     let again = node.put_volume("data", 5).await.unwrap();
     assert_eq!(again, volume);
-    let grown = node.put_volume("data", 6).await.unwrap_err();
-    assert_eq!(grown.fields[0].path, "size");
+    let smaller = node.put_volume("data", 4).await.unwrap_err();
+    assert_eq!(smaller.fields[0].path, "size");
 
     let by_id = node.volume_permit("volume.get", &volume.metadata.id).await;
     assert_eq!(by_id.target().own.to_string(), "/volumes/data");
@@ -135,6 +159,74 @@ async fn a_volume_remembers_what_its_system_knows() {
     let known = node.service.remembered(id).await;
     node.put_volume("system", 5).await.unwrap();
     assert_eq!(node.service.remembered(id).await, known);
+}
+
+#[tokio::test]
+async fn a_volume_grows_together_with_the_disk_of_its_vm() {
+    let node = Fixture::new().await;
+    let volume = node.put_volume("data", 5).await.unwrap();
+    let length = || {
+        let file = PoolId(name("default"));
+        let file = node
+            .service
+            .0
+            .deps
+            .host
+            .paths()
+            .volume(&file, &volume.status.id);
+        file.metadata().unwrap().len() >> 30
+    };
+    let grown = node.put_volume("data", 6).await.unwrap();
+    assert_eq!((grown.spec.size, length()), (GiB(6), 6));
+    assert_eq!(grown.metadata.id, volume.metadata.id);
+    assert_eq!(grown.metadata.generation.0, 2);
+
+    node.add_vm(NOW, json!({ "data": { "source": { "volume": "data" } } }));
+    *lock(&node.world.are_busy) = true;
+    let refused = node.put_volume("data", 7).await.unwrap_err();
+    assert_eq!(refused.code, ProblemCode::Locked);
+    let known = node.put_volume("data", 5).await.unwrap_err();
+    assert!(known.fields[0].message.contains("6 GiB"), "{known:?}");
+    assert_eq!(length(), 6);
+
+    *lock(&node.world.are_busy) = false;
+    lock(&node.world.growths).clear();
+    let grown = node.put_volume("data", 7).await.unwrap();
+    assert_eq!((grown.spec.size, length()), (GiB(7), 7));
+    let heard = lock(&node.world.growths).clone();
+    let growth = Growth {
+        volume: volume.status.id,
+        size: GiB(7),
+        is_on_image: false,
+    };
+    assert_eq!(heard, [growth]);
+}
+
+/// Whatever happens to berthd then, the volume does not say less than its VM.
+#[tokio::test]
+async fn the_vm_of_a_volume_may_write_down_first_that_it_grew() {
+    let node = Fixture::new().await;
+    let volume = node.put_volume("data", 5).await.unwrap();
+    node.add_vm(NOW, json!({ "data": { "source": { "volume": "data" } } }));
+    *lock(&node.world.records) = Some(Records {
+        store: node.store.clone(),
+        storage: node.service.0.clone(),
+    });
+
+    assert!(node.put_known(&volume, 7, true).await.unwrap().changed);
+    let grown = node.put_known(&volume, 7, false).await.unwrap();
+    assert!(grown.changed);
+    let grown = grown.object;
+    assert_eq!(grown.spec.size, GiB(7));
+    assert_eq!(grown.metadata.generation.0, 2);
+    let outdated = node.put_known(&volume, 8, false).await.unwrap_err();
+    assert_eq!(outdated.code, ProblemCode::PreconditionFailed);
+    assert!(!node.put_known(&grown, 7, false).await.unwrap().changed);
+    // The VM had it before with less, and nothing becomes smaller.
+    let (id, storage) = (volume.status.id, node.service.0.clone());
+    let less = (node.store).write(move |tx| storage.has_grown(tx, id, GiB(6)));
+    less.await.unwrap();
+    assert!(!node.put_known(&grown, 7, false).await.unwrap().changed);
 }
 
 #[tokio::test]

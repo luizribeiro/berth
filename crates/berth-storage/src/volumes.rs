@@ -8,7 +8,7 @@ use berth_api::{
 use berth_auth::{OwnerChain, Permit, Target};
 use berth_privd_proto::{PoolId, VolumeOp};
 use berth_service::{
-    About, KeptVolume, VolumeBase, WriteOptions,
+    About, Growth, KeptVolume, VolumeBase, WriteOptions,
     projects::{check_project, project_named},
 };
 use berth_spec::{DiskSource, GuestIdentity, code};
@@ -49,6 +49,13 @@ struct Kept {
     /// The digest and the format of the image under the disk.
     base: Option<(Sha256, ImageFormat)>,
     chain: OwnerChain,
+}
+
+/// A volume whose file is as large as somebody asked for.
+#[derive(Clone, Copy)]
+struct Grown {
+    volume: VolumeId,
+    is_larger: bool,
 }
 
 impl Record for VolumeRow {
@@ -196,21 +203,37 @@ impl Storage {
         let now = self.now();
         let new = VolumeId::new(now, rand::random());
         let (key, write) = (key(&project, &name), options.clone());
+        let turn = self.volumes.take(key.clone()).await;
+        let grown = self.grow(key.clone(), &put.spec, &options).await?;
+        let mut options = options;
+        if grown.is_some() {
+            // It is compared already, and the VM of the volume may have written the new size down.
+            options.if_match = None;
+        }
         let applied = objects::put(&self.deps.store, key, options, now, move |tx, current| {
             let current: Option<&VolumeRow> = current;
             if current.is_none() {
                 check_project(tx, &policy, &project, now)?;
             }
             let same = match current {
-                Some(current) if current.spec.size != put.spec.size => {
-                    let message = "the size of a volume cannot change yet";
-                    return Err(invalid("size", code::UNSUPPORTED, message).into());
-                }
-                Some(current) if current.spec != put.spec => {
+                Some(current) if current.spec.storage != put.spec.storage => {
                     let message = "a volume cannot move to another storage pool yet";
                     return Err(invalid("storage", code::UNSUPPORTED, message).into());
                 }
-                current => current.is_some(),
+                Some(current) if current.spec.size > put.spec.size => {
+                    let size = current.spec.size;
+                    let message =
+                        format!("the volume has {size} GiB, and nothing makes a volume smaller");
+                    return Err(invalid("size", code::CONFLICT, message).into());
+                }
+                // Somebody else made it since this request looked.
+                Some(current)
+                    if current.spec != put.spec
+                        && grown.is_none_or(|grown| grown.volume != current.id) =>
+                {
+                    return Err(StoreError::Stale);
+                }
+                current => current.is_some_and(|current| current.spec == put.spec),
             };
             let meta = current.map(|current| &current.meta);
             Ok(VolumeRow {
@@ -228,13 +251,56 @@ impl Storage {
             changed,
             mut object,
         } = applied.await?;
+        drop(turn);
         if !dry_run && !object.record.made {
             object = self.make_volume(object.record.key()).await?;
         }
         Ok(Applied {
-            changed,
+            changed: changed || grown.is_some_and(|grown| grown.is_larger),
             object: self.volume_view(&object, &vms),
         })
+    }
+
+    /// Makes the file of a volume as large as `spec` says, if that is larger than it was, before
+    /// anybody writes down that it is. The caller has the turn. `None` if the volume cannot have the new
+    /// size.
+    async fn grow(
+        &self,
+        key: String,
+        spec: &VolumeSpec,
+        options: &WriteOptions,
+    ) -> Result<Option<Grown>, Problem> {
+        let stored: Option<Versioned<VolumeRow>> = objects::find(&self.deps.store, key).await?;
+        let Some(stored) = stored.filter(|_| !options.release) else {
+            return Ok(None);
+        };
+        objects::check(Some(&stored), options)?;
+        let row = &stored.record;
+        let is_larger = row.spec.size < spec.size;
+        let grown = Grown {
+            volume: row.id,
+            is_larger,
+        };
+        if !row.made {
+            // Its file gets the size that the record has by then.
+            return Ok(Some(grown));
+        }
+        if row.spec.storage != spec.storage || row.spec.size > spec.size {
+            return Ok(None);
+        }
+        let (id, size) = (row.id, spec.size);
+        let growth = Growth {
+            volume: id,
+            size,
+            is_on_image: row.kept.as_ref().is_some_and(|kept| kept.base.is_some()),
+        };
+        if is_larger || row.attached_to(&self.vms().await?).is_some() {
+            self.world.grow_volume(growth, options.dry_run).await?;
+        }
+        if is_larger && !options.dry_run {
+            self.ask(VolumeOp::Grow { id, size }).await?;
+        }
+        Ok(Some(grown))
     }
 
     /// Makes the file of a new volume. If the host refuses, there is no volume.

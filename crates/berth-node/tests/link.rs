@@ -11,7 +11,7 @@ use berth_hostfx::{UnitKind, UnitManager as _};
 use berth_privd_proto::{
     ActiveState, CoreRequest, HostRefusal, HostRequest, RefusalKind, UnitVerb,
 };
-use berth_service::{PowerOptions, PowerVerb, StreamFrame, StreamRequest, WriteOptions};
+use berth_service::{Growth, PowerOptions, PowerVerb, StreamFrame, StreamRequest, WriteOptions};
 use berth_spec::VmPhase;
 use berth_types::{DeviceSlot, GiB, Millis, NicReport, VmId};
 use berth_vmm_proto::{
@@ -26,6 +26,15 @@ use tokio::{
 };
 
 use common::{Gate, Node, Proxy, World, berthd, id, name};
+
+/// Answers the next command to the VMM.
+async fn answer(proxy: &mut Proxy, result: Result<Ack, BackendError>) -> VmmCommand {
+    let ToBackend::Cmd { id, cmd, .. } = proxy.next().await else {
+        panic!("not a command");
+    };
+    proxy.send(&FromBackend::Ack { id, result }).await;
+    cmd
+}
 
 /// A VM and its proxy, which has heard what the guest may do.
 async fn linked(world: &World, node: &Node) -> (VmId, Proxy) {
@@ -467,28 +476,20 @@ async fn a_disk_grows_under_a_guest_that_runs() {
     let vm = id(&node.create("web", with_disk(1)).await);
     start(&node, vm).await;
     let mut proxy = connected(&world, vm).await;
-    for (size, answer) in [
+    for (size, result) in [
         (2, Ok(Ack::Done)),
         (3, Err(BackendError::control_lost())),
         (3, Ok(Ack::Done)),
         (4, Ok(Ack::NoChange)),
     ] {
-        let vmm = async {
-            let ToBackend::Cmd { id, cmd, .. } = proxy.next().await else {
-                panic!("not a command");
-            };
-            let result = answer.clone();
-            proxy.send(&FromBackend::Ack { id, result }).await;
-            cmd
-        };
         let change = node.patch(vm, with_disk(size), WriteOptions::default());
-        let (changed, command) = tokio::join!(change, vmm);
+        let (changed, command) = tokio::join!(change, answer(&mut proxy, result.clone()));
         let disk = DeviceSlot::disk(&name("data"));
         let size = GiB(size);
         assert_eq!(command, VmmCommand::GrowDisk { disk, size });
         let object = changed.unwrap().object;
         let (status, now) = (&object.status, object.metadata.generation);
-        if answer.is_ok() {
+        if result.is_ok() {
             assert_eq!(status.pending_restart, Vec::<String>::new());
             assert_eq!(status.observed_generation, now);
         } else {
@@ -496,6 +497,54 @@ async fn a_disk_grows_under_a_guest_that_runs() {
             assert!(status.observed_generation < now);
         }
     }
+}
+
+/// The spec of the VM says only which volume it is.
+#[tokio::test]
+async fn a_volume_grows_under_the_vm_that_uses_it() {
+    let world = World::new();
+    let node = world.boot().await;
+    let volume = node.add_volume("backup", 1).await;
+    let spec = json!({
+        "runStrategy": "manual",
+        "disks": { "data": { "source": { "volume": "backup" } } },
+    });
+    let vm = id(&node.create("web", spec).await);
+    start(&node, vm).await;
+    let mut proxy = connected(&world, vm).await;
+    let grow = async |size, dry_run| {
+        let growth = Growth {
+            volume,
+            size: GiB(size),
+            is_on_image: false,
+        };
+        node.vms.grow_volume(growth, dry_run).await.unwrap();
+    };
+    let pending = async || {
+        let vm = node.vm(vm).await;
+        assert_eq!(vm.metadata.generation.0, 1);
+        vm.status.pending_restart
+    };
+    grow(2, true).await;
+    grow(1, false).await;
+    let disk = DeviceSlot::disk(&name("data"));
+    let ((), command) = tokio::join!(grow(2, false), answer(&mut proxy, Ok(Ack::Done)));
+    let size = GiB(2);
+    assert_eq!(command, VmmCommand::GrowDisk { disk, size });
+    assert_eq!(pending().await, Vec::<String>::new());
+    let lost = Err(BackendError::control_lost());
+    tokio::join!(grow(3, false), answer(&mut proxy, lost));
+    assert_eq!(pending().await, ["disks.data.size"]);
+    tokio::join!(grow(3, false), answer(&mut proxy, Ok(Ack::Done)));
+    assert_eq!(pending().await, Vec::<String>::new());
+    let version = async || node.vm(vm).await.metadata.resource_version;
+    let before = version().await;
+    grow(3, false).await;
+    assert_eq!(
+        version().await,
+        before,
+        "a volume can change without its size"
+    );
 }
 
 #[tokio::test]

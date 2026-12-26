@@ -10,10 +10,10 @@ use berth_auth::{FleetSettings, PolicySpec, ProjectSpec};
 use berth_fleet_core::{Refusal, RefusalClass, ReserveReply};
 use berth_privd_proto::{CoreRequest, HostRefusal, HostRequest, RefusalKind};
 use berth_service::{
-    DeleteOptions, NodeConfig, PowerOptions, PowerVerb, WriteOptions, testing::TestFleet,
+    DeleteOptions, Growth, NodeConfig, PowerOptions, PowerVerb, WriteOptions, testing::TestFleet,
 };
 use berth_spec::VmPhase;
-use berth_types::{Millis, SettingOrigin, Sha256, VmId};
+use berth_types::{GiB, Millis, SettingOrigin, Sha256, VmId};
 use serde_json::{Value, json};
 
 use common::{Cut, Gate, Node, World, berthd, create, id, name};
@@ -352,6 +352,40 @@ async fn all_vms_of_a_project_count_together() {
         assert_eq!(node.finished(&deleted.unwrap()).await.error, None);
     }
     node.made(body("lab", "three", 1, blank(1))).await;
+}
+
+/// Whoever makes a volume larger says nothing about the VM that has it.
+#[tokio::test]
+async fn a_volume_that_grows_counts_for_the_project() {
+    let world = World::new();
+    let (node, fleet) = world.boot_in_fleet().await;
+    settings(&fleet, json!({ "limits": { "perNode": { "diskGib": 5 } } }));
+    let volume = node.add_volume("data", 2).await;
+    let root = |size: u64| json!({ "root": { "source": "blank", "size": size } });
+    let mut disks = root(1);
+    disks["data"] = json!({ "source": { "volume": "data" } });
+    let vm = node.made(create("one", json!({ "disks": disks }))).await;
+    let is_full = |refused: Problem| {
+        assert_eq!(refused.code, ProblemCode::NoCapacity, "{refused:?}");
+        assert!(refused.detail.contains("at most 5 GiB"), "{refused:?}");
+    };
+    for dry_run in [true, false] {
+        let grow = async |size| {
+            let growth = Growth {
+                volume,
+                size: GiB(size),
+                is_on_image: false,
+            };
+            node.vms.grow_volume(growth, dry_run).await
+        };
+        is_full(grow(5).await.unwrap_err());
+        grow(4).await.unwrap();
+    }
+    is_full(
+        node.change(vm, json!({ "disks": root(2) }))
+            .await
+            .unwrap_err(),
+    );
 }
 
 fn vcpus(vcpus: u16) -> Value {

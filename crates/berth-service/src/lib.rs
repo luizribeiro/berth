@@ -35,7 +35,7 @@ pub use storage::{
     BoxRead, ImageContent, ImageSource, ImportImage, KeptVolume, StorageService, VolumeBase,
 };
 pub use vm::{
-    DeleteOptions, PowerOptions, PowerVerb, StreamFrame, StreamRequest, VmService, VmStream,
+    DeleteOptions, Growth, PowerOptions, PowerVerb, StreamFrame, StreamRequest, VmService, VmStream,
 };
 pub use workload::{GuestRefusals, WorkloadService};
 

@@ -10,7 +10,7 @@ use berth_node_core::{HostPort, Ledger, LedgerError, LedgerState};
 use berth_ops::{Define, OwnVolume, VmOp};
 use berth_privd_proto::UnitState;
 use berth_service::{
-    About, HOW_TO_OVERRIDE, KeptVolume, WriteOptions,
+    About, Growth, HOW_TO_OVERRIDE, KeptVolume, WriteOptions,
     projects::{hear_of_project, project_named},
     settings,
 };
@@ -198,17 +198,12 @@ fn check_fixed(from: &Definition, to: &CompleteSpec) -> Result<(), Problem> {
         let another = "belongs to the data on the disk; add a disk with another name";
         fixed(path("source"), disk.source == before.source, another);
         fixed(path("storage"), disk.storage == before.storage, another);
-        let row = from.disks.get(name);
-        let Some(size) = row.and_then(|row| row.size) else {
+        let Some(size) = from.disks.get(name).and_then(|row| row.size) else {
             continue;
         };
         let is_smaller = disk.size != before.size && disk.size < Some(size);
         let message = format!("the disk has {size} GiB, and nothing makes a disk smaller");
         fixed(path("size"), !is_smaller, &message);
-        // The table that says how large such a disk is lies in a file that only the VMM may write.
-        let is_stuck = disk.read_only && row.is_some_and(|row| row.base.is_some());
-        let message = "a disk on an image cannot grow while it is readOnly";
-        fixed(path("size"), !is_stuck || disk.size <= Some(size), message);
     }
     if fields.is_empty() {
         return Ok(());
@@ -290,14 +285,13 @@ impl Node {
             if completed.spec == *old.spec() {
                 row.definition.origins = completed.origins;
             } else {
-                kept = self.redefine(&mut row, completed, unit, &levels).await?;
+                kept = self
+                    .redefine(&mut row, completed, unit, &levels, None)
+                    .await?;
                 part = Some(self.part_of(&mut row.definition, &levels).await?);
             }
         }
         let redefined = row.definition != old.definition;
-        // Whoever wants to delete the VM on a full disk has to do this first.
-        let unprotects = old.spec().protected() && !row.spec().protected();
-        let has_new_keys = row.spec().ssh_keys() != old.spec().ssh_keys();
         if redefined && options.dry_run {
             let mut ledger = self.state().ledger.clone();
             self.hold_more(&mut ledger, &mut row, part.as_ref())?;
@@ -316,6 +310,26 @@ impl Node {
             let object = self.view(stored, &units).await?;
             return Ok(Applied { changed, object });
         }
+        self.carry_out(stored, row, kept, part, unit).await?;
+        let object = self.view(self.row(vm).await?, &self.units().await?).await?;
+        Ok(Applied { changed, object })
+    }
+
+    /// Writes down what became of a VM, and lets the host and the VMM have it. There is no `part` if
+    /// the VM gets nothing that counts for its project.
+    async fn carry_out(
+        self: &Arc<Self>,
+        stored: Versioned<VmRow>,
+        mut row: VmRow,
+        kept: Vec<KeptVolume>,
+        part: Option<PartOf>,
+        unit: Option<&UnitState>,
+    ) -> Result<(), Problem> {
+        let (vm, old) = (row.id, &stored.record);
+        let redefined = row.definition != old.definition;
+        // Whoever wants to delete the VM on a full disk has to do this first.
+        let unprotects = old.spec().protected() && !row.spec().protected();
+        let has_new_keys = row.spec().ssh_keys() != old.spec().ssh_keys();
         if let Some(lock) = old.lock.as_ref().filter(|_| redefined) {
             return Err(locked(lock, self.deps.clock.now()));
         }
@@ -409,8 +423,7 @@ impl Node {
             self.grow_disks(vm, unit).await?;
         }
         self.changed.notify_one();
-        let object = self.view(self.row(vm).await?, &self.units().await?).await?;
-        Ok(Applied { changed, object })
+        Ok(())
     }
 
     /// Whether this host can run the VM with the hardware that its guest knows.
@@ -488,9 +501,10 @@ impl Node {
     async fn redefine(
         &self,
         row: &mut VmRow,
-        completed: Completed,
+        mut completed: Completed,
         unit: Option<&UnitState>,
         levels: &[Level<'_>],
+        growth: Option<Growth>,
     ) -> Result<Vec<KeptVolume>, Problem> {
         let mut old = row.definition.clone();
         let spec = &completed.spec;
@@ -500,11 +514,16 @@ impl Node {
             let earlier = earlier.filter(|earlier| earlier.launch == unit.generation);
             earlier.or_else(|| (unit.generation == old.launch).then(|| RunningAs::of(&old)))
         });
+        let mut returning = Vec::new();
         for (name, disk) in &spec.disks {
-            if let DiskSource::Image(ImageRef::Name(image)) = &disk.source
-                && !old.disks.contains_key(name)
-                && (running.as_ref()).is_none_or(|running| running.disk(name, disk).is_none())
-            {
+            if old.disks.contains_key(name) {
+                continue;
+            }
+            if let Some(kept) = running.as_ref().and_then(|had| had.disk(name, disk)) {
+                returning.push((name.clone(), kept));
+                continue;
+            }
+            if let DiskSource::Image(ImageRef::Name(image)) = &disk.source {
                 let message = format!(
                     "a new disk names its image by the digest, sha256:…, which `berth image show \
                      {image} -o json` prints"
@@ -521,7 +540,23 @@ impl Node {
         };
         check_lease(row, spec)?;
         let volumes = self.existing_volumes(spec, &row.project, Some(row.id));
-        let volumes = volumes.await?;
+        let mut volumes = volumes.await?;
+        for volume in volumes.values_mut() {
+            let growth = growth.filter(|growth| growth.volume == volume.id);
+            volume.size = growth.map_or(volume.size, |growth| growth.size);
+        }
+        if !returning.is_empty() {
+            // The guest may still see the old size when the volume grew while it was out of the spec.
+            let storage = self.deps.late.storage()?;
+            let kept = storage.volumes(&self.itself()).await?;
+            for (name, disk) in returning {
+                let kept = kept.iter().find(|volume| volume.status.id == disk.volume);
+                let kept = kept.ok_or_else(|| internal(format!("no volume for disk {name}")))?;
+                if Some(kept.spec.size) > disk.size {
+                    completed.spec.grow_disk(&name, kept.spec.size);
+                }
+            }
+        }
         let pins = old.pins.clone();
         let mut next = self.define(completed, Some(&old), running.as_ref(), pins, &volumes)?;
         self.keep_cards(Some(row), &mut next).await?;
@@ -536,7 +571,7 @@ impl Node {
         self.check_growth(&next, &grown)?;
         let changes = hardware_changes((&old.spec, &old.has), (&next.spec, &next.has));
         let hardware = !changes.is_empty() || !grown.is_empty();
-        next.generation = Generation(old.generation.0 + 1);
+        next.generation = Generation(old.generation.0 + u64::from(next.spec != old.spec));
         next.abi.clone_from(&old.abi);
         next.runtime = old.runtime;
         // Where this berth cannot give the VM its hardware, the host can still start it from the file
@@ -601,19 +636,70 @@ impl Node {
         Ok(kept)
     }
 
-    /// The host makes any file longer. How large a disk on an image is, only a VMM can write down.
+    /// The host makes any file longer. How large a disk on an image is, only a VMM can write down,
+    /// and only on a disk that it may write.
     fn check_growth(&self, next: &Definition, grown: &BTreeMap<Name, GiB>) -> Result<(), Problem> {
-        let Err(why) = self.platform.offer.has(Cap::DiskGrow) else {
+        for name in grown.keys() {
+            if next.disks.get(name).is_none_or(|row| row.base.is_none()) {
+                continue;
+            }
+            let path = format!("disks.{name}.size");
+            self.check_image_growth(&path)?;
+            if next.spec.disks.get(name).is_some_and(|disk| disk.read_only) {
+                let message = "a disk on an image cannot grow while it is readOnly";
+                return Err(unprocessable(path, code::CONFLICT, message));
+            }
+        }
+        Ok(())
+    }
+
+    fn check_image_growth(&self, path: &str) -> Result<(), Problem> {
+        let can = self.platform.offer.has(Cap::DiskGrow);
+        can.map_err(|why| Problem::unsupported(vec![FieldError::unsupported(path, why)]))
+    }
+
+    /// What the storage service asks before it makes a volume larger.
+    pub async fn grow_volume(
+        self: &Arc<Self>,
+        growth: Growth,
+        dry_run: bool,
+    ) -> Result<(), Problem> {
+        if growth.is_on_image {
+            self.check_image_growth("size")?;
+        }
+        let uses = |stored: &Versioned<VmRow>| {
+            let mut disks = stored.record.definition.disks.values();
+            disks.any(|disk| disk.volume == growth.volume)
+        };
+        let Some(stored) = self.rows().await?.into_iter().find(uses) else {
             return Ok(());
         };
-        let is_on_image = |name: &Name| next.disks.get(name).is_some_and(|row| row.base.is_some());
-        let stuck = grown.keys().filter(|name| is_on_image(name));
-        let fields = stuck.map(|name| FieldError::unsupported(format!("disks.{name}.size"), &*why));
-        let fields: Vec<_> = fields.collect();
-        if fields.is_empty() {
-            return Ok(());
+        let unit = self.unit(stored.record.id).await?;
+        let mut row = stored.record.clone();
+        let (here, mut completed) = (settings::Here::now(&self.deps)?, row.definition.completed());
+        let levels = here.levels_of(&row.project);
+        let unit = unit.as_ref();
+        // The spec says how large a disk is that was the VM's own, although it is a volume by now.
+        for (name, _) in
+            (row.definition.disks.iter()).filter(|(_, disk)| disk.volume == growth.volume)
+        {
+            completed.spec.grow_disk(name, growth.size);
         }
-        Err(Problem::unsupported(fields))
+        let kept = self.redefine(&mut row, completed, unit, &levels, Some(growth));
+        let kept = kept.await?;
+        if row.definition == stored.record.definition {
+            // The VM is as it was, but its guest may not have heard of an earlier growth.
+            return match unit.filter(|_| !dry_run) {
+                Some(unit) => self.grow_disks(stored.record.id, unit).await,
+                None => Ok(()),
+            };
+        }
+        let part = self.part_of(&mut row.definition, &levels).await?;
+        if dry_run {
+            let mut ledger = self.state().ledger.clone();
+            return self.hold_more(&mut ledger, &mut row, Some(&part));
+        }
+        self.carry_out(stored, row, kept, Some(part), unit).await
     }
 
     fn signed_with(&self, row: &VmRow, spec: &CompleteSpec) -> Result<Signed<VmRecord>, Problem> {

@@ -550,6 +550,10 @@ impl VmService for Fake {
         unused()
     }
 
+    async fn grow_volume(&self, _: Growth, _: bool) -> Result<(), Problem> {
+        unused()
+    }
+
     async fn operations(&self, _principal: &Principal) -> Result<Vec<Operation>, Problem> {
         let state = self.state();
         Ok((state.failed.iter())

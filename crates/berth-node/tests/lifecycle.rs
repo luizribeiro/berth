@@ -23,7 +23,7 @@ use berth_privd_proto::{
     RenderedLaunch, StorageRequest, UnitVerb, VolumeFormat, VolumeOp,
 };
 use berth_service::{
-    Clock as _, DeleteOptions, PowerOptions, PowerVerb, StorageService as _, StreamRequest,
+    Clock as _, DeleteOptions, Growth, PowerOptions, PowerVerb, StorageService as _, StreamRequest,
     WriteOptions,
 };
 use berth_spec::{CompleteSpec, VmPhase, VmSpec, merge, spec_hash};
@@ -2792,6 +2792,73 @@ async fn a_disk_that_comes_back_before_the_restart_is_the_one_from_before() {
     node.patch(vm, without(), options()).await.unwrap();
     node.patch(vm, data(1), options()).await.unwrap();
     assert_eq!(world.leftovers().len(), files.len() + 2);
+}
+
+#[tokio::test]
+async fn a_disk_that_comes_back_keeps_the_size_of_its_volume() {
+    let world = World::new();
+    let node = world.boot().await;
+    let data = json!({ "source": "blank", "size": 2 });
+    let spec = json!({ "disks": { "data": data }, "runStrategy": "manual" });
+    let vm = id(&node.create("web", spec).await);
+    node.power(vm, PowerVerb::Start).await;
+    let without = json!({ "disks": { "data": null } });
+    node.patch(vm, without, WriteOptions::default())
+        .await
+        .unwrap();
+
+    let volumes = world.storage.volumes(&node.admin()).await.unwrap();
+    let volume = volumes[0].status.id;
+    let size = GiB(5);
+    let growth = Growth {
+        volume,
+        size,
+        is_on_image: false,
+    };
+    node.vms.grow_volume(growth, false).await.unwrap();
+    let grow = VolumeOp::Grow { id: volume, size };
+    world.host.call(grow.into()).await.unwrap();
+    let storage = world.storage.clone();
+    let write = world
+        .store
+        .write(move |tx| storage.has_grown(tx, volume, size));
+    write.await.unwrap();
+
+    let back = json!({ "disks": { "data": data } });
+    let put = node.patch(vm, back, WriteOptions::default()).await.unwrap();
+    assert_eq!(put.object.spec.disks[&name("data")].size, Some(size));
+    assert_eq!(put.object.status.disks[0].volume, Some(volume));
+    assert_eq!(put.object.status.disks[0].size, Some(size));
+}
+
+/// Its spec goes on saying how large the disk is.
+#[tokio::test]
+async fn a_volume_that_was_a_disk_grows_like_one() {
+    let world = World::new();
+    let node = world.boot().await;
+    let digest = world.storage.add_image("debian", 3);
+    let root = json!({ "source": { "image": format!("sha256:{digest}") }, "size": 5 });
+    let spec = json!({ "disks": { "root": root }, "runStrategy": "manual" });
+    let vm = id(&node.create("web", spec).await);
+    node.power(vm, PowerVerb::Start).await;
+    for root in [Value::Null, root] {
+        let change = json!({ "disks": { "root": root } });
+        let changed = node.patch(vm, change, WriteOptions::default());
+        changed.await.unwrap();
+    }
+    let volumes = world.storage.volumes(&node.admin()).await.unwrap();
+    let growth = Growth {
+        volume: volumes[0].status.id,
+        size: GiB(8),
+        is_on_image: true,
+    };
+    node.vms.grow_volume(growth, false).await.unwrap();
+    let grown = node.vm(vm).await;
+    assert_eq!(grown.spec.disks[&name("root")].size, Some(GiB(8)));
+    let (_, format) = &launched_disks(&world)[&DeviceSlot::disk(&name("root"))];
+    assert!(matches!(format, VolumeFormat::Overlay { size, .. } if *size == GiB(8)));
+    let volumes = world.storage.volumes(&node.admin()).await.unwrap();
+    assert_eq!(volumes[0].spec.size, GiB(8));
 }
 
 #[tokio::test]
