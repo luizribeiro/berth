@@ -3,28 +3,70 @@
 
 use berth_api::{Problem, Vm};
 use berth_auth::{
-    AuthContext, Lease, OwnerChain, Policy, PolicyKind, Principal, Privilege, grant_of,
+    AuthContext, Lease, OwnerChain, Policy, PolicyEntry, PolicyKind, Principal, Privilege,
+    ProjectSpec, grant_of,
 };
-use berth_spec::{Asker, CompleteSpec, Completed, Level, SpecChange, VmSpec, resolve, rewrite};
+use berth_spec::{
+    Asker, CompleteSpec, Completed, FieldError, Level, SpecChange, VmSpec, code, resolve, rewrite,
+};
 use berth_types::{Name, OnExpire, Reach, SettingOrigin, UniqueName};
 
 use crate::WriteOptions;
 
 /// The spec of a new VM with everything that nobody said.
-pub fn complete(
-    asked: &VmSpec,
-    asker: Asker,
-    policy: &Policy,
-    project: &Name,
-) -> Result<Completed, Problem> {
-    resolve(asked, asker, &levels(policy, Some(project))).map_err(Problem::unprocessable)
+pub fn complete(asked: &VmSpec, asker: Asker, levels: &[Level<'_>]) -> Result<Completed, Problem> {
+    resolve(asked, asker, levels).map_err(Problem::unprocessable)
 }
 
-fn levels<'a>(policy: &'a Policy, project: Option<&Name>) -> Vec<Level<'a>> {
-    let project = project.and_then(|project| policy.projects.get(project));
-    let project = project
-        .map(|project| Level::new(SettingOrigin::Project, Some(&project.spec.defaults), None));
-    project.into_iter().collect()
+/// The same for the node that is asked to run the VM. The nodes need not have the same limits, or
+/// not yet, so what is only too much for this one is something that it lacks, and the next one may
+/// take the VM.
+pub fn complete_to_run(
+    asked: &VmSpec,
+    asker: Asker,
+    levels: &[Level<'_>],
+) -> Result<Completed, Problem> {
+    let is_limit = |field: &FieldError| field.code == code::OVER_LIMIT;
+    resolve(asked, asker, levels).map_err(|errors| {
+        if errors.iter().all(is_limit) {
+            Problem::unsupported(errors)
+        } else {
+            Problem::unprocessable(errors)
+        }
+    })
+}
+
+/// What counts for a new VM of the project that has the name now. The limits of a project are in the
+/// settings of the fleet, so whoever may change the project cannot lift them, and they stay when it
+/// is deleted and made again.
+pub fn levels<'a>(policy: &'a Policy, project: &Name) -> Vec<Level<'a>> {
+    with_defaults(policy, project, policy.projects.get(project))
+}
+
+/// The same for a VM that is there. Whoever writes a later project of that name has no say in what an
+/// earlier one left behind. The limits count all the same, because the fleet sets them for the name.
+pub fn levels_of<'a>(policy: &'a Policy, made_in: &UniqueName) -> Vec<Level<'a>> {
+    let project = policy.projects.get(&made_in.name);
+    let project = project.filter(|_| policy.has(PolicyKind::Project, made_in));
+    with_defaults(policy, &made_in.name, project)
+}
+
+fn with_defaults<'a>(
+    policy: &'a Policy,
+    name: &Name,
+    project: Option<&'a PolicyEntry<ProjectSpec>>,
+) -> Vec<Level<'a>> {
+    let fleet = policy.fleet_settings().map(|fleet| &fleet.spec);
+    let limits = fleet.and_then(|fleet| fleet.project_limits.get(name));
+    let defaults = project.map(|project| &project.spec.defaults);
+    vec![
+        Level::new(SettingOrigin::Project, defaults, limits),
+        Level::new(
+            SettingOrigin::Fleet,
+            fleet.map(|fleet| &fleet.defaults),
+            fleet.map(|fleet| &fleet.limits),
+        ),
+    ]
 }
 
 /// The same for whoever asks. For a guest, the grant is the one that its home node will find, and the
@@ -35,23 +77,71 @@ pub fn complete_for(
     asked: &VmSpec,
     project: &Name,
 ) -> Result<Completed, Problem> {
+    complete_within(context, by, asked, project, |levels| levels)
+}
+
+/// The same for a request that may have made its VM before. A limit that came later says nothing about
+/// that one, and whoever repeats the request wants to know what became of it. Only if a limit is in
+/// the way, `is_made` has to find out.
+pub async fn complete_or_find(
+    context: &AuthContext<'_>,
+    by: &Principal,
+    asked: &VmSpec,
+    project: &Name,
+    is_made: impl Future<Output = Result<bool, Problem>>,
+) -> Result<Completed, Problem> {
+    let is_limit = |field: &FieldError| field.code == code::OVER_LIMIT;
+    let refused = match complete_for(context, by, asked, project) {
+        Err(problem) if !problem.fields.is_empty() && problem.fields.iter().all(is_limit) => {
+            problem
+        }
+        done => return done,
+    };
+    match is_made.await {
+        Ok(true) => complete_made(context, by, asked, project),
+        Ok(false) => Err(refused),
+        // Most requests are new, so the limit is what the caller has to hear.
+        Err(unknown) => Err(refused.with_hint(unknown.detail)),
+    }
+}
+
+/// The same for a request that has made its VM.
+fn complete_made(
+    context: &AuthContext<'_>,
+    by: &Principal,
+    asked: &VmSpec,
+    project: &Name,
+) -> Result<Completed, Problem> {
+    complete_within(context, by, asked, project, |levels| {
+        let defaults = levels.into_iter();
+        let defaults = defaults.map(|level| Level::new(level.origin, Some(level.defaults), None));
+        defaults.collect()
+    })
+}
+
+fn complete_within<'a>(
+    context: &AuthContext<'a>,
+    by: &Principal,
+    asked: &VmSpec,
+    project: &Name,
+    count: impl FnOnce(Vec<Level<'a>>) -> Vec<Level<'a>>,
+) -> Result<Completed, Problem> {
     let policy = context.policy;
     let Principal::Workload(who) = by else {
-        return complete(asked, Asker::Person, policy, project);
+        return complete(asked, Asker::Person, &count(levels(policy, project)));
+    };
+    let guest = |max_ttl_seconds, reach| Asker::Guest {
+        max_ttl_seconds,
+        reach,
     };
     let grant = grant_of(context, who, None).ok();
-    // Without a grant the create is refused for that.
     let grant = grant.map(|(_, grant)| &grant.entry.spec);
-    let asker = Asker::Guest {
-        max_ttl_seconds: grant.map_or(u64::MAX, |grant| grant.ceilings.max_ttl_seconds),
-        reach: grant.map_or(Reach::All, |grant| grant.ceilings.reach),
+    let Some(grant) = grant.filter(|grant| grant.privileges.contains(&Privilege::VmCreate)) else {
+        // The guest may make no VM. The create is refused for that, and the guest hears of no limit.
+        return complete(asked, guest(u64::MAX, Reach::All), &[]);
     };
-    complete(
-        asked,
-        asker,
-        policy,
-        grant.map_or(project, |grant| &grant.project),
-    )
+    let asker = guest(grant.ceilings.max_ttl_seconds, grant.ceilings.reach);
+    complete(asked, asker, &count(levels(policy, &grant.project)))
 }
 
 /// Who asks the node that will run the VM. The home node cut what nobody said to the grant, and the
@@ -100,8 +190,7 @@ pub fn changed(
     stored: &Completed,
     change: SpecChange<'_>,
     owner: Option<&OwnerChain>,
-    policy: &Policy,
-    project: Option<&UniqueName>,
+    levels: &[Level<'_>],
 ) -> Result<Completed, Problem> {
     let is_child = owner.is_some_and(|owner| owner.links().len() > 1);
     let asker = if is_child {
@@ -114,10 +203,7 @@ pub fn changed(
     } else {
         Asker::Person
     };
-    // Who writes a later project of that name has no say in what an earlier one left behind.
-    let project = project.filter(|project| policy.has(PolicyKind::Project, project));
-    let levels = levels(policy, project.map(|project| &project.name));
-    rewrite(stored, change, asker, &levels).map_err(Problem::unprocessable)
+    rewrite(stored, change, asker, levels).map_err(Problem::unprocessable)
 }
 
 /// What a whole new spec means. A manager writes what its manifest says and nothing that it read, so
@@ -142,9 +228,148 @@ pub fn of_vm(vm: &Vm) -> Result<Completed, Problem> {
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
-    use serde_json::json;
+    use berth_auth::{
+        Ceilings, Creator, FleetSettings, GrantResolved, GrantSpec, Nodes, PolicyObject,
+        PolicySpec, ProjectSpec, WorkloadId,
+    };
+    use berth_types::{
+        CutBy, FieldOrigin, FleetId, Incarnation, Labels, NodeId, ObjectId, UnixMillis, VmId, VmRef,
+    };
+    use serde_json::{Value, json};
 
     use super::*;
+
+    const ME: NodeId = NodeId::new([1; 16]);
+    const NOW: UnixMillis = UnixMillis(1_000);
+    const FIRST: ObjectId = ObjectId::new([1; 16]);
+
+    fn name(text: &str) -> Name {
+        text.parse().unwrap()
+    }
+
+    fn put(policy: &mut Policy, called: &str, spec: PolicySpec) {
+        let object = PolicyObject::new(name(called), Labels::default(), None, &spec);
+        policy.put(&object.unwrap(), spec, FIRST, NOW);
+    }
+
+    fn with_settings(settings: Value) -> Policy {
+        let mut policy = Policy::default();
+        let settings: FleetSettings = serde_json::from_value(settings).unwrap();
+        put(&mut policy, "fleet", PolicySpec::Settings(settings));
+        policy
+    }
+
+    #[test]
+    fn whoever_is_nearer_to_the_vm_says_what_it_gets() {
+        let stop = |seconds: u32| json!({ "stop": { "gracefulTimeoutSeconds": seconds } });
+        let mut policy = with_settings(json!({ "defaults": stop(300) }));
+        let of_lab = ProjectSpec {
+            defaults: serde_json::from_value(stop(600)).unwrap(),
+            ..ProjectSpec::default()
+        };
+        put(&mut policy, "lab", PolicySpec::Project(of_lab));
+        for (project, seconds, from) in [
+            ("lab", 600, SettingOrigin::Project),
+            ("default", 300, SettingOrigin::Fleet),
+        ] {
+            let levels = levels(&policy, &name(project));
+            let vm = complete(&VmSpec::default(), Asker::Person, &levels).unwrap();
+            assert_eq!(vm.spec.graceful_timeout_seconds(), seconds);
+            assert_eq!(vm.origins["stop.gracefulTimeoutSeconds"].from, from);
+        }
+    }
+
+    #[test]
+    fn a_later_project_of_the_name_has_no_say_in_what_an_earlier_one_left() {
+        let mut policy = with_settings(json!({
+            "defaults": { "stop": { "gracefulTimeoutSeconds": 300 } },
+            "projectLimits": { "lab": { "vm": { "vcpus": 1 } } },
+        }));
+        let stop = json!({ "stop": { "gracefulTimeoutSeconds": 600 } });
+        let of_lab = ProjectSpec {
+            defaults: serde_json::from_value(stop).unwrap(),
+            ..ProjectSpec::default()
+        };
+        put(&mut policy, "lab", PolicySpec::Project(of_lab));
+        let made_in = |id| UniqueName {
+            name: name("lab"),
+            id,
+        };
+        for (id, seconds) in [(FIRST, 600), (ObjectId::new([2; 16]), 300)] {
+            let levels = levels_of(&policy, &made_in(id));
+            let vm = complete(&VmSpec::default(), Asker::Person, &levels).unwrap();
+            assert_eq!(vm.spec.graceful_timeout_seconds(), seconds);
+            // The fleet limits whatever is in a project of that name.
+            assert_eq!(vm.spec.vcpus(), 1);
+        }
+    }
+
+    #[test]
+    fn a_guest_hears_only_of_the_limits_of_its_grant() {
+        let few = |vcpus: u16| json!({ "vm": { "vcpus": vcpus } });
+        let mut policy = with_settings(json!({
+            "limits": few(8), "projectLimits": { "lab": few(1), "other": few(2) },
+        }));
+        let vm = VmId::new(NOW, [1; 10]);
+        let creator = Creator::LocalAdmin { node: ME, uid: 0 };
+        let guest = Principal::Workload(WorkloadId {
+            vm,
+            incarnation: Incarnation::new(NOW, [1; 10]),
+            node: ME,
+            project: UniqueName {
+                name: name("default"),
+                id: FIRST,
+            },
+            chain: OwnerChain::new(creator.clone(), vm, ME),
+        });
+        let ask = |policy: &Policy, vcpus: Option<u16>| {
+            let context = AuthContext {
+                fleet: FleetId::new([1; 16]),
+                policy,
+                nodes: &Nodes::new(),
+                me: ME,
+                home: ME,
+                now: NOW,
+            };
+            let spec = json!({ "cpu": { "vcpus": vcpus } });
+            let spec = serde_json::from_value(spec).unwrap();
+            // The project of the request says nothing for a guest.
+            complete_for(&context, &guest, &spec, &name("other"))
+        };
+        // Whoever has no grant is refused for that, and not for a limit.
+        assert!(ask(&policy, Some(64)).is_ok());
+
+        let to = |privilege| GrantSpec {
+            project: name("lab"),
+            bind: [VmRef::Id(vm)].into(),
+            privileges: [privilege].into_iter().collect(),
+            ceilings: Ceilings::default(),
+            expires_at: None,
+        };
+        let resolved = GrantResolved {
+            creator,
+            bound: [(vm, ME)].into(),
+            images: [].into(),
+        };
+        let grant = |policy: &mut Policy, spec: GrantSpec| {
+            let (spec, resolved) = (Box::new(spec), resolved.clone());
+            put(policy, "agents", PolicySpec::Grant { spec, resolved });
+        };
+        grant(&mut policy, to(Privilege::VmExec));
+        assert!(ask(&policy, Some(64)).is_ok());
+
+        grant(&mut policy, to(Privilege::VmCreate));
+        let refused = ask(&policy, Some(2)).unwrap_err();
+        assert_eq!(
+            refused.detail,
+            "cpu.vcpus: the limits that the fleet has for the project allow at most 1 for one VM"
+        );
+        let cut = FieldOrigin {
+            from: SettingOrigin::BuiltIn,
+            cut_by: Some(CutBy::Project),
+        };
+        assert_eq!(ask(&policy, None).unwrap().origins["cpu.vcpus"], cut);
+    }
 
     /// Every end that somebody can choose, with every protection that goes with it.
     fn ends() -> Vec<Completed> {

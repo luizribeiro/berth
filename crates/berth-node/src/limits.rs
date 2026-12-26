@@ -1,0 +1,101 @@
+//! What a VM may have at most. Only its node knows how large all of its disks are.
+
+use std::collections::BTreeMap;
+
+use berth_api::{Condition, Problem};
+use berth_service::settings;
+use berth_spec::{
+    FieldError, Level, VmSize, code, grown_over_limit, limits_of, over_limit, strictest,
+};
+use berth_types::{GiB, Sha256, UnixMillis};
+
+use crate::{
+    Node,
+    records::{Definition, DiskRow, VmRow},
+};
+
+/// A disk that nobody knows the size of counts as nothing.
+fn size_of(definition: &Definition, images: &BTreeMap<Sha256, GiB>) -> VmSize {
+    let disks = definition.disks.values();
+    let disks = disks.filter_map(|disk| disk_size(disk, images));
+    let disks = disks.fold(GiB(0), GiB::saturating_add);
+    VmSize::of(&definition.spec, Some(disks))
+}
+
+/// `None` for a disk that is as large as an image which is not here yet.
+fn disk_size(disk: &DiskRow, images: &BTreeMap<Sha256, GiB>) -> Option<GiB> {
+    let image = || images.get(&disk.base?.digest).copied();
+    disk.size.or_else(image)
+}
+
+impl Node {
+    /// How large the images are that this node has.
+    pub async fn image_sizes(&self) -> Result<BTreeMap<Sha256, GiB>, Problem> {
+        let images = self.deps.late.storage()?.images(&self.itself()).await?;
+        let known = images.iter().filter(|image| image.status.virtual_size > 0);
+        Ok(known
+            .map(|image| {
+                let size = GiB(image.status.virtual_size.div_ceil(1 << 30));
+                (image.spec.sha256, size)
+            })
+            .collect())
+    }
+
+    /// Everything of a definition that is more than a limit allows. For a VM that had another one
+    /// `before`, only what grew.
+    pub async fn over_limit(
+        &self,
+        before: Option<&Definition>,
+        after: &Definition,
+        levels: &[Level<'_>],
+    ) -> Result<Vec<FieldError>, Problem> {
+        let limit = strictest(levels, |limits| limits.disk_gib);
+        let is_open = after.disks.values().any(|disk| disk.size.is_none());
+        let images = match limit {
+            Some(_) if is_open => self.image_sizes().await?,
+            _ => BTreeMap::new(),
+        };
+        let before_size = before.map(|before| size_of(before, &images));
+        let mut errors = grown_over_limit(before_size.as_ref(), &size_of(after, &images), levels);
+        let Some((by, most)) = limit else {
+            return Ok(errors);
+        };
+        for (name, disk) in &after.disks {
+            let is_new = before.is_none_or(|before| !before.disks.contains_key(name));
+            if is_new && disk_size(disk, &images).is_none() {
+                errors.push(FieldError {
+                    path: format!("disks.{name}.size"),
+                    code: code::REQUIRED.to_owned(),
+                    message: format!(
+                        "{} allow at most {most} GiB for the disks of one VM together, and this \
+                         node does not know how large the image is; say it here",
+                        limits_of(by)
+                    ),
+                });
+            }
+        }
+        Ok(errors)
+    }
+
+    /// Says that a VM has more than it could get today. It keeps that, also when it starts again.
+    pub fn over_limit_now(&self, row: &VmRow) -> Result<Option<Condition>, Problem> {
+        let roster = self.deps.late.fleet()?.roster();
+        let levels = settings::levels_of(roster.policy(), &row.project);
+        let over = over_limit(&size_of(&row.definition, &BTreeMap::new()), &levels);
+        if over.is_empty() {
+            return Ok(None);
+        }
+        let over: Vec<_> = over.iter().map(ToString::to_string).collect();
+        let settings = roster.policy().fleet_settings();
+        let since = settings.map_or(UnixMillis(0), |settings| settings.updated_at);
+        Ok(Some(Condition {
+            kind: "overLimit".into(),
+            ok: false,
+            message: format!(
+                "the VM keeps what it has and cannot get more: {}",
+                over.join("; ")
+            ),
+            since: since.max(row.created_at),
+        }))
+    }
+}

@@ -26,7 +26,7 @@ use berth_fleet_core::{
     ReserveReply, ReserveRequest, VmRecord, decide, requirements, unsuitable,
 };
 use berth_service::{failpoint, settings};
-use berth_spec::{CompleteSpec, PlacementSpec, VmSpec};
+use berth_spec::{Completed, PlacementSpec, VmSpec};
 use berth_store::Expect;
 use berth_types::{Blake3, Bytes64, Millis, Name, NodeId, ReservationId, UnixMillis, VmId, VmRef};
 use futures_util::{
@@ -118,13 +118,21 @@ impl FleetNode {
             self.deps.late.storage()?.pin_images(&names).await?
         };
         let images = self.image_facts(spec, &pins, caller).await?;
-        let completed = self.completed(caller, spec, &request.project)?;
-        let requirements = requirements(&completed, &images);
-        let placement = &completed.placement;
         let holder = match request.id {
             Some(vm) => self.holder_of(vm, &request.project).await?,
             None => None,
         };
+        let is_made = async {
+            match request.id {
+                // It may be gone by now. Then the create says so, and not the plan.
+                Some(vm) if holder.is_none() => Ok(self.commit_of(vm).await?.is_some()),
+                _ => Ok(holder.is_some()),
+            }
+        };
+        let completed = self.completed(caller, spec, &request.project, is_made);
+        let completed = completed.await?;
+        let requirements = requirements(&completed.spec, &images);
+        let placement = &completed.spec.placement;
         if let Some(holder) = &holder {
             self.check_holder(caller, holder, placement)?;
         }
@@ -196,15 +204,21 @@ impl FleetNode {
     }
 
     /// Every node fills in a spec by itself, so this comes to what the chosen one will make of it.
-    fn completed(
+    async fn completed(
         &self,
         caller: &Principal,
         spec: &VmSpec,
         project: &Name,
-    ) -> Result<CompleteSpec, Problem> {
+        is_made: impl Future<Output = Result<bool, Problem>>,
+    ) -> Result<Completed, Problem> {
         let roster = self.replica.roster();
         let context = roster.auth(self.deps.node.id, self.deps.clock.now());
-        Ok(settings::complete_for(&context, caller, spec, project)?.spec)
+        settings::complete_or_find(&context, caller, spec, project, is_made).await
+    }
+
+    pub(crate) async fn has_made(&self, vm: VmId, project: &Name) -> Result<bool, Problem> {
+        let is_noted = self.commit_of(vm).await?.is_some();
+        Ok(is_noted || self.holder_of(vm, project).await?.is_some())
     }
 
     pub(crate) async fn own_facts(&self) -> Result<AdvertFacts, Problem> {
@@ -289,9 +303,11 @@ impl FleetNode {
         };
         let create = Blake3::of(&body);
         let facts = (self.image_facts(&request.spec, &request.pins, caller)).await?;
-        let completed = self.completed(caller, &request.spec, &request.project)?;
-        let requirements = requirements(&completed, &facts);
-        let placement = completed.placement.clone();
+        let is_made = self.has_made(vm, &request.project);
+        let completed = self.completed(caller, &request.spec, &request.project, is_made);
+        let completed = completed.await?;
+        let requirements = requirements(&completed.spec, &facts);
+        let placement = completed.spec.placement.clone();
         let near = placement.prefer.near.as_ref();
         let near = self.near(caller, &request.project, near).await;
         let placing = Placing {

@@ -27,7 +27,8 @@ use berth_fleet_core::{
     VmRecord, verify_evidence,
 };
 use berth_types::{
-    Arch, Blake3, Bytes64, InviteId, Labels, Name, NodeId, Sha256, UniqueName, UnixMillis, VmRef,
+    Arch, Blake3, Bytes64, InviteId, Labels, Name, NodeId, Sha256, UniqueName, UnixMillis, VmId,
+    VmRef,
 };
 use tokio::sync::watch;
 
@@ -658,6 +659,10 @@ impl PlacementService for TestPlacement {
             ReserveReply::Existing(_) => admission.created(vm).await,
             other => Err(refused(format!("{other:?}"))),
         }
+    }
+
+    async fn may_have_made(&self, vm: VmId, _project: &Name) -> Result<bool, Problem> {
+        Ok(self.0.late.admission()?.created(vm).await.is_ok())
     }
 
     async fn managed(

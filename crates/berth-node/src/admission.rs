@@ -232,7 +232,7 @@ impl Node {
             me,
             nodes: &self.deps.late.fleet()?.node_facts(),
             candidates: &[me],
-            image_sizes: &self.image_sizes(create).await?,
+            image_sizes: &self.sizes_by_name(create).await?,
             volumes: &BTreeMap::new(),
         })?;
         lease.admits(&needs.demand, &me, self.deps.clock.now())?;
@@ -255,22 +255,17 @@ impl Node {
         Ok(lease)
     }
 
-    /// How large the images are that this node has.
-    async fn image_sizes(&self, create: &CreateVm) -> Result<BTreeMap<ImageRef, GiB>, Problem> {
+    /// How large the images are that the request names, if they are here.
+    async fn sizes_by_name(&self, create: &CreateVm) -> Result<BTreeMap<ImageRef, GiB>, Problem> {
         if create.spec.image_names().next().is_none() {
             return Ok(BTreeMap::new());
         }
-        let images = self.deps.late.storage()?.images(&self.itself()).await?;
-        let size = |digest| {
-            let mut images = images.iter();
-            let image = images.find(|image| image.spec.sha256 == digest)?;
-            Some(GiB(image.status.virtual_size.div_ceil(1 << 30)))
-        };
+        let images = self.image_sizes().await?;
         let names = create.spec.image_names();
         Ok(names
             .filter_map(|name| {
-                let size = size(*create.pins.get(name)?)?;
-                Some((ImageRef::Name(name.clone()), size))
+                let size = images.get(create.pins.get(name)?)?;
+                Some((ImageRef::Name(name.clone()), *size))
             })
             .collect())
     }
@@ -392,12 +387,13 @@ impl Node {
         let (roster, now) = (self.deps.late.fleet()?.roster(), self.deps.clock.now());
         let asker = settings::asker(lease.as_ref());
         // Once, so that the VM is the one that was compared with the lease.
-        let completed = settings::complete(&create.spec, asker, roster.policy(), &project.name)?;
+        let levels = settings::levels(roster.policy(), &project.name);
+        let completed = settings::complete_to_run(&create.spec, asker, &levels)?;
         if let Some(lease) = &lease {
             self.check_demand(lease, &create, &completed.spec).await?;
         }
-        let wanted = project.clone();
-        let check = move |tx: &Tx<'_>| check_project(tx, roster.policy(), &wanted, now);
+        let (wanted, policy) = (project.clone(), roster.clone());
+        let check = move |tx: &Tx<'_>| check_project(tx, policy.policy(), &wanted, now);
         if let Err(error) = self.deps.store.read(check).await {
             return no_project(error).map(ReserveReply::Refuse);
         }
@@ -409,11 +405,16 @@ impl Node {
             return Ok(ReserveReply::Refuse(refusal));
         }
         let volumes = self.existing_volumes(&create.spec, &project, None).await?;
+        let definition = self.define(completed, None, None, create.pins, &volumes)?;
+        let over = self.over_limit(None, &definition, &levels).await?;
+        if !over.is_empty() {
+            return Err(Problem::unsupported(over));
+        }
         let new = NewVm {
             id: vm,
             name: create.name.clone(),
             project: project.clone(),
-            definition: self.define(completed, None, None, create.pins, &volumes)?,
+            definition,
             asked_by,
             body,
         };

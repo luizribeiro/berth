@@ -130,9 +130,17 @@ impl Call {
         Ok(allowed.is_some_and(|allowed| spec.image_names().all(|name| allowed.contains(name))))
     }
 
-    fn completed(&self, create: &CreateVm) -> Result<Completed, Problem> {
+    async fn completed(&self, create: &CreateVm) -> Result<Completed, Problem> {
         let (roster, by) = (self.roster()?, self.principal()?);
-        settings::complete_for(&self.context(&roster), by, &create.spec, &create.project)
+        let (context, spec, project) = (self.context(&roster), &create.spec, &create.project);
+        let placement = self.deps().late.placement()?;
+        let is_made = async {
+            match create.id {
+                Some(vm) => placement.may_have_made(vm, project).await,
+                None => Ok(false),
+            }
+        };
+        settings::complete_or_find(&context, by, spec, project, is_made).await
     }
 
     /// What the caller needs before anybody has said where the VM could run.
@@ -141,7 +149,7 @@ impl Call {
         for (name, digest) in self.known_pins(&create.spec)? {
             unpinned.pins.entry(name).or_insert(digest);
         }
-        let completed = self.completed(create)?;
+        let completed = self.completed(create).await?;
         let candidates = self.eligible(&create.spec)?;
         self.needs(&unpinned, &completed.spec, &candidates).await
     }
@@ -326,7 +334,7 @@ async fn place_signed(
     let RequestTarget::Place { nodes, .. } = allows else {
         return Err(invalid("the proof names no nodes that may run the VM"));
     };
-    let completed = call.completed(&create)?;
+    let completed = call.completed(&create).await?;
     let needs = call.needs(&create, &completed.spec, nodes).await?;
     let permit = call.permit(target, Also::needs(&needs)).await?;
     let evidence = call.evidence(&call.body, nodes.clone(), None)?;
@@ -378,7 +386,7 @@ async fn signed_here(
         create.pins.entry(name.clone()).or_insert(*digest);
     }
     create.id = Some(vm);
-    let completed = call.completed(create)?;
+    let completed = call.completed(create).await?;
     let needs = call.needs(create, &completed.spec, &candidates).await?;
     let permit = call.permit(target, Also::needs(&needs)).await?;
     let body = serde_json::to_vec(create).map_err(internal)?;
@@ -393,7 +401,11 @@ async fn plan(
     request: PlanRequest,
 ) -> Result<PlanReply, Problem> {
     validated(&request)?;
-    if request.id.is_some() && call.guest()?.is_some() {
+    if call.guest()?.is_none() {
+        // What is wrong with the spec can be a limit of the project.
+        let target = Target::new_vm(request.project.clone(), call.me());
+        call.screen(&target).await?;
+    } else if request.id.is_some() {
         return Err(invalid("a guest cannot choose the id of a VM"));
     }
     let create = CreateVm {

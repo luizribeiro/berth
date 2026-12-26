@@ -16,7 +16,7 @@ use berth_service::{
     About as _, FanoutCaller, FanoutReply, FleetService, ForwardReply, ForwardRequest,
     ImageContent, PlacementService, WriteOptions,
 };
-use berth_types::{InviteId, Name, NodeId, Sha256, VmRef};
+use berth_types::{InviteId, Name, NodeId, Sha256, VmId, VmRef};
 use tokio::sync::watch;
 
 use crate::{
@@ -315,6 +315,10 @@ impl PlacementService for Handle {
     ) -> Result<VmCreated, Problem> {
         self.create_vm(permit, request, body, evidence, manager)
             .await
+    }
+
+    async fn may_have_made(&self, vm: VmId, project: &Name) -> Result<bool, Problem> {
+        self.has_made(vm, project).await
     }
 
     async fn managed(

@@ -239,6 +239,70 @@ async fn a_new_vm_needs_rights_on_all_that_it_uses() {
     assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.body);
 }
 
+/// A limit is told to whoever could make a VM there, and to nobody else.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_limit_of_a_project_is_no_news_for_others() {
+    let world = World::new().await;
+    let few = json!({ "vm": { "vcpus": 1 } });
+    let settings = json!({ "projectLimits": { "lab": few, "yard": few } });
+    let settings = PolicySpec::Settings(serde_json::from_value(settings).unwrap());
+    world.fleet.put("fleet", &settings);
+    for op in [ops::VM_CREATE.spec, ops::PLACEMENT_PLAN.spec] {
+        for (project, status) in [
+            ("lab", StatusCode::FORBIDDEN),
+            ("yard", StatusCode::UNPROCESSABLE_ENTITY),
+        ] {
+            let mut body = json!({ "project": project, "spec": { "cpu": { "vcpus": 2 } } });
+            if op.id == "vm.create" {
+                let id = berth_types::VmId::new(world.deps.clock.now(), rand::random());
+                body["id"] = json!(id);
+                body["name"] = json!("large");
+            }
+            let request = request("POST", op.path, &body);
+            let answer = world.ask(Caller::ForeignOperator, op, request).await;
+            assert_eq!(answer.status, status, "{} {}", op.id, answer.body);
+            let is_told = answer
+                .body
+                .to_string()
+                .contains("limits that the fleet has for the project");
+            assert_eq!(is_told, project == "yard", "{}", answer.body);
+        }
+    }
+}
+
+/// Whoever got no answer sends the same request again, and by then there can be a limit.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_repeated_request_finds_its_vm_beyond_a_limit_that_came_since() {
+    let world = World::new().await;
+    let body = |name: &str| {
+        let id = VmId::new(world.deps.clock.now(), rand::random());
+        json!({ "id": id, "name": name, "spec": { "cpu": { "vcpus": 2 } } })
+    };
+    let ask = async |by: Caller, body: &Value| {
+        let request = request("POST", "/v1/vms", body);
+        world.ask(by, ops::VM_CREATE.spec, request).await
+    };
+    // One of them signs, and the node signs for the other.
+    let made = [
+        (Caller::Admin, body("signed")),
+        (Caller::Root, body("unsigned")),
+    ];
+    for (by, body) in &made {
+        let answer = ask(*by, body).await;
+        assert_eq!(answer.status, StatusCode::ACCEPTED, "{}", answer.body);
+    }
+    let few = json!({ "limits": { "vm": { "vcpus": 1 } } });
+    let few = PolicySpec::Settings(serde_json::from_value(few).unwrap());
+    world.fleet.put("fleet", &few);
+    for (by, made) in &made {
+        let again = ask(*by, made).await;
+        assert_eq!(again.status, StatusCode::ACCEPTED, "{}", again.body);
+        assert_eq!(again.body["vm"]["metadata"]["id"], made["id"]);
+        let new = ask(*by, &body("new")).await;
+        assert_eq!(new.body["fields"][0]["code"], "over_limit", "{}", new.body);
+    }
+}
+
 /// The policy that decides is the one of this moment.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_right_ends_with_the_change_that_takes_it() {

@@ -212,6 +212,51 @@ async fn a_repeated_create_finds_the_vm_of_the_first() {
     assert_eq!(refused.code, ProblemCode::AlreadyExists, "{refused:?}");
 }
 
+/// The answer may have been lost, and then only the same request can say what became of it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_repeated_create_finds_its_vm_also_if_a_limit_came_since() {
+    let world = World::fleet(&["berth-1", "berth-2", "berth-3"]).await;
+    with_memory(&world, &[256, 8192, 256]);
+    let mut create = vm("web", 1024);
+    let first = world.create(0, &create).await.unwrap();
+    let limits = json!({ "limits": { "vm": { "memoryMib": 512 } } });
+    let limits = PolicySpec::Settings(serde_json::from_value(limits).unwrap());
+    let limits = PolicyObject::new(name("fleet"), Labels::default(), None, &limits).unwrap();
+    let set = submit(&world.nodes[0], RosterOp::PutPolicy(Box::new(limits)));
+    set.await.unwrap();
+    world.agree().await;
+    // The second node has the VM and did not get the first request, and the third one has neither.
+    for at in 0..3 {
+        assert_eq!(world.plan(at, &create).await.unwrap(), [1]);
+        let again = world.create(at, &create).await.unwrap();
+        assert_eq!(again.vm.metadata.id, first.vm.metadata.id);
+    }
+
+    create.id = vm("other", 1024).id;
+    create.name = name("other");
+    for refused in [
+        world.plan(0, &create).await.map(drop),
+        world.create(0, &create).await.map(drop),
+    ] {
+        let refused = refused.unwrap_err();
+        assert_eq!(refused.code, ProblemCode::Unprocessable, "{refused:?}");
+        assert_eq!(refused.fields[0].path, "memory.mib");
+        assert_eq!(refused.hint, None);
+    }
+
+    let mut gone = vm("web", 1024);
+    gone.id = Some(first.vm.metadata.id.parse().unwrap());
+    world.nodes[1].fake.state().vms.clear();
+    world.plan(0, &gone).await.unwrap();
+    let refused = world.create(0, &gone).await.unwrap_err();
+    assert!(refused.detail.contains("gone since"), "{refused:?}");
+
+    world.nodes[1].power_off();
+    let refused = world.create(0, &create).await.unwrap_err();
+    assert_eq!(refused.code, ProblemCode::Unprocessable, "{refused:?}");
+    assert!(refused.hint.unwrap().contains("berth-2"));
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_repeated_create_goes_only_where_the_vm_is() {
     let world = World::fleet(&["berth-1", "berth-2", "berth-3"]).await;

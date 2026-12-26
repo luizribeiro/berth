@@ -3,7 +3,7 @@ use std::fmt;
 use berth_auth::{Denied, DenyCode, VerifyError};
 use berth_caps::{Need, Rejection, Rejections};
 use berth_fleet_core::Decision;
-use berth_spec::FieldError;
+use berth_spec::{FieldError, code};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -149,10 +149,16 @@ impl Problem {
         if unsupported.is_empty() {
             return Self::new(ProblemCode::NoCapacity, detail);
         }
-        Self {
-            detail,
-            ..Self::unsupported(unsupported)
-        }
+        // No node lacks anything if the VM is only more than somebody allows, or does not say how much
+        // it is.
+        let is_mistake =
+            |field: &FieldError| matches!(&*field.code, code::OVER_LIMIT | code::REQUIRED);
+        let problem = if unsupported.iter().all(is_mistake) {
+            Self::unprocessable(unsupported)
+        } else {
+            Self::unsupported(unsupported)
+        };
+        Self { detail, ..problem }
     }
 
     #[must_use]
@@ -203,6 +209,7 @@ impl From<VerifyError> for Problem {
 #[cfg(test)]
 mod tests {
     use berth_caps::Cap;
+    use berth_fleet_core::RejectedNode;
 
     use super::*;
 
@@ -253,6 +260,46 @@ mod tests {
         let mut mistake = Rejections::default();
         mistake.push("identity.ports", Need::ConsistentSpec, "two share a port");
         assert_eq!(Problem::from(mistake).code, ProblemCode::Internal);
+    }
+
+    #[test]
+    fn a_vm_that_is_more_than_anybody_allows_is_a_mistake_of_the_request() {
+        let limit = FieldError {
+            path: "cpu.vcpus".into(),
+            code: code::OVER_LIMIT.into(),
+            message: "the limits of the node allow at most 2 for one VM".into(),
+        };
+        let lack = FieldError::unsupported("cpu.model", "no other CPU");
+        let decision = |unsupported: &[&FieldError]| {
+            let rejected = unsupported.iter().map(|field| RejectedNode {
+                node: berth_types::NodeId::new([1; 16]),
+                name: "attic".parse().unwrap(),
+                reasons: vec![field.to_string()],
+                unsupported: vec![(*field).clone()],
+                excluded: false,
+            });
+            Decision {
+                rejected: rejected.collect(),
+                ..Decision::default()
+            }
+        };
+        let problem = Problem::no_candidate(&decision(&[&limit]));
+        assert_eq!(problem.code, ProblemCode::Unprocessable);
+        assert_eq!(
+            problem.detail,
+            "no node can run the VM (attic: cpu.vcpus: the limits of the node allow at most 2 for one \
+             VM)"
+        );
+        assert_eq!(problem.fields, std::slice::from_ref(&limit));
+        let no_size = FieldError {
+            path: "disks.root.size".into(),
+            code: code::REQUIRED.into(),
+            message: "say how large the disk is".into(),
+        };
+        let problem = Problem::no_candidate(&decision(&[&limit, &no_size]));
+        assert_eq!(problem.code, ProblemCode::Unprocessable);
+        let problem = Problem::no_candidate(&decision(&[&limit, &lack]));
+        assert_eq!(problem.code, ProblemCode::Unsupported);
     }
 
     #[test]

@@ -42,6 +42,8 @@ pub trait PlacementService: Send + Sync {
         evidence: CallerEvidence,
         manager: Option<Name>,
     ) -> Result<VmCreated, Problem>;
+    /// Whether an earlier request with this id has made its VM, as far as anybody can say.
+    async fn may_have_made(&self, vm: VmId, project: &Name) -> Result<bool, Problem>;
     /// The node that runs the VM which `manager` calls by this name. When no such VM is known,
     /// every node is asked: `ExistsUnmanaged` if one has a VM with this name, `Unreachable` if one
     /// does not answer, and only then `NotFound`.

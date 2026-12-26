@@ -84,6 +84,7 @@ impl Node {
                 since: self.platform.since,
             });
         }
+        conditions.extend(self.over_limit_now(&row)?);
         let roster = self.deps.late.fleet()?.roster();
         if let Err(error) = roster.policy().find(PolicyKind::Project, &row.project) {
             let later = roster.policy().projects.get(&row.project.name);

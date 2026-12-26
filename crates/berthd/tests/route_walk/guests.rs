@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use berth_api::{List, PlanReply, Problem, ProblemCode, Verdict, Vm, VmCreated, ops};
-use berth_auth::DenyCode;
+use berth_auth::{DenyCode, PolicySpec};
 use berth_service::FanoutReply;
 use berth_transport::PeerIdentity;
 use http::StatusCode;
@@ -184,6 +184,28 @@ async fn a_guest_hears_of_no_node_that_its_grant_does_not_name() {
     let refused = world.send(guest, request("GET", nobody, &Value::Null));
     assert_eq!(refused.await.status, StatusCode::FORBIDDEN);
     world.fleet.silent.send_replace(false);
+}
+
+/// A VM that is refused for a limit takes nothing from the grant, which has room for one.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_guest_is_held_to_the_limits_whatever_its_grant_allows() {
+    let world = World::with_ledger().await;
+    let guest = granted(&world).await;
+    let short = json!({ "vm": { "ttlSeconds": 30 } });
+    for limits in [
+        json!({ "limits": short }),
+        json!({ "projectLimits": { "lab": short } }),
+    ] {
+        let limits = PolicySpec::Settings(serde_json::from_value(limits).unwrap());
+        world.fleet.put("fleet", &limits);
+        let refused = create(&world, guest, &child("first")).await;
+        assert_eq!(code(&refused.body), Some(ProblemCode::Unprocessable));
+        assert_eq!(refused.body["fields"][0]["path"], "ttlSeconds");
+    }
+    let mut fits = child("first");
+    fits["spec"]["ttlSeconds"] = 30.into();
+    let made = create(&world, guest, &fits).await;
+    assert_eq!(made.status, StatusCode::ACCEPTED, "{}", made.body);
 }
 
 /// How full the nodes are is not for everybody who may talk to berth.

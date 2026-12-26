@@ -15,8 +15,8 @@ use berth_service::{
     settings,
 };
 use berth_spec::{
-    CompleteSpec, Completed, DiskSource, FieldError, ImageRef, PlacementRequire, PlacementSpec,
-    SpecChange, VmSpec, code, mint_copy,
+    CompleteSpec, Completed, DiskSource, FieldError, ImageRef, Level, PlacementRequire,
+    PlacementSpec, SpecChange, VmSpec, code, mint_copy,
 };
 use berth_store::{Expect, StoreError, Version, Versioned};
 use berth_types::{Blake3, Generation, Labels, Reach};
@@ -241,14 +241,8 @@ impl Node {
             row.manager = options.manager.clone().or(row.manager);
             row.labels = labels.unwrap_or(row.labels);
             let (roster, before) = (self.deps.late.fleet()?.roster(), old.definition.completed());
-            let policy = roster.policy();
-            let completed = settings::changed(
-                &before,
-                change,
-                Some(&old.chain),
-                policy,
-                Some(&old.project),
-            )?;
+            let levels = settings::levels_of(roster.policy(), &old.project);
+            let completed = settings::changed(&before, change, Some(&old.chain), &levels)?;
             if !completed.spec.same_credentials(old.spec()) {
                 permit.require_also(Privilege::VmCredentials)?;
             }
@@ -265,7 +259,7 @@ impl Node {
             if completed.spec == *old.spec() {
                 row.definition.origins = completed.origins;
             } else {
-                self.redefine(&mut row, completed, unit).await?;
+                self.redefine(&mut row, completed, unit, &levels).await?;
             }
         }
         let redefined = row.definition != old.definition;
@@ -411,6 +405,7 @@ impl Node {
         row: &mut VmRow,
         completed: Completed,
         unit: Option<&UnitState>,
+        levels: &[Level<'_>],
     ) -> Result<(), Problem> {
         let old = row.definition.clone();
         let spec = &completed.spec;
@@ -440,6 +435,10 @@ impl Node {
         let volumes = volumes.await?;
         let pins = old.pins.clone();
         let mut next = self.define(completed, Some(&old), running.as_ref(), pins, &volumes)?;
+        let grown = self.over_limit(Some(&old), &next, levels).await?;
+        if !grown.is_empty() {
+            return Err(Problem::unprocessable(grown));
+        }
         let changes = hardware_changes((&old.spec, &old.has), (&next.spec, &next.has));
         let hardware = !changes.is_empty();
         next.generation = Generation(old.generation.0 + 1);
@@ -576,6 +575,15 @@ impl Node {
         hear_of_project(&self.deps, &project.name).await?;
         let (roster, at) = (self.deps.late.fleet()?.roster(), self.deps.clock.now());
         let definition = self.duplicate(&original.definition);
+        let levels = settings::levels(roster.policy(), &project.name);
+        let mut over = self.over_limit(None, &definition, &levels).await?;
+        for field in over.iter_mut().filter(|field| field.path == "ttlSeconds") {
+            // The request has no such field.
+            field.message += "; a copy has the lifetime of the VM that it is made from";
+        }
+        if !over.is_empty() {
+            return Err(Problem::unprocessable(over));
+        }
         if let Err(refusal) = self.check_storage(&definition.spec).await? {
             return Err(Problem::new(ProblemCode::NoCapacity, refusal.reason));
         }
