@@ -24,9 +24,9 @@ started: list[QemuMachine] = []
 class Stream:
     """A connection to a port of the agent, as berth's proxy opens it."""
 
-    def __init__(self, port: int) -> None:
+    def __init__(self, port: int, patience: int = 300) -> None:
         self.socket = socket.socket(socket.AF_UNIX)
-        self.socket.settimeout(300)
+        self.socket.settimeout(patience)
         self.socket.connect(str(work / "vsock"))
         self.file = self.socket.makefile("rwb")
         self.file.write(f"CONNECT {port}\n".encode())
@@ -117,8 +117,8 @@ def wait_until(what: str, condition: Any, seconds: int = 300) -> None:
     def holds(_: bool) -> bool:
         try:
             return condition()
-        except ConnectionError:
-            # The agent is just making room for another one.
+        except (ConnectionError, TimeoutError):
+            # The agent makes room for another one, or the guest restarts.
             return False
 
     with log.nested(f"waiting until {what}"):
@@ -181,7 +181,9 @@ def new_disk() -> None:
 
 
 def boot_id() -> str:
-    return run("cat /proc/sys/kernel/random/boot_id")
+    # Not from a command, which a guest that goes down would kill. It may also never answer.
+    with Stream(1000, patience=10) as control:
+        return control.message()["c"]["boot_id"]
 
 
 def is_new_program() -> bool:
@@ -242,7 +244,7 @@ def test() -> None:
 
     with subtest("the agent is back after a restart from inside"):
         request({"t": "shutdown", "c": {"reboot": True}})
-        wait_until("the guest has started again", lambda: answers() and boot_id() != before)
+        wait_until("the guest has started again", lambda: boot_id() != before)
 
     with subtest("a removal through the agent reaches its end, and then the agent ends"):
         run(f"{config['remove']} && sync")
