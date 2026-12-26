@@ -319,8 +319,9 @@ async fn nothing_carries_over_to_the_next_run_of_the_vm() {
         proxy.read().await;
         proxy.command().await;
         let old = stage.hello();
-        drop(proxy);
         stage.restart().await;
+        // Only now, or the client would look for the next proxy while the old run is still there.
+        drop(proxy);
         // A proxy that has not noticed yet.
         let mut late = stage.accept().await;
         late.read().await;
