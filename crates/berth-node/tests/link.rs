@@ -5,7 +5,7 @@ mod common;
 
 use std::{sync::Arc, time::Duration};
 
-use berth_api::{AgentState, OpState, Problem, ProblemCode, StopReason, StreamChannel};
+use berth_api::{AgentState, Condition, OpState, Problem, ProblemCode, StopReason, StreamChannel};
 use berth_host::HostEffects;
 use berth_hostfx::{UnitKind, UnitManager as _};
 use berth_privd_proto::{
@@ -15,9 +15,9 @@ use berth_service::{PowerOptions, PowerVerb, StreamFrame, StreamRequest, WriteOp
 use berth_spec::VmPhase;
 use berth_types::{DeviceSlot, Millis, NicReport, VmId};
 use berth_vmm_proto::{
-    Ack, AgentCommand, AgentEvent, AgentRefusal, BackendError, ExecDecoder, FromBackend,
-    GuestRefusal, GuestRefused, Hint, PauseReason, RunState, StopCause, StopMode, StreamKind,
-    ToBackend, VmmCommand, VmmEvent, encode_exec,
+    Ack, AgentCommand, AgentEvent, AgentRefusal, BackendError, CloseReason, ExecDecoder,
+    FromBackend, GuestRefusal, GuestRefused, Hint, PauseReason, RunState, StopCause, StopMode,
+    StreamKind, ToBackend, VmmCommand, VmmEvent, encode_exec,
 };
 use serde_json::{Value, json};
 use tokio::{
@@ -1150,6 +1150,33 @@ async fn streams_carry_what_the_guest_and_the_caller_say() {
     assert_eq!(error, frame(StreamChannel::Stderr, b"no"));
     drop(guest);
     assert_eq!(stream.output.recv().await, None);
+}
+
+#[tokio::test]
+async fn a_vm_whose_proxy_speaks_another_version_says_what_to_do() {
+    let world = World::new();
+    let node = world.boot().await;
+    let vm = id(&node.create("web", json!({ "runStrategy": "manual" })).await);
+    start(&node, vm).await;
+    let says = node.eventually("the VM says that it is foreign", async || {
+        world.clock.pass(Millis(10_000));
+        let conditions = node.vm(vm).await.status.conditions;
+        let foreign = |found: &Condition| found.message.contains("another version of berth");
+        conditions.into_iter().find(foreign)
+    });
+    let refuses = Proxy::refuse(
+        &world,
+        CloseReason::Protocol("this endpoint speaks version 1".into()),
+    );
+    let condition = tokio::select! {
+        condition = says => condition,
+        () = refuses => unreachable!(),
+    };
+    assert_eq!((condition.kind.as_str(), condition.ok), ("control", false));
+    assert!(
+        condition.message.contains("start it again"),
+        "{condition:?}"
+    );
 }
 
 #[tokio::test]

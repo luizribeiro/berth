@@ -56,7 +56,7 @@ use berth_types::{
     RuntimeId, Sha256, UniqueName, UnixMillis, VmId, VmRef, VolumeId, VolumeRef,
 };
 use berth_vmm_proto::{
-    ClientRole, EndpointHello, FromBackend, Hosting, PROTO, ToBackend, VmmEvent,
+    ClientRole, CloseReason, EndpointHello, FromBackend, Hosting, PROTO, ToBackend, VmmEvent,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -1354,6 +1354,18 @@ impl Proxy {
                     seq: 0,
                 };
             }
+        }
+    }
+
+    /// Hangs up on whoever connects to a VM.
+    pub async fn refuse(world: &World, reason: CloseReason) {
+        loop {
+            let (_, socket) = world.host.fake.accept_ctl().await.unwrap();
+            let closing = FromBackend::Closing {
+                reason: reason.clone(),
+            };
+            // Fails for a client that left while it waited here.
+            let _ = split(socket).1.write(&closing).await;
         }
     }
 

@@ -332,6 +332,10 @@ async fn greet(target: &Target) -> Result<Connection, CtlError> {
         let frame = reader.read().await?;
         match frame.message().map_err(LinkError::from)? {
             Some(FromBackend::Hello(hello)) => Ok((reader, writer, hello)),
+            // Nothing was said yet but the version.
+            Some(FromBackend::Closing {
+                reason: CloseReason::Protocol(_),
+            }) => Err(CtlError::Version),
             Some(FromBackend::Closing { reason }) => Err(CtlError::Refused(reason)),
             _ => Err(CtlError::Protocol("the first message must be a hello")),
         }

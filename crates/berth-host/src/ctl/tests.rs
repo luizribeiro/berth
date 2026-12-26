@@ -696,7 +696,9 @@ async fn connecting_fails_for_the_right_reason() {
     let mut wrong_version = stage.hello();
     wrong_version.proto = ProtoVersion { major: 9, minor: 0 };
     let reason = CloseReason::Refused;
+    let too_new = CloseReason::Protocol("this endpoint speaks version 1".into());
     for (reply, wanted) in [
+        (FromBackend::Closing { reason: too_new }, "another version"),
         (FromBackend::Hello(wrong_vm), "does not serve"),
         (FromBackend::Hello(wrong_version), "another version"),
         (FromBackend::Closing { reason }, "Refused"),

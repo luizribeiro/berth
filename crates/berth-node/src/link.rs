@@ -10,7 +10,7 @@ use std::{
 
 use berth_api::{AgentState, AgentStatus, Condition, Problem, StopReason};
 use berth_caps::Cap;
-use berth_host::ctl::{CtlClient, CtlEvent, CtlEvents};
+use berth_host::ctl::{CtlClient, CtlError, CtlEvent, CtlEvents};
 use berth_privd_proto::{ExitRecord, StopStep, UnitState};
 use berth_service::{Backend, GuestRefusals};
 use berth_spec::FieldError;
@@ -51,6 +51,8 @@ pub struct Link {
     greeted: Arc<AtomicBool>,
     /// The proxy was there and is gone.
     lost: bool,
+    /// The VM was started by a version of berth whose proxy this one cannot talk to.
+    is_foreign: bool,
     may_ask: bool,
     agent: AgentStatus,
     /// The network cards that the agent told of last.
@@ -213,7 +215,12 @@ impl Node {
                 let role = ClientRole::Controller;
                 match CtlClient::connect_with(host.clone(), vm, role, closer.clone()).await {
                     Ok(connected) => break connected,
-                    Err(error) => tracing::debug!(%vm, %error, "no answer from the proxy"),
+                    Err(error) => {
+                        tracing::debug!(%vm, %error, "no answer from the proxy");
+                        if let (CtlError::Version, Some(node)) = (error, node.upgrade()) {
+                            node.note_link(vm, run, |link| link.is_foreign = true);
+                        }
+                    }
                 }
                 sleep(RETRY).await;
             };
@@ -237,6 +244,7 @@ impl Node {
             client,
             greeted,
             lost: false,
+            is_foreign: false,
             may_ask: self.guests_may_ask(),
             agent: AgentStatus::default(),
             nics: Vec::new(),
@@ -340,12 +348,20 @@ impl Node {
         };
         // The fake backend starts no proxy that could answer.
         let never_came = link.client.borrow().is_none() && self.deps.backend != Backend::Fake;
-        let is_silent = link.lost || never_came;
+        let is_silent = link.lost || link.is_foreign || never_came;
         let now = self.deps.clock.now();
         let silent = (is_silent && now > link.since.after(SILENCE)).then(|| Condition {
             kind: "control".into(),
             ok: false,
-            message: "the proxy of the VM does not answer; the VM itself may run well".into(),
+            message: match link.is_foreign {
+                true => {
+                    "the VM was started by another version of berth, which this one cannot \
+                         talk to; the VM itself may run well. Shut it down from inside and start \
+                         it again"
+                }
+                false => "the proxy of the VM does not answer; the VM itself may run well",
+            }
+            .into(),
             since: link.since,
         });
         let unmet = link.unmet.as_ref().map(|(why, since)| Condition {
