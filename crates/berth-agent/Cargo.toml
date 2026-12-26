@@ -25,6 +25,7 @@ rustix = { workspace = true, features = [
   "thread",
 ] }
 serde.workspace = true
+serde_json.workspace = true
 tokio = { workspace = true, features = [
   "io-util",
   "macros",

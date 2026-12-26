@@ -9,7 +9,7 @@ use tokio::{
 };
 
 use crate::{
-    login::has_set_up,
+    login::{has_set_up, has_written_files},
     renewal::Work,
     wire::{agent_error, io_error},
 };
@@ -24,17 +24,30 @@ fn has_systemd() -> bool {
 /// For cloud-init, which may also have broken off.
 const SET_UP: Duration = Duration::from_secs(5 * 60);
 
+/// Returns once cloud-init has written the files that it was given, because they may forbid what the
+/// host asks for. The agent can be installed and started before that. However long it takes, nobody
+/// is served without them.
+pub async fn wait_for_files() {
+    let written = until(has_written_files);
+    tokio::pin!(written);
+    if timeout(SET_UP, written.as_mut()).await.is_err() {
+        eprintln!("cloud-init has not written its files yet, and nobody is served before that");
+        written.await;
+    }
+}
+
+async fn until(is_done: impl Fn() -> bool) {
+    while !is_done() {
+        sleep(Duration::from_millis(200)).await;
+    }
+}
+
 /// Returns once the guest started everything it starts at boot, also if some of it failed. A
 /// system without systemd has no such moment, so it counts as booted when its agent runs and
 /// cloud-init is done, which starts the agent before it has made the users.
 pub async fn wait_until_booted() {
     if !has_systemd() {
-        let is_set_up = async {
-            while !has_set_up() {
-                sleep(Duration::from_millis(500)).await;
-            }
-        };
-        if timeout(SET_UP, is_set_up).await.is_err() {
+        if timeout(SET_UP, until(has_set_up)).await.is_err() {
             eprintln!("cloud-init is not done yet, but nobody waits for it any longer");
         }
         return;

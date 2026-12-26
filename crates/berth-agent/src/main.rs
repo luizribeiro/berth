@@ -37,6 +37,7 @@ fn main() -> anyhow::Result<()> {
 }
 
 async fn run() -> anyhow::Result<()> {
+    system::wait_for_files().await;
     let sockets = Sockets::open().context("opening the agent's sockets")?;
     let (booted, boot) = watch::channel(false);
     spawn_local(async move {

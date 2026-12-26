@@ -1,6 +1,7 @@
 use std::{fs, path::Path};
 
 use berth_types::LoginName;
+use serde_json::Value;
 
 use crate::accounts;
 
@@ -25,6 +26,18 @@ pub fn default_user() -> Option<String> {
 /// Whether cloud-init has nothing left to do in this boot.
 pub fn has_set_up() -> bool {
     is_done(Path::new(RUN))
+}
+
+/// Whether cloud-init has written the files of this boot and made its users. That is what its second
+/// stage does, in which it also starts whatever is installed then.
+pub fn has_written_files() -> bool {
+    has_ended(Path::new(RUN), "init")
+}
+
+fn has_ended(run: &Path, stage: &str) -> bool {
+    let status = fs::read(run.join("status.json")).unwrap_or_default();
+    let status: Value = serde_json::from_slice(&status).unwrap_or_default();
+    status["v1"][stage]["finished"].is_number() || is_done(run)
 }
 
 /// The first of its stages makes one of these files, and the last one the other.
@@ -137,6 +150,31 @@ system_info:
         )
         .unwrap();
         is(None);
+    }
+
+    #[test]
+    fn files_are_there_after_the_second_stage() {
+        let run = tempfile::tempdir().unwrap();
+        let has_written = || has_ended(run.path(), "init");
+        assert!(has_written(), "it does not run here");
+        let status = |local: &str, init: &str| {
+            let local = format!(r#""init-local": {{"start": 1.5, "finished": {local}}}"#);
+            let init = format!(r#""init": {{"start": null, "finished": {init}}}"#);
+            let text = format!(r#"{{"v1": {{"stage": "init", {local}, {init}}}}}"#);
+            fs::write(run.path().join("status.json"), text).unwrap();
+        };
+        status("null", "null");
+        assert!(!has_written());
+        status("2.5", "null");
+        assert!(!has_written());
+        status("2.5", "3.5");
+        assert!(has_written());
+
+        // Of a status that nobody understands, the result still says that all is over.
+        fs::write(run.path().join("status.json"), "?").unwrap();
+        assert!(!has_written());
+        fs::write(run.path().join("result.json"), "{}").unwrap();
+        assert!(has_written());
     }
 
     #[test]

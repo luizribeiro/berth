@@ -339,6 +339,7 @@ dependencies = [
  "nix",
  "rustix",
  "serde",
+ "serde_json",
  "tempfile",
  "tokio",
  "toml",

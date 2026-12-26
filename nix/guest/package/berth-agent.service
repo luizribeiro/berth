@@ -2,6 +2,9 @@
 Description=berth guest agent
 Documentation=https://github.com/luizribeiro/berth
 ConditionVirtualization=vm
+# It writes /etc/berth/agent.toml if it was told to. The agent waits for it as well, but cannot tell
+# a cloud-init that comes later from none.
+After=cloud-init.service cloud-init-network.service
 StartLimitIntervalSec=0
 
 [Service]
