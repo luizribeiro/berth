@@ -91,6 +91,12 @@ impl VmSpec {
         credentials(self) == credentials(other)
     }
 
+    /// The keys that may log in to the guest, besides those that it has by itself.
+    pub fn ssh_keys(&self) -> &[String] {
+        let cloud_init = self.cloud_init.as_ref();
+        cloud_init.map_or(&[], |given| &given.ssh_authorized_keys)
+    }
+
     /// The names of the images that the disks start from. Images given by digest have none.
     pub fn image_names(&self) -> impl Iterator<Item = &Name> {
         self.disks.values().filter_map(|disk| match &disk.source {

@@ -397,7 +397,7 @@ async fn an_agent_that_is_lost_leaves_the_reason_and_no_addresses() {
 }
 
 #[tokio::test]
-async fn an_agent_hears_the_keys_that_the_vm_was_started_with() {
+async fn a_guest_hears_at_once_who_may_log_in() {
     let world = World::new();
     let node = world.boot().await;
     let with_key = |key: &str| {
@@ -407,9 +407,11 @@ async fn an_agent_hears_the_keys_that_the_vm_was_started_with() {
         })
     };
     let vm = id(&node.create("web", with_key("ssh-ed25519 AAAA old")).await);
-    let heard = async |proxy: &mut Proxy| {
+    let ready = async |proxy: &mut Proxy| {
         let ready = AgentEvent::ready("1.0", "boot");
         proxy.tell(VmmEvent::Agent(ready)).await;
+    };
+    let heard = async |proxy: &mut Proxy| {
         let ToBackend::Cmd { id, cmd, .. } = proxy.next().await else {
             panic!("not a command");
         };
@@ -425,20 +427,31 @@ async fn an_agent_hears_the_keys_that_the_vm_was_started_with() {
     };
     start(&node, vm).await;
     let mut proxy = connected(&world, vm).await;
+    ready(&mut proxy).await;
     assert_eq!(heard(&mut proxy).await, ["ssh-ed25519 AAAA old"]);
 
-    let change = with_key("ssh-ed25519 AAAA new");
+    // An agent could log another user in at once as well, but only cloud-init makes that user.
+    let mut change = with_key("ssh-ed25519 AAAA new");
+    change["cloudInit"]["user"] = "bob".into();
+    let change = node.patch(vm, change, WriteOptions::default());
+    let (changed, keys) = tokio::join!(change, heard(&mut proxy));
+    assert_eq!(keys, ["ssh-ed25519 AAAA new"]);
+    let pending = changed.unwrap().object.status.pending_restart;
+    assert_eq!(pending, ["cloudInit.user"]);
+    // The agent was restarted, and the guest was not.
+    ready(&mut proxy).await;
+    assert_eq!(heard(&mut proxy).await, ["ssh-ed25519 AAAA new"]);
+}
+
+#[tokio::test]
+async fn a_guest_without_an_agent_does_not_take_new_keys() {
+    let world = World::new();
+    let node = world.boot().await;
+    let (vm, _proxy) = linked(&world, &node).await;
+    let change = json!({ "cloudInit": { "sshAuthorizedKeys": ["ssh-ed25519 AAAA new"] } });
     let changed = node.patch(vm, change, WriteOptions::default()).await;
     let pending = changed.unwrap().object.status.pending_restart;
-    assert_eq!(pending, ["cloudInit.sshAuthorizedKeys"]);
-    // The agent was restarted, and the guest was not.
-    assert_eq!(heard(&mut proxy).await, ["ssh-ed25519 AAAA old"]);
-
-    drop(proxy);
-    node.power(vm, PowerVerb::Stop).await;
-    start(&node, vm).await;
-    let mut proxy = connected(&world, vm).await;
-    assert_eq!(heard(&mut proxy).await, ["ssh-ed25519 AAAA new"]);
+    assert_eq!(pending, ["cloudInit"]);
 }
 
 #[tokio::test]

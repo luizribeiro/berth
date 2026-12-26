@@ -289,6 +289,7 @@ impl Node {
         let redefined = row.definition != old.definition;
         // Whoever wants to delete the VM on a full disk has to do this first.
         let unprotects = old.spec().protected() && !row.spec().protected();
+        let has_new_keys = row.spec().ssh_keys() != old.spec().ssh_keys();
         if redefined && options.dry_run {
             let mut ledger = self.state().ledger.clone();
             self.hold_more(&mut ledger, &mut row, part.as_ref())?;
@@ -392,6 +393,9 @@ impl Node {
                 }
                 return Err(problem);
             }
+        }
+        if let Some(unit) = unit.filter(|_| has_new_keys) {
+            self.tell_keys(vm, unit).await;
         }
         self.changed.notify_one();
         let object = self.view(self.row(vm).await?, &self.units().await?).await?;

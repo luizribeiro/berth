@@ -14,14 +14,14 @@ use berth_host::ctl::{CtlClient, CtlError, CtlEvent, CtlEvents};
 use berth_privd_proto::{ExitRecord, StopStep, UnitState};
 use berth_service::{Backend, GuestRefusals};
 use berth_spec::FieldError;
-use berth_types::{DeviceSlot, Incarnation, Millis, NicReport, UnixMillis, VmId};
+use berth_types::{DeviceSlot, GuestMetadata, Incarnation, Millis, NicReport, UnixMillis, VmId};
 use berth_vmm_proto::{
     Ack, AgentCommand, AgentEvent, BackendError, ClientRole, EndpointHello, ErrorKind, ExitInfo,
     GuestBudget, GuestPolicy, Hint, PauseReason, RunState, StopCause, StopMode, VmmCommand,
     VmmEvent,
 };
 use tokio::{
-    sync::{Notify, watch},
+    sync::{Mutex, Notify, watch},
     task::JoinSet,
     time::sleep,
 };
@@ -65,6 +65,11 @@ pub struct Link {
     full: Option<DeviceSlot>,
     /// When to try whether there is space again.
     retry_at: Option<Millis>,
+    /// Held while somebody tells the guest its keys and its name. Otherwise older ones could be the last
+    /// that it hears.
+    telling: Arc<Mutex<()>>,
+    /// The keys that the guest took last.
+    keys: Option<Vec<String>>,
     /// Why the guest did not take its keys and its name, and since when.
     unmet: Option<(String, UnixMillis)>,
     hints: Vec<Hint>,
@@ -252,6 +257,8 @@ impl Node {
             pause: None,
             full: None,
             retry_at: None,
+            telling: Arc::default(),
+            keys: None,
             unmet: None,
             hints: Vec::new(),
             cause: None,
@@ -441,6 +448,30 @@ impl Node {
         })
     }
 
+    /// Tells the guest of a VM that runs which keys count now. One whose agent is not there yet hears
+    /// it as soon as it is.
+    pub async fn tell_keys(self: &Arc<Self>, vm: VmId, unit: &UnitState) {
+        let link = {
+            let state = self.state();
+            let link = state.links.get(&vm).filter(|link| link.is_of(unit));
+            let link = link.filter(|link| {
+                matches!(link.agent.state, AgentState::Connected | AgentState::Ready)
+            });
+            link.and_then(|link| Some((link.run, link.client.borrow().clone()?)))
+        };
+        let Some((run, client)) = link else { return };
+        if let Err(error) = tell(&Arc::downgrade(self), vm, run, &client).await {
+            tracing::warn!(%vm, %error, "cannot tell a guest that its SSH keys changed");
+        }
+    }
+
+    /// Whether the guest that runs has taken these keys.
+    pub fn has_keys(&self, vm: VmId, unit: &UnitState, keys: &[String]) -> bool {
+        let state = self.state();
+        let link = state.links.get(&vm).filter(|link| link.is_of(unit));
+        link.is_some_and(|link| link.keys.as_deref() == Some(keys))
+    }
+
     /// Whether the proxy may still tell something about the VM.
     pub fn is_heard(&self, vm: VmId) -> bool {
         let state = self.state();
@@ -500,39 +531,59 @@ async fn introduce(
     let mut has_failed = false;
     loop {
         there.notified().await;
-        let row = match node.upgrade() {
-            Some(node) => node.row(vm).await,
-            None => return,
-        };
-        let answer = match row {
-            Ok(row) => {
-                let row = row.record;
-                // A change that waits for the next start is not for this run.
-                let spec = (row.running.as_ref()).map_or(row.spec(), |running| &running.spec);
-                let metadata = AgentCommand::SetMetadata(metadata(&row, spec));
-                let command = VmmCommand::Agent(metadata);
-                client.command(command, ANSWER).await.map(drop)
-            }
-            Err(problem) => Err(BackendError::bug(problem.to_string())),
-        };
-        if let Some(node) = node.upgrade() {
-            let now = node.deps.clock.now();
-            node.note_link(vm, run, |link| match &answer {
-                Ok(()) => link.unmet = None,
-                Err(error) if matches!(error.kind, ErrorKind::AgentRefused(_)) => {
-                    let since = link.unmet.as_ref().map_or(now, |(_, since)| *since);
-                    link.unmet = Some((error.message.clone(), since));
-                }
-                // What the guest said before still holds.
-                Err(_) => {}
-            });
+        if node.strong_count() == 0 {
+            return;
         }
-        if let Err(error) = answer
+        if let Err(error) = tell(&node, vm, run, &client).await
             && !std::mem::replace(&mut has_failed, true)
         {
             tracing::warn!(%vm, %error, "cannot tell a guest its SSH keys and its name");
         }
     }
+}
+
+/// Does not keep the node alive while the guest takes its time.
+async fn tell(
+    node: &Weak<Node>,
+    vm: VmId,
+    run: Incarnation,
+    client: &CtlClient,
+) -> Result<(), BackendError> {
+    let mut telling = None;
+    if let Some(node) = node.upgrade() {
+        node.note_link(vm, run, |link| telling = Some(Arc::clone(&link.telling)));
+    }
+    let telling = telling.ok_or_else(BackendError::control_lost)?;
+    let _turn = telling.lock().await;
+    let row = match node.upgrade() {
+        Some(node) => node.row(vm).await,
+        None => return Err(BackendError::control_lost()),
+    };
+    let row = row.map_err(|problem| BackendError::bug(problem.to_string()))?;
+    let row = row.record;
+    // What waits for the next start is not for this run. Whoever takes a key away does not want to
+    // wait for that, and the guest need not.
+    let spec = (row.running.as_ref()).map_or(row.spec(), |running| &running.spec);
+    let keys = row.spec().ssh_keys().to_vec();
+    let metadata = GuestMetadata {
+        ssh_authorized_keys: keys.clone(),
+        ..metadata(&row, spec)
+    };
+    let command = VmmCommand::Agent(AgentCommand::SetMetadata(metadata));
+    let answer = client.command(command, ANSWER).await.map(drop);
+    if let Some(node) = node.upgrade() {
+        let now = node.deps.clock.now();
+        node.note_link(vm, run, |link| match &answer {
+            Ok(()) => (link.keys, link.unmet) = (Some(keys), None),
+            Err(error) if matches!(error.kind, ErrorKind::AgentRefused(_)) => {
+                let since = link.unmet.as_ref().map_or(now, |(_, since)| *since);
+                link.unmet = Some((error.message.clone(), since));
+            }
+            // What the guest said before still holds.
+            Err(_) => {}
+        });
+    }
+    answer
 }
 
 /// Ends when the proxy serves another run.

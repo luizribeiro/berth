@@ -34,12 +34,16 @@ pub struct PartOptions {
     /// show` has for it.
     #[arg(long, value_name = "GUEST|NAME")]
     remove_forward: Vec<Forwarded>,
-    /// The file of a public key that may log in from now on, such as ~/.ssh/id_ed25519.pub. The first
-    /// one that a VM gets can make a system that ran before set itself up anew at the next start.
+    /// The file of a public key that may log in from now on, such as ~/.ssh/id_ed25519.pub. This and
+    /// its removal reach a guest with berth's agent at once. Another one reads its keys only when it
+    /// boots for the first time. The first key that a VM gets can make a system that ran before set
+    /// itself up anew at the next start.
     #[arg(long, value_name = "FILE")]
     ssh_key: Vec<String>,
-    /// A key that may not log in any more, given by its file or as `vm show` names it, which is by
-    /// the comment at its end, such as ana@laptop.
+    /// Do not give this key to the guest any more. It is named by its file or as `vm show` names it,
+    /// which is by the comment at its end, such as ana@laptop. If the guest had it at its first boot,
+    /// it is in ~/.ssh/authorized_keys there too, and stays valid until somebody removes it from that
+    /// file.
     #[arg(long, value_name = "FILE|NAME")]
     remove_ssh_key: Vec<String>,
 }
@@ -101,6 +105,14 @@ impl PartOptions {
             && remove_forward.is_empty()
             && ssh_key.is_empty()
             && remove_ssh_key.is_empty())
+    }
+
+    pub fn adds_keys(&self) -> bool {
+        !self.ssh_key.is_empty()
+    }
+
+    pub fn removes_keys(&self) -> bool {
+        !self.remove_ssh_key.is_empty()
     }
 
     pub fn read(&self) -> anyhow::Result<Parts<'_>> {

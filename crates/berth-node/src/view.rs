@@ -85,7 +85,16 @@ impl Node {
                 (&definition.spec, &definition.has),
             )
         });
+        let (heard, nics, mut from_link) = self.link_status(row.id, running);
+        let incarnation = running.and_then(|unit| unit.incarnation);
+        let agent = row.agent_status(incarnation, heard, self.deps.clock.now());
         if let Some((unit, started)) = started {
+            let keys = definition.spec.ssh_keys();
+            // An agent gets them as soon as it is ready.
+            let is_coming = matches!(agent.state, AgentState::Starting | AgentState::Connected);
+            if is_coming || self.has_keys(row.id, unit, keys) {
+                pending_restart.retain(|path| path != "cloudInit.sshAuthorizedKeys");
+            }
             for field in self.beyond_vmm(unit, started, definition) {
                 let is_in = |known: &String| {
                     let rest = field.strip_prefix(known.as_str());
@@ -121,9 +130,6 @@ impl Node {
             });
         }
         let expires_at = row.expires_at();
-        let (heard, nics, mut from_link) = self.link_status(row.id, running);
-        let incarnation = running.and_then(|unit| unit.incarnation);
-        let agent = row.agent_status(incarnation, heard, self.deps.clock.now());
         let nics = nic_status(&row, active, &nics, &agent);
         conditions.append(&mut from_link);
         if let Some(unit) = running

@@ -1043,6 +1043,47 @@ async fn whoever_first_gives_a_vm_something_for_cloud_init_hears_what_it_does() 
     }
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn whoever_changes_the_keys_of_a_guest_without_an_agent_hears_that_it_does_nothing() {
+    for (state, warns) in [("ready", false), ("absent", true)] {
+        let node = Node::start(move |seen| {
+            let mut vm = vm();
+            vm["status"]["agent"]["state"] = state.into();
+            match seen.op.id {
+                "vm.patch" => ok(&json!({ "changed": true, "object": vm })),
+                _ => ok(&vm),
+            }
+        });
+        let key = node.write("eva.pub", "ssh-ed25519 AAAAeva eva@home\n");
+        let output = node.berth(&["vm", "set", "web", "--ssh-key", &key]).await;
+        let said = String::from_utf8(output.stderr).unwrap();
+        assert_eq!(said.contains("no agent has answered"), warns, "{said}");
+        assert!(!said.contains("authorized_keys"), "{said}");
+    }
+}
+
+/// The host cannot take back what cloud-init has written into the home of a user.
+#[tokio::test(flavor = "multi_thread")]
+async fn whoever_takes_a_key_away_hears_where_the_guest_may_still_have_it() {
+    let node = Node::start(|seen| {
+        let mut vm = vm();
+        vm["spec"]["cloudInit"] = json!({ "sshAuthorizedKeys": ["ssh-ed25519 AAAAeva eva@home"] });
+        vm["status"]["agent"]["state"] = "ready".into();
+        match seen.op.id {
+            "vm.patch" => ok(&json!({ "changed": true, "object": vm })),
+            _ => ok(&vm),
+        }
+    });
+    let args = ["vm", "set", "web", "--remove-ssh-key", "eva@home"];
+    let output = node.berth(&args).await;
+    let said = String::from_utf8(output.stderr).unwrap();
+    assert!(output.status.success(), "{said}");
+    assert!(
+        said.contains("is in ~/.ssh/authorized_keys there too"),
+        "{said}"
+    );
+}
+
 /// Nobody has said a word about the network then.
 #[tokio::test(flavor = "multi_thread")]
 async fn another_end_says_what_it_means_for_the_network() {

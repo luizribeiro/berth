@@ -1,10 +1,10 @@
 use std::{collections::BTreeSet, time::Duration};
 
 use anyhow::Context as _;
-use berth_api::{MAX_JSON_BODY, PatchVm, ProblemCode, Vm, ops};
+use berth_api::{AgentState, MAX_JSON_BODY, PatchVm, ProblemCode, Vm, ops};
 use berth_caps::CapKey;
 use berth_client::ClientError;
-use berth_spec::{DiskSource, PlacementRequire, VmSpec};
+use berth_spec::{DiskSource, PlacementRequire, VmPhase, VmSpec};
 use berth_types::{AgentInstall, MiB, Name, OnExpire, Reach, SettingOrigin, VmRef};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -285,6 +285,18 @@ pub async fn set(app: &App, options: Set) -> anyhow::Result<()> {
              volume, see `berth volume list`"
         ));
     }
+    if options.parts.adds_keys() && has_no_agent(&applied.object) {
+        output::note(
+            "no agent has answered in the guest, and without one it reads its keys only when it \
+             boots for the first time",
+        );
+    }
+    if options.parts.removes_keys() {
+        output::note(
+            "a key that the guest had at its first boot is in ~/.ssh/authorized_keys there too, and \
+             can log in until somebody removes it from that file",
+        );
+    }
     if let Some(note) = unsaid_reach(&current, &applied.object) {
         output::note(note);
     }
@@ -338,6 +350,10 @@ fn unsaid_reach(before: &Vm, after: &Vm) -> Option<&'static str> {
         "it still reaches only the internet; --reach lan opens the local network"
     };
     is_unsaid.then_some(note)
+}
+
+fn has_no_agent(vm: &Vm) -> bool {
+    vm.status.phase == VmPhase::Running && vm.status.agent.state == AgentState::Absent
 }
 
 fn remind(vm: &Vm) {

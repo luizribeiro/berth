@@ -95,6 +95,30 @@ async fn a_new_guest_finds_the_agent_without_a_word_about_it() {
     assert!(why(&started).1.contains("may have no cloud-init"));
 }
 
+#[tokio::test]
+async fn new_keys_wait_for_an_agent_that_is_still_to_come_and_not_for_a_restart() {
+    let world = World::new();
+    world.host.has_guest_agent();
+    let node = world.boot().await;
+    let vm = with_system(
+        &world,
+        &node,
+        "web",
+        json!({ "cloudInit": { "user": "eva" } }),
+    )
+    .await;
+    let keys = json!({ "cloudInit": { "sshAuthorizedKeys": ["ssh-ed25519 AAAA eva"] } });
+    let changed = node.patch(id(&vm), keys, WriteOptions::default()).await;
+    let now = changed.unwrap().object;
+    assert_eq!(now.status.agent.state, AgentState::Starting);
+    assert_eq!(now.status.pending_restart, Vec::<String>::new());
+    world.clock.pass(TOO_LONG);
+    let now = node.vm(id(&vm)).await;
+    assert_eq!(now.status.agent.state, AgentState::Absent);
+    let pending = now.status.pending_restart;
+    assert_eq!(pending, ["cloudInit.sshAuthorizedKeys"]);
+}
+
 /// A running VM that nobody gave the agent, and whose image has one all the same.
 async fn with_own_agent(world: &World, node: &Node) -> (VmId, Proxy) {
     let off = json!({ "agent": { "install": "off" } });

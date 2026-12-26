@@ -72,8 +72,11 @@ berth vm set web --remove-disk data --remove-forward 80 --remove-ssh-key eva@lap
 ```
 
 A VM that runs gets its disks and ports when it restarts, and the command says so. What
-is on a disk that you take away stays, as a volume. A VM starts with its machine only if
-berth runs as a service of the system.
+is on a disk that you take away stays, as a volume. A guest with
+[berth's agent](#guests-with-berths-agent) hears of a new key at once; without it, a guest
+reads its keys only when it boots for the first time. Those of its first boot are also in its
+own `~/.ssh/authorized_keys`, so remove a lost key from that file too. A VM starts with its
+machine only if berth runs as a service of the system.
 
 ## Guests with berth's agent
 
