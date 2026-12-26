@@ -726,6 +726,7 @@
           },
           "count": {
             "default": 1,
+            "description": "How many times the same happened within a short time. `at` is the time of the last one.",
             "format": "uint32",
             "minimum": 0,
             "type": "integer"
@@ -2022,6 +2023,26 @@
           "serial": {
             "description": "The guest sees it too, and it never changes. The names of the disks in a guest may.",
             "type": "string"
+          },
+          "size": {
+            "description": "As large as its image, if the spec says nothing. Unknown until the image is on the node.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "volume": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VolumeId"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The volume that this disk is, if that stays when the VM is deleted. So does a disk that was\ntaken out of the VM and came back before the VM had restarted."
           }
         },
         "required": [
@@ -6321,6 +6342,13 @@
           },
           "node": {
             "$ref": "#/components/schemas/NodeId"
+          },
+          "problem": {
+            "description": "Why nobody can use the pool now, for example because its disk is not mounted. Nobody knows\nthen what is in it, and the numbers are 0.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "total": {
             "description": "In bytes.",
