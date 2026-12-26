@@ -9,6 +9,7 @@ crates = [
   "berth-agent-proto",
   "berth-api",
   "berth-auth",
+  "berth-backup-core",
   "berth-caps",
   "berth-fleet-core",
   "berth-forms",
@@ -78,6 +79,7 @@ roots = ["berth", "berth-client", "berth-converge"]
 workspace = [
   "berth-api",
   "berth-auth",
+  "berth-backup-core",
   "berth-caps",
   "berth-client",
   "berth-converge",

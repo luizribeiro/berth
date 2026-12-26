@@ -20,8 +20,8 @@ pub use error::ParseError;
 pub use exec::{ExecRequest, PtySize, StreamChannel, StreamControl};
 pub use guest::{AgentHello, GuestMetadata, GuestReport, NicReport};
 pub use ids::{
-    DeviceId, FleetId, Incarnation, InviteId, LeaseId, NodeId, ObjectId, OperationId,
-    ReservationId, TokenId, UniqueName, VmId, VmRef, VolumeId, VolumeRef,
+    BackupId, DeviceId, FleetId, Incarnation, InviteId, LeaseId, NodeId, ObjectId, OperationId,
+    ReservationId, SeriesId, TokenId, UniqueName, VmId, VmRef, VolumeId, VolumeRef,
 };
 pub use manager::Manager;
 pub use names::{
@@ -31,8 +31,9 @@ pub use net::{Mac, PciAddr, Protocol};
 pub use overcommit::Overcommit;
 pub use platform::{Arch, Autostart, DeviceSlot, ImageFormat, MachineType, SemVer};
 pub use settings::{
-    AgentDefaults, AgentInstall, AgentLimits, CutBy, FieldOrigin, LogLevel, MAX_GRACEFUL_SECONDS,
-    MAX_SHUTDOWN_SECONDS, OnExpire, Origins, PerNodeLimits, Reach, SHUTDOWN_SECONDS, SettingLimits,
-    SettingOrigin, StopDefaults, USUAL_CPU_WEIGHT, VmDefaults, VmLimits,
+    AgentDefaults, AgentInstall, AgentLimits, CutBy, FieldOrigin, HowTaken, LogLevel,
+    MAX_GRACEFUL_SECONDS, MAX_SHUTDOWN_SECONDS, OnExpire, Origins, PerNodeLimits, Reach,
+    SHUTDOWN_SECONDS, SettingLimits, SettingOrigin, StopDefaults, USUAL_CPU_WEIGHT, VmDefaults,
+    VmLimits,
 };
 pub use units::{Epoch, Generation, GiB, MiB, Millis, UnixMillis, time_text};

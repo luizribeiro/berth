@@ -450,6 +450,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "berth-backup-core"
+version = "0.1.0"
+dependencies = [
+ "berth-auth",
+ "berth-caps",
+ "berth-spec",
+ "berth-types",
+ "data-encoding",
+ "p256",
+ "postcard",
+ "proptest",
+ "schemars",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.24",
+ "uuid",
+ "zeroize",
+]
+
+[[package]]
 name = "berth-caps"
 version = "0.1.0"
 dependencies = [

@@ -26,6 +26,7 @@ berth-auth = { path = "crates/berth-auth" }
 berth-backend-ch = { path = "crates/berth-backend-ch" }
 berth-backend-fake = { path = "crates/berth-backend-fake" }
 berth-backend-qemu = { path = "crates/berth-backend-qemu" }
+berth-backup-core = { path = "crates/berth-backup-core" }
 berth-caps = { path = "crates/berth-caps" }
 berth-client = { path = "crates/berth-client" }
 berth-converge = { path = "crates/berth-converge" }

@@ -193,6 +193,11 @@ uuid_id!(VolumeId);
 uuid_id!(OperationId);
 uuid_id!(ReservationId);
 uuid_id!(LeaseId);
+uuid_id!(BackupId);
+uuid_id!(
+    /// Backups that share a key and their unchanged pieces.
+    SeriesId
+);
 uuid_id!(
     /// Changes on every VMM start, so nothing issued to one run of a VM is valid in the next.
     Incarnation

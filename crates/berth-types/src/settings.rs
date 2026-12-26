@@ -116,6 +116,18 @@ impl VmDefaults {
     }
 }
 
+crate::keyed_enum!(
+    /// How sure one can be of what a backup holds. Part of every backup.
+    HowTaken {
+        /// The guest had shut down.
+        Stopped => "stopped",
+        /// The guest was cut off, so its disks are as after a power failure.
+        PowerCut => "powerCut",
+        /// A later version of berth has another way.
+        Unknown => "unknown",
+    } else Unknown
+);
+
 /// What nobody may go beyond, administrators included. What is absent has no limit.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
