@@ -409,24 +409,27 @@ worth having. A fleet uses all that it knows.
 
 ## More than one person
 
-Whoever makes a fleet may do everything. Others get rights at a path, such as a project, and
-everything below it. A VM also needs an image and a place for its disks, which are in no
-project, so somebody who makes VMs has to be allowed to use those:
+Whoever makes a fleet may do everything. Others get rights at a path, such as a project,
+and everything below it. This lets ana do what she likes in the project `lab`, and nothing
+anywhere else:
 
 ```sh
 berth access project set lab
 berth access user set ana
 berth access acl set ana-lab --path /projects/lab --user ana --role operator
-
-berth access role set tenant --allow image.read --allow image.use --allow storage.use
-berth access acl set ana-images --path /images --user ana --role tenant
-berth access acl set ana-disks --path /storage/default --user ana --role tenant
-
-berth fleet invite device --user ana        # for `berth login -` on her laptop
+berth access acl set ana --path / --user ana --role tenant
+berth fleet invite device --user ana     # for `berth login -` on her laptop
 ```
 
-She then says with `--project lab` where her VMs are. `berth access effective /projects/lab
---user ana` shows what she may do there, and `berth access role list` which roles there are.
+The role `tenant` is there because a VM also takes an image and a storage pool, and those are
+in no project. It lets her use all of them and change none. To let her use only some, make one
+entry with this role at `/images/debian-13` and one at `/storage/default`, for example, instead
+of the one at `/`: her VMs need one of each. berth chooses the node for her VMs, unless she is
+also `operator` at `/nodes/attic` and says `--on attic`.
+
+Ana says with `--project lab` where her VMs are. `berth access effective /projects/lab --user
+ana` shows what she may do there, and `berth access role list` which roles there are.
+`berth fleet settings --project lab --vm-memory 16G` limits how much each of her VMs may have.
 
 ## What does not work yet
 

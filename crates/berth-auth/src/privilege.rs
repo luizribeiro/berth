@@ -64,6 +64,8 @@ berth_types::keyed_enum!(
         Admin => "admin",
         Operator => "operator",
         Viewer => "viewer",
+        /// For somebody with a project: what VMs are made of and is in no project.
+        Tenant => "tenant",
         /// Held by the service that applies declared resources.
         Converger => "converger",
     }
@@ -165,6 +167,10 @@ impl BuiltinRole {
                     | P::RelayRead
                     | P::OperationRead
             ),
+            Self::Tenant => matches!(
+                privilege,
+                P::ImageRead | P::ImageUse | P::StorageRead | P::StorageUse
+            ),
             Self::Operator => {
                 Self::Viewer.includes(privilege)
                     || matches!(
@@ -239,6 +245,12 @@ mod tests {
             assert!(!role.privileges().contains(&Privilege::AuditRead));
             assert_eq!(role.privileges().len(), 12);
         }
+        let tenant = BuiltinRole::Tenant.privileges();
+        assert_eq!(
+            tenant.iter().map(|p| p.key()).collect::<Vec<_>>(),
+            ["image.read", "image.use", "storage.read", "storage.use"]
+        );
+        assert!(tenant.is_subset(&BuiltinRole::Operator.privileges()));
     }
 
     #[test]

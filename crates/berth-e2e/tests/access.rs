@@ -920,8 +920,6 @@ async fn somebody_with_one_project_needs_an_image_and_a_pool() {
     let home = fleet.alice.client(Some(fleet.nodes[0])).await.unwrap();
     let image = home.upload(&ops::IMAGE_IMPORT, path, query, upload);
     image.await.unwrap();
-    let tenant = json!({ "privileges": ["image.read", "image.use", "storage.use"] });
-    fleet.put("roles", "tenant", tenant).await.unwrap();
 
     let disk = json!({ "disks": { "root": { "source": { "image": "tiny" } } } });
     let project = ("/projects/lab", "operator");
@@ -929,13 +927,14 @@ async fn somebody_with_one_project_needs_an_image_and_a_pool() {
     for (user, roles) in [
         ("bob", &[project, pool][..]),
         ("carol", &[project, images]),
-        ("ana", &[project, images, pool]),
+        ("dora", &[project, images, pool]),
+        ("ana", &[project, ("/", "tenant")]),
     ] {
         let member = fleet.member(user, roles).await;
         for (n, client) in fleet.entrances(&member).await.iter().enumerate() {
             let name = format!("{user}-{n}");
             let created = create(client, &name, "lab", None, disk.clone()).await;
-            if user == "ana" {
+            if matches!(user, "ana" | "dora") {
                 created.unwrap();
             } else {
                 assert_forbidden(user, created);

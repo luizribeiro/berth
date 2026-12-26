@@ -279,6 +279,76 @@ async fn a_new_vm_needs_rights_on_all_that_it_uses() {
     assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.body);
 }
 
+/// The README tells people to give both roles to somebody who gets a project.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_tenant_uses_images_and_storage_and_changes_none() {
+    let world = World::new().await;
+    let entry = acl("/projects/lab", user("oscar"), "operator");
+    world.fleet.put("oscar-lab", &entry);
+    let oscar = Caller::ForeignOperator;
+    let disk = json!({ "disks": { "root": { "source": "blank", "size": 1 } } });
+    let refused = world.create_as(oscar, "one", &disk).await;
+    assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.body);
+
+    (world.fleet).put("oscar-tenant", &acl("/", user("oscar"), "tenant"));
+    let made = world.create_as(oscar, "one", &disk).await;
+    assert_eq!(made.status, StatusCode::ACCEPTED, "{}", made.body);
+    let nothing = &Value::Null;
+    let pool = json!({ "spec": { "path": "/srv/berth" } });
+    let image = json!({ "spec": {
+        "url": "https://example.net/x.img", "sha256": "0".repeat(64), "format": "raw",
+    } });
+    for (op, method, path, body, allowed) in [
+        (ops::IMAGE_LIST.spec, "GET", "/v1/images", nothing, true),
+        (
+            ops::STORAGE_LIST.spec,
+            "GET",
+            "/v1/storage-pools",
+            nothing,
+            true,
+        ),
+        (
+            ops::STORAGE_GET.spec,
+            "GET",
+            "/v1/storage-pools/default",
+            nothing,
+            true,
+        ),
+        (
+            ops::STORAGE_PUT.spec,
+            "PUT",
+            "/v1/storage-pools/default",
+            &pool,
+            false,
+        ),
+        (
+            ops::STORAGE_DELETE.spec,
+            "DELETE",
+            "/v1/storage-pools/default",
+            nothing,
+            false,
+        ),
+        (ops::IMAGE_PUT.spec, "PUT", "/v1/images/some", &image, false),
+        (
+            ops::IMAGE_DELETE.spec,
+            "DELETE",
+            "/v1/images/some",
+            nothing,
+            false,
+        ),
+        (ops::NODE_GET.spec, "GET", "/v1/nodes/home", nothing, false),
+    ] {
+        let answer = world.ask(oscar, op, request(method, path, body)).await;
+        let is_refused = answer.status == StatusCode::FORBIDDEN;
+        assert_eq!(!is_refused, allowed, "{path}: {}", answer.body);
+    }
+    // The role is for what is in no project, and says nothing about the projects of others.
+    let web = world.vm_in("default", "web").await;
+    let look = request("GET", &format!("/v1/vms/{}", web.metadata.id), nothing);
+    let hidden = world.ask(oscar, ops::VM_GET.spec, look).await;
+    assert_eq!(hidden.status, StatusCode::FORBIDDEN, "{}", hidden.body);
+}
+
 /// A limit is told to whoever could make a VM there, and to nobody else.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_limit_of_a_project_is_no_news_for_others() {
