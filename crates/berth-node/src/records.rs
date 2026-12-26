@@ -65,6 +65,9 @@ pub struct VmRow {
     pub drop: Vec<OwnVolume>,
     /// The latest start that this node saw.
     pub last_run: Option<Incarnation>,
+    /// What the guest had in that run.
+    #[serde(default)]
+    pub ran: Option<Ran>,
     pub last_stop: Option<StopRecord>,
     /// Whether an agent answered in an earlier run. Not known before one took long enough to tell.
     pub had_agent: Option<bool>,
@@ -177,6 +180,13 @@ pub struct Base {
     pub digest: Sha256,
     /// Not known until the image is here.
     pub format: Option<ImageFormat>,
+}
+
+/// What a system knows of the VM that it ran in.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Ran {
+    pub identity: GuestIdentity,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -388,8 +398,26 @@ impl VmRow {
         self.running =
             earlier.filter(|earlier| up.is_some_and(|unit| unit.generation == earlier.launch));
         self.last_run = up.and_then(|unit| unit.incarnation).or(self.last_run);
+        if up.is_some_and(|unit| unit.generation == self.definition.launch) {
+            self.note_ran();
+        }
         // The host may have started it by itself.
         self.must_claim &= up.is_none() || self.running.is_some();
+    }
+
+    /// Notes a run that is over. The host may have begun it while nobody looked.
+    pub fn follow_past(&mut self, run: Incarnation) {
+        if self.last_run != Some(run) && self.definition.applied {
+            self.note_ran();
+        }
+        self.last_run = Some(run);
+    }
+
+    /// Notes that the guest has seen what the definition says.
+    fn note_ran(&mut self) {
+        self.ran = Some(Ran {
+            identity: self.definition.identity.clone(),
+        });
     }
 
     /// Whether the end of the latest run that this node saw is written down.

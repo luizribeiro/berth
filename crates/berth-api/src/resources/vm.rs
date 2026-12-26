@@ -4,8 +4,8 @@ use berth_caps::CpuLabel;
 use berth_fleet_core::Decision;
 use berth_spec::{AbiPin, VmPhase, VmSpec};
 use berth_types::{
-    Blake3, Generation, GiB, Incarnation, Labels, LoginName, Name, NodeId, OperationId, Origins,
-    Protocol, Sha256, UnixMillis, VmId, VolumeId,
+    Blake3, Generation, GiB, Incarnation, Labels, LoginName, Mac, Name, NodeId, OperationId,
+    Origins, Protocol, Sha256, UnixMillis, VmId, VolumeId,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -41,6 +41,7 @@ impl Vm {
                 ..AgentStatus::default()
             },
             disks: Vec::new(),
+            nics: Vec::new(),
             forwards: Vec::new(),
             pending_restart: Vec::new(),
             expires_at: None,
@@ -91,6 +92,8 @@ pub struct VmStatus {
     pub agent: AgentStatus,
     #[serde(default)]
     pub disks: Vec<DiskStatus>,
+    #[serde(default)]
+    pub nics: Vec<NicStatus>,
     pub forwards: Vec<ForwardStatus>,
     /// Fields whose new value applies at the next restart.
     pub pending_restart: Vec<String>,
@@ -195,6 +198,18 @@ pub struct DiskStatus {
     /// taken out of the VM and came back before the VM had restarted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub volume: Option<VolumeId>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct NicStatus {
+    pub name: Name,
+    /// The guest sees it too. It changes only with the `mac` in the spec.
+    pub mac: Mac,
+    /// What the guest says that the addresses of the card are. Absent as long as nobody knows, and
+    /// empty if the guest has booted and the card has none.
+    #[serde(default)]
+    pub addresses: Option<Vec<String>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

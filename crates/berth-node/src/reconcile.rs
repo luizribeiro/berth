@@ -415,7 +415,8 @@ impl Node {
             (row.last_run, row.must_claim, of_agent)
         };
         let old = &stored.record;
-        if notes(&row) == notes(old) && row.running == old.running {
+        let runs_the_same = row.running == old.running && row.ran == old.ran;
+        if notes(&row) == notes(old) && runs_the_same {
             return Ok(());
         }
         self.store_if_unchanged(row, stored.version).await

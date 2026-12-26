@@ -1,9 +1,9 @@
 use std::sync::Arc;
 
 use berth_api::{
-    Condition, DesiredPower, DiskStatus, EventAction, ForwardStatus, Kind, Metadata,
-    MissingCapability, NodeSummary, OpKind, OwnerInfo, Problem, StopReason, StopRecord, Vm,
-    VmStatus,
+    AgentState, AgentStatus, Condition, DesiredPower, DiskStatus, EventAction, ForwardStatus, Kind,
+    Metadata, MissingCapability, NicStatus, NodeSummary, OpKind, OwnerInfo, Problem, StopReason,
+    StopRecord, Vm, VmStatus,
 };
 use berth_auth::PolicyKind;
 use berth_caps::Cap;
@@ -12,7 +12,7 @@ use berth_ops::host_problem;
 use berth_privd_proto::{ActiveState, CoreRequest, ExitRecord, HostReply, RefusalKind, UnitState};
 use berth_spec::{CpuModel, RunStrategy, VmPhase};
 use berth_store::{Expect, Versioned};
-use berth_types::{DeviceSlot, Incarnation, USUAL_CPU_WEIGHT, UnixMillis, VmId};
+use berth_types::{DeviceSlot, Incarnation, Name, NicReport, USUAL_CPU_WEIGHT, UnixMillis, VmId};
 
 use crate::{
     Node,
@@ -26,6 +26,31 @@ use crate::{
 pub struct NotedStop {
     pub stop: Option<StopRecord>,
     pub is_written: bool,
+}
+
+fn nic_status(
+    row: &VmRow,
+    started: Option<&RunningAs>,
+    heard: &[NicReport],
+    agent: &AgentStatus,
+) -> Vec<NicStatus> {
+    // The guest sees a change from its next start on.
+    let (spec, identity) = started.map_or((row.spec(), &row.definition.identity), |running| {
+        (&running.spec, &running.identity)
+    });
+    let status = |name: &Name| {
+        let mac = *identity.macs.get(&DeviceSlot::nic(name))?;
+        let card = heard.iter().find(|card| card.mac == mac);
+        let addresses = card.map(|card| card.addresses.clone());
+        // One that is still starting may be about to get some.
+        let has_booted = agent.state == AgentState::Ready;
+        Some(NicStatus {
+            name: name.clone(),
+            mac,
+            addresses: addresses.filter(|addresses| has_booted || !addresses.is_empty()),
+        })
+    };
+    spec.nics().keys().filter_map(status).collect()
 }
 
 impl Node {
@@ -52,8 +77,8 @@ impl Node {
             let started = started.filter(|started| started.launch == unit.generation)?;
             Some((unit, started))
         });
-        let earlier = started.map(|(_, started)| started);
-        let earlier = earlier.filter(|earlier| earlier.launch != definition.launch);
+        let active = started.map(|(_, started)| started);
+        let earlier = active.filter(|earlier| earlier.launch != definition.launch);
         let mut pending_restart = earlier.map_or_else(Vec::new, |earlier| {
             hardware_changes(
                 (&earlier.spec, &earlier.has),
@@ -96,9 +121,10 @@ impl Node {
             });
         }
         let expires_at = row.expires_at();
-        let (heard, mut from_link) = self.link_status(row.id, running);
+        let (heard, nics, mut from_link) = self.link_status(row.id, running);
         let incarnation = running.and_then(|unit| unit.incarnation);
         let agent = row.agent_status(incarnation, heard, self.deps.clock.now());
+        let nics = nic_status(&row, active, &nics, &agent);
         conditions.append(&mut from_link);
         if let Some(unit) = running
             && row.spec().run_strategy() == RunStrategy::RerunOnFailure
@@ -121,7 +147,7 @@ impl Node {
                 since: self.platform.since,
             });
         }
-        let wants_network = !(row.running.as_ref())
+        let wants_network = !active
             .map_or(row.spec(), |running| &running.spec)
             .nics()
             .is_empty();
@@ -190,7 +216,6 @@ impl Node {
             observed_generation,
             incarnation,
             last_stop,
-            agent,
             disks: (row.spec().disks.keys())
                 .filter_map(|name| {
                     let serial = definition
@@ -207,6 +232,8 @@ impl Node {
                     })
                 })
                 .collect(),
+            nics,
+            agent,
             forwards: forwards
                 .map(|((nic, name, forward), host)| ForwardStatus {
                     nic: nic.clone(),
@@ -397,7 +424,9 @@ impl Node {
                 row.running = None;
                 // A run that began and ended while nobody looked is news as well.
                 let run = last_stop.as_ref().map(|stop| stop.incarnation);
-                row.last_run = run.or(row.last_run);
+                if let Some(run) = run {
+                    row.follow_past(run);
+                }
                 if let (Some(heard), Some(stop)) = (heard, &last_stop)
                     && heard.run == stop.incarnation
                 {

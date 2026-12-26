@@ -13,7 +13,7 @@ use berth_privd_proto::{
 };
 use berth_service::{PowerOptions, PowerVerb, StreamFrame, StreamRequest, WriteOptions};
 use berth_spec::VmPhase;
-use berth_types::{DeviceSlot, Millis, VmId};
+use berth_types::{DeviceSlot, Millis, NicReport, VmId};
 use berth_vmm_proto::{
     Ack, AgentCommand, AgentEvent, AgentRefusal, BackendError, ExecDecoder, FromBackend,
     GuestRefusal, GuestRefused, Hint, PauseReason, RunState, StopCause, StopMode, StreamKind,
@@ -306,6 +306,63 @@ async fn a_guest_that_waits_for_space_goes_on_by_itself() {
         let command = tokio::time::timeout(Duration::from_secs(3), proxy.next());
         assert!(command.await.is_err());
     }
+}
+
+#[tokio::test]
+async fn a_vm_says_which_addresses_its_card_has() {
+    let world = World::new();
+    let node = world.boot().await;
+    let (vm, mut proxy) = linked_as(&world, &node, json!({ "nics": { "lan": {} } })).await;
+    let shows = async |state: AgentState, all: &[&str]| {
+        let shows = async || {
+            let status = node.vm(vm).await.status;
+            let is_new = status.agent.state == state && status.agent.addresses == all;
+            is_new.then_some(status.nics)
+        };
+        let cards = node.eventually("the node heard it", shows).await;
+        let [card] = cards.try_into().unwrap();
+        assert_eq!(card.name, common::name("lan"));
+        (card.mac, card.addresses)
+    };
+    let (mac, addresses) = shows(AgentState::Absent, &[]).await;
+    assert_eq!(addresses, None);
+
+    let tell = async |proxy: &mut Proxy, addresses: &[&str]| {
+        let mut report = common::report("debian");
+        let addresses: Vec<_> = addresses.iter().map(|text| (*text).to_owned()).collect();
+        // The guest made the second one itself, of the first.
+        report.nics.push(NicReport {
+            mac,
+            addresses,
+            ..report.nics[0].clone()
+        });
+        let report = AgentEvent::report(report);
+        proxy.tell(VmmEvent::Agent(report)).await;
+    };
+    tell(&mut proxy, &[]).await;
+    let (_, addresses) = shows(AgentState::Connected, &["10.0.2.15"]).await;
+    assert_eq!(addresses, None, "it may still get some");
+    let ready = AgentEvent::ready("1.0", "boot");
+    proxy.tell(VmmEvent::Agent(ready)).await;
+    let (_, addresses) = shows(AgentState::Ready, &["10.0.2.15"]).await;
+    assert_eq!(addresses, Some(Vec::new()));
+
+    tell(&mut proxy, &["10.0.2.15", "2001:db8::1"]).await;
+    let all = ["10.0.2.15", "2001:db8::1"];
+    let (_, addresses) = shows(AgentState::Ready, &all).await;
+    assert_eq!(addresses, Some(all.map(str::to_owned).to_vec()));
+
+    let change = json!({ "nics": { "lan": null, "eth0": {} } });
+    let changed = node.patch(vm, change, WriteOptions::default()).await;
+    assert!(!changed.unwrap().object.status.pending_restart.is_empty());
+    let (still, addresses) = shows(AgentState::Ready, &all).await;
+    assert_eq!(still, mac, "the guest has not seen the new one");
+    assert_eq!(addresses, Some(all.map(str::to_owned).to_vec()));
+
+    let lost = AgentEvent::lost("it hung up");
+    proxy.tell(VmmEvent::Agent(lost)).await;
+    let (_, addresses) = shows(AgentState::Lost, &[]).await;
+    assert_eq!(addresses, None);
 }
 
 #[tokio::test]

@@ -11,8 +11,8 @@ mod starting;
 use std::{collections::BTreeMap, time::Duration};
 
 use berth_api::{
-    AgentState, AgentStatus, CloneVm, DeleteVmQuery, ListQuery, NoBody, NoPath, Op, Operation,
-    PowerQuery, ProblemCode, ProjectQuery, Vm, VmPath, ops,
+    AgentState, AgentStatus, CloneVm, DeleteVmQuery, ListQuery, NicStatus, NoBody, NoPath, Op,
+    Operation, PowerQuery, ProblemCode, ProjectQuery, Vm, VmPath, ops,
 };
 use berth_client::{Client, ClientError};
 use berth_spec::{CpuModel, RunStrategy, VmSpec};
@@ -515,6 +515,11 @@ fn lines(vm: &Vm) -> Vec<(&'static str, String)> {
             )
         });
         add("reaches", from(&path, reach));
+        let card = status.nics.iter().find(|card| card.name == *name);
+        add(
+            "MAC address",
+            card.map(|card| format!("{} ({name})", card.mac)),
+        );
     }
     for forward in &status.forwards {
         let port = format!(
@@ -534,6 +539,15 @@ fn lines(vm: &Vm) -> Vec<(&'static str, String)> {
         "addresses",
         Some(addresses).filter(|addresses| !addresses.is_empty()),
     );
+    let bare = |card: &&NicStatus| card.addresses.as_ref().is_some_and(Vec::is_empty);
+    for card in status.nics.iter().filter(bare) {
+        let text = format!(
+            "none on {}: the guest has not set up this network card; its settings may name one with \
+             another MAC address",
+            card.name
+        );
+        add("addresses", Some(text));
+    }
     let end = match spec.on_expire {
         Some(OnExpire::Delete) => "is deleted at",
         Some(OnExpire::Stop) | None => "is stopped at",

@@ -800,6 +800,28 @@ async fn a_vm_says_how_its_agent_is() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_vm_says_that_its_guest_has_no_address() {
+    let shows = async |addresses: Value| {
+        let node = Node::start(move |_| {
+            let mut vm = vm();
+            vm["status"]["nics"][0]["addresses"] = addresses.clone();
+            vm["status"]["agent"]["addresses"] = json!([]);
+            ok(&vm)
+        });
+        node.ok(&["vm", "show", "web"]).await
+    };
+    let bare = shows(json!([])).await;
+    assert!(bare.contains("02:00:00:00:00:01 (lan)"), "{bare}");
+    let expected = "none on lan: the guest has not set up this network card";
+    assert!(bare.contains(expected), "{bare}");
+    for others in [json!(null), json!(["10.0.2.15"])] {
+        let shown = shows(others).await;
+        assert!(shown.contains("02:00:00:00:00:01 (lan)"), "{shown}");
+        assert!(!shown.contains("none on"), "{shown}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn whoever_takes_a_disk_out_of_a_vm_hears_where_it_is() {
     let node = Node::start(|seen| match seen.op.id {
         "vm.patch" => {

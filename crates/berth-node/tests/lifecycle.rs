@@ -1335,6 +1335,31 @@ async fn a_start_leaves_a_vm_alone_that_another_one_started_meanwhile() {
 }
 
 #[tokio::test]
+async fn nic_status_reports_the_card_that_the_running_vm_has() {
+    let world = World::new();
+    let node = world.boot().await;
+    let before = "52:54:00:12:34:57";
+    let after = "52:54:00:12:34:58";
+    let card = |mac: &str| json!({ "nics": { "lan": { "mac": mac } } });
+    for called in ["old", "new"] {
+        let vm = id(&node.create(called, card(before)).await);
+        let options = WriteOptions::default();
+        node.patch(vm, card(after), options).await.unwrap();
+
+        let look = world.host.hold_a_look().await;
+        if called == "old" {
+            // An earlier berthd did not record the last run separately.
+            node.rewrite(vm, |row| row["ran"] = json!(null)).await;
+        }
+        assert_eq!(node.vm(vm).await.status.nics[0].mac.to_string(), before);
+        // The host already knows the guest is down, while its record still says it runs.
+        world.host.fake.exit(&vm, 0).unwrap();
+        assert_eq!(node.vm(vm).await.status.nics[0].mac.to_string(), after);
+        look.open.notify_one();
+    }
+}
+
+#[tokio::test]
 async fn a_vm_whose_network_died_says_so() {
     let world = World::new();
     let node = world.boot().await;

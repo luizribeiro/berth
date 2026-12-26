@@ -288,6 +288,7 @@ impl Fake {
                 restart_at: None,
                 agent: AgentStatus::default(),
                 disks: Vec::new(),
+                nics: Vec::new(),
                 forwards: Vec::new(),
                 pending_restart: Vec::new(),
                 expires_at: None,

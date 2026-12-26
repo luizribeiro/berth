@@ -64,6 +64,7 @@ pub fn vm(id: VmId, vm_name: &Name, host: NodeId) -> Vm {
             last_stop: None,
             agent: AgentStatus::default(),
             disks: Vec::new(),
+            nics: Vec::new(),
             forwards: Vec::new(),
             pending_restart: Vec::new(),
             expires_at: None,

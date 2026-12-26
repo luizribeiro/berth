@@ -14,7 +14,7 @@ use berth_host::ctl::{CtlClient, CtlEvent, CtlEvents};
 use berth_privd_proto::{ExitRecord, StopStep, UnitState};
 use berth_service::{Backend, GuestRefusals};
 use berth_spec::FieldError;
-use berth_types::{DeviceSlot, Incarnation, Millis, UnixMillis, VmId};
+use berth_types::{DeviceSlot, Incarnation, Millis, NicReport, UnixMillis, VmId};
 use berth_vmm_proto::{
     Ack, AgentCommand, AgentEvent, BackendError, ClientRole, EndpointHello, ErrorKind, ExitInfo,
     GuestBudget, GuestPolicy, Hint, PauseReason, RunState, StopCause, StopMode, VmmCommand,
@@ -53,6 +53,8 @@ pub struct Link {
     lost: bool,
     may_ask: bool,
     agent: AgentStatus,
+    /// The network cards that the agent told of last.
+    nics: Vec<NicReport>,
     /// Nothing can reach the agent any more, however well it is.
     lost_vsock: bool,
     /// Why the guest does not run, and since when.
@@ -157,14 +159,21 @@ impl Link {
                 }
                 self.agent.version = Some(report.agent.version);
                 self.agent.user = report.login;
-                let nics = report.nics.into_iter();
-                self.agent.addresses = nics.flat_map(|nic| nic.addresses).collect();
+                self.nics = report.nics;
+                self.agent.addresses.clear();
+                for address in self.nics.iter().flat_map(|nic| &nic.addresses) {
+                    // The cards of a bond have the same.
+                    if !self.agent.addresses.contains(address) {
+                        self.agent.addresses.push(address.clone());
+                    }
+                }
             }
             AgentEvent::Lost { reason } => {
                 self.agent.state = AgentState::Lost;
                 self.agent.reason = Some(reason);
                 // The guest may have others by the time it is back.
                 self.agent.addresses.clear();
+                self.nics.clear();
             }
             _ => {}
         }
@@ -230,6 +239,7 @@ impl Node {
             lost: false,
             may_ask: self.guests_may_ask(),
             agent: AgentStatus::default(),
+            nics: Vec::new(),
             lost_vsock: false,
             pause: None,
             full: None,
@@ -317,12 +327,16 @@ impl Node {
     }
 
     /// What only the VMM and the guest's agent know.
-    pub fn link_status(&self, vm: VmId, unit: Option<&UnitState>) -> (AgentStatus, Vec<Condition>) {
+    pub fn link_status(
+        &self,
+        vm: VmId,
+        unit: Option<&UnitState>,
+    ) -> (AgentStatus, Vec<NicReport>, Vec<Condition>) {
         let state = self.state();
         let is_current = |link: &&Link| unit.is_some_and(|unit| link.is_of(unit));
         let link = state.links.get(&vm).filter(is_current);
         let Some(link) = link else {
-            return (AgentStatus::default(), Vec::new());
+            return (AgentStatus::default(), Vec::new(), Vec::new());
         };
         // The fake backend starts no proxy that could answer.
         let never_came = link.client.borrow().is_none() && self.deps.backend != Backend::Fake;
@@ -341,7 +355,7 @@ impl Node {
             since: *since,
         });
         let conditions = silent.into_iter().chain(unmet).collect();
-        (link.agent.clone(), conditions)
+        (link.agent.clone(), link.nics.clone(), conditions)
     }
 
     /// What there is to say about a guest that is paused. `None` if it is not.

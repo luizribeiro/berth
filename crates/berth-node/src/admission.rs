@@ -572,6 +572,7 @@ impl Node {
             unused: Vec::new(),
             drop: Vec::new(),
             last_run: None,
+            ran: None,
             last_stop: None,
             had_agent: None,
             agent_user: None,

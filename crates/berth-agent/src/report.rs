@@ -90,11 +90,28 @@ fn nics(class: &Path) -> Vec<NicReport> {
             }
             Some(NicReport {
                 mac: text(card.join("address"))?.parse().ok()?,
-                addresses: addresses(&name),
+                addresses: addresses_of(class, &name),
                 name,
             })
         })
         .collect()
+}
+
+/// The guest may have given them to what it made of the card, such as a bond, and a bridge of that.
+fn addresses_of(class: &Path, card: &str) -> Vec<String> {
+    let mut on_it = vec![card.to_owned()];
+    let mut next = 0;
+    while let Some(name) = on_it.get(next) {
+        for entry in names(&class.join(name)) {
+            if let Some(upper) = entry.strip_prefix("upper_")
+                && !on_it.iter().any(|known| known == upper)
+            {
+                on_it.push(upper.to_owned());
+            }
+        }
+        next += 1;
+    }
+    on_it.iter().flat_map(|name| addresses(name)).collect()
 }
 
 fn addresses(nic: &str) -> Vec<String> {
@@ -164,6 +181,20 @@ mod tests {
         };
         assert_eq!(nic.name, "eth0");
         assert_eq!(nic.mac, "52:54:00:12:34:56".parse().unwrap());
+    }
+
+    #[test]
+    fn a_card_has_the_addresses_of_what_the_guest_made_of_it() {
+        let class = tempfile::tempdir().unwrap();
+        // Every machine has the last one.
+        for (name, upper) in [("bond", "lo"), ("lo", "card"), ("card", "bond")] {
+            assert_eq!(addresses_of(class.path(), "card"), Vec::<String>::new());
+            let of = class.path().join(name);
+            fs::create_dir(&of).unwrap();
+            fs::write(of.join(format!("upper_{upper}")), "").unwrap();
+        }
+        let addresses = addresses_of(class.path(), "card");
+        assert!(addresses.contains(&"127.0.0.1".to_owned()), "{addresses:?}");
     }
 
     #[test]

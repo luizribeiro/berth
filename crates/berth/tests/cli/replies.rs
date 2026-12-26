@@ -45,6 +45,7 @@ pub fn vm() -> Value {
             "observedGeneration": 1, "incarnation": null, "lastStop": null,
             "agent": { "state": "ready", "version": "1", "addresses": ["10.0.2.15"] },
             "disks": [{ "name": "root", "serial": "0a1b2c3d4e5f6071", "size": 20 }],
+            "nics": [{ "name": "lan", "mac": "02:00:00:00:00:01", "addresses": ["10.0.2.15"] }],
             "forwards": [{
                 "nic": "lan", "name": "ssh", "protocol": "tcp",
                 "host": "127.0.0.1:40022", "guestPort": 22,
