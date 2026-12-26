@@ -163,9 +163,12 @@ impl Instance {
 
     /// Runs the CLI against this instance.
     pub async fn berth(&self, args: &[&str]) -> anyhow::Result<Output> {
+        // `vm ssh` runs the ssh that it finds there.
+        let path = std::env::var_os("PATH").unwrap_or_default();
         let env = [
             ("BERTH_INSTANCE", OsStr::new(self.name.as_str())),
             ("XDG_RUNTIME_DIR", self.runtime_home.as_os_str()),
+            ("PATH", path.as_os_str()),
         ];
         Ok(berth(self.root.path(), &env, args).await?)
     }
