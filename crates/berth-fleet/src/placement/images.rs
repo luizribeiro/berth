@@ -60,6 +60,12 @@ fn meaning(images: &BTreeSet<ImageRef>, facts: &AdvertFacts) -> Option<Pins> {
     Some(pins)
 }
 
+/// Whether a node has all of the images. One that does not answer has none.
+pub(super) fn has_all(images: &BTreeSet<ImageRef>, candidate: &Candidate) -> bool {
+    let facts = candidate.facts.as_ref();
+    facts.is_ok_and(|facts| meaning(images, facts).is_some())
+}
+
 fn listed(names: impl IntoIterator<Item = impl ToString>) -> String {
     let names: Vec<_> = names.into_iter().map(|name| name.to_string()).collect();
     names.join(" and ")

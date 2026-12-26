@@ -14,8 +14,9 @@ use crate::{
     decide, unsuitable,
 };
 
+/// How long to wait for a better offer than those that are there.
 pub const QUOTE_DEADLINE: Millis = Millis(800);
-/// How long a node may take to answer a reserve or a commit.
+/// How long a node may take to answer a reserve or a commit, or to make the only offer.
 pub const REPLY_DEADLINE: Millis = Millis(5_000);
 pub const RESERVATION_TTL: Millis = Millis(15_000);
 pub const MAX_ALTERNATES: usize = 3;
@@ -265,6 +266,9 @@ impl Coordinator {
         }
         match self.phase {
             Phase::New | Phase::Done => Vec::new(),
+            Phase::Quoting { sent, .. } if self.needs_another_offer(now) => {
+                vec![self.wait(sent, REPLY_DEADLINE)]
+            }
             Phase::Quoting { .. } => self.choose(now),
             Phase::Reserving(node) => self.pass_over(now, node, "did not answer in time"),
             Phase::Committing(node) => self.doubt(now, node, 1),
@@ -321,11 +325,29 @@ impl Coordinator {
             rtt,
             recent_failures,
         });
-        if offers.values().all(Option::is_some) {
+        let is_late = now >= sent.saturating_add(self.quote_deadline);
+        if offers.values().all(Option::is_some) || (is_late && !self.needs_another_offer(now)) {
             self.choose(now)
         } else {
             Vec::new()
         }
+    }
+
+    /// Whether nobody who has answered can take the VM, and somebody else still may.
+    fn needs_another_offer(&self, now: Millis) -> bool {
+        let Phase::Quoting { sent, offers } = &self.phase else {
+            return false;
+        };
+        let mut silent = offers.iter().filter(|(_, offer)| offer.is_none());
+        let is_pointless = now >= sent.saturating_add(REPLY_DEADLINE)
+            || !silent.any(|(node, _)| self.may_have_it(*node));
+        let here: Vec<_> = offers.values().flatten().cloned().collect();
+        !is_pointless && self.judge(&here).chosen.is_empty()
+    }
+
+    fn judge(&self, candidates: &[Candidate]) -> Decision {
+        let ask = &self.ask;
+        decide(&ask.requirements, &ask.placement, candidates, &self.roster)
     }
 
     fn choose(&mut self, now: Millis) -> Vec<CoordinatorOut> {
@@ -343,8 +365,7 @@ impl Coordinator {
                 })
             })
             .collect();
-        let ask = &self.ask;
-        self.decision = decide(&ask.requirements, &ask.placement, &candidates, &self.roster);
+        self.decision = self.judge(&candidates);
         let chosen = self.decision.chosen.iter().map(|scored| scored.node);
         self.next = chosen.take(1 + MAX_ALTERNATES).collect();
         self.reserve_next(now)
@@ -726,6 +747,31 @@ mod tests {
             .collect();
         let expected = [("attic", "did not answer in time"), ("cellar", "no room")];
         assert_eq!(reasons, expected.into());
+    }
+
+    #[test]
+    fn the_only_node_that_can_take_the_vm_gets_more_time() {
+        let mut waits = Coordinator::new(ask(1, &[ATTIC, CELLAR]), roster());
+        waits.step(START, CoordinatorIn::Tick);
+        waits.step(START, offer(CELLAR, 0));
+        let deadline = START.saturating_add(QUOTE_DEADLINE);
+        let end = START.saturating_add(REPLY_DEADLINE);
+        let out = waits.step(deadline, CoordinatorIn::Tick);
+        assert_eq!(out, [CoordinatorOut::WakeAt(end)]);
+
+        let mut answered = waits.clone();
+        let out = answered.step(deadline, offer(ATTIC, 4));
+        assert_eq!(asked(&out), [&CoordinatorOut::Reserve(node(ATTIC))]);
+        let out = waits.step(end, CoordinatorIn::Tick);
+        assert!(matches!(finished(&out), PlacementOutcome::NoCandidate(_)));
+
+        let mut ask = ask(1, &[ATTIC, CELLAR]);
+        ask.placement.require.not_on = [name("attic")].into();
+        let mut elsewhere = Coordinator::new(ask, roster());
+        elsewhere.step(START, CoordinatorIn::Tick);
+        elsewhere.step(START, offer(CELLAR, 0));
+        let out = elsewhere.step(deadline, CoordinatorIn::Tick);
+        assert!(matches!(finished(&out), PlacementOutcome::NoCandidate(_)));
     }
 
     #[test]

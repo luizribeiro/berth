@@ -526,6 +526,42 @@ async fn a_silent_node_holds_up_a_create_only_until_the_deadline() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_node_that_is_far_away_gets_the_vm_that_only_it_can_take() {
+    let mut world = World::fleet(&["berth-1", "berth-2"]).await;
+    world.quote_deadline = Millis(50);
+    world.restart(0).await.unwrap();
+    with_memory(&world, &[100, 65536]);
+    let far = &world.nodes[1];
+    let late = Duration::from_millis(500);
+    far.fake.state().slow.insert("advert", late);
+    let create = vm("web", 1024);
+    let plan = world.explain(0, &create).await.unwrap();
+    assert_eq!(plan.decision.chosen[0].node, far.id());
+    far.fake.state().slow.insert("advert", late);
+    let created = world.create(0, &create).await.unwrap();
+    assert_eq!(place_of(&created), far.id());
+
+    // Now both have room for it, and only that node has the image.
+    with_memory(&world, &[65536, 65536]);
+    has_image(far, "debian", b"trixie");
+    far.fake.state().slow.insert("advert", late);
+    let plan = world.explain(0, &from_image("debian")).await.unwrap();
+    assert_eq!(plan.decision.chosen[0].node, far.id());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_node_that_is_slow_to_look_at_itself_still_hears_the_others() {
+    let mut world = World::fleet(&["berth-1", "berth-2"]).await;
+    world.quote_deadline = Millis(400);
+    world.restart(0).await.unwrap();
+    with_memory(&world, &[65536, 65536]);
+    let late = Duration::from_millis(500);
+    world.nodes[0].fake.state().slow.insert("advert", late);
+    let plan = world.explain(0, &vm("web", 1024)).await.unwrap();
+    assert_eq!(plan.decision.chosen.len(), 2, "{:?}", plan.decision);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_reservation_that_cannot_go_back_ends_no_create() {
     let world = World::fleet(&["berth-1", "berth-2"]).await;
     with_memory(&world, &[65536, 1100]);

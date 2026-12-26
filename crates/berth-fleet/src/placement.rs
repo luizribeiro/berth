@@ -37,7 +37,7 @@ use futures_util::{
 };
 use tokio::{
     sync::Mutex,
-    time::{MissedTickBehavior, interval, sleep},
+    time::{Instant, MissedTickBehavior, interval, sleep, timeout_at},
 };
 
 use crate::{
@@ -131,26 +131,17 @@ impl FleetNode {
         }
         let near = placement.prefer.near.as_ref();
         let near = self.near(caller, &request.project, near).await;
-        let failures = self.peers.recent_failures();
-        let others = self.peers.others();
-        let within = self.quote_timeout();
-        let asked = others.iter().map(|node| self.facts_of(node, within));
-        let (own, facts) = tokio::join!(self.own_facts(), join_all(asked));
-        let own = (own.map_err(|problem| problem.detail), Millis(0));
-        let ids = [self.deps.node.id]
-            .into_iter()
-            .chain(others.iter().map(|node| node.id));
-        let mut candidates: Vec<_> = ids
-            .zip([own].into_iter().chain(facts))
-            .map(|(node, (facts, rtt))| Candidate {
-                node,
-                facts,
-                rtt: near.map_or(Some(rtt), |near| (near == node).then_some(Millis(0))),
-                recent_failures: failures.get(&node).copied().unwrap_or(0),
-            })
-            .collect();
         let roster = self.replica.roster();
         let unknown = images::unknown(spec, &pins, &images);
+        let could_run = |candidates: &[Candidate]| {
+            let chosen = decide(&requirements, placement, candidates, &roster).chosen;
+            let has_images = |node: &NodeId| {
+                let candidate = candidates.iter().find(|candidate| candidate.node == *node);
+                candidate.is_some_and(|candidate| images::has_all(&unknown, candidate))
+            };
+            chosen.iter().any(|scored| has_images(&scored.node))
+        };
+        let mut candidates = self.candidates(near, placement, could_run).await;
         pins.extend(images::elsewhere(
             &unknown,
             placement,
@@ -163,6 +154,56 @@ impl FleetNode {
             None => decision,
         };
         Ok(PlanReply { decision, pins })
+    }
+
+    /// What every node can do. Whoever takes longer than the others is waited for only if the VM may
+    /// go there, and none of those that answered `could_run` it.
+    async fn candidates(
+        &self,
+        near: Option<NodeId>,
+        placement: &PlacementSpec,
+        could_run: impl Fn(&[Candidate]) -> bool,
+    ) -> Vec<Candidate> {
+        let failures = self.peers.recent_failures();
+        let candidate = |node, facts, rtt| Candidate {
+            node,
+            facts,
+            rtt: near.map_or(rtt, |near| (near == node).then_some(Millis(0))),
+            recent_failures: failures.get(&node).copied().unwrap_or(0),
+        };
+        let others = self.peers.others();
+        let ask = async |node| (node, self.facts_of(node, REPLY).await);
+        let mut asked: FuturesUnordered<_> = others.iter().map(ask).collect();
+        let soon = Instant::now() + self.quote_timeout();
+        let heard = async {
+            let mut heard = Vec::new();
+            while let Ok(Some((node, (facts, rtt)))) = timeout_at(soon, asked.next()).await {
+                heard.push(candidate(node.id, facts, Some(rtt)));
+            }
+            heard
+        };
+        // At once, because looking at itself may take this node longer than the others have.
+        let (own, mut candidates) = tokio::join!(self.own_facts(), heard);
+        let own = own.map_err(|problem| problem.detail);
+        candidates.push(candidate(self.deps.node.id, own, Some(Millis(0))));
+        loop {
+            let is_silent = |node: &&NodeRecord| candidates.iter().all(|it| it.node != node.id);
+            let may_go_to = |node: &NodeRecord| unsuitable(placement, node).is_empty();
+            if !others.iter().filter(is_silent).any(may_go_to) || could_run(&candidates) {
+                break;
+            }
+            let Some((node, (facts, rtt))) = asked.next().await else {
+                break;
+            };
+            candidates.push(candidate(node.id, facts, Some(rtt)));
+        }
+        for node in &others {
+            if !candidates.iter().any(|candidate| candidate.node == node.id) {
+                let why = Err("did not answer in time".to_owned());
+                candidates.push(candidate(node.id, why, None));
+            }
+        }
+        candidates
     }
 
     /// Whether a repeated request may lead to the VM that an earlier one made.
@@ -622,8 +663,8 @@ impl FleetNode {
             return quote.await.map_err(|problem| Lost(problem.detail));
         }
         let peer = self.peer(node)?;
-        let (ask, within) = (&placing.quote, self.quote_timeout());
-        let reply = (self.peers).call(&peer, &NODERPC_QUOTE, &NoPath {}, ask, within);
+        let ask = &placing.quote;
+        let reply = (self.peers).call(&peer, &NODERPC_QUOTE, &NoPath {}, ask, REPLY);
         let reply = reply.await?;
         if let QuoteReply::Offer { advert } = &reply
             && let Err(problem) = self.peers.learn_advert(&peer, advert)
