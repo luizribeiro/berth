@@ -106,6 +106,9 @@ caps! {
         "A disk can hold only what differs from an image (qcow2).",
         lacks "cannot give a guest a disk that starts from an image",
         instead None;
+    DiskGrow => "disk.grow" [], "The VMM can make a disk larger, also while the guest runs.",
+        lacks "cannot make a disk larger while the guest runs, or one that starts from an image",
+        instead Some("add another disk");
     BootOrder => "boot.order" [BootUefi], "The spec says which disk the guest boots from.",
         lacks "cannot choose the disk that a guest boots from",
         instead Some("leave out bootOrder, and the VM boots from the disk that is called root");

@@ -8,7 +8,7 @@ use berth_caps::{Cap, Limits, Offer};
 use berth_lower::{Lower, LowerInput, props};
 use berth_spec::ResolvedVmSpec;
 use berth_translate::campaign::Act;
-use berth_types::{MiB, Millis};
+use berth_types::{DeviceSlot, GiB, MiB, Millis, Name};
 use berth_vmm_proto::{
     Ack, ErrorKind, Hint, Observed, RunClass, StopCause, StopMode, VmmCommand, VmmEvent,
     model::{FaultClass, GuestAction},
@@ -109,6 +109,7 @@ catalogue![
         on stranger_called_root shows [BootOrder],
     boots_from_the_disk_that_was_there_first [SerialConsole] on stranger_came_last,
     guest_writes_only_where_it_may [SerialConsole] on with_and_without_writing shows [DiskOverlay],
+    a_disk_grows_and_never_shrinks [SerialConsole, Reset, DiskGrow] on of_each shows [DiskGrow],
     guest_cannot_run_vms [SerialConsole, NestedOff] shows [NestedOff],
     guest_with_a_named_cpu_cannot_run_vms [SerialConsole, NestedOff] on named_cpu,
     nested_guest_can_run_vms [SerialConsole] on nested shows [Nested],
@@ -472,6 +473,46 @@ fn guest_writes_only_where_it_may<B: Bench>() -> anyhow::Result<()> {
         "(written, not written): {found:?} instead of {expected:?}"
     );
     quits(vm)
+}
+
+fn a_disk_grows_and_never_shrinks<B: Bench>() -> anyhow::Result<()> {
+    let mut bench = B::new(&Shape::of_each(&offer::<B>()?))?;
+    let disks: Vec<_> = bench.abi().disk_serials.keys().cloned().collect();
+    let grow = |vm: &mut Vm<B>, size: u64, expected: Ack| {
+        disks.iter().try_for_each(|disk| {
+            let (disk, size) = (disk.clone(), GiB(size));
+            vm.expect(VmmCommand::GrowDisk { disk, size }, &expected)
+        })
+    };
+    let sees = |vm: &mut Vm<B>, size: u64| {
+        let found = vm.disk_sizes()?;
+        ensure!(
+            found == vec![GiB(size); disks.len()],
+            "the guest finds {found:?} where {size} GiB were due"
+        );
+        Ok(())
+    };
+    let mut vm = Vm::launch(&mut bench)?;
+    grow(&mut vm, 2, Ack::Done)?;
+    vm.expect(VmmCommand::Bringup, &Ack::BroughtUp)?;
+    vm.boots()?;
+    sees(&mut vm, 2)?;
+    grow(&mut vm, 3, Ack::Done)?;
+    for size in [3, 1] {
+        grow(&mut vm, size, Ack::NoChange)?;
+    }
+    // Firmware asks a disk for its size only when it starts.
+    vm.expect(VmmCommand::Reset, &Ack::Done)?;
+    boots_become(&mut vm, 2)?;
+    sees(&mut vm, 3)?;
+    let nowhere = VmmCommand::GrowDisk {
+        disk: DeviceSlot::disk(&Name::default_project()),
+        size: GiB(9),
+    };
+    let reply = vm.request(nowhere)?;
+    let refused = (reply.as_ref()).is_err_and(|error| error.kind == ErrorKind::Refused);
+    ensure!(refused, "a disk that is not there grew: {reply:?}");
+    vm.finish()
 }
 
 /// The guest tries to use what the CPU may have for it, whatever the CPU says that it has.

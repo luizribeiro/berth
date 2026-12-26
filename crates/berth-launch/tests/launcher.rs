@@ -251,6 +251,7 @@ impl Host {
 fn disk(volume: VolumeId) -> LaunchResourceKind {
     LaunchResourceKind::Volume {
         volume,
+        disk: "disk-root".parse().unwrap(),
         writable: true,
         format: VolumeFormat::Raw,
     }

@@ -520,14 +520,22 @@ impl<B: Bench> Vm<B> {
     /// Lets the guest write to every disk that it finds. Returns how many took it and how many did not.
     pub fn write_everywhere(&mut self) -> anyhow::Result<(usize, usize)> {
         let disks = self.answer(guest::WRITE_EVERYWHERE)?;
-        let count = |result| disks.iter().filter(|written| **written == result).count();
-        Ok((count(true), count(false)))
+        let count = |result| disks.chars().filter(|written| *written == result).count();
+        Ok((count(guest::YES), count(guest::NO)))
+    }
+
+    /// How large the disks are that the guest finds, in no particular order.
+    pub fn disk_sizes(&mut self) -> anyhow::Result<Vec<GiB>> {
+        let disks = self.answer(guest::WRITE_EVERYWHERE)?;
+        let digits = disks.chars().filter_map(|letter| letter.to_digit(10));
+        Ok(digits.map(|digit| GiB(digit.into())).collect())
     }
 
     /// Lets the guest try to switch on what its CPU may have for running VMs.
     pub fn nesting(&mut self) -> anyhow::Result<Nesting> {
         let answer = self.answer(guest::VIRTUALIZATION)?;
-        match answer[..] {
+        let answers = answer.chars().map(|answer| answer == guest::YES);
+        match answers.collect::<Vec<_>>()[..] {
             [amd, intel, amd_works, intel_works] => Ok(Nesting {
                 shown: [amd, intel],
                 works: [amd_works, intel_works],
@@ -536,19 +544,16 @@ impl<B: Bench> Vm<B> {
         }
     }
 
-    /// For letters that the guest answers with themselves and a line of yes and no.
-    fn answer(&mut self, letter: u8) -> anyhow::Result<Vec<bool>> {
+    /// For letters that the guest answers with themselves and the rest of a line. Returns the rest.
+    fn answer(&mut self, letter: u8) -> anyhow::Result<String> {
         self.write(&[letter])?;
         let start = char::from(letter);
         let mut text = self.read_until(&start.to_string(), BOOT_TIME)?;
         while !text.ends_with('\n') {
             text += &self.read_until("\n", BOOT_TIME)?;
         }
-        let answers = text.rsplit(start).next().unwrap_or_default().chars();
-        Ok(answers
-            .filter(|answer| [guest::YES, guest::NO].contains(answer))
-            .map(|answer| answer == guest::YES)
-            .collect())
+        let answer = text.rsplit(start).next().unwrap_or_default();
+        Ok(answer.trim_end().to_owned())
     }
 
     fn greeting(&mut self, time: Duration) -> anyhow::Result<Option<u8>> {

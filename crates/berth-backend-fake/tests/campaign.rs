@@ -7,7 +7,7 @@ mod common;
 use berth_backend_fake::Mood;
 use berth_caps::Relaxation;
 use berth_translate::campaign::{Act, Campaign};
-use berth_types::{ExecRequest, GuestMetadata, Millis, UnixMillis, VmId};
+use berth_types::{ExecRequest, GiB, GuestMetadata, Millis, UnixMillis, VmId};
 use berth_vmm_proto::{
     AgentCommand, CmdId, RunClass, StopCause, StopCauseKind, StopMode, StreamId, StreamKind,
     VmmCommand, VmmEvent,
@@ -34,7 +34,14 @@ fn commands() -> impl Strategy<Value = VmmCommand> {
         ssh_authorized_keys: Vec::new(),
         user: None,
     };
+    let grow = |size| VmmCommand::GrowDisk {
+        disk: common::disk(),
+        size: GiB(size),
+    };
     select(vec![
+        // A size of one would cut off what another one added.
+        grow(1 << 40),
+        grow(1 << 41),
         VmmCommand::Bringup,
         VmmCommand::Bringup,
         VmmCommand::Probe,

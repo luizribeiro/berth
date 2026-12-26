@@ -23,6 +23,8 @@ pub struct QemuRpc {
     disks: BTreeMap<String, DeviceSlot>,
     /// `system_reset` was accepted and `cont` has not been sent yet.
     resetting: bool,
+    /// The next reply to [`VmmCommand::GrowDisk`] says how large the disks are.
+    measuring: bool,
 }
 
 impl QemuRpc {
@@ -39,6 +41,13 @@ impl QemuRpc {
         let block = blocks.as_array()?.iter().find(failed)?;
         let node = block["inserted"]["node-name"].as_str()?;
         self.disks.get(node).cloned()
+    }
+
+    /// Fails for a disk that the VM does not have.
+    fn node(&self, disk: &DeviceSlot) -> Result<&str, BackendError> {
+        let mut nodes = self.disks.iter();
+        let node = nodes.find_map(|(node, slot)| (slot == disk).then_some(node.as_str()));
+        node.ok_or_else(|| BackendError::refused(format!("this VM runs without {disk}")))
     }
 
     fn run(&self, status: &str, blocks: &Value) -> RunState {
@@ -72,6 +81,15 @@ fn value(reply: Option<&QmpIn>) -> Result<&Value, BackendError> {
         })),
         _ => Err(BackendError::protocol("not a reply")),
     }
+}
+
+/// What the guest sees, in bytes.
+fn disk_size(blocks: &Value, node: &str) -> Result<u64, BackendError> {
+    let disks = blocks.as_array().into_iter().flatten();
+    let mut disks = disks.map(|block| &block["inserted"]);
+    let disk = disks.find(|disk| disk["node-name"] == node);
+    disk.and_then(|disk| disk["image"]["virtual-size"].as_u64())
+        .ok_or_else(|| BackendError::protocol("not the size of a disk"))
 }
 
 fn disks(args: &[Arg]) -> BTreeMap<String, DeviceSlot> {
@@ -128,6 +146,7 @@ impl Rpc for QemuRpc {
             runtime: *runtime,
             disks: disks(&plan.args),
             resetting: false,
+            measuring: false,
         }
     }
 
@@ -178,6 +197,10 @@ impl Rpc for QemuRpc {
         if *cmd == VmmCommand::Reset {
             self.resetting = true;
         }
+        if let VmmCommand::GrowDisk { disk, .. } = cmd {
+            self.node(disk)?;
+            self.measuring = true;
+        }
         let request = match cmd {
             VmmCommand::Bringup | VmmCommand::Resume => "cont",
             VmmCommand::Pause => "stop",
@@ -185,6 +208,7 @@ impl Rpc for QemuRpc {
             VmmCommand::Stop(StopMode::Acpi) => "system_powerdown",
             VmmCommand::Stop(StopMode::Quit) => "quit",
             VmmCommand::QueryStats => "query-blockstats",
+            VmmCommand::GrowDisk { .. } => "query-block",
             other => return Err(BackendError::bug(format!("no request for {other:?}"))),
         };
         Ok(vec![QmpOut::new(request)])
@@ -208,6 +232,18 @@ impl Rpc for QemuRpc {
                 then: Ack::Done,
             },
             VmmCommand::QueryStats => Completion::Done(Ack::Stats(stats(reply))),
+            // QEMU would also make a disk smaller, and cut off what is on it.
+            VmmCommand::GrowDisk { disk, size } if std::mem::take(&mut self.measuring) => {
+                let node = self.node(disk)?;
+                let size = size
+                    .checked_bytes()
+                    .ok_or_else(|| BackendError::refused("no disk can be so large"))?;
+                if disk_size(reply, node)? >= size {
+                    return Ok(Completion::Done(Ack::NoChange));
+                }
+                let resize = json!({ "node-name": node, "size": size });
+                Completion::Then(vec![QmpOut::with("block_resize", resize)])
+            }
             _ => Completion::Done(Ack::Done),
         })
     }

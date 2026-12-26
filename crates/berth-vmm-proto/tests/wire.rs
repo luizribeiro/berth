@@ -3,8 +3,8 @@
 use berth_caps::Cap;
 use berth_forms::{Sample, again, forms};
 use berth_types::{
-    AgentHello, Arch, Epoch, ExecRequest, Generation, GuestReport, Incarnation, Mac, MiB, Millis,
-    NicReport, PtySize, SemVer, UnixMillis, VmId,
+    AgentHello, Arch, Epoch, ExecRequest, Generation, GiB, GuestReport, Incarnation, Mac, MiB,
+    Millis, NicReport, PtySize, SemVer, UnixMillis, VmId,
 };
 use berth_vmm_proto::{
     Ack, AgentCommand, AgentEvent, AgentRefusal, BackendError, ClientRole, CloseReason, CmdId,
@@ -133,6 +133,10 @@ fn to_backend() -> Vec<ToBackend> {
                 stream: StreamId(4),
             },
             VmmCommand::QueryStats,
+            VmmCommand::GrowDisk {
+                disk: "disk-root".parse().unwrap(),
+                size: GiB(20),
+            },
             VmmCommand::Cancel { cmd: CmdId(6) },
             VmmCommand::Agent(AgentCommand::Shutdown { reboot: false }),
             VmmCommand::Agent(AgentCommand::Report),
@@ -474,13 +478,20 @@ fn a_refused_request_reports_no_secret_from_its_query() {
 }
 
 #[test]
-fn vmctl_can_only_start_and_stop() {
+fn vmctl_can_only_do_what_a_start_and_a_stop_need() {
     let open = VmmCommand::OpenStream {
         stream: StreamId(1),
         kind: StreamKind::Serial { port: 0, replay: 0 },
     };
     for (command, allowed) in [
         (VmmCommand::Bringup, true),
+        (
+            VmmCommand::GrowDisk {
+                disk: "disk-root".parse().unwrap(),
+                size: GiB(20),
+            },
+            true,
+        ),
         (VmmCommand::Stop(StopMode::Quit), true),
         (
             VmmCommand::Agent(AgentCommand::Shutdown { reboot: false }),

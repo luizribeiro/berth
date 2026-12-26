@@ -55,6 +55,7 @@
             "abi.smbios",
             "identity.vmgenid",
             "disk.overlay",
+            "disk.grow",
             "boot.order",
             "cpu.models",
             "cpu.nested-off",

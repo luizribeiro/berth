@@ -16,9 +16,9 @@ use berth_translate::{
     campaign::{Act, Campaign, Simulation},
     transcript::Replay,
 };
-use berth_types::{Epoch, Generation, Incarnation, Millis, UnixMillis, VmId};
+use berth_types::{Epoch, Generation, GiB, Incarnation, Millis, UnixMillis, VmId};
 use berth_vmm_proto::{
-    Ack, BackendError, CloseReason, ExitInfo, Hosting, StopMode, VmmCommand,
+    Ack, BackendError, CloseReason, ErrorKind, ExitInfo, Hosting, StopMode, VmmCommand,
     model::{FaultClass, GuestAction},
 };
 use common::{QCOW2, bare, facts, lower, with_disk};
@@ -169,6 +169,47 @@ fn a_question_during_a_reset_does_not_leave_the_guest_paused() {
     assert!(matches!(reset, Ok(Completion::Done(Ack::Done))));
 }
 
+/// QEMU cuts off a disk that it is told a smaller size for.
+#[test]
+fn a_disk_is_measured_before_it_gets_another_size() {
+    let plan = lower(&with_disk(bare(), "d0", QCOW2));
+    let mut rpc = QemuRpc::attach(&plan.native, &runtime());
+    let grow = |disk: &str| VmmCommand::GrowDisk {
+        disk: disk.parse().unwrap(),
+        size: GiB(20),
+    };
+    let done = |value| QmpIn::Return { id: None, value };
+    let blocks = |size: Value| {
+        let disk = json!({ "node-name": "disk-0", "image": { "virtual-size": size } });
+        done(json!([{ "inserted": { "node-name": "base-0" } }, { "inserted": disk }]))
+    };
+    let mut told = |size: Value| {
+        let asked = rpc.command(&grow("disk-d0")).unwrap();
+        assert_eq!(asked[0].execute, "query-block");
+        rpc.complete(&grow("disk-d0"), &[blocks(size)])
+    };
+    for size in [20u64 << 30, 21 << 30, u64::MAX] {
+        let same = told(json!(size));
+        assert!(matches!(same, Ok(Completion::Done(Ack::NoChange))));
+    }
+    for nonsense in [json!(-1), json!("large"), json!(null)] {
+        let kind = told(nonsense).map(|_| ()).unwrap_err().kind;
+        assert_eq!(kind, ErrorKind::Protocol);
+    }
+    let Ok(Completion::Then(next)) = told(json!((20u64 << 30) - 1)) else {
+        panic!("the disk stays as it is");
+    };
+    let sized = json!({ "node-name": "disk-0", "size": 20u64 << 30 });
+    assert_eq!(
+        (&*next[0].execute, &next[0].arguments),
+        ("block_resize", &sized)
+    );
+    let resized = rpc.complete(&grow("disk-d0"), &[done(json!({}))]);
+    assert!(matches!(resized, Ok(Completion::Done(Ack::Done))));
+    let missing = rpc.command(&grow("disk-d1")).unwrap_err();
+    assert_eq!(missing.kind, ErrorKind::Refused);
+}
+
 /// Answers every request with the next thing that came to its mind.
 struct Hostile {
     thoughts: VecDeque<Thought>,
@@ -263,6 +304,8 @@ fn values() -> impl Strategy<Value = Value> {
         "rd_bytes",
         "wr_bytes",
         "qdev",
+        "image",
+        "virtual-size",
         "guest",
         "reason",
         "action",
@@ -329,6 +372,7 @@ fn thoughts() -> impl Strategy<Value = Thought> {
         json!({ "qemu": { "major": 11, "minor": 1, "micro": u64::MAX } }),
         json!("pc-q35-11.1-machine"),
         json!([{ "name": "disk-d0" }, { "name": "disk-" }, { "name": 5 }]),
+        json!([{ "inserted": { "node-name": "disk-0", "image": { "virtual-size": 1 } } }]),
     ]);
     prop_oneof![
         8 => plausible.prop_map(Thought::Return),
@@ -350,6 +394,10 @@ fn acts() -> impl Strategy<Value = Act> {
         command(VmmCommand::Resume),
         command(VmmCommand::Reset),
         command(VmmCommand::QueryStats),
+        command(VmmCommand::GrowDisk {
+            disk: "disk-d0".parse().unwrap(),
+            size: GiB(20),
+        }),
         command(VmmCommand::Stop(StopMode::Acpi)),
         command(VmmCommand::Stop(StopMode::Quit)),
         Act::Reconnect,

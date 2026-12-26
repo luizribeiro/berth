@@ -147,6 +147,7 @@ impl RunState {
                 ..
             }
             | VmmCommand::QueryStats
+            | VmmCommand::GrowDisk { .. }
                 if exited =>
             {
                 conflict(&[
@@ -332,6 +333,8 @@ impl ExitInfo {
 
 #[cfg(test)]
 mod tests {
+    use berth_types::GiB;
+
     use super::*;
     use crate::{AgentCommand, CmdId, StreamId};
 
@@ -391,6 +394,13 @@ mod tests {
             (VmmCommand::Stop(StopMode::Acpi), "-R--RR==?"),
             (VmmCommand::Stop(StopMode::Quit), "RRRRRR==?"),
             (VmmCommand::QueryStats, "RRRRRRR-?"),
+            (
+                VmmCommand::GrowDisk {
+                    disk: "disk-root".parse().unwrap(),
+                    size: GiB(20),
+                },
+                "RRRRRRR-?",
+            ),
             (
                 VmmCommand::OpenStream {
                     stream,

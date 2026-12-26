@@ -11,7 +11,7 @@ use crate::{
 };
 
 pub const MAX_LAUNCH: usize = 256 << 10;
-pub const LAUNCH_VERSION: u16 = 2;
+pub const LAUNCH_VERSION: u16 = 3;
 
 const FIRST_FD: usize = 3;
 const MAX_ARGS: usize = 1024;

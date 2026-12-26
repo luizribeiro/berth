@@ -51,7 +51,7 @@ fd 3: Kvm
 fd 4: FirmwareCode
 fd 5: Nvram { volume: VolumeId(00000000-0001-7000-8000-000000000000) }
 fd 6: Image { digest: Sha256(dbc1b4c900ffe48d575b5da5c638040125f65db0fe3e24494b76ea986457d986), format: Raw }
-fd 7: Volume { volume: VolumeId(00000000-0001-7101-8101-010101010101), writable: true, format: Overlay { base: Sha256(dbc1b4c900ffe48d575b5da5c638040125f65db0fe3e24494b76ea986457d986), size: GiB(20) } }
+fd 7: Volume { volume: VolumeId(00000000-0001-7101-8101-010101010101), disk: DeviceSlot("disk-root"), writable: true, format: Overlay { base: Sha256(dbc1b4c900ffe48d575b5da5c638040125f65db0fe3e24494b76ea986457d986), size: GiB(20) } }
 fd 8: Listener { socket: Qmp }
 fd 9: Listener { socket: Events }
 fd 10: Listener { socket: Serial }

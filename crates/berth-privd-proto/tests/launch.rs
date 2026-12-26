@@ -73,6 +73,7 @@ fn launch() -> RenderedLaunch {
                 "root",
                 LaunchResourceKind::Volume {
                     volume: volume(1),
+                    disk: "disk-root".parse().unwrap(),
                     writable: true,
                     format: VolumeFormat::Overlay {
                         base,
@@ -138,8 +139,8 @@ fn a_launch_file_reads_back_unchanged() {
 /// VMs start from files that an earlier berthd wrote. A new shape needs a new version, and from the
 /// first release on the reader for the one before has to stay.
 #[test]
-fn version_2_stays_readable() {
-    let bytes = include_bytes!("launch-v2.bin");
+fn version_3_stays_readable() {
+    let bytes = include_bytes!("launch-v3.bin");
     assert_eq!(RenderedLaunch::from_bytes(bytes).unwrap(), launch());
     assert_eq!(launch().to_bytes().unwrap(), bytes);
 }

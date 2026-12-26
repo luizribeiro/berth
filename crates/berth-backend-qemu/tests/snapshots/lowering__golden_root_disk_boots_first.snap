@@ -58,10 +58,10 @@ VhostDeviceVsock: --vm guest-cid=3,socket=<vhost.sock>,uds-path=<vsock>
 fd 3: Kvm
 fd 4: FirmwareCode
 fd 5: Nvram { volume: VolumeId(00000000-0001-7000-8000-000000000000) }
-fd 6: Volume { volume: VolumeId(00000000-0001-7101-8101-010101010101), writable: true, format: Raw }
-fd 7: Volume { volume: VolumeId(00000000-0001-7202-8202-020202020202), writable: true, format: Raw }
+fd 6: Volume { volume: VolumeId(00000000-0001-7101-8101-010101010101), disk: DeviceSlot("disk-data"), writable: true, format: Raw }
+fd 7: Volume { volume: VolumeId(00000000-0001-7202-8202-020202020202), disk: DeviceSlot("disk-iso"), writable: true, format: Raw }
 fd 8: Image { digest: Sha256(4bf5122f344554c53bde2ebb8cd2b7e3d1600ad631c385a5d7cce23c7785459a), format: Qcow2 }
-fd 9: Volume { volume: VolumeId(00000000-0001-7303-8303-030303030303), writable: true, format: Overlay { base: Sha256(4bf5122f344554c53bde2ebb8cd2b7e3d1600ad631c385a5d7cce23c7785459a), size: GiB(20) } }
+fd 9: Volume { volume: VolumeId(00000000-0001-7303-8303-030303030303), disk: DeviceSlot("disk-root"), writable: true, format: Overlay { base: Sha256(4bf5122f344554c53bde2ebb8cd2b7e3d1600ad631c385a5d7cce23c7785459a), size: GiB(20) } }
 fd 10: Listener { socket: Qmp }
 fd 11: Listener { socket: Events }
 fd 12: Listener { socket: Serial }

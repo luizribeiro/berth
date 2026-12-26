@@ -7,7 +7,7 @@ use berth_lower::{
     resources,
 };
 use berth_spec::{CpuModel, FirmwareAbi, GuestAbi, PciDevice};
-use berth_types::{DeviceSlot, Mac, MiB, Millis, PciAddr, SemVer};
+use berth_types::{DeviceSlot, GiB, Mac, MiB, Millis, PciAddr, SemVer};
 use serde::{Deserialize, Serialize};
 
 pub struct FakeLower;
@@ -75,10 +75,17 @@ impl FakePlan {
         devices.collect()
     }
 
-    /// Whether the guest may write to each of its disks.
-    pub fn writable(&self) -> impl Iterator<Item = bool> {
-        let disks = self.values("disk");
-        disks.map(|disk| disk.ends_with(access(false)))
+    /// The size of each disk, and whether the guest may write to it.
+    pub fn disks(&self) -> impl Iterator<Item = (GiB, bool)> {
+        self.values("disk").map(|disk| {
+            let mut size = disk.split(',').filter_map(|part| part.parse().ok());
+            (GiB(size.next().unwrap_or(0)), disk.ends_with(access(false)))
+        })
+    }
+
+    pub(crate) fn disk(&self, wanted: &DeviceSlot) -> Option<usize> {
+        self.values("disk")
+            .position(|disk| disk.split(',').next() == Some(wanted.as_str()))
     }
 
     /// Whether the guest may run VMs of its own.
@@ -204,14 +211,15 @@ impl Lower for FakeLower {
         let without = input.facts.native.without.iter();
         args.extend(without.map(|cap| format!("without={cap}")));
         for disk in &spec.disks {
-            let (slot, format) = (&disk.slot, disk.format);
-            args.push(format!("disk={slot},{format:?},{}", access(disk.read_only)));
+            let (slot, format, size) = (&disk.slot, disk.format, disk.size);
+            let access = access(disk.read_only);
+            args.push(format!("disk={slot},{format:?},{size},{access}"));
             if let Some(order) = disk.boot_order {
                 args.push(format!("boot={slot},{order}"));
             }
         }
         if spec.seed.is_some() {
-            args.push(format!("disk=seed,Raw,{}", access(true)));
+            args.push(format!("disk=seed,Raw,0,{}", access(true)));
         }
         let mut pci = Vec::new();
         let mut add = |slot: &DeviceSlot, model: &str, property: &str, value: &dyn Display| {

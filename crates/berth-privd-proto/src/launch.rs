@@ -1,8 +1,8 @@
 use std::{fmt, net::SocketAddrV4, str::FromStr};
 
 use berth_types::{
-    Blake3, Generation, GiB, ImageFormat, Mac, MiB, Millis, ParseError, Protocol, Reach, RuntimeId,
-    Sha256, VmId, VolumeId,
+    Blake3, DeviceSlot, Generation, GiB, ImageFormat, Mac, MiB, Millis, ParseError, Protocol,
+    Reach, RuntimeId, Sha256, VmId, VolumeId,
 };
 use serde::{Deserialize, Serialize};
 
@@ -173,6 +173,8 @@ pub enum LaunchResourceKind {
     Kvm,
     Volume {
         volume: VolumeId,
+        /// What the VMM calls the disk.
+        disk: DeviceSlot,
         writable: bool,
         format: VolumeFormat,
     },

@@ -268,6 +268,24 @@
     }
   },
   {
+    "title": "cmd grow_disk",
+    "value": {
+      "c": {
+        "cmd": {
+          "c": {
+            "disk": "disk-root",
+            "size": 20
+          },
+          "t": "grow_disk"
+        },
+        "id": 7,
+        "timeout": 5000,
+        "vm": "01a2aab6-3e80-7101-8101-010101010101"
+      },
+      "t": "cmd"
+    }
+  },
+  {
     "title": "cmd cancel",
     "value": {
       "c": {

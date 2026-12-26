@@ -6,20 +6,30 @@ use berth_backend_fake::{
 };
 use berth_caps::CapReport;
 use berth_lower::{Lower, LowerInput, RuntimeView, props};
+use berth_spec::ResolvedVmSpec;
 use berth_translate::EndpointInfo;
-use berth_types::{Arch, Epoch, Generation, Incarnation, Millis, UnixMillis, VmId};
+use berth_types::{Arch, DeviceSlot, Epoch, Generation, Incarnation, Millis, UnixMillis, VmId};
 use berth_vmm_proto::Hosting;
 use proptest::{
     strategy::{Strategy, ValueTree},
     test_runner::TestRunner,
 };
 
-pub fn plan(mood: Mood) -> FakePlan {
+fn spec() -> ResolvedVmSpec {
     let spec = props::spec(Arch::X86_64);
     let spec = spec.new_tree(&mut TestRunner::deterministic()).unwrap();
+    spec.current()
+}
+
+/// Of the VM of [`plan`].
+pub fn disk() -> DeviceSlot {
+    spec().disks.first().unwrap().slot.clone()
+}
+
+pub fn plan(mood: Mood) -> FakePlan {
     let facts = props::facts::<FakeLower>(Arch::X86_64, FakeFacts::default());
     let input = LowerInput {
-        spec: &spec.current(),
+        spec: &spec(),
         facts: &facts,
     };
     FakeLower::lower(&input).unwrap().native.with_mood(mood)

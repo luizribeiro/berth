@@ -114,7 +114,7 @@ impl NativePlan for QemuArgv {
 
 /// Only what this file does and a conformance case has shown. A capability that is not here is
 /// refused, which costs its user a sentence.
-const CAPS: [Cap; 22] = [
+const CAPS: [Cap; 23] = [
     Cap::BootUefi,
     Cap::PersistentNvram,
     Cap::SerialConsole,
@@ -125,6 +125,7 @@ const CAPS: [Cap; 22] = [
     Cap::SmbiosIdentity,
     Cap::VmGenId,
     Cap::DiskOverlay,
+    Cap::DiskGrow,
     Cap::BootOrder,
     Cap::CpuModels,
     Cap::NestedOff,

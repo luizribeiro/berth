@@ -362,11 +362,13 @@ fn words(out: &mut String) {
         LaunchResourceKind::Kvm,
         LaunchResourceKind::Volume {
             volume: volume(2),
+            disk: "disk-root".parse().unwrap(),
             writable: true,
             format: VolumeFormat::Raw,
         },
         LaunchResourceKind::Volume {
             volume: volume(2),
+            disk: "disk-root".parse().unwrap(),
             writable: false,
             format: VolumeFormat::Overlay { base, size: GiB(1) },
         },

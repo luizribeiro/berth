@@ -3,7 +3,7 @@ use berth_translate::{
     ChannelId, Codec, CodecError, Completion, Condition, Correlation, EventSource, Rpc, Signal,
     StreamRecipe,
 };
-use berth_types::{DeviceSlot, Millis, SemVer};
+use berth_types::{DeviceSlot, GiB, Millis, SemVer};
 use berth_vmm_proto::{
     Ack, BackendError, Hint, NativeError, Observed, PauseReason, RunState, StopMode, StreamKind,
     VmStats, VmmCommand,
@@ -28,6 +28,9 @@ pub enum FakeRequest {
     PressPower,
     Quit,
     Stats,
+    /// Of the disk at this place in the plan.
+    Size(usize),
+    Resize(usize, GiB),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -45,6 +48,7 @@ pub enum FakeReply {
     Done,
     Status { run: FakeRun, version: SemVer },
     Stats(VmStats),
+    Size(GiB),
 }
 
 /// All that the VMM itself knows. Who paused it, or that somebody pressed the power button, is up to
@@ -102,7 +106,14 @@ impl Codec for FakeCodec {
 
 pub struct FakeRpc {
     runtime: RuntimeView,
-    devices: Vec<DeviceSlot>,
+    plan: FakePlan,
+}
+
+impl FakeRpc {
+    fn disk(&self, disk: &DeviceSlot) -> Result<usize, BackendError> {
+        let place = self.plan.disk(disk);
+        place.ok_or_else(|| BackendError::refused(format!("this VM runs without {disk}")))
+    }
 }
 
 fn request(request: FakeRequest) -> FakeOut {
@@ -130,7 +141,7 @@ impl Rpc for FakeRpc {
     fn attach(plan: &FakePlan, runtime: &RuntimeView) -> Self {
         Self {
             runtime: *runtime,
-            devices: plan.devices(),
+            plan: plan.clone(),
         }
     }
 
@@ -168,7 +179,7 @@ impl Rpc for FakeRpc {
         Ok(Observed {
             vmm_version: Some(version),
             machine: Some(machine()),
-            devices: self.devices.clone(),
+            devices: self.plan.devices(),
             ..Observed::new(run, self.runtime.incarnation)
         })
     }
@@ -181,6 +192,7 @@ impl Rpc for FakeRpc {
             VmmCommand::Stop(StopMode::Acpi) => &[FakeRequest::PressPower],
             VmmCommand::Stop(StopMode::Quit) => &[FakeRequest::Quit],
             VmmCommand::QueryStats => &[FakeRequest::Stats],
+            VmmCommand::GrowDisk { disk, .. } => &[FakeRequest::Size(self.disk(disk)?)],
             other => return Err(BackendError::bug(format!("no request for {other:?}"))),
         };
         Ok(requests.iter().copied().map(request).collect())
@@ -204,6 +216,13 @@ impl Rpc for FakeRpc {
             },
             (VmmCommand::QueryStats, FakeReply::Stats(stats)) => {
                 Completion::Done(Ack::Stats(stats))
+            }
+            (VmmCommand::GrowDisk { size, .. }, FakeReply::Size(now)) if now >= *size => {
+                Completion::Done(Ack::NoChange)
+            }
+            (VmmCommand::GrowDisk { disk, size }, FakeReply::Size(_)) => {
+                let resize = FakeRequest::Resize(self.disk(disk)?, *size);
+                Completion::Then(vec![request(resize)])
             }
             (VmmCommand::QueryStats, _) => return Err(BackendError::protocol("not statistics")),
             _ => Completion::Done(Ack::Done),

@@ -156,6 +156,7 @@ impl Launcher {
                 volume,
                 writable,
                 format,
+                disk: _,
             } => {
                 let path = self.volume(volume, Purpose::Disk, *format)?;
                 let header = match *format {

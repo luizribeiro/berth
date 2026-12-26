@@ -132,8 +132,9 @@ impl Answer {
             VmmCommand::Bringup => Self::BroughtUp,
             VmmCommand::OpenStream { .. } => Self::Stream,
             VmmCommand::QueryStats => Self::Stats,
-            // The endpoint knows whether there was anything to press, cancel or close.
+            // The endpoint knows whether there was anything to press, grow, cancel or close.
             VmmCommand::Stop(StopMode::Acpi)
+            | VmmCommand::GrowDisk { .. }
             | VmmCommand::Cancel { .. }
             | VmmCommand::CloseStream { .. } => Self::DoneOrNoChange,
             _ => Self::Done,
@@ -795,7 +796,9 @@ impl Checker {
             ErrorKind::Refused => match command {
                 VmmCommand::Unknown
                 | VmmCommand::Stop(StopMode::Unknown)
-                | VmmCommand::Agent(_) => true,
+                | VmmCommand::Agent(_)
+                // The VM may have no such disk.
+                | VmmCommand::GrowDisk { .. } => true,
                 VmmCommand::OpenStream { stream, kind } => {
                     self.streams.contains(stream) || !matches!(kind, StreamKind::Serial { .. })
                 }

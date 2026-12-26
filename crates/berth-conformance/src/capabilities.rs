@@ -4,7 +4,7 @@ use anyhow::{Context, bail, ensure};
 use berth_caps::{Cap, Need, Rejections};
 use berth_lower::{Lower, LowerInput, props};
 use berth_spec::{CompleteSpec, RunStrategy, VmSpec};
-use berth_types::Reach;
+use berth_types::{DeviceSlot, GiB, Name, Reach};
 use berth_vmm_proto::{AgentCommand, ErrorKind, StopMode, StreamId, StreamKind, VmmCommand};
 use libtest_mimic::Completion;
 
@@ -102,6 +102,10 @@ fn asking(cap: Cap) -> Option<VmmCommand> {
         VmmCommand::Reset,
         VmmCommand::Stop(StopMode::Acpi),
         VmmCommand::Agent(AgentCommand::Report),
+        VmmCommand::GrowDisk {
+            disk: DeviceSlot::disk(&Name::root_disk()),
+            size: GiB(2),
+        },
         VmmCommand::OpenStream {
             stream: StreamId(0),
             kind: StreamKind::Serial { port: 0, replay: 0 },

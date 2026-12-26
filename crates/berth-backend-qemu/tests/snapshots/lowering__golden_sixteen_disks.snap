@@ -111,22 +111,22 @@ VhostDeviceVsock: --vm guest-cid=3,socket=<vhost.sock>,uds-path=<vsock>
 fd 3: Kvm
 fd 4: FirmwareCode
 fd 5: Nvram { volume: VolumeId(00000000-0001-7000-8000-000000000000) }
-fd 6: Volume { volume: VolumeId(00000000-0001-7202-8202-020202020202), writable: true, format: Raw }
-fd 7: Volume { volume: VolumeId(00000000-0001-7303-8303-030303030303), writable: true, format: Raw }
-fd 8: Volume { volume: VolumeId(00000000-0001-7404-8404-040404040404), writable: true, format: Raw }
-fd 9: Volume { volume: VolumeId(00000000-0001-7505-8505-050505050505), writable: true, format: Raw }
-fd 10: Volume { volume: VolumeId(00000000-0001-7606-8606-060606060606), writable: true, format: Raw }
-fd 11: Volume { volume: VolumeId(00000000-0001-7707-8707-070707070707), writable: true, format: Raw }
-fd 12: Volume { volume: VolumeId(00000000-0001-7808-8808-080808080808), writable: true, format: Raw }
-fd 13: Volume { volume: VolumeId(00000000-0001-7909-8909-090909090909), writable: true, format: Raw }
-fd 14: Volume { volume: VolumeId(00000000-0001-7a0a-8a0a-0a0a0a0a0a0a), writable: true, format: Raw }
-fd 15: Volume { volume: VolumeId(00000000-0001-7b0b-8b0b-0b0b0b0b0b0b), writable: true, format: Raw }
-fd 16: Volume { volume: VolumeId(00000000-0001-7c0c-8c0c-0c0c0c0c0c0c), writable: true, format: Raw }
-fd 17: Volume { volume: VolumeId(00000000-0001-7d0d-8d0d-0d0d0d0d0d0d), writable: true, format: Raw }
-fd 18: Volume { volume: VolumeId(00000000-0001-7e0e-8e0e-0e0e0e0e0e0e), writable: true, format: Raw }
-fd 19: Volume { volume: VolumeId(00000000-0001-7f0f-8f0f-0f0f0f0f0f0f), writable: true, format: Raw }
-fd 20: Volume { volume: VolumeId(00000000-0001-7010-9010-101010101010), writable: true, format: Raw }
-fd 21: Volume { volume: VolumeId(00000000-0001-7111-9111-111111111111), writable: true, format: Raw }
+fd 6: Volume { volume: VolumeId(00000000-0001-7202-8202-020202020202), disk: DeviceSlot("disk-d0"), writable: true, format: Raw }
+fd 7: Volume { volume: VolumeId(00000000-0001-7303-8303-030303030303), disk: DeviceSlot("disk-d1"), writable: true, format: Raw }
+fd 8: Volume { volume: VolumeId(00000000-0001-7404-8404-040404040404), disk: DeviceSlot("disk-d2"), writable: true, format: Raw }
+fd 9: Volume { volume: VolumeId(00000000-0001-7505-8505-050505050505), disk: DeviceSlot("disk-d3"), writable: true, format: Raw }
+fd 10: Volume { volume: VolumeId(00000000-0001-7606-8606-060606060606), disk: DeviceSlot("disk-d4"), writable: true, format: Raw }
+fd 11: Volume { volume: VolumeId(00000000-0001-7707-8707-070707070707), disk: DeviceSlot("disk-d5"), writable: true, format: Raw }
+fd 12: Volume { volume: VolumeId(00000000-0001-7808-8808-080808080808), disk: DeviceSlot("disk-d6"), writable: true, format: Raw }
+fd 13: Volume { volume: VolumeId(00000000-0001-7909-8909-090909090909), disk: DeviceSlot("disk-d7"), writable: true, format: Raw }
+fd 14: Volume { volume: VolumeId(00000000-0001-7a0a-8a0a-0a0a0a0a0a0a), disk: DeviceSlot("disk-d8"), writable: true, format: Raw }
+fd 15: Volume { volume: VolumeId(00000000-0001-7b0b-8b0b-0b0b0b0b0b0b), disk: DeviceSlot("disk-d9"), writable: true, format: Raw }
+fd 16: Volume { volume: VolumeId(00000000-0001-7c0c-8c0c-0c0c0c0c0c0c), disk: DeviceSlot("disk-d10"), writable: true, format: Raw }
+fd 17: Volume { volume: VolumeId(00000000-0001-7d0d-8d0d-0d0d0d0d0d0d), disk: DeviceSlot("disk-d11"), writable: true, format: Raw }
+fd 18: Volume { volume: VolumeId(00000000-0001-7e0e-8e0e-0e0e0e0e0e0e), disk: DeviceSlot("disk-d12"), writable: true, format: Raw }
+fd 19: Volume { volume: VolumeId(00000000-0001-7f0f-8f0f-0f0f0f0f0f0f), disk: DeviceSlot("disk-d13"), writable: true, format: Raw }
+fd 20: Volume { volume: VolumeId(00000000-0001-7010-9010-101010101010), disk: DeviceSlot("disk-d14"), writable: true, format: Raw }
+fd 21: Volume { volume: VolumeId(00000000-0001-7111-9111-111111111111), disk: DeviceSlot("disk-d15"), writable: true, format: Raw }
 fd 22: Listener { socket: Qmp }
 fd 23: Listener { socket: Events }
 fd 24: Listener { socket: Serial }

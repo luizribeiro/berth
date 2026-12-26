@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use berth_translate::{ChannelId, Happening, Vmm, campaign::Simulation};
-use berth_types::Millis;
+use berth_types::{GiB, Millis};
 use berth_vmm_proto::{
     CloseReason, ExitInfo, VmStats,
     model::{FaultClass, GuestAction},
@@ -26,6 +26,7 @@ pub struct FakeVmm {
     responsive: bool,
     shutdown_at: Option<Millis>,
     panics: bool,
+    disks: Vec<GiB>,
     links: BTreeMap<ChannelId, Link>,
     /// By time and then by order.
     coming: BTreeMap<(Millis, u64), Happening<FakeIn>>,
@@ -48,6 +49,7 @@ impl FakeVmm {
             responsive: true,
             shutdown_at: None,
             panics: false,
+            disks: plan.disks().map(|(size, _)| size).collect(),
             links: BTreeMap::new(),
             coming: BTreeMap::new(),
             order: 0,
@@ -61,6 +63,11 @@ impl FakeVmm {
     /// `None` once the process ended.
     pub const fn run(&self) -> Option<FakeRun> {
         self.run
+    }
+
+    /// How large the guest's disks are now.
+    pub fn disks(&self) -> &[GiB] {
+        &self.disks
     }
 
     /// Stops the VMM from answering, for good.
@@ -181,6 +188,15 @@ impl FakeVmm {
             }
             // The reply leaves first, see `receive`.
             FakeRequest::Quit => {}
+            FakeRequest::Size(place) => {
+                let size = self.disks.get(place).ok_or("no such disk")?;
+                return Ok(FakeReply::Size(*size));
+            }
+            FakeRequest::Resize(place, size) => {
+                let disk = self.disks.get_mut(place).ok_or("no such disk")?;
+                assert!(*disk <= size, "what is behind {size} GiB would be lost");
+                *disk = size;
+            }
         }
         Ok(FakeReply::Done)
     }

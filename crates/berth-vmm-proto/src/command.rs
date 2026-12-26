@@ -1,5 +1,5 @@
 use berth_caps::Cap;
-use berth_types::{ExecRequest, GuestMetadata};
+use berth_types::{DeviceSlot, ExecRequest, GiB, GuestMetadata};
 use serde::{Deserialize, Serialize};
 
 use crate::{Phase, wire};
@@ -49,6 +49,11 @@ pub enum VmmCommand {
         stream: StreamId,
     },
     QueryStats,
+    /// Lets a disk have at least this size. No disk ever gets smaller.
+    GrowDisk {
+        disk: DeviceSlot,
+        size: GiB,
+    },
     /// Stops waiting for a command. What it asked for may still happen.
     Cancel {
         cmd: CmdId,
@@ -127,6 +132,7 @@ impl VmmCommand {
             Self::Stop(StopMode::Acpi) => Some(Cap::AcpiShutdown),
             Self::OpenStream { kind, .. } => Some(kind.needs()),
             Self::Agent(_) => Some(Cap::VsockChannel),
+            Self::GrowDisk { .. } => Some(Cap::DiskGrow),
             Self::Bringup
             | Self::Probe
             | Self::Stop(StopMode::Quit | StopMode::Unknown)
@@ -137,11 +143,18 @@ impl VmmCommand {
         }
     }
 
-    /// Changes the state of the VMM. Only one such command runs at a time.
+    /// Changes the state of the VMM, or something in it that two at a time could spoil: a VMM that
+    /// is told a size takes it, also if it is smaller than what another command just asked for. Only
+    /// one such command runs at a time.
     pub const fn is_lifecycle(&self) -> bool {
         matches!(
             self,
-            Self::Bringup | Self::Pause | Self::Resume | Self::Reset | Self::Stop(_)
+            Self::Bringup
+                | Self::Pause
+                | Self::Resume
+                | Self::Reset
+                | Self::Stop(_)
+                | Self::GrowDisk { .. }
         )
     }
 

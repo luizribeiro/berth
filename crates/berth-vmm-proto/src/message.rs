@@ -91,6 +91,7 @@ impl ClientRole {
             Self::Vmctl => matches!(
                 command,
                 VmmCommand::Bringup
+                    | VmmCommand::GrowDisk { .. }
                     | VmmCommand::Probe
                     | VmmCommand::Stop(StopMode::Acpi | StopMode::Quit)
                     | VmmCommand::Agent(AgentCommand::Shutdown { reboot: false })

@@ -16,8 +16,8 @@ use berth_privd_proto::{
     StorageRequest, UnitState, UnitVerb, VolumeFormat, VolumeOp, VolumeReply,
 };
 use berth_types::{
-    Autostart, Blake3, Generation, GiB, ImageFormat, Incarnation, MiB, Millis, RuntimeId, Sha256,
-    UnixMillis, VmId, VolumeId,
+    Autostart, Blake3, DeviceSlot, Generation, GiB, ImageFormat, Incarnation, MiB, Millis, Name,
+    RuntimeId, Sha256, UnixMillis, VmId, VolumeId,
 };
 use tempfile::TempDir;
 
@@ -213,6 +213,7 @@ impl Host {
                 "root",
                 LaunchResourceKind::Volume {
                     volume: id(n),
+                    disk: DeviceSlot::disk(&Name::root_disk()),
                     writable: true,
                     format: VolumeFormat::Overlay {
                         base: base(),
@@ -519,6 +520,7 @@ fn a_launch_cannot_borrow_what_belongs_to_another_vm() {
         with(&|l| {
             l.resources[1].kind = LaunchResourceKind::Volume {
                 volume: id(1),
+                disk: DeviceSlot::disk(&Name::root_disk()),
                 writable: true,
                 format: VolumeFormat::Raw,
             };
@@ -832,6 +834,7 @@ fn a_disk_on_an_image_grows_without_anybody_looking_into_it() {
         let mut launch = host.launch(1, generation);
         launch.resources[1].kind = LaunchResourceKind::Volume {
             volume: id(1),
+            disk: DeviceSlot::disk(&Name::root_disk()),
             writable: true,
             format: VolumeFormat::Overlay {
                 base: base(),

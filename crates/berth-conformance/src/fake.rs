@@ -6,7 +6,7 @@ use std::{
     io::{Read, Write},
     os::unix::net::UnixStream,
     sync::{
-        Arc,
+        Arc, Mutex, PoisonError,
         atomic::{AtomicBool, AtomicU8, Ordering},
     },
     time::Duration,
@@ -24,7 +24,7 @@ use berth_translate::{
     ChannelId, EndpointInfo, FdToken, Happening, StreamRecipe, Vmm,
     campaign::{Campaign, Simulation},
 };
-use berth_types::{Arch, Epoch, Generation, Incarnation, Millis, Sha256, UnixMillis, VmId};
+use berth_types::{Arch, Epoch, Generation, GiB, Incarnation, Millis, Sha256, UnixMillis, VmId};
 use berth_vmm_proto::{
     BackendError, Hosting,
     model::{FaultClass, GuestAction},
@@ -128,7 +128,7 @@ impl Bench for FakeBench {
                 boots: Arc::clone(&self.boots),
                 runs: AtomicBool::new(false),
                 hangs: AtomicBool::new(false),
-                disks: plan.writable().collect(),
+                disks: Mutex::new(plan.disks().collect()),
                 nested: plan.nested(),
             }),
             streams: BTreeMap::new(),
@@ -143,8 +143,8 @@ struct Guest {
     boots: Arc<AtomicU8>,
     runs: AtomicBool,
     hangs: AtomicBool,
-    /// Whether it may write to each of them.
-    disks: Vec<bool>,
+    /// The size of each of them, and whether it may write there.
+    disks: Mutex<Vec<(GiB, bool)>>,
     /// Whether it may run VMs of its own.
     nested: bool,
 }
@@ -160,15 +160,13 @@ impl Guest {
     }
 
     fn write_everywhere(&self) -> String {
-        let answers = self
-            .disks
-            .iter()
-            .map(|writable| if *writable { guest::YES } else { guest::NO });
+        let disks = self.disks.lock().unwrap_or_else(PoisonError::into_inner);
+        let answers = disks.iter().map(|(size, writable)| {
+            let written = if *writable { guest::YES } else { guest::NO };
+            format!("{written}{size}")
+        });
         let letter = char::from(guest::WRITE_EVERYWHERE);
-        std::iter::once(letter)
-            .chain(answers)
-            .chain(['\n'])
-            .collect()
+        format!("{letter}{}\n", answers.collect::<String>())
     }
 
     /// The console, for as long as somebody has it open.
@@ -212,6 +210,11 @@ impl FakeWorld {
         }
         let runs = run == Some(FakeRun::Running);
         self.guest.runs.store(runs, Ordering::SeqCst);
+        let mut seen = (self.guest.disks.lock()).unwrap_or_else(PoisonError::into_inner);
+        for ((seen, _), size) in seen.iter_mut().zip(self.vmm.disks()) {
+            *seen = *size;
+        }
+        drop(seen);
         if run.is_none() {
             self.streams.clear();
         }

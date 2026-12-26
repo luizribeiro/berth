@@ -82,6 +82,7 @@ pub fn resources(spec: &ResolvedVmSpec, sockets: &[SocketFile]) -> Vec<LaunchRes
         };
         let volume = LaunchResourceKind::Volume {
             volume: disk.volume,
+            disk: disk.slot.clone(),
             writable: !disk.read_only,
             format,
         };

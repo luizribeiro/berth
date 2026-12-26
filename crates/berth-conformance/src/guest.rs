@@ -1,11 +1,11 @@
-//! A guest of 800 bytes that speaks over its serial port. A real system would take longer to boot
+//! A guest of 900 bytes that speaks over its serial port. A real system would take longer to boot
 //! than most cases take, and would hide what the machine itself does.
 //!
 //! It counts its boots in an NVRAM variable, says `berth guest, boot N`, and then obeys single
 //! letters: `?` says it again, `p` powers off, `r` resets, `c` reports a crash, `h` stops reacting to
 //! anything, and `W` writes a sector of its disk and says `W` when it is written. `D` writes to the end
-//! of every disk, and answers with `D`, a `+` for each that took it and a `-` for each other one. `V`
-//! answers with `V` and four of these: whether the CPU says that it has the virtualization of AMD and
+//! of every disk, and answers with `D`, a `+` for each that took it and a `-` for each other one, and
+//! behind it how many GiB that disk has, up to 9. `V` answers with `V` and four of these: whether the CPU says that it has the virtualization of AMD and
 //! that of Intel, and whether each can be switched on. It powers off when somebody presses the power
 //! button, and echoes everything else.
 //!
@@ -349,6 +349,7 @@ fn write_everywhere(code: &mut Code) {
     code.op("mov edx, [rax]", &[0x8b, 0x10]);
     code.op("mov r8, [rax+0x18] (LastBlock)", &[0x4c, 0x8b, 0x40, 0x18]);
     code.op("mov r9d, [rax+0xc] (BlockSize)", &[0x44, 0x8b, 0x48, 0xc]);
+    code.op("mov r15, r8", &[0x4d, 0x89, 0xc7]);
     code.to("lea rax, [greeting]", &[0x48, 0x8d, 0x05], "greeting");
     code.op("mov [rsp+0x20], rax", &[0x48, 0x89, 0x44, 0x24, 0x20]);
     code.op("call [rcx+0x20] (WriteBlocks)", &[0xff, 0x51, 0x20]);
@@ -357,6 +358,10 @@ fn write_everywhere(code: &mut Code) {
     code.to("jz tell", &[0x0f, 0x84], "tell");
     code.op("mov al, '-'", &[0xb0, MINUS]);
     code.label("tell");
+    code.to("call put", &[0xe8], "put");
+    code.op("lea rax, [r15+1]", &[0x49, 0x8d, 0x47, 1]);
+    code.op("shr rax, 21 (GiB)", &[0x48, 0xc1, 0xe8, 21]);
+    code.op("add al, '0'", &[0x04, b'0']);
     code.to("call put", &[0xe8], "put");
     code.to("jmp each disk", &[0xe9], "each disk");
 
