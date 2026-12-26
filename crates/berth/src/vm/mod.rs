@@ -2,6 +2,7 @@ mod connect;
 mod console;
 mod create;
 mod exec;
+mod parts;
 mod session;
 mod set;
 mod spec;
@@ -524,6 +525,10 @@ fn lines(vm: &Vm) -> Vec<(&'static str, String)> {
             "MAC address",
             card.map(|card| format!("{} ({name})", card.mac)),
         );
+    }
+    let cloud_init = spec.cloud_init.iter();
+    for key in cloud_init.flat_map(|known| &known.ssh_authorized_keys) {
+        add("ssh key", Some(parts::key_name(key).to_owned()));
     }
     for forward in &status.forwards {
         let port = format!(

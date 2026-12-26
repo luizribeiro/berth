@@ -5,12 +5,13 @@ use berth_api::{MAX_JSON_BODY, PatchVm, ProblemCode, Vm, ops};
 use berth_caps::CapKey;
 use berth_client::ClientError;
 use berth_spec::{DiskSource, PlacementRequire, VmSpec};
-use berth_types::{MiB, Name, OnExpire, Reach, SettingOrigin};
+use berth_types::{AgentInstall, MiB, Name, OnExpire, Reach, SettingOrigin, VmRef};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
 use super::{
     Which,
+    parts::PartOptions,
     spec::{BootOption, CpuOptions, EndOptions, RunStrategyOption, Switch},
 };
 use crate::{
@@ -33,6 +34,8 @@ pub struct Set {
     #[arg(long, value_parser = parse::memory)]
     memory: Option<MiB>,
     #[command(flatten)]
+    parts: PartOptions,
+    #[command(flatten)]
     boot: BootOption,
     /// How far the guest gets.
     #[arg(long, value_parser = parse::reach())]
@@ -40,6 +43,10 @@ pub struct Set {
     /// What happens when the VM stops by itself.
     #[arg(long, value_enum)]
     run_strategy: Option<RunStrategyOption>,
+    /// Whether the VM starts with its host. This takes a host on which berth runs for the whole system,
+    /// not for one user.
+    #[arg(long, value_enum)]
+    autostart: Option<Switch>,
     /// How long the guest may take to shut down before its power is pulled, such as 5m. At most 1h.
     /// Counts from the next stop on.
     #[arg(long, value_name = "TIME", value_parser = parse::duration)]
@@ -56,7 +63,7 @@ pub struct Set {
     #[arg(long, value_name = "CAPABILITY", value_parser = parse::capability())]
     require_capability: Vec<CapKey>,
     /// Anything else: a JSON file with the part of the spec that changes, or `-`. A null removes
-    /// what it names. `berth -o json vm show` prints the whole spec.
+    /// what it names, and other options win over it. `berth -o json vm show` prints the whole spec.
     #[arg(long, short, value_name = "FILE")]
     file: Option<std::path::PathBuf>,
     #[command(flatten)]
@@ -91,6 +98,10 @@ impl Set {
         if let Some(strategy) = self.run_strategy {
             let strategy = berth_spec::RunStrategy::from(strategy);
             field(spec, &["runStrategy"], serde_json::to_value(strategy)?)?;
+        }
+        if let Some(switch) = self.autostart {
+            let enabled = (switch == Switch::On).into();
+            field(spec, &["autostart", "enabled"], enabled)?;
         }
         if let Some(time) = self.stop_timeout {
             field(
@@ -185,7 +196,7 @@ impl Set {
     }
 }
 
-fn field(object: &mut Map<String, Value>, path: &[&str], value: Value) -> anyhow::Result<()> {
+pub fn field(object: &mut Map<String, Value>, path: &[&str], value: Value) -> anyhow::Result<()> {
     let (first, rest) = path.split_first().context("a path has a part")?;
     if rest.is_empty() {
         object.insert((*first).to_owned(), value);
@@ -215,10 +226,11 @@ fn is_outdated(error: &ClientError) -> bool {
 }
 
 pub async fn set(app: &App, options: Set) -> anyhow::Result<()> {
-    let patch = options.patch()?;
+    let (patch, parts) = (options.patch()?, options.parts.read()?);
     let relabels = !(options.write.labels.label.is_empty() && options.write.unlabel.is_empty());
     let respecs = patch.as_object().is_some_and(|patch| !patch.is_empty())
         || !options.require_capability.is_empty()
+        || options.parts.is_given()
         || options.boot.is_given()
         || options.reach.is_some();
     if !relabels && !respecs && !options.write.adopt {
@@ -226,10 +238,17 @@ pub async fn set(app: &App, options: Set) -> anyhow::Result<()> {
     }
     let client = app.client().await?;
     let which = &options.which;
+    let mut current = which.get(&client).await?;
+    // The name can be that of another VM by the time of the change.
+    let which = &Which {
+        vm: VmRef::Id(current.metadata.id.parse()?),
+        project: which.project.clone(),
+    };
+    let images = options.parts.images(&client, &current).await?;
     let mut tries = 1;
-    let (current, applied) = loop {
-        let current = which.get(&client).await?;
+    let applied = loop {
         let mut patch = patch.clone();
+        parts.add_to(&mut patch, &current.spec, &images)?;
         options.insist(&mut patch, &current.spec.placement.require)?;
         // This clock and the server's are at most a minute and a half apart, because the server
         // refuses a request that was signed at another time.
@@ -251,11 +270,12 @@ pub async fn set(app: &App, options: Set) -> anyhow::Result<()> {
             Err(error) if tries < TRIES && is_outdated(&error) => {
                 step_aside(tries).await;
                 tries += 1;
+                current = which.get(&client).await?;
             }
-            applied => break (current, applied?),
+            applied => break applied?,
         }
     };
-    let name = which.vm.to_string();
+    let name = options.which.vm.to_string();
     object::report(app, "VM", &name, Some(&current), &applied, &options.write)?;
     remind(&applied.object);
     let taken_out = taken_out(&current.spec, &applied.object.spec);
@@ -268,7 +288,22 @@ pub async fn set(app: &App, options: Set) -> anyhow::Result<()> {
     if let Some(note) = unsaid_reach(&current, &applied.object) {
         output::note(note);
     }
+    if !options.write.dry_run && is_newly_set_up(&current, &applied.object) {
+        output::note(format!(
+            "until now the VM had nothing for cloud-init: at the next start, a system that has it \
+             takes itself for a new machine, with new SSH host keys and the VM's name as its own; \
+             `echo '{{\"cloudInit\": null}}' | berth vm set {name} --file -` before that prevents it"
+        ));
+    }
     Ok(())
+}
+
+/// A VM that gets berth's agent at its first boot has something for cloud-init from the beginning.
+fn is_newly_set_up(before: &Vm, after: &Vm) -> bool {
+    let installs_agent = before.spec.agent.install != Some(AgentInstall::Off)
+        && before.spec.has_system()
+        && !(before.spec.has_old_system() && before.status.origins.contains_key("agent.install"));
+    before.spec.cloud_init.is_none() && after.spec.cloud_init.is_some() && !installs_agent
 }
 
 /// The disks that the VM had to itself and does not have any more.
@@ -344,12 +379,15 @@ mod tests {
             "off",
             "--stop-timeout",
             "10m",
+            "--autostart",
+            "on",
         ];
         assert_eq!(
             patch(&args).unwrap(),
             json!({
                 "memory": { "mib": 4096 },
                 "protected": false,
+                "autostart": { "enabled": true },
                 "stop": { "gracefulTimeoutSeconds": 600 },
             })
         );

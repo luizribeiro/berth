@@ -12,7 +12,7 @@ use berth_api::{OPS, ProblemCode};
 use serde_json::{Value, json};
 
 use crate::{
-    replies::{self, NODE, OPERATION, VM, event, everything, vm},
+    replies::{self, DIGEST, NODE, OPERATION, VM, event, everything, vm},
     server::{Answer, Node, ok, problem},
 };
 
@@ -961,6 +961,86 @@ async fn whoever_gives_a_right_by_a_name_sees_what_it_stands_for() {
         text.contains("cannot tell who is in the group ops"),
         "{text}"
     );
+}
+
+/// A name can mean another image on another node, and another one tomorrow.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_disk_of_a_vm_names_the_content_of_its_image() {
+    let node = Node::start(everything);
+    let set = ["vm", "set", "web", "--disk"];
+    node.ok(&[&set[..], &["cd=image:debian-13"]].concat()).await;
+    let body = node.last("vm.patch").json();
+    assert_eq!(
+        body["spec"],
+        json!({ "disks": { "cd": { "source": { "image": format!("sha256:{DIGEST}") } } } })
+    );
+    let args = [&set[..], &["cd=image:arch"]].concat();
+    let refused = node.fails(&args, 2).await;
+    assert!(refused.contains("has no image arch"), "{refused}");
+}
+
+/// Somebody else can give the name to another VM between two tries.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_change_goes_only_to_the_vm_that_was_looked_at() {
+    let tries = AtomicU32::new(0);
+    let node = Node::start(move |seen| match seen.op.id {
+        "vm.patch" if tries.fetch_add(1, Ordering::SeqCst) == 0 => {
+            problem(ProblemCode::PreconditionFailed)
+        }
+        _ => everything(seen),
+    });
+    let set = ["vm", "set", "web", "--project", "lab", "--cpus", "4"];
+    node.ok(&set).await;
+    let seen = node.seen();
+    let seen: Vec<_> = seen.iter().map(|seen| (seen.op.id, &*seen.path)).collect();
+    let by_id = format!("/v1/vms/{VM}");
+    assert_eq!(
+        seen,
+        [
+            ("vm.get", "/v1/vms/web"),
+            ("vm.patch", &by_id),
+            ("vm.get", &by_id),
+            ("vm.patch", &by_id),
+        ]
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn whoever_first_gives_a_vm_something_for_cloud_init_hears_what_it_does() {
+    let blank = json!({ "source": "blank", "size": 8 });
+    let photos = json!({ "source": { "volume": "photos" } });
+    let image = json!({ "source": { "image": "debian-13" } });
+    let user = json!({ "user": "ana" });
+    for (root, cloud_init, install, warns) in [
+        // Its system has never seen any.
+        (&photos, None, None, true),
+        (&blank, None, None, true),
+        (&image, None, Some("off"), true),
+        // It has got berth's agent with some.
+        (&image, None, None, false),
+        (&photos, None, Some("on"), false),
+        (&photos, Some(&user), None, false),
+    ] {
+        let mut before = vm();
+        before["spec"]["disks"]["root"] = root.clone();
+        before["spec"]["cloudInit"] = json!(cloud_init);
+        before["spec"]["agent"] = json!({ "install": install.unwrap_or("on") });
+        if install.is_none() {
+            before["status"]["origins"] = json!({ "agent.install": { "from": "builtIn" } });
+        }
+        let mut after = before.clone();
+        after["spec"]["cloudInit"] = user.clone();
+        let node = Node::start(move |seen| match seen.op.id {
+            "vm.patch" => ok(&json!({ "changed": true, "object": after })),
+            _ => ok(&before),
+        });
+        let key = node.write("eva.pub", "ssh-ed25519 AAAAeva eva@home\n");
+        let output = node.berth(&["vm", "set", "web", "--ssh-key", &key]).await;
+        let said = String::from_utf8(output.stderr).unwrap();
+        assert!(output.status.success(), "{said}");
+        let is_said = said.contains("| berth vm set web --file -");
+        assert_eq!(is_said, warns, "{root} {cloud_init:?} {install:?}: {said}");
+    }
 }
 
 /// Nobody has said a word about the network then.

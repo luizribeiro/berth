@@ -72,6 +72,10 @@ pub struct SpecOptions {
     /// What happens when the VM stops by itself.
     #[arg(long, value_enum)]
     run_strategy: Option<RunStrategyOption>,
+    /// Whether the VM starts with its host. This takes a host on which berth runs for the whole system,
+    /// not for one user.
+    #[arg(long, value_enum)]
+    autostart: Option<Switch>,
     /// How long the guest may take to shut down before its power is pulled, such as 5m. At most 1h.
     #[arg(long, value_name = "TIME", value_parser = parse::duration)]
     stop_timeout: Option<Duration>,
@@ -229,7 +233,7 @@ impl From<RunStrategyOption> for RunStrategy {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-enum DiskOption {
+pub enum DiskOption {
     RootSize(GiB),
     Blank(Name, GiB),
     From(Name, DiskSource),
@@ -254,7 +258,7 @@ impl FromStr for DiskOption {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct ForwardOption(PortForward);
+pub struct ForwardOption(pub PortForward);
 
 impl FromStr for ForwardOption {
     type Err = String;
@@ -295,6 +299,8 @@ impl SpecOptions {
         spec.cpu.model = self.cpu.cpu_type.or(spec.cpu.model);
         spec.memory.mib = self.memory.or(spec.memory.mib);
         spec.run_strategy = self.run_strategy.map(Into::into).or(spec.run_strategy);
+        let autostart = self.autostart.map(|switch| switch == Switch::On);
+        spec.autostart.enabled = autostart.or(spec.autostart.enabled);
         if let Some(time) = self.stop_timeout {
             spec.stop.graceful_timeout_seconds = Some(time.as_secs().try_into()?);
         }
@@ -429,7 +435,7 @@ fn cloud_init(
 
 /// Reads public keys from a `.pub` file. No other file is opened, so a private key that is named
 /// by mistake is not even read.
-fn public_keys(path: &str) -> anyhow::Result<Vec<String>> {
+pub fn public_keys(path: &str) -> anyhow::Result<Vec<String>> {
     if !path.ends_with(".pub") {
         return Err(usage(format!(
             "--ssh-key takes the file of a public key, such as {path}.pub; {path} was not read"
@@ -611,6 +617,14 @@ mod tests {
         assert_eq!(spec.cpu.vcpus, Some(8));
         assert_eq!(spec.memory.mib, Some(MiB(1024)));
         assert_eq!(spec.nics, None);
+    }
+
+    #[test]
+    fn a_vm_starts_with_its_host_if_somebody_says_so() {
+        let enabled = |args: &[&str]| spec(None, args).autostart.enabled;
+        assert_eq!(enabled(&[]), None);
+        assert_eq!(enabled(&["--autostart", "on"]), Some(true));
+        assert_eq!(enabled(&["--autostart", "off"]), Some(false));
     }
 
     #[test]

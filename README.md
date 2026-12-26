@@ -62,6 +62,19 @@ berthd user down --stop-vms --purge
 
 `berth --help` shows what else there is.
 
+## Changing a VM
+
+`berth vm set` gives a VM more, and takes it away again:
+
+```sh
+berth vm set web --disk data=50G --forward 8080:80 --ssh-key eva.pub --autostart on
+berth vm set web --remove-disk data --remove-forward 80 --remove-ssh-key eva@laptop
+```
+
+A VM that runs gets its disks and ports when it restarts, and the command says so. What
+is on a disk that you take away stays, as a volume. A VM starts with its machine only if
+berth runs as a service of the system.
+
 ## Guests with berth's agent
 
 A new VM gets berth's agent when it boots for the first time. Through it you run
