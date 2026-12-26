@@ -365,9 +365,14 @@ impl State {
         at: UnixMillis,
     ) -> Result<(), RosterError> {
         let mut read = object.read();
-        if let Some(PolicySpec::Project(project)) = &mut read.value {
+        let defaults = match &mut read.value {
+            Some(PolicySpec::Project(project)) => Some(&mut project.defaults),
+            Some(PolicySpec::Settings(fleet)) => Some(&mut fleet.defaults),
+            _ => None,
+        };
+        if let Some(defaults) = defaults {
             // A newer version may allow more.
-            let unusable = drop_unusable(&mut project.defaults);
+            let unusable = drop_unusable(defaults);
             let unusable = unusable.iter().map(|path| format!("defaults.{path}"));
             read.unknown.extend(unusable);
         }
@@ -833,7 +838,7 @@ impl State {
 
 #[cfg(test)]
 mod tests {
-    use berth_auth::{AclSpec, RoleSpec, Subject, TokenRole, UserSpec};
+    use berth_auth::{AclSpec, Privilege, RoleSpec, Subject, TokenRole, UserSpec};
     use berth_types::{Arch, DeviceId, TokenId};
 
     use super::*;
@@ -1968,7 +1973,129 @@ mod tests {
         assert!(policy.projects[&lab].spec.defaults.is_empty());
         let unread: Vec<_> = policy.unknown_in(PolicyKind::Project, &lab).collect();
         assert_eq!(unread, ["defaults.stop.gracefulTimeoutSeconds"]);
-        assert_eq!(policy.unknown_limit(&lab), None);
+        for privilege in Privilege::ALL {
+            assert_eq!(policy.unknown_limit(&lab, *privilege), None);
+        }
+    }
+
+    #[test]
+    fn the_settings_of_a_fleet_are_one_object_that_stays() {
+        let mut lab = Lab::new();
+        let settings = |spec: &str| raw(PolicyKind::Settings, "fleet", spec);
+        let limits =
+            r#"{"limits":{"vm":{"vcpus":4}},"projectLimits":{"later":{"vm":{"vcpus":2}}}}"#;
+        let limits = settings(limits);
+        lab.roster().check(&limits, NOW).unwrap();
+        lab.push(HOME, limits);
+        let of = |lab: &Lab| lab.roster().policy().fleet_settings().unwrap().spec.clone();
+        assert_eq!(of(&lab).limits.vm.vcpus, Some(4));
+        assert_eq!(of(&lab).project_limits[&name("later")].vm.vcpus, Some(2));
+
+        // Only an authority or the home node writes it, and nobody lifts all limits by the way.
+        let delete = RosterOp::DeletePolicy {
+            kind: PolicyKind::Settings,
+            name: name("fleet"),
+        };
+        let mut roster = lab.roster().clone();
+        let result = roster.apply(&sign(HOME, &lab.change(delete)));
+        assert!(matches!(result, Err(RosterError::Policy(_))), "{result:?}");
+        let by_nobody = sign(NOBODY, &lab.change(settings("{}")));
+        assert_eq!(roster.apply(&by_nobody), Err(RosterError::NotAllowed));
+
+        // A project that comes back finds its limits, whoever made it.
+        lab.push(HOME, raw(PolicyKind::Project, "later", "{}"));
+        lab.push(
+            HOME,
+            RosterOp::DeletePolicy {
+                kind: PolicyKind::Project,
+                name: name("later"),
+            },
+        );
+        assert_eq!(of(&lab).project_limits[&name("later")].vm.vcpus, Some(2));
+
+        let default = r#"{"defaults":{"stop":{"gracefulTimeoutSeconds":7200}}}"#;
+        lab.push(HOME, settings(default));
+        assert!(of(&lab).defaults.is_empty());
+        let policy = lab.roster().policy();
+        let unread: Vec<_> = policy.unknown().map(|(_, _, path)| path).collect();
+        assert_eq!(unread, ["defaults.stop.gracefulTimeoutSeconds"]);
+        assert_eq!(
+            policy.unknown_limit(&name("lab"), Privilege::VmCreate),
+            None
+        );
+    }
+
+    /// The home node refuses the name, so a newer version signed it.
+    #[test]
+    fn settings_of_another_name_may_be_limits_that_nobody_knows() {
+        let mut lab = Lab::new();
+        let other = raw(PolicyKind::Settings, "second", "{}");
+        let checked = lab.roster().check(&other, NOW);
+        assert!(
+            matches!(checked, Err(RosterError::Policy(_))),
+            "{checked:?}"
+        );
+        lab.push(HOME, other);
+        let policy = lab.roster().policy();
+        assert!(policy.settings.is_empty());
+        let project = name(DEFAULT_PROJECT);
+        assert!(policy.unknown_limit(&project, Privilege::VmExec).is_some());
+        lab.push(
+            HOME,
+            RosterOp::DeletePolicy {
+                kind: PolicyKind::Settings,
+                name: name("second"),
+            },
+        );
+        assert_eq!(lab.roster().policy().unknown().count(), 0);
+    }
+
+    /// What a version does that has fewer kinds of objects than the one that signed the change.
+    #[test]
+    fn a_kind_of_object_that_nobody_knows_stops_the_reader() {
+        #[derive(Debug, serde::Serialize, serde::Deserialize)]
+        struct Newer {
+            fleet: FleetId,
+            epoch: Epoch,
+            seq: u64,
+            prev: Blake3,
+            at: UnixMillis,
+            op: (u32, String, Name, Labels, Option<Name>, Vec<u8>, Vec<u8>),
+            origin: Origin,
+        }
+        impl berth_auth::SignedPayload for Newer {
+            const DOMAIN: &'static str = <Change as berth_auth::SignedPayload>::DOMAIN;
+            const MAX_LEN: usize = <Change as berth_auth::SignedPayload>::MAX_LEN;
+        }
+        let lab = Lab::new();
+        let now = lab.change(raw(PolicyKind::Settings, "fleet", "{}"));
+        let of_kind = |kind: &str| {
+            let object = (kind.to_owned(), name("fleet"), Labels::default());
+            let newer = Newer {
+                fleet: now.fleet,
+                epoch: now.epoch,
+                seq: now.seq,
+                prev: now.prev,
+                at: now.at,
+                op: (
+                    11,
+                    object.0,
+                    object.1,
+                    object.2,
+                    None,
+                    b"{}".into(),
+                    Vec::new(),
+                ),
+                origin: now.origin.clone(),
+            };
+            Signed::<Change>::from_token(&sign(HOME, &newer).to_token()).unwrap()
+        };
+        let known = of_kind("settings");
+        assert_eq!(known.payload_bytes(), sign(HOME, &now).payload_bytes());
+        let mut roster = lab.roster().clone();
+        assert_eq!(roster.apply(&of_kind("quota")), Err(RosterError::Outdated));
+        assert_eq!(roster, *lab.roster());
+        assert_eq!(roster.apply(&known), Ok(()));
     }
 
     #[test]

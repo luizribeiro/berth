@@ -124,6 +124,7 @@ impl AccessService for Access {
                 let grant = grant.ok_or_else(|| policy::unknown(kind, name))?;
                 Target::grant(name.clone(), grant.entry.spec.project.clone())
             }
+            PolicyKind::Settings => Target::fleet_settings(),
             PolicyKind::User | PolicyKind::Group | PolicyKind::Role | PolicyKind::Acl => {
                 Target::access(Some(object))
             }

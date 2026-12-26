@@ -314,9 +314,8 @@ fn limits_are_known(cx: &AuthContext<'_>, req: &AccessRequest<'_>) -> Result<(),
     let unknown = [(req.privilege, req.target)]
         .into_iter()
         .chain(uses)
-        .filter(|(privilege, _)| privilege.has_limits())
-        .filter_map(|(_, target)| target.project.as_ref())
-        .find_map(|project| cx.policy.unknown_limit(project));
+        .filter_map(|(privilege, target)| Some((target.project.as_ref()?, privilege)))
+        .find_map(|(project, privilege)| cx.policy.unknown_limit(project, privilege));
     unknown.map_or(Ok(()), |limit| Err(Denied::needs_update(limit)))
 }
 

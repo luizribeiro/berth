@@ -46,7 +46,8 @@ pub enum PolicyVerb {
     Delete,
 }
 
-/// The operation that does something to objects of a kind.
+/// The operation that does something to objects of a kind. `None` for the settings of the fleet, which
+/// are one object that always exists, and a verb that lists or deletes.
 pub fn policy_op(kind: PolicyKind, verb: PolicyVerb) -> Option<&'static OpSpec> {
     let verb = match verb {
         PolicyVerb::List => "list",
@@ -54,9 +55,13 @@ pub fn policy_op(kind: PolicyKind, verb: PolicyVerb) -> Option<&'static OpSpec> 
         PolicyVerb::Put => "put",
         PolicyVerb::Delete => "delete",
     };
+    let kind = match kind {
+        PolicyKind::Settings => "fleet.settings",
+        kind => kind.key(),
+    };
     OPS.iter()
         .copied()
-        .find(|op| op.id.split_once('.') == Some((kind.key(), verb)))
+        .find(|op| op.id.rsplit_once('.') == Some((kind, verb)))
 }
 
 /// Projects, users, groups, roles, ACL entries, tokens, devices and grants, and the audit log.
@@ -126,7 +131,8 @@ mod tests {
 
     #[test]
     fn every_kind_of_policy_has_every_verb() {
-        for kind in PolicyKind::ALL {
+        let several = |kind: &&PolicyKind| **kind != PolicyKind::Settings;
+        for kind in PolicyKind::ALL.iter().filter(several) {
             for verb in [
                 PolicyVerb::List,
                 PolicyVerb::Get,

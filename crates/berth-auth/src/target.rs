@@ -262,6 +262,16 @@ impl Target {
         Self::new(TargetKind::Fleet, ScopePath::Fleet).covered(&Nodes::new())
     }
 
+    pub fn fleet_settings() -> Self {
+        Self {
+            object: Some(ObjectRef::Policy {
+                kind: PolicyKind::Settings,
+                name: Name::fleet_settings(),
+            }),
+            ..Self::fleet()
+        }
+    }
+
     pub fn relay(name: Name) -> Self {
         Self {
             object: Some(ObjectRef::Relay(name)),

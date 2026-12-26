@@ -101,6 +101,11 @@ impl Privilege {
             Self::VmCreate | Self::VmConfigure | Self::VmExec | Self::VmConnect | Self::VmConsole
         )
     }
+
+    /// Whether it decides how much a VM has.
+    pub(crate) fn makes_vms(self) -> bool {
+        matches!(self, Self::VmCreate | Self::VmConfigure)
+    }
 }
 
 /// Whether another manager than the object's own needs `managed.override`. Power, consoles and

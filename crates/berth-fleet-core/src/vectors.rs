@@ -3,10 +3,13 @@
 
 use std::fmt::{Debug, Write as _};
 
-use berth_auth::{Creator, OwnerChain, PolicyKind, Principal, Signed, SignedPayload, SignerId};
+use berth_auth::{
+    Creator, OwnerChain, PolicyKind, PolicyObject, PolicySpec, Principal, Signed, SignedPayload,
+    SignerId,
+};
 use berth_types::{
-    Arch, Blake3, DeviceId, Epoch, FleetId, InviteId, Labels, Millis, ObjectId, ReservationId,
-    TokenId, UniqueName, UnixMillis,
+    Arch, Blake3, DeviceId, Epoch, FleetId, InviteId, Labels, Millis, Name, ObjectId,
+    ReservationId, TokenId, UniqueName, UnixMillis,
 };
 use data_encoding::HEXLOWER;
 
@@ -70,6 +73,18 @@ fn full_grant() -> KeyGrant {
         not_after: Some(LATER),
         ..device_of(unique("alice", 8), "alice-laptop", ALICE)
     }
+}
+
+fn fleet_settings() -> PolicyObject {
+    let settings = serde_json::json!({
+        "defaults": { "stop": { "gracefulTimeoutSeconds": 600 } },
+        "limits": {
+            "vm": { "vcpus": 16, "memoryMib": 65536, "diskGib": 1000, "ttlSeconds": 604_800 },
+        },
+        "projectLimits": { "web": { "vm": { "vcpus": 4 } } },
+    });
+    let spec = PolicySpec::Settings(serde_json::from_value(settings).unwrap());
+    PolicyObject::new(Name::fleet_settings(), labels(), Some(name("nix")), &spec).unwrap()
 }
 
 fn change(op: RosterOp, origin: Origin) -> Change {
@@ -182,6 +197,7 @@ fn changes() {
             kind: name("template"),
             name: name("web"),
         },
+        RosterOp::PutPolicy(Box::new(fleet_settings())),
     ];
     let mut out = String::new();
     for op in ops {

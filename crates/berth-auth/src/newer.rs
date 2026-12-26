@@ -20,6 +20,9 @@ fn world() -> World {
     put(&mut world, PolicyKind::User, "carol", &carol);
     let crew = json!({ "members": ["carol"] });
     put(&mut world, PolicyKind::Group, "crew", &crew);
+    let few = json!({ "vm": { "vcpus": 4 } });
+    let limits = json!({ "limits": few, "projectLimits": { "lab": few } });
+    put(&mut world, PolicyKind::Settings, "fleet", &limits);
     world.role("hands", &[Privilege::VmExec, Privilege::VmRead]);
     world.put(
         "crew",
@@ -64,6 +67,7 @@ fn signed(world: &World, kind: PolicyKind, called: &Name) -> PolicyObject {
             spec: Box::new(policy.grants[called].entry.spec.clone()),
             resolved: policy.grants[called].resolved.clone(),
         },
+        PolicyKind::Settings => PolicySpec::Settings(policy.settings[called].spec.clone()),
     };
     PolicyObject::new(called.clone(), Labels::default(), None, &spec).unwrap()
 }
@@ -154,7 +158,7 @@ fn each_struct(value: &Value, with: &mut impl FnMut(Value)) {
     walk(&mut Vec::new(), value, value, with);
 }
 
-const OBJECTS: [(PolicyKind, &str); 13] = [
+const OBJECTS: [(PolicyKind, &str); 14] = [
     (PolicyKind::Project, "lab"),
     (PolicyKind::User, "alice"),
     (PolicyKind::User, "bob"),
@@ -168,6 +172,7 @@ const OBJECTS: [(PolicyKind, &str); 13] = [
     (PolicyKind::Device, "bob"),
     (PolicyKind::Device, "eve"),
     (PolicyKind::Grant, "agents"),
+    (PolicyKind::Settings, "fleet"),
 ];
 
 #[test]
@@ -186,8 +191,11 @@ fn something_unknown_never_gives_anybody_more() {
             let can = allowed(&world);
             assert!(is_subset(&can, &could), "{kind} {called}");
             if could.len() == can.len() {
-                // Eve has no rights that could go.
-                assert_eq!(called, "eve", "{kind} {called}: {object:?}");
+                // Eve has no rights that could go, and what is said about another project takes
+                // none in this one.
+                let mut unknown = world.policy.unknown();
+                let of_another = unknown.all(|(.., path)| path.starts_with("projectLimits.later."));
+                assert!(called == "eve" || of_another, "{kind} {called}: {object:?}");
             }
             assert!(
                 world
@@ -314,6 +322,88 @@ fn a_default_that_nobody_knows_is_ignored_and_a_limit_is_not() {
         create(&elsewhere, &clone).unwrap_err().code,
         DenyCode::NeedsUpdate
     );
+}
+
+/// What the settings of a newer fleet stop in two projects, of making VMs and of using them.
+#[test]
+fn an_unknown_limit_of_the_fleet_stops_only_what_it_may_be_about() {
+    use Privilege as P;
+    let stopped = |called: &str, spec: Value| {
+        let mut world = world();
+        put(&mut world, PolicyKind::Settings, called, &spec);
+        let stopped = |project: &str| {
+            let project = name(project);
+            let all = Privilege::ALL.iter().copied();
+            let stops = |privilege: &P| world.policy.unknown_limit(&project, *privilege).is_some();
+            all.filter(stops).collect::<Vec<_>>()
+        };
+        (stopped("lab"), stopped("web"))
+    };
+    let nothing: Vec<P> = Vec::new();
+    let making = vec![P::VmCreate, P::VmConfigure];
+    let using: Vec<_> = P::ALL.iter().copied().filter(|p| p.has_limits()).collect();
+    assert!(using.len() > making.len() && making.iter().all(|privilege| using.contains(privilege)));
+
+    let lab = |limits: Value| json!({ "projectLimits": { "lab": limits } });
+    for (spec, expected) in [
+        (
+            json!({ "defaults": { "agent": "off" } }),
+            (&nothing, &nothing),
+        ),
+        (
+            json!({ "limits": { "vm": { "gpus": 1 } } }),
+            (&making, &making),
+        ),
+        (
+            json!({ "limits": { "perNode": { "vms": 9 } } }),
+            (&making, &making),
+        ),
+        (
+            json!({ "limits": { "agent": { "parts": [] } } }),
+            (&using, &using),
+        ),
+        (json!({ "access": { "hours": [9, 17] } }), (&using, &using)),
+        (json!({ "projectLimits": 7 }), (&using, &using)),
+        (lab(json!({ "vm": { "gpus": 1 } })), (&making, &nothing)),
+        (lab(json!({ "nested": [false] })), (&using, &nothing)),
+        (lab(json!({ "vm": "small" })), (&using, &using)),
+    ] {
+        let (in_lab, in_web) = stopped("fleet", spec.clone());
+        assert_eq!((&in_lab, &in_web), expected, "{spec}");
+    }
+    // This version knows only one object of the kind, and cannot tell what another one is for.
+    let limits = json!({ "limits": { "vm": { "vcpus": 1 } }, "until": 9 });
+    assert_eq!(stopped("second", limits), (using.clone(), using));
+
+    let mut world = world();
+    put(
+        &mut world,
+        PolicyKind::Settings,
+        "fleet",
+        &lab(json!({ "vm": { "gpus": 1 } })),
+    );
+    let root = root_on(1);
+    let request = |target| AccessRequest {
+        op: "vm.create",
+        privilege: P::VmCreate,
+        guest: GuestExposure::Granted,
+        principal: &root,
+        target,
+        uses: &[],
+        demand: None,
+        grant: None,
+        manager: None,
+    };
+    let target = Target::new_vm(name("lab"), node(1));
+    let refused = authorize(&world.cx(), &request(&target)).unwrap_err();
+    assert_eq!(refused.code, DenyCode::NeedsUpdate);
+    assert_eq!(
+        refused.detail,
+        "this node cannot enforce projectLimits.lab.vm.gpus of the settings of the fleet; update \
+         berth on it"
+    );
+    let target = Target::new_vm(name("default"), node(1));
+    authorize(&world.cx(), &request(&target)).unwrap();
 }
 
 #[test]

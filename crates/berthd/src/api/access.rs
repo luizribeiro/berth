@@ -215,6 +215,7 @@ fn target_of(kind: PolicyKind, object: &NamedPolicy) -> Target {
     match (&object.entry.spec, kind) {
         (PolicySpec::Grant { spec, .. }, _) => Target::grant(name, spec.project.clone()),
         (PolicySpec::Project(_), _) => Target::project(name),
+        (PolicySpec::Settings(_), _) => Target::fleet_settings(),
         (PolicySpec::Token(_) | PolicySpec::Device(_), kind) => {
             Target::key(ObjectRef::Policy { kind, name })
         }

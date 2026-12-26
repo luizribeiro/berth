@@ -1,15 +1,15 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use berth_types::{
-    DeviceId, Generation, Labels, Name, NodeId, ObjectId, Sha256, TokenId, UniqueName, UnixMillis,
-    VmDefaults, VmId, VmRef,
+    DeviceId, Generation, Labels, Name, NodeId, ObjectId, SettingLimits, Sha256, TokenId,
+    UniqueName, UnixMillis, VmDefaults, VmId, VmRef,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 use crate::{
-    BuiltinRole, Ceilings, Creator, GUEST_GRANTABLE, NodeCeiling, NodeRef, Nodes, PrivilegeSet,
-    PublicKey, ScopePath,
+    BuiltinRole, Ceilings, Creator, GUEST_GRANTABLE, NodeCeiling, NodeRef, Nodes, Privilege,
+    PrivilegeSet, PublicKey, ScopePath,
     lenient::{self, Read, prune},
 };
 
@@ -138,6 +138,22 @@ pub struct GrantSpec {
     pub expires_at: Option<UnixMillis>,
 }
 
+/// What counts for the VMs of the whole fleet.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields, default)]
+pub struct FleetSettings {
+    /// What new VMs get if nobody says it for the VM, its project or its node.
+    #[serde(skip_serializing_if = "VmDefaults::is_empty")]
+    pub defaults: VmDefaults,
+    /// What no VM may go beyond, whoever asks.
+    #[serde(skip_serializing_if = "SettingLimits::is_empty")]
+    pub limits: SettingLimits,
+    /// More limits for the VMs of single projects. They are here and not in the projects, so whoever
+    /// may change a project cannot lift its limits, and a project that is deleted and made again
+    /// still has them. The project need not exist yet.
+    pub project_limits: BTreeMap<Name, SettingLimits>,
+}
+
 /// What the home node worked out when a grant was written. Names can be reused, these cannot.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -174,6 +190,7 @@ berth_types::keyed_enum!(PolicyKind {
     Token => "token",
     Device => "device",
     Grant => "grant",
+    Settings => "settings",
 });
 
 /// Everything `authorize` consults. Built only from verified roster changes.
@@ -187,6 +204,8 @@ pub struct Policy {
     pub tokens: BTreeMap<Name, PolicyEntry<TokenSpec>>,
     pub devices: BTreeMap<Name, PolicyEntry<DeviceSpec>>,
     pub grants: BTreeMap<Name, GrantEntry>,
+    /// At most [`Name::fleet_settings`].
+    pub settings: BTreeMap<Name, PolicyEntry<FleetSettings>>,
     /// Paths that this version does not know, of the objects that have any. An object that only
     /// has a name here could not be read at all.
     pub unknown: BTreeMap<PolicyKind, BTreeMap<Name, BTreeSet<String>>>,
@@ -208,6 +227,7 @@ pub enum PolicySpec {
         spec: Box<GrantSpec>,
         resolved: GrantResolved,
     },
+    Settings(FleetSettings),
 }
 
 impl PolicySpec {
@@ -221,6 +241,7 @@ impl PolicySpec {
             Self::Token(_) => PolicyKind::Token,
             Self::Device(_) => PolicyKind::Device,
             Self::Grant { .. } => PolicyKind::Grant,
+            Self::Settings(_) => PolicyKind::Settings,
         }
     }
 }
@@ -319,6 +340,7 @@ impl PolicyObject {
             PolicySpec::Acl(spec) => json(kind, spec),
             PolicySpec::Token(spec) => json(kind, spec),
             PolicySpec::Device(spec) => json(kind, spec),
+            PolicySpec::Settings(spec) => json(kind, spec),
             PolicySpec::Grant { spec, resolved } => {
                 resolved_json = json(kind, resolved)?;
                 json(kind, spec)
@@ -354,6 +376,7 @@ impl PolicyObject {
                 spec: read(kind, json)?,
                 resolved: read(kind, &self.resolved_json)?,
             },
+            PolicyKind::Settings => PolicySpec::Settings(read(kind, json)?),
         })
     }
 
@@ -387,6 +410,7 @@ impl PolicyObject {
             PolicyKind::Token => prune::<TokenSpec>,
             PolicyKind::Device => prune::<DeviceSpec>,
             PolicyKind::Grant => prune::<GrantSpec>,
+            PolicyKind::Settings => prune::<FleetSettings>,
         };
         let (spec, paths) = prune(read(self.kind, &self.spec_json)?);
         unknown.extend(paths);
@@ -438,9 +462,38 @@ fn section(path: &str) -> &str {
     path.split(['.', '[']).next().unwrap_or(path)
 }
 
-/// Whether something unknown in a project can be a limit. Defaults only fill in what nobody said.
-fn may_limit(path: &str) -> bool {
-    section(path) != "defaults"
+/// Something unknown that may be a limit.
+struct UnknownLimit<'a> {
+    path: &'a str,
+    /// It can only be about how much a VM or a project may have. Anything else may be about what
+    /// people do with the VMs that are there.
+    is_size: bool,
+}
+
+/// Defaults only fill in what nobody said, so they are none.
+fn unknown_limit(path: &str) -> Option<UnknownLimit<'_>> {
+    (section(path) != "defaults").then_some(UnknownLimit {
+        path,
+        is_size: false,
+    })
+}
+
+/// The same for the settings of a fleet, if it is a limit on the project.
+fn unknown_limit_on<'a>(path: &'a str, project: &Name) -> Option<UnknownLimit<'a>> {
+    let within = match path.split_once('.') {
+        Some(("limits", rest)) => rest,
+        Some(("projectLimits", rest)) => match rest.split_once('.') {
+            Some((name, _)) if name != project.as_str() => return None,
+            Some((_, rest)) => rest,
+            None if rest != project.as_str() => return None,
+            None => "",
+        },
+        _ => return unknown_limit(path),
+    };
+    Some(UnknownLimit {
+        path,
+        is_size: matches!(section(within), "vm" | "perNode"),
+    })
 }
 
 impl Policy {
@@ -460,12 +513,30 @@ impl Policy {
         paths.into_iter().flatten()
     }
 
-    /// Something in the policy that may be a limit on the project, and that only a newer version can
-    /// enforce.
-    pub fn unknown_limit(&self, project: &Name) -> Option<String> {
-        (self.unknown_in(PolicyKind::Project, project))
-            .find(|path| may_limit(path))
-            .map(|path| format!("{path} of the project {project}"))
+    /// Something in the policy that may be a limit on the use of the privilege in the project, and
+    /// that only a newer version can enforce.
+    pub fn unknown_limit(&self, project: &Name, privilege: Privilege) -> Option<String> {
+        let counts = |limit: &UnknownLimit<'_>| {
+            privilege.has_limits() && (!limit.is_size || privilege.makes_vms())
+        };
+        let mut of_project = (self.unknown_in(PolicyKind::Project, project))
+            .filter_map(|path| unknown_limit(path))
+            .filter(counts);
+        if let Some(limit) = of_project.next() {
+            return Some(format!("{} of the project {project}", limit.path));
+        }
+        // Whatever they are called: a newer version may have more of these objects than one.
+        let settings = self.unknown.get(&PolicyKind::Settings);
+        let mut of_fleet = (settings.into_iter().flatten())
+            .flat_map(|(_, paths)| paths)
+            .filter_map(|path| unknown_limit_on(path, project))
+            .filter(counts);
+        let limit = of_fleet.next()?;
+        Some(format!("{} of the settings of the fleet", limit.path))
+    }
+
+    pub fn fleet_settings(&self) -> Option<&PolicyEntry<FleetSettings>> {
+        self.settings.get(&Name::fleet_settings())
     }
 
     /// Whether an object holds something unknown that may be a condition of what it gives. A
@@ -618,6 +689,13 @@ impl Policy {
                 }
                 self.check_grant(spec, resolved)
             }
+            PolicySpec::Settings(_) if *name != Name::fleet_settings() => {
+                Err(PolicyError::Invalid {
+                    field: "name",
+                    reason: "the settings of a fleet are called fleet",
+                })
+            }
+            PolicySpec::Settings(_) => Ok(()),
         }
     }
 
@@ -627,6 +705,13 @@ impl Policy {
         }
         if !self.contains(kind, name) {
             return Err(PolicyError::unknown(kind.key(), name));
+        }
+        // Whoever wants none has to say so, because that lifts every limit.
+        if kind == PolicyKind::Settings && *name == Name::fleet_settings() {
+            return Err(PolicyError::Invalid {
+                field: "kind",
+                reason: "the settings of a fleet can be changed and not deleted",
+            });
         }
         // A ceiling cannot be dropped with its role, because the key could do more without it.
         let limits_a_key = (self.devices.values())
@@ -790,6 +875,7 @@ impl Policy {
                 self.grants
                     .insert(object.name.clone(), GrantEntry { entry, resolved });
             }
+            PolicySpec::Settings(spec) => put(&mut self.settings, object, spec, at),
         }
     }
 
@@ -807,6 +893,7 @@ impl Policy {
             PolicyKind::Token => self.tokens.contains_key(name),
             PolicyKind::Device => self.devices.contains_key(name),
             PolicyKind::Grant => self.grants.contains_key(name),
+            PolicyKind::Settings => self.settings.contains_key(name),
         }
     }
 
@@ -869,6 +956,9 @@ impl Policy {
             }
             PolicyKind::Grant => {
                 self.grants.remove(name);
+            }
+            PolicyKind::Settings => {
+                self.settings.remove(name);
             }
         }
     }
@@ -1229,7 +1319,7 @@ mod tests {
                 PolicyKind::Token => &["acl to-token", "grant by-token"],
                 PolicyKind::Acl => &["acl x"],
                 PolicyKind::Grant => &["grant x"],
-                PolicyKind::Device => &[],
+                PolicyKind::Device | PolicyKind::Settings => &[],
             };
             assert_eq!(gone, expected, "{kind}");
             let still_member = world.policy.groups[&name("crew")]
@@ -1242,7 +1332,9 @@ mod tests {
 
     #[test]
     fn a_later_object_of_the_same_name_is_another_one() {
-        for kind in PolicyKind::ALL {
+        // Nobody can delete the settings, so there is never a later one.
+        let kinds = PolicyKind::ALL.iter();
+        for kind in kinds.filter(|kind| **kind != PolicyKind::Settings) {
             let mut world = World::new();
             world.role("x", &[Privilege::VmRead]);
             world.put("x", PolicySpec::Project(ProjectSpec::default()));
@@ -1279,6 +1371,7 @@ mod tests {
                     PolicySpec::Device(key(if same { 11 } else { 9 }))
                 }
                 PolicyKind::Grant => grant(creator(user("alice"))),
+                PolicyKind::Settings => unreachable!(),
             };
             let first = world.policy.unique(*kind, &name("x")).unwrap();
             if !matches!(kind, PolicyKind::Token | PolicyKind::Device) {

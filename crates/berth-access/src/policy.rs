@@ -4,10 +4,10 @@ use std::{collections::BTreeMap, sync::Arc};
 
 use berth_api::{Applied, Problem, ProblemCode, RevokedKey};
 use berth_auth::{
-    Approval, AuthContext, BuiltinRole, Creator, DenyCode, DeviceSpec, GrantResolved, GrantSpec,
-    Permit, Policy, PolicyChange, PolicyEntry, PolicyKind, PolicyObject, PolicySpec, Principal,
-    Privilege, RoleSpec, Signed, SignerId, Target, TokenSpec, UserVia, check_policy_change,
-    effective_on,
+    Approval, AuthContext, BuiltinRole, Creator, DenyCode, DeviceSpec, FleetSettings,
+    GrantResolved, GrantSpec, Permit, Policy, PolicyChange, PolicyEntry, PolicyKind, PolicyObject,
+    PolicySpec, Principal, Privilege, RoleSpec, Signed, SignerId, Target, TokenSpec, UserVia,
+    check_policy_change, effective_on,
 };
 use berth_fleet_core::{
     Assurance, KeyBinding, KeyEvidence, KeyGrant, KeyOwner, Origin, Roster, RosterOp,
@@ -60,6 +60,20 @@ fn builtin(role: BuiltinRole) -> Option<NamedPolicy> {
     Some(named(&name, &entry, PolicySpec::Role))
 }
 
+/// The settings of a fleet for which nobody has written any.
+fn unwritten_settings() -> NamedPolicy {
+    let entry = PolicyEntry {
+        spec: FleetSettings::default(),
+        labels: Labels::default(),
+        managed_by: None,
+        generation: Generation(0),
+        created_at: UnixMillis(0),
+        updated_at: UnixMillis(0),
+        revoked: false,
+    };
+    named(&Name::fleet_settings(), &entry, PolicySpec::Settings)
+}
+
 /// By name, with the built-in roles first.
 pub fn objects(policy: &Policy, kind: PolicyKind) -> Vec<NamedPolicy> {
     macro_rules! all {
@@ -94,6 +108,8 @@ pub fn objects(policy: &Policy, kind: PolicyKind) -> Vec<NamedPolicy> {
                 }
             })
             .collect(),
+        PolicyKind::Settings if policy.fleet_settings().is_none() => vec![unwritten_settings()],
+        PolicyKind::Settings => all!(settings, PolicySpec::Settings),
     };
     for object in &mut objects {
         object.partial = policy.unknown_in(kind, &object.name).next().is_some();

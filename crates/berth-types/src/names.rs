@@ -133,6 +133,11 @@ impl Name {
         Self(DEFAULT_PROJECT.to_owned())
     }
 
+    /// The only object with settings for a whole fleet.
+    pub fn fleet_settings() -> Self {
+        Self("fleet".to_owned())
+    }
+
     /// The storage pool that every node has.
     pub fn default_storage() -> Self {
         Self("default".to_owned())
