@@ -15,8 +15,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     AdvertFacts, Assurance, Capacity, ChainStore, Change, Genesis, InviteAccept, InviteGrant,
-    InviteKind, KeyBinding, KeyEvidence, KeyGrant, KeyOwner, NodeAdvert, NodeRecord, Origin,
-    PoolFacts, Removed, Roster, RosterError, RosterOp, Tombstone, VmRecord,
+    InviteKind, KeyEvidence, KeyGrant, KeyOwner, NodeAdvert, NodeRecord, Origin, PoolFacts,
+    Removed, Roster, RosterError, RosterOp, Tombstone, VmRecord,
 };
 
 /// The nodes of the fleet, by the number of their key.
@@ -344,11 +344,7 @@ impl Lab {
     }
 
     pub fn binding(&self, by: u8, grant: &KeyGrant) -> KeyEvidence {
-        let binding = KeyBinding {
-            fleet: self.fleet(),
-            grant: grant.clone(),
-            not_after: None,
-        };
+        let binding = self.roster().approval(grant.clone(), None);
         KeyEvidence::Binding(sign(by, &binding))
     }
 

@@ -2,7 +2,7 @@ use std::fmt;
 
 use anyhow::Context as _;
 use berth_api::{AppendChange, KeyPath, NoBody, NoPath, NoQuery, RevokeQuery, ops};
-use berth_auth::{KeyDirectory as _, NodeRef, Signed, SignerId};
+use berth_auth::{NodeRef, Signed, SignerId};
 use berth_client::Client;
 use berth_fleet_core::{Removed, Roster, Tombstone};
 use berth_types::{InviteId, Name, NodeId};
@@ -30,6 +30,9 @@ pub struct Revoke {
     /// had a stolen device may have added some.
     #[arg(long, conflicts_with = "print")]
     with_approved: bool,
+    /// Take back the approval of a key that nobody has added yet. From then on nobody can.
+    #[arg(long, conflicts_with = "with_approved")]
+    unused: bool,
 }
 
 /// A key that the removed one let in.
@@ -54,7 +57,7 @@ pub async fn revoke(app: &App, options: Revoke) -> anyhow::Result<()> {
     let client = app.client().await?;
     let survey = survey(&client).await?;
     let roster = survey.chain.roster();
-    let what = resolve(roster, &options.target)?;
+    let what = resolve(roster, &options.target, options.unused)?;
     let approved: Vec<_> = (survey.chain.approved_by(&what).into_iter())
         .map(|id| Approved {
             id,
@@ -119,7 +122,7 @@ pub async fn revoke(app: &App, options: Revoke) -> anyhow::Result<()> {
         return Err(usage("--print needs the fleet's authority key"));
     } else {
         for (done, what) in removals.iter().enumerate() {
-            let asked = ask_home(&client, roster.home(), *what).await;
+            let asked = ask_home(&client, roster.home(), *what, options.unused).await;
             asked.with_context(|| {
                 let left = output::joined(&removals[done..]);
                 match &removals[..done] {
@@ -193,7 +196,12 @@ async fn answering(client: &Client) -> Option<NodeId> {
 }
 
 /// Asks the home itself, because a stolen node in between could say that it is done.
-async fn ask_home(client: &Client, home: NodeId, what: Removed) -> anyhow::Result<()> {
+async fn ask_home(
+    client: &Client,
+    home: NodeId,
+    what: Removed,
+    unused: bool,
+) -> anyhow::Result<()> {
     let Removed::Key(key) = what else {
         return Err(usage(
             "only the fleet's authority key can do this at once; say with --authority-key FILE \
@@ -205,7 +213,10 @@ async fn ask_home(client: &Client, home: NodeId, what: Removed) -> anyhow::Resul
         Some(_) => &client.at(&NodeRef::Id(chosen.unwrap_or(home))).await?,
         None => client,
     };
-    let query = RevokeQuery::default();
+    let query = RevokeQuery {
+        unused,
+        ..RevokeQuery::default()
+    };
     (client.call(&ops::KEY_REVOKE, KeyPath { key }, query, NoBody)).await?;
     Ok(())
 }
@@ -221,15 +232,24 @@ fn key_name(roster: &Roster, key: &SignerId) -> Option<Name> {
 }
 
 /// Never guesses: a name that means two things is refused.
-fn resolve(roster: &Roster, target: &str) -> anyhow::Result<Removed> {
+fn resolve(roster: &Roster, target: &str, unused: bool) -> anyhow::Result<Removed> {
     if let Ok(key) = target.parse::<SignerId>() {
         let (is_known, what) = match key {
             SignerId::Node(node) => (roster.node(&node).is_some(), Removed::Node(node)),
-            key => (roster.key(&key).is_some(), Removed::Key(key)),
+            key => (
+                unused || roster.is_revoked(&key).is_some(),
+                Removed::Key(key),
+            ),
         };
         // Not all nodes may have heard of an earlier removal.
         if is_known || roster.buried().contains(&what) {
             return Ok(what);
+        }
+        if let SignerId::Device(_) | SignerId::Token(_) = key {
+            output::hint(format!(
+                "to take back the approval of a key that nobody has added yet, run `berth fleet \
+                 revoke {key} --unused`"
+            ));
         }
         return Err(not_found(format!("no node that answers knows {key}")));
     }

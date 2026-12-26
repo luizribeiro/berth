@@ -398,7 +398,7 @@ async fn revoke(
     let access = call.deps().late.access()?;
     let target = access.key_target(path.key).await?;
     let permit = call.permit(&target, Also::NOTHING).await?;
-    access.revoke_key(&permit, query.dry_run).await
+    access.revoke_key(&permit, query).await
 }
 
 async fn effective(

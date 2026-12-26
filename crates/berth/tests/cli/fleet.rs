@@ -23,7 +23,7 @@ use berth_fleet_core::{
     NodeRecord, Origin, Removed, RosterOp, follow,
 };
 use berth_transport_iroh::endpoint_key;
-use berth_types::{Arch, InviteId, Labels, Name, NodeId, UniqueName, UnixMillis};
+use berth_types::{Arch, Generation, InviteId, Labels, Name, NodeId, UniqueName, UnixMillis};
 use serde_json::{Value, json};
 
 use crate::{
@@ -416,6 +416,10 @@ async fn a_lost_device_is_revoked_without_the_home_node() {
         let error = node.fails(&["fleet", "revoke", &unknown], 4).await;
         assert!(error.contains("no node that answers knows"), "{error}");
     }
+    // Unless it is the key of an approval that nobody has used.
+    let approved = device_id(99).to_string();
+    node.ok(&["fleet", "revoke", &approved, "--unused"]).await;
+    assert!(home.is_buried(&Removed::Key(device_id(99))));
     let invite = InviteId::new([9; 16]);
     let output = node.berth(&["fleet", "revoke", &invite.to_string()]).await;
     let stderr = String::from_utf8(output.stderr).unwrap();
@@ -462,6 +466,7 @@ async fn whoever_a_stolen_device_let_in_is_named() {
     let binding = berth_fleet_core::KeyBinding {
         fleet: home.fleet().id,
         grant: grant.clone(),
+        after: Generation(0),
         not_after: None,
     };
     let binding = Signed::sign(&binding, &key(51)).unwrap();

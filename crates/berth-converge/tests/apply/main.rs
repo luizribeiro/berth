@@ -12,7 +12,9 @@ use berth_client::Client;
 use berth_converge::{ApplyError, ApplyOptions, Outcome, Report, run};
 use berth_fleet_core::{Assurance, KeyBinding, KeyGrant, KeyOwner, Removed, Tombstone};
 use berth_spec::{Asker, resolve};
-use berth_types::{DeviceId, FleetId, Manager, ObjectId, Sha256, UniqueName, UnixMillis, VmId};
+use berth_types::{
+    DeviceId, FleetId, Generation, Manager, ObjectId, Sha256, UniqueName, UnixMillis, VmId,
+};
 use node::{Node, failed, id, name};
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -543,6 +545,7 @@ async fn an_approval_goes_with_the_key_that_it_is_for() {
                 roles_ceiling: None,
                 not_after: None,
             },
+            after: Generation(0),
             not_after: None,
         };
         json!(Signed::sign(&binding, &key(1)).unwrap())

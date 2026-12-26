@@ -13,7 +13,7 @@ use berth_fleet_core::{
 };
 use berth_transport::{Incoming, Listener, NoHello, RosterAdmission};
 use berth_transport_iroh::{IrohConfig, IrohTransport, PathPolicy};
-use berth_types::UnixMillis;
+use berth_types::{Generation, UnixMillis};
 use iroh::SecretKey;
 use tokio::sync::watch;
 
@@ -161,6 +161,7 @@ async fn a_device_does_not_remove_itself_with_the_one_that_let_it_in() {
     let binding = KeyBinding {
         fleet: home.fleet().id,
         grant: grant.clone(),
+        after: Generation(0),
         not_after: None,
     };
     let binding = Signed::sign(&binding, &key(51)).unwrap();

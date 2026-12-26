@@ -176,19 +176,15 @@ impl NewKey {
     ) -> anyhow::Result<Signed<KeyBinding>> {
         let approver = self.authority.approver(&app.contexts, client, roster)?;
         let ceiling = ceiling.map(|role| keys::named(roster, PolicyKind::Role, role));
-        let binding = KeyBinding {
-            fleet: roster.fleet_id(),
-            grant: KeyGrant {
-                name,
-                key,
-                owner,
-                assurance: self.assurance.into(),
-                roles_ceiling: ceiling.transpose()?,
-                not_after: self.expires.map(parse::later),
-            },
-            not_after: None,
+        let grant = KeyGrant {
+            name,
+            key,
+            owner,
+            assurance: self.assurance.into(),
+            roles_ceiling: ceiling.transpose()?,
+            not_after: self.expires.map(parse::later),
         };
-        Ok(Signed::sign(&binding, &approver)?)
+        Ok(Signed::sign(&roster.approval(grant, None), &approver)?)
     }
 }
 

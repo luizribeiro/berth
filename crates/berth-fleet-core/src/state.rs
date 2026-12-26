@@ -6,7 +6,8 @@ use berth_auth::{
 };
 use berth_spec::drop_unusable;
 use berth_types::{
-    Blake3, Epoch, FleetId, InviteId, Labels, Name, NodeId, ObjectId, UniqueName, UnixMillis,
+    Blake3, Epoch, FleetId, Generation, InviteId, Labels, Name, NodeId, ObjectId, UniqueName,
+    UnixMillis,
 };
 
 use crate::{
@@ -51,8 +52,9 @@ pub(crate) struct State {
     pub relays: BTreeMap<Name, RelayRecord>,
     pub assurance: BTreeMap<SignerId, Assurance>,
     pub invites: BTreeMap<InviteId, Spent>,
-    /// Revoked keys whose name went to another key. An old approval must not bring them back.
-    pub replaced: BTreeSet<SignerId>,
+    /// Revoked keys that the policy does not have: their name went to another key, or they were
+    /// revoked before anybody added them. An approval must not bring them in.
+    pub barred: BTreeSet<SignerId>,
     pub policy: Policy,
     /// By kind and name. This version reads none of them.
     pub passive: BTreeMap<(Name, Name), PassiveObject>,
@@ -131,7 +133,7 @@ impl State {
             relays: BTreeMap::new(),
             assurance: BTreeMap::new(),
             invites: BTreeMap::new(),
-            replaced: BTreeSet::new(),
+            barred: BTreeSet::new(),
             policy,
             passive: BTreeMap::new(),
         })
@@ -479,6 +481,9 @@ impl State {
         object_id: ObjectId,
         at: UnixMillis,
     ) -> Result<(), RosterError> {
+        if self.revoked(&key.id()) == Some(true) {
+            return Err(RosterError::Revoked(key.id()));
+        }
         let user = key.owner.user();
         self.find_named(user, key.roles_ceiling.as_ref())?;
         if !self.policy.users.contains_key(&user.name) {
@@ -501,6 +506,11 @@ impl State {
                 }
                 if binding.not_after.is_some_and(|end| end < at) {
                     return Err(RosterError::BadEvidence("the approval has expired"));
+                }
+                if binding.after != self.generation_of(&key.id()) {
+                    return Err(RosterError::BadEvidence(
+                        "the key has changed since this approval; it needs a new one",
+                    ));
                 }
                 let approved = &binding.grant;
                 self.find_named(approved.owner.user(), approved.roles_ceiling.as_ref())?;
@@ -560,8 +570,8 @@ impl State {
         let mut roles = Vec::new();
         let mut unread = BTreeSet::new();
         match holder {
-            Some((holder, revoked)) if holder == id => {
-                if revoked || !by_authority {
+            Some((holder, _)) if holder == id => {
+                if !by_authority {
                     return Err(exists(&key.name));
                 }
                 // The approval may not have been about that part, as it is not about the roles.
@@ -570,11 +580,11 @@ impl State {
                     roles.clone_from(&token.spec.roles);
                 }
             }
-            _ if known || self.replaced.contains(&id) => return Err(exists(&id)),
+            _ if known => return Err(exists(&id)),
             Some((_, false)) => return Err(exists(&key.name)),
             Some((holder, true)) => {
                 self.assurance.remove(&holder);
-                self.replaced.insert(holder);
+                self.barred.insert(holder);
             }
             None => {}
         }
@@ -737,6 +747,29 @@ impl State {
         true
     }
 
+    /// Whether a device or a token was revoked. `None` if the chain has never heard of it.
+    pub fn revoked(&self, id: &SignerId) -> Option<bool> {
+        if self.barred.contains(id) {
+            return Some(true);
+        }
+        match id {
+            SignerId::Token(id) => self.policy.token(id).map(|(_, token)| token.revoked),
+            SignerId::Device(id) => self.policy.device(id).map(|(_, device)| device.revoked),
+            SignerId::Node(_) => None,
+        }
+    }
+
+    /// Of the entry that has the key now.
+    pub fn generation_of(&self, id: &SignerId) -> Generation {
+        let generation = match id {
+            SignerId::Token(id) => self.policy.token(id).map(|(_, token)| token.generation),
+            SignerId::Device(id) => (self.policy.device(id)).map(|(_, device)| device.generation),
+            SignerId::Node(_) => None,
+        };
+        generation.unwrap_or(Generation(0))
+    }
+
+    /// Also a key that nobody has added yet: that takes back an approval of it.
     fn revoke_key(&mut self, id: &SignerId) -> bool {
         let name = match id {
             SignerId::Token(id) => self
@@ -748,10 +781,11 @@ impl State {
             }
             SignerId::Node(_) => None,
         };
-        let Some((kind, name)) = name.map(|(kind, name)| (kind, name.clone())) else {
-            return false;
-        };
-        self.policy.delete(kind, &name);
+        match name.map(|(kind, name)| (kind, name.clone())) {
+            Some((kind, name)) => self.policy.delete(kind, &name),
+            None if matches!(id, SignerId::Node(_)) => return false,
+            None => drop(self.barred.insert(*id)),
+        }
         true
     }
 
@@ -781,12 +815,9 @@ impl State {
         let of_signer = |id: &SignerId| match *id {
             SignerId::Node(node) => (node != self.home && self.nodes.contains_key(&node))
                 .then_some(RosterOp::RemoveNode { node }),
-            SignerId::Device(device) => (self.policy.device(&device))
-                .is_some_and(|(_, entry)| !entry.revoked)
-                .then_some(RosterOp::RevokeKey { id: *id }),
-            SignerId::Token(token) => (self.policy.token(&token))
-                .is_some_and(|(_, entry)| !entry.revoked)
-                .then_some(RosterOp::RevokeKey { id: *id }),
+            SignerId::Device(_) | SignerId::Token(_) => {
+                (self.revoked(id) != Some(true)).then_some(RosterOp::RevokeKey { id: *id })
+            }
         };
         match removed {
             Removed::Node(node) => of_signer(&SignerId::Node(*node)),
@@ -1229,7 +1260,7 @@ mod tests {
     #[test]
     fn a_key_needs_an_approval_for_exactly_that_key() {
         type Bend = fn(&mut KeyBinding);
-        let table: [(&str, Bend); 7] = [
+        let table: [(&str, Bend); 8] = [
             ("another name", |b| b.grant.name = name("other")),
             ("another key", |b| b.grant.key = public(NOBODY)),
             ("another user", |b| {
@@ -1247,12 +1278,14 @@ mod tests {
                 b.grant.roles_ceiling = Some(role("viewer"))
             }),
             ("an end", |b| b.grant.not_after = Some(LATER)),
+            ("a later state of the key", |b| b.after = Generation(1)),
         ];
         let lab = Lab::new();
         let phone = device("alice", "alice-phone", 30);
         let binding = KeyBinding {
             fleet: lab.fleet(),
             grant: phone.clone(),
+            after: Generation(0),
             not_after: None,
         };
         let bound = |by: u8, binding: &KeyBinding| {
@@ -1270,6 +1303,7 @@ mod tests {
         };
         assert_eq!(bound(ROOT, &elsewhere), Err(RosterError::WrongFleet));
         let old = KeyBinding {
+            after: Generation(0),
             not_after: Some(UnixMillis(NOW.0 - 1)),
             ..binding.clone()
         };
@@ -1592,8 +1626,8 @@ mod tests {
         lab.push(HOME, RosterOp::RevokeKey { id: token_id(CI) });
         lab.push(HOME, declared);
         assert!(lab.roster().policy().tokens[&name("ci")].revoked);
-        let exists = |result| assert!(matches!(result, Err(RosterError::Exists(_))), "{result:?}");
-        exists(lab.clone().try_push(HOME, again.clone()));
+        let gone = |result| assert_eq!(result, Err(RosterError::Revoked(token_id(CI))));
+        gone(lab.clone().try_push(HOME, again.clone()));
 
         // The name is free, for a key that starts with nothing.
         let entry = AclSpec {
@@ -1612,14 +1646,66 @@ mod tests {
                 .roles
                 .is_empty()
         );
-        exists(lab.clone().try_push(HOME, again));
+        gone(lab.clone().try_push(HOME, again));
         let renamed = token("alice", "ci-old", CI);
-        exists(
+        gone(
             lab.clone()
                 .try_push(HOME, add_key(&renamed, lab.binding(ROOT, &renamed))),
         );
         lab.push(HOME, RosterOp::RevokeKey { id: token_id(30) });
-        exists(lab.try_push(HOME, add_key(&old, lab.binding(ROOT, &old))));
+        gone(lab.try_push(HOME, add_key(&old, lab.binding(ROOT, &old))));
+    }
+
+    #[test]
+    fn an_approval_that_was_taken_back_lets_no_key_in() {
+        let mut lab = Lab::new();
+        let id = device_id(30);
+        let phone = device("alice", "alice-phone", 30);
+        let approved = add_key(&phone, lab.binding(ROOT, &phone));
+        let mut buried = lab.clone();
+        lab.push(HOME, RosterOp::RevokeKey { id });
+        assert_eq!(lab.roster().is_revoked(&id), Some(true));
+        let refused = Err(RosterError::Revoked(id));
+        assert_eq!(lab.clone().try_push(HOME, approved.clone()), refused);
+        let renamed = device("alice", "another", 30);
+        for by in [ROOT, ALICE] {
+            let again = add_key(&renamed, lab.binding(by, &renamed));
+            assert_eq!(lab.clone().try_push(HOME, again), refused);
+        }
+
+        // An authority says it without the home node, which then signs the same.
+        buried.bury(Removed::Key(id));
+        assert_eq!(buried.roster().is_revoked(&id), Some(true));
+        let pending = buried.roster().pending_burials();
+        assert_eq!(pending, [RosterOp::RevokeKey { id }]);
+        buried.push(HOME, pending[0].clone());
+        assert_eq!(buried.roster().pending_burials(), []);
+        assert_eq!(buried.try_push(HOME, approved), refused);
+    }
+
+    #[test]
+    fn an_earlier_approval_does_not_undo_a_later_one() {
+        let mut lab = Lab::new();
+        let wide = device("alice", "alice-phone", 30);
+        let limited = KeyGrant {
+            roles_ceiling: Some(role("viewer")),
+            ..wide.clone()
+        };
+        let first = add_key(&wide, lab.binding(ROOT, &wide));
+        lab.push(HOME, first.clone());
+        // Two that were made for the same state of the key: the first one counts.
+        let spare = add_key(&wide, lab.binding(ROOT, &wide));
+        lab.push(HOME, add_key(&limited, lab.binding(ROOT, &limited)));
+        for kept in [first, spare] {
+            assert_no_evidence(lab.clone().try_push(HOME, kept), "an approval from before");
+        }
+        let ceiling = |lab: &Lab| {
+            let phone = &lab.roster().policy().devices[&name("alice-phone")];
+            phone.spec.roles_ceiling.clone()
+        };
+        assert_eq!(ceiling(&lab), Some(name("viewer")));
+        lab.push(HOME, add_key(&wide, lab.binding(ROOT, &wide)));
+        assert_eq!(ceiling(&lab), None);
     }
 
     #[test]
@@ -1700,9 +1786,6 @@ mod tests {
         let by_root = ops.into_iter().map(|op| (ROOT, op));
         let ops = [
             RosterOp::RemoveNode { node: node(NOBODY) },
-            RosterOp::RevokeKey {
-                id: device_id(NOBODY),
-            },
             RosterOp::RevokeKey {
                 id: SignerId::Node(node(ATTIC)),
             },

@@ -89,6 +89,9 @@ query! {
     RevokeQuery {
         /// Tell whether the key is still valid without revoking it.
         dry_run: bool,
+        /// Also a key that the fleet never had. That takes back an approval that nobody has used
+        /// yet. Without this, such an id is an error, because it may be a wrong one.
+        unused: bool,
     }
     DeleteVmQuery {
         project: Option<Name>,

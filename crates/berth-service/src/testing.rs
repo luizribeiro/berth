@@ -199,11 +199,7 @@ impl TestFleet {
 
     /// Lets the authority approve a key.
     pub fn approve(&self, grant: &KeyGrant) -> Signed<KeyBinding> {
-        let binding = KeyBinding {
-            fleet: self.roster().fleet_id(),
-            grant: grant.clone(),
-            not_after: None,
-        };
+        let binding = self.roster().approval(grant.clone(), None);
         Signed::sign(&binding, &key(AUTHORITY)).expect("a binding can be signed")
     }
 

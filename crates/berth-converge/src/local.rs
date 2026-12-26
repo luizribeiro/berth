@@ -84,7 +84,11 @@ impl Run<'_> {
         for key in keys {
             let revoke = async |dry_run| {
                 let request = async || {
-                    let (path, query) = (KeyPath { key: *key }, RevokeQuery { dry_run });
+                    let path = KeyPath { key: *key };
+                    let query = RevokeQuery {
+                        dry_run,
+                        ..RevokeQuery::default()
+                    };
                     self.client.call(&KEY_REVOKE, path, query, NoBody).await
                 };
                 patiently(request).await

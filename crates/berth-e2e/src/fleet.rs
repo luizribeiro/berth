@@ -194,11 +194,7 @@ impl Instance {
         authority: &SoftwareKey,
         grant: KeyGrant,
     ) -> anyhow::Result<Signed<KeyBinding>> {
-        let binding = KeyBinding {
-            fleet: roster.fleet_id(),
-            grant,
-            not_after: Some(now().after(HOUR)),
-        };
+        let binding = roster.approval(grant, Some(now().after(HOUR)));
         Ok(Signed::sign(&binding, authority)?)
     }
 

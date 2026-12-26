@@ -18,7 +18,8 @@ pub fn roster_problem(error: RosterError) -> Problem {
         | E::WrongEpoch { .. }
         | E::Fork
         | E::LastAuthority
-        | E::HomeStays => ProblemCode::Conflict,
+        | E::HomeStays
+        | E::Revoked(_) => ProblemCode::Conflict,
         E::RolledBack => ProblemCode::Internal,
         E::Unknown(_) => ProblemCode::NotFound,
         E::Exists(_) => ProblemCode::AlreadyExists,

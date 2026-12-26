@@ -11,7 +11,8 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use berth_api::{
-    Applied, AskProject, AuditQuery, AuditRecord, Problem, ProblemCode, ProjectContents, RevokedKey,
+    Applied, AskProject, AuditQuery, AuditRecord, Problem, ProblemCode, ProjectContents,
+    RevokeQuery, RevokedKey,
 };
 use berth_auth::{
     KeyDirectory, KeyRecord, ObjectRef, Permit, Policy, PolicyKind, PolicySpec, Principal, Signed,
@@ -168,9 +169,9 @@ impl AccessService for Access {
     async fn revoke_key(
         &self,
         permit: &Permit,
-        dry_run: bool,
+        query: RevokeQuery,
     ) -> Result<Applied<RevokedKey>, Problem> {
-        self.revoke(permit, dry_run).await
+        self.revoke(permit, query).await
     }
 
     async fn answer_project(

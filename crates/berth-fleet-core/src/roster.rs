@@ -8,8 +8,8 @@ use berth_types::{Blake3, Epoch, FleetId, InviteId, Name, NodeId, UnixMillis};
 
 use crate::{
     Assurance, Authority, Change, Genesis, HelloAudience, HelloSigner, InviteGrant, InviteKind,
-    MAX_HELLO_LIFETIME, NodeRecord, Origin, PassiveObject, PeerHello, RelayRecord, Removed,
-    RosterOp, Tombstone,
+    KeyBinding, KeyGrant, MAX_HELLO_LIFETIME, NodeRecord, Origin, PassiveObject, PeerHello,
+    RelayRecord, Removed, RosterOp, Tombstone,
     state::{Spent, State, outdated},
 };
 
@@ -42,6 +42,8 @@ pub enum RosterError {
     Unknown(String),
     #[error("already exists: {0}")]
     Exists(String),
+    #[error("{0} was revoked, and a revoked key never comes back")]
+    Revoked(SignerId),
     #[error("would leave the fleet without an authority")]
     LastAuthority,
     #[error("the home node cannot be removed; move the home first")]
@@ -233,6 +235,22 @@ impl Roster {
     /// How well a device's or token's key is protected, as far as whoever added it knew.
     pub fn assurance(&self, id: &SignerId) -> Option<Assurance> {
         self.view.assurance.get(id).copied()
+    }
+
+    /// Whether a device or a token was revoked, by the chain or by an authority. `None` if the
+    /// fleet has never heard of it.
+    pub fn is_revoked(&self, key: &SignerId) -> Option<bool> {
+        self.view.revoked(key)
+    }
+
+    /// What somebody signs to let the key in, or to change its user or its limits.
+    pub fn approval(&self, grant: KeyGrant, not_after: Option<UnixMillis>) -> KeyBinding {
+        KeyBinding {
+            fleet: self.chain.fleet,
+            after: self.chain.generation_of(&grant.id()),
+            grant,
+            not_after,
+        }
     }
 
     pub fn buried(&self) -> &BTreeSet<Removed> {

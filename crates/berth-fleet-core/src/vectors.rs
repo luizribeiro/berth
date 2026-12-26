@@ -8,7 +8,7 @@ use berth_auth::{
     SignerId,
 };
 use berth_types::{
-    Arch, Blake3, DeviceId, Epoch, FleetId, InviteId, Labels, Millis, Name, ObjectId,
+    Arch, Blake3, DeviceId, Epoch, FleetId, Generation, InviteId, Labels, Millis, Name, ObjectId,
     ReservationId, TokenId, UniqueName, UnixMillis,
 };
 use data_encoding::HEXLOWER;
@@ -127,6 +127,7 @@ fn binding(grant: KeyGrant, not_after: Option<UnixMillis>) -> KeyBinding {
     KeyBinding {
         fleet: FLEET,
         grant,
+        after: Generation(0),
         not_after,
     }
 }

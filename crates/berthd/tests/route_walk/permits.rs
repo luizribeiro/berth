@@ -1,6 +1,6 @@
 //! A service does only what its permit is for, whatever the pipeline hands it.
 
-use berth_api::{OpSpec, Vm, ops};
+use berth_api::{OpSpec, RevokeQuery, Vm, ops};
 use berth_auth::{
     AccessRequest, GuestExposure, Permit, PolicyKind, PolicySpec, Principal, Target, Use, authorize,
 };
@@ -97,7 +97,7 @@ async fn no_service_takes_the_permit_of_another_operation() {
     refuses!(get:
         access.put(get, Labels::default(), project, None, options()),
         access.delete(get, options()),
-        access.revoke_key(get, false),
+        access.revoke_key(get, RevokeQuery::default()),
         access.audit_list(get, Default::default()),
         access.answer_project(get, ask),
     );

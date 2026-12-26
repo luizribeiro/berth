@@ -2,7 +2,7 @@
 
 use std::{collections::BTreeMap, sync::Arc};
 
-use berth_api::{Applied, Problem, ProblemCode, RevokedKey};
+use berth_api::{Applied, Problem, ProblemCode, RevokeQuery, RevokedKey};
 use berth_auth::{
     Approval, AuthContext, BuiltinRole, Creator, DenyCode, DeviceSpec, FleetSettings,
     GrantResolved, GrantSpec, Permit, Policy, PolicyChange, PolicyEntry, PolicyKind, PolicyObject,
@@ -593,7 +593,7 @@ impl Access {
     pub async fn revoke(
         &self,
         permit: &Permit,
-        dry_run: bool,
+        RevokeQuery { dry_run, unused }: RevokeQuery,
     ) -> Result<Applied<RevokedKey>, Problem> {
         permit.require("key.revoke")?;
         let key = permit.key()?;
@@ -612,16 +612,29 @@ impl Access {
                 return Err(invalid("remove the node instead of its key"));
             }
         };
-        let (kind, name, revoked) = known.ok_or_else(|| {
-            let detail = "the fleet does not know this key";
-            Problem::new(ProblemCode::NotFound, detail)
-        })?;
-        if !revoked {
-            self.check_removal(&roster, asks(permit)?, kind, name)?;
-            if !dry_run {
-                let op = RosterOp::RevokeKey { id: key };
-                self.submit(permit, op, &WriteOptions::default()).await?;
-            }
+        let revoked =
+            match known {
+                Some((kind, name, revoked)) => {
+                    if !revoked {
+                        self.check_removal(&roster, asks(permit)?, kind, name)?;
+                    }
+                    revoked
+                }
+                None => {
+                    let revoked = roster.is_revoked(&key) == Some(true);
+                    if !revoked && !unused {
+                        let detail = "the fleet does not know this key";
+                        return Err(Problem::new(ProblemCode::NotFound, detail).with_hint(format!(
+                        "to take back an approval that nobody has used yet, run `berth fleet \
+                         revoke {key} --unused`"
+                    )));
+                    }
+                    revoked
+                }
+            };
+        if !revoked && !dry_run {
+            let op = RosterOp::RevokeKey { id: key };
+            self.submit(permit, op, &WriteOptions::default()).await?;
         }
         Ok(Applied {
             object: RevokedKey { key },
@@ -1181,6 +1194,7 @@ mod tests {
             let binding = KeyBinding {
                 fleet: setup.roster().fleet_id(),
                 grant: setup.fleet.device("carol", called, n),
+                after: Generation(0),
                 not_after: None,
             };
             let forged = Signed::sign(&binding, &key(99)).unwrap();
@@ -1338,7 +1352,8 @@ mod tests {
                 let target = setup.access.key_target(id).await.unwrap();
                 let root = setup.root();
                 let permit = setup.permit_for(&root, "key.revoke", Privilege::KeyManage, &target);
-                let revoked = setup.access.revoke_key(&permit.unwrap(), dry_run).await;
+                let query = revoke_query(dry_run, false);
+                let revoked = setup.access.revoke_key(&permit.unwrap(), query).await;
                 let now = setup.roster().policy().tokens[&name("ci")].revoked;
                 (revoked.unwrap().changed, now)
             }
@@ -1350,11 +1365,46 @@ mod tests {
         setup.delete(&root, PolicyKind::Token, "ci").await.unwrap();
         let again = put(&spec, options()).await.unwrap();
         assert!(!again.changed && again.object.entry.revoked);
-        let target = SignerId::Token(TokenId::from_digest(&key(99).public().digest()));
-        let target = setup.access.key_target(target).await.unwrap();
-        let permit = setup.permit_for(&root, "key.revoke", Privilege::KeyManage, &target);
-        let unknown = setup.access.revoke_key(&permit.unwrap(), false).await;
-        assert_eq!(code(unknown), ProblemCode::NotFound);
+    }
+
+    fn revoke_query(dry_run: bool, unused: bool) -> RevokeQuery {
+        RevokeQuery { dry_run, unused }
+    }
+
+    #[tokio::test]
+    async fn an_approval_can_be_taken_back_before_anybody_used_it() {
+        let setup = setup().await;
+        let root = setup.root();
+        setup
+            .fleet
+            .put("bob", &PolicySpec::User(UserSpec::default()));
+        let approved = setup.fleet.approve(&setup.fleet.token("bob", "ci", 30));
+        let id = SignerId::Token(TokenId::from_digest(&key(30).public().digest()));
+        let revoke = async |dry_run, unused| {
+            let target = setup.access.key_target(id).await.unwrap();
+            let permit = setup.permit_for(&root, "key.revoke", Privilege::KeyManage, &target);
+            let query = revoke_query(dry_run, unused);
+            let revoked = setup.access.revoke_key(&permit.unwrap(), query).await;
+            revoked.map(|done| (done.changed, setup.roster().is_revoked(&id)))
+        };
+        // An id with a mistake in it must not look like a key that is gone.
+        let refused = revoke(false, false).await.unwrap_err();
+        assert_eq!(refused.code, ProblemCode::NotFound);
+        assert_eq!(revoke(true, true).await.unwrap(), (true, None));
+        assert_eq!(revoke(false, true).await.unwrap(), (true, Some(true)));
+        for unused in [true, false] {
+            assert_eq!(revoke(false, unused).await.unwrap(), (false, Some(true)));
+        }
+
+        let permit = setup.permit(&root, PolicyVerb::Put, PolicyKind::Token, "ci");
+        let permit = permit.await.unwrap();
+        let (labels, spec) = (Labels::default(), token("bob", 30, "viewer"));
+        let put = setup
+            .access
+            .put(&permit, labels, spec, Some(approved), options());
+        let refused = put.await.map(drop).unwrap_err();
+        assert_eq!(refused.code, ProblemCode::Unprocessable);
+        assert!(refused.detail.contains("was revoked"), "{refused:?}");
     }
 
     #[tokio::test]
@@ -1393,7 +1443,13 @@ mod tests {
         let put = (setup.permit(&root, PolicyVerb::Put, kind, "lab").await).unwrap();
         assert!(setup.access.get(&put).await.is_err());
         assert!(setup.access.delete(&get, options()).await.is_err());
-        assert!(setup.access.revoke_key(&get, false).await.is_err());
+        assert!(
+            setup
+                .access
+                .revoke_key(&get, revoke_query(false, false))
+                .await
+                .is_err()
+        );
         let written = setup
             .access
             .put(&get, Labels::default(), project("x"), None, options());

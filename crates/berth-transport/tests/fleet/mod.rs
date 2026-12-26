@@ -15,7 +15,9 @@ use berth_fleet_core::{
     RelayRecord, Removed, Roster, RosterOp, Tombstone,
 };
 use berth_transport::{HelloSource, RosterAdmission};
-use berth_types::{Arch, DeviceId, FleetId, Labels, Millis, Name, NodeId, UniqueName, UnixMillis};
+use berth_types::{
+    Arch, DeviceId, FleetId, Generation, Labels, Millis, Name, NodeId, UniqueName, UnixMillis,
+};
 
 /// Has the only authority. It is on no node.
 const ROOT: u8 = 10;
@@ -187,6 +189,7 @@ impl Fleet {
         let binding = KeyBinding {
             fleet: self.id(),
             grant: grant.clone(),
+            after: Generation(0),
             not_after: None,
         };
         let evidence = KeyEvidence::Binding(Signed::sign(&binding, &key(ROOT)).unwrap());

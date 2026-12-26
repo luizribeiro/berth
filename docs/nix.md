@@ -185,7 +185,12 @@ the node.
 
 Once a fleet has an administrator, the home node alone cannot let in a new key.
 A new token or device then needs a `binding`, signed with the administrator's
-authority key. To shut out a stolen device while the home node is down, sign the
+authority key. `berth access device create NAME --public-key KEY --print-binding`
+makes one. It holds for the key as the fleet has it when you sign, so nobody can
+use it again once the key was changed or revoked. To take one back that nobody has
+used yet, run `berth fleet revoke ID --unused`.
+
+To shut out a stolen device while the home node is down, sign the
 removal on any device that has the authority key, and add what it prints to
 `fleet.signedChanges` of any node:
 

@@ -2,7 +2,8 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use berth_api::{
-    Applied, AskProject, AuditQuery, AuditRecord, OPS, OpSpec, Problem, ProjectContents, RevokedKey,
+    Applied, AskProject, AuditQuery, AuditRecord, OPS, OpSpec, Problem, ProjectContents,
+    RevokeQuery, RevokedKey,
 };
 use berth_auth::{
     GrantResolved, KeyDirectory, Permit, Policy, PolicyEntry, PolicyKind, PolicySpec, Principal,
@@ -98,7 +99,7 @@ pub trait AccessService: Send + Sync {
     async fn revoke_key(
         &self,
         permit: &Permit,
-        dry_run: bool,
+        query: RevokeQuery,
     ) -> Result<Applied<RevokedKey>, Problem>;
 
     /// Answers the home node that wants to delete a project.

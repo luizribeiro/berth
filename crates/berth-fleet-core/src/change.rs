@@ -2,8 +2,8 @@ use std::{collections::BTreeSet, fmt};
 
 use berth_auth::{PolicyKind, PolicyObject, Principal, PublicKey, Signed, SignedPayload, SignerId};
 use berth_types::{
-    Blake3, DeviceId, Epoch, FleetId, InviteId, Labels, Manager, Name, NodeId, TokenId, UniqueName,
-    UnixMillis,
+    Blake3, DeviceId, Epoch, FleetId, Generation, InviteId, Labels, Manager, Name, NodeId, TokenId,
+    UniqueName, UnixMillis,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -255,16 +255,20 @@ impl KeyGrant {
 }
 
 /// An approval of one key, for keys that are declared instead of invited. Signed by an authority, or
-/// by a device of the same user.
+/// by a device of the same user. [`Roster::approval`](crate::Roster::approval) makes one.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct KeyBinding {
     pub fleet: FleetId,
     pub grant: KeyGrant,
+    /// Which state of the key this follows, as its generation in the fleet. 0 for a key that the
+    /// fleet does not have. After any change of the key the approval is void. Whoever kept it, such
+    /// as the home node, would otherwise bring back limits that were tightened since.
+    pub after: Generation,
     /// Until when the key may be added. The key itself ends with [`KeyGrant::not_after`].
     pub not_after: Option<UnixMillis>,
 }
 
 impl SignedPayload for KeyBinding {
-    const DOMAIN: &'static str = "berth/key-binding/v2";
+    const DOMAIN: &'static str = "berth/key-binding/v3";
     const MAX_LEN: usize = 4 << 10;
 }

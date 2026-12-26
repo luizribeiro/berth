@@ -854,7 +854,7 @@ impl AccessService for Fake {
     async fn revoke_key(
         &self,
         _permit: &Permit,
-        _dry_run: bool,
+        _query: RevokeQuery,
     ) -> Result<Applied<RevokedKey>, Problem> {
         unused()
     }
