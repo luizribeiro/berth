@@ -11,7 +11,7 @@ use berth_auth::{Signed, Signer, SoftwareKey};
 use berth_converge::{ApplyError, ApplyOptions, Outcome, Report, run};
 use berth_fleet_core::{Assurance, KeyBinding, KeyGrant, KeyOwner, Removed, Tombstone};
 use berth_spec::{Asker, resolve};
-use berth_types::{DeviceId, FleetId, ObjectId, Sha256, UniqueName, UnixMillis};
+use berth_types::{DeviceId, FleetId, ObjectId, Sha256, UniqueName, UnixMillis, VmId};
 use node::{Node, failed, id};
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -933,6 +933,36 @@ async fn a_vm_that_could_not_be_made_leaves_that_of_another_machine_alone() {
     let report = bench.apply(&json!({})).await;
     assert!(!report.changed(), "{report}");
     assert!(bench.node.has(path));
+}
+
+#[tokio::test]
+async fn only_the_vm_that_was_looked_at_is_removed() {
+    let path = "/v1/vms/web";
+    for (on_remove, request) in [
+        ("deleteData", "DELETE /v1/vms/web"),
+        ("release", "PUT /v1/vms/web"),
+    ] {
+        for is_another in [false, true] {
+            let bench = Bench::new();
+            let vm = json!({ "vms": { "web": { "spec": {}, "onRemove": on_remove } } });
+            bench.apply(&vm).await;
+            bench.node.state().meanwhile = Some((
+                request.to_owned(),
+                Box::new(move |state| {
+                    let metadata = &mut state.objects.get_mut(path).unwrap()["metadata"];
+                    metadata["resourceVersion"] = json!("99");
+                    if is_another {
+                        metadata["id"] = json!(VmId::new(UnixMillis(0), [99; 10]));
+                    }
+                }),
+            ));
+            let report = bench.apply(&json!({})).await;
+            assert!(!report.failed(), "{report}");
+            assert_eq!(report.changed(), !is_another, "{on_remove}: {report}");
+            let is_ours = bench.node.has(path) && bench.node.manager(path) == "nix";
+            assert_eq!(is_ours, is_another, "{on_remove}");
+        }
+    }
 }
 
 /// A run can end anywhere, for example because the disk is full or the power fails.

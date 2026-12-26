@@ -55,6 +55,7 @@ fn options(manager: &str) -> ConnectOptions {
 }
 
 type Reply = Result<(u16, Value), Problem>;
+type Meanwhile = Box<dyn FnOnce(&mut State) + Send>;
 
 #[derive(Default)]
 pub struct State {
@@ -70,6 +71,8 @@ pub struct State {
     pub down: BTreeSet<String>,
     /// The reply to the next request with this method and path gets lost.
     pub lose: Option<String>,
+    /// What somebody else does right before the next request with this method and path.
+    pub meanwhile: Option<(String, Meanwhile)>,
     pub failing_operations: bool,
     pub tombstones: Vec<Value>,
     pub home: Option<NodeId>,
@@ -277,6 +280,9 @@ impl State {
             self.busy -= 1;
             return Err(refuse(ProblemCode::RateLimited, "too fast"));
         }
+        if let Some((_, change)) = self.meanwhile.take_if(|(at, _)| *at == request) {
+            change(self);
+        }
         self.log.push((request.clone(), !reads));
         if let Some(problem) = self.refuse.get(&request) {
             return Err(problem.clone());
@@ -453,6 +459,10 @@ impl State {
 
     fn delete(&mut self, call: &Call) -> Reply {
         let object = self.get(&call.path)?;
+        let version = object["metadata"]["resourceVersion"].as_str().unwrap();
+        if call.if_match.as_ref().is_some_and(|asked| asked != version) {
+            return Err(refuse(ProblemCode::PreconditionFailed, &call.path));
+        }
         let manager = call.manager.as_ref().unwrap();
         assert_eq!(object["metadata"]["managedBy"], json!(manager));
         let collection = split(&call.path).0;

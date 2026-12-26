@@ -269,24 +269,7 @@ impl Run<'_> {
             return;
         };
         for vm in ledger.removed_vms(manifest) {
-            let outcome = match self.show(&vm.name, &vm.project).await {
-                Err(error) if is_code(&error, ProblemCode::NotFound) => None,
-                // Somebody took it over, or made another one, so it is not ours to remove.
-                Ok(found)
-                    if found.metadata.managed_by.as_ref() != Some(&self.manager)
-                        || !vm.can_be(&found.metadata) =>
-                {
-                    None
-                }
-                Ok(found) => match self.remove_vm(&vm, found).await {
-                    // Something else may have deleted it in the meantime.
-                    Err(error) if is_code(&error, ProblemCode::NotFound) => {
-                        Some(Ok(Outcome::Deleted))
-                    }
-                    removed => Some(removed),
-                },
-                Err(error) => Some(Err(error)),
-            };
+            let outcome = self.prune_vm(&vm).await;
             let entry = format!("vms.{}", vm.name);
             let done = !matches!(&outcome, Some(Err(_) | Ok(Outcome::Failed(_))));
             if let Some(outcome) = outcome {
@@ -297,6 +280,33 @@ impl Run<'_> {
             }
         }
         self.unknown_vms(manifest).await;
+    }
+
+    /// `None` if there is nothing of ours to remove.
+    async fn prune_vm(&self, vm: &Declared) -> Option<Result<Outcome, ClientError>> {
+        let mut looks = 0;
+        loop {
+            looks += 1;
+            let found = match self.show(&vm.name, &vm.project).await {
+                Ok(found) => found,
+                Err(error) if is_code(&error, ProblemCode::NotFound) => return None,
+                Err(error) => return Some(Err(error)),
+            };
+            let is_managed = found.metadata.managed_by.as_ref() == Some(&self.manager);
+            // Or somebody took it over, or made another one.
+            if !is_managed || !vm.can_be(&found.metadata) {
+                return None;
+            }
+            match self.remove_vm(vm, found).await {
+                // A VM also changes by itself, for example when its guest is ready.
+                Err(error) if is_code(&error, ProblemCode::PreconditionFailed) && looks < 5 => {}
+                // Something else may have deleted it in the meantime.
+                Err(error) if is_code(&error, ProblemCode::NotFound) => {
+                    return Some(Ok(Outcome::Deleted));
+                }
+                removed => return Some(removed),
+            }
+        }
     }
 
     /// Names the VMs that have the tag of this manager, but were not declared here as far as the
@@ -374,6 +384,7 @@ impl Run<'_> {
         Ok(principal == service)
     }
 
+    /// Only this very VM as it was found: by now the name can mean another one.
     async fn remove_vm(&self, vm: &Declared, found: Vm) -> Result<Outcome, ClientError> {
         let project = Some(vm.project.clone());
         if vm.on_remove == OnRemove::Release {
@@ -383,16 +394,13 @@ impl Run<'_> {
                 release: true,
                 ..PutQuery::default()
             };
+            let client = self.client.replacing(&found.metadata)?;
             let body = PutVm {
                 labels: found.metadata.labels,
                 spec: found.spec,
             };
-            let release = async || {
-                (self
-                    .client
-                    .call(&VM_PUT, path(&vm.name), query.clone(), body.clone()))
-                .await
-            };
+            let release =
+                async || (client.call(&VM_PUT, path(&vm.name), query.clone(), body.clone())).await;
             return patiently(release).await.map(|_| Outcome::Released);
         }
         if self.options.dry_run {
@@ -412,12 +420,9 @@ impl Run<'_> {
             keep_volumes: vm.on_remove == OnRemove::KeepData,
             ..DeleteVmQuery::default()
         };
-        let delete = async || {
-            (self
-                .client
-                .call(&VM_DELETE, path(&vm.name), query.clone(), NoBody))
-            .await
-        };
+        let client = self.client.if_match(&found.metadata.resource_version)?;
+        let delete =
+            async || (client.call(&VM_DELETE, path(&vm.name), query.clone(), NoBody)).await;
         let operation = patiently(delete).await?;
         Ok(match self.finish(&operation).await {
             Some(problem) => Outcome::Failed(problem),
