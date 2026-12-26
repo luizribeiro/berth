@@ -254,17 +254,16 @@ fn it_makes_room_for_the_installed_version_when_berthd_speaks_another_protocol()
 fn what_the_executor_refuses_reaches_the_client() {
     let privd = Privd::start(Half::Storage, me(), PATIENT);
     let mut client = privd.greeted(STORAGE);
-    let blank = |size| VolumeOp::CreateBlank {
+    let blank = VolumeOp::CreateBlank {
         id: volume(1),
         vm: None,
         pool: pool(),
-        size: GiB(size),
+        size: GiB(1),
     };
     assert_eq!(client.refused(put(Some("/etc"))), RefusalKind::Invalid);
-    assert_eq!(client.refused(blank(1)), RefusalKind::Missing);
+    assert_eq!(client.refused(blank.clone()), RefusalKind::Missing);
     client.call(put(None)).unwrap();
-    client.call(blank(1)).unwrap();
-    assert_eq!(client.refused(blank(2)), RefusalKind::Exists);
+    client.call(blank.clone()).unwrap();
     let attach = |vm| VolumeOp::Attach { id: volume(1), vm };
     assert_eq!(client.refused(attach(vm())), RefusalKind::Missing);
     let other = VmId::new(UnixMillis(1), [2; 10]);
@@ -274,6 +273,7 @@ fn what_the_executor_refuses_reaches_the_client() {
     }
     client.call(attach(vm())).unwrap();
     assert_eq!(client.refused(attach(other)), RefusalKind::NotOwned);
+    assert_eq!(client.refused(blank), RefusalKind::Exists);
     let drop_pool = StorageRequest::DropPool { pool: pool() };
     assert_eq!(client.refused(drop_pool), RefusalKind::Busy);
 
@@ -360,7 +360,7 @@ fn the_log_has_every_request_and_no_secret() {
     client.call(put(Some("/srv/x\n<6>#9 done"))).unwrap_err();
     let lines = privd.log.all();
     assert_eq!(lines.len(), 6, "{lines:#?}");
-    assert_eq!(lines[0], "<7>#1 hello proto=1");
+    assert_eq!(lines[0], format!("<7>#1 hello proto={PROTO}"));
     assert!(lines[2].starts_with("<6>#2 write-seed"));
     assert!(lines[2].ends_with("bytes=17"));
     assert!(lines[3].starts_with("<4>#2 refused Missing"));

@@ -207,7 +207,7 @@ impl Launcher {
         if record.vm != Some(self.vm) {
             return Err(refused(format!("volume {id} does not belong to this VM")));
         }
-        if (record.purpose, record.format) != (purpose, format) {
+        if record.purpose != purpose || !record.format.serves(format) {
             return Err(refused(format!("volume {id} was made for something else")));
         }
         Ok(path)

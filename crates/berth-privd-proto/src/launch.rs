@@ -202,8 +202,28 @@ pub enum VolumeFormat {
     /// A qcow2 file whose backing file name is the digest of the image, in hex.
     Overlay {
         base: Sha256,
+        /// The most that the header may say. The VMM makes the disk larger once it runs, so after a
+        /// disk grew, the header still says less.
         size: GiB,
     },
+}
+
+impl VolumeFormat {
+    /// Whether a volume that was made like this can be what a launch calls `wanted`. It can have
+    /// grown since that launch was written.
+    pub fn serves(self, wanted: Self) -> bool {
+        match (self, wanted) {
+            (Self::Raw, Self::Raw) => true,
+            (
+                Self::Overlay { base, size },
+                Self::Overlay {
+                    base: wanted,
+                    size: smallest,
+                },
+            ) => base == wanted && size >= smallest,
+            (Self::Raw, Self::Overlay { .. }) | (Self::Overlay { .. }, Self::Raw) => false,
+        }
+    }
 }
 
 /// Fixed names in the VM's `rt/` directory.

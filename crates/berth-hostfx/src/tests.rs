@@ -750,6 +750,109 @@ fn a_hostile_volume_header_changes_nothing() {
     assert_eq!(std::fs::read(&victim).unwrap(), b"precious");
 }
 
+fn grow(volume: u8, size: u64) -> VolumeOp {
+    VolumeOp::Grow {
+        id: id(volume),
+        size: GiB(size),
+    }
+}
+
+#[test]
+fn a_blank_disk_grows_while_its_vm_runs_and_nothing_makes_it_smaller() {
+    let host = Host::new(HostMode::System);
+    host.define(1);
+    host.ok(VolumeOp::CreateBlank {
+        id: id(70),
+        vm: Some(vm(1)),
+        pool: pool(),
+        size: GiB(1),
+    });
+    let unit = UnitKind::Vmm.name(host.paths(), &vm(1));
+    host.executor.units().set(&unit, ActiveState::Active);
+    let path = host.paths().volume(&pool(), &id(70));
+    let length = || path.metadata().unwrap().len() >> 30;
+    // Everybody looks at the length before changing it.
+    std::thread::scope(|scope| {
+        for size in 2..=9 {
+            let host = &host;
+            scope.spawn(move || host.ok(grow(70, size)));
+        }
+    });
+    assert_eq!(length(), 9);
+    host.ok(grow(70, 3));
+    assert_eq!(length(), 9);
+
+    assert_eq!(host.refused(grow(70, u64::MAX)), RefusalKind::Invalid);
+    // No file system has files of 8 EiB less one GiB.
+    let most = GiB((i64::MAX as u64) >> 30);
+    assert_eq!(host.refused(grow(70, most.0)), RefusalKind::NoSpace);
+    let too_large = VolumeOp::CreateBlank {
+        id: id(72),
+        vm: Some(vm(1)),
+        pool: pool(),
+        size: most,
+    };
+    assert_eq!(host.refused(too_large), RefusalKind::NoSpace);
+    assert_eq!(length(), 9);
+    assert_eq!(host.refused(grow(71, 9)), RefusalKind::Missing);
+    let nvram = path.with_file_name(format!("{}", id(101)));
+    let before = nvram.metadata().ok().map(|nvram| nvram.len());
+    for volume in [101, 201] {
+        assert_eq!(host.refused(grow(volume, 9)), RefusalKind::Invalid);
+    }
+    assert_eq!(nvram.metadata().ok().map(|nvram| nvram.len()), before);
+}
+
+/// Such as one that somebody made into an ISO of everybody's.
+#[test]
+fn a_volume_that_nobody_may_write_can_have_the_size_that_it_has() {
+    let host = Host::new(HostMode::User);
+    host.ok(VolumeOp::CreateBlank {
+        id: id(70),
+        vm: None,
+        pool: pool(),
+        size: GiB(2),
+    });
+    let path = host.paths().volume(&pool(), &id(70));
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o400)).unwrap();
+    host.ok(grow(70, 2));
+    assert_eq!(path.metadata().unwrap().len(), 2 << 30);
+}
+
+/// Its VMM can write anything into it, so only the record says what it may be.
+#[test]
+fn a_disk_on_an_image_grows_without_anybody_looking_into_it() {
+    let host = Host::new(HostMode::System);
+    host.define(1);
+    let volume = host.paths().volume(&pool(), &id(1));
+    // Opening it would wait for ever.
+    std::fs::remove_file(&volume).unwrap();
+    make_fifo(&volume);
+    let sized = |generation, size| {
+        let mut launch = host.launch(1, generation);
+        launch.resources[1].kind = LaunchResourceKind::Volume {
+            volume: id(1),
+            writable: true,
+            format: VolumeFormat::Overlay {
+                base: base(),
+                size: GiB(size),
+            },
+        };
+        host.apply(launch)
+    };
+    assert_eq!(host.refused(sized(1, 5)), RefusalKind::Invalid);
+    host.ok(grow(1, 5));
+    host.ok(grow(1, 3));
+    host.ok(sized(1, 5));
+    // A change that failed leaves the old launch file, and the disk as it is.
+    host.ok(sized(2, 2));
+    assert_eq!(host.refused(sized(3, 6)), RefusalKind::Invalid);
+    // Whoever repeats what made it does not know that it grew.
+    host.ok(overlay(1, 1));
+    host.ok(sized(3, 5));
+    assert_eq!(host.refused(grow(1, u64::MAX)), RefusalKind::Invalid);
+}
+
 /// The file of a volume with data of a guest, and its record.
 fn with_data(host: &Host, volume: u8) -> (PathBuf, PathBuf) {
     use std::io::Write;
@@ -899,13 +1002,12 @@ fn an_interrupted_volume_is_made_again() {
         pool: pool(),
         size: GiB(size),
     };
-    for _ in 0..2 {
+    for (size, bytes) in [(1, 1 << 30), (1, 1 << 30), (2, 2 << 30), (1, 2 << 30)] {
         assert_eq!(
-            host.ok(blank(1)),
-            HostReply::Volume(VolumeReply::Created { bytes: 1 << 30 })
+            host.ok(blank(size)),
+            HostReply::Volume(VolumeReply::Created { bytes })
         );
     }
-    assert_eq!(host.refused(blank(2)), RefusalKind::Exists);
     assert_eq!(host.refused(overlay(70, 1)), RefusalKind::Exists);
 }
 

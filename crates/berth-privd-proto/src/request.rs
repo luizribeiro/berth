@@ -98,8 +98,6 @@ pub enum StorageRequest {
     },
 }
 
-/// There is no way to grow a volume: that would make a root process parse a header that a VMM may
-/// have written.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum VolumeOp {
     CreateOverlay {
@@ -138,6 +136,14 @@ pub enum VolumeOp {
         id: VolumeId,
         vm: VmId,
     },
+    /// Lets a disk have at least this size, also while its VM runs. Nothing makes a volume smaller.
+    ///
+    /// A VMM may have written the header of an overlay, so the host does not look into it: only the
+    /// record beside it changes, and then the VMM may write the new size itself.
+    Grow {
+        id: VolumeId,
+        size: GiB,
+    },
     /// Leaves a volume alone that does not belong to this VM, so undoing a refused attach never
     /// takes it from its owner.
     Detach {
@@ -162,6 +168,7 @@ impl VolumeOp {
             | Self::WriteSeed { id, .. }
             | Self::Copy { id, .. } => Some(*id),
             Self::Attach { .. }
+            | Self::Grow { .. }
             | Self::Detach { .. }
             | Self::Remove { .. }
             | Self::Usage { .. } => None,

@@ -1,4 +1,4 @@
-use std::{collections::BTreeMap, io::ErrorKind, path::PathBuf, time::Duration};
+use std::{collections::BTreeMap, io::ErrorKind, path::PathBuf, sync::Mutex, time::Duration};
 
 use berth_privd_proto::{
     ActiveState, CoreRequest, HostMode, HostRefusal, HostReply, HostRequest, HostResult,
@@ -27,6 +27,8 @@ pub struct Executor<U: UnitManager> {
     units: U,
     pub(crate) storage_roots: Vec<PathBuf>,
     pub(crate) ownership: Ownership,
+    /// Whoever holds it is the only one who writes to the records of volumes that exist.
+    pub(crate) records: Mutex<()>,
 }
 
 fn refuse(kind: RefusalKind, message: impl Into<String>) -> HostRefusal {
@@ -56,6 +58,7 @@ impl<U: UnitManager> Executor<U> {
             bundle,
             units,
             storage_roots: Vec::new(),
+            records: Mutex::new(()),
         }
     }
 

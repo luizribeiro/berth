@@ -14,6 +14,7 @@ pub enum Expected {
     Base,
     Overlay {
         base: Sha256,
+        /// The most that the disk may have. A VMM that makes it larger does so while it runs.
         size: GiB,
     },
 }
@@ -110,8 +111,8 @@ fn check_header(bytes: &[u8], expected: &Expected) -> Result<(), String> {
                 return Err(format!("the file under it is not {base}"));
             }
             let actual = header.u64(24)?;
-            if Some(actual) != size.checked_bytes() {
-                return Err(format!("it has {actual} bytes, not {size} GiB"));
+            if size.checked_bytes().is_none_or(|most| actual > most) {
+                return Err(format!("it has {actual} bytes, more than {size} GiB"));
             }
             Ok(())
         }
@@ -217,6 +218,8 @@ mod tests {
             let features = patched(79, &[harmless]);
             assert_eq!(check_header(&features, &overlay()), Ok(()));
         }
+        let before_it_grew = patched(24, &(1u64 << 30).to_be_bytes());
+        assert_eq!(check_header(&before_it_grew, &overlay()), Ok(()));
     }
 
     #[test]
@@ -234,7 +237,10 @@ mod tests {
             ("short header", patched(100, &72u32.to_be_bytes())),
             ("odd header", patched(100, &113u32.to_be_bytes())),
             ("far backing name", patched(8, &u64::MAX.to_be_bytes())),
-            ("another size", patched(24, &1u64.to_be_bytes())),
+            (
+                "a larger disk",
+                patched(24, &((SIZE.0 << 30) + 1).to_be_bytes()),
+            ),
             ("no backing", header(&[], None)),
             ("backing path", header(&[], Some("/etc/shadow"))),
             (

@@ -54,9 +54,23 @@ fn open_dir_in(parent: impl AsFd, name: &Path, path: &Path) -> Result<File, Host
         .context("opening", path.display())
 }
 
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Access {
+    Read,
+    Write,
+}
+
 /// Opens `name` without ever leaving `directory` or following a link, because someone less
 /// privileged may be able to write there.
-pub(crate) fn open_beneath(directory: &Path, name: &str) -> Result<File, HostError> {
+pub(crate) fn open_beneath(
+    directory: &Path,
+    name: &str,
+    access: Access,
+) -> Result<File, HostError> {
+    let access = match access {
+        Access::Read => OFlags::RDONLY,
+        Access::Write => OFlags::WRONLY,
+    };
     let parent = rustix::fs::open(
         directory,
         OFlags::PATH | OFlags::DIRECTORY | OFlags::CLOEXEC,
@@ -67,7 +81,7 @@ pub(crate) fn open_beneath(directory: &Path, name: &str) -> Result<File, HostErr
         &parent,
         name,
         // A FIFO would block an ordinary open for ever.
-        OFlags::RDONLY | OFlags::NONBLOCK | OFlags::CLOEXEC,
+        access | OFlags::NONBLOCK | OFlags::CLOEXEC,
         Mode::empty(),
         ResolveFlags::BENEATH | ResolveFlags::NO_SYMLINKS,
     )

@@ -20,7 +20,9 @@ impl From<HostError> for HostRefusal {
     fn from(error: HostError) -> Self {
         let kind = match &error {
             HostError::Io { source, .. } => match source.kind() {
-                io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded => RefusalKind::NoSpace,
+                io::ErrorKind::StorageFull
+                | io::ErrorKind::QuotaExceeded
+                | io::ErrorKind::FileTooLarge => RefusalKind::NoSpace,
                 _ => RefusalKind::Io,
             },
             HostError::Program { .. } => RefusalKind::Io,

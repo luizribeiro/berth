@@ -114,6 +114,7 @@ fn name(request: &HostRequest) -> &'static str {
                 VolumeOp::WriteSeed { .. } => "write seed",
                 VolumeOp::Copy { .. } => "copy",
                 VolumeOp::Attach { .. } => "attach",
+                VolumeOp::Grow { .. } => "grow",
                 VolumeOp::Detach { .. } => "detach",
                 VolumeOp::Remove { .. } => "remove",
                 VolumeOp::Usage { .. } => "usage",
@@ -122,7 +123,7 @@ fn name(request: &HostRequest) -> &'static str {
     }
 }
 
-const REQUESTS: usize = 31;
+const REQUESTS: usize = 32;
 
 fn requests() -> Vec<HostRequest> {
     let (vm, id, size) = (vm(), volume(2), GiB(9));
@@ -212,6 +213,7 @@ fn requests() -> Vec<HostRequest> {
             pool: pool(),
         },
         VolumeOp::Attach { id, vm },
+        VolumeOp::Grow { id, size },
         VolumeOp::Detach { id, vm },
         VolumeOp::Remove { id },
         VolumeOp::Usage { pool: pool() },

@@ -2,10 +2,12 @@
 //! what is inside one.
 
 use std::{
+    fmt::Display,
     fs::File,
     io::{self, Read, Write},
     os::{fd::AsFd, unix::fs::MetadataExt},
     path::{Path, PathBuf},
+    sync::{MutexGuard, PoisonError},
 };
 
 use berth_privd_proto::{
@@ -25,7 +27,8 @@ use crate::{
     accounts::{self, Owner, me},
     config::is_plain,
     error::Context,
-    files, qcow2, records,
+    files::{self, Access},
+    qcow2, records,
 };
 
 const RECORD_VERSION: u16 = 1;
@@ -244,7 +247,7 @@ pub(crate) fn check_resources(paths: &Paths, launch: &RenderedLaunch) -> Result<
                 format!("volume {id} does not belong to VM {}", launch.vm),
             ));
         }
-        if (record.purpose, record.format) != (purpose, format) {
+        if record.purpose != purpose || !record.format.serves(format) {
             return Err(refuse(
                 RefusalKind::Invalid,
                 format!("volume {id} is not what the launch says"),
@@ -529,9 +532,10 @@ impl<U: UnitManager> Executor<U> {
                 size,
             } => {
                 let format = VolumeFormat::Overlay { base, size };
-                self.create(
+                self.create_disk(
                     &pool,
                     &id,
+                    size,
                     new_record(Some(vm), Purpose::Disk, format),
                     Length::AtLeast(qcow2::overlay_length(size)?),
                     |file| {
@@ -553,16 +557,8 @@ impl<U: UnitManager> Executor<U> {
             VolumeOp::CreateBlank { id, vm, pool, size } => {
                 let record = new_record(vm, Purpose::Disk, VolumeFormat::Raw);
                 let length = blank_length(size)?;
-                let fill = |file: &File| file.set_len(length).context("sizing", "a volume");
-                match self.create(&pool, &id, record, Length::Fixed(length), fill)? {
-                    HostReply::Volume(VolumeReply::Created { bytes }) if bytes != length => {
-                        Err(refuse(
-                            RefusalKind::Exists,
-                            format!("volume {id} exists and has {bytes} bytes"),
-                        ))
-                    }
-                    reply => Ok(reply),
-                }
+                let fill = |file: &File| set_size(file, size, "a volume");
+                self.create_disk(&pool, &id, size, record, Length::AtLeast(length), fill)
             }
             VolumeOp::CreateNvram { id, vm, pool } => {
                 let record = new_record(Some(vm), Purpose::Nvram, VolumeFormat::Raw);
@@ -592,6 +588,7 @@ impl<U: UnitManager> Executor<U> {
                 let owner = accounts::vm_owner(self.paths(), &vm)?;
                 self.hand_over(&id, Some(vm), owner)
             }
+            VolumeOp::Grow { id, size } => self.grow(&id, size),
             VolumeOp::Detach { id, vm } => {
                 let _lock = accounts::lock_vm_if_known(self.paths(), &vm)?;
                 match self.known_volume(&id)? {
@@ -612,6 +609,21 @@ impl<U: UnitManager> Executor<U> {
                 }))
             }
         }
+    }
+
+    /// Whoever asks again for a disk that exists may want a larger one by now.
+    fn create_disk(
+        &self,
+        pool: &PoolId,
+        id: &VolumeId,
+        size: GiB,
+        record: VolumeRecord,
+        length: Length,
+        fill: impl FnOnce(&File) -> Result<(), HostError>,
+    ) -> HostResult {
+        self.create(pool, id, record, length, fill)?;
+        self.grow(id, size)?;
+        created(&self.paths().volume(pool, id))
     }
 
     /// Fills a temporary file and renames it, so a file with its final name is complete. The record
@@ -637,7 +649,7 @@ impl<U: UnitManager> Executor<U> {
             existing = find_volume(self.paths(), id).unwrap_or_default();
         }
         match existing {
-            Some((_, Some(existing))) if existing != record => {
+            Some((_, Some(existing))) if !is_same(&existing, &record) => {
                 return Err(refuse(
                     RefusalKind::Exists,
                     format!("volume {id} exists and is another one"),
@@ -815,10 +827,47 @@ impl<U: UnitManager> Executor<U> {
             ));
         }
         self.check_let_go(id, &record)?;
-        let file = open_volume(&path)?;
+        let file = open_volume(&path, Access::Read)?;
         self.ownership.give(&file, owner, &path)?;
+        let _turn = self.record_turn();
+        // It may have grown since.
+        let (_, record) = self.known_volume(id)?;
         write_record(&path, &VolumeRecord { vm, ..record })?;
         Ok(HostReply::Volume(VolumeReply::Done))
+    }
+
+    /// Never opens an overlay, see [`VolumeOp::Grow`].
+    fn grow(&self, id: &VolumeId, size: GiB) -> HostResult {
+        let _turn = self.record_turn();
+        let (path, record) = self.known_volume(id)?;
+        if record.purpose != Purpose::Disk {
+            let message = format!("volume {id} is no disk");
+            return Err(refuse(RefusalKind::Invalid, message));
+        }
+        match record.format {
+            VolumeFormat::Raw => {
+                let file = open_volume(&path, Access::Read)?;
+                let metadata = file.metadata().context("reading", path.display())?;
+                // Every change of a VM asks for this again, also for volumes that nobody may write.
+                if metadata.len() < blank_length(size)? {
+                    let file = open_volume(&path, Access::Write)?;
+                    set_size(&file, size, path.display())?;
+                    file.sync_all().context("growing", path.display())?;
+                }
+            }
+            VolumeFormat::Overlay { base, size: before } if before < size => {
+                qcow2::overlay_length(size)?;
+                let format = VolumeFormat::Overlay { base, size };
+                write_record(&path, &VolumeRecord { format, ..record })?;
+            }
+            VolumeFormat::Overlay { .. } => {}
+        }
+        Ok(HostReply::Volume(VolumeReply::Done))
+    }
+
+    /// For whoever writes to a volume or its record what follows from what it read there.
+    fn record_turn(&self) -> MutexGuard<'_, ()> {
+        self.records.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn remove_volume(&self, id: &VolumeId) -> HostResult {
@@ -881,7 +930,7 @@ impl<U: UnitManager> Executor<U> {
             }
             None => {}
         }
-        let source = files::open_beneath(&staging, image.staged.as_str())?;
+        let source = files::open_beneath(&staging, image.staged.as_str(), Access::Read)?;
         let metadata = source
             .metadata()
             .context("reading", image.staged.as_str())?;
@@ -978,6 +1027,17 @@ fn new_record(vm: Option<VmId>, purpose: Purpose, format: VolumeFormat) -> Volum
     }
 }
 
+/// Whether a volume is what somebody wants to make. It can have another size, because it may have
+/// grown after it was made.
+fn is_same(existing: &VolumeRecord, wanted: &VolumeRecord) -> bool {
+    let base = |record: &VolumeRecord| match record.format {
+        VolumeFormat::Raw => None,
+        VolumeFormat::Overlay { base, .. } => Some(base),
+    };
+    let what = |record: &VolumeRecord| (record.v, record.vm, record.purpose, base(record));
+    what(existing) == what(wanted)
+}
+
 fn created(path: &Path) -> HostResult {
     let metadata = path.symlink_metadata().context("reading", path.display())?;
     Ok(HostReply::Volume(VolumeReply::Created {
@@ -991,7 +1051,15 @@ fn blank_length(size: GiB) -> Result<u64, HostError> {
         .ok_or_else(|| HostError::Invalid(format!("a volume cannot have {size} GiB")))
 }
 
-fn open_volume(path: &Path) -> Result<File, HostError> {
+fn set_size(file: &File, size: GiB, what: impl Display) -> Result<(), HostError> {
+    file.set_len(blank_length(size)?)
+        .map_err(|source| HostError::Io {
+            context: format!("making {what} {size} GiB large"),
+            source,
+        })
+}
+
+fn open_volume(path: &Path, access: Access) -> Result<File, HostError> {
     let (Some(directory), Some(name)) = (path.parent(), path.file_name().and_then(|n| n.to_str()))
     else {
         return Err(HostError::Invalid(format!(
@@ -999,7 +1067,7 @@ fn open_volume(path: &Path) -> Result<File, HostError> {
             path.display()
         )));
     };
-    files::open_beneath(directory, name)
+    files::open_beneath(directory, name, access)
 }
 
 fn copy_and_hash(mut source: &File, mut target: &File) -> io::Result<Sha256> {
@@ -1017,7 +1085,7 @@ fn copy_and_hash(mut source: &File, mut target: &File) -> io::Result<Sha256> {
 
 /// Shares the blocks where the file system can, and otherwise copies all but the holes.
 fn copy_bytes(source: &Path, target: &File) -> Result<(), HostError> {
-    let file = open_volume(source)?;
+    let file = open_volume(source, Access::Read)?;
     let copied = match rustix::fs::ioctl_ficlone(target.as_fd(), file.as_fd()) {
         Ok(()) => Ok(()),
         Err(_) => copy_extents(&file, target),

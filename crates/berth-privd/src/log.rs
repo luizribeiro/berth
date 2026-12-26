@@ -150,6 +150,7 @@ fn describe_volume(op: &VolumeOp) -> String {
         VolumeOp::Copy { from, id, vm, pool } => {
             format!("copy from={from} volume={id} vm={vm} pool={}", pool.0)
         }
+        VolumeOp::Grow { id, size } => format!("grow volume={id} gib={size}"),
         VolumeOp::Attach { id, vm } => format!("attach volume={id} vm={vm}"),
         VolumeOp::Detach { id, vm } => format!("detach volume={id} vm={vm}"),
         VolumeOp::Remove { id } => format!("remove volume={id}"),
