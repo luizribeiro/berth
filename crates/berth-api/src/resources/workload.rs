@@ -213,6 +213,7 @@ mod tests {
                 exposes: false,
                 nested: false,
                 reach: Reach::Internet,
+                cpu_weight: 100,
                 nodes: vec![node],
                 delegate: None,
             },

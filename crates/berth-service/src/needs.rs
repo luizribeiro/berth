@@ -130,6 +130,7 @@ impl Needs {
                 exposes,
                 nested: spec.nested(),
                 reach: spec.reach().unwrap_or_default(),
+                cpu_weight: spec.cpu_weight(),
                 nodes: ask.candidates.to_vec(),
                 delegate: spec.delegate.clone(),
             },

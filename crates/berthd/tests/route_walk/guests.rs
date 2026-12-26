@@ -78,7 +78,13 @@ async fn a_guest_creates_vms_until_its_grant_is_used_up() {
 
     let mut large = child("large");
     large["spec"]["cpu"]["vcpus"] = 2.into();
-    for (body, field) in [(large, "vmVcpus"), (child("second"), "maxVms")] {
+    let mut heavy = child("heavy");
+    heavy["spec"]["cpu"]["weight"] = 101.into();
+    for (body, field) in [
+        (large, "vmVcpus"),
+        (heavy, "vmCpuWeight"),
+        (child("second"), "maxVms"),
+    ] {
         let refused = create(&world, guest, &body).await;
         assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.body);
         let field = field.to_owned();

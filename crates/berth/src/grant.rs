@@ -4,7 +4,7 @@ use std::{collections::BTreeSet, time::Duration};
 
 use berth_api::{Grant, GrantStatus, ListQuery, NamePath, NoQuery, PutRequest, ops};
 use berth_auth::{Ceilings, GUEST_GRANTABLE, GrantSpec, NodeCeiling, Privilege};
-use berth_types::{GiB, MiB, Name, NetworkName, Reach, VmRef};
+use berth_types::{GiB, MiB, Name, NetworkName, Reach, USUAL_CPU_WEIGHT, VmRef};
 
 use crate::{
     app::App,
@@ -85,6 +85,9 @@ struct Limits {
     /// Virtual CPUs of one VM. 2 when absent.
     #[arg(long, value_name = "COUNT")]
     vm_vcpus: Option<u16>,
+    /// The part of busy CPUs that one VM may have beside others. 100 when absent, as every VM has.
+    #[arg(long, value_name = "WEIGHT")]
+    vm_cpu_weight: Option<u16>,
     /// Memory of one VM. 2G when absent.
     #[arg(long, value_name = "SIZE", value_parser = parse::memory)]
     vm_memory: Option<MiB>,
@@ -169,6 +172,7 @@ impl Limits {
         }
         set(&mut ceilings.max_vms, self.max_vms);
         set(&mut ceilings.vm_vcpus, self.vm_vcpus);
+        set(&mut ceilings.vm_cpu_weight, self.vm_cpu_weight);
         set(&mut ceilings.vm_memory, self.vm_memory);
         set(&mut ceilings.vm_disk, self.vm_disk);
         set(&mut ceilings.total_vcpus, self.total_vcpus);
@@ -233,6 +237,12 @@ fn warnings(spec: &GrantSpec) -> Vec<String> {
     warnings.extend(reached.map(str::to_owned));
     if spec.ceilings.images.is_empty() {
         warnings.push("no image is allowed, so the new VMs start with empty disks".to_owned());
+    }
+    if spec.ceilings.vm_cpu_weight > USUAL_CPU_WEIGHT {
+        warnings.push(
+            "the new VMs can get more of busy CPUs than VMs with the usual weight of 100"
+                .to_owned(),
+        );
     }
     if spec.ceilings.persistent {
         warnings.push("the new VMs can live until somebody deletes them".to_owned());
@@ -373,6 +383,7 @@ mod tests {
         assert!(ceilings.networks.is_empty() && ceilings.images.is_empty());
         assert!(!ceilings.persistent && !ceilings.nested);
         assert_eq!(ceilings.reach, Reach::Internet);
+        assert_eq!(ceilings.vm_cpu_weight, 100);
         assert_eq!(ceilings.nodes, NodeCeiling::Host);
         assert_eq!(spec.privileges.len(), GUEST_GRANTABLE.len());
         assert_eq!(spec.expires_at, None);
@@ -392,5 +403,7 @@ mod tests {
             assert!(text.contains("no network is allowed"), "{text}");
         }
         assert!(of(&[&plain[..], &["--nested"]].concat()).contains("kernel"));
+        let weighs = |weight| of(&[&plain[..], &["--vm-cpu-weight", weight]].concat());
+        assert!(weighs("101").contains("busy CPUs") && weighs("50").is_empty());
     }
 }

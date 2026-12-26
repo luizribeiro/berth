@@ -96,6 +96,7 @@ mod tests {
             },
             vm: VmLimits {
                 vcpus: Some(1),
+                cpu_weight: Some(50),
                 memory_mib: Some(MiB(4096)),
                 disk_gib: Some(GiB(100)),
                 ttl_seconds: Some(3600),

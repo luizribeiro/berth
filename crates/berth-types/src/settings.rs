@@ -150,6 +150,9 @@ impl AgentLimits {
 pub struct VmLimits {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub vcpus: Option<u16>,
+    /// A VM that says nothing has 100, and less if this is less.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cpu_weight: Option<u16>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub memory_mib: Option<MiB>,
     /// For all disks of the VM together, volumes included.
@@ -171,6 +174,10 @@ impl VmLimits {
         *self == Self::default()
     }
 }
+
+/// What a VM gets beside others of busy CPUs unless somebody says otherwise. It has more or less only
+/// if another VM has another weight.
+pub const USUAL_CPU_WEIGHT: u16 = 100;
 
 crate::keyed_enum!(
     /// Whether berth puts its agent into a new guest.
@@ -244,7 +251,7 @@ mod tests {
             serde_json::to_string(&SettingLimits::default()).unwrap(),
             "{}"
         );
-        let text = r#"{"vm":{"vcpus":4,"memoryMib":8192,"diskGib":100,"ttlSeconds":86400}}"#;
+        let text = r#"{"vm":{"vcpus":4,"cpuWeight":200,"memoryMib":8192,"diskGib":100,"ttlSeconds":86400}}"#;
         let set: SettingLimits = serde_json::from_str(text).unwrap();
         assert_eq!(serde_json::to_string(&set).unwrap(), text);
     }

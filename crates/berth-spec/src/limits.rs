@@ -14,6 +14,7 @@ use crate::{CompleteSpec, FieldError, Issues, Level, MIN_MEMORY, code, path};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct VmSize {
     pub vcpus: u16,
+    pub cpu_weight: u16,
     pub memory: MiB,
     /// All disks together. `None` if nobody knows it yet, and then no limit is compared with it.
     pub disk: Option<GiB>,
@@ -27,6 +28,7 @@ impl VmSize {
     pub fn of(spec: &CompleteSpec, disk: Option<GiB>) -> Self {
         Self {
             vcpus: spec.vcpus(),
+            cpu_weight: spec.cpu_weight(),
             memory: spec.memory(),
             disk,
             ttl_seconds: spec.ttl_seconds,
@@ -46,6 +48,11 @@ impl VmSize {
                 0
             } else {
                 self.vcpus
+            },
+            cpu_weight: if is_default(path::CPU_WEIGHT) {
+                0
+            } else {
+                self.cpu_weight
             },
             memory: if is_default(path::MEMORY) {
                 MiB(0)
@@ -102,6 +109,10 @@ pub(crate) fn strictest_all(
             strictest(levels, |limits| limits.vcpus.map(u64::from)),
         ),
         (
+            path::CPU_WEIGHT,
+            strictest(levels, |limits| limits.cpu_weight.map(u64::from)),
+        ),
+        (
             path::MEMORY,
             strictest(levels, |limits| limits.memory_mib.map(|most| most.0)),
         ),
@@ -144,6 +155,7 @@ pub fn grown_over_limit(
 ) -> Vec<FieldError> {
     let VmSize {
         vcpus,
+        cpu_weight,
         memory,
         disk,
         ttl_seconds,
@@ -162,6 +174,12 @@ pub fn grown_over_limit(
         && before.is_none_or(|before| vcpus > before.vcpus)
     {
         add(path::VCPUS, by, format!("at most {most} for one VM"));
+    }
+    if let Some((by, most)) = strictest(levels, |limits| limits.cpu_weight)
+        && cpu_weight > most
+        && before.is_none_or(|before| cpu_weight > before.cpu_weight)
+    {
+        add(path::CPU_WEIGHT, by, format!("at most {most} for one VM"));
     }
     if let Some((by, most)) = strictest(levels, |limits| limits.memory_mib)
         && memory > most
@@ -211,6 +229,7 @@ pub fn validate_limits(limits: &SettingLimits) -> Result<(), Vec<FieldError>> {
         vm:
             VmLimits {
                 vcpus,
+                cpu_weight,
                 memory_mib,
                 disk_gib,
                 ttl_seconds,
@@ -219,6 +238,7 @@ pub fn validate_limits(limits: &SettingLimits) -> Result<(), Vec<FieldError>> {
     let mut issues = Issues::default();
     for (path, most, least) in [
         ("vm.vcpus", vcpus.map(u64::from), 1),
+        ("vm.cpuWeight", cpu_weight.map(u64::from), 1),
         ("vm.memoryMib", memory_mib.map(|most| most.0), MIN_MEMORY.0),
         ("vm.diskGib", disk_gib.map(|most| most.0), 1),
         ("vm.ttlSeconds", *ttl_seconds, 1),

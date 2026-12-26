@@ -438,8 +438,9 @@ mod leases {
     #[tokio::test]
     async fn every_ceiling_holds_and_every_refusal_is_audited() {
         type Bend = fn(&mut Demand);
-        let bends: [(&str, Bend); 9] = [
+        let bends: [(&str, Bend); 10] = [
             ("vmVcpus", |demand| demand.vcpus = 3),
+            ("vmCpuWeight", |demand| demand.cpu_weight = 101),
             ("vmMemory", |demand| demand.memory = MiB(4097)),
             ("vmDisk", |demand| demand.disk = GiB(21)),
             ("maxTtlSeconds", |demand| demand.ttl_seconds = Some(3601)),

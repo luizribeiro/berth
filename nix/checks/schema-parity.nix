@@ -47,6 +47,7 @@ let
     # right, so the API only shows them, as `hostConfig` of a node.
     "node.name"
     "node.limits.agent.install"
+    "node.limits.vm.cpuWeight"
     "node.limits.vm.diskGib"
     "node.limits.vm.memoryMib"
     "node.limits.vm.ttlSeconds"

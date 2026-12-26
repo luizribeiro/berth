@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use berth_types::{GiB, MiB, Name, NetworkName, NodeId, Reach, Sha256};
+use berth_types::{GiB, MiB, Name, NetworkName, NodeId, Reach, Sha256, USUAL_CPU_WEIGHT};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -44,6 +44,9 @@ pub struct Demand {
     /// The furthest that the guest gets over any of its networks.
     #[serde(default, skip_serializing_if = "is_least")]
     pub reach: Reach,
+    /// How much of busy CPUs the VM gets beside others.
+    #[serde(default = "usual_weight", skip_serializing_if = "is_usual")]
+    pub cpu_weight: u16,
     /// The nodes that may run the VM.
     pub nodes: Vec<NodeId>,
     pub delegate: Option<DelegateSpec>,
@@ -52,6 +55,15 @@ pub struct Demand {
 #[allow(clippy::trivially_copy_pass_by_ref)]
 fn is_least(reach: &Reach) -> bool {
     *reach == Reach::default()
+}
+
+const fn usual_weight() -> u16 {
+    USUAL_CPU_WEIGHT
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)]
+fn is_usual(weight: &u16) -> bool {
+    *weight == USUAL_CPU_WEIGHT
 }
 
 impl Demand {
@@ -75,6 +87,7 @@ impl Demand {
         within(ceilings.max_vms > 0, "maxVms")?;
         within(ceilings.max_depth > 0, "maxDepth")?;
         within(self.vcpus <= ceilings.vm_vcpus, "vmVcpus")?;
+        within(self.cpu_weight <= ceilings.vm_cpu_weight, "vmCpuWeight")?;
         within(self.memory <= ceilings.vm_memory, "vmMemory")?;
         within(self.disk <= ceilings.vm_disk, "vmDisk")?;
         match self.ttl_seconds {
@@ -140,6 +153,7 @@ impl Demand {
         };
         let fits = [
             (self.vcpus <= leased.vcpus, "vcpus"),
+            (self.cpu_weight <= leased.cpu_weight, "cpuWeight"),
             (self.memory <= leased.memory, "memory"),
             (self.disk <= leased.disk, "disk"),
             (ttl_fits, "ttlSeconds"),

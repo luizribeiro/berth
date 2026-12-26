@@ -119,6 +119,10 @@ in
             and administrators of the fleet included, and only this option changes them. The fleet can
             be stricter, but not more generous. VMs that have more already keep it.
           '';
+          cpuWeight = limit (types.ints.between 1 65535) ''
+            The largest part of busy CPUs that one VM on this node may have beside others. Every VM
+            has 100 unless somebody says otherwise.
+          '';
           memoryMib = limit (atLeast 128) "The most memory that one VM on this node may have, in MiB.";
           diskGib = limit types.ints.positive "The most that all disks of one VM on this node may have together, in GiB.";
           ttlSeconds = limit types.ints.positive ''

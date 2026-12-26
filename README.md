@@ -169,6 +169,8 @@ berth vm set builds --cpu-weight 25
 ```
 
 That counts at once, also for a VM that runs. An idle CPU is for whoever wants it.
+`berth fleet settings --vm-cpu-weight 200` sets the most that any VM may have. A guest that
+makes VMs gives them at most 100, unless its grant says `--vm-cpu-weight`.
 
 ## On NixOS
 

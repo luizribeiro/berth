@@ -99,6 +99,7 @@ pub fn ceilings() -> impl Strategy<Value = Ceilings> {
                 total_memory: MiB(sizes.2),
                 total_disk: GiB(sizes.3),
                 vm_vcpus: sizes.4,
+                vm_cpu_weight: sizes.4,
                 vm_memory: MiB(sizes.5),
                 vm_disk: GiB(sizes.6),
                 max_ttl_seconds: sizes.7,
@@ -343,6 +344,7 @@ pub fn grant(creator: Creator) -> PolicySpec {
                 total_memory: MiB(8192),
                 total_disk: GiB(40),
                 vm_vcpus: 2,
+                vm_cpu_weight: 100,
                 vm_memory: MiB(4096),
                 vm_disk: GiB(20),
                 max_ttl_seconds: 3600,
@@ -380,6 +382,7 @@ pub fn demand() -> Demand {
         exposes: false,
         nested: false,
         reach: Reach::Internet,
+        cpu_weight: 100,
         nodes: vec![node(1)],
         delegate: None,
     }

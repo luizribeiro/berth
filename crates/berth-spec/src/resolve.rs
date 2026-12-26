@@ -8,7 +8,8 @@ use std::{
 
 use berth_types::{
     AgentDefaults, AgentInstall, AgentLimits, Autostart, CutBy, FieldOrigin, GiB, MiB, Name,
-    OnExpire, Origins, Reach, SettingLimits, SettingOrigin, StopDefaults, VmDefaults, VmLimits,
+    OnExpire, Origins, Reach, SettingLimits, SettingOrigin, StopDefaults, USUAL_CPU_WEIGHT,
+    VmDefaults, VmLimits,
 };
 use serde::{Deserialize, Deserializer, Serialize, de::Error as _};
 use serde_json::Value;
@@ -31,7 +32,6 @@ pub mod built_in {
     pub const VCPUS: u16 = 2;
     pub const CPU_MODEL: CpuModel = CpuModel::Host;
     pub const NESTED: bool = false;
-    pub const CPU_WEIGHT: u16 = 100;
     pub const MEMORY: MiB = MiB(2048);
     pub const AGENT_INSTALL: AgentInstall = AgentInstall::On;
     pub const RUN_STRATEGY: RunStrategy = RunStrategy::RerunOnFailure;
@@ -178,7 +178,7 @@ impl CompleteSpec {
 
     /// Its part of the CPUs beside other VMs, while all of them are busy.
     pub fn cpu_weight(&self) -> u16 {
-        self.0.cpu.weight.unwrap_or(built_in::CPU_WEIGHT)
+        self.0.cpu.weight.unwrap_or(USUAL_CPU_WEIGHT)
     }
 
     pub fn memory(&self) -> MiB {
@@ -251,6 +251,7 @@ pub enum Asker {
     Guest {
         max_ttl_seconds: u64,
         reach: Reach,
+        cpu_weight: u16,
     },
 }
 
@@ -267,6 +268,7 @@ impl<'a> Level<'a> {
         agent: AgentLimits { install: None },
         vm: VmLimits {
             vcpus: None,
+            cpu_weight: None,
             memory_mib: None,
             disk_gib: None,
             ttl_seconds: None,
@@ -849,7 +851,15 @@ pub(crate) fn fill(
     fill.limited(path::VCPUS, vcpus, built_in::VCPUS, |most| most.vcpus);
     fill.field(path::CPU_MODEL, model, |_| None, built_in::CPU_MODEL);
     fill.field(path::NESTED, nested, |_| None, built_in::NESTED);
-    fill.field(path::CPU_WEIGHT, weight, |_| None, built_in::CPU_WEIGHT);
+    let is_kept = weight.is_some();
+    fill.limited(path::CPU_WEIGHT, weight, USUAL_CPU_WEIGHT, |most| {
+        most.cpu_weight
+    });
+    if let Asker::Guest { cpu_weight, .. } = asker
+        && !is_kept
+    {
+        fill.cut(path::CPU_WEIGHT, weight, CutBy::Grant, cpu_weight);
+    }
     fill.limited(path::MEMORY, mib, built_in::MEMORY, |most| most.memory_mib);
     fill.field(path::NICS, nics, |_| None, built_in::nics());
     fill.agent(install);

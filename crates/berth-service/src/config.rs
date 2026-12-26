@@ -257,6 +257,7 @@ mod tests {
 
             [limits.vm]
             vcpus = 8
+            cpuWeight = 200
             memoryMib = 16384
             diskGib = 200
             ttlSeconds = 86400
@@ -289,7 +290,8 @@ mod tests {
                 "limits": {
                     "agent": { "install": ["off"] },
                     "vm": {
-                        "vcpus": 8, "memoryMib": 16384, "diskGib": 200, "ttlSeconds": 86400,
+                        "vcpus": 8, "cpuWeight": 200, "memoryMib": 16384, "diskGib": 200,
+                        "ttlSeconds": 86400,
                     },
                 },
                 "fleetAdmins": ["alice"],

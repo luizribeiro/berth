@@ -74,6 +74,9 @@ pub struct LimitOptions {
     /// Virtual CPUs of one VM.
     #[arg(long, value_name = "COUNT", value_parser = parse::or_none(parse::count))]
     vm_vcpus: Option<Maybe<u16>>,
+    /// The part of busy CPUs that one VM gets beside others. Every VM has 100 if nobody says it.
+    #[arg(long, value_name = "WEIGHT", value_parser = parse::or_none(parse::count))]
+    vm_cpu_weight: Option<Maybe<u16>>,
     /// Memory of one VM, such as 64G.
     #[arg(long, value_name = "SIZE", value_parser = parse::or_none(parse::memory))]
     vm_memory: Option<Maybe<MiB>>,
@@ -97,6 +100,9 @@ impl LimitOptions {
         let vm = &mut limits.vm;
         if let Some(Maybe(most)) = self.vm_vcpus {
             vm.vcpus = most;
+        }
+        if let Some(Maybe(most)) = self.vm_cpu_weight {
+            vm.cpu_weight = most;
         }
         if let Some(Maybe(most)) = self.vm_memory {
             vm.memory_mib = most;

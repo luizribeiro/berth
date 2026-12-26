@@ -1364,6 +1364,12 @@ mod tests {
                 ceiling("vmVcpus"),
             ),
             (
+                "too large a part of busy cpus",
+                world.clone(),
+                needs(&|d| d.cpu_weight = 101),
+                ceiling("vmCpuWeight"),
+            ),
+            (
                 "too much memory",
                 world.clone(),
                 needs(&|d| d.memory.0 = 5000),

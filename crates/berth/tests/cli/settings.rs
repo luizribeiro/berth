@@ -23,10 +23,12 @@ async fn an_option_changes_one_limit_and_keeps_the_others() {
     let lab = json!({ "lab": { "vm": { "vcpus": 2 } }, "yard": {} });
     for (options, expected) in [
         (
-            "--vm-vcpus 8 --vm-memory 64G --vm-disk 1T --max-ttl none",
+            "--vm-vcpus 8 --vm-cpu-weight 200 --vm-memory 64G --vm-disk 1T --max-ttl none",
             json!({
                 "defaults": stop,
-                "limits": { "vm": { "vcpus": 8, "memoryMib": 65536, "diskGib": 1024 } },
+                "limits": { "vm": {
+                    "vcpus": 8, "cpuWeight": 200, "memoryMib": 65536, "diskGib": 1024,
+                } },
                 "projectLimits": lab,
             }),
         ),

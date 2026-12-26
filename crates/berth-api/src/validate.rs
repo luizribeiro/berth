@@ -227,6 +227,12 @@ validate! {
                 );
             }
         }
+        // It has no weight that a VM could have, and the guest would hear of a wrong weight in a spec
+        // that names none.
+        if grant.ceilings.vm_cpu_weight == 0 {
+            let message = "must be at least 1";
+            issues.add("ceilings.vmCpuWeight", code::OUT_OF_RANGE, message);
+        }
     }
 
     Manifest: |manifest, issues| {
@@ -404,6 +410,10 @@ mod tests {
     fn grants_give_guests_nothing_but_vms() {
         let grant = json!({ "project": "lab", "privileges": ["vm.create", "node.rpc"] });
         assert_eq!(problems::<GrantSpec>(grant), ["privileges invalid"]);
+        let grant = |weight| json!({ "project": "lab", "ceilings": { "vmCpuWeight": weight } });
+        let weightless = problems::<GrantSpec>(grant(0));
+        assert_eq!(weightless, ["ceilings.vmCpuWeight out_of_range"]);
+        assert_eq!(problems::<GrantSpec>(grant(1)), NONE);
     }
 
     #[test]

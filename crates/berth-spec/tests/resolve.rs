@@ -147,7 +147,7 @@ fn the_strictest_limit_counts_for_what_somebody_says() {
 
 #[test]
 fn a_default_is_cut_to_the_strictest_limit() {
-    let of_project = limits_of(json!({ "memoryMib": 1024, "ttlSeconds": 600 }));
+    let of_project = limits_of(json!({ "memoryMib": 1024, "ttlSeconds": 600, "cpuWeight": 80 }));
     let of_fleet = limits_of(json!({ "vcpus": 1, "memoryMib": 1536, "ttlSeconds": 600 }));
     let levels = [
         Level::new(SettingOrigin::Project, None, Some(&of_project)),
@@ -165,11 +165,21 @@ fn a_default_is_cut_to_the_strictest_limit() {
     assert_eq!(cut(&vm, "cpu.vcpus"), Some(CutBy::Fleet));
     assert_eq!(cut(&vm, "memory.mib"), Some(CutBy::Project));
     assert_eq!(cut(&vm, "ttlSeconds"), Some(CutBy::Project));
+    let weight = |vm: &Completed| (vm.spec.cpu_weight(), cut(vm, "cpu.weight"));
+    assert_eq!(weight(&vm), (80, Some(CutBy::Project)));
+    let light = Asker::Guest {
+        max_ttl_seconds: 600,
+        reach: Reach::All,
+        cpu_weight: 10,
+    };
+    let vm = berth_spec::resolve(&delete, light, &levels).unwrap();
+    assert_eq!(weight(&vm), (10, Some(CutBy::Grant)));
 
     let guest = |max_ttl_seconds| {
         let asker = Asker::Guest {
             max_ttl_seconds,
             reach: Reach::All,
+            cpu_weight: 100,
         };
         let vm = berth_spec::resolve(&delete, asker, &levels).unwrap();
         (vm.spec.ttl_seconds, cut(&vm, "ttlSeconds"))
@@ -626,6 +636,7 @@ fn a_grant_cuts_only_what_its_guest_does_not_say() {
         let asker = Asker::Guest {
             max_ttl_seconds,
             reach: Reach::Lan,
+            cpu_weight: 100,
         };
         berth_spec::resolve(&parse(spec), asker, &[]).unwrap()
     };
@@ -654,6 +665,7 @@ fn a_guest_gets_no_more_of_a_network_by_default_than_its_grant_allows() {
         let asker = Asker::Guest {
             max_ttl_seconds: u64::MAX,
             reach,
+            cpu_weight: 100,
         };
         berth_spec::resolve(&parse(spec), asker, &[]).unwrap()
     };
@@ -669,6 +681,7 @@ fn a_guest_gets_no_more_of_a_network_by_default_than_its_grant_allows() {
     let least = Asker::Guest {
         max_ttl_seconds: u64::MAX,
         reach: Reach::Internet,
+        cpu_weight: 100,
     };
     let patch = json!({ "cpu": { "vcpus": 3 }, "nics": { "more": {} } });
     let child = guest(Reach::Lan, json!({}));
@@ -751,6 +764,7 @@ fn a_put_does_not_take_what_a_former_end_brought_to_another_one() {
     let guest = Asker::Guest {
         max_ttl_seconds: u64::MAX,
         reach: Reach::All,
+        cpu_weight: 100,
     };
     let child = berth_spec::resolve(&VmSpec::default(), guest, &[]).unwrap();
     let mut read = serde_json::to_value(&child.spec).unwrap();
@@ -771,6 +785,7 @@ fn only_a_vm_of_a_person_that_stays_is_protected() {
     let guest = Asker::Guest {
         max_ttl_seconds: 60,
         reach: Reach::All,
+        cpu_weight: 100,
     };
     let default = |protected| (protected, Some(SettingOrigin::BuiltIn));
     let delete = json!({ "onExpire": "delete" });
@@ -892,19 +907,23 @@ fn limits() -> impl Strategy<Value = SettingLimits> {
     ];
     let vm = (
         prop::option::of(1..=8u16),
+        prop::option::of(1..=200u16),
         prop::option::of((128..=4096u64).prop_map(MiB)),
         prop::option::of(1..=7200u64),
         prop::option::of(prop::sample::select(installs.to_vec())),
     );
-    vm.prop_map(|(vcpus, memory_mib, ttl_seconds, install)| SettingLimits {
-        agent: AgentLimits { install },
-        vm: VmLimits {
-            vcpus,
-            memory_mib,
-            disk_gib: None,
-            ttl_seconds,
+    vm.prop_map(
+        |(vcpus, cpu_weight, memory_mib, ttl_seconds, install)| SettingLimits {
+            agent: AgentLimits { install },
+            vm: VmLimits {
+                vcpus,
+                cpu_weight,
+                memory_mib,
+                disk_gib: None,
+                ttl_seconds,
+            },
         },
-    })
+    )
 }
 
 proptest! {
@@ -922,8 +941,10 @@ proptest! {
                 let before = complete.clone();
                 merge(&mut complete, asked);
                 prop_assert_eq!(&complete, &before);
-                for VmLimits { vcpus, memory_mib, ttl_seconds, .. } in all.iter().map(|all| all.vm) {
+                for limits in all.iter().map(|all| all.vm) {
+                    let VmLimits { vcpus, cpu_weight, memory_mib, ttl_seconds, .. } = limits;
                     prop_assert!(vcpus.is_none_or(|most| vm.spec.vcpus() <= most));
+                    prop_assert!(cpu_weight.is_none_or(|most| vm.spec.cpu_weight() <= most));
                     prop_assert!(memory_mib.is_none_or(|most| vm.spec.memory() <= most));
                     let ttl = vm.spec.ttl_seconds.unwrap_or(u64::MAX);
                     prop_assert!(ttl_seconds.is_none_or(|most| ttl <= most));
@@ -975,7 +996,7 @@ proptest! {
         of_a_guest in any::<bool>(),
         how in 0..4,
     ) {
-        let guest = Asker::Guest { max_ttl_seconds: u64::MAX, reach: Reach::Internet };
+        let guest = Asker::Guest { max_ttl_seconds: u64::MAX, reach: Reach::Internet, cpu_weight: 100 };
         let asker = if of_a_guest { guest } else { Asker::Person };
         let vm = berth_spec::resolve(&parse(first), asker, &project(&then)).unwrap();
         let mut read = serde_json::to_value(&vm.spec).unwrap();

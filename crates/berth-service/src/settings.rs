@@ -5,14 +5,14 @@ use std::sync::Arc;
 
 use berth_api::{NodeSettings, Problem, Vm};
 use berth_auth::{
-    AuthContext, Lease, OwnerChain, Policy, PolicyEntry, PolicyKind, Principal, Privilege,
-    ProjectSpec, grant_of,
+    AuthContext, Ceilings, Lease, OwnerChain, Policy, PolicyEntry, PolicyKind, Principal,
+    Privilege, ProjectSpec, grant_of,
 };
 use berth_fleet_core::Roster;
 use berth_spec::{
     Asker, CompleteSpec, Completed, FieldError, Level, SpecChange, VmSpec, code, resolve, rewrite,
 };
-use berth_types::{Name, OnExpire, Reach, SettingOrigin, UniqueName};
+use berth_types::{Name, OnExpire, Reach, SettingOrigin, USUAL_CPU_WEIGHT, UniqueName};
 
 use crate::{Deps, NodeConfig, WriteOptions};
 
@@ -172,18 +172,27 @@ fn complete_within<'a>(
     let Principal::Workload(who) = by else {
         return complete(asked, Asker::Person, &count(levels(policy, project)));
     };
-    let guest = |max_ttl_seconds, reach| Asker::Guest {
-        max_ttl_seconds,
-        reach,
+    let guest = |most: &Ceilings| Asker::Guest {
+        max_ttl_seconds: most.max_ttl_seconds,
+        reach: most.reach,
+        cpu_weight: most.vm_cpu_weight,
     };
     let grant = grant_of(context, who, None).ok();
     let grant = grant.map(|(_, grant)| &grant.entry.spec);
     let Some(grant) = grant.filter(|grant| grant.privileges.contains(&Privilege::VmCreate)) else {
         // The guest may make no VM. The create is refused for that, and the guest hears of no limit.
-        return complete(asked, guest(u64::MAX, Reach::All), &[]);
+        let uncut = Asker::Guest {
+            max_ttl_seconds: u64::MAX,
+            reach: Reach::All,
+            cpu_weight: u16::MAX,
+        };
+        return complete(asked, uncut, &[]);
     };
-    let asker = guest(grant.ceilings.max_ttl_seconds, grant.ceilings.reach);
-    complete(asked, asker, &count(levels(policy, &grant.project)))
+    complete(
+        asked,
+        guest(&grant.ceilings),
+        &count(levels(policy, &grant.project)),
+    )
 }
 
 /// Who asks the node that will run the VM. The home node cut what nobody said to the grant, and the
@@ -192,6 +201,7 @@ pub fn asker(lease: Option<&Lease>) -> Asker {
     lease.map_or(Asker::Person, |lease| Asker::Guest {
         max_ttl_seconds: lease.demand.ttl_seconds.unwrap_or(u64::MAX),
         reach: lease.demand.reach,
+        cpu_weight: lease.demand.cpu_weight,
     })
 }
 
@@ -241,6 +251,7 @@ pub fn changed(
             max_ttl_seconds: u64::MAX,
             // Its grant may allow more. Whoever knows that can say it.
             reach: Reach::Internet,
+            cpu_weight: USUAL_CPU_WEIGHT,
         }
     } else {
         Asker::Person

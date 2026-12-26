@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use berth_types::{GiB, MiB, Name, NetworkName, Reach};
+use berth_types::{GiB, MiB, Name, NetworkName, Reach, USUAL_CPU_WEIGHT};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -13,6 +13,8 @@ pub struct Ceilings {
     pub total_memory: MiB,
     pub total_disk: GiB,
     pub vm_vcpus: u16,
+    /// How much of busy CPUs a child may have beside others. 100 is what every VM has.
+    pub vm_cpu_weight: u16,
     pub vm_memory: MiB,
     pub vm_disk: GiB,
     pub max_ttl_seconds: u64,
@@ -60,6 +62,7 @@ impl Ceilings {
             total_memory: MiB(0),
             total_disk: GiB(0),
             vm_vcpus: 0,
+            vm_cpu_weight: USUAL_CPU_WEIGHT,
             vm_memory: MiB(0),
             vm_disk: GiB(0),
             max_ttl_seconds: 0,
@@ -84,6 +87,7 @@ impl Ceilings {
             total_memory: self.total_memory.min(other.total_memory),
             total_disk: self.total_disk.min(other.total_disk),
             vm_vcpus: self.vm_vcpus.min(other.vm_vcpus),
+            vm_cpu_weight: self.vm_cpu_weight.min(other.vm_cpu_weight),
             vm_memory: self.vm_memory.min(other.vm_memory),
             vm_disk: self.vm_disk.min(other.vm_disk),
             max_ttl_seconds: self.max_ttl_seconds.min(other.max_ttl_seconds),
@@ -133,6 +137,7 @@ mod tests {
         assert_eq!(none.max_vms, 0);
         assert!(!none.persistent && !none.nested);
         assert_eq!(none.reach, Reach::Internet);
+        assert_eq!(none.vm_cpu_weight, 100);
         assert_eq!(serde_json::from_str::<Ceilings>("{}").unwrap(), none);
     }
 
@@ -173,6 +178,7 @@ mod tests {
                 && a.total_memory <= b.total_memory
                 && a.total_disk <= b.total_disk
                 && a.vm_vcpus <= b.vm_vcpus
+                && a.vm_cpu_weight <= b.vm_cpu_weight
                 && a.vm_memory <= b.vm_memory
                 && a.vm_disk <= b.vm_disk
                 && a.max_ttl_seconds <= b.max_ttl_seconds

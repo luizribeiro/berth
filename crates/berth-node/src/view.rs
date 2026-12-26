@@ -10,9 +10,9 @@ use berth_caps::Cap;
 use berth_node_core::starts_again;
 use berth_ops::host_problem;
 use berth_privd_proto::{ActiveState, CoreRequest, ExitRecord, HostReply, RefusalKind, UnitState};
-use berth_spec::{CpuModel, RunStrategy, VmPhase, built_in};
+use berth_spec::{CpuModel, RunStrategy, VmPhase};
 use berth_store::{Expect, Versioned};
-use berth_types::{DeviceSlot, Incarnation, UnixMillis, VmId};
+use berth_types::{DeviceSlot, Incarnation, USUAL_CPU_WEIGHT, UnixMillis, VmId};
 
 use crate::{
     Node,
@@ -111,7 +111,7 @@ impl Node {
                 since: row.created_at,
             });
         }
-        if row.spec().cpu_weight() != built_in::CPU_WEIGHT
+        if row.spec().cpu_weight() != USUAL_CPU_WEIGHT
             && let Err(message) = self.platform.offer.has(Cap::CpuWeight)
         {
             conditions.push(Condition {

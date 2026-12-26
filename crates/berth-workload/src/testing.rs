@@ -699,6 +699,7 @@ pub fn ceilings() -> Ceilings {
         total_memory: MiB(8192),
         total_disk: GiB(40),
         vm_vcpus: 2,
+        vm_cpu_weight: 100,
         vm_memory: MiB(4096),
         vm_disk: GiB(20),
         max_ttl_seconds: 3600,
@@ -728,6 +729,7 @@ pub fn demand(nodes: &[u8]) -> Demand {
         exposes: false,
         nested: false,
         reach: Reach::Internet,
+        cpu_weight: 100,
         nodes: nodes.iter().copied().map(node).collect(),
         delegate: None,
     }

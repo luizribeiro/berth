@@ -803,8 +803,9 @@ mod tests {
         assert_eq!(code(&demand(), 2, NOW), DenyCode::NoGrant);
         assert_eq!(code(&demand(), 1, lease.not_after), DenyCode::Expired);
         type Change = fn(&mut Demand);
-        let more: [(&str, Change); 12] = [
+        let more: [(&str, Change); 13] = [
             ("vcpus", |d| d.vcpus += 1),
+            ("cpuWeight", |d| d.cpu_weight += 1),
             ("memory", |d| d.memory.0 += 1),
             ("disk", |d| d.disk.0 += 1),
             ("ttlSeconds", |d| d.ttl_seconds = None),
