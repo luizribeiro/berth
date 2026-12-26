@@ -208,6 +208,9 @@ impl Node {
                 return Err(locked(lock, node.deps.clock.now()).into());
             }
             let change = change(&mut row)?;
+            if matches!(change.op, VmOp::Stop { .. } | VmOp::Delete { .. }) {
+                tx.use_reserve();
+            }
             node.keep_volumes(tx, &change.kept)?;
             let (operation, claim) = node.operation(&mut row, change)?;
             tx.put(&row, Expect::Version(stored.version))?;
@@ -516,6 +519,7 @@ impl Node {
     async fn hand_over(&self, vm: VmId, volume: KeptVolume) -> Result<(), Problem> {
         let storage = self.deps.late.storage()?;
         let write = self.deps.store.write(move |tx| {
+            tx.use_reserve();
             let stored = tx.get::<VmRow>(&vm.to_string())?.ok_or(StoreError::Stale)?;
             let mut row = stored.record;
             row.definition.hand_over(&[volume.id]);
@@ -791,6 +795,8 @@ fn change(
     id: OperationId,
     change: impl FnOnce(&mut OperationRow),
 ) -> Result<OperationRow, StoreError> {
+    // One that cannot end keeps its VM locked.
+    tx.use_reserve();
     let stored = tx
         .get::<OperationRow>(&id.to_string())?
         .ok_or(StoreError::Missing)?;

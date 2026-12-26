@@ -28,6 +28,7 @@ rustix = { workspace = true, features = ["process"] }
 berth-host.workspace = true
 berth-hostfx.workspace = true
 berth-service = { workspace = true, features = ["testing"] }
+berth-store = { workspace = true, features = ["testing"] }
 tempfile.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 

@@ -318,6 +318,23 @@ async fn a_proof_is_used_once_even_across_a_restart() {
     }
 }
 
+/// The proofs of a device whose clock is ahead are written down.
+#[tokio::test]
+async fn a_vm_can_be_stopped_from_another_device_on_a_full_disk() {
+    let world = World::new().await;
+    let web = world.vm("web").await;
+    world.deps.store.fill_disk().await.unwrap();
+    for (spec, expected) in [(ops::VM_GET.spec, false), (ops::VM_STOP.spec, true)] {
+        let mut request = world.call(spec, &web);
+        let mut proof = world.proof(Caller::Admin.signer().unwrap(), spec, &request);
+        proof.iat = UnixMillis(proof.iat.0 + 20_000);
+        proof.exp = UnixMillis(proof.exp.0 + 20_000);
+        present(&mut request, &proof, &Caller::Admin.key().unwrap());
+        let answer = world.send(world.peer(Caller::Admin), request).await;
+        assert_eq!(answer.status.is_success(), expected, "{}", answer.body);
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_guest_that_asks_too_much_waits_and_nobody_else_does() {
     let world = World::new().await;

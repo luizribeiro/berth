@@ -1733,6 +1733,41 @@ async fn a_vm_is_kept_although_its_guest_is_deleting_it() {
     assert_eq!(node.vm(vm).await.status.phase, VmPhase::Running);
 }
 
+/// The guests can take the space that the store keeps back as soon as somebody uses it.
+#[tokio::test]
+async fn only_what_makes_room_is_written_on_a_full_disk() {
+    let world = World::new();
+    let node = world.boot().await;
+    let web = id(&node.create("web", json!({ "protected": true })).await);
+    let db = json!({ "protected": false, "disks": { "data": { "source": "blank", "size": 1 } } });
+    let db = id(&node.create("db", db).await);
+    let ends = json!({ "ttlSeconds": 3600, "onExpire": "stop" });
+    let ends = id(&node.create("ends", ends).await);
+    world.store.fill_disk().await.unwrap();
+
+    let larger = json!({ "memory": { "mib": 512 } });
+    let refused = node.patch(web, larger, WriteOptions::default()).await;
+    assert!(refused.unwrap_err().detail.contains("disk is full"));
+    node.power(web, PowerVerb::Stop).await;
+    let permit = node.on("vm.start", web).await;
+    let start = (node.vms).power(&permit, PowerVerb::Start, PowerOptions::default());
+    assert!(start.await.unwrap_err().detail.contains("disk is full"));
+    let unprotected = json!({ "protected": false });
+    let options = WriteOptions::default();
+    node.patch(web, unprotected, options).await.unwrap();
+    node.delete(web).await;
+
+    let permit = node.on("vm.delete", db).await;
+    let options = DeleteOptions {
+        keep_volumes: true,
+        ..DeleteOptions::default()
+    };
+    let deleted = node.vms.delete(&permit, options).await.unwrap();
+    assert_eq!(node.finished(&deleted).await.error, None);
+    world.clock.pass(Millis(3_700_000));
+    node.settled(ends, VmPhase::Stopped).await;
+}
+
 /// Of a VM that is deleted at its end.
 fn temporary() -> Value {
     json!({ "onExpire": "delete", "ttlSeconds": 3600, "protected": false })

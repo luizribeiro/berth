@@ -460,7 +460,11 @@ impl Storage {
             last_used: now,
         };
         let row = content.clone();
-        let stored = self.deps.store.write(move |tx| tx.put(&row, Expect::Any));
+        let stored = self.deps.store.write(move |tx| {
+            // The host has it already, and nobody would remove what has no record.
+            tx.use_reserve();
+            tx.put(&row, Expect::Any)
+        });
         stored.await?;
         Ok(content)
     }
@@ -569,10 +573,10 @@ impl Storage {
         };
         self.ask_to_remove(request).await?;
         let key = digest.to_string();
-        let forgotten = self
-            .deps
-            .store
-            .write(move |tx| tx.delete::<ContentRow>(&key, Expect::Any));
+        let forgotten = self.deps.store.write(move |tx| {
+            tx.use_reserve();
+            tx.delete::<ContentRow>(&key, Expect::Any)
+        });
         Ok(forgotten.await?)
     }
 

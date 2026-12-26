@@ -4,6 +4,7 @@
 mod audit;
 mod database;
 mod error;
+mod reserve;
 mod tx;
 mod worker;
 
@@ -112,7 +113,7 @@ impl Store {
         self.reader
             .run(move |database| {
                 let transaction = database.connection.unchecked_transaction()?;
-                f(&Tx::new(&transaction))
+                f(&Tx::new(&transaction, None))
             })
             .await
     }
@@ -126,9 +127,17 @@ impl Store {
         let watchers = self.events.clone();
         self.writer
             .run(move |database| {
+                let reserve = database.reserve.as_ref();
+                if let Some(reserve) = reserve {
+                    reserve.refill();
+                }
                 let transaction = database.connection.unchecked_transaction()?;
-                let mut tx = Tx::new(&transaction);
+                let mut tx = Tx::new(&transaction, reserve);
                 let result = f(&mut tx)?;
+                if database.is_full.get() && !tx.has_room {
+                    let full = rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_FULL);
+                    return Err(rusqlite::Error::SqliteFailure(full, None).into());
+                }
                 let events = tx.finish()?;
                 transaction.commit()?;
                 for event in events {
@@ -138,6 +147,16 @@ impl Store {
                 Ok(result)
             })
             .await
+    }
+
+    /// From now on the disk is full, and nothing is written but what [`Tx::use_reserve`] helps.
+    #[cfg(any(test, feature = "testing"))]
+    pub async fn fill_disk(&self) -> Result<(), StoreError> {
+        let fill = |database: &Database| {
+            database.is_full.set(true);
+            Ok(())
+        };
+        self.writer.run(fill).await
     }
 
     /// Events from now on. A receiver that falls behind is told how many it missed.

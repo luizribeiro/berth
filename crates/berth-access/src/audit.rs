@@ -7,7 +7,7 @@ use std::{
     time::Duration,
 };
 
-use berth_api::{AuditQuery, AuditRecord, Method, OPS, PayloadKind, Problem, Verdict};
+use berth_api::{AuditQuery, AuditRecord, Method, OPS, PayloadKind, Problem, Verdict, ops};
 use berth_service::Clock;
 use berth_store::{AuditClass, AuditPage, Store, StoreError};
 use berth_types::Millis;
@@ -86,6 +86,19 @@ struct Inner {
 
 #[derive(Clone)]
 pub struct AuditLog(Arc<Inner>);
+
+/// The calls that make room on a disk that is full, and those without which these would be refused:
+/// most VMs are protected from being deleted, and some are locked.
+const MAKE_ROOM: [&str; 8] = [
+    ops::VM_STOP.spec.id,
+    ops::VM_DELETE.spec.id,
+    ops::VM_PATCH.spec.id,
+    ops::VM_UNLOCK.spec.id,
+    ops::SELF_DELETE.spec.id,
+    ops::VOLUME_DELETE.spec.id,
+    ops::IMAGE_DELETE.spec.id,
+    ops::STORAGE_DELETE.spec.id,
+];
 
 /// Whether nothing may happen before the record is on disk.
 fn must_wait(record: &AuditRecord) -> bool {
@@ -244,7 +257,12 @@ impl Inner {
 
     async fn write(&self, records: Vec<AuditRecord>) -> Result<(), StoreError> {
         let capacity = self.capacity;
+        let makes_room =
+            |record: &AuditRecord| record.is_allowed() && MAKE_ROOM.contains(&record.op.as_str());
         let write = self.store.write(move |tx| {
+            if records.iter().any(makes_room) {
+                tx.use_reserve();
+            }
             let mut classes = BTreeSet::new();
             for record in &records {
                 tx.append_audit(record)?;
@@ -366,6 +384,23 @@ mod tests {
         assert_eq!(setup.stored().await.len(), 3);
         assert_eq!(setup.list(false).await.len(), 4);
         assert_eq!(setup.list(true).await.len(), 0);
+    }
+
+    #[tokio::test]
+    async fn what_makes_room_can_be_written_on_a_full_disk() {
+        let Setup { log, store, .. } = setup(CAPACITY);
+        store.fill_disk().await.unwrap();
+        log.add(record("vm.stop", "/vms/web", allow()))
+            .await
+            .unwrap();
+        // The reserve would soon be gone if everybody who only looks could use it.
+        for op in ["vm.list", "vm.start"] {
+            let _ = log.add(record(op, "/vms/web", allow())).await;
+        }
+        let _ = log.flush().await;
+        let written = store.read(|tx| tx.audit_since(UnixMillis(0), 10)).await;
+        let written: Vec<_> = written.unwrap().into_iter().map(|it| it.op).collect();
+        assert_eq!(written, ["vm.stop"]);
     }
 
     #[tokio::test]

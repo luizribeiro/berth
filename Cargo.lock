@@ -892,6 +892,7 @@ dependencies = [
  "berth-types",
  "proptest",
  "rusqlite",
+ "rustix",
  "serde",
  "serde_json",
  "tempfile",

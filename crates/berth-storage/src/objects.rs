@@ -210,6 +210,7 @@ pub async fn delete<R: Object>(
     now: UnixMillis,
 ) -> Result<(), Problem> {
     let deleted = store.write(move |tx| {
+        tx.use_reserve();
         let expect = Expect::Version(current.version);
         tx.delete::<R>(&current.record.key(), expect)?;
         tx.append_event(event(&current.record, EventAction::Deleted, now))?;

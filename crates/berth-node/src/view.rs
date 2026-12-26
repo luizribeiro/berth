@@ -389,6 +389,7 @@ impl Node {
                 let Some(stored) = stored.filter(|stored| stored.version == version) else {
                     return Ok(false);
                 };
+                tx.use_reserve();
                 let mut row = stored.record;
                 row.running = None;
                 // A run that began and ended while nobody looked is news as well.

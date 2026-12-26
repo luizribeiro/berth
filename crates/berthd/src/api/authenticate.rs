@@ -8,7 +8,7 @@ use berth_auth::{
 use berth_service::UnixPeer;
 use berth_transport::PeerIdentity;
 use berth_types::{Blake3, NodeId, Sha256};
-use http::request::Parts;
+use http::{Method, request::Parts};
 
 use super::Api;
 
@@ -154,7 +154,8 @@ impl Api {
             verify_request(&signed, &view, &context, &mut replay)?
         };
         let proof = verified.proof();
-        self.floor.cover(proof.iat).await?;
+        let only_looks = parts.method == Method::GET;
+        self.floor.cover(proof.iat, only_looks).await?;
         Ok(Caller {
             peer: *peer,
             allows: Some(proof.target.clone()),

@@ -55,7 +55,7 @@ impl Floor {
     }
 
     /// Returns once a later start would refuse whatever was signed at `iat`.
-    pub async fn cover(&self, iat: UnixMillis) -> Result<(), Problem> {
+    pub async fn cover(&self, iat: UnixMillis, only_looks: bool) -> Result<(), Problem> {
         if self.missing(iat).is_none() {
             return Ok(());
         }
@@ -65,7 +65,13 @@ impl Floor {
         };
         let store = &self.deps.store;
         store
-            .write(move |tx| tx.put(&FloorRow { floor }, Expect::Any))
+            .write(move |tx| {
+                // A stop from another device may be what makes room on a full disk.
+                if !only_looks {
+                    tx.use_reserve();
+                }
+                tx.put(&FloorRow { floor }, Expect::Any)
+            })
             .await?;
         let mut known = self.known.lock().unwrap_or_else(PoisonError::into_inner);
         known.stored(floor);

@@ -2,7 +2,7 @@ use berth_api::Event;
 use rusqlite::{Connection, OptionalExtension, Row, params, types::Type};
 use serde::{Serialize, de::DeserializeOwned};
 
-use crate::{Expect, NewEvent, Record, StoreError, Version, Versioned};
+use crate::{Expect, NewEvent, Record, StoreError, Version, Versioned, reserve::Reserve};
 
 /// Older events are dropped. They are news, and the state itself is in the records.
 const KEPT_EVENTS: u64 = 10_000;
@@ -12,6 +12,9 @@ pub struct Tx<'a> {
     pub(crate) connection: &'a Connection,
     /// Told to watchers after the commit.
     events: Vec<Event>,
+    reserve: Option<&'a Reserve>,
+    /// Whether the write can use the reserve.
+    pub(crate) has_room: bool,
 }
 
 struct Stored {
@@ -63,10 +66,22 @@ impl Stored {
 }
 
 impl<'a> Tx<'a> {
-    pub(crate) fn new(connection: &'a Connection) -> Self {
+    pub(crate) fn new(connection: &'a Connection, reserve: Option<&'a Reserve>) -> Self {
         Self {
             connection,
             events: Vec::new(),
+            reserve,
+            has_room: false,
+        }
+    }
+
+    /// Lets this write use the space that is kept back for a full disk. Only what makes room there
+    /// may begin with it, and what has begun may end. The guests take what the reserve gives up, so
+    /// it would be gone by then if everything used it.
+    pub fn use_reserve(&mut self) {
+        self.has_room = true;
+        if let Some(reserve) = self.reserve {
+            reserve.give();
         }
     }
 

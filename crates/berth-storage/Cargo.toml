@@ -42,6 +42,7 @@ sha2.workspace = true
 [dev-dependencies]
 berth-host.workspace = true
 berth-hostfx.workspace = true
+berth-store = { workspace = true, features = ["testing"] }
 insta.workspace = true
 proptest.workspace = true
 rcgen.workspace = true

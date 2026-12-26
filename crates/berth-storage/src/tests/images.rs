@@ -176,6 +176,20 @@ fn qcow2(n: u8) -> Vec<u8> {
 const DISK: u64 = 10 << 30;
 
 #[tokio::test]
+async fn an_image_can_be_deleted_on_a_full_disk() {
+    let node = Fixture::new().await;
+    node.import("debian", &qcow2(1)).await.unwrap();
+    node.store.fill_disk().await.unwrap();
+    let full = node.import("alpine", &qcow2(2)).await.unwrap_err();
+    assert!(full.detail.contains("disk is full"), "{full}");
+    node.delete("debian").await.unwrap();
+    // What the host has of the other one is not forgotten.
+    node.clock.0.store(NOW + DAY, Ordering::Relaxed);
+    node.service.0.sweep().await.unwrap();
+    assert_eq!(node.files("images"), 0);
+}
+
+#[tokio::test]
 async fn an_uploaded_image_can_be_used() {
     let node = Fixture::new().await;
     let content = qcow2(1);

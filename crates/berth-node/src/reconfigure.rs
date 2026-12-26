@@ -284,6 +284,8 @@ impl Node {
             }
         }
         let redefined = row.definition != old.definition;
+        // Whoever wants to delete the VM on a full disk has to do this first.
+        let unprotects = old.spec().protected() && !row.spec().protected();
         if redefined && options.dry_run {
             let mut ledger = self.state().ledger.clone();
             self.hold_more(&mut ledger, &mut row)?;
@@ -344,6 +346,9 @@ impl Node {
             let write = self.deps.store.write(move |tx| {
                 if redefined {
                     node.hold_more(&mut node.state().ledger, &mut row)?;
+                }
+                if unprotects {
+                    tx.use_reserve();
                 }
                 node.keep_volumes(tx, &kept)?;
                 tx.put(&row, Expect::Version(version))?;

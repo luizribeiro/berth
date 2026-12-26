@@ -47,6 +47,7 @@ berth-fleet.workspace = true
 berth-hostfx.workspace = true
 berth-service = { workspace = true, features = ["testing"] }
 berth-spec = { workspace = true, features = ["testing"] }
+berth-store = { workspace = true, features = ["testing"] }
 berth-transport.workspace = true
 berth-transport-iroh.workspace = true
 rustix = { workspace = true, features = ["process"] }

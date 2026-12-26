@@ -1,4 +1,5 @@
 use std::{
+    cell::Cell,
     fs::{File, OpenOptions, TryLockError},
     io,
     os::unix::fs::OpenOptionsExt,
@@ -8,7 +9,7 @@ use std::{
 
 use rusqlite::{Connection, OpenFlags};
 
-use crate::StoreError;
+use crate::{StoreError, reserve::Reserve};
 
 /// Of the tables. Records have their own.
 const SCHEMA: u32 = 1;
@@ -48,6 +49,10 @@ const TABLES: &str = "
 
 pub struct Database {
     pub connection: Connection,
+    /// Only whoever writes to a disk has one.
+    pub reserve: Option<Reserve>,
+    /// For tests.
+    pub is_full: Cell<bool>,
     /// Held after the connection is closed: fields are dropped in order.
     _lock: Option<File>,
 }
@@ -59,6 +64,9 @@ impl Database {
             TryLockError::WouldBlock => StoreError::InUse,
             TryLockError::Error(error) => error.into(),
         })?;
+        // berthd writes some small files when it starts, and may have to start on a full disk.
+        let reserve = Reserve::beside(path);
+        reserve.give();
         // SQLite gives its other files the permissions of this one.
         private_file(path)?;
         let connection = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
@@ -68,6 +76,8 @@ impl Database {
         create_tables(&connection)?;
         Ok(Self {
             connection,
+            reserve: Some(reserve),
+            is_full: Cell::default(),
             _lock: Some(lock),
         })
     }
@@ -79,6 +89,8 @@ impl Database {
         connection.pragma_update(None, "query_only", true)?;
         Ok(Self {
             connection,
+            reserve: None,
+            is_full: Cell::default(),
             _lock: None,
         })
     }
@@ -88,6 +100,8 @@ impl Database {
         create_tables(&connection)?;
         Ok(Self {
             connection,
+            reserve: None,
+            is_full: Cell::default(),
             _lock: None,
         })
     }
