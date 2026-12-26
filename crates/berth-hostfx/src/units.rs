@@ -1,6 +1,6 @@
 use std::{
     collections::BTreeMap,
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::Command,
     sync::{Mutex, MutexGuard, PoisonError},
 };
@@ -72,6 +72,8 @@ pub trait UnitManager: Send + Sync {
     fn states(&self, pattern: &str) -> Result<Vec<RawUnit>, HostError>;
     /// Makes changed unit files known.
     fn reload(&self) -> Result<(), HostError>;
+    /// Whether `CPUWeight=` has an effect.
+    fn weighs_cpus(&self) -> bool;
 }
 
 /// Runs `systemctl` with fixed arguments and never through a shell.
@@ -133,6 +135,17 @@ impl UnitManager for Systemctl {
 
     fn reload(&self) -> Result<(), HostError> {
         self.run(&["daemon-reload"]).map(|_| ())
+    }
+
+    /// The kernel can lack the controller, and the systemd of the system can keep it from that of a
+    /// user. Both only show in what the control group of the manager has.
+    fn weighs_cpus(&self) -> bool {
+        let group = self.run(&["show", "--property=ControlGroup", "--value"]);
+        let controllers = group.ok().and_then(|group| {
+            let group = Path::new("/sys/fs/cgroup").join(group.trim().trim_start_matches('/'));
+            std::fs::read_to_string(group.join("cgroup.controllers")).ok()
+        });
+        controllers.is_some_and(|all| all.split_whitespace().any(|one| one == "cpu"))
     }
 }
 
@@ -269,6 +282,10 @@ impl UnitManager for MemoryUnits {
     fn reload(&self) -> Result<(), HostError> {
         drop(self.call("reload", ""));
         Ok(())
+    }
+
+    fn weighs_cpus(&self) -> bool {
+        true
     }
 }
 

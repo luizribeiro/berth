@@ -9,15 +9,16 @@ use std::fmt::{self, Debug};
 
 use berth_caps::{CapReport, HostFacts, PlatformFacts, Rejections};
 pub use berth_privd_proto::{
-    Arg, BundleProgram, HostForward, LaunchLimits, LaunchProcess, LaunchResource,
-    LaunchResourceKind, NetProcess, ProcessRole, RenderedLaunch, SidecarRole, SlotName, SocketFile,
+    Arg, BundleProgram, HostForward, LaunchProcess, LaunchResource, LaunchResourceKind, NetProcess,
+    ProcessRole, RenderedLaunch, SidecarRole, SlotName, SocketFile,
 };
 use berth_spec::{GuestAbi, ResolvedVmSpec};
 use serde::{Serialize, de::DeserializeOwned};
 
 pub use check::{check, resources, slot_name};
 pub use plan::{
-    ControlPlan, LaunchContext, LaunchPlan, NativePlan, RuntimeView, StopHints, native_plan,
+    ControlPlan, LaunchContext, LaunchPlan, NativePlan, RuntimeView, StopHints, VmmLimits,
+    native_plan,
 };
 
 /// How to ask a VMM what it can do on this host. It runs without privileges, ends by itself, and its

@@ -78,6 +78,11 @@ fn each_rule_names_the_field_that_breaks_it() {
         ),
         (json!({ "cpu": { "vcpus": 0 } }), "cpu.vcpus out_of_range"),
         (json!({ "cpu": { "vcpus": 256 } }), "cpu.vcpus out_of_range"),
+        (json!({ "cpu": { "weight": 0 } }), "cpu.weight out_of_range"),
+        (
+            json!({ "cpu": { "weight": 10_001 } }),
+            "cpu.weight out_of_range",
+        ),
         (json!({ "cpu": { "model": "EPYC" } }), "cpu.model invalid"),
         (
             json!({ "cpu": { "model": "x86-64-v3" } }),
@@ -277,7 +282,7 @@ fn hash(spec: Value) -> berth_types::Blake3 {
 fn the_hash_of_a_spec_is_stable() {
     assert_eq!(
         hash(json!({})).to_string(),
-        "6bab4f8ed3c2d380190e7a0bd26e2363bc509d6af17452f546aca4f643daf6b9"
+        "39bf400ce13888600d2f6c7c5d237d2280027674f042030e76d50e2dc2f8d4c1"
     );
 }
 

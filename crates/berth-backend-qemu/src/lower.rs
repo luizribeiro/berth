@@ -2,10 +2,9 @@ use berth_caps::{
     Cap, CapReport, CapSet, HostFacts, Need, PlatformFacts, Rejections, Unavailability,
 };
 use berth_lower::{
-    Arg, BundleProgram, ControlPlan, HostForward, LaunchLimits, LaunchPlan, LaunchProcess,
-    LaunchResource, LaunchResourceKind, Lower, LowerInput, NativePlan, NetProcess, Probe,
-    ProcessRole, ReadError, SidecarRole, SlotName, SocketFile, StopHints, check, resources,
-    slot_name,
+    Arg, BundleProgram, ControlPlan, HostForward, LaunchPlan, LaunchProcess, LaunchResource,
+    LaunchResourceKind, Lower, LowerInput, NativePlan, NetProcess, Probe, ProcessRole, ReadError,
+    SidecarRole, SlotName, SocketFile, StopHints, VmmLimits, check, resources, slot_name,
 };
 use berth_spec::{CpuModel, FirmwareAbi, GuestAbi, PciDevice, ResolvedVmSpec, SEED_SERIAL};
 use berth_types::{Arch, DeviceSlot, ImageFormat, MachineType, MiB, Millis, PciAddr, Sha256};
@@ -101,6 +100,7 @@ impl NativePlan for QemuArgv {
         let decided = [
             Cap::BootOrder,
             Cap::CpuModels,
+            Cap::CpuWeight,
             Cap::Nested,
             Cap::NestedOff,
             Cap::ReachInternet,
@@ -114,7 +114,7 @@ impl NativePlan for QemuArgv {
 
 /// Only what this file does and a conformance case has shown. A capability that is not here is
 /// refused, which costs its user a sentence.
-const CAPS: [Cap; 21] = [
+const CAPS: [Cap; 22] = [
     Cap::BootUefi,
     Cap::PersistentNvram,
     Cap::SerialConsole,
@@ -129,6 +129,7 @@ const CAPS: [Cap; 21] = [
     Cap::CpuModels,
     Cap::NestedOff,
     Cap::Nested,
+    Cap::CpuWeight,
     Cap::AcpiShutdown,
     Cap::Pause,
     Cap::Reset,
@@ -155,6 +156,11 @@ impl Lower for QemuLower {
             let what = "nested virtualization (the parameter nested of KVM's module is off)";
             let lacks = Unavailability::KernelLacks(what.to_owned());
             report.unavailable.insert(Cap::Nested, lacks);
+        }
+        if !facts.host.weighs_cpus {
+            let why = "systemd has no control group with the controller cpu for the VMs";
+            let lacks = Unavailability::WrongHost(why.to_owned());
+            report.unavailable.insert(Cap::CpuWeight, lacks);
         }
         match &facts.native.cpu_models {
             Some(models) if models.is_empty() => {
@@ -207,12 +213,11 @@ impl Lower for QemuLower {
             resources,
             sidecars: vec![vsock_sidecar()],
             net: net(spec),
-            limits: LaunchLimits {
+            limits: VmmLimits {
                 memory_max: memory_max(spec),
                 // Besides the vCPUs, QEMU has up to 64 threads for files, and there are the sidecars.
                 tasks_max: u32::from(spec.vcpus) + 256,
                 nofile: 4096,
-                cpu_weight: 100,
             },
             stop: StopHints {
                 quit_grace: Millis(10_000),

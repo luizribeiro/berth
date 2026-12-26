@@ -195,6 +195,7 @@ mod tests {
                 kvm: true,
                 virtual_machine: Some(false),
                 nesting: true,
+                weighs_cpus: true,
                 cpu: CpuFacts {
                     vendor: "AuthenticAMD".into(),
                     name: "Test".into(),

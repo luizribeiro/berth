@@ -131,5 +131,5 @@ fd 22: Listener { socket: Qmp }
 fd 23: Listener { socket: Events }
 fd 24: Listener { socket: Serial }
 net: 02:00:00:00:00:00 []
-LaunchLimits { memory_max: MiB(2576), tasks_max: 258, nofile: 4096, cpu_weight: 100 }
+VmmLimits { memory_max: MiB(2576), tasks_max: 258, nofile: 4096 }
 AbiPin { backend: "qemu", machine: MachineType("pc-q35-11.1"), platform_rev: 1, digest: Blake3(3073add32ddef8d88805a80fcd37a921860599a9222bb4f49bf5b5d5d2aa1e1a) }

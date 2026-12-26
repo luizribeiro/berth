@@ -31,6 +31,7 @@ pub mod built_in {
     pub const VCPUS: u16 = 2;
     pub const CPU_MODEL: CpuModel = CpuModel::Host;
     pub const NESTED: bool = false;
+    pub const CPU_WEIGHT: u16 = 100;
     pub const MEMORY: MiB = MiB(2048);
     pub const AGENT_INSTALL: AgentInstall = AgentInstall::On;
     pub const RUN_STRATEGY: RunStrategy = RunStrategy::RerunOnFailure;
@@ -173,6 +174,11 @@ impl CompleteSpec {
     /// Whether the guest may run VMs of its own.
     pub fn nested(&self) -> bool {
         self.0.cpu.nested.unwrap_or(built_in::NESTED)
+    }
+
+    /// Its part of the CPUs beside other VMs, while all of them are busy.
+    pub fn cpu_weight(&self) -> u16 {
+        self.0.cpu.weight.unwrap_or(built_in::CPU_WEIGHT)
     }
 
     pub fn memory(&self) -> MiB {
@@ -533,6 +539,7 @@ pub(crate) fn each_field<E: EachField>(each: &mut E) -> ControlFlow<E::Break> {
     each.field(path::VCPUS, |spec| &mut spec.cpu.vcpus)?;
     each.field(path::CPU_MODEL, |spec| &mut spec.cpu.model)?;
     each.field(path::NESTED, |spec| &mut spec.cpu.nested)?;
+    each.field(path::CPU_WEIGHT, |spec| &mut spec.cpu.weight)?;
     each.field(path::MEMORY, |spec| &mut spec.memory.mib)?;
     each.field(path::NICS, |spec| &mut spec.nics)?;
     each.field(path::AGENT_INSTALL, |spec| &mut spec.agent.install)?;
@@ -556,6 +563,7 @@ pub mod path {
     pub const VCPUS: &str = "cpu.vcpus";
     pub const CPU_MODEL: &str = "cpu.model";
     pub const NESTED: &str = "cpu.nested";
+    pub const CPU_WEIGHT: &str = "cpu.weight";
     pub const MEMORY: &str = "memory.mib";
     pub const NICS: &str = "nics";
     pub const AGENT_INSTALL: &str = "agent.install";
@@ -806,11 +814,13 @@ pub(crate) fn fill(
     levels: &[Level<'_>],
 ) -> Completed {
     let VmSpec {
-        cpu: CpuSpec {
-            vcpus,
-            model,
-            nested,
-        },
+        cpu:
+            CpuSpec {
+                vcpus,
+                model,
+                nested,
+                weight,
+            },
         memory: MemorySpec { mib },
         nics,
         agent: AgentSpec { install },
@@ -839,6 +849,7 @@ pub(crate) fn fill(
     fill.limited(path::VCPUS, vcpus, built_in::VCPUS, |most| most.vcpus);
     fill.field(path::CPU_MODEL, model, |_| None, built_in::CPU_MODEL);
     fill.field(path::NESTED, nested, |_| None, built_in::NESTED);
+    fill.field(path::CPU_WEIGHT, weight, |_| None, built_in::CPU_WEIGHT);
     fill.limited(path::MEMORY, mib, built_in::MEMORY, |most| most.memory_mib);
     fill.field(path::NICS, nics, |_| None, built_in::nics());
     fill.agent(install);

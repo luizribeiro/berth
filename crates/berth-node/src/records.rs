@@ -256,7 +256,7 @@ impl Definition {
 impl Record for VmRow {
     const KIND: &'static str = "vm";
     // A new capability does not raise it: an earlier release keeps what it does not know.
-    const SCHEMA: u16 = 8;
+    const SCHEMA: u16 = 9;
 
     fn key(&self) -> String {
         self.id.to_string()
@@ -509,7 +509,7 @@ pub struct OperationRow {
 impl Record for OperationRow {
     const KIND: &'static str = "operation";
     // It goes up with the one of a VM whenever a definition has another form.
-    const SCHEMA: u16 = 7;
+    const SCHEMA: u16 = 8;
 
     fn key(&self) -> String {
         self.operation.id.to_string()

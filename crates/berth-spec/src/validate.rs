@@ -13,7 +13,7 @@ use serde_json::Value;
 
 use crate::{
     CloudInitSpec, CompleteSpec, CpuModel, DiskSource, DiskSpec, FirmwareSpec, NicSpec,
-    PlacementSpec, PlacementTarget, RunStrategy, VmSpec,
+    PlacementSpec, PlacementTarget, RunStrategy, VmSpec, path,
 };
 
 pub const MAX_DISKS: usize = 16;
@@ -26,6 +26,8 @@ pub const MAX_CLOUD_INIT_TEXT: usize = 64 << 10;
 pub const MAX_TTL_SECONDS: u64 = 100 * 366 * 24 * 60 * 60;
 pub(crate) const MIN_MEMORY: MiB = MiB(128);
 const MAX_MEMORY: MiB = MiB(16 << 20);
+/// What systemd takes for a unit.
+const CPU_WEIGHTS: std::ops::RangeInclusive<u16> = 1..=10_000;
 const MAX_DISK: GiB = GiB(64 << 10);
 
 /// The values of [`FieldError::code`].
@@ -165,6 +167,11 @@ fn lifetime(spec: &VmSpec, issues: &mut Issues) {
 fn hardware(spec: &VmSpec, issues: &mut Issues) {
     if (spec.cpu.vcpus).is_some_and(|vcpus| !(1..=255).contains(&vcpus)) {
         issues.add("cpu.vcpus", code::OUT_OF_RANGE, "must be 1 to 255");
+    }
+    if (spec.cpu.weight).is_some_and(|weight| !CPU_WEIGHTS.contains(&weight)) {
+        let (least, most) = (CPU_WEIGHTS.start(), CPU_WEIGHTS.end());
+        let message = format!("must be {least} to {most}");
+        issues.add(path::CPU_WEIGHT, code::OUT_OF_RANGE, message);
     }
     match &spec.cpu.model {
         Some(CpuModel::Common(_)) => issues.add(

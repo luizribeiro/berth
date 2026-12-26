@@ -15,7 +15,7 @@ use berth_service::{
     settings,
 };
 use berth_spec::{
-    CompleteSpec, Completed, DiskSource, FieldError, ImageRef, Level, PlacementRequire,
+    CompleteSpec, Completed, CpuSpec, DiskSource, FieldError, ImageRef, Level, PlacementRequire,
     PlacementSpec, SpecChange, VmSpec, code, mint_copy,
 };
 use berth_store::{Expect, StoreError, Version, Versioned};
@@ -60,7 +60,14 @@ pub fn check_manager(row: &VmRow, options: &WriteOptions) -> Result<(), Problem>
 fn hardware(spec: &VmSpec) -> [(&'static str, Value); 7] {
     let VmSpec {
         arch,
-        cpu,
+        cpu:
+            CpuSpec {
+                vcpus,
+                model,
+                nested,
+                // systemd gives a VM that runs its new part at once.
+                weight: _,
+            },
         memory,
         firmware,
         disks,
@@ -94,7 +101,10 @@ fn hardware(spec: &VmSpec) -> [(&'static str, Value); 7] {
     [
         ("arch", json!(arch)),
         ("cloudInit", json!(cloud_init)),
-        ("cpu", json!(cpu)),
+        (
+            "cpu",
+            json!({ "vcpus": vcpus, "model": model, "nested": nested }),
+        ),
         ("disks", json!(disks)),
         ("firmware", json!(firmware)),
         ("memory", json!(memory)),
@@ -363,6 +373,17 @@ impl Node {
         pin.is_ok_and(|pin| known.is_none_or(|known| *known == pin))
     }
 
+    /// Whether a new weight reaches the host before the VM starts again, or the VM is off and its
+    /// next start brings it along. The launch file is the only way there.
+    fn weighs_at_once(&self, row: &VmRow, next: &Definition, runs: bool) -> bool {
+        let before = &row.definition;
+        if hardware_changes((&before.spec, &before.has), (&next.spec, &next.has)).is_empty() {
+            (!runs && !before.applied) || self.keeps_hardware(row, next)
+        } else {
+            !runs || (self.check_hardware(row.id, &row.name, next, before.abi.as_ref())).is_ok()
+        }
+    }
+
     /// Takes what the VM needs from the ledger, before a new definition counts on it.
     fn hold_more(&self, ledger: &mut Ledger, row: &mut VmRow) -> Result<(), Problem> {
         let ports = self.resize(ledger, row).map_err(no_capacity)?;
@@ -456,7 +477,14 @@ impl Node {
         // Where this berth cannot give the VM its hardware, the host can still start it from the file
         // that it has, and berthd names the new time whenever it stops the VM.
         let new_stop = old.spec.stop != next.spec.stop;
-        let needs_launch = hardware || (new_stop && self.keeps_hardware(row, &next));
+        let new_weight = old.spec.cpu_weight() != next.spec.cpu_weight();
+        let for_host = (new_stop || new_weight) && self.keeps_hardware(row, &next);
+        if new_weight && !self.weighs_at_once(row, &next, running.is_some()) {
+            let message = "this version of berth cannot make the VM as its guest knows it, and so \
+                           cannot tell the host about another weight";
+            return Err(unprocessable("cpu.weight", code::CONFLICT, message));
+        }
+        let needs_launch = hardware || for_host;
         next.applied = old.applied && !needs_launch;
         next.unchecked.clone_from(&old.unchecked);
         if hardware && next.unchecked.is_none() {

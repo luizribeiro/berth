@@ -10,7 +10,7 @@ use berth_caps::Cap;
 use berth_node_core::starts_again;
 use berth_ops::host_problem;
 use berth_privd_proto::{ActiveState, CoreRequest, ExitRecord, HostReply, RefusalKind, UnitState};
-use berth_spec::{CpuModel, RunStrategy, VmPhase};
+use berth_spec::{CpuModel, RunStrategy, VmPhase, built_in};
 use berth_store::{Expect, Versioned};
 use berth_types::{DeviceSlot, Incarnation, UnixMillis, VmId};
 
@@ -109,6 +109,16 @@ impl Node {
                 ok: false,
                 message: problem.detail,
                 since: row.created_at,
+            });
+        }
+        if row.spec().cpu_weight() != built_in::CPU_WEIGHT
+            && let Err(message) = self.platform.offer.has(Cap::CpuWeight)
+        {
+            conditions.push(Condition {
+                kind: "cpuWeight".into(),
+                ok: false,
+                message,
+                since: self.platform.since,
             });
         }
         let wants_network = !(row.running.as_ref())

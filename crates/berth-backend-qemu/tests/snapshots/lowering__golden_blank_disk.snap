@@ -52,5 +52,5 @@ fd 6: Volume { volume: VolumeId(00000000-0001-7101-8101-010101010101), writable:
 fd 7: Listener { socket: Qmp }
 fd 8: Listener { socket: Events }
 fd 9: Listener { socket: Serial }
-LaunchLimits { memory_max: MiB(2576), tasks_max: 258, nofile: 4096, cpu_weight: 100 }
+VmmLimits { memory_max: MiB(2576), tasks_max: 258, nofile: 4096 }
 AbiPin { backend: "qemu", machine: MachineType("pc-q35-11.1"), platform_rev: 1, digest: Blake3(362da5a244a7f58eec2fb5fbdc3f1ad9d8c4cc7d6bc7c48592627d5b30b833d4) }

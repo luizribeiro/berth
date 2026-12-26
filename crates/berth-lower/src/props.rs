@@ -33,6 +33,7 @@ pub fn context(spec: &ResolvedVmSpec) -> LaunchContext {
         generation: spec.generation,
         runtime: RuntimeId::of(b"bundle"),
         graceful: Millis(60_000),
+        cpu_weight: 100,
     }
 }
 
@@ -43,6 +44,7 @@ pub fn host(arch: Arch) -> HostFacts {
         kvm: true,
         virtual_machine: Some(false),
         nesting: true,
+        weighs_cpus: true,
         cpu: CpuFacts {
             vendor: "GenuineIntel".into(),
             name: "Test".into(),

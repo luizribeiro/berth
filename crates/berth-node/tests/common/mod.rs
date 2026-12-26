@@ -851,7 +851,7 @@ struct RawVm(Value);
 
 impl Record for RawVm {
     const KIND: &'static str = "vm";
-    const SCHEMA: u16 = 8;
+    const SCHEMA: u16 = 9;
 
     fn key(&self) -> String {
         self.0["id"].as_str().unwrap().to_owned()
@@ -864,7 +864,7 @@ struct RawOperation(Value);
 
 impl Record for RawOperation {
     const KIND: &'static str = "operation";
-    const SCHEMA: u16 = 7;
+    const SCHEMA: u16 = 8;
 
     fn key(&self) -> String {
         self.0["operation"]["id"].as_str().unwrap().to_owned()

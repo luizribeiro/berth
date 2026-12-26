@@ -118,6 +118,7 @@ impl Host {
             kvm: raw.kvm,
             virtual_machine: raw.virtual_machine,
             nesting: raw.nesting,
+            weighs_cpus: raw.weighs_cpus,
             cpu: CpuFacts {
                 vendor: raw.cpu_vendor,
                 name: raw.cpu_name,

@@ -435,6 +435,35 @@ async fn a_changed_stop_time_reaches_the_host_without_a_restart() {
     assert_eq!(last, Some(Millis(600_000)));
 }
 
+/// The weights that the host was told, the latest one last.
+fn weights(world: &World) -> Vec<u16> {
+    let requests = world.host.fake.requests().into_iter();
+    let weights = requests.filter_map(|request| match request {
+        HostRequest::Core(CoreRequest::Apply { launch, .. }) => Some(launch.limits.cpu_weight),
+        _ => None,
+    });
+    weights.collect()
+}
+
+#[tokio::test]
+async fn a_changed_weight_reaches_the_host_without_a_restart() {
+    let world = World::new();
+    let node = world.boot().await;
+    let vm = id(&node.create("web", json!({})).await);
+    let change = async |weight: Value| {
+        let change = json!({ "cpu": { "weight": weight } });
+        let changed = node.patch(vm, change, WriteOptions::default()).await;
+        let changed = changed.unwrap().object;
+        assert_eq!(changed.status.pending_restart, Vec::<String>::new());
+        assert_eq!(changed.status.conditions, []);
+        changed.spec.cpu.weight
+    };
+    assert_eq!(change(json!(400)).await, Some(400));
+    assert_eq!(change(json!(50)).await, Some(50));
+    assert_eq!(change(Value::Null).await, Some(100));
+    assert_eq!(weights(&world), [100, 400, 50, 100]);
+}
+
 #[tokio::test]
 async fn a_disk_keeps_its_data_and_a_vm_its_class() {
     let world = World::new();
@@ -1954,6 +1983,10 @@ async fn a_new_stop_time_leaves_a_vm_that_only_its_host_can_start_to_that() {
         assert!(changed.unwrap().changed);
         assert!(world.host.starts_with_host(vm));
     }
+    // Whoever hears that a weight is set believes that the host has it.
+    let weight = json!({ "cpu": { "weight": 200 } });
+    let refused = node.patch(vm, weight, WriteOptions::default()).await;
+    assert_eq!(refused.unwrap_err().fields[0].path, "cpu.weight");
     assert_eq!(launches(&world).len(), 1);
     node.power(vm, PowerVerb::Stop).await;
     let requests = world.host.fake.requests();

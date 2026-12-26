@@ -14,7 +14,7 @@ use crate::{
 };
 
 /// Nothing in a VM needs these. Only an owner who insists on them asks.
-const NEVER_NEEDED: [Cap; 2] = [Cap::DirectKernel, Cap::GuestPanicEvent];
+const NEVER_NEEDED: [Cap; 3] = [Cap::DirectKernel, Cap::CpuWeight, Cap::GuestPanicEvent];
 
 pub fn is_proven_or_refused<B: Bench>(cap: Cap, cases: &[Case]) -> anyhow::Result<Completion> {
     let offer = offer::<B>()?;

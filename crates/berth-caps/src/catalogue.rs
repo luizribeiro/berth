@@ -118,6 +118,10 @@ caps! {
         instead Some("set cpu.nested to true if you trust the guest with that");
     Nested => "cpu.nested" [], "The guest can run VMs of its own.",
         lacks "cannot let a guest run VMs of its own", instead Some("leave out cpu.nested");
+    CpuWeight => "cpu.weight" [],
+        "A VM gets the part of busy CPUs that its weight gives it.",
+        lacks "cannot give a VM more or less of busy CPUs than others",
+        instead Some("give a VM that must not wait fewer neighbours, or a node of its own");
     AcpiShutdown => "stop.acpi" [], "The ACPI power button asks the guest to shut down.",
         lacks "cannot press the power button of a guest",
         instead Some("shut the guest down from inside, or force it, which is like pulling the plug");

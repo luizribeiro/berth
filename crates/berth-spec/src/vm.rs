@@ -160,6 +160,12 @@ pub struct CpuSpec {
     /// reach much more of the host's kernel.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub nested: Option<bool>,
+    /// How much of the CPUs the VM gets beside the others on its node when they are all busy. One with
+    /// 200 gets twice as much as one with 100, which is what a VM has when absent. An idle CPU is for
+    /// whoever wants it, whatever its weight is. A change counts at once.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 1, max = 10_000))]
+    pub weight: Option<u16>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

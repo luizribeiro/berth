@@ -210,10 +210,16 @@ impl Bench for QemuBench {
     type T = QemuTranslate;
     type W = Process;
 
-    const SHOWN_ELSEWHERE: &'static [(Cap, &'static str)] = &[(
-        Cap::VsockChannel,
-        "`just e2e console` has a guest with a driver",
-    )];
+    const SHOWN_ELSEWHERE: &'static [(Cap, &'static str)] = &[
+        (
+            Cap::VsockChannel,
+            "`just e2e console` has a guest with a driver",
+        ),
+        (
+            Cap::CpuWeight,
+            "`just e2e cpu_weight` has units of systemd, and guests that need all of a CPU",
+        ),
+    ];
 
     fn facts() -> anyhow::Result<PlatformFacts<QemuFacts>> {
         Host::new()?.facts()

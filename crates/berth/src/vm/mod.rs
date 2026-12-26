@@ -453,6 +453,8 @@ fn lines(vm: &Vm) -> Vec<(&'static str, String)> {
     let mut add = |name, value: Option<String>| lines.extend(value.map(|value| (name, value)));
     let vcpus = spec.cpu.vcpus.map(|vcpus| vcpus.to_string());
     add("vcpus", from("cpu.vcpus", vcpus));
+    let weight = spec.cpu.weight.map(|weight| weight.to_string());
+    add("cpu weight", from("cpu.weight", weight));
     add("cpu type", from("cpu.model", cpu_type(vm)));
     add(
         "VMs inside",

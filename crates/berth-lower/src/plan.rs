@@ -4,7 +4,7 @@ use berth_privd_proto::{
     NetProcess, RenderedLaunch, SocketFile,
 };
 use berth_spec::{AbiPin, GuestAbi};
-use berth_types::{Blake3, Epoch, Generation, Incarnation, Millis, RuntimeId, VmId};
+use berth_types::{Blake3, Epoch, Generation, Incarnation, MiB, Millis, RuntimeId, VmId};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 use crate::{Lower, ReadError};
@@ -30,10 +30,18 @@ pub struct LaunchPlan<N> {
     pub resources: Vec<LaunchResource>,
     pub sidecars: Vec<LaunchProcess>,
     pub net: Option<NetProcess>,
-    pub limits: LaunchLimits,
+    pub limits: VmmLimits,
     pub stop: StopHints,
     pub abi: GuestAbi,
     pub bringup_timeout: Millis,
+}
+
+/// What the VMM and its sidecars may use. More is a sign that something is wrong with them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VmmLimits {
+    pub memory_max: MiB,
+    pub tasks_max: u32,
+    pub nofile: u32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -50,6 +58,8 @@ pub struct LaunchContext {
     pub runtime: RuntimeId,
     /// How long the guest may take to shut down.
     pub graceful: Millis,
+    /// The part of the VM in busy CPUs. The host's service manager sees to it, whatever the VMM is.
+    pub cpu_weight: u16,
 }
 
 impl<N: NativePlan> LaunchPlan<N> {
@@ -65,7 +75,12 @@ impl<N: NativePlan> LaunchPlan<N> {
             sidecars: self.sidecars.clone(),
             net: self.net.clone(),
             resources: self.resources.clone(),
-            limits: self.limits,
+            limits: LaunchLimits {
+                memory_max: self.limits.memory_max,
+                tasks_max: self.limits.tasks_max,
+                nofile: self.limits.nofile,
+                cpu_weight: context.cpu_weight,
+            },
             bringup_timeout: self.bringup_timeout,
             stop: LaunchStop {
                 acpi: self.native.caps().contains(&Cap::AcpiShutdown),

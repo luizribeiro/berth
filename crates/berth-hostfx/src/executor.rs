@@ -10,7 +10,7 @@ use crate::{
     Bundle, Env, HostError, Paths, Systemctl, UnitKind, UnitManager,
     accounts::{self, Ownership, me},
     facts, files, records,
-    render::{drop_in, loosen, relay_unit, remove_vm_units},
+    render::{drop_ins, loosen, relay_unit, remove_vm_units},
     runtimes,
     shutdown::{self, MAX_SHUTDOWN},
     storage,
@@ -101,7 +101,7 @@ impl<U: UnitManager> Executor<U> {
     fn core(&self, request: CoreRequest) -> HostResult {
         match request {
             CoreRequest::Hello { proto } => self.hello(proto),
-            CoreRequest::Facts => Ok(HostReply::Facts(facts::gather(&self.bundle)?)),
+            CoreRequest::Facts => Ok(HostReply::Facts(facts::gather(&self.bundle, &self.units)?)),
             CoreRequest::AllocateUid { vm } => {
                 accounts::allocate(&self.paths, &self.ownership, &vm)?
                     .map(HostReply::Uid)
@@ -312,33 +312,35 @@ impl<U: UnitManager> Executor<U> {
 
     /// Exists while systemd may not have read the limits, also when a crash came between.
     fn unread_file(&self, vm: &VmId) -> PathBuf {
-        self.drop_in_directory(vm).join("unread")
+        self.drop_in_directory(UnitKind::Vmm, vm).join("unread")
     }
 
-    fn drop_in_directory(&self, vm: &VmId) -> PathBuf {
-        let unit = UnitKind::Vmm.name(&self.paths, vm);
+    fn drop_in_directory(&self, kind: UnitKind, vm: &VmId) -> PathBuf {
+        let unit = kind.name(&self.paths, vm);
         self.paths.units().join(format!("{unit}.d"))
     }
 
     /// Whether systemd has to read it.
     fn write_drop_in(&self, launch: &RenderedLaunch) -> Result<bool, HostError> {
-        let directory = self.drop_in_directory(&launch.vm);
-        std::fs::create_dir_all(&directory).map_err(|source| HostError::Io {
-            context: format!("creating {}", directory.display()),
-            source,
-        })?;
-        let (path, mut text) = (directory.join("berth.conf"), drop_in(launch));
         let unread = self.unread_file(&launch.vm);
-        let current = files::read_text(&path)?;
-        if let Some(current) = current.as_ref().filter(|current| **current != text)
-            && !self.is_down(&launch.vm)?
-        {
-            // systemd applies them to what runs already, which may need what it was started with.
-            text = loosen(current, &text);
-        }
-        if current.as_ref() != Some(&text) {
-            files::write_atomic(&unread, b"", 0o644)?;
-            files::write_atomic(&path, text.as_bytes(), 0o644)?;
+        for (kind, mut text) in drop_ins(launch) {
+            let directory = self.drop_in_directory(kind, &launch.vm);
+            std::fs::create_dir_all(&directory).map_err(|source| HostError::Io {
+                context: format!("creating {}", directory.display()),
+                source,
+            })?;
+            let path = directory.join("berth.conf");
+            let current = files::read_text(&path)?;
+            if let Some(current) = current.as_ref().filter(|current| **current != text)
+                && !self.is_down(&launch.vm)?
+            {
+                // systemd applies them to what runs already, which may need what it was started with.
+                text = loosen(current, &text);
+            }
+            if current.as_ref() != Some(&text) {
+                files::write_atomic(&unread, b"", 0o644)?;
+                files::write_atomic(&path, text.as_bytes(), 0o644)?;
+            }
         }
         Ok(unread.exists())
     }
@@ -554,9 +556,11 @@ impl<U: UnitManager> Executor<U> {
             ));
         }
         self.reset_failed(vm)?;
-        let drop_in = self.drop_in_directory(vm);
-        if drop_in.exists() {
-            files::remove_tree(&drop_in)?;
+        let drop_ins = UnitKind::ALL.map(|kind| self.drop_in_directory(kind, vm));
+        if drop_ins.iter().any(|drop_in| drop_in.exists()) {
+            for drop_in in &drop_ins {
+                files::remove_tree(drop_in)?;
+            }
             self.units.reload()?;
         }
         files::remove_tree(&self.paths.vm_runtime(vm))?;

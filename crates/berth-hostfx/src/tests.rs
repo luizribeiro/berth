@@ -1657,27 +1657,34 @@ fn a_new_generation_takes_nothing_from_the_vm_that_runs() {
     let launch = |generation, memory, graceful| {
         let mut launch = host.launch(1, generation);
         launch.limits.memory_max = MiB(memory);
+        // With less of the CPUs it only gets slower.
+        launch.limits.cpu_weight = u16::try_from(memory).unwrap();
         launch.stop.graceful = Millis(graceful);
         host.apply(launch)
     };
     let unit = UnitKind::Vmm.name(host.paths(), &vm(1));
-    let limits = host.paths().units().join(format!("{unit}.d/berth.conf"));
-    let is_limited = |memory: &str, stop: &str| {
-        let text = std::fs::read_to_string(&limits).unwrap();
-        let has = |line: &str| text.lines().any(|found| found == line);
-        has(&format!("MemoryMax={memory}")) && has(&format!("TimeoutStopSec={stop}"))
+    let is_limited = |memory: &str, stop: &str, weight: &str| {
+        let has = |kind: UnitKind, line: String| {
+            let unit = kind.name(host.paths(), &vm(1));
+            let limits = host.paths().units().join(format!("{unit}.d/berth.conf"));
+            let text = std::fs::read_to_string(limits).unwrap();
+            text.lines().any(|found| found == line)
+        };
+        has(UnitKind::Vmm, format!("MemoryMax={memory}"))
+            && has(UnitKind::Vmm, format!("TimeoutStopSec={stop}"))
+            && UnitKind::ALL.map(|kind| has(kind, format!("CPUWeight={weight}"))) == [true; 3]
     };
     host.ok(launch(1, 4096, 5_000));
     host.ok(host.unit(1, UnitVerb::Start));
     host.ok(launch(2, 512, 90_000));
-    assert!(is_limited("4096M", "125"));
+    assert!(is_limited("4096M", "125", "512"));
     host.executor.units().set(&unit, ActiveState::Deactivating);
     host.ok(launch(3, 256, 5_000));
-    assert!(is_limited("4096M", "125"));
+    assert!(is_limited("4096M", "125", "256"));
 
     host.executor.units().set(&unit, ActiveState::Inactive);
     host.ok(host.unit(1, UnitVerb::Start));
-    assert!(is_limited("256M", "40"));
+    assert!(is_limited("256M", "40", "256"));
 }
 
 #[test]

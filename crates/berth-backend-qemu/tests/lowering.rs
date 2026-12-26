@@ -233,6 +233,19 @@ fn a_guest_gets_nesting_only_if_its_spec_says_so() {
 }
 
 #[test]
+fn a_host_that_cannot_weigh_its_vms_says_so() {
+    let mut facts = facts();
+    let weighs = |facts: &PlatformFacts<QemuFacts>| {
+        let offer = QemuLower::declared(facts).offer(facts);
+        offer.has(Cap::CpuWeight)
+    };
+    assert_eq!(weighs(&facts), Ok(()));
+    facts.host.weighs_cpus = false;
+    let why = weighs(&facts).unwrap_err();
+    assert!(why.contains("no control group"), "{why}");
+}
+
+#[test]
 fn nothing_from_a_spec_can_become_an_option() {
     let mut spec = with_disk(bare(), "root", None);
     let slot = spec.disks[0].slot.clone();

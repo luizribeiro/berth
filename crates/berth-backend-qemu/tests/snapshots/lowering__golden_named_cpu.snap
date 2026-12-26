@@ -47,5 +47,5 @@ fd 5: Nvram { volume: VolumeId(00000000-0001-7000-8000-000000000000) }
 fd 6: Listener { socket: Qmp }
 fd 7: Listener { socket: Events }
 fd 8: Listener { socket: Serial }
-LaunchLimits { memory_max: MiB(66368), tasks_max: 272, nofile: 4096, cpu_weight: 100 }
+VmmLimits { memory_max: MiB(66368), tasks_max: 272, nofile: 4096 }
 AbiPin { backend: "qemu", machine: MachineType("pc-q35-11.1"), platform_rev: 1, digest: Blake3(2b8a4a92b65f2772e6d01169d191ff9477e040aaf214ab5e6ddde47dace59db6) }

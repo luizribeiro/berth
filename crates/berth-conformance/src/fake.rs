@@ -69,6 +69,7 @@ impl Bench for FakeBench {
 
     const SHOWN_ELSEWHERE: &'static [(Cap, &'static str)] = &[
         (Cap::VsockChannel, NO_GUEST),
+        (Cap::CpuWeight, NO_GUEST),
         (Cap::ReachInternet, NO_GUEST),
         (Cap::ReachLan, NO_GUEST),
     ];

@@ -340,6 +340,57 @@ async fn a_host_that_lost_something_says_so_before_a_start() {
     node.try_power(vm, PowerVerb::Start, false).await.unwrap();
 }
 
+/// It runs as well without, so nobody is refused who does not insist on it.
+#[tokio::test]
+async fn a_vm_says_when_its_weight_has_no_effect() {
+    let (_world, node) = world_without([Cap::CpuWeight]).await;
+    let weight = json!({ "cpu": { "weight": 200 } });
+    let usual = id(&node.create("usual", json!({})).await);
+    let heavy = id(&node.create("heavy", weight.clone()).await);
+    assert_eq!(node.vm(usual).await.status.conditions, []);
+    let conditions = node.vm(heavy).await.status.conditions;
+    let [condition] = &conditions[..] else {
+        panic!("{conditions:?}");
+    };
+    assert_eq!((&*condition.kind, condition.ok), ("cpuWeight", false));
+    let what = "cannot give a VM more or less of busy CPUs than others on this host";
+    assert!(condition.message.contains(what), "{condition:?}");
+
+    let mut insists = weight;
+    insists["placement"] = json!({ "require": { "capabilities": ["cpu.weight"] } });
+    let reply = node.reserve(node.new_id(), &create("sure", insists)).await;
+    let ReserveReply::Refuse(refusal) = reply.unwrap() else {
+        panic!("somebody who insists on a weight got a VM without it");
+    };
+    assert_eq!(refusal.class, RefusalClass::Unsupported);
+}
+
+/// Its owner would believe that the VM leaves the CPUs to others.
+#[tokio::test]
+async fn a_weight_that_cannot_reach_a_vm_that_runs_is_refused() {
+    let world = World::new();
+    let node = world.boot().await;
+    let vm = id(&node.create("web", a_named_cpu()).await);
+    drop(node);
+    world.host.lack([Cap::CpuModels]);
+    let node = world.boot().await;
+    let weight = json!({ "cpu": { "weight": 25 } });
+    let memory = json!({ "memory": { "mib": 512 } });
+    let both = json!({ "cpu": { "weight": 25 }, "memory": { "mib": 512 } });
+    let try_patch = async |change| node.patch(vm, change, WriteOptions::default()).await;
+    let refused = async |change| {
+        let refused = try_patch(change).await.unwrap_err();
+        assert_eq!(refused.fields[0].path, "cpu.weight", "{refused:?}");
+    };
+    refused(weight.clone()).await;
+    refused(both).await;
+    try_patch(memory).await.unwrap();
+    refused(weight.clone()).await;
+    node.try_power(vm, PowerVerb::Stop, false).await.unwrap();
+    let changed = try_patch(weight).await.unwrap().object;
+    assert_eq!(changed.spec.cpu.weight, Some(25));
+}
+
 /// Otherwise its owner could neither keep it from starting with the host nor make it smaller.
 #[tokio::test]
 async fn a_vm_that_its_host_cannot_run_any_more_can_be_changed() {

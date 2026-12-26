@@ -22,6 +22,7 @@ use berth_types::{
 use crate::{
     Node, internal,
     operations::no_vm,
+    platform::ForHost,
     records::{AgentSetup, Base, Definition, DiskRow, Made, RunningAs, VmRow, addresses, needs},
 };
 
@@ -31,6 +32,13 @@ pub struct Existing {
     pub id: VolumeId,
     pub size: GiB,
     pub base: Option<Base>,
+}
+
+pub fn for_host(spec: &CompleteSpec) -> ForHost {
+    ForHost {
+        graceful: graceful(spec),
+        cpu_weight: spec.cpu_weight(),
+    }
 }
 
 pub fn graceful(spec: &CompleteSpec) -> Millis {
@@ -114,6 +122,8 @@ impl Definition {
                     vcpus: _,
                     model: _,
                     nested: _,
+                    // For the host, see `ForHost`.
+                    weight: _,
                 },
             memory: MemorySpec { mib: _ },
             nics: _,
@@ -408,7 +418,7 @@ impl Node {
     ) -> Result<AbiPin, Problem> {
         self.cannot_run(definition).into_result()?;
         let spec = definition.resolve(vm, name, self)?;
-        let (_, pin) = self.platform.launch(&spec, graceful(&definition.spec))?;
+        let (_, pin) = self.platform.launch(&spec, for_host(&definition.spec))?;
         let platform = |pin: &AbiPin| (pin.backend.clone(), pin.machine.clone(), pin.platform_rev);
         match before {
             Some(before) if platform(before) != platform(&pin) => Err(abi_changed(before, &pin)),
@@ -439,7 +449,7 @@ impl Node {
 
         let definition = &row.definition;
         let spec = definition.resolve(vm, &row.name, self)?;
-        let (launch, pin) = self.platform.launch(&spec, graceful(row.spec()))?;
+        let (launch, pin) = self.platform.launch(&spec, for_host(row.spec()))?;
         if let Some(before) = definition.abi.as_ref().filter(|before| **before != pin) {
             return Err(abi_changed(before, &pin));
         }

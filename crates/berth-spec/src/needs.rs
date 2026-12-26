@@ -23,6 +23,9 @@ impl CompleteSpec {
                     vcpus: _,
                     model: _,
                     nested: _,
+                    // A VM runs as well where nobody can weigh it, and its status says so. Whoever
+                    // insists on it requires the capability.
+                    weight: _,
                 },
             memory: MemorySpec { mib: _ },
             firmware:

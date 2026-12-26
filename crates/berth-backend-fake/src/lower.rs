@@ -2,8 +2,8 @@ use std::{collections::BTreeMap, fmt::Display, str::FromStr};
 
 use berth_caps::{Cap, CapReport, CapSet, HostFacts, PlatformFacts, Rejections, Unavailability};
 use berth_lower::{
-    Arg, BundleProgram, ControlPlan, HostForward, LaunchLimits, LaunchPlan, LaunchProcess, Lower,
-    LowerInput, NativePlan, NetProcess, ProcessRole, ReadError, SocketFile, StopHints, check,
+    Arg, BundleProgram, ControlPlan, HostForward, LaunchPlan, LaunchProcess, Lower, LowerInput,
+    NativePlan, NetProcess, ProcessRole, ReadError, SocketFile, StopHints, VmmLimits, check,
     resources,
 };
 use berth_spec::{CpuModel, FirmwareAbi, GuestAbi, PciDevice};
@@ -264,11 +264,10 @@ impl Lower for FakeLower {
             ),
             sidecars: Vec::new(),
             net,
-            limits: LaunchLimits {
+            limits: VmmLimits {
                 memory_max: MiB(spec.memory.0 + 512),
                 tasks_max: 256,
                 nofile: 1024,
-                cpu_weight: 100,
             },
             stop: StopHints {
                 quit_grace: Millis(5_000),

@@ -144,8 +144,21 @@ pub fn render_tmpfiles(paths: &Paths) -> Result<String, HostError> {
     Ok(text)
 }
 
-/// What differs from VM to VM. Template units cannot express it.
-pub(crate) fn drop_in(launch: &RenderedLaunch) -> String {
+const WRITTEN_BY: &str = "# Written by berth from the current generation.\n[Service]\n";
+
+/// What differs from VM to VM. Template units cannot express it. That of the VMM is the first.
+pub(crate) fn drop_ins(launch: &RenderedLaunch) -> [(UnitKind, String); 3] {
+    // With less, the network of a heavy VM would wait for a CPU that the VM itself has. With more, a
+    // light VM could take the CPUs of others by what it sends.
+    let beside = format!("{WRITTEN_BY}CPUWeight={}\n", launch.limits.cpu_weight);
+    [
+        (UnitKind::Vmm, of_vmm(launch)),
+        (UnitKind::Proxy, beside.clone()),
+        (UnitKind::Net, beside),
+    ]
+}
+
+fn of_vmm(launch: &RenderedLaunch) -> String {
     let limits = &launch.limits;
     let start = seconds(launch.bringup_timeout.saturating_add(STOP_MARGIN));
     let stop = seconds(
@@ -156,8 +169,7 @@ pub(crate) fn drop_in(launch: &RenderedLaunch) -> String {
             .saturating_add(STOP_MARGIN),
     );
     format!(
-        "# Written by berth from the current generation.\n\
-         [Service]\n\
+        "{WRITTEN_BY}\
          MemoryMax={}M\n\
          TasksMax={}\n\
          LimitNOFILE={}\n\
@@ -168,10 +180,12 @@ pub(crate) fn drop_in(launch: &RenderedLaunch) -> String {
     )
 }
 
-/// `next`, but with every limit at least as large as in `current`.
+/// `next`, but with every limit at least as large as in `current`. The weight is no limit: nothing
+/// fails with a lower one.
 pub(crate) fn loosen(current: &str, next: &str) -> String {
     let limit = |line: &str| {
         let (name, limit) = line.split_once('=')?;
+        let limit = (name != "CPUWeight").then_some(limit)?;
         let limit: u64 = limit.trim_end_matches('M').parse().ok()?;
         Some((name.to_owned(), limit))
     };

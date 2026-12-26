@@ -50,13 +50,20 @@ pub struct Platform {
     backend: Box<dyn Launches>,
 }
 
+/// What a launch file says to the host about a VM, and the VMM never hears.
+#[derive(Clone, Copy, Debug)]
+pub struct ForHost {
+    pub graceful: Millis,
+    pub cpu_weight: u16,
+}
+
 /// A backend together with what it found out about this host.
 trait Launches: Send + Sync {
     fn launch(
         &self,
         spec: &ResolvedVmSpec,
         runtime: RuntimeId,
-        graceful: Millis,
+        for_host: ForHost,
     ) -> Result<(RenderedLaunch, AbiPin), Problem>;
 }
 
@@ -70,7 +77,7 @@ where
         &self,
         spec: &ResolvedVmSpec,
         runtime: RuntimeId,
-        graceful: Millis,
+        for_host: ForHost,
     ) -> Result<(RenderedLaunch, AbiPin), Problem> {
         let facts = &self.0;
         let plan = L::lower(&LowerInput { spec, facts })?;
@@ -78,7 +85,8 @@ where
             vm: spec.vm,
             generation: spec.generation,
             runtime,
-            graceful,
+            graceful: for_host.graceful,
+            cpu_weight: for_host.cpu_weight,
         };
         let launch = plan
             .render(&context)
@@ -217,6 +225,7 @@ impl Platform {
             kvm: raw.kvm,
             virtual_machine: raw.virtual_machine,
             nesting: raw.nesting,
+            weighs_cpus: raw.weighs_cpus,
             cpu: CpuFacts {
                 vendor: raw.cpu_vendor,
                 name: raw.cpu_name,
@@ -260,9 +269,9 @@ impl Platform {
     pub fn launch(
         &self,
         spec: &ResolvedVmSpec,
-        graceful: Millis,
+        for_host: ForHost,
     ) -> Result<(RenderedLaunch, AbiPin), Problem> {
-        self.backend.launch(spec, self.runtime, graceful)
+        self.backend.launch(spec, self.runtime, for_host)
     }
 }
 

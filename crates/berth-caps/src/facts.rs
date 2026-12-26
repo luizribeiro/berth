@@ -61,6 +61,8 @@ pub struct HostFacts {
     pub virtual_machine: Option<bool>,
     /// KVM lets a guest run VMs of its own.
     pub nesting: bool,
+    /// The service manager can give each unit its part of the CPUs.
+    pub weighs_cpus: bool,
     pub cpu: CpuFacts,
     pub memory: MiB,
 }

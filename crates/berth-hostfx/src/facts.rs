@@ -4,9 +4,9 @@ use berth_privd_proto::{BundleProgram, HostFactsRaw};
 use berth_types::{Arch, MiB};
 use rustix::fs::Access;
 
-use crate::{Bundle, HostError, cpu::Cpu, error::Context};
+use crate::{Bundle, HostError, UnitManager, cpu::Cpu, error::Context};
 
-pub(crate) fn gather(bundle: &Bundle) -> Result<HostFactsRaw, HostError> {
+pub(crate) fn gather(bundle: &Bundle, units: &impl UnitManager) -> Result<HostFactsRaw, HostError> {
     let uname = rustix::system::uname();
     let machine = uname.machine().to_string_lossy();
     let arch = match &*machine {
@@ -31,6 +31,7 @@ pub(crate) fn gather(bundle: &Bundle) -> Result<HostFactsRaw, HostError> {
         nesting: NESTED
             .iter()
             .any(|path| read(path).is_ok_and(|value| is_on(&value))),
+        weighs_cpus: units.weighs_cpus(),
         cpu_vendor: cpu.vendor,
         cpu_name: cpu.name,
         cpu_features: cpu.features,

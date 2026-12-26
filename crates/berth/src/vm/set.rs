@@ -82,6 +82,9 @@ impl Set {
         if let Some(nested) = self.cpu.nested() {
             field(spec, &["cpu", "nested"], nested.into())?;
         }
+        if let Some(weight) = self.cpu.cpu_weight {
+            field(spec, &["cpu", "weight"], weight.into())?;
+        }
         if let Some(memory) = self.memory {
             field(spec, &["memory", "mib"], memory.0.into())?;
         }
@@ -364,8 +367,8 @@ mod tests {
             json!({ "cpu": { "model": "host", "nested": false } })
         );
         assert_eq!(
-            patch(&["--nested"]).unwrap(),
-            json!({ "cpu": { "nested": true } })
+            patch(&["--nested", "--cpu-weight", "200"]).unwrap(),
+            json!({ "cpu": { "nested": true, "weight": 200 } })
         );
     }
 

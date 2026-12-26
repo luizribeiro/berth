@@ -135,6 +135,10 @@ pub struct CpuOptions {
         hide_possible_values = true
     )]
     nested: Option<Switch>,
+    /// How much of the CPUs the VM gets beside others while all are busy, from 1 to 10000. One with 200
+    /// gets twice as much as one with 100, which a VM has if nobody says it.
+    #[arg(long, value_name = "WEIGHT")]
+    pub cpu_weight: Option<u16>,
 }
 
 impl CpuOptions {
@@ -286,6 +290,7 @@ impl SpecOptions {
         let mut spec = from_file.unwrap_or_default();
         spec.cpu.vcpus = self.cpus.or(spec.cpu.vcpus);
         spec.cpu.nested = self.cpu.nested().or(spec.cpu.nested);
+        spec.cpu.weight = self.cpu.cpu_weight.or(spec.cpu.weight);
         spec.cpu.model = self.cpu.cpu_type.or(spec.cpu.model);
         spec.memory.mib = self.memory.or(spec.memory.mib);
         spec.run_strategy = self.run_strategy.map(Into::into).or(spec.run_strategy);
@@ -614,6 +619,7 @@ mod tests {
         assert_eq!(nested(&["--nested"]), Some(true));
         assert_eq!(nested(&["--nested", "--memory", "1G"]), Some(true));
         assert_eq!(nested(&["--nested", "off"]), Some(false));
+        assert_eq!(spec(None, &["--cpu-weight", "200"]).cpu.weight, Some(200));
         // Otherwise the name of a VM could be lost here.
         assert!(build(None, &["--nested", "web"]).is_err());
     }

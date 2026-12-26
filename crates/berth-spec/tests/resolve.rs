@@ -73,7 +73,8 @@ fn a_vm_of_which_nobody_says_anything_gets_the_documented_values() {
     );
     assert!(vm.spec.protected() && !vm.spec.nested());
     assert!(vm.spec.installs_agent());
-    assert_eq!(vm.origins.len(), 12);
+    assert_eq!(vm.spec.cpu_weight(), 100);
+    assert_eq!(vm.origins.len(), 13);
 }
 
 #[test]
