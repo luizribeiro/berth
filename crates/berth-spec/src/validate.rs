@@ -24,7 +24,7 @@ pub const MAX_SSH_KEYS: usize = 64;
 pub const MAX_CLOUD_INIT_TEXT: usize = 64 << 10;
 /// A hundred years, so that the end is a time that every program can show.
 pub const MAX_TTL_SECONDS: u64 = 100 * 366 * 24 * 60 * 60;
-const MIN_MEMORY: MiB = MiB(128);
+pub(crate) const MIN_MEMORY: MiB = MiB(128);
 const MAX_MEMORY: MiB = MiB(16 << 20);
 const MAX_DISK: GiB = GiB(64 << 10);
 
@@ -40,6 +40,8 @@ pub mod code {
     pub const CONFLICT: &str = "conflict";
     /// Valid, but this release cannot do it.
     pub const UNSUPPORTED: &str = "unsupported";
+    /// Valid, but more than the fleet, the project or the node allows.
+    pub const OVER_LIMIT: &str = "over_limit";
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

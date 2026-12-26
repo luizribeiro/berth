@@ -26,6 +26,6 @@ pub use net::{Mac, PciAddr, Protocol};
 pub use platform::{Arch, Autostart, DeviceSlot, ImageFormat, MachineType, SemVer};
 pub use settings::{
     CutBy, FieldOrigin, MAX_GRACEFUL_SECONDS, MAX_SHUTDOWN_SECONDS, OnExpire, Origins, Reach,
-    SHUTDOWN_SECONDS, SettingOrigin, StopDefaults, VmDefaults,
+    SHUTDOWN_SECONDS, SettingLimits, SettingOrigin, StopDefaults, VmDefaults, VmLimits,
 };
-pub use units::{Epoch, Generation, GiB, MiB, Millis, UnixMillis};
+pub use units::{Epoch, Generation, GiB, MiB, Millis, UnixMillis, time_text};

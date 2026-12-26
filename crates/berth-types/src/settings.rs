@@ -4,6 +4,8 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::{GiB, MiB};
+
 /// The longest that a guest may take to shut down, whoever asks for it and in whatever way.
 pub const MAX_GRACEFUL_SECONDS: u32 = 60 * 60;
 
@@ -18,6 +20,8 @@ crate::keyed_enum!(
     /// that has a value decides, in the order of the variants.
     SettingOrigin {
         Project => "project",
+        Node => "node",
+        Fleet => "fleet",
         BuiltIn => "builtIn",
         Unknown => "unknown",
     } else Unknown
@@ -28,9 +32,25 @@ crate::keyed_enum!(
     CutBy {
         /// The grant of the guest that asked.
         Grant => "grant",
+        /// The limits that the fleet has for the project.
+        Project => "project",
+        /// The file of the node, which only its root can change.
+        Node => "node",
+        Fleet => "fleet",
         Unknown => "unknown",
     } else Unknown
 );
+
+impl From<SettingOrigin> for CutBy {
+    fn from(level: SettingOrigin) -> Self {
+        match level {
+            SettingOrigin::Project => Self::Project,
+            SettingOrigin::Node => Self::Node,
+            SettingOrigin::Fleet => Self::Fleet,
+            SettingOrigin::BuiltIn | SettingOrigin::Unknown => Self::Unknown,
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -75,6 +95,44 @@ impl StopDefaults {
 }
 
 impl VmDefaults {
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// What nobody may go beyond, administrators included. What is absent has no limit.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase", deny_unknown_fields, default)]
+pub struct SettingLimits {
+    #[serde(skip_serializing_if = "VmLimits::is_empty")]
+    pub vm: VmLimits,
+}
+
+/// The most that one VM may have.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase", deny_unknown_fields, default)]
+pub struct VmLimits {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub vcpus: Option<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub memory_mib: Option<MiB>,
+    /// For all disks of the VM together, volumes included.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub disk_gib: Option<GiB>,
+    /// Counted from when the VM is made. With this, every new VM needs an end.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ttl_seconds: Option<u64>,
+}
+
+impl SettingLimits {
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+impl VmLimits {
     pub fn is_empty(&self) -> bool {
         *self == Self::default()
     }
@@ -136,6 +194,14 @@ mod tests {
         let set: VmDefaults = serde_json::from_str(text).unwrap();
         assert_eq!(set.stop.graceful_timeout_seconds, Some(600));
         assert_eq!(serde_json::to_string(&set).unwrap(), text);
+
+        assert_eq!(
+            serde_json::to_string(&SettingLimits::default()).unwrap(),
+            "{}"
+        );
+        let text = r#"{"vm":{"vcpus":4,"memoryMib":8192,"diskGib":100,"ttlSeconds":86400}}"#;
+        let set: SettingLimits = serde_json::from_str(text).unwrap();
+        assert_eq!(serde_json::to_string(&set).unwrap(), text);
     }
 
     #[test]
@@ -143,5 +209,6 @@ mod tests {
         assert!(serde_json::from_str::<VmDefaults>(r#"{"stop":{"cause":"x"}}"#).is_err());
         assert!(serde_json::from_str::<VmDefaults>(r#"{"agent":{}}"#).is_err());
         assert!(serde_json::from_str::<OnExpire>(r#""archive""#).is_err());
+        assert!(serde_json::from_str::<SettingLimits>(r#"{"vm":{"gpus":1}}"#).is_err());
     }
 }

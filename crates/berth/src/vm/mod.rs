@@ -422,12 +422,17 @@ fn with_origin(vm: &Vm, path: &str, value: String) -> String {
     let whose = match (origin.from, &vm.metadata.project) {
         (SettingOrigin::Project, Some(project)) => format!("default of project {project}"),
         (SettingOrigin::Project, None) => "default of its project".to_owned(),
+        (SettingOrigin::Node, _) => format!("default of node {}", vm.status.node.name),
+        (SettingOrigin::Fleet, _) => "default of the fleet".to_owned(),
         (SettingOrigin::BuiltIn, _) => "default of berth".to_owned(),
         // A newer node knows more places.
         (SettingOrigin::Unknown, _) => "default".to_owned(),
     };
     let cut = match origin.cut_by {
         Some(CutBy::Grant) => ", cut to what the grant allows",
+        Some(CutBy::Project) => ", cut to the limit that the fleet has for the project",
+        Some(CutBy::Node) => ", cut to the limit of the node",
+        Some(CutBy::Fleet) => ", cut to the limit of the fleet",
         Some(CutBy::Unknown) => ", cut to what is allowed",
         None => "",
     };

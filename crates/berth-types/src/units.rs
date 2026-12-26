@@ -52,6 +52,15 @@ impl UnixMillis {
     }
 }
 
+/// A time as people write it for berth, such as `90m` or `7d`.
+pub fn time_text(seconds: u64) -> String {
+    let units = [(24 * 60 * 60, "d"), (60 * 60, "h"), (60, "m")];
+    let is_whole = |unit: u64| seconds >= unit && seconds.is_multiple_of(unit);
+    let unit = units.into_iter().find(|(unit, _)| is_whole(*unit));
+    let (unit, letter) = unit.unwrap_or((1, "s"));
+    format!("{}{letter}", seconds / unit)
+}
+
 impl MiB {
     pub const fn checked_bytes(self) -> Option<u64> {
         self.0.checked_mul(1 << 20)
@@ -61,5 +70,26 @@ impl MiB {
 impl GiB {
     pub const fn checked_bytes(self) -> Option<u64> {
         self.0.checked_mul(1 << 30)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_time_has_the_largest_unit_that_fits() {
+        for (seconds, text) in [
+            (0, "0s"),
+            (59, "59s"),
+            (60, "1m"),
+            (90, "90s"),
+            (5400, "90m"),
+            (3600, "1h"),
+            (90_000, "25h"),
+            (604_800, "7d"),
+        ] {
+            assert_eq!(time_text(seconds), text);
+        }
     }
 }

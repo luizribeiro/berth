@@ -1,0 +1,135 @@
+//! What nobody may go beyond, whoever asks. All levels hold at once, so the strictest one counts.
+
+use berth_types::{GiB, MiB, SettingLimits, SettingOrigin, VmLimits, time_text};
+
+use crate::{CompleteSpec, FieldError, Issues, Level, MIN_MEMORY, code, path};
+
+/// How much a VM has of what can have a limit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct VmSize {
+    pub vcpus: u16,
+    pub memory: MiB,
+    /// All disks together. `None` if nobody knows it yet, and then no limit is compared with it.
+    pub disk: Option<GiB>,
+    /// `None` for a VM without an end.
+    pub ttl_seconds: Option<u64>,
+}
+
+impl VmSize {
+    pub fn of(spec: &CompleteSpec, disk: Option<GiB>) -> Self {
+        Self {
+            vcpus: spec.vcpus(),
+            memory: spec.memory(),
+            disk,
+            ttl_seconds: spec.ttl_seconds,
+        }
+    }
+}
+
+/// The smallest of what the levels allow, and who says it.
+pub fn strictest<T: Ord + Copy>(
+    levels: &[Level<'_>],
+    of: impl Fn(&VmLimits) -> Option<T>,
+) -> Option<(SettingOrigin, T)> {
+    let set = levels.iter();
+    let set = set.filter_map(|level| Some((level.origin, of(&level.limits.vm)?)));
+    set.min_by_key(|(_, most)| *most)
+}
+
+/// Whose limits they are, in the words for whoever is refused. The fleet sets those of a project, so
+/// whoever looks for them in the project finds nothing.
+pub fn limits_of(by: SettingOrigin) -> String {
+    match by {
+        SettingOrigin::Project => "the limits that the fleet has for the project".to_owned(),
+        by => format!("the limits of the {by}"),
+    }
+}
+
+/// Everything of the VM that is more than a limit allows.
+pub fn over_limit(size: &VmSize, levels: &[Level<'_>]) -> Vec<FieldError> {
+    grown_over_limit(None, size, levels)
+}
+
+/// The same without what was there `before`. A limit that came after the VM takes nothing from it,
+/// and only keeps it from getting more.
+pub fn grown_over_limit(
+    before: Option<&VmSize>,
+    after: &VmSize,
+    levels: &[Level<'_>],
+) -> Vec<FieldError> {
+    let VmSize {
+        vcpus,
+        memory,
+        disk,
+        ttl_seconds,
+    } = *after;
+    let mut errors = Vec::new();
+    let mut add = |path: &str, by: SettingOrigin, allow: String| {
+        errors.push(FieldError {
+            path: path.to_owned(),
+            code: code::OVER_LIMIT.to_owned(),
+            message: format!("{} allow {allow}", limits_of(by)),
+        });
+    };
+    if let Some((by, most)) = strictest(levels, |limits| limits.vcpus)
+        && vcpus > most
+        && before.is_none_or(|before| vcpus > before.vcpus)
+    {
+        add(path::VCPUS, by, format!("at most {most} for one VM"));
+    }
+    if let Some((by, most)) = strictest(levels, |limits| limits.memory_mib)
+        && memory > most
+        && before.is_none_or(|before| memory > before.memory)
+    {
+        add(path::MEMORY, by, format!("at most {most} MiB for one VM"));
+    }
+    if let Some((by, most)) = strictest(levels, |limits| limits.disk_gib)
+        && let Some(disk) = disk
+        && disk > most
+        && (before.and_then(|before| before.disk)).is_none_or(|before| disk > before)
+    {
+        let allow = format!("at most {most} GiB for the disks of one VM together, and not {disk}");
+        add(path::DISKS, by, allow);
+    }
+    let lifetime = |ttl: Option<u64>| ttl.unwrap_or(u64::MAX);
+    if let Some((by, most)) = strictest(levels, |limits| limits.ttl_seconds)
+        && lifetime(ttl_seconds) > most
+        && before.is_none_or(|before| lifetime(ttl_seconds) > lifetime(before.ttl_seconds))
+    {
+        let most = format!("at most {} for one VM", time_text(most));
+        let allow = if ttl_seconds.is_some() {
+            most
+        } else {
+            format!("no VM without an end, and {most}")
+        };
+        add(path::TTL_SECONDS, by, allow);
+    }
+    errors
+}
+
+/// Refuses limits under which there could be no VM at all. Whoever wants that takes away the right
+/// to create VMs.
+pub fn validate_limits(limits: &SettingLimits) -> Result<(), Vec<FieldError>> {
+    let SettingLimits {
+        vm:
+            VmLimits {
+                vcpus,
+                memory_mib,
+                disk_gib,
+                ttl_seconds,
+            },
+    } = limits;
+    let mut issues = Issues::default();
+    for (path, most, least) in [
+        ("vm.vcpus", vcpus.map(u64::from), 1),
+        ("vm.memoryMib", memory_mib.map(|most| most.0), MIN_MEMORY.0),
+        ("vm.diskGib", disk_gib.map(|most| most.0), 1),
+        ("vm.ttlSeconds", *ttl_seconds, 1),
+    ] {
+        if most.is_some_and(|most| most < least) {
+            let message = format!("must be at least {least}");
+            issues.add(path, code::OUT_OF_RANGE, message);
+        }
+    }
+    issues.finish()
+}

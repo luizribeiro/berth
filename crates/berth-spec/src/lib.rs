@@ -2,6 +2,7 @@
 
 mod abi;
 mod cpu;
+mod limits;
 mod merge;
 mod needs;
 mod placement;
@@ -13,8 +14,10 @@ mod vm;
 pub use abi::{AbiPin, FirmwareAbi, GuestAbi, PciDevice};
 pub use berth_auth::DelegateSpec;
 pub use cpu::{CpuModel, CpuModelName};
+pub use limits::{VmSize, grown_over_limit, limits_of, over_limit, strictest, validate_limits};
 pub use merge::merge;
 pub use placement::{PlacementPrefer, PlacementRequire, PlacementSpec, PlacementTarget, Strategy};
+use resolve::path;
 pub use resolve::{
     Asker, CompleteSpec, Completed, Level, SpecChange, built_in, drop_unusable, resolve, rewrite,
     validate_defaults,
@@ -23,8 +26,8 @@ pub use resolved::{
     GuestIdentity, ResolvedDisk, ResolvedForward, ResolvedNic, ResolvedVmSpec, SEED_SERIAL, mint,
     mint_copy,
 };
-use validate::canonical_json;
 pub use validate::{FieldError, Issues, MAX_TTL_SECONDS, code, spec_hash, validate};
+use validate::{MIN_MEMORY, canonical_json};
 pub use vm::{
     AutostartSpec, CloudInitSpec, CpuSpec, DiskSource, DiskSpec, FirmwareKind, FirmwareSpec,
     ImageRef, MemorySpec, NicSpec, PortForward, RunStrategy, StopSpec, VmPhase, VmSpec,

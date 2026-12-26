@@ -2,10 +2,11 @@
 
 use berth_spec::{
     Asker, CompleteSpec, Completed, FieldError, Level, PlacementSpec, RunStrategy, SpecChange,
-    VmSpec, merge, validate,
+    VmSize, VmSpec, code, grown_over_limit, merge, over_limit, validate, validate_limits,
 };
 use berth_types::{
-    Autostart, CutBy, FieldOrigin, MiB, Name, OnExpire, Reach, SettingOrigin, VmDefaults,
+    Autostart, CutBy, FieldOrigin, GiB, MiB, Name, OnExpire, Reach, SettingLimits, SettingOrigin,
+    VmDefaults, VmLimits,
 };
 use proptest::prelude::*;
 use serde_json::{Value, json};
@@ -19,10 +20,7 @@ fn stops_after(seconds: u32) -> VmDefaults {
 }
 
 fn project(defaults: &VmDefaults) -> [Level<'_>; 1] {
-    [Level {
-        origin: SettingOrigin::Project,
-        defaults,
-    }]
+    [Level::new(SettingOrigin::Project, Some(defaults), None)]
 }
 
 fn resolve(asked: &VmSpec, levels: &[Level<'_>]) -> Result<Completed, Vec<FieldError>> {
@@ -82,18 +80,156 @@ fn the_first_level_that_has_a_value_decides() {
     let resolve = |spec: Value, first| {
         let levels = [
             (SettingOrigin::Project, first),
-            (SettingOrigin::Unknown, &short),
+            (SettingOrigin::Fleet, &short),
         ];
-        let levels = levels.map(|(origin, defaults)| Level { origin, defaults });
+        let levels = levels.map(|(origin, defaults)| Level::new(origin, Some(defaults), None));
         let vm = resolve(&parse(spec), &levels).unwrap();
         (vm.spec.graceful_timeout_seconds(), from(&vm, GRACEFUL))
     };
     let expected = (600, Some(SettingOrigin::Project));
     assert_eq!(resolve(json!({}), &long), expected);
-    let expected = (60, Some(SettingOrigin::Unknown));
+    let expected = (60, Some(SettingOrigin::Fleet));
     assert_eq!(resolve(json!({}), &nothing), expected);
     let own = json!({ "stop": { "gracefulTimeoutSeconds": 5 } });
     assert_eq!(resolve(own, &long), (5, None));
+}
+
+fn limits_of(vm: Value) -> SettingLimits {
+    serde_json::from_value(json!({ "vm": vm })).unwrap()
+}
+
+/// What is refused and by which level, in the words for the person who asked.
+fn refused(result: Result<Completed, Vec<FieldError>>) -> Vec<String> {
+    let errors = result.unwrap_err();
+    errors.iter().map(ToString::to_string).collect()
+}
+
+#[test]
+fn the_strictest_limit_counts_for_what_somebody_says() {
+    let of_project = limits_of(json!({ "vcpus": 4, "memoryMib": 8192, "diskGib": 30 }));
+    let of_node = limits_of(json!({ "vcpus": 8, "memoryMib": 1024 }));
+    let of_fleet = limits_of(json!({ "vcpus": 6, "diskGib": 20, "ttlSeconds": 3600 }));
+    let levels = [
+        Level::new(SettingOrigin::Project, None, Some(&of_project)),
+        Level::new(SettingOrigin::Node, None, Some(&of_node)),
+        Level::new(SettingOrigin::Fleet, None, Some(&of_fleet)),
+    ];
+    let disk = |size| json!({ "source": "blank", "size": size });
+    let fits = json!({
+        "cpu": { "vcpus": 4 },
+        "memory": { "mib": 1024 },
+        "disks": { "root": disk(10), "data": disk(10) },
+        "ttlSeconds": 3600,
+    });
+    let vm = resolve(&parse(fits), &levels).unwrap();
+    assert!(vm.origins.values().all(|origin| origin.cut_by.is_none()));
+
+    let large = json!({
+        "cpu": { "vcpus": 5 },
+        "memory": { "mib": 1025 },
+        "disks": { "root": disk(10), "data": disk(11) },
+    });
+    assert_eq!(
+        refused(resolve(&parse(large), &levels)),
+        [
+            "cpu.vcpus: the limits that the fleet has for the project allow at most 4 for one VM",
+            "memory.mib: the limits of the node allow at most 1024 MiB for one VM",
+            "disks: the limits of the fleet allow at most 20 GiB for the disks of one VM together, \
+             and not 21",
+            "ttlSeconds: the limits of the fleet allow no VM without an end, and at most 1h for one VM",
+        ]
+    );
+}
+
+#[test]
+fn a_default_is_cut_to_the_strictest_limit() {
+    let of_project = limits_of(json!({ "memoryMib": 1024, "ttlSeconds": 600 }));
+    let of_fleet = limits_of(json!({ "vcpus": 1, "memoryMib": 1536, "ttlSeconds": 600 }));
+    let levels = [
+        Level::new(SettingOrigin::Project, None, Some(&of_project)),
+        Level::new(SettingOrigin::Fleet, None, Some(&of_fleet)),
+    ];
+    let delete = parse(json!({ "onExpire": "delete" }));
+    let vm = resolve(&delete, &levels).unwrap();
+    assert_eq!((vm.spec.vcpus(), vm.spec.memory()), (1, MiB(1024)));
+    assert_eq!(vm.spec.ttl_seconds, Some(600));
+    let cut = |vm: &Completed, path| {
+        let origin = vm.origins[path];
+        assert_eq!(origin.from, SettingOrigin::BuiltIn);
+        origin.cut_by
+    };
+    assert_eq!(cut(&vm, "cpu.vcpus"), Some(CutBy::Fleet));
+    assert_eq!(cut(&vm, "memory.mib"), Some(CutBy::Project));
+    assert_eq!(cut(&vm, "ttlSeconds"), Some(CutBy::Project));
+
+    let guest = |max_ttl_seconds| {
+        let asker = Asker::Guest {
+            max_ttl_seconds,
+            reach: Reach::All,
+        };
+        let vm = berth_spec::resolve(&delete, asker, &levels).unwrap();
+        (vm.spec.ttl_seconds, cut(&vm, "ttlSeconds"))
+    };
+    assert_eq!(guest(60), (Some(60), Some(CutBy::Grant)));
+    assert_eq!(guest(600), (Some(600), Some(CutBy::Project)));
+}
+
+#[test]
+fn a_limit_that_came_later_only_keeps_a_vm_from_growing() {
+    let spec = json!({ "cpu": { "vcpus": 8 }, "memory": { "mib": 4096 } });
+    let vm = resolve(&parse(spec), &[]).unwrap();
+    let limits = limits_of(json!({ "vcpus": 4, "memoryMib": 1024, "ttlSeconds": 3600 }));
+    let levels = [Level::new(SettingOrigin::Fleet, None, Some(&limits))];
+    let try_patch = |vm: &Completed, patch| rewrite(vm, SpecChange::Patch(&patch), &levels);
+
+    let other = try_patch(&vm, json!({ "runStrategy": "manual" })).unwrap();
+    assert_eq!((other.spec.vcpus(), other.spec.ttl_seconds), (8, None));
+    let less = try_patch(&vm, json!({ "cpu": { "vcpus": 6 }, "ttlSeconds": 7200 })).unwrap();
+    assert_eq!((less.spec.vcpus(), less.spec.ttl_seconds), (6, Some(7200)));
+    for (more, path) in [
+        (json!({ "cpu": { "vcpus": 7 } }), "cpu.vcpus"),
+        (json!({ "memory": { "mib": 4097 } }), "memory.mib"),
+        (json!({ "ttlSeconds": 7201 }), "ttlSeconds"),
+        (json!({ "ttlSeconds": null }), "ttlSeconds"),
+    ] {
+        let errors = try_patch(&less, more).unwrap_err();
+        assert_eq!((&*errors[0].path, errors.len()), (path, 1));
+        assert_eq!(errors[0].code, code::OVER_LIMIT);
+    }
+    // Whoever takes a choice back gets what a new VM gets.
+    let reset = try_patch(&less, json!({ "cpu": null, "memory": null })).unwrap();
+    assert_eq!((reset.spec.vcpus(), reset.spec.memory()), (2, MiB(1024)));
+    assert_eq!(reset.origins["memory.mib"].cut_by, Some(CutBy::Fleet));
+}
+
+#[test]
+fn disks_are_compared_together_once_somebody_knows_them() {
+    let limits = limits_of(json!({ "diskGib": 20 }));
+    let levels = [Level::new(SettingOrigin::Project, None, Some(&limits))];
+    let vm = resolve(&VmSpec::default(), &levels).unwrap();
+    let size = |disk: Option<u64>| VmSize::of(&vm.spec, disk.map(GiB));
+    let grows = |before: Option<u64>, after| {
+        !grown_over_limit(Some(&size(before)), &size(after), &levels).is_empty()
+    };
+    assert!(over_limit(&size(None), &levels).is_empty());
+    assert!(over_limit(&size(Some(20)), &levels).is_empty());
+    assert_eq!(over_limit(&size(Some(21)), &levels)[0].path, "disks");
+    assert!(!grows(Some(40), Some(40)) && !grows(Some(40), Some(30)));
+    assert!(grows(Some(40), Some(41)) && grows(Some(10), Some(21)) && grows(None, Some(21)));
+}
+
+#[test]
+fn limits_leave_room_for_a_vm() {
+    let least = json!({ "vcpus": 1, "memoryMib": 128, "diskGib": 1, "ttlSeconds": 1 });
+    validate_limits(&limits_of(least)).unwrap();
+    validate_limits(&SettingLimits::default()).unwrap();
+    let nothing = json!({ "vcpus": 0, "memoryMib": 127, "diskGib": 0, "ttlSeconds": 0 });
+    let errors = validate_limits(&limits_of(nothing)).unwrap_err();
+    let paths: Vec<_> = errors.iter().map(|error| &*error.path).collect();
+    assert_eq!(
+        paths,
+        ["vm.vcpus", "vm.memoryMib", "vm.diskGib", "vm.ttlSeconds"]
+    );
 }
 
 #[test]
@@ -666,7 +802,55 @@ fn defaults() -> impl Strategy<Value = VmDefaults> {
         .prop_map(|seconds| seconds.map_or_else(VmDefaults::default, stops_after))
 }
 
+fn limits() -> impl Strategy<Value = SettingLimits> {
+    let vm = (
+        prop::option::of(1..=8u16),
+        prop::option::of((128..=4096u64).prop_map(MiB)),
+        prop::option::of(1..=7200u64),
+    );
+    vm.prop_map(|(vcpus, memory_mib, ttl_seconds)| SettingLimits {
+        vm: VmLimits {
+            vcpus,
+            memory_mib,
+            disk_gib: None,
+            ttl_seconds,
+        },
+    })
+}
+
 proptest! {
+    /// Whoever asks gets what he said or nothing, and no more than any level allows. Whatever is
+    /// refused was said, except for an end that nobody can guess.
+    #[test]
+    fn no_vm_is_beyond_a_limit(asked in asked(), all in prop::array::uniform3(limits())) {
+        let origins = [SettingOrigin::Project, SettingOrigin::Node, SettingOrigin::Fleet];
+        let levels: Vec<_> = (origins.iter().zip(&all))
+            .map(|(origin, limits)| Level::new(*origin, None, Some(limits)))
+            .collect();
+        match resolve(&parse(asked.clone()), &levels) {
+            Ok(vm) => {
+                let mut complete = serde_json::to_value(&vm.spec).unwrap();
+                let before = complete.clone();
+                merge(&mut complete, asked);
+                prop_assert_eq!(&complete, &before);
+                for VmLimits { vcpus, memory_mib, ttl_seconds, .. } in all.iter().map(|all| all.vm) {
+                    prop_assert!(vcpus.is_none_or(|most| vm.spec.vcpus() <= most));
+                    prop_assert!(memory_mib.is_none_or(|most| vm.spec.memory() <= most));
+                    let ttl = vm.spec.ttl_seconds.unwrap_or(u64::MAX);
+                    prop_assert!(ttl_seconds.is_none_or(|most| ttl <= most));
+                }
+                let again = resolve(&vm.spec, &levels).unwrap();
+                prop_assert_eq!(again.spec, vm.spec);
+            }
+            Err(errors) => for error in errors {
+                prop_assert_eq!(error.code, code::OVER_LIMIT);
+                let pointer = format!("/{}", error.path.replace('.', "/"));
+                let was_said = asked.pointer(&pointer).is_some();
+                prop_assert!(was_said || error.path == "ttlSeconds", "{}", error.path);
+            },
+        }
+    }
+
     /// Nothing that somebody said is changed, everything else has a value and an origin, and doing
     /// it again changes nothing.
     #[test]

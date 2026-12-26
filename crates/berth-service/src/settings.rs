@@ -22,10 +22,8 @@ pub fn complete(
 
 fn levels<'a>(policy: &'a Policy, project: Option<&Name>) -> Vec<Level<'a>> {
     let project = project.and_then(|project| policy.projects.get(project));
-    let project = project.map(|project| Level {
-        origin: SettingOrigin::Project,
-        defaults: &project.spec.defaults,
-    });
+    let project = project
+        .map(|project| Level::new(SettingOrigin::Project, Some(&project.spec.defaults), None));
     project.into_iter().collect()
 }
 

@@ -7,14 +7,15 @@ use std::{
 };
 
 use berth_types::{
-    Autostart, CutBy, FieldOrigin, MiB, Name, OnExpire, Origins, Reach, SettingOrigin, VmDefaults,
+    Autostart, CutBy, FieldOrigin, GiB, MiB, Name, OnExpire, Origins, Reach, SettingLimits,
+    SettingOrigin, StopDefaults, VmDefaults, VmLimits,
 };
 use serde::{Deserialize, Deserializer, Serialize, de::Error as _};
 use serde_json::Value;
 
 use crate::{
     AutostartSpec, CpuModel, CpuSpec, FieldError, MemorySpec, NicSpec, PlacementSpec, RunStrategy,
-    StopSpec, VmSpec, code, merge, validate,
+    StopSpec, VmSize, VmSpec, code, grown_over_limit, merge, strictest, validate,
 };
 
 /// What a VM gets if nobody says anything.
@@ -240,11 +241,40 @@ pub enum Asker {
     },
 }
 
-/// Settings that fill in what a VM leaves open.
+/// Settings that fill in what a VM leaves open, and limits for what it gets.
 #[derive(Clone, Copy, Debug)]
 pub struct Level<'a> {
     pub origin: SettingOrigin,
     pub defaults: &'a VmDefaults,
+    pub limits: &'a SettingLimits,
+}
+
+impl<'a> Level<'a> {
+    const NO_LIMITS: &'static SettingLimits = &SettingLimits {
+        vm: VmLimits {
+            vcpus: None,
+            memory_mib: None,
+            disk_gib: None,
+            ttl_seconds: None,
+        },
+    };
+    const NO_DEFAULTS: &'static VmDefaults = &VmDefaults {
+        stop: StopDefaults {
+            graceful_timeout_seconds: None,
+        },
+    };
+
+    pub fn new(
+        origin: SettingOrigin,
+        defaults: Option<&'a VmDefaults>,
+        limits: Option<&'a SettingLimits>,
+    ) -> Self {
+        Self {
+            origin,
+            defaults: defaults.unwrap_or(Self::NO_DEFAULTS),
+            limits: limits.unwrap_or(Self::NO_LIMITS),
+        }
+    }
 }
 
 /// A spec with where its values came from.
@@ -266,14 +296,35 @@ pub enum SpecChange<'a> {
 }
 
 /// Makes the spec of a new VM complete. The first of `levels` that has a value decides, and the
-/// project comes before the node and the node before the fleet.
+/// project comes before the node and the node before the fleet. The limits of all of them hold: what
+/// nobody said is cut to them, and what the VM asks for is refused if it is more.
+///
+/// How large the images and volumes are that the VM uses is not known here, so whoever makes the VM
+/// has to compare all of its disks once more.
 pub fn resolve(
     asked: &VmSpec,
     asker: Asker,
     levels: &[Level<'_>],
 ) -> Result<Completed, Vec<FieldError>> {
     validate(asked)?;
-    checked(fill(asked.clone(), Origins::new(), asker, levels))
+    let completed = checked(fill(asked.clone(), Origins::new(), asker, levels))?;
+    let sizes = completed.spec.disks.values().filter_map(|disk| disk.size);
+    let named = sizes.fold(GiB(0), GiB::saturating_add);
+    within_limits(None, &VmSize::of(&completed.spec, Some(named)), levels)?;
+    Ok(completed)
+}
+
+fn within_limits(
+    before: Option<&VmSize>,
+    after: &VmSize,
+    levels: &[Level<'_>],
+) -> Result<(), Vec<FieldError>> {
+    let errors = grown_over_limit(before, after, levels);
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors)
+    }
 }
 
 /// Makes the spec complete that a VM has after a change.
@@ -281,6 +332,9 @@ pub fn resolve(
 /// What the VM has from a default stays as it is until somebody chooses another value, even if the
 /// default has changed: a change says nothing about what it leaves out or repeats. A choice that is
 /// taken back, because the new spec lacks it or a patch has `null` for it, gives today's default.
+///
+/// Nothing may grow beyond a limit. What the VM has already is no reason to refuse a change. Its
+/// disks are not compared here, because only its node knows how large they are.
 pub fn rewrite(
     stored: &Completed,
     change: SpecChange<'_>,
@@ -306,6 +360,8 @@ pub fn rewrite(
     if let SpecChange::Put(asked) = change {
         check_repeated(asked, &completed.spec)?;
     }
+    let size = |spec| VmSize::of(spec, None);
+    within_limits(Some(&size(&stored.spec)), &size(&completed.spec), levels)?;
     Ok(completed)
 }
 
@@ -394,10 +450,7 @@ impl Completed {
 
 /// Checks values that no VM has yet by the rules for those of a VM.
 pub fn validate_defaults(defaults: &VmDefaults) -> Result<(), Vec<FieldError>> {
-    let level = Level {
-        origin: SettingOrigin::Unknown,
-        defaults,
-    };
+    let level = Level::new(SettingOrigin::Unknown, Some(defaults), None);
     resolve(&VmSpec::default(), Asker::Person, &[level]).map(drop)
 }
 
@@ -482,7 +535,7 @@ fn each_field<E: EachField>(each: &mut E) -> ControlFlow<E::Break> {
     each.depends_on_end(path::PROTECTED, |spec| &mut spec.protected)
 }
 
-mod path {
+pub mod path {
     use berth_types::Name;
 
     pub fn reach(nic: &Name) -> String {
@@ -500,6 +553,8 @@ mod path {
     pub const ON_EXPIRE: &str = "onExpire";
     pub const TTL_SECONDS: &str = "ttlSeconds";
     pub const PROTECTED: &str = "protected";
+    /// Has no default. Its limit is about all disks together.
+    pub const DISKS: &str = "disks";
 }
 
 struct Missing<'a>(&'a mut VmSpec);
@@ -660,6 +715,23 @@ struct Fill<'a> {
 }
 
 impl Fill<'_> {
+    /// Cuts the default if a level allows no more than that.
+    fn limited<T: Ord + Copy>(
+        &mut self,
+        path: &str,
+        field: &mut Option<T>,
+        built_in: T,
+        limit: impl Fn(&VmLimits) -> Option<T>,
+    ) {
+        if field.is_some() {
+            return;
+        }
+        self.field(path, field, |_| None, built_in);
+        if let Some((by, most)) = strictest(self.levels, limit) {
+            self.cut(path, field, by.into(), most);
+        }
+    }
+
     fn field<T>(
         &mut self,
         path: &str,
@@ -678,13 +750,12 @@ impl Fill<'_> {
         self.origins.insert(path.to_owned(), origin);
     }
 
-    /// Makes a default fit what a grant allows.
-    fn cut<T: PartialOrd>(&mut self, path: &str, field: &mut Option<T>, most: T) {
+    fn cut<T: PartialOrd>(&mut self, path: &str, field: &mut Option<T>, by: CutBy, most: T) {
         if let (Some(value), Some(origin)) = (field, self.origins.get_mut(path))
             && *value > most
         {
             *value = most;
-            origin.cut_by = Some(CutBy::Grant);
+            origin.cut_by = Some(by);
         }
     }
 }
@@ -722,10 +793,10 @@ fn fill(mut spec: VmSpec, origins: Origins, asker: Asker, levels: &[Level<'_>]) 
         placement: _,
     } = &mut spec;
     let mut fill = Fill { levels, origins };
-    fill.field(path::VCPUS, vcpus, |_| None, built_in::VCPUS);
+    fill.limited(path::VCPUS, vcpus, built_in::VCPUS, |most| most.vcpus);
     fill.field(path::CPU_MODEL, model, |_| None, built_in::CPU_MODEL);
     fill.field(path::NESTED, nested, |_| None, built_in::NESTED);
-    fill.field(path::MEMORY, mib, |_| None, built_in::MEMORY);
+    fill.limited(path::MEMORY, mib, built_in::MEMORY, |most| most.memory_mib);
     fill.field(path::NICS, nics, |_| None, built_in::nics());
     let strategy = built_in::RUN_STRATEGY;
     fill.field(path::RUN_STRATEGY, run_strategy, |_| None, strategy);
@@ -739,12 +810,17 @@ fn fill(mut spec: VmSpec, origins: Origins, asker: Asker, levels: &[Level<'_>]) 
     fill.field(path::ON_EXPIRE, on_expire, |_| None, built_in::ON_EXPIRE);
     if *on_expire == Some(OnExpire::Delete) && ttl_seconds.is_none() {
         let ttl = built_in::TTL_SECONDS;
-        fill.field(path::TTL_SECONDS, ttl_seconds, |_| None, ttl);
+        fill.limited(path::TTL_SECONDS, ttl_seconds, ttl, |most| most.ttl_seconds);
         if let Asker::Guest {
             max_ttl_seconds, ..
         } = asker
         {
-            fill.cut(path::TTL_SECONDS, ttl_seconds, max_ttl_seconds);
+            fill.cut(
+                path::TTL_SECONDS,
+                ttl_seconds,
+                CutBy::Grant,
+                max_ttl_seconds,
+            );
         }
     }
     let end = on_expire.unwrap_or(built_in::ON_EXPIRE);
@@ -766,7 +842,7 @@ fn fill(mut spec: VmSpec, origins: Origins, asker: Asker, levels: &[Level<'_>]) 
         if let Asker::Guest { reach: most, .. } = asker
             && !is_kept
         {
-            fill.cut(&path, reach, most);
+            fill.cut(&path, reach, CutBy::Grant, most);
         }
     }
     Completed {

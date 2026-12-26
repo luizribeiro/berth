@@ -675,10 +675,11 @@ async fn values_that_nobody_chose_say_where_they_come_from() {
         vm["status"]["expiresAt"] = 1_700_000_000_000_u64.into();
         vm["status"]["cpu"] = json!({ "name": "Cortex-A76", "commonTypes": [], "aes": true });
         vm["status"]["origins"] = json!({
-            "cpu.vcpus": { "from": "builtIn" }, "cpu.model": { "from": "builtIn" },
+            "cpu.vcpus": { "from": "builtIn", "cutBy": "node" }, "cpu.model": { "from": "builtIn" },
+            "memory.mib": { "from": "builtIn", "cutBy": "fleet" },
             "nics": { "from": "builtIn" }, "nics.lan.reach": { "from": "builtIn" },
-            "runStrategy": { "from": "builtIn" },
-            "autostart.enabled": { "from": "fleet" }, "protected": { "from": "builtIn" },
+            "runStrategy": { "from": "node" },
+            "autostart.enabled": { "from": "fleet" }, "protected": { "from": "a new place" },
             "stop.gracefulTimeoutSeconds": { "from": "project" },
             "ttlSeconds": { "from": "builtIn", "cutBy": "grant" },
             "onExpire": { "from": "project" },
@@ -687,15 +688,21 @@ async fn values_that_nobody_chose_say_where_they_come_from() {
     });
     let shown = node.ok(&["vm", "show", "web"]).await;
     for (name, value) in [
-        ("vcpus", "2 (default of berth)"),
+        (
+            "vcpus",
+            "2 (default of berth, cut to the limit of the node)",
+        ),
         ("cpu type", "host: Cortex-A76 (default of berth)"),
-        ("memory", "2048 MiB"),
+        (
+            "memory",
+            "2048 MiB (default of berth, cut to the limit of the fleet)",
+        ),
         ("network", "user (lan) (default of berth)"),
         ("reaches", "the internet (default of berth)"),
-        ("run strategy", "rerun-on-failure (default of berth)"),
-        ("autostart", "no (default)"),
+        ("run strategy", "rerun-on-failure (default of node attic)"),
+        ("autostart", "no (default of the fleet)"),
         ("stop timeout", "600 s (default of project lab)"),
-        ("protected", "no (default of berth)"),
+        ("protected", "no (default)"),
         (
             "is deleted at",
             "2023-11-14T22:13:20Z (default of berth, cut to what the grant allows)",
