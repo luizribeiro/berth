@@ -525,7 +525,9 @@ impl Node {
                     let detail = format!("another program on this host uses the port {port}");
                     return Err(Problem::new(ProblemCode::Conflict, detail));
                 }
-                let next = self.state().ledger.reassign_port(&vm, *port);
+                let ledger = &mut self.state().ledger;
+                self.follow_owner(ledger);
+                let next = ledger.reassign_port(&vm, *port);
                 *port = next.map_err(no_capacity)?;
             }
         }

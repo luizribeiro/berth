@@ -20,7 +20,7 @@ use std::{
     sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 
-use berth_api::{CapacityOverride, Problem, ProblemCode};
+use berth_api::{CapacityOverride, PortRange, Problem, ProblemCode};
 use berth_auth::{Principal, SystemAuthority};
 use berth_host::ctl::Closers;
 use berth_node_core::{Ledger, Origin};
@@ -46,7 +46,8 @@ pub async fn new(deps: Deps, authority: SystemAuthority) -> Result<NodeServices,
     let platform = Platform::detect(&deps).await?;
     let (vms, _) = (deps.store).read(|tx| tx.list_readable::<VmRow>()).await?;
     let offered = platform.offered(&CapacityOverride::default());
-    let mut ledger = Ledger::new(offered, DYNAMIC_PORTS);
+    let PortRange { first, last } = PortRange::FORWARDS;
+    let mut ledger = Ledger::new(offered, first..=last);
     for vm in vms {
         ledger.adopt(vm.record.id, vm.record.holding());
     }
@@ -89,9 +90,6 @@ impl std::ops::Deref for Handle {
         &self.0
     }
 }
-
-/// Host ports for forwards that do not choose one.
-const DYNAMIC_PORTS: std::ops::RangeInclusive<u16> = 30_000..=32_767;
 
 struct Node {
     deps: Deps,

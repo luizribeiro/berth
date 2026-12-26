@@ -6,7 +6,7 @@ use std::{
 };
 
 use berth_api::{
-    AuditRecord, CapacityOverride, DesiredPower, EventAction, OpKind, PeerKind, Problem,
+    AuditRecord, CapacityOverride, DesiredPower, EventAction, OpKind, PeerKind, PortRange, Problem,
     ProblemCode, StopReason, Verdict,
 };
 use berth_auth::{Permit, SystemTask};
@@ -182,7 +182,7 @@ impl Node {
             return;
         };
         let settings = fleet.own_settings();
-        self.follow_capacity(&mut self.state().ledger);
+        self.follow_owner(&mut self.state().ledger);
         self.refresh_policies(settings.guest_api).await;
         let limit = settings
             .shutdown_timeout_seconds
@@ -238,9 +238,12 @@ impl Node {
     }
 
     /// Whoever compares something with the ledger does this first, so that a setting counts at once.
-    pub fn follow_capacity(&self, ledger: &mut Ledger) {
+    pub fn follow_owner(&self, ledger: &mut Ledger) {
         if let Ok(fleet) = self.deps.late.fleet() {
-            ledger.set_capacity(self.platform.offered(&fleet.own_settings().capacity));
+            let settings = fleet.own_settings();
+            ledger.set_capacity(self.platform.offered(&settings.capacity));
+            let ports = settings.forward_ports.unwrap_or(PortRange::FORWARDS);
+            ledger.set_dynamic(ports.first..=ports.last);
         }
     }
 

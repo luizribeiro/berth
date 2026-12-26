@@ -1,6 +1,8 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
+    fmt,
     net::{IpAddr, SocketAddr},
+    str::FromStr,
 };
 
 use berth_auth::lenient;
@@ -169,6 +171,10 @@ pub struct NodeSettings {
     /// How long the VMs together may take to shut down when the node does, whatever each may take
     /// otherwise. At most 1500, and 600 when absent. Only for a node that runs as a system service.
     pub shutdown_timeout_seconds: Option<u32>,
+    /// Where a host port comes from that a forward does not name. 30000 to 32767 when absent. A VM
+    /// keeps a port that it has.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub forward_ports: Option<PortRange>,
     /// For new VMs on this node, before those of the fleet and after those of the project.
     #[serde(skip_serializing_if = "VmDefaults::is_empty")]
     pub defaults: VmDefaults,
@@ -181,8 +187,45 @@ impl Default for NodeSettings {
             relay: None,
             guest_api: true,
             shutdown_timeout_seconds: None,
+            forward_ports: None,
             defaults: VmDefaults::default(),
         }
+    }
+}
+
+/// Every port from the first to the last one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PortRange {
+    /// At least 1024.
+    #[schemars(range(min = 1024))]
+    pub first: u16,
+    pub last: u16,
+}
+
+impl PortRange {
+    /// For forwards that name no host port, unless somebody says otherwise.
+    pub const FORWARDS: Self = Self {
+        first: 30_000,
+        last: 32_767,
+    };
+}
+
+impl fmt::Display for PortRange {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}-{}", self.first, self.last)
+    }
+}
+
+impl FromStr for PortRange {
+    type Err = &'static str;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        let ports = text.split_once('-').and_then(|(first, last)| {
+            let (first, last) = (first.parse().ok()?, last.parse().ok()?);
+            Some(Self { first, last })
+        });
+        ports.ok_or("expected two ports, such as 30000-32767")
     }
 }
 

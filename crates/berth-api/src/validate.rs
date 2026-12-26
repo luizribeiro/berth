@@ -15,7 +15,7 @@ use berth_types::{
 
 use crate::{
     CloneVm, CreateVm, ImageSpec, Manifest, ManifestImageSource, NodeSettings, NodeSpec, PatchVm,
-    PlanRequest, PutKey, PutRequest, RelaySpec, RelayTls, StoragePoolSpec, VolumeSpec,
+    PlanRequest, PortRange, PutKey, PutRequest, RelaySpec, RelayTls, StoragePoolSpec, VolumeSpec,
 };
 
 const MAX_TEXT: usize = 1024;
@@ -169,6 +169,15 @@ validate! {
         if (settings.shutdown_timeout_seconds).is_some_and(|limit| limit > MAX_SHUTDOWN_SECONDS) {
             let message = format!("must be at most {MAX_SHUTDOWN_SECONDS}");
             issues.add("shutdownTimeoutSeconds", code::OUT_OF_RANGE, message);
+        }
+        if let Some(PortRange { first, last }) = settings.forward_ports {
+            if first < 1024 {
+                issues.add("forwardPorts.first", code::OUT_OF_RANGE, "must be at least 1024");
+            }
+            if last < first {
+                let message = format!("must be at least {first}, the first one");
+                issues.add("forwardPorts.last", code::OUT_OF_RANGE, message);
+            }
         }
         if let Some(relay) = &settings.relay {
             url(issues, "relay.url", &relay.url, RELAY);
@@ -460,6 +469,17 @@ mod tests {
         }
         let most = json!({ "memoryOvercommit": 2, "hostReserveMib": 128 });
         assert_eq!(problems::<NodeSettings>(settings(most)), NONE);
+    }
+
+    #[test]
+    fn ports_for_forwards_are_a_range_that_everybody_may_use() {
+        let found = |first: u16, last: u16| {
+            let range = json!({ "first": first, "last": last });
+            problems::<NodeSettings>(json!({ "forwardPorts": range }))
+        };
+        assert_eq!(found(1024, 1024), NONE);
+        assert_eq!(found(1023, 2000), ["forwardPorts.first out_of_range"]);
+        assert_eq!(found(2000, 1999), ["forwardPorts.last out_of_range"]);
     }
 
     #[test]

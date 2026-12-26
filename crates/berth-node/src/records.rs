@@ -6,12 +6,13 @@ use berth_api::{
 use berth_auth::{OwnerChain, RequestTarget, Signed, Target};
 use berth_caps::{Cap, Granted, Needs};
 use berth_fleet_core::{CallerEvidence, Capacity, VmRecord, requirements};
-use berth_node_core::{Demand, Holding, HostPort, PortDemand};
+use berth_node_core::{Demand, ForwardName, Holding, HostPort, PortDemand};
 use berth_ops::{OwnVolume, StepRecord, StepState, VmOp, may_have_worked};
 use berth_privd_proto::UnitState;
 use berth_service::{KeptVolume, VolumeBase};
 use berth_spec::{
-    AbiPin, CompleteSpec, Completed, DiskSource, DiskSpec, GuestIdentity, ImageRef, spec_hash,
+    AbiPin, CompleteSpec, Completed, DiskSource, DiskSpec, GuestIdentity, ImageRef, PortForward,
+    spec_hash,
 };
 use berth_store::Record;
 use berth_types::{
@@ -281,14 +282,24 @@ impl Definition {
     }
 
     pub fn ports(&self) -> Vec<HostPort> {
+        self.forwarded().map(|(_, _, port)| port).collect()
+    }
+
+    fn chosen_ports(&self) -> Vec<(ForwardName, HostPort)> {
+        let chosen = (self.forwarded()).filter(|(_, forward, _)| forward.host_port.is_none());
+        chosen.map(|(name, _, port)| (name, port)).collect()
+    }
+
+    fn forwarded(&self) -> impl Iterator<Item = (ForwardName, &PortForward, HostPort)> {
         let ports = self.spec.forwards().zip(&self.forwards);
-        ports
-            .map(|((_, _, forward), host)| HostPort {
+        ports.map(|((nic, name, forward), host)| {
+            let port = HostPort {
                 protocol: forward.protocol,
                 address: *host.ip(),
                 port: host.port(),
-            })
-            .collect()
+            };
+            ((nic.clone(), name.clone()), forward, port)
+        })
     }
 }
 
@@ -437,6 +448,7 @@ impl VmRow {
             origin: origin(&self.asked_by, &self.body),
             capacity: self.capacity(),
             ports: self.definition.ports(),
+            chosen: self.definition.chosen_ports(),
         }
     }
 
@@ -540,7 +552,8 @@ pub fn capacity(spec: &CompleteSpec, disks: &BTreeMap<Name, DiskRow>) -> Capacit
 }
 
 pub fn wanted_ports(spec: &CompleteSpec) -> Vec<PortDemand> {
-    let ports = spec.forwards().map(|(_, _, forward)| PortDemand {
+    let ports = spec.forwards().map(|(nic, name, forward)| PortDemand {
+        forward: (nic.clone(), name.clone()),
         protocol: forward.protocol,
         address: forward.host_address,
         port: forward.host_port,

@@ -386,6 +386,51 @@ async fn a_port_of_another_program_is_never_given_out() {
     assert_eq!(applies.count(), 3);
 }
 
+#[tokio::test]
+async fn a_port_comes_from_the_range_of_its_node_and_stays() {
+    let world = World::new();
+    let (node, fleet) = world.boot_in_fleet().await;
+    let old = node.create("old", forward(None)).await;
+    let first = port(&old);
+    assert!((30_000..=32_767).contains(&first));
+    let range = json!({ "forwardPorts": { "first": 41_000, "last": 41_001 } });
+    fleet.set_settings(serde_json::from_value(range).unwrap());
+    let new = node.create("new", forward(None)).await;
+    assert!((41_000..=41_001).contains(&port(&new)));
+
+    let second = json!({ "nics": { "lan": { "forwards": { "web": { "guestPort": 80 } } } } });
+    let changed = node.patch(id(&old), second, WriteOptions::default()).await;
+    let forwards = changed.unwrap().object.status.forwards;
+    let ports: Vec<_> = forwards.iter().map(|forward| forward.host.port()).collect();
+    assert_eq!(ports.len(), 2);
+    assert!(ports.contains(&first), "{ports:?}");
+    assert!(ports.iter().any(|port| (41_000..=41_001).contains(port)));
+    let Ok(ReserveReply::Refuse(refusal)) = node
+        .reserve(node.new_id(), &create("third", forward(None)))
+        .await
+    else {
+        panic!("a port that nobody has was given out");
+    };
+    let why = "no host port from 41000 to 41001 is free";
+    assert_eq!(
+        (refusal.class, &*refusal.reason),
+        (RefusalClass::Capacity, why)
+    );
+}
+
+#[tokio::test]
+async fn a_port_that_somebody_took_is_replaced_by_one_from_the_range_of_today() {
+    let world = World::new();
+    let (node, fleet) = world.boot_in_fleet().await;
+    let vm = node.create("web", forward(None)).await;
+    node.power(id(&vm), PowerVerb::Stop).await;
+    let _stranger = node.occupy(vm.status.forwards[0].host).await;
+    let range = json!({ "forwardPorts": { "first": 42_000, "last": 42_099 } });
+    fleet.set_settings(serde_json::from_value(range).unwrap());
+    let vm = node.power(id(&vm), PowerVerb::Start).await;
+    assert!((42_000..=42_099).contains(&port(&vm)), "{}", port(&vm));
+}
+
 /// What a short-lived VM of a guest needs.
 fn needs(node: &Node, memory: u32) -> Needs {
     let create = job(None, memory).to_string();

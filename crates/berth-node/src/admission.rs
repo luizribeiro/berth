@@ -468,7 +468,7 @@ impl Node {
         new.definition.abi = Some(abi);
         let held = {
             let ledger = &mut self.state().ledger;
-            self.follow_capacity(ledger);
+            self.follow_owner(ledger);
             ledger.reserve(
                 vm,
                 origin(&new.asked_by, &new.body),
@@ -627,7 +627,7 @@ impl Admission for Handle {
         let advert = {
             let mut state = self.state();
             state.last_advert = now.0.max(state.last_advert + 1);
-            self.follow_capacity(&mut state.ledger);
+            self.follow_owner(&mut state.ledger);
             let mut free = state.ledger.free(self.deps.clock.monotonic());
             // The ledger knows how much VMs may still write, and the host how much others have written.
             if let Some(default) = storage.get_mut(&Name::default_storage()) {

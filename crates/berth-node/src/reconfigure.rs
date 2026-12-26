@@ -414,7 +414,7 @@ impl Node {
         row: &mut VmRow,
     ) -> Result<Vec<HostPort>, LedgerError> {
         let now = self.deps.clock.monotonic();
-        self.follow_capacity(ledger);
+        self.follow_owner(ledger);
         if row.must_claim && !row.is_over(self.deps.clock.now()) {
             row.must_claim = false;
             if let Ok(ports) = ledger.resize(&row.id, &row.demand(), now) {

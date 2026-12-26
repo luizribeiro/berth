@@ -124,8 +124,13 @@ async fn what_a_node_offers_can_be_said_and_left_to_berth_again() {
     let told = String::from_utf8(output.stderr).unwrap();
     assert!(told.contains("lose its power"), "{told}");
 
-    let line = "node settings attic --vcpus none --memory-overcommit none --disk 7G";
+    let line = "node settings attic --vcpus none --memory-overcommit none --disk 7G \
+                --forward-ports 40000-40999";
     let spec = self::written(&node, "node.settings.put", line).await;
+    assert_eq!(
+        spec["forwardPorts"],
+        json!({ "first": 40000, "last": 40999 })
+    );
     assert_eq!(spec["capacity"]["vcpus"], json!(null));
     assert_eq!(spec["capacity"]["disk"], 7);
 }

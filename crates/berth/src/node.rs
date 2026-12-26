@@ -2,7 +2,7 @@ use std::{path::PathBuf, time::Duration};
 
 use berth_api::{
     CapacityOverride, ListQuery, NoBody, NoPath, Node, NodePath, NodeSettings, NodeSpec,
-    NodeStatus, ProjectQuery, PutRequest, ops,
+    NodeStatus, PortRange, ProjectQuery, PutRequest, ops,
 };
 use berth_auth::NodeRef;
 use berth_caps::{Cap, CommonCpu, CpuLabel, Limits};
@@ -119,6 +119,10 @@ pub enum Command {
         /// 25m.
         #[arg(long, value_parser = parse::duration)]
         shutdown_timeout: Option<Duration>,
+        /// Choose the host port of a forward from these, such as 40000-40999, or `none` for
+        /// 30000-32767. A VM keeps a port that it has.
+        #[arg(long, value_name = "FIRST-LAST", value_parser = parse::or_none(parse::number::<PortRange>))]
+        forward_ports: Option<Maybe<PortRange>>,
         #[command(flatten)]
         defaults: DefaultOptions,
         /// All of the settings from a JSON file, such as a relay for this node to run, or `-`.
@@ -363,18 +367,23 @@ pub async fn run(app: &App, command: Command) -> anyhow::Result<()> {
             capacity,
             guest_api,
             shutdown_timeout,
+            forward_ports,
             defaults,
             file,
             write,
         } => {
             let shutdown = shutdown_timeout.map(|limit| limit.as_secs().try_into());
             let shutdown: Option<u32> = shutdown.transpose()?;
-            let has_change =
-                is_given(&(guest_api, shutdown)) || is_given(&capacity) || is_given(&defaults);
+            let has_change = is_given(&(guest_api, shutdown, forward_ports))
+                || is_given(&capacity)
+                || is_given(&defaults);
             let edit = has_change.then_some(|spec: &mut NodeSettings| {
                 capacity.change(&mut spec.capacity);
                 spec.guest_api = guest_api.unwrap_or(spec.guest_api);
                 spec.shutdown_timeout_seconds = shutdown.or(spec.shutdown_timeout_seconds);
+                if let Some(Maybe(ports)) = forward_ports {
+                    spec.forward_ports = ports;
+                }
                 defaults.change(&mut spec.defaults);
             });
             let whose = node.to_string();
