@@ -517,6 +517,11 @@ async fn a_disk_can_outlive_its_vm_and_still_needs_its_image() {
     assert_eq!(volumes[0].status.attached_to, Some(vm));
     let used = node.delete_volume("web-root").await.unwrap_err();
     assert_eq!(used.code, ProblemCode::Conflict);
+    let free = node.store.write(move |tx| Storage::let_go(tx, first));
+    free.await.unwrap();
+    let volumes = node.service.volumes(&user(0)).await.unwrap();
+    let attached = volumes.iter().map(|volume| volume.status.attached_to);
+    assert_eq!(attached.collect::<Vec<_>>(), [Some(vm), None]);
     node.world.vms.lock().unwrap().clear();
     let dry_run = WriteOptions {
         dry_run: true,
