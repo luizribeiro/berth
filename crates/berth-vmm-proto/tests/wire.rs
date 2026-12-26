@@ -74,7 +74,7 @@ fn report() -> GuestReport {
         nics: vec![NicReport {
             name: "eth0".into(),
             mac: Mac::new([2, 0, 0, 0, 0, 1]),
-            addresses: vec!["10.0.2.15/24".into()],
+            addresses: vec!["10.0.2.15".into()],
         }],
         disk_serials: vec!["root".into()],
         smbios_uuid: None,
@@ -366,7 +366,8 @@ fn text_from_a_hostile_proxy_is_cut_and_cleaned() {
     hostile["agent"]["version"] = long.clone().into();
     hostile["nics"] = vec![nic; 1000].into();
     hostile["nics"][0]["name"] = long.clone().into();
-    hostile["nics"][0]["addresses"] = vec![long.clone(); 1000].into();
+    hostile["nics"][0]["addresses"] = [&long, "::1", "10.0.2.15/24", "", "192.0.2.1"].into();
+    hostile["nics"][1]["addresses"] = vec!["2001:db8::1"; 1000].into();
     hostile["disk_serials"] = vec![long.clone(); 1000].into();
     let AgentEvent::Report(report) =
         serde_json::from_value(json!({ "t": "report", "c": hostile })).unwrap()
@@ -375,7 +376,9 @@ fn text_from_a_hostile_proxy_is_cut_and_cleaned() {
     };
     let nic = &report.nics[0];
     assert_eq!(report.nics.len(), MAX_AGENT_ITEMS);
-    assert_eq!(nic.addresses.len(), MAX_AGENT_ITEMS);
+    assert_eq!(nic.addresses, ["::1", "192.0.2.1"]);
+    let addresses = report.nics.iter().map(|nic| nic.addresses.len());
+    assert_eq!(addresses.sum::<usize>(), MAX_AGENT_ITEMS);
     assert_eq!(report.disk_serials.len(), MAX_AGENT_ITEMS);
     for text in [
         &report.kernel,
@@ -383,7 +386,6 @@ fn text_from_a_hostile_proxy_is_cut_and_cleaned() {
         &report.machine_id,
         &report.agent.version,
         &nic.name,
-        &nic.addresses[0],
         &report.disk_serials[0],
         report.smbios_uuid.as_ref().unwrap(),
     ] {
@@ -398,6 +400,32 @@ fn text_from_a_hostile_proxy_is_cut_and_cleaned() {
     let hint: Hint =
         serde_json::from_value(json!({ "t": "vmm_fault", "c": { "detail": long } })).unwrap();
     assert!(matches!(hint, Hint::VmmFault { detail: Some(text) } if text.len() == MAX_TEXT));
+}
+
+/// The proxy hangs up on berthd when it has a frame that it cannot send.
+#[test]
+fn the_longest_report_of_a_guest_fits_into_a_frame() {
+    // It takes two bytes in JSON.
+    let text = || "\"".repeat(MAX_BODY / 100);
+    let mut longest = report();
+    let nic = NicReport {
+        name: text(),
+        addresses: vec!["2001:db8:ffff:ffff:ffff:ffff:ffff:ffff".into(); 1000],
+        ..longest.nics[0].clone()
+    };
+    longest.nics = vec![nic; 1000];
+    longest.disk_serials = vec![text(); 1000];
+    for field in [
+        &mut longest.agent.version,
+        &mut longest.agent.boot_id,
+        &mut longest.kernel,
+        &mut longest.hostname,
+        &mut longest.machine_id,
+    ] {
+        *field = text();
+    }
+    let report = event(VmmEvent::Agent(AgentEvent::report(longest)));
+    assert!(encode(&report).unwrap().len() < MAX_BODY / 4);
 }
 
 #[test]

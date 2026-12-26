@@ -1,7 +1,7 @@
 //! Reading what the other side wrote. A proxy runs as its VM's account, so its text may come from a
 //! hostile guest, and it may be older or newer than berthd.
 
-use std::{collections::BTreeMap, fmt, marker::PhantomData};
+use std::{collections::BTreeMap, fmt, marker::PhantomData, net::IpAddr};
 
 use berth_types::GuestReport;
 use serde::{
@@ -15,7 +15,8 @@ use crate::ErrorKind;
 pub const MAX_TEXT: usize = 1024;
 /// Limit in bytes for text that the guest's agent wrote.
 pub const MAX_AGENT_TEXT: usize = 256;
-/// Limit for each list in a guest's report.
+/// Limit for each list in a guest's report, and for the addresses of all its network interfaces
+/// together, which are in every answer about its VM.
 pub const MAX_AGENT_ITEMS: usize = 64;
 /// Limit for every other list that a proxy sends. No machine has more devices.
 pub const MAX_ITEMS: usize = 256;
@@ -73,10 +74,13 @@ pub(crate) fn clean_report(report: &mut GuestReport) {
     } = report;
     nics.truncate(MAX_AGENT_ITEMS);
     disk_serials.truncate(MAX_AGENT_ITEMS);
-    let nics = nics.iter_mut().flat_map(|nic| {
-        nic.addresses.truncate(MAX_AGENT_ITEMS);
-        nic.addresses.iter_mut().chain([&mut nic.name])
-    });
+    let mut left = MAX_AGENT_ITEMS;
+    for nic in &mut *nics {
+        (nic.addresses).retain(|address| address.parse::<IpAddr>().is_ok());
+        nic.addresses.truncate(left);
+        left -= nic.addresses.len();
+    }
+    let nics = nics.iter_mut().map(|nic| &mut nic.name);
     let single = [
         &mut agent.version,
         &mut agent.boot_id,
