@@ -66,8 +66,8 @@ pub fn in_force(levels: &[Level<'_>]) -> Vec<InForce> {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use berth_types::{
-        AgentDefaults, AgentInstall, CutBy, GiB, MiB, SettingLimits, StopDefaults, VmDefaults,
-        VmLimits,
+        AgentDefaults, AgentInstall, AgentLimits, CutBy, GiB, MiB, SettingLimits, StopDefaults,
+        VmDefaults, VmLimits,
     };
     use serde_json::json;
 
@@ -89,18 +89,24 @@ mod tests {
             graceful_timeout_seconds: Some(600),
         },
     };
-    const LIMITS: SettingLimits = SettingLimits {
-        vm: VmLimits {
-            vcpus: Some(1),
-            memory_mib: Some(MiB(4096)),
-            disk_gib: Some(GiB(100)),
-            ttl_seconds: Some(3600),
-        },
-    };
+    fn limits() -> SettingLimits {
+        SettingLimits {
+            agent: AgentLimits {
+                install: Some([AgentInstall::Off].into()),
+            },
+            vm: VmLimits {
+                vcpus: Some(1),
+                memory_mib: Some(MiB(4096)),
+                disk_gib: Some(GiB(100)),
+                ttl_seconds: Some(3600),
+            },
+        }
+    }
 
     #[test]
     fn nothing_that_somebody_can_set_is_left_out() {
-        let level = Level::new(SettingOrigin::Fleet, Some(&DEFAULTS), Some(&LIMITS));
+        let limits = limits();
+        let level = Level::new(SettingOrigin::Fleet, Some(&DEFAULTS), Some(&limits));
         let settings = in_force(&[level]);
         let defaults = settings.iter().filter(|setting| {
             (setting.default.as_ref())
@@ -108,14 +114,15 @@ mod tests {
         });
         let of_fleet = serde_json::to_value(DEFAULTS).unwrap();
         assert_eq!(defaults.count(), count(&of_fleet), "{settings:?}");
+        let of_fleet = serde_json::to_value(&limits).unwrap();
         let limits = settings.iter().filter(|setting| setting.limit.is_some());
-        let of_fleet = serde_json::to_value(LIMITS).unwrap();
         assert_eq!(limits.count(), count(&of_fleet), "{settings:?}");
     }
 
     #[test]
     fn a_setting_says_what_it_is_and_whose() {
-        let node = Level::new(SettingOrigin::Node, None, Some(&LIMITS));
+        let limits = limits();
+        let node = Level::new(SettingOrigin::Node, None, Some(&limits));
         let fleet = Level::new(SettingOrigin::Fleet, Some(&DEFAULTS), None);
         let settings = in_force(&[node, fleet]);
         let find = |path| {
@@ -152,7 +159,7 @@ mod tests {
             (
                 "agent.install",
                 Some((json!("off"), SettingOrigin::Fleet.into())),
-                None,
+                Some((json!(["off"]), SettingOrigin::Node)),
             ),
             // A VM that nobody deletes has no end, and here it has to say one.
             ("ttlSeconds", None, most(3600)),

@@ -181,8 +181,17 @@ validate! {
         let FleetSettings { defaults, limits, project_limits } = settings;
         prefixed(issues, "defaults", validate_defaults(defaults));
         prefixed(issues, "limits", validate_limits(limits));
-        for (project, limits) in project_limits {
-            prefixed(issues, &format!("projectLimits.{project}"), validate_limits(limits));
+        for (project, of_project) in project_limits {
+            let path = format!("projectLimits.{project}");
+            prefixed(issues, &path, validate_limits(of_project));
+            if let (Some(all), Some(own)) = (&limits.agent.install, &of_project.agent.install)
+                && !own.is_empty()
+                && own.is_disjoint(all)
+            {
+                let message = "the limits of the fleet allow none of this, so the project could \
+                               have no VM";
+                issues.add(format!("{path}.agent.install"), code::CONFLICT, message);
+            }
         }
     }
 
@@ -442,6 +451,22 @@ mod tests {
             ]
         );
         assert_eq!(problems::<FleetSettings>(json!({})), NONE);
+
+        let of_lab = |install: &[&str]| {
+            let limits = |install: &[&str]| json!({ "agent": { "install": install } });
+            problems::<FleetSettings>(json!({
+                "limits": limits(&["on"]), "projectLimits": { "lab": limits(install) },
+            }))
+        };
+        assert_eq!(
+            of_lab(&["off"]),
+            ["projectLimits.lab.agent.install conflict"]
+        );
+        assert_eq!(of_lab(&["off", "on"]), NONE);
+        assert_eq!(
+            of_lab(&[]),
+            ["projectLimits.lab.agent.install out_of_range"]
+        );
     }
 
     #[test]

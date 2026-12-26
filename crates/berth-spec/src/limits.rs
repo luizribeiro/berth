@@ -1,8 +1,11 @@
 //! What nobody may go beyond, whoever asks. All levels hold at once, so the strictest one counts.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
-use berth_types::{GiB, MiB, Origins, SettingLimits, SettingOrigin, VmLimits, time_text};
+use berth_types::{
+    AgentInstall, AgentLimits, CutBy, GiB, MiB, Origins, SettingLimits, SettingOrigin, VmLimits,
+    time_text,
+};
 use serde_json::{Value, json};
 
 use crate::{CompleteSpec, FieldError, Issues, Level, MIN_MEMORY, code, path};
@@ -16,6 +19,8 @@ pub struct VmSize {
     pub disk: Option<GiB>,
     /// `None` for a VM without an end.
     pub ttl_seconds: Option<u64>,
+    /// `None` if no limit is to be compared with it: that counts only for a new VM.
+    pub agent: Option<AgentInstall>,
 }
 
 impl VmSize {
@@ -25,12 +30,16 @@ impl VmSize {
             memory: spec.memory(),
             disk,
             ttl_seconds: spec.ttl_seconds,
+            agent: spec.agent.install,
         }
     }
 
-    /// Without what the VM has from a default, except for its disks, which have none.
+    /// Without what the VM has from a default, except for its disks, which have none, and for what
+    /// the levels leave no choice about.
     #[must_use]
-    pub fn chosen(self, origins: &Origins) -> Self {
+    pub fn chosen(self, origins: &Origins, levels: &[Level<'_>]) -> Self {
+        let is_open =
+            |install| allowed_installs(levels).is_none_or(|(_, allowed)| allowed != [install]);
         let is_default = |path: &str| origins.contains_key(path);
         Self {
             vcpus: if is_default(path::VCPUS) {
@@ -49,6 +58,8 @@ impl VmSize {
             } else {
                 self.ttl_seconds
             },
+            agent: (self.agent)
+                .filter(|install| !is_default(path::AGENT_INSTALL) || !is_open(*install)),
         }
     }
 }
@@ -61,6 +72,24 @@ pub fn strictest<T: Ord + Copy>(
     let set = levels.iter();
     let set = set.filter_map(|level| Some((level.origin, of(&level.limits.vm)?)));
     set.min_by_key(|(_, most)| *most)
+}
+
+pub(crate) fn who_forbids(install: AgentInstall, levels: &[Level<'_>]) -> Option<SettingOrigin> {
+    let forbids = |level: &&Level<'_>| {
+        let allowed = level.limits.agent.install.as_ref();
+        allowed.is_some_and(|allowed| !allowed.contains(&install))
+    };
+    levels.iter().find(forbids).map(|level| level.origin)
+}
+
+/// With the level that allows least, to name one of them.
+fn allowed_installs(levels: &[Level<'_>]) -> Option<(SettingOrigin, Vec<AgentInstall>)> {
+    let set = levels.iter();
+    let set = set.filter_map(|level| Some((level.origin, level.limits.agent.install.as_ref()?)));
+    let (by, _) = set.min_by_key(|(_, allowed)| allowed.len())?;
+    let allowed = AgentInstall::ALL.iter().copied();
+    let allowed = allowed.filter(|install| who_forbids(*install, levels).is_none());
+    Some((by, allowed.collect()))
 }
 
 /// Every limit, by the path of what it is about.
@@ -86,15 +115,17 @@ pub(crate) fn strictest_all(
         ),
     ];
     let set = limits.into_iter();
-    set.filter_map(|(path, limit)| limit.map(|(by, most)| (path, (json!(most), by))))
-        .collect()
+    let set = set.filter_map(|(path, limit)| limit.map(|(by, most)| (path, (json!(most), by))));
+    let agent = allowed_installs(levels);
+    let agent = agent.map(|(by, allowed)| (path::AGENT_INSTALL, (json!(allowed), by)));
+    set.chain(agent).collect()
 }
 
 /// Whose limits they are, in the words for whoever is refused. The fleet sets those of a project, so
 /// whoever looks for them in the project finds nothing.
-pub fn limits_of(by: SettingOrigin) -> String {
-    match by {
-        SettingOrigin::Project => "the limits that the fleet has for the project".to_owned(),
+pub fn limits_of(by: impl Into<CutBy>) -> String {
+    match by.into() {
+        CutBy::Project => "the limits that the fleet has for the project".to_owned(),
         by => format!("the limits of the {by}"),
     }
 }
@@ -116,6 +147,7 @@ pub fn grown_over_limit(
         memory,
         disk,
         ttl_seconds,
+        agent,
     } = *after;
     let mut errors = Vec::new();
     let mut add = |path: &str, by: SettingOrigin, allow: String| {
@@ -158,6 +190,16 @@ pub fn grown_over_limit(
         };
         add(path::TTL_SECONDS, by, allow);
     }
+    if let Some(install) = agent
+        && let Some(by) = who_forbids(install, levels)
+        && before.is_none_or(|before| agent != before.agent)
+    {
+        add(
+            path::AGENT_INSTALL,
+            by,
+            format!("no new VM with `{install}`"),
+        );
+    }
     errors
 }
 
@@ -165,6 +207,7 @@ pub fn grown_over_limit(
 /// to create VMs.
 pub fn validate_limits(limits: &SettingLimits) -> Result<(), Vec<FieldError>> {
     let SettingLimits {
+        agent: AgentLimits { install },
         vm:
             VmLimits {
                 vcpus,
@@ -184,6 +227,10 @@ pub fn validate_limits(limits: &SettingLimits) -> Result<(), Vec<FieldError>> {
             let message = format!("must be at least {least}");
             issues.add(path, code::OUT_OF_RANGE, message);
         }
+    }
+    if install.as_ref().is_some_and(BTreeSet::is_empty) {
+        let message = "must allow at least one value";
+        issues.add("agent.install", code::OUT_OF_RANGE, message);
     }
     issues.finish()
 }

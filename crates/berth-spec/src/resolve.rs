@@ -7,15 +7,16 @@ use std::{
 };
 
 use berth_types::{
-    AgentDefaults, AgentInstall, Autostart, CutBy, FieldOrigin, GiB, MiB, Name, OnExpire, Origins,
-    Reach, SettingLimits, SettingOrigin, StopDefaults, VmDefaults, VmLimits,
+    AgentDefaults, AgentInstall, AgentLimits, Autostart, CutBy, FieldOrigin, GiB, MiB, Name,
+    OnExpire, Origins, Reach, SettingLimits, SettingOrigin, StopDefaults, VmDefaults, VmLimits,
 };
 use serde::{Deserialize, Deserializer, Serialize, de::Error as _};
 use serde_json::Value;
 
 use crate::{
     AgentSpec, AutostartSpec, CpuModel, CpuSpec, FieldError, MemorySpec, NicSpec, PlacementSpec,
-    RunStrategy, StopSpec, VmSize, VmSpec, code, grown_over_limit, merge, strictest, validate,
+    RunStrategy, StopSpec, VmSize, VmSpec, code, grown_over_limit, limits::who_forbids, merge,
+    strictest, validate,
 };
 
 /// What a VM gets if nobody says anything.
@@ -257,6 +258,7 @@ pub struct Level<'a> {
 
 impl<'a> Level<'a> {
     const NO_LIMITS: &'static SettingLimits = &SettingLimits {
+        agent: AgentLimits { install: None },
         vm: VmLimits {
             vcpus: None,
             memory_mib: None,
@@ -767,6 +769,24 @@ impl Fill<'_> {
         self.origins.insert(path.to_owned(), origin);
     }
 
+    /// Whoever said nothing is not refused for a default. Levels that allow nothing together leave
+    /// it, so that the limits refuse the VM.
+    fn agent(&mut self, install: &mut Option<AgentInstall>) {
+        if install.is_some() {
+            return;
+        }
+        let (path, built_in) = (path::AGENT_INSTALL, built_in::AGENT_INSTALL);
+        self.field(path, install, |defaults| defaults.agent.install, built_in);
+        let is_allowed = |other: &&AgentInstall| who_forbids(**other, self.levels).is_none();
+        let other = AgentInstall::ALL.iter().find(is_allowed);
+        if let Some(value) = install
+            && let Some(by) = who_forbids(*value, self.levels)
+            && let (Some(other), Some(origin)) = (other, self.origins.get_mut(path))
+        {
+            (*value, origin.cut_by) = (*other, Some(by.into()));
+        }
+    }
+
     fn cut<T: PartialOrd>(&mut self, path: &str, field: &mut Option<T>, by: CutBy, most: T) {
         if let (Some(value), Some(origin)) = (field, self.origins.get_mut(path))
             && *value > most
@@ -821,9 +841,7 @@ pub(crate) fn fill(
     fill.field(path::NESTED, nested, |_| None, built_in::NESTED);
     fill.limited(path::MEMORY, mib, built_in::MEMORY, |most| most.memory_mib);
     fill.field(path::NICS, nics, |_| None, built_in::nics());
-    let of_level = |defaults: &VmDefaults| defaults.agent.install;
-    let agent = built_in::AGENT_INSTALL;
-    fill.field(path::AGENT_INSTALL, install, of_level, agent);
+    fill.agent(install);
     let strategy = built_in::RUN_STRATEGY;
     fill.field(path::RUN_STRATEGY, run_strategy, |_| None, strategy);
     fill.field(

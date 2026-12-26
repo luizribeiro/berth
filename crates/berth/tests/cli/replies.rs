@@ -241,6 +241,8 @@ fn other(op: &str) -> Value {
                 { "path": "stop.gracefulTimeoutSeconds", "value": 600, "from": "fleet",
                   "managedBy": "nix" },
                 { "path": "ttlSeconds", "limit": 3600, "limitFrom": "project" },
+                { "path": "agent.install", "value": "off", "from": "builtIn", "cutBy": "fleet",
+                  "limit": ["off"], "limitFrom": "fleet" },
             ],
             "unknown": [{ "from": "fleet", "path": "limits.vm.gpus" }],
         }),

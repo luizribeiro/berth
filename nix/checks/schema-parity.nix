@@ -46,6 +46,7 @@ let
     # These limit what somebody can do who has taken over the daemon or an account with every
     # right, so the API only shows them, as `hostConfig` of a node.
     "node.name"
+    "node.limits.agent.install"
     "node.limits.vm.diskGib"
     "node.limits.vm.memoryMib"
     "node.limits.vm.ttlSeconds"

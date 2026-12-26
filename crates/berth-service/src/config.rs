@@ -252,6 +252,9 @@ mod tests {
             manifest = "/etc/berth/manifest.json"
             listen.iroh = "0.0.0.0:7845"
 
+            [limits.agent]
+            install = ["off"]
+
             [limits.vm]
             vcpus = 8
             memoryMib = 16384
@@ -283,9 +286,12 @@ mod tests {
                 "storageRoots": ["/srv/vms"],
                 "localAdmins": [1000],
                 "manifest": "/etc/berth/manifest.json",
-                "limits": { "vm": {
-                    "vcpus": 8, "memoryMib": 16384, "diskGib": 200, "ttlSeconds": 86400,
-                } },
+                "limits": {
+                    "agent": { "install": ["off"] },
+                    "vm": {
+                        "vcpus": 8, "memoryMib": 16384, "diskGib": 200, "ttlSeconds": 86400,
+                    },
+                },
                 "fleetAdmins": ["alice"],
                 "joinTokenFile": null,
                 "hostHints": { "relay.example.net": ["192.0.2.1", "2001:db8::1"] },

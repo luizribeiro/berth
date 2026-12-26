@@ -337,4 +337,17 @@ async fn a_project_can_say_no_to_the_agent() {
     assert_eq!(why(&vm), (AgentState::Absent, reason));
     let vm = made("db", json!({ "agent": { "install": "on" } })).await;
     assert_eq!(why(&vm).0, AgentState::Starting);
+
+    let forbid = json!({ "limits": { "agent": { "install": ["off"] } } });
+    fleet.put(
+        "fleet",
+        &PolicySpec::Settings(serde_json::from_value(forbid).unwrap()),
+    );
+    let old = node.vm(id(&vm)).await;
+    assert_eq!(why(&old).0, AgentState::Starting);
+    assert!(old.status.conditions.is_empty(), "{old:?}");
+    fleet.put("lab", &PolicySpec::Project(ProjectSpec::default()));
+    let vm = made("new", json!({})).await;
+    let reason = "the limits of the fleet allowed none when the VM was made";
+    assert_eq!(why(&vm), (AgentState::Absent, reason));
 }

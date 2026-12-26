@@ -37,6 +37,14 @@ async fn an_option_changes_one_limit_and_keeps_the_others() {
             }),
         ),
         (
+            "--agent off --vm-agent off --stop-timeout none --max-ttl none --vm-vcpus none",
+            json!({
+                "defaults": { "agent": { "install": "off" } },
+                "limits": { "agent": { "install": ["off"] } },
+                "projectLimits": lab,
+            }),
+        ),
+        (
             "--project web --max-ttl 1h",
             json!({
                 "defaults": stop,
@@ -198,10 +206,11 @@ async fn whoever_asks_hears_what_counts_and_who_says_so() {
     let args = ["settings", "show", "--project", "lab", "--node", "attic"];
     let shown = node.berth(&args).await;
     let expected = "\
-SETTING                      DEFAULT  FROM                     MANAGER  AT MOST  SAYS
-cpu.vcpus                    1        berth, cut to the limit           1        node attic
+SETTING                      DEFAULT  FROM                     MANAGER  AT MOST   SAYS
+cpu.vcpus                    1        berth, cut to the limit           1         node attic
 stop.gracefulTimeoutSeconds  10m      the fleet                nix
-ttlSeconds                                                              1h       the fleet, for project lab
+ttlSeconds                                                              1h        the fleet, for project lab
+agent.install                off      berth, cut to the limit           only off  the fleet
 ";
     assert_eq!(String::from_utf8_lossy(&shown.stdout), expected);
     let warning = "too old to understand limits.vm.gpus, which the fleet says";

@@ -18,7 +18,8 @@ downloaded. On the console a line that begins with `berth:` says how it went.
 | `not there yet` | the guest is still starting. `berth vm exec`, `ssh` and `connect --stdio` wait for it, unless they get `--no-wait` |
 | `ready` | it is there, and the guest has booted |
 | `none: the guest has not taken it` | the image has no cloud-init, there is no package for its distribution, or the installation failed |
-| `none: agent.install is off` | somebody said so for this VM or for its project |
+| `none: agent.install is off` | somebody said so for this VM, or for its project, its node or the fleet |
+| `none: the limits … allowed none` | no new VM could have it there |
 | `none: the node had none to install` | the berth on that node came without the packages |
 | `none: the VM may start an installer` | the first disk to boot from is blank or read-only, or a blank one comes after it. The data for cloud-init could answer an installer's questions. The VM gets it all the same if you name a user, a key or other data for cloud-init |
 | `none: the disk was there before the VM` | the VM boots from a volume, whose system may have run before. See below |
@@ -49,9 +50,34 @@ To make a VM without it, say `berth vm create --agent off`, or in its spec:
 { "agent": { "install": "off" } }
 ```
 
-In the `defaults` of a project's spec the same counts for each new VM of the project
-that does not say `on` itself. It counts only when a VM is made: a VM that exists keeps
-what it has, and a copy has what its original has.
+For more VMs than one, a project, a node or the fleet says it. The first of them that
+says something counts, unless the VM does itself:
+
+```sh
+berth access project set lab --agent off
+berth node settings attic --agent off
+berth fleet settings --agent off
+```
+
+`--agent none` takes it back. Where nobody may have the agent, or nobody may turn it
+off, a limit says so. It holds for whoever asks, and a VM that says something else is
+refused:
+
+```sh
+berth fleet settings --vm-agent off
+berth fleet settings --project lab --vm-agent off
+```
+
+A node can have the same limit for itself, in its `node.toml`:
+
+```toml
+limits.agent.install = ["off"]
+```
+
+On NixOS that is `services.berth.node.limits.agent.install`.
+
+All of that counts only when a VM is made: a VM that exists keeps what it has, and a
+copy has what its original has.
 
 User data of your own can say no as well, whatever the settings are. cloud-init then
 takes nothing but your data from the disk:

@@ -1,12 +1,14 @@
 #![allow(clippy::unwrap_used)]
 
+use std::collections::BTreeSet;
+
 use berth_spec::{
     Asker, CompleteSpec, Completed, FieldError, Level, PlacementSpec, RunStrategy, SpecChange,
     VmSize, VmSpec, code, grown_over_limit, merge, over_limit, validate, validate_limits,
 };
 use berth_types::{
-    Autostart, CutBy, FieldOrigin, GiB, MiB, Name, OnExpire, Reach, SettingLimits, SettingOrigin,
-    VmDefaults, VmLimits,
+    AgentInstall, AgentLimits, Autostart, CutBy, FieldOrigin, GiB, MiB, Name, OnExpire, Reach,
+    SettingLimits, SettingOrigin, VmDefaults, VmLimits,
 };
 use proptest::prelude::*;
 use serde_json::{Value, json};
@@ -231,6 +233,9 @@ fn limits_leave_room_for_a_vm() {
         paths,
         ["vm.vcpus", "vm.memoryMib", "vm.diskGib", "vm.ttlSeconds"]
     );
+    let nothing = json!({ "agent": { "install": [] } });
+    let errors = validate_limits(&serde_json::from_value(nothing).unwrap()).unwrap_err();
+    assert_eq!(errors[0].path, "agent.install");
 }
 
 #[test]
@@ -245,6 +250,43 @@ fn a_project_and_a_vm_can_say_no_to_the_agent() {
     assert_eq!(installs(json!({}), &project(&never)), (false, of_project));
     assert_eq!(installs(agent("on"), &project(&never)), (true, None));
     assert_eq!(installs(agent("off"), &[]), (false, None));
+}
+
+#[test]
+fn a_level_can_keep_the_agent_out_of_new_vms() {
+    let only = |install: &str| -> SettingLimits {
+        serde_json::from_value(json!({ "agent": { "install": [install] } })).unwrap()
+    };
+    let (never, always) = (only("off"), only("on"));
+    let levels = [
+        Level::new(SettingOrigin::Project, None, None),
+        Level::new(SettingOrigin::Fleet, None, Some(&never)),
+    ];
+    let on = parse(json!({ "agent": { "install": "on" } }));
+    assert_eq!(
+        refused(resolve(&on, &levels)),
+        ["agent.install: the limits of the fleet allow no new VM with `on`"]
+    );
+    let vm = resolve(&VmSpec::default(), &levels).unwrap();
+    assert!(!vm.spec.installs_agent());
+    let origin = vm.origins["agent.install"];
+    assert_eq!(
+        (origin.from, origin.cut_by),
+        (SettingOrigin::BuiltIn, Some(CutBy::Fleet))
+    );
+
+    // One that has it keeps it, and may change otherwise.
+    let had = resolve(&on, &[]).unwrap();
+    let change = json!({ "memory": { "mib": 512 } });
+    let after = rewrite(&had, SpecChange::Patch(&change), &levels).unwrap();
+    assert!(after.spec.installs_agent());
+
+    // Two that contradict each other allow nothing.
+    let levels = [
+        Level::new(SettingOrigin::Project, None, Some(&always)),
+        Level::new(SettingOrigin::Fleet, None, Some(&never)),
+    ];
+    assert_eq!(refused(resolve(&VmSpec::default(), &levels)).len(), 1);
 }
 
 /// It counts only when a VM is made, so whoever leaves it out later does not ask for another one.
@@ -842,12 +884,19 @@ fn defaults() -> impl Strategy<Value = VmDefaults> {
 }
 
 fn limits() -> impl Strategy<Value = SettingLimits> {
+    // None that needs the agent: with one that forbids it there could be no VM.
+    let installs = [
+        BTreeSet::from([AgentInstall::Off]),
+        BTreeSet::from([AgentInstall::Off, AgentInstall::On]),
+    ];
     let vm = (
         prop::option::of(1..=8u16),
         prop::option::of((128..=4096u64).prop_map(MiB)),
         prop::option::of(1..=7200u64),
+        prop::option::of(prop::sample::select(installs.to_vec())),
     );
-    vm.prop_map(|(vcpus, memory_mib, ttl_seconds)| SettingLimits {
+    vm.prop_map(|(vcpus, memory_mib, ttl_seconds, install)| SettingLimits {
+        agent: AgentLimits { install },
         vm: VmLimits {
             vcpus,
             memory_mib,
@@ -878,6 +927,9 @@ proptest! {
                     let ttl = vm.spec.ttl_seconds.unwrap_or(u64::MAX);
                     prop_assert!(ttl_seconds.is_none_or(|most| ttl <= most));
                 }
+                let mut installs = all.iter().filter_map(|all| all.agent.install.as_ref());
+                let install = vm.spec.agent.install.unwrap();
+                prop_assert!(installs.all(|allowed| allowed.contains(&install)));
                 let again = resolve(&vm.spec, &levels).unwrap();
                 prop_assert_eq!(again.spec, vm.spec);
             }

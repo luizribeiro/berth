@@ -1,6 +1,6 @@
 //! Settings that count for more than one VM, and where the value of a VM came from.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -121,8 +121,26 @@ impl VmDefaults {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields, default)]
 pub struct SettingLimits {
+    #[serde(skip_serializing_if = "AgentLimits::is_empty")]
+    pub agent: AgentLimits,
     #[serde(skip_serializing_if = "VmLimits::is_empty")]
     pub vm: VmLimits,
+}
+
+/// What new VMs may have about the guest agent.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase", deny_unknown_fields, default)]
+pub struct AgentLimits {
+    /// The values of `agent.install` that are allowed. A VM that exists keeps its agent.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub install: Option<BTreeSet<AgentInstall>>,
+}
+
+impl AgentLimits {
+    fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 /// The most that one VM may have.

@@ -1,6 +1,6 @@
 //! Defaults and limits for more VMs than one: options that set them, and what counts in the end.
 
-use std::{path::PathBuf, time::Duration};
+use std::{collections::BTreeSet, path::PathBuf, time::Duration};
 
 use berth_api::{
     Applied, MAX_JSON_BODY, NamePath, NoBody, NoPath, NoQuery, NoStatus, NodeSummary, Op,
@@ -8,7 +8,9 @@ use berth_api::{
     SettingsQuery, ops,
 };
 use berth_auth::{FleetSettings, NodeRef};
-use berth_types::{GiB, MiB, Name, SettingLimits, SettingOrigin, VmDefaults, time_text};
+use berth_types::{
+    AgentInstall, GiB, MiB, Name, SettingLimits, SettingOrigin, VmDefaults, time_text,
+};
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
 
@@ -43,10 +45,20 @@ pub struct DefaultOptions {
     /// How long the guest may take to shut down before its power is pulled, such as 5m. At most 1h.
     #[arg(long, value_name = "TIME", value_parser = parse::or_none(parse::duration))]
     stop_timeout: Option<Maybe<Duration>>,
+    /// Whether a new guest gets berth's agent: `on` or `off`.
+    #[arg(long, value_name = "SWITCH", value_parser = parse::or_none(agent))]
+    agent: Option<Maybe<AgentInstall>>,
+}
+
+fn agent(text: &str) -> Result<AgentInstall, String> {
+    (text.parse()).map_err(|_| "expected on or off".to_owned())
 }
 
 impl DefaultOptions {
     pub fn change(&self, defaults: &mut VmDefaults) {
+        if let Some(Maybe(install)) = self.agent {
+            defaults.agent.install = install;
+        }
         if let Some(Maybe(time)) = self.stop_timeout {
             // More than fits is more than anybody may have, and refused for that.
             let seconds = time.map(|time| u32::try_from(time.as_secs()).unwrap_or(u32::MAX));
@@ -71,10 +83,17 @@ pub struct LimitOptions {
     /// How long a VM may run or exist, such as 30d. Every new VM needs an end then.
     #[arg(long, value_name = "TIME", value_parser = parse::or_none(parse::duration))]
     max_ttl: Option<Maybe<Duration>>,
+    /// The only value of `--agent` that new VMs may have. With `off` none gets berth's agent, and
+    /// with `on` nobody may turn it off.
+    #[arg(long, value_name = "SWITCH", value_parser = parse::or_none(agent))]
+    vm_agent: Option<Maybe<AgentInstall>>,
 }
 
 impl LimitOptions {
     fn change(&self, limits: &mut SettingLimits) {
+        if let Some(Maybe(only)) = self.vm_agent {
+            limits.agent.install = only.map(|only| BTreeSet::from([only]));
+        }
         let vm = &mut limits.vm;
         if let Some(Maybe(most)) = self.vm_vcpus {
             vm.vcpus = most;
@@ -286,6 +305,14 @@ fn with_unit(path: &str, value: &Value) -> String {
         Value::String(text) => text.clone(),
         Value::Number(time) if path.ends_with("Seconds") => {
             time.as_u64().map_or_else(|| time.to_string(), time_text)
+        }
+        Value::Array(values) => {
+            let values = values.iter().map(|value| with_unit(path, value));
+            match values.collect::<Vec<_>>().join(" or ") {
+                // Limits that contradict each other.
+                none if none.is_empty() => "nothing".to_owned(),
+                values => format!("only {values}"),
+            }
         }
         value => format!("{value}{unit}"),
     }

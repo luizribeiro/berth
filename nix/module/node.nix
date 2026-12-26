@@ -81,6 +81,22 @@ in
         default = null;
         description = "The file with the objects that are declared in Nix.";
       };
+      limits.agent.install = mkOption {
+        type = types.nullOr (
+          types.nonEmptyListOf (
+            types.enum [
+              "off"
+              "on"
+            ]
+          )
+        );
+        default = null;
+        example = [ "off" ];
+        description = ''
+          The values of `agent.install` that new VMs on this node may have. With `off` alone, none of
+          them gets berth's agent, and with `on` alone, nobody may turn it off.
+        '';
+      };
       limits.vm =
         let
           atLeast =

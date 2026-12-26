@@ -21,12 +21,12 @@ use berth_api::{
 use berth_auth::{Permit, Principal, RequestTarget, Signed, Target};
 use berth_fleet_core::{
     AdvertFacts, CallerEvidence, Candidate, CommitReply, Coordinator, CoordinatorIn,
-    CoordinatorOut, Lost, NodeRecord, OutcomeReply, PlacementAsk, PlacementOutcome, QuoteReply,
-    QuoteRequest, REPLY_DEADLINE, RESERVATION_TTL, Refusal, RefusalClass, Reservation,
-    ReserveReply, ReserveRequest, VmRecord, decide, requirements, unsuitable,
+    CoordinatorOut, ImageFacts, Lost, NodeRecord, OutcomeReply, PlacementAsk, PlacementOutcome,
+    QuoteReply, QuoteRequest, REPLY_DEADLINE, RESERVATION_TTL, Refusal, RefusalClass, Requirements,
+    Reservation, ReserveReply, ReserveRequest, VmRecord, decide, requirements, unsuitable,
 };
 use berth_service::{failpoint, settings};
-use berth_spec::{Completed, PlacementSpec, VmSpec};
+use berth_spec::{Completed, ImageRef, PlacementSpec, VmSpec};
 use berth_store::Expect;
 use berth_types::{Blake3, Bytes64, Millis, Name, NodeId, ReservationId, UnixMillis, VmId, VmRef};
 use futures_util::{
@@ -131,7 +131,7 @@ impl FleetNode {
         };
         let completed = self.completed(caller, spec, &request.project, is_made);
         let completed = completed.await?;
-        let requirements = requirements(&completed.spec, &images).with_defaults(&completed.origins);
+        let requirements = self.requirements(&completed, &images, &request.project);
         let placement = &completed.spec.placement;
         if let Some(holder) = &holder {
             self.check_holder(caller, holder, placement)?;
@@ -214,6 +214,17 @@ impl FleetNode {
         let roster = self.replica.roster();
         let context = roster.auth(self.deps.node.id, self.deps.clock.now());
         settings::complete_or_find(&context, caller, spec, project, is_made).await
+    }
+
+    fn requirements(
+        &self,
+        completed: &Completed,
+        images: &BTreeMap<ImageRef, ImageFacts>,
+        project: &Name,
+    ) -> Requirements {
+        let roster = self.replica.roster();
+        let levels = settings::levels(roster.policy(), project);
+        requirements(&completed.spec, images).with_defaults(&completed.origins, &levels)
     }
 
     pub(crate) async fn has_made(&self, vm: VmId, project: &Name) -> Result<bool, Problem> {
@@ -306,7 +317,7 @@ impl FleetNode {
         let is_made = self.has_made(vm, &request.project);
         let completed = self.completed(caller, &request.spec, &request.project, is_made);
         let completed = completed.await?;
-        let requirements = requirements(&completed.spec, &facts).with_defaults(&completed.origins);
+        let requirements = self.requirements(&completed, &facts, &request.project);
         let placement = completed.spec.placement.clone();
         let near = placement.prefer.near.as_ref();
         let near = self.near(caller, &request.project, near).await;

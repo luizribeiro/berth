@@ -3,6 +3,7 @@
 use berth_api::{AgentState, AgentStatus, Problem, ProblemCode};
 use berth_ops::vmm_problem;
 use berth_privd_proto::UnitState;
+use berth_spec::limits_of;
 use berth_types::{Incarnation, Millis, Protocol, SettingOrigin, UnixMillis};
 use berth_vmm_proto::BackendError;
 
@@ -77,9 +78,18 @@ impl VmRow {
             ),
             AgentSetup::Off => {
                 let origin = self.definition.origins.get("agent.install");
-                let is_default = origin.is_some_and(|by| by.from == SettingOrigin::Project);
-                let whose = is_default.then(|| format!(" in the project {}", self.project.name));
-                format!("agent.install is off{}", whose.unwrap_or_default())
+                if let Some(by) = origin.and_then(|origin| origin.cut_by) {
+                    return format!("{} allowed none when the VM was made", limits_of(by));
+                }
+                let whose = match origin.map(|origin| origin.from) {
+                    Some(SettingOrigin::Project) => {
+                        format!(" in the project {}", self.project.name)
+                    }
+                    Some(SettingOrigin::Node) => " for new VMs of this node".to_owned(),
+                    Some(SettingOrigin::Fleet) => " in the fleet".to_owned(),
+                    _ => String::new(),
+                };
+                format!("agent.install is off{whose}")
             }
             AgentSetup::NoSystem => format!(
                 "the VM may start an installer, so berth has not set its guest up; {BY_HAND}"

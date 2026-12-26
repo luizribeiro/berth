@@ -59,10 +59,11 @@ pub struct Requirements {
 }
 
 impl Requirements {
-    /// Each node cuts a default to its own limits, so only what somebody chose can be too much.
+    /// Each node cuts a default to its own limits, so only what somebody chose can be too much, or
+    /// what these levels of the fleet demand.
     #[must_use]
-    pub fn with_defaults(self, origins: &Origins) -> Self {
-        let size = self.size.chosen(origins);
+    pub fn with_defaults(self, origins: &Origins, levels: &[Level<'_>]) -> Self {
+        let size = self.size.chosen(origins, levels);
         Self { size, ..self }
     }
 
@@ -416,7 +417,8 @@ fn score(
 #[cfg(test)]
 mod tests {
     use berth_caps::Cap;
-    use berth_spec::{Asker, code, resolve};
+    use berth_spec::{Asker, VmSpec, code, resolve};
+    use berth_types::SettingLimits;
     use proptest::{
         prelude::{Just, any, prop, prop_assert, prop_assert_eq, prop_oneof, proptest},
         strategy::Strategy as Generator,
@@ -651,7 +653,7 @@ mod tests {
             facts.limits = serde_json::from_value(limits).unwrap();
             facts.free.memory = MiB(free);
             let candidates = [strict, candidate(CELLAR)];
-            let needs = needs.with_defaults(&completed.origins);
+            let needs = needs.with_defaults(&completed.origins, &[]);
             decide(&needs, &placement(json!({})), &candidates, lab.roster())
         };
         let decide = |asked, limits| decide_with(asked, limits, 8192);
@@ -673,19 +675,52 @@ mod tests {
                 "disks",
             ),
             (json!({}), json!({ "ttlSeconds": 60 }), "ttlSeconds"),
+            (
+                json!({ "agent": { "install": "on" } }),
+                json!({ "install": ["off"] }),
+                "agent.install",
+            ),
         ] {
-            let decision = decide(asked, json!({ "vm": limit }));
+            let of = if path == "agent.install" {
+                "agent"
+            } else {
+                "vm"
+            };
+            let decision = decide(asked, json!({ of: limit }));
             assert_eq!(chosen(&decision), ["cellar"], "{path}");
             let reason = &decision.rejected[0].unsupported[0];
             assert_eq!((&*reason.path, &*reason.code), (path, code::OVER_LIMIT));
             assert!(reason.message.contains("limits of the node"), "{reason}");
         }
         // The node cuts what nobody asked for.
-        let little = json!({ "vm": { "vcpus": 1, "memoryMib": 128, "diskGib": 1 } });
+        let little = json!({
+            "vm": { "vcpus": 1, "memoryMib": 128, "diskGib": 1 },
+            "agent": { "install": ["off"] },
+        });
         assert_eq!(
             chosen(&decide_with(json!({}), little, 128)),
             ["attic", "cellar"]
         );
+    }
+
+    #[test]
+    fn a_node_gets_no_vm_if_its_limits_contradict_the_fleet() {
+        let only = |install: &str| -> SettingLimits {
+            serde_json::from_value(json!({ "agent": { "install": [install] } })).unwrap()
+        };
+        let lab = lab();
+        for (of_fleet, expected) in [("on", &["cellar"][..]), ("off", &["attic", "cellar"])] {
+            let of_fleet = only(of_fleet);
+            let levels = [Level::new(SettingOrigin::Fleet, None, Some(&of_fleet))];
+            let completed = resolve(&VmSpec::default(), Asker::Person, &levels).unwrap();
+            let needs = requirements(&completed.spec, &BTreeMap::new());
+            let needs = needs.with_defaults(&completed.origins, &levels);
+            let mut strict = candidate(ATTIC);
+            strict.facts.as_mut().unwrap().limits = only("off");
+            let candidates = [strict, candidate(CELLAR)];
+            let decision = decide(&needs, &placement(json!({})), &candidates, lab.roster());
+            assert_eq!(chosen(&decision), expected);
+        }
     }
 
     #[test]

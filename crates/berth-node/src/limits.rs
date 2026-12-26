@@ -19,7 +19,11 @@ fn size_of(definition: &Definition, images: &BTreeMap<Sha256, GiB>) -> VmSize {
     let disks = definition.disks.values();
     let disks = disks.filter_map(|disk| disk_size(disk, images));
     let disks = disks.fold(GiB(0), GiB::saturating_add);
-    VmSize::of(&definition.spec, Some(disks))
+    VmSize {
+        // Was compared when the VM was made. It stays in the guest, and in the copies of its disk.
+        agent: None,
+        ..VmSize::of(&definition.spec, Some(disks))
+    }
 }
 
 /// `None` for a disk that is as large as an image which is not here yet.

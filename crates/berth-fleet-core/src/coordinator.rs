@@ -590,6 +590,7 @@ mod tests {
                     memory: berth_types::MiB(0),
                     disk: None,
                     ttl_seconds: None,
+                    agent: None,
                 },
             },
             placement: PlacementSpec::default(),

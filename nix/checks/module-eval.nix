@@ -66,6 +66,7 @@ let
         role = "admin";
       };
       "a limit under which there is no VM".node.limits.vm.memoryMib = 64;
+      "a limit that allows nothing".node.limits.agent.install = [ ];
       "a private key".tokens.bot.spec = {
         owner = "ana";
         publicKey = "-----BEGIN PRIVATE KEY-----";
@@ -125,13 +126,18 @@ lib.throwIfNot (wrong == [ ]) (lib.concatStringsSep "\n" wrong) (
       inherit (consumer.packages.x86_64-linux) vm;
       schemas = ../../crates/berth-api/schema;
       limited =
-        (configOf { services.berth.node.limits.vm.memoryMib = 4096; })
-        .environment.etc."berth/node.toml".source;
+        (configOf {
+          services.berth.node.limits = {
+            agent.install = [ "off" ];
+            vm.memoryMib = 4096;
+          };
+        }).environment.etc."berth/node.toml".source;
     }
     ''
       check-jsonschema --schemafile $schemas/manifest.json $manifests
       check-jsonschema --schemafile $schemas/vm.json $vm
       grep --quiet "memoryMib = 4096" $limited
+      grep --quiet 'install = \["off"\]' $limited
       echo $evaluated > $out
     ''
 )
