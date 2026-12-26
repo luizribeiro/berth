@@ -155,10 +155,20 @@ let
           default = null;
           description = "Less than the size of the storage pool `default`. That is all when absent.";
         };
+        hostReserveMib = mkOption {
+          type = nullOr ints.unsigned;
+          default = null;
+          description = "The memory that the node keeps for itself, in MiB and at least 128. When absent, that is a\nsixteenth of what it has, but not less than 256 and not more than 4096. VMs that were promised\nmore than the rest keep it, but it is they who run out of memory then, as with\n`memoryOvercommit`.";
+        };
         memory = mkOption {
           type = nullOr ints.unsigned;
           default = null;
-          description = "Less than what the node has for VMs. That is all when absent.";
+          description = "Less than what `memoryOvercommit` gives. That is all when absent.";
+        };
+        memoryOvercommit = mkOption {
+          type = nullOr (numbers.between 1 2);
+          default = null;
+          description = "How much memory the VMs may have for each MiB that the node has for them: 1 to 2, with at most\ntwo decimals, and 1 when absent. With more than 1, a VM can lose its power at any moment: when\nall of them together use more than there is, they can stand still for minutes until the kernel\nkills one. A single VM never gets more than the node has for VMs.";
         };
         vcpus = mkOption {
           type = nullOr (ints.between 0 4294967295);
@@ -660,6 +670,25 @@ let
       "raw"
     ];
     ImageRef = strMatching "^(sha256:[0-9a-f]{64}|[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)$";
+    ImageSettings = submodule {
+      options = {
+        keepUnusedHours = mkOption {
+          type = nullOr (ints.between 1 4294967295);
+          default = null;
+          description = "How long the content of an image stays after its last use once it has no name any more, at\nleast 1 and 24 when absent. The node looks once an hour.";
+        };
+        maxSizeGib = mkOption {
+          type = nullOr ints.positive;
+          default = null;
+          description = "The most that an image may take on disk here, in GiB. 64 when absent. An image that is here\nalready stays.";
+        };
+        privateHosts = mkOption {
+          type = listOf str;
+          default = [ ];
+          description = "Hosts in the networks of this node that it loads images from, whoever adds the image. From\nothers, only somebody with `storage.modify` can load them. Each is a name or an address as it\nstands in the URL, without a port. Whoever may add images can make the node ask these hosts for\nany path on any port, so name none that does something when it is asked.";
+        };
+      };
+    };
     LabelValue = strMatching "^[A-Za-z0-9._-]{0,63}$";
     Mac = strMatching "^([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$";
     ManifestImage = submodule {
@@ -766,10 +795,20 @@ let
           default = { };
           description = "For new VMs on this node, before those of the fleet and after those of the project.";
         };
+        forwardPorts = mkOption {
+          type = nullOr types.PortRange;
+          default = null;
+          description = "Where a host port comes from that a forward does not name. 30000 to 32767 when absent. A VM\nkeeps a port that it has.";
+        };
         guestApi = mkOption {
           type = bool;
           default = true;
           description = "Whether guests may talk to the API at all.";
+        };
+        images = mkOption {
+          type = types.ImageSettings;
+          default = { };
+          description = "How the node treats images.";
         };
         relay = mkOption {
           type = nullOr types.RelayServerSpec;
@@ -805,6 +844,28 @@ let
       "deleteData"
       "release"
     ];
+    PerNodeLimits = submodule {
+      options = {
+        diskGib = mkOption {
+          type = nullOr ints.unsigned;
+          default = null;
+          description = "For all disks of these VMs, volumes included. A volume that no VM uses does not count.";
+        };
+        memoryMib = mkOption {
+          type = nullOr ints.unsigned;
+          default = null;
+        };
+        vcpus = mkOption {
+          type = nullOr (ints.between 0 4294967295);
+          default = null;
+        };
+        vms = mkOption {
+          type = nullOr (ints.between 0 4294967295);
+          default = null;
+          description = "How many VMs.";
+        };
+      };
+    };
     PlacementPrefer = submodule {
       options = {
         near = mkOption {
@@ -889,6 +950,17 @@ let
         protocol = mkOption {
           type = types.Protocol;
           default = "tcp";
+        };
+      };
+    };
+    PortRange = submodule {
+      options = {
+        first = mkOption {
+          type = ints.between 1024 65535;
+          description = "At least 1024.";
+        };
+        last = mkOption {
+          type = ints.between 0 65535;
         };
       };
     };
@@ -1068,6 +1140,11 @@ let
           type = types.AgentLimits;
           default = { };
           description = "What new VMs may have about the guest agent.";
+        };
+        perNode = mkOption {
+          type = types.PerNodeLimits;
+          default = { };
+          description = "The most that all VMs of one project may have together on each node.";
         };
         vm = mkOption {
           type = types.VmLimits;

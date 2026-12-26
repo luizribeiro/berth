@@ -67,12 +67,57 @@
       },
       "additionalProperties": false
     },
+    "PerNodeLimits": {
+      "description": "The most that all VMs of one project may have together on one node. Every VM that exists there\ncounts, also one that is off. A node counts only its own VMs, so on two nodes a project can have\ntwice as much.",
+      "type": "object",
+      "properties": {
+        "diskGib": {
+          "description": "For all disks of these VMs, volumes included. A volume that no VM uses does not count.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "memoryMib": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "vcpus": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
+        "vms": {
+          "description": "How many VMs.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    },
     "SettingLimits": {
       "description": "What nobody may go beyond, administrators included. What is absent has no limit.",
       "type": "object",
       "properties": {
         "agent": {
           "$ref": "#/$defs/AgentLimits"
+        },
+        "perNode": {
+          "description": "The most that all VMs of one project may have together on each node.",
+          "$ref": "#/$defs/PerNodeLimits"
         },
         "vm": {
           "$ref": "#/$defs/VmLimits"

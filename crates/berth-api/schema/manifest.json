@@ -389,8 +389,8 @@
           "default": null,
           "minimum": 0
         },
-        "memory": {
-          "description": "Less than what the node has for VMs. That is all when absent.",
+        "hostReserveMib": {
+          "description": "The memory that the node keeps for itself, in MiB and at least 128. When absent, that is a\nsixteenth of what it has, but not less than 256 and not more than 4096. VMs that were promised\nmore than the rest keep it, but it is they who run out of memory then, as with\n`memoryOvercommit`.",
           "type": [
             "integer",
             "null"
@@ -398,6 +398,26 @@
           "format": "uint64",
           "default": null,
           "minimum": 0
+        },
+        "memory": {
+          "description": "Less than what `memoryOvercommit` gives. That is all when absent.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "default": null,
+          "minimum": 0
+        },
+        "memoryOvercommit": {
+          "description": "How much memory the VMs may have for each MiB that the node has for them: 1 to 2, with at most\ntwo decimals, and 1 when absent. With more than 1, a VM can lose its power at any moment: when\nall of them together use more than there is, they can stand still for minutes until the kernel\nkills one. A single VM never gets more than the node has for VMs.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "default": null,
+          "maximum": 2,
+          "minimum": 1
         },
         "vcpus": {
           "description": "Less than what `cpuOvercommit` gives. That is all when absent.",
@@ -1226,6 +1246,40 @@
       "type": "string",
       "pattern": "^(sha256:[0-9a-f]{64}|[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)$"
     },
+    "ImageSettings": {
+      "description": "How the node treats images.",
+      "type": "object",
+      "properties": {
+        "keepUnusedHours": {
+          "description": "How long the content of an image stays after its last use once it has no name any more, at\nleast 1 and 24 when absent. The node looks once an hour.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 1
+        },
+        "maxSizeGib": {
+          "description": "The most that an image may take on disk here, in GiB. 64 when absent. An image that is here\nalready stays.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 1
+        },
+        "privateHosts": {
+          "description": "Hosts in the networks of this node that it loads images from, whoever adds the image. From\nothers, only somebody with `storage.modify` can load them. Each is a name or an address as it\nstands in the URL, without a port. Whoever may add images can make the node ask these hosts for\nany path on any port, so name none that does something when it is asked.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "uniqueItems": true
+        }
+      },
+      "additionalProperties": false
+    },
     "LabelValue": {
       "type": "string",
       "pattern": "^[A-Za-z0-9._-]{0,63}$"
@@ -1427,7 +1481,9 @@
           "default": {
             "cpuOvercommit": null,
             "disk": null,
+            "hostReserveMib": null,
             "memory": null,
+            "memoryOvercommit": null,
             "vcpus": null
           }
         },
@@ -1435,10 +1491,27 @@
           "description": "For new VMs on this node, before those of the fleet and after those of the project.",
           "$ref": "#/$defs/VmDefaults"
         },
+        "forwardPorts": {
+          "description": "Where a host port comes from that a forward does not name. 30000 to 32767 when absent. A VM\nkeeps a port that it has.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PortRange"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "guestApi": {
           "description": "Whether guests may talk to the API at all.",
           "type": "boolean",
           "default": true
+        },
+        "images": {
+          "$ref": "#/$defs/ImageSettings",
+          "default": {
+            "privateHosts": []
+          }
         },
         "relay": {
           "description": "Runs a relay on this node when set.",
@@ -1511,6 +1584,47 @@
           "const": "release"
         }
       ]
+    },
+    "PerNodeLimits": {
+      "description": "The most that all VMs of one project may have together on one node. Every VM that exists there\ncounts, also one that is off. A node counts only its own VMs, so on two nodes a project can have\ntwice as much.",
+      "type": "object",
+      "properties": {
+        "diskGib": {
+          "description": "For all disks of these VMs, volumes included. A volume that no VM uses does not count.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "memoryMib": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "vcpus": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
+        "vms": {
+          "description": "How many VMs.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
     },
     "PlacementPrefer": {
       "description": "Only changes the order of the nodes that qualify.",
@@ -1668,6 +1782,30 @@
       "additionalProperties": false,
       "required": [
         "guestPort"
+      ]
+    },
+    "PortRange": {
+      "description": "Every port from the first to the last one.",
+      "type": "object",
+      "properties": {
+        "first": {
+          "description": "At least 1024.",
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 1024
+        },
+        "last": {
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "first",
+        "last"
       ]
     },
     "Privilege": {
@@ -1938,6 +2076,10 @@
       "properties": {
         "agent": {
           "$ref": "#/$defs/AgentLimits"
+        },
+        "perNode": {
+          "description": "The most that all VMs of one project may have together on each node.",
+          "$ref": "#/$defs/PerNodeLimits"
         },
         "vm": {
           "$ref": "#/$defs/VmLimits"
