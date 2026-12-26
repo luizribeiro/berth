@@ -290,7 +290,10 @@ fn plan_power(
         PowerVerb::Stop => DesiredPower::Stopped,
         PowerVerb::Reset => row.desired_power,
     };
-    Change { op, before }
+    Change {
+        before,
+        ..Change::from(op)
+    }
 }
 
 #[async_trait]

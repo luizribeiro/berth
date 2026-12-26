@@ -12,7 +12,7 @@ use berth_service::{
     projects::{check_project, project_named},
 };
 use berth_spec::{DiskSource, code};
-use berth_store::{Expect, Record, StoreError, Versioned};
+use berth_store::{Expect, Record, StoreError, Tx, Versioned};
 use berth_types::{
     Generation, ImageFormat, Labels, Name, Sha256, UniqueName, VmId, VolumeId, VolumeRef,
 };
@@ -41,7 +41,8 @@ pub struct VolumeRow {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Kept {
-    vm: VmId,
+    /// Absent once that VM has given it up.
+    vm: Option<VmId>,
     /// The digest and the format of the image under the disk.
     base: Option<(Sha256, ImageFormat)>,
     chain: OwnerChain,
@@ -97,8 +98,8 @@ impl WithMeta for VolumeRow {
 impl VolumeRow {
     fn attached_to(&self, vms: &[Vm]) -> Option<VmId> {
         // That VM may still run, and its spec does not name the volume.
-        let first = self.kept.as_ref().map(|kept| kept.vm);
-        if vms.iter().any(|vm| vm.metadata.id.parse().ok() == first) {
+        let first = self.kept.as_ref().and_then(|kept| kept.vm);
+        if first.is_some() && vms.iter().any(|vm| vm.metadata.id.parse().ok() == first) {
             return first;
         }
         let uses = |vm: &&Vm| {
@@ -275,46 +276,60 @@ impl Storage {
         }
     }
 
-    pub async fn keep_volume(&self, volume: KeptVolume) -> Result<(), Problem> {
+    pub fn keep_volume(&self, tx: &mut Tx<'_>, volume: KeptVolume) -> Result<(), StoreError> {
         let now = self.now();
-        let stored = self.deps.store.write(move |tx| {
-            let mut rows = tx.list::<VolumeRow>()?.into_iter().map(|row| row.record);
-            if rows.any(|row| row.id == volume.id) {
-                return Ok(());
-            }
-            let taken = tx.get::<VolumeRow>(&key(&volume.project, &volume.name))?;
-            let name = match taken {
-                None => volume.name,
-                Some(_) => format!("disk-{}", volume.id)
-                    .parse()
-                    .map_err(|_| internal("the id of a volume is not a name"))?,
-            };
-            let row = VolumeRow {
-                id: volume.id,
-                project: volume.project,
-                name,
-                meta: Meta {
-                    labels: Labels::default(),
-                    generation: Generation(1),
-                    managed_by: None,
-                    created_at: now,
-                },
-                spec: VolumeSpec {
-                    size: volume.size,
-                    storage: volume.storage,
-                },
-                made: true,
-                kept: Some(Kept {
-                    vm: volume.vm,
-                    base: volume.base.map(|base| (base.digest, base.format)),
-                    chain: volume.chain,
-                }),
-            };
-            tx.put(&row, Expect::Absent)?;
-            tx.append_event(objects::event(&row, EventAction::Created, now))?;
-            Ok(())
-        });
-        Ok(stored.await?)
+        let mut rows = tx.list::<VolumeRow>()?.into_iter().map(|row| row.record);
+        if rows.any(|row| row.id == volume.id) {
+            return Ok(());
+        }
+        let taken = tx.get::<VolumeRow>(&key(&volume.project, &volume.name))?;
+        let name = match taken {
+            None => volume.name,
+            Some(_) => format!("disk-{}", volume.id)
+                .parse()
+                .map_err(|_| internal("the id of a volume is not a name"))?,
+        };
+        let row = VolumeRow {
+            id: volume.id,
+            project: volume.project,
+            name,
+            meta: Meta {
+                labels: Labels::default(),
+                generation: Generation(1),
+                managed_by: None,
+                created_at: now,
+            },
+            spec: VolumeSpec {
+                size: volume.size,
+                storage: volume.storage,
+            },
+            made: true,
+            kept: Some(Kept {
+                vm: Some(volume.vm),
+                base: volume.base.map(|base| (base.digest, base.format)),
+                chain: volume.chain,
+            }),
+        };
+        tx.put(&row, Expect::Absent)?;
+        tx.append_event(objects::event(&row, EventAction::Created, now))?;
+        Ok(())
+    }
+
+    pub fn let_go(tx: &mut Tx<'_>, volume: VolumeId) -> Result<(), StoreError> {
+        let mut rows = tx.list::<VolumeRow>()?.into_iter();
+        let row = rows.find(|row| row.record.id == volume);
+        let Some(Versioned {
+            mut record,
+            version,
+        }) = row
+        else {
+            return Ok(());
+        };
+        if let Some(kept) = record.kept.as_mut().filter(|kept| kept.vm.is_some()) {
+            kept.vm = None;
+            tx.put(&record, Expect::Version(version))?;
+        }
+        Ok(())
     }
 
     /// The disks that need this content although no VM may use them.
@@ -358,7 +373,10 @@ impl Storage {
         let row = objects::get::<VolumeRow>(&self.deps.store, key).await?;
         objects::check(Some(&row), &options)?;
         if let Some(vm) = row.record.attached_to(&self.all_vms().await?) {
-            return Err(conflict(format!("the volume is attached to VM {vm}")));
+            let detail = format!("the volume is attached to VM {vm}");
+            let hint =
+                "a VM that does not name it any more lets go of it when it starts or changes";
+            return Err(conflict(detail).with_hint(hint));
         }
         if options.dry_run {
             return Ok(());

@@ -6,10 +6,10 @@ use berth_api::{
 use berth_fleet_core::{Capacity, ImageFacts};
 use berth_ops::{Effect, OwnVolume, Saga, SagaIn, StepRecord, StepState, VmOp, VmSaga};
 use berth_privd_proto::{ActiveState, CoreRequest, HostRequest, UnitState, UnitVerb};
-use berth_service::{ImageSource, KeptVolume, VolumeBase, failpoint};
+use berth_service::{ImageSource, KeptVolume, failpoint};
 use berth_spec::{DiskSource, ImageRef};
 use berth_store::{Expect, NewEvent, Record, StoreError, Tx, Version, Versioned};
-use berth_types::{Millis, Name, OperationId, UnixMillis, VmId};
+use berth_types::{Millis, OperationId, UnixMillis, VmId};
 use tokio::task::JoinHandle;
 
 use crate::{
@@ -106,11 +106,17 @@ impl Drop for AsksForWay<'_> {
 pub struct Change {
     pub op: VmOp,
     pub before: Option<Before>,
+    /// Disks that become volumes of their own at the same moment.
+    pub kept: Vec<KeptVolume>,
 }
 
 impl From<VmOp> for Change {
     fn from(op: VmOp) -> Self {
-        Self { op, before: None }
+        Self {
+            op,
+            before: None,
+            kept: Vec::new(),
+        }
     }
 }
 
@@ -202,6 +208,7 @@ impl Node {
                 return Err(locked(lock, node.deps.clock.now()).into());
             }
             let change = change(&mut row)?;
+            node.keep_volumes(tx, &change.kept)?;
             let (operation, claim) = node.operation(&mut row, change)?;
             tx.put(&row, Expect::Version(stored.version))?;
             tx.put(&operation, Expect::Absent)?;
@@ -217,6 +224,13 @@ impl Node {
                 Err(error.into())
             }
         }
+    }
+
+    pub fn keep_volumes(&self, tx: &mut Tx<'_>, kept: &[KeptVolume]) -> Result<(), StoreError> {
+        for volume in kept {
+            self.deps.late.storage()?.keep_volume(tx, volume.clone())?;
+        }
+        Ok(())
     }
 
     /// Whoever writes a record tells the ledger before anybody can read the record. Otherwise a
@@ -485,43 +499,27 @@ impl Node {
             .filter(|volume| volume.keep)
             .map(|volume| volume.id)
             .collect();
-        let disks = row.definition.disks.iter().zip(row.spec().disks.values());
         let becomes_volume =
             |disk: &DiskRow| disk.made != Made::Attached && kept.contains(&disk.volume);
-        for ((name, disk), spec) in disks.filter(|((_, disk), _)| becomes_volume(disk)) {
-            let unmade = || {
+        let disks = row.definition.disks.iter();
+        for (name, _) in disks.filter(|(_, disk)| becomes_volume(disk)) {
+            let volume = row.as_volume(name).ok_or_else(|| {
                 let detail = format!("the disk {name} was never made, so it cannot be kept");
                 Problem::new(ProblemCode::Conflict, detail)
-            };
-            let base = disk.base.map(|base| {
-                let (digest, format) = (base.digest, base.format.ok_or_else(unmade)?);
-                Ok::<_, Problem>(VolumeBase { digest, format })
-            });
-            let own_name = format!("{}-{name}", row.name).parse();
-            let volume = KeptVolume {
-                id: disk.volume,
-                vm,
-                project: row.project.clone(),
-                name: own_name.unwrap_or_else(|_| name.clone()),
-                storage: spec.storage.clone(),
-                size: disk.size.ok_or_else(unmade)?,
-                base: base.transpose()?,
-                chain: row.chain.clone(),
-            };
-            self.deps.late.storage()?.keep_volume(volume).await?;
-            self.hand_over(vm, name.clone()).await?;
+            })?;
+            self.hand_over(vm, volume).await?;
         }
         Ok(())
     }
 
     /// From now on no deletion may remove the disk, however this one ends.
-    async fn hand_over(&self, vm: VmId, disk: Name) -> Result<(), Problem> {
+    async fn hand_over(&self, vm: VmId, volume: KeptVolume) -> Result<(), Problem> {
+        let storage = self.deps.late.storage()?;
         let write = self.deps.store.write(move |tx| {
             let stored = tx.get::<VmRow>(&vm.to_string())?.ok_or(StoreError::Stale)?;
             let mut row = stored.record;
-            if let Some(disk) = row.definition.disks.get_mut(&disk) {
-                disk.made = Made::Attached;
-            }
+            row.definition.hand_over(&[volume.id]);
+            storage.keep_volume(tx, volume)?;
             tx.put(&row, Expect::Version(stored.version))
         });
         write.await?;
@@ -666,6 +664,9 @@ impl Node {
             None => format!("{kind} succeeded"),
             Some(problem) => format!("{kind} failed: {}", problem.detail),
         };
+        for volume in done.let_go() {
+            self.deps.late.storage()?.let_go(tx, volume)?;
+        }
         let gone = done.leaves_no_vm();
         if gone {
             bury(tx, &row, stored.version, now)?;

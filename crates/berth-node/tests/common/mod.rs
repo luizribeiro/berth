@@ -907,11 +907,24 @@ impl Storage {
             size,
         };
         self.host.call(make.into()).await.unwrap();
-        self.record_volume(id, name(called), project, VolumeSpec { size, storage });
+        self.record_volume(
+            id,
+            name(called),
+            project,
+            VolumeSpec { size, storage },
+            None,
+        );
         id
     }
 
-    fn record_volume(&self, id: VolumeId, called: Name, project: UniqueName, spec: VolumeSpec) {
+    fn record_volume(
+        &self,
+        id: VolumeId,
+        called: Name,
+        project: UniqueName,
+        spec: VolumeSpec,
+        attached_to: Option<VmId>,
+    ) {
         self.volumes.lock().unwrap().push(Volume {
             kind: Kind::Volume,
             metadata: metadata(id.to_string(), called, Some(project)),
@@ -919,7 +932,7 @@ impl Storage {
             status: VolumeStatus {
                 id,
                 node: self.node,
-                attached_to: None,
+                attached_to,
                 allocated: 0,
             },
         });
@@ -1058,9 +1071,10 @@ impl StorageService for Storage {
         unused()
     }
 
-    async fn keep_volume(&self, volume: KeptVolume) -> Result<(), Problem> {
+    fn keep_volume(&self, _: &mut Tx<'_>, volume: KeptVolume) -> Result<(), StoreError> {
         let KeptVolume {
             id,
+            vm,
             name,
             project,
             storage,
@@ -1070,15 +1084,23 @@ impl StorageService for Storage {
         } = volume;
         if self.unkeepable.lock().unwrap().as_ref() == Some(&name) {
             let detail = format!("no record for {name}");
-            return Err(Problem::new(ProblemCode::Unavailable, detail));
+            return Err(Problem::new(ProblemCode::Unavailable, detail).into());
         }
         let mut volumes = self.volumes.lock().unwrap().clone().into_iter();
         if volumes.all(|volume| volume.status.id != id) {
-            self.record_volume(id, name, project, VolumeSpec { size, storage });
+            self.record_volume(id, name, project, VolumeSpec { size, storage }, Some(vm));
             self.bases
                 .lock()
                 .unwrap()
                 .extend(base.map(|base| (id, base)));
+        }
+        Ok(())
+    }
+
+    fn let_go(&self, _: &mut Tx<'_>, volume: VolumeId) -> Result<(), StoreError> {
+        let mut volumes = self.volumes.lock().unwrap();
+        for free in volumes.iter_mut().filter(|has| has.status.id == volume) {
+            free.status.attached_to = None;
         }
         Ok(())
     }

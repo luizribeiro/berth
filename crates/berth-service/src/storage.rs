@@ -50,7 +50,7 @@ pub struct VolumeBase {
     pub format: ImageFormat,
 }
 
-/// A disk that was made with a VM and stays when the VM goes.
+/// A disk that was made for a VM and outlives its place there.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct KeptVolume {
     pub id: VolumeId,
@@ -125,10 +125,14 @@ pub trait StorageService: Send + Sync {
     ) -> Result<Applied<Volume>, Problem>;
     async fn delete_volume(&self, permit: &Permit, options: WriteOptions) -> Result<(), Problem>;
 
-    /// Gives a disk of a VM a record of its own. The VM still has it attached, and gives it back when
-    /// it goes. Repeating this changes nothing.
-    async fn keep_volume(&self, _volume: KeptVolume) -> Result<(), Problem> {
-        Err(Problem::not_implemented("keeping the volumes of a VM"))
+    /// Gives a disk of a VM a record of its own, in the step in which the VM gives up the right to
+    /// delete it. The VM still has it attached. Repeating this changes nothing.
+    fn keep_volume(&self, _tx: &mut Tx<'_>, _volume: KeptVolume) -> Result<(), StoreError> {
+        Err(Problem::not_implemented("keeping the volumes of a VM").into())
+    }
+    /// The VM that such a volume came from does not have it any more.
+    fn let_go(&self, _tx: &mut Tx<'_>, _volume: VolumeId) -> Result<(), StoreError> {
+        Ok(())
     }
     /// What [`Self::keep_volume`] said about the volume.
     async fn volume_base(&self, _volume: VolumeId) -> Result<Option<VolumeBase>, Problem> {

@@ -4,8 +4,8 @@ use anyhow::Context as _;
 use berth_api::{MAX_JSON_BODY, PatchVm, ProblemCode, Vm, ops};
 use berth_caps::CapKey;
 use berth_client::ClientError;
-use berth_spec::{PlacementRequire, VmSpec};
-use berth_types::{MiB, OnExpire, Reach, SettingOrigin};
+use berth_spec::{DiskSource, PlacementRequire, VmSpec};
+use berth_types::{MiB, Name, OnExpire, Reach, SettingOrigin};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
@@ -258,10 +258,25 @@ pub async fn set(app: &App, options: Set) -> anyhow::Result<()> {
     let name = which.vm.to_string();
     object::report(app, "VM", &name, Some(&current), &applied, &options.write)?;
     remind(&applied.object);
+    let taken_out = taken_out(&current.spec, &applied.object.spec);
+    for disk in taken_out.filter(|_| !options.write.dry_run) {
+        output::note(format!(
+            "the disk {disk} is taken out of the VM; what the guest has written on it is kept as a \
+             volume, see `berth volume list`"
+        ));
+    }
     if let Some(note) = unsaid_reach(&current, &applied.object) {
         output::note(note);
     }
     Ok(())
+}
+
+/// The disks that the VM had to itself and does not have any more.
+fn taken_out<'a>(before: &'a VmSpec, after: &'a VmSpec) -> impl Iterator<Item = &'a Name> {
+    let own = before.disks.iter();
+    let own = own.filter(|(_, disk)| !matches!(disk.source, DiskSource::Volume(_)));
+    own.filter(|(name, _)| !after.disks.contains_key(*name))
+        .map(|(name, _)| name)
 }
 
 /// What another end of the VM means for its network, if nobody said it.
@@ -430,6 +445,17 @@ mod tests {
             })
         );
         assert!(patch(&[&file[..], &["--boot", "old"]].concat()).is_err());
+    }
+
+    #[test]
+    fn a_disk_that_was_taken_out_is_named_unless_it_was_a_volume() {
+        let spec = |disks| serde_json::from_value::<VmSpec>(json!({ "disks": disks })).unwrap();
+        let photos = json!({ "source": { "volume": "photos" } });
+        let blank = json!({ "source": "blank", "size": 1 });
+        let before = spec(json!({ "data": blank, "photos": photos, "root": blank }));
+        let after = spec(json!({ "more": blank, "root": blank }));
+        let taken: Vec<_> = taken_out(&before, &after).map(Name::as_str).collect();
+        assert_eq!(taken, ["data"]);
     }
 
     #[test]

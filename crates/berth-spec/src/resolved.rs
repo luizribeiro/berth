@@ -113,6 +113,23 @@ pub struct GuestIdentity {
     pub ports: BTreeMap<DeviceSlot, u8>,
 }
 
+impl GuestIdentity {
+    /// A device that the spec had lost and that the guest still has from `earlier`. It moves only if
+    /// another one has its port by now.
+    pub fn take_back(&mut self, slot: &DeviceSlot, earlier: &Self) {
+        if self.ports.contains_key(slot) {
+            return;
+        }
+        let device = || slot.clone();
+        (self.macs).extend(earlier.macs.get(slot).map(|&mac| (device(), mac)));
+        let serial = earlier.disk_serials.get(slot);
+        (self.disk_serials).extend(serial.map(|serial| (device(), serial.clone())));
+        let port = earlier.ports.get(slot).copied();
+        let port = port.filter(|port| !self.ports.values().any(|taken| taken == port));
+        self.ports.extend(port.map(|port| (device(), port)));
+    }
+}
+
 /// Fills only what `existing` lacks, and forgets devices that are not in the spec. For a new VM that
 /// is a copy of another one there is [`mint_copy`].
 pub fn mint(
@@ -282,6 +299,29 @@ mod tests {
         assert_eq!(removed.disk_serials.len(), 1);
         let again = mint(Some(&removed), &spec(&["c", "z"], &["lan"]), &mut rng(4));
         assert!(again.ports[&"disk-z".parse().unwrap()] > before.ports[&"disk-c".parse().unwrap()]);
+    }
+
+    #[test]
+    fn a_device_that_comes_back_is_the_same_and_moves_only_for_another() {
+        let first = mint(None, &spec(&["data", "root"], &["lan"]), &mut rng(1));
+        let all: Vec<DeviceSlot> = first.ports.keys().cloned().collect();
+        let back = |now: &GuestIdentity| {
+            let mut now = now.clone();
+            all.iter().for_each(|slot| now.take_back(slot, &first));
+            now
+        };
+        let less = mint(Some(&first), &spec(&["root"], &[]), &mut rng(2));
+        assert_eq!(back(&less), first);
+
+        let taken = mint(Some(&less), &spec(&["other", "root"], &[]), &mut rng(3));
+        let all = spec(&["data", "other", "root"], &["lan"]);
+        let now = mint(Some(&back(&taken)), &all, &mut rng(4));
+        let ports: BTreeSet<_> = now.ports.values().collect();
+        assert_eq!(ports.len(), 4);
+        for (slot, serial) in &first.disk_serials {
+            assert_eq!(&now.disk_serials[slot], serial);
+        }
+        assert_eq!(now.macs, first.macs);
     }
 
     #[test]

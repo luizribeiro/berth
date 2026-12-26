@@ -299,6 +299,10 @@ impl Node {
                 disks.insert(name.clone(), row.clone());
                 continue;
             }
+            if let Some(row) = running.and_then(|running| running.disk(name, disk)) {
+                disks.insert(name.clone(), row);
+                continue;
+            }
             let made = DiskRow {
                 volume: self.new_volume(),
                 made: Made::ForTheVm,
@@ -336,6 +340,12 @@ impl Node {
             };
             disks.insert(name.clone(), row);
         }
+        // Their sources can look different: one names the volume that the other has become.
+        let volumes: BTreeSet<_> = disks.values().map(|disk| disk.volume).collect();
+        if volumes.len() < disks.len() {
+            let message = "two disks would have the same content";
+            return Err(unprocessable("disks", code::CONFLICT, message));
+        }
         let mut needs = needs(&spec, &disks);
         if let Some(before) = before {
             // The guest knows nothing yet of a change that waits for a restart, or for a host that can
@@ -349,7 +359,17 @@ impl Node {
             let old = old.needs().wishes;
             needs.wishes.retain(|cap, _| !old.contains_key(cap));
         }
-        let identity = before.map(|before| &before.identity);
+        let mut identity = before.map(|before| before.identity.clone());
+        if let (Some(identity), Some(running)) = (&mut identity, running) {
+            let is_back = |(name, disk): &(&Name, &DiskRow)| {
+                (running.disks.get(*name)).is_some_and(|had| had.volume == disk.volume)
+            };
+            let disks = disks.iter().filter(is_back);
+            let nics = spec.nics().keys().map(DeviceSlot::nic);
+            for slot in disks.map(|(name, _)| DeviceSlot::disk(name)).chain(nics) {
+                identity.take_back(&slot, &running.identity);
+            }
+        }
         let has = Granted {
             caps: self.platform.offer.grant(&needs),
             unknown: needs.unknown.into_keys().collect(),
@@ -365,7 +385,7 @@ impl Node {
         Ok(Definition {
             generation: before.map_or(Generation(1), |before| before.generation),
             launch: before.map_or(Generation(1), |before| before.launch),
-            identity: mint(identity, &spec, &mut rand::rng()),
+            identity: mint(identity.as_ref(), &spec, &mut rand::rng()),
             has,
             nvram: before.map_or_else(|| self.new_volume(), |before| before.nvram),
             nvram_from: before.and_then(|before| before.nvram_from),

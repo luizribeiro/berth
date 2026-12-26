@@ -9,7 +9,10 @@ use berth_fleet_core::{CallerEvidence, Capacity, VmRecord, requirements};
 use berth_node_core::{Demand, Holding, HostPort, PortDemand};
 use berth_ops::{OwnVolume, StepRecord, StepState, VmOp, may_have_worked};
 use berth_privd_proto::UnitState;
-use berth_spec::{AbiPin, CompleteSpec, Completed, GuestIdentity, ImageRef, spec_hash};
+use berth_service::{KeptVolume, VolumeBase};
+use berth_spec::{
+    AbiPin, CompleteSpec, Completed, DiskSource, DiskSpec, GuestIdentity, ImageRef, spec_hash,
+};
 use berth_store::Record;
 use berth_types::{
     Blake3, Generation, GiB, ImageFormat, Incarnation, Labels, LoginName, MiB, Millis, Name,
@@ -50,7 +53,8 @@ pub struct VmRow {
     pub digest_key: [u8; 32],
     /// Absent for a clone, which only its own node decides about.
     pub evidence: Option<CallerEvidence>,
-    /// Volumes with data of the guest that no disk uses any more. They go with the VM.
+    /// Volumes that the definition does not have any more and that hold nothing of the guest: seeds,
+    /// and disks that it has never seen. They go with the VM.
     pub unused: Vec<OwnVolume>,
     /// Volumes to give up as soon as the VM is down: of others, or never used.
     pub drop: Vec<OwnVolume>,
@@ -178,6 +182,7 @@ pub struct RunningAs {
     pub spec: CompleteSpec,
     pub has: Granted,
     pub disks: BTreeMap<Name, DiskRow>,
+    pub identity: GuestIdentity,
 }
 
 impl RunningAs {
@@ -188,7 +193,26 @@ impl RunningAs {
             spec: definition.spec.clone(),
             has: definition.has.clone(),
             disks: definition.disks.clone(),
+            identity: definition.identity.clone(),
         }
+    }
+
+    pub fn has_disk(&self, disk: &DiskRow) -> bool {
+        self.disks.values().any(|had| had.volume == disk.volume)
+    }
+
+    /// The disk that the guest still has, if it is the one that `spec` describes. One that comes back
+    /// before the VM has restarted is the same as before, and has become a volume by then.
+    pub fn disk(&self, name: &Name, spec: &DiskSpec) -> Option<DiskRow> {
+        let had = self.spec.disks.get(name)?;
+        let is_same = (&had.source, &had.storage, had.size)
+            == (&spec.source, &spec.storage, spec.size)
+            && !matches!(spec.source, DiskSource::Volume(_));
+        let row = self.disks.get(name).filter(|_| is_same)?;
+        Some(DiskRow {
+            made: Made::Attached,
+            ..row.clone()
+        })
     }
 }
 
@@ -223,6 +247,21 @@ impl Definition {
         Completed {
             spec: self.spec.clone(),
             origins: self.origins.clone(),
+        }
+    }
+
+    /// The host makes a new disk with the definition, which waits if the host cannot run the VM.
+    fn was_made(&self, disk: &DiskRow) -> bool {
+        let unchecked = self.unchecked.as_deref();
+        unchecked.is_none_or(|seen| seen.has_disk(disk))
+    }
+
+    /// These disks are volumes of their own now, which the VM may use and not delete.
+    pub fn hand_over(&mut self, volumes: &[VolumeId]) {
+        for disk in self.disks.values_mut() {
+            if volumes.contains(&disk.volume) {
+                disk.made = Made::Attached;
+            }
         }
     }
 
@@ -275,6 +314,33 @@ impl VmRow {
         let unused = self.unused.iter().chain(&self.drop);
         volumes.extend(unused.filter(|own| !known.contains(&own.id)));
         volumes
+    }
+
+    /// The disk as a volume of its own. `None` if it is one, or was never made.
+    pub fn as_volume(&self, name: &Name) -> Option<KeptVolume> {
+        let disk = self.definition.disks.get(name)?;
+        if disk.made == Made::Attached || !self.definition.was_made(disk) {
+            return None;
+        }
+        // Neither is known until the image is here.
+        let base = match disk.base {
+            None => None,
+            Some(Base { digest, format }) => Some(VolumeBase {
+                digest,
+                format: format?,
+            }),
+        };
+        let own_name = format!("{}-{name}", self.name).parse();
+        Some(KeptVolume {
+            id: disk.volume,
+            vm: self.id,
+            project: self.project.clone(),
+            name: own_name.unwrap_or_else(|_| name.clone()),
+            storage: self.spec().disks.get(name)?.storage.clone(),
+            size: disk.size?,
+            base,
+            chain: self.chain.clone(),
+        })
     }
 
     pub fn next_launch(&mut self) -> Generation {
@@ -519,7 +585,7 @@ impl Record for OperationRow {
 impl OperationRow {
     /// The operation holds the lock of the VM until it ends.
     pub fn new(id: OperationId, node: NodeId, row: &mut VmRow, change: Change) -> Self {
-        let Change { op, before } = change;
+        let Change { op, before, .. } = change;
         let now = id.time();
         row.lock = Some(LockInfo {
             operation: id,
@@ -584,6 +650,17 @@ impl OperationRow {
     fn volumes_are_undone(&self) -> bool {
         !self.reached("volumes", &StepState::Intent)
             || self.reached("volumes", &StepState::RolledBack)
+    }
+
+    /// The volumes that the VM does not have any more and that are still there.
+    pub fn let_go(&self) -> impl Iterator<Item = VolumeId> {
+        let let_go = match &self.op {
+            VmOp::Delete { volumes, .. } if self.leaves_no_vm() => Some(volumes),
+            op if self.reached("drop", &StepState::Done) => op.define().map(|define| &define.drop),
+            _ => None,
+        };
+        let let_go = let_go.into_iter().flatten();
+        let_go.filter(|own| own.keep).map(|own| own.id)
     }
 
     pub fn target(&self) -> Target {

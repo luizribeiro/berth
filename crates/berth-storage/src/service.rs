@@ -308,8 +308,12 @@ impl StorageService for Handle {
         self.0.delete_volume(permit, options).await
     }
 
-    async fn keep_volume(&self, volume: KeptVolume) -> Result<(), Problem> {
-        self.0.keep_volume(volume).await
+    fn keep_volume(&self, tx: &mut Tx<'_>, volume: KeptVolume) -> Result<(), StoreError> {
+        self.0.keep_volume(tx, volume)
+    }
+
+    fn let_go(&self, tx: &mut Tx<'_>, volume: VolumeId) -> Result<(), StoreError> {
+        Storage::let_go(tx, volume)
     }
 
     async fn volume_base(&self, volume: VolumeId) -> Result<Option<VolumeBase>, Problem> {

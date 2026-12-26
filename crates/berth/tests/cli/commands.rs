@@ -791,6 +791,28 @@ async fn a_vm_says_how_its_agent_is() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn whoever_takes_a_disk_out_of_a_vm_hears_where_it_is() {
+    let node = Node::start(|seen| match seen.op.id {
+        "vm.patch" => {
+            let mut after = vm();
+            after["spec"]["disks"] = json!({});
+            ok(&json!({ "changed": true, "object": after }))
+        }
+        _ => ok(&vm()),
+    });
+    let change = r#"{ "disks": { "root": null } }"#;
+    let set = ["vm", "set", "web", "--file", "-"];
+    let said = async |args: &[&str]| {
+        let output = node.berth_with(args, change.as_bytes()).await;
+        String::from_utf8(output.stderr).unwrap()
+    };
+    let real = said(&set).await;
+    assert!(real.contains("root is taken out of the VM"), "{real}");
+    let trial = said(&[&set[..], &["--dry-run"]].concat()).await;
+    assert!(!trial.contains("taken out"), "{trial}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn whoever_changes_how_far_a_guest_gets_names_no_interface() {
     let node = Node::start(everything);
     node.ok(&["vm", "set", "web", "--reach", "all"]).await;

@@ -21,7 +21,8 @@ use berth_privd_proto::{
     ActiveState, CoreRequest, HostRefusal, HostRequest, RefusalKind, RenderedLaunch, UnitVerb,
 };
 use berth_service::{
-    Clock as _, DeleteOptions, PowerOptions, PowerVerb, StreamRequest, WriteOptions,
+    Clock as _, DeleteOptions, PowerOptions, PowerVerb, StorageService as _, StreamRequest,
+    WriteOptions,
 };
 use berth_spec::{CompleteSpec, VmPhase, VmSpec, merge, spec_hash};
 use berth_types::{Blake3, DeviceSlot, Labels, MiB, Millis, VmId, VmRef};
@@ -1725,6 +1726,146 @@ async fn disks_can_outlive_their_vm() {
     assert!(resources.contains(&image.to_string()), "{resources}");
     node.delete(rescue).await;
     assert_eq!(world.leftovers().len(), 4, "{:?}", world.leftovers());
+}
+
+/// Every volume with the VM that has it.
+async fn volumes(world: &World, node: &Node) -> Vec<(String, Option<VmId>)> {
+    let all = world.storage.volumes(&node.admin()).await.unwrap();
+    let all = all.into_iter();
+    all.map(|volume| (volume.metadata.name.to_string(), volume.status.attached_to))
+        .collect()
+}
+
+#[tokio::test]
+async fn a_disk_that_leaves_its_vm_becomes_a_volume() {
+    let world = World::new();
+    let node = world.boot().await;
+    let spec = json!({ "disks": {
+        "root": { "source": "blank", "size": 5 },
+        "data": { "source": "blank", "size": 1 },
+        "more": { "source": "blank", "size": 1 },
+    } });
+    let vm = id(&node.create("web", spec).await);
+    let without = |disk: &str| json!({ "disks": { disk: null } });
+    let trial = WriteOptions {
+        dry_run: true,
+        ..WriteOptions::default()
+    };
+    node.patch(vm, without("data"), trial).await.unwrap();
+    assert_eq!(volumes(&world, &node).await, []);
+
+    // The guest still writes to it.
+    let options = WriteOptions::default;
+    node.patch(vm, without("data"), options()).await.unwrap();
+    let data = "web-data".to_owned();
+    assert_eq!(volumes(&world, &node).await, [(data.clone(), Some(vm))]);
+    node.power(vm, PowerVerb::Restart).await;
+    assert_eq!(volumes(&world, &node).await, [(data.clone(), None)]);
+
+    // The host is asked at once if the VM is down, and a change that it refuses takes nothing back.
+    node.power(vm, PowerVerb::Stop).await;
+    let refusal = HostRefusal::new(RefusalKind::Io, "the disk is full");
+    let is_apply =
+        |request: &HostRequest| matches!(request, HostRequest::Core(CoreRequest::Apply { .. }));
+    world.host.fake.refuse_next(is_apply, refusal);
+    let refused = node.patch(vm, without("more"), options()).await;
+    assert_eq!(refused.unwrap_err().detail, "the disk is full");
+    assert!(node.vm(vm).await.spec.disks.contains_key(&name("more")));
+    let more = "web-more".to_owned();
+    let expected = [(data.clone(), None), (more.clone(), Some(vm))];
+    assert_eq!(volumes(&world, &node).await, expected);
+    node.patch(vm, without("more"), options()).await.unwrap();
+    let expected = [(data.clone(), None), (more, None)];
+    assert_eq!(volumes(&world, &node).await, expected);
+
+    node.delete(vm).await;
+    let left = world.leftovers();
+    assert_eq!(left.len(), 4, "two files and their records: {left:?}");
+    let old = json!({ "disks": { "old": { "source": { "volume": data } } } });
+    node.create("rescue", old).await;
+}
+
+/// Also if the VM has it back by then.
+#[tokio::test]
+async fn a_disk_that_became_a_volume_stays_when_its_vm_goes() {
+    let world = World::new();
+    let node = world.boot().await;
+    let disks = json!({ "disks": {
+        "data": { "source": "blank", "size": 1 },
+        "root": { "source": "blank", "size": 5 },
+    } });
+    let without = json!({ "disks": { "data": null } });
+    let options = WriteOptions::default;
+    let free = |called: &str| (called.to_owned(), None);
+
+    let vm = id(&node.create("web", disks.clone()).await);
+    for change in [&without, &disks] {
+        node.patch(vm, change.clone(), options()).await.unwrap();
+    }
+    node.delete(vm).await;
+    assert_eq!(volumes(&world, &node).await, [free("web-data")]);
+    let left = world.leftovers();
+    assert_eq!(left.len(), 2, "a file and its record: {left:?}");
+
+    let vm = id(&node.create("db", disks).await);
+    node.power(vm, PowerVerb::Stop).await;
+    let refusal = HostRefusal::new(RefusalKind::Io, "the disk is full");
+    let is_apply =
+        |request: &HostRequest| matches!(request, HostRequest::Core(CoreRequest::Apply { .. }));
+    world.host.fake.refuse_next(is_apply, refusal);
+    node.patch(vm, without, options()).await.unwrap_err();
+    assert!(node.vm(vm).await.spec.disks.contains_key(&name("data")));
+    node.delete(vm).await;
+    let expected = [free("web-data"), free("db-data")];
+    assert_eq!(volumes(&world, &node).await, expected);
+    let left = world.leftovers();
+    assert_eq!(left.len(), 4, "two files and their records: {left:?}");
+}
+
+#[tokio::test]
+async fn a_disk_that_comes_back_before_the_restart_is_the_one_from_before() {
+    let world = World::new();
+    let node = world.boot().await;
+    let image = world.storage.add_image("debian", 3);
+    let disks = json!({
+        "data": { "source": "blank", "size": 1 },
+        "root": { "source": { "image": "debian" }, "size": 5 },
+    });
+    let mut body = create("web", json!({ "disks": disks, "nics": { "lan": {} } }));
+    body["pins"] = json!({ "debian": image });
+    let created = node.begin(node.new_id(), body).await;
+    node.finished(&created.operation).await;
+    let vm = id(&created.vm);
+    let resources = || format!("{:?}", launches(&world).pop().unwrap().resources);
+    let hardware = || format!("{:?}", launches(&world).pop().unwrap().vmm);
+    let (files, before) = (world.leftovers(), hardware());
+
+    let options = WriteOptions::default;
+    let without = json!({ "disks": { "data": null, "root": null }, "nics": { "lan": null } });
+    node.patch(vm, without, options()).await.unwrap();
+    let twice = json!({ "disks": {
+        "data": disks["data"],
+        "old": { "source": { "volume": "web-data" } },
+    } });
+    let refused = node.patch(vm, twice, options()).await.unwrap_err();
+    assert!(refused.detail.contains("the same content"), "{refused:?}");
+    let again = json!({ "disks": disks, "nics": { "lan": {} } });
+    let back = node.patch(vm, again, options()).await;
+    assert_eq!(back.unwrap().object.status.pending_restart, [""; 0]);
+    node.power(vm, PowerVerb::Restart).await;
+    assert!(resources().contains(&image.to_string()));
+    assert_eq!(hardware(), before, "the guest finds them where they were");
+    assert_eq!(world.leftovers(), files);
+    let names = [("web-data", Some(vm)), ("web-root", Some(vm))];
+    let names = names.map(|(name, vm)| (name.to_owned(), vm));
+    assert_eq!(volumes(&world, &node).await, names);
+
+    // Another one of that name is another disk.
+    let without = json!({ "disks": { "data": null } });
+    node.patch(vm, without, options()).await.unwrap();
+    let larger = json!({ "disks": { "data": { "source": "blank", "size": 2 } } });
+    node.patch(vm, larger, options()).await.unwrap();
+    assert_eq!(world.leftovers().len(), files.len() + 2);
 }
 
 #[tokio::test]

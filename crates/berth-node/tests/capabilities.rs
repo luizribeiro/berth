@@ -399,6 +399,7 @@ async fn a_vm_that_its_host_cannot_run_any_more_can_be_changed() {
     let node = world.boot().await;
     let mut spec = a_named_cpu();
     spec["autostart"] = json!({ "enabled": true, "order": 1 });
+    spec["disks"] = json!({ "data": { "source": "blank", "size": 1 } });
     let vm = id(&node.create("web", spec).await);
     node.try_power(vm, PowerVerb::Stop, false).await.unwrap();
     drop(node);
@@ -413,10 +414,14 @@ async fn a_vm_that_its_host_cannot_run_any_more_can_be_changed() {
         json!({ "memory": { "mib": 512 } }),
         json!({ "ttlSeconds": 90_000 }),
         json!({ "disks": { "more": { "source": "blank", "size": 1 } } }),
+        json!({ "disks": { "data": null } }),
     ] {
         node.patch(vm, change, options()).await.unwrap();
     }
     assert!(!world.host.starts_with_host(vm));
+    let volumes = world.storage.volumes(&node.admin()).await.unwrap();
+    let kept = volumes.iter().map(|volume| volume.metadata.name.as_str());
+    assert_eq!(kept.collect::<Vec<_>>(), ["web-data"]);
     let ordered = json!({ "disks": { "more": { "bootOrder": 1 } } });
     let refused = node.patch(vm, ordered, options()).await.unwrap_err();
     assert_eq!(refused.fields[0].path, "disks.more.bootOrder");

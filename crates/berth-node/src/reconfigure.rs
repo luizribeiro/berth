@@ -10,7 +10,7 @@ use berth_node_core::{HostPort, Ledger, LedgerError, LedgerState};
 use berth_ops::{Define, OwnVolume, VmOp};
 use berth_privd_proto::UnitState;
 use berth_service::{
-    About, HOW_TO_OVERRIDE, WriteOptions,
+    About, HOW_TO_OVERRIDE, KeptVolume, WriteOptions,
     projects::{hear_of_project, project_named},
     settings,
 };
@@ -29,7 +29,9 @@ use crate::{
     definition::{no_capacity, unprocessable},
     internal,
     operations::{Change, PATIENCE, event, locked},
-    records::{Before, Definition, Made, RunningAs, VmRow, addresses, needs, recorded_hash},
+    records::{
+        Before, Definition, DiskRow, Made, RunningAs, VmRow, addresses, needs, recorded_hash,
+    },
 };
 
 /// A version that was never given out cannot be the current one.
@@ -253,6 +255,7 @@ impl Node {
 
         let old = &stored.record;
         let mut row = old.clone();
+        let mut kept = Vec::new();
         if options.release {
             row.manager = None;
         } else {
@@ -277,7 +280,7 @@ impl Node {
             if completed.spec == *old.spec() {
                 row.definition.origins = completed.origins;
             } else {
-                self.redefine(&mut row, completed, unit, &levels).await?;
+                kept = self.redefine(&mut row, completed, unit, &levels).await?;
             }
         }
         let redefined = row.definition != old.definition;
@@ -322,12 +325,15 @@ impl Node {
         };
         let (version, now) = (stored.version, self.deps.clock.now());
         let begun = if let Some(op) = op {
-            let before = Some(self.before(old, &row.definition)?);
+            let mut before = self.before(old, &row.definition)?;
+            let ids: Vec<_> = kept.iter().map(|volume| volume.id).collect();
+            before.definition.hand_over(&ids);
             let node = self.clone();
             let begun = self.begin(vm, Some(version), move |stored| {
                 node.hold_more(&mut node.state().ledger, &mut row)?;
                 *stored = row;
-                Ok(Change { op, before })
+                let before = Some(before);
+                Ok(Change { op, before, kept })
             });
             Some(begun.await?)
         } else {
@@ -336,6 +342,7 @@ impl Node {
                 if redefined {
                     node.hold_more(&mut node.state().ledger, &mut row)?;
                 }
+                node.keep_volumes(tx, &kept)?;
                 tx.put(&row, Expect::Version(version))?;
                 tx.append_event(event(&row, now, EventAction::Updated, "updated"))
             });
@@ -430,30 +437,33 @@ impl Node {
         self.refreshed(&mut row, false, None).map(drop)
     }
 
+    /// Returns the disks that are no longer the VM's: the caller makes volumes of them, in the step in
+    /// which the change becomes true. What a guest wrote is never lost with a change.
     async fn redefine(
         &self,
         row: &mut VmRow,
         completed: Completed,
         unit: Option<&UnitState>,
         levels: &[Level<'_>],
-    ) -> Result<(), Problem> {
-        let old = row.definition.clone();
+    ) -> Result<Vec<KeptVolume>, Problem> {
+        let mut old = row.definition.clone();
         let spec = &completed.spec;
         check_fixed(&old, spec)?;
+        let running = unit.and_then(|unit| {
+            let earlier = row.running.take();
+            let earlier = earlier.filter(|earlier| earlier.launch == unit.generation);
+            earlier.or_else(|| (unit.generation == old.launch).then(|| RunningAs::of(&old)))
+        });
         for (name, disk) in &spec.disks {
             if let DiskSource::Image(ImageRef::Name(image)) = &disk.source
                 && !old.disks.contains_key(name)
+                && (running.as_ref()).is_none_or(|running| running.disk(name, disk).is_none())
             {
                 let message = format!("name the content of {image} by its digest");
                 let path = format!("disks.{name}.source");
                 return Err(unprocessable(path, code::REQUIRED, message));
             }
         }
-        let running = unit.and_then(|unit| {
-            let earlier = row.running.take();
-            let earlier = earlier.filter(|earlier| earlier.launch == unit.generation);
-            earlier.or_else(|| (unit.generation == old.launch).then(|| RunningAs::of(&old)))
-        });
         // The field that would have to be another one if the time of the VM is over already.
         let new_end = if spec.ttl_seconds != old.spec.ttl_seconds {
             Some("ttlSeconds")
@@ -513,6 +523,13 @@ impl Node {
 
         let known = next.volumes();
         let is_known = |own: &OwnVolume| known.iter().any(|known| known.id == own.id);
+        // A disk that a VM got while it runs is empty until it starts again.
+        let was_seen =
+            |disk: &DiskRow| (running.as_ref()).is_none_or(|running| running.has_disk(disk));
+        let left = (old.disks.iter()).filter(|(_, disk)| !is_known(&disk.own()) && was_seen(disk));
+        let kept: Vec<_> = left.filter_map(|(name, _)| row.as_volume(name)).collect();
+        let ids: Vec<_> = kept.iter().map(|volume| volume.id).collect();
+        old.hand_over(&ids);
         let gone = old.volumes().into_iter().filter(|own| !is_known(own));
         let (of_others, own): (Vec<_>, Vec<_>) = gone.partition(|own| own.keep);
         row.unused.extend(own);
@@ -526,7 +543,7 @@ impl Node {
             return Err(unprocessable(field, code::OUT_OF_RANGE, row.time_is_over()));
         }
         row.signed = self.signed_with(row, row.spec())?;
-        Ok(())
+        Ok(kept)
     }
 
     fn signed_with(&self, row: &VmRow, spec: &CompleteSpec) -> Result<Signed<VmRecord>, Problem> {

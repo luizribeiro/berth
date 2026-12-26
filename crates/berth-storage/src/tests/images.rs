@@ -474,7 +474,9 @@ async fn a_disk_can_outlive_its_vm_and_still_needs_its_image() {
             base: Some(base),
             chain: chain.clone(),
         };
-        node.service.keep_volume(volume).await.unwrap();
+        let storage = node.service.0.clone();
+        let kept = node.store.write(move |tx| storage.keep_volume(tx, volume));
+        kept.await.unwrap();
     };
     let first = node.add_overlay(&content).await;
     let second = node.add_overlay(&content).await;
