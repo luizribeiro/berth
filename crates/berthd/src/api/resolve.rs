@@ -3,20 +3,21 @@
 use std::collections::BTreeSet;
 
 use berth_api::{
-    NodePath, OpScope, OperationPath, OperationQuery, Problem, ProblemCode, SettingsQuery, VmPath,
+    NodePath, OpScope, OperationPath, OperationQuery, Problem, ProblemCode, PutVm, SettingsQuery,
+    VmPath,
     ops::{NODE_SETTINGS_GET, NODE_SETTINGS_PUT, OPERATION_GET, SETTINGS_SHOW, VM_PUT},
 };
 use berth_auth::{
     NodeCeiling, NodeRef, Permit, PolicyKind, Privilege, ScopePath, Signed, Target, grant_of,
 };
-use berth_fleet_core::VmRecord;
+use berth_fleet_core::{VmRecord, unsuitable};
 use berth_service::{any_image, own_record};
-use berth_spec::ImageRef;
+use berth_spec::{ImageRef, PlacementTarget};
 use berth_types::{InviteId, Name, NodeId, OperationId, VmRef, VolumeRef};
 
 use super::{
     call::{Also, Call},
-    routes::invalid,
+    routes::{invalid, parse},
 };
 
 /// Where a request runs.
@@ -193,6 +194,9 @@ impl Call {
                 match placement.managed(&manager, &project, name).await {
                     Ok(node) if node == self.me() => Err(problem),
                     Ok(node) => Ok(Target::new_vm(project.clone(), node)),
+                    Err(problem) if problem.code == ProblemCode::ExistsUnmanaged => {
+                        self.made_elsewhere(vm, &project, problem).await
+                    }
                     Err(problem) => Err(problem),
                 }
             }
@@ -205,6 +209,35 @@ impl Call {
             Ok(target) => Ok(target),
             Err(problem) => Err(self.hide(problem, &self.missing_vm(vm, &project)).await),
         }
+    }
+
+    /// A VM that this node knows no manager of. Its manager may have asked another node for it, and
+    /// then the node that has it decides.
+    ///
+    /// Managers of different people and nodes have the same name, and that node knows no more than the
+    /// name. So the spec has to say that it means the VM there, or one manifest would take over the VM
+    /// of another one.
+    async fn made_elsewhere(
+        &self,
+        vm: &VmRef,
+        project: &Name,
+        unmanaged: Problem,
+    ) -> Result<Target, Problem> {
+        let put: PutVm = parse(&self.body)?;
+        let signed = self.deps().late.fleet()?.locate(vm, project).await?;
+        let target = target_of(&self.record(&signed)?);
+        let roster = self.roster()?;
+        let Some(node) = target.node.and_then(|node| roster.node(&node)) else {
+            return Err(unmanaged);
+        };
+        let placement = &put.spec.placement;
+        let is_named = placement.target == PlacementTarget::Node(node.name.clone());
+        if is_named && unsuitable(placement, node).is_empty() {
+            return Ok(target);
+        }
+        let name = &node.name;
+        let hint = format!("if you mean that VM, name its node: `placement.target.node` is {name}");
+        Err(unmanaged.with_hint(hint))
     }
 
     pub fn record(&self, signed: &Signed<VmRecord>) -> Result<VmRecord, Problem> {

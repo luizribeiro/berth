@@ -603,7 +603,7 @@ impl FleetService for TestFleet {
 }
 
 /// Says that a VM fits on every node that its spec allows, and puts it on this one after it
-/// has checked the evidence like another node would.
+/// has checked the evidence like another node would. It remembers no manager.
 pub struct TestPlacement(pub Deps);
 
 #[async_trait]
@@ -692,12 +692,14 @@ impl PlacementService for TestPlacement {
     async fn managed(
         &self,
         _manager: &Name,
-        _project: &Name,
-        _name: &Name,
+        project: &Name,
+        name: &Name,
     ) -> Result<NodeId, Problem> {
+        let name = VmRef::Name(name.clone());
+        self.0.late.fleet()?.locate(&name, project).await?;
         Err(Problem::new(
-            ProblemCode::NotFound,
-            "nobody has a VM of this name",
+            ProblemCode::ExistsUnmanaged,
+            "nobody asked here for the VM of this name",
         ))
     }
 }

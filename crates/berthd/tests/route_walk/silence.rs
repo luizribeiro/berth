@@ -2,9 +2,9 @@
 
 use std::time::Duration;
 
-use berth_api::{AuditRecord, Grant, List, OPS, PeerKind, ProblemCode, Verdict};
+use berth_api::{AuditRecord, Grant, List, MANAGER_HEADER, OPS, PeerKind, ProblemCode, Verdict};
 use berth_auth::{Creator, GrantResolved, PolicyKind, PolicySpec, Principal, Privilege, RoleSpec};
-use berth_service::FanoutReply;
+use berth_service::{FanoutReply, testing::key};
 use berth_types::{NodeId, UnixMillis, VmId};
 use http::{Request, StatusCode};
 use http_body_util::{BodyExt as _, StreamBody};
@@ -12,7 +12,7 @@ use hyper::body::Frame;
 use serde_json::{Value, json};
 use tokio::time::{Instant, timeout};
 
-use crate::world::{Caller, World, acl, code, name, request, root, stranger, user};
+use crate::world::{ATTIC, Caller, World, acl, code, name, request, root, stranger, user};
 
 /// It would hold one of the few requests that an account may have running.
 #[tokio::test]
@@ -133,6 +133,39 @@ async fn a_name_that_another_node_has_too_is_no_name() {
     assert_eq!(denied.status, StatusCode::FORBIDDEN, "{}", denied.body);
     let deleted = world.send(root(), delete(id)).await;
     assert_eq!(deleted.status, StatusCode::ACCEPTED, "{}", deleted.body);
+}
+
+/// Its manager may have asked any node of the fleet for it. Another manager may have the same name,
+/// like the configuration of every NixOS node, so the spec has to say that it means this VM.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_node_with_a_vm_decides_about_its_manager() {
+    let world = World::new().await;
+    let elsewhere = VmId::new(UnixMillis(1), [1; 10]);
+    let record = world.record(elsewhere, name("web"), &key(ATTIC));
+    world.fleet.records.lock().unwrap().push(record);
+    let put = async |spec: Value| {
+        world.fleet.forwarded.lock().unwrap().clear();
+        let body = json!({ "spec": spec });
+        let mut put = request("PUT", "/v1/vms/web?project=lab", &body);
+        (put.headers_mut()).insert(MANAGER_HEADER, "tofu".parse().unwrap());
+        let answer = world.send(root(), put).await;
+        let forwarded = world.fleet.forwarded.lock().unwrap();
+        let nodes: Vec<_> = forwarded.iter().map(|request| request.node).collect();
+        (nodes, code(&answer.body), answer.body["hint"].to_string())
+    };
+    let there = json!({ "target": { "node": "attic" } });
+    assert_eq!(put(json!({ "placement": there })).await.0, [world.attic]);
+    for placement in [
+        json!({}),
+        json!({ "target": { "node": "home" } }),
+        json!({ "require": { "notOn": ["cellar"] } }),
+        json!({ "target": { "node": "attic" }, "require": { "arch": "aarch64" } }),
+    ] {
+        let (nodes, code, hint) = put(json!({ "placement": placement })).await;
+        assert!(nodes.is_empty(), "{placement}");
+        assert_eq!(code, Some(ProblemCode::ExistsUnmanaged), "{placement}");
+        assert!(hint.contains("is attic"), "{hint}");
+    }
 }
 
 /// The nodes of its VMs may take seconds to answer, or never do.
