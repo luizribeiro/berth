@@ -72,7 +72,11 @@ impl FromStr for ScopePath {
     type Err = ParseError;
 
     fn from_str(text: &str) -> Result<Self, ParseError> {
-        const UNKNOWN: ParseError = ParseError::new("ScopePath", "unknown path");
+        const UNKNOWN: ParseError = ParseError::new(
+            "ScopePath",
+            "it is /, /images, /access, /fleet, or a name below /projects, /pools, /storage, /nodes, \
+             /vms, /images or /volumes, such as /projects/lab",
+        );
         let rest = text.strip_prefix('/').ok_or(UNKNOWN)?;
         match rest.split_once('/') {
             None => match rest {

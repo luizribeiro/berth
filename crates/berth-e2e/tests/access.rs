@@ -7,14 +7,14 @@ use std::time::Duration;
 
 use berth_api::{
     AuditQuery, AuditRecord, ConsoleQuery, CreateVm, DeleteQuery, DeleteVmQuery, EffectiveQuery,
-    EventQuery, ListQuery, LocateRequest, NamePath, NoBody, NoPath, NoQuery, PowerQuery, PutQuery,
-    PutRequest, Verdict, Vm, VmPath, ops,
+    EventQuery, ImagePath, ImportQuery, ListQuery, LocateRequest, NamePath, NoBody, NoPath,
+    NoQuery, PowerQuery, PutQuery, PutRequest, Verdict, Vm, VmPath, ops,
 };
 use berth_auth::{Principal, Privilege, TokenRole, TokenSpec};
-use berth_client::{Client, ClientError, StreamError};
+use berth_client::{Client, ClientError, StreamError, Upload};
 use berth_e2e::{Instance, InstanceOptions, Member};
 use berth_transport::DialError;
-use berth_types::{Name, NodeId, OperationId, VmId, VmRef};
+use berth_types::{ImageFormat, Name, NodeId, OperationId, VmId, VmRef};
 use serde_json::{Value, json};
 use tokio::time::{Instant, sleep, timeout};
 
@@ -859,6 +859,48 @@ async fn what_a_vm_uses_needs_rights_too() {
         for node in ["home", "attic"] {
             let created = create(&client, "own", "yard", Some(node), volume.clone()).await;
             assert_forbidden("a volume", created);
+        }
+    }
+}
+
+/// The entries are those that the README tells people to make.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e"]
+async fn somebody_with_one_project_needs_an_image_and_a_pool() {
+    let fleet = Fleet::new().await;
+    let upload = Upload::new(std::io::Cursor::new(vec![0; 1 << 20]));
+    let upload = upload.await.unwrap();
+    let query = ImportQuery {
+        sha256: Some(upload.sha256()),
+        format: Some(ImageFormat::Raw),
+        ..ImportQuery::default()
+    };
+    let path = ImagePath {
+        image: "tiny".parse().unwrap(),
+    };
+    let home = fleet.alice.client(Some(fleet.nodes[0])).await.unwrap();
+    let image = home.upload(&ops::IMAGE_IMPORT, path, query, upload);
+    image.await.unwrap();
+    let tenant = json!({ "privileges": ["image.read", "image.use", "storage.use"] });
+    fleet.put("roles", "tenant", tenant).await.unwrap();
+
+    let disk = json!({ "disks": { "root": { "source": { "image": "tiny" } } } });
+    let project = ("/projects/lab", "operator");
+    let (images, pool) = (("/images", "tenant"), ("/storage/default", "tenant"));
+    for (user, roles) in [
+        ("bob", &[project, pool][..]),
+        ("carol", &[project, images]),
+        ("ana", &[project, images, pool]),
+    ] {
+        let member = fleet.member(user, roles).await;
+        for (n, client) in fleet.entrances(&member).await.iter().enumerate() {
+            let name = format!("{user}-{n}");
+            let created = create(client, &name, "lab", None, disk.clone()).await;
+            if user == "ana" {
+                created.unwrap();
+            } else {
+                assert_forbidden(user, created);
+            }
         }
     }
 }

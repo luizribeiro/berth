@@ -241,6 +241,27 @@ berth fleet relay set main --url https://relay.example.org:8443 --node <node>
 Whoever has a laptop can approve more devices with it. The command names those, and
 `--with-approved` shuts them out too.
 
+## More than one person
+
+Whoever makes a fleet may do everything. Others get rights at a path, such as a project, and
+everything below it. A VM also needs an image and a place for its disks, which are in no
+project, so somebody who makes VMs has to be allowed to use those:
+
+```sh
+berth access project set lab
+berth access user set ana
+berth access acl set ana-lab --path /projects/lab --user ana --role operator
+
+berth access role set tenant --allow image.read --allow image.use --allow storage.use
+berth access acl set ana-images --path /images --user ana --role tenant
+berth access acl set ana-disks --path /storage/default --user ana --role tenant
+
+berth fleet invite device --user ana        # for `berth login -` on her laptop
+```
+
+She then says with `--project lab` where her VMs are. `berth access effective /projects/lab
+--user ana` shows what she may do there, and `berth access role list` which roles there are.
+
 ## What does not work yet
 
 These do not exist yet: networks between VMs, so a VM reaches another one of the

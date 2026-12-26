@@ -33,6 +33,7 @@ use berth_auth::{GuestExposure, ReplayCache};
 use berth_fleet_core::Admitted;
 use berth_service::Deps;
 use berth_transport::PeerIdentity;
+use berth_types::{Name, VmRef};
 use bytes::Bytes;
 use http::{Request, request::Parts};
 use http_body_util::{BodyExt, LengthLimitError, Limited};
@@ -168,6 +169,7 @@ impl Api {
                 (Some(caller), slot)
             }
         };
+        let hint = forgotten_project(&params, &parts);
         let call = Call {
             api: self.clone(),
             spec,
@@ -181,7 +183,12 @@ impl Api {
             trail: Arc::default(),
             slot,
         };
-        self.routes.run(call).await
+        (self.routes.run(call).await).map_err(|problem| match hint {
+            Some(hint) if problem.code == ProblemCode::Forbidden && problem.hint.is_none() => {
+                problem.with_hint(hint)
+            }
+            _ => problem,
+        })
     }
 
     async fn within_budget<T>(
@@ -199,6 +206,21 @@ impl Api {
         }
         spent
     }
+}
+
+/// Whoever has rights in one project only, and gives the name of a VM without it, is refused for
+/// another one. This tells the caller nothing but what the request said.
+fn forgotten_project(params: &Params, parts: &Parts) -> Option<String> {
+    let vm = params.get("vm")?;
+    let Ok(VmRef::Name(vm)) = vm.parse() else {
+        return None;
+    };
+    let query = parts.uri.query().unwrap_or_default();
+    let has_project = query.split('&').any(|pair| pair.starts_with("project="));
+    let project = Name::default_project();
+    (!has_project).then(|| {
+        format!("this is about {vm} in the project {project}; `--project` names another one")
+    })
 }
 
 /// What some peers may never call, for the operations that nobody asks who calls.

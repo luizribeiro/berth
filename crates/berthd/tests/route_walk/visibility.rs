@@ -122,6 +122,26 @@ async fn a_foreign_object_looks_like_none() {
     }
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn whoever_forgets_the_project_hears_which_one_counted() {
+    let world = World::new().await;
+    let web = world.vm("web").await;
+    let hint = async |path: &str| {
+        let get = request("GET", path, &Value::Null);
+        let answer = world.ask(Caller::ForeignOperator, ops::VM_GET.spec, get);
+        let answer = answer.await;
+        assert_eq!(answer.status, StatusCode::FORBIDDEN, "{}", answer.body);
+        answer.body["hint"].as_str().map(str::to_owned)
+    };
+    for vm in ["web", "none"] {
+        let said = hint(&format!("/v1/vms/{vm}")).await.unwrap();
+        assert!(said.contains("in the project default"), "{said}");
+        assert_eq!(hint(&format!("/v1/vms/{vm}?project=lab")).await, None);
+    }
+    let by_id = format!("/v1/vms/{}", web.metadata.id);
+    assert_eq!(hint(&by_id).await, None);
+}
+
 /// Its VMs still run, and its administrator still looks after them.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_node_that_was_removed_tells_how_its_operations_end() {
