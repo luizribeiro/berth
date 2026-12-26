@@ -160,6 +160,16 @@ impl Call {
         }
     }
 
+    /// The caller cannot know which of two VMs of one name this node has. That is as true for a look:
+    /// it is how `berth` learns where to log in, and what to copy.
+    async fn check_name(&self, vm: &VmRef, project: &Name) -> Result<(), Problem> {
+        if matches!(vm, VmRef::Id(_)) || self.asks_no_others()? {
+            return Ok(());
+        }
+        let fleet = self.deps().late.fleet()?;
+        fleet.check_alone(vm, project, self.principal()?).await
+    }
+
     /// A VM of any node. A request that another node passed on is about this one, because that node
     /// has looked already.
     async fn vm_anywhere(&self, vm: &VmRef, project: Name) -> Result<Target, Problem> {
@@ -167,16 +177,8 @@ impl Call {
         let passed_on = self.caller()?.via.is_some();
         let problem = match here {
             Ok(target) => {
-                // The caller cannot know which of two VMs of one name this node has.
-                let changes = self.spec.privilege != Some(Privilege::VmRead);
-                if changes
-                    && !passed_on
-                    && matches!(vm, VmRef::Name(_))
-                    && !self.asks_no_others()?
-                    && self.screen(&target).await.is_ok()
-                {
-                    let fleet = self.deps().late.fleet()?;
-                    (fleet.check_alone(vm, &project, self.principal()?)).await?;
+                if !passed_on && self.screen(&target).await.is_ok() {
+                    self.check_name(vm, &project).await?;
                 }
                 return Ok(target);
             }
@@ -221,6 +223,7 @@ impl Call {
         let found = match here {
             Ok(target) => {
                 self.screen(&target).await?;
+                self.check_name(vm, &project).await?;
                 let records = late.vms()?.records().await?;
                 let own = records.into_iter().find(|signed| {
                     (self.record(signed)).is_ok_and(|record| Some(record.vm) == target.vm)

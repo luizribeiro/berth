@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use berth_api::{AuditRecord, Grant, List, PeerKind, ProblemCode, Verdict};
+use berth_api::{AuditRecord, Grant, List, OPS, PeerKind, ProblemCode, Verdict};
 use berth_auth::{Creator, GrantResolved, PolicyKind, PolicySpec, Principal, Privilege, RoleSpec};
 use berth_service::FanoutReply;
 use berth_types::{NodeId, UnixMillis, VmId};
@@ -88,7 +88,7 @@ async fn a_grant_names_its_vms_as_far_as_somebody_says_and_the_caller_may_know()
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_name_that_another_node_has_too_changes_nothing() {
+async fn a_name_that_another_node_has_too_is_no_name() {
     let world = World::new().await;
     let web = world.vm("web").await;
     let elsewhere = VmId::new(UnixMillis(1), [1; 10]);
@@ -99,10 +99,33 @@ async fn a_name_that_another_node_has_too_changes_nothing() {
         let path = format!("/v1/vms/{vm}?project=lab&force=true");
         request("DELETE", &path, &Value::Null)
     };
-    let twice = world.send(root(), delete("web")).await;
-    assert_eq!(code(&twice.body), Some(ProblemCode::ClaimedTwice));
-    let look = request("GET", "/v1/vms/web?project=lab", &Value::Null);
-    assert_eq!(world.send(root(), look).await.body["metadata"]["id"], *id);
+    // Whoever looks, logs in to what it has seen, or copies it.
+    let about_a_vm = OPS
+        .iter()
+        .filter(|spec| spec.path_params.contains(&"vm") && !spec.node_only);
+    let mut asked = 0;
+    for spec in about_a_vm {
+        let mut request = world.call(spec, &web);
+        let by_name = request.uri().to_string().replace(id, "web");
+        let query = if by_name.contains('?') { "&" } else { "?" };
+        *request.uri_mut() = format!("{by_name}{query}project=lab").parse().unwrap();
+        let twice = world.send(root(), request).await;
+        let code = code(&twice.body);
+        assert_eq!(
+            code,
+            Some(ProblemCode::ClaimedTwice),
+            "{}: {}",
+            spec.id,
+            twice.body
+        );
+        asked += 1;
+    }
+    assert!(asked > 10, "{asked}");
+    let look = |vm: &str| request("GET", &format!("/v1/vms/{vm}?project=lab"), &Value::Null);
+    assert_eq!(
+        world.send(root(), look(id)).await.body["metadata"]["id"],
+        *id
+    );
 
     // Whoever may do nothing to it hears nothing of the other one.
     let op = berth_api::ops::VM_DELETE.spec;
