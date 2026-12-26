@@ -1,4 +1,5 @@
 mod access;
+mod backup;
 mod fleet;
 mod node;
 mod operation;
@@ -19,6 +20,7 @@ use serde::{
 use serde_json::Value;
 
 pub use access::*;
+pub use backup::*;
 pub use fleet::*;
 pub use node::*;
 pub use operation::*;
@@ -43,6 +45,7 @@ berth_types::keyed_enum!(Kind {
     Token => "token",
     Device => "device",
     Relay => "relay",
+    BackupKey => "backupKey",
     Node => "node",
     NodeSettings => "nodeSettings",
     FleetSettings => "fleetSettings",

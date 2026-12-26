@@ -3,7 +3,7 @@
 use std::{
     collections::BTreeMap,
     convert::Infallible,
-    sync::{Arc, Mutex},
+    sync::{Arc, LazyLock, Mutex},
     time::{Duration, Instant},
 };
 
@@ -644,6 +644,7 @@ impl World {
             "vm.patch" => spec_of(json!({ "cloudInit": { "userData": "password: other" } })),
             "vm.clone" => json!({ "name": "copy" }),
             "vm.rename" => json!({ "name": "renamed" }),
+            "backup.key.put" => spec_of(json!({ "recipient": recipient() })),
             "placement.plan" => json!({ "project": "lab", "spec": {} }),
             "image.put" => spec_of(json!({
                 "url": "https://example.net/x.img", "sha256": digest, "format": "raw",
@@ -691,6 +692,12 @@ impl World {
             _ => Value::Null,
         }
     }
+}
+
+/// Of a key that nobody has.
+pub fn recipient() -> String {
+    static KEY: LazyLock<String> = LazyLock::new(|| berth_age::Key::generate().recipient());
+    KEY.clone()
 }
 
 pub fn present(request: &mut Request<Bytes>, proof: &RequestProof, key: &SoftwareKey) {

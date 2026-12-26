@@ -17,6 +17,7 @@ const DECLARED: &[(&str, &[&str])] = &[
     ("tokens", &["token.put", "token.delete"]),
     ("devices", &["device.put", "device.delete"]),
     ("relays", &["relay.put", "relay.delete"]),
+    ("backupKeys", &["backup.key.put", "backup.key.delete"]),
     ("nodes", &["node.put"]),
     ("grants", &["grant.put", "grant.delete"]),
     ("nodeSettings", &["node.settings.put"]),

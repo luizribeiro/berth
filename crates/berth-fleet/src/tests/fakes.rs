@@ -871,6 +871,29 @@ impl AccessService for Fake {
         unused()
     }
 
+    async fn backup_keys(&self, _: &Principal) -> Result<Vec<BackupKey>, Problem> {
+        unused()
+    }
+
+    async fn put_backup_key(
+        &self,
+        _: &Permit,
+        _: Name,
+        _: PutRequest<BackupKeySpec>,
+        _: WriteOptions,
+    ) -> Result<Applied<BackupKey>, Problem> {
+        unused()
+    }
+
+    async fn delete_backup_key(
+        &self,
+        _: &Permit,
+        _: &Name,
+        _: WriteOptions,
+    ) -> Result<(), Problem> {
+        unused()
+    }
+
     async fn answer_project(
         &self,
         permit: &Permit,

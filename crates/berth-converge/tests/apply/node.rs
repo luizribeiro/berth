@@ -11,8 +11,8 @@ use std::{
 };
 
 use berth_api::{
-    AgentStatus, ImageSpec, ImportQuery, NodeSettings, NodeSpec, Problem, ProblemCode, PutQuery,
-    RelaySpec, StoragePoolSpec, VolumeSpec,
+    AgentStatus, BackupKeySpec, ImageSpec, ImportQuery, NodeSettings, NodeSpec, Problem,
+    ProblemCode, PutQuery, RelaySpec, StoragePoolSpec, VolumeSpec,
 };
 use berth_auth::{
     AclSpec, Creator, DeviceSpec, FleetSettings, GrantResolved, GrantSpec, GroupSpec, NodeFacts,
@@ -294,6 +294,7 @@ const COLLECTIONS: &[(&str, &str)] = &[
     ("/v1/access/tokens", "token"),
     ("/v1/access/devices", "device"),
     ("/v1/fleet/relays", "relay"),
+    ("/v1/backup-keys", "backupKey"),
 ];
 
 impl State {
@@ -746,6 +747,7 @@ fn normal(kind: &str, spec: &Value) -> Value {
         "token" => through::<TokenSpec>(spec),
         "device" => through::<DeviceSpec>(spec),
         "relay" => through::<RelaySpec>(spec),
+        "backupKey" => through::<BackupKeySpec>(spec),
         _ => panic!("unexpected kind {kind}"),
     }
 }

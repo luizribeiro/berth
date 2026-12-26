@@ -223,6 +223,7 @@ fn kind_and_verb(op: &str) -> Option<(Kind, &str)> {
         "device" => Kind::Device,
         "grant" => Kind::Grant,
         "relay" => Kind::Relay,
+        "backup.key" => Kind::BackupKey,
         "node" => Kind::Node,
         "node.settings" => Kind::NodeSettings,
         "fleet.settings" => Kind::FleetSettings,
@@ -263,6 +264,7 @@ fn may_adopt(manifest: &Manifest, kind: Kind, name: &Name) -> bool {
         Kind::Token => manifest.tokens.get(name).is_some_and(|entry| entry.adopt),
         Kind::Grant => manifest.grants.get(name).is_some_and(|entry| entry.adopt),
         Kind::Relay => manifest.relays.get(name).is_some_and(|entry| entry.adopt),
+        Kind::BackupKey => (manifest.backup_keys.get(name)).is_some_and(|entry| entry.adopt),
         Kind::StoragePool => (manifest.storage_pools.get(name)).is_some_and(|entry| entry.adopt),
         Kind::Image => manifest.images.get(name).is_some_and(|entry| entry.adopt),
         Kind::Volume => manifest.volumes.get(name).is_some_and(|entry| entry.adopt),
@@ -579,6 +581,7 @@ impl Call {
             Kind::Token => says_key::<berth_auth::TokenSpec>(manifest, object, body),
             Kind::Device => says_key::<berth_auth::DeviceSpec>(manifest, object, body),
             Kind::Relay => says::<berth_api::RelaySpec>(manifest, object, body),
+            Kind::BackupKey => says::<berth_api::BackupKeySpec>(manifest, object, body),
             Kind::Node => says::<berth_api::NodeSpec>(manifest, object, body),
             Kind::NodeSettings => says::<berth_api::NodeSettings>(manifest, object, body),
             Kind::FleetSettings => says::<berth_auth::FleetSettings>(manifest, object, body),
@@ -673,6 +676,7 @@ impl Call {
             }
             Kind::StoragePool => late.storage()?.pool_target(name).await,
             Kind::Relay => self.relay_and_manager(name).await,
+            Kind::BackupKey => self.backup_key(name).await.map(|(_, target)| target),
             Kind::Node => self.node_and_manager(&NodeRef::Name(name.clone())).await,
             // Whoever writes them compares the manager, and says who it is only for a permit.
             Kind::NodeSettings => return Ok(true),

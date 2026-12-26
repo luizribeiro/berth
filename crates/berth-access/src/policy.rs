@@ -331,7 +331,7 @@ impl Access {
         Err(Problem::new(ProblemCode::Forbidden, detail))
     }
 
-    async fn submit(
+    pub async fn submit(
         &self,
         permit: &Permit,
         op: RosterOp,

@@ -8,8 +8,9 @@ use berth_types::{Blake3, Epoch, FleetId, InviteId, Name, NodeId, UnixMillis};
 
 use crate::{
     Assurance, Authority, Change, Genesis, HelloAudience, HelloSigner, InviteGrant, InviteKind,
-    KeyBinding, KeyGrant, MAX_HELLO_LIFETIME, NodeRecord, Origin, PassiveObject, PeerHello,
-    RelayRecord, Removed, RosterOp, Tombstone,
+    KeyBinding, KeyGrant, MAX_HELLO_LIFETIME, NodeRecord, Origin, PeerHello, RelayRecord, Removed,
+    RosterOp, Tombstone, backup_key,
+    passive::PassiveEntry,
     state::{Spent, State, outdated},
 };
 
@@ -62,6 +63,15 @@ impl From<PolicyError> for RosterError {
             other => Self::Policy(other),
         }
     }
+}
+
+/// What the fleet knows about a node.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Membership {
+    Member,
+    /// Since when, if the home node has signed it already.
+    Left(Option<UnixMillis>),
+    Never,
 }
 
 /// A peer the transport may talk to. Says nothing about what it may do.
@@ -159,7 +169,7 @@ impl Roster {
                 let spec = object.spec()?;
                 (self.chain.policy).check(&object.name, &spec, &self.chain.facts)?;
             }
-            RosterOp::PutPassive(_) => return Err(RosterError::Outdated),
+            RosterOp::PutPassive(object) => backup_key::check(object, self)?,
             _ => {}
         }
         match op {
@@ -223,8 +233,21 @@ impl Roster {
         self.view.nodes.get(id)
     }
 
-    /// Objects of kinds that only a newer version knows. None of them is about rights.
-    pub fn unread(&self) -> impl Iterator<Item = &PassiveObject> {
+    /// Whether the node is in the fleet, or was. A backup outlives the node that made it.
+    pub fn membership(&self, node: &NodeId) -> Membership {
+        if self.view.nodes.contains_key(node) {
+            Membership::Member
+        } else if let Some(at) = self.chain.former_nodes.get(node) {
+            Membership::Left(Some(*at))
+        } else if self.chain.nodes.contains_key(node) {
+            Membership::Left(None)
+        } else {
+            Membership::Never
+        }
+    }
+
+    /// Objects that are not about rights, also of kinds that only a newer version knows.
+    pub(crate) fn passive(&self) -> impl Iterator<Item = &PassiveEntry> {
         self.view.passive.values()
     }
 

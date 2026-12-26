@@ -2,6 +2,7 @@
 //! table declares and from nothing else.
 #![allow(clippy::unwrap_used)]
 
+mod backups;
 mod credentials;
 mod fakes;
 mod guests;

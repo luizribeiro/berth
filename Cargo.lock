@@ -1216,6 +1216,7 @@ dependencies = [
  "anyhow",
  "async-trait",
  "berth-access",
+ "berth-age",
  "berth-api",
  "berth-auth",
  "berth-client",

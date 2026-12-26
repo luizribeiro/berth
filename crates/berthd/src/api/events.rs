@@ -161,6 +161,7 @@ impl Watch {
             Kind::Device => (Privilege::KeyRead, Target::key(policy(PolicyKind::Device)?)),
             Kind::Relay => (Privilege::RelayRead, Target::relay(event.name.clone()?)),
             Kind::FleetSettings => (Privilege::FleetRead, Target::fleet_settings()),
+            Kind::BackupKey => (Privilege::FleetRead, Target::fleet()),
             Kind::Invite => (Privilege::FleetModify, Target::fleet()),
             Kind::Unknown => return None,
         })

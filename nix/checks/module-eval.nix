@@ -95,6 +95,7 @@ let
         limits.vm.vcpus = 8;
         projectLimits.lab.vm.ttlSeconds = 3600;
       };
+      "somebody who can open backups".backupKeys.owner.spec.recipient = "age1pq1example";
       "objects of its own on a node that joins a fleet" = {
         node.fleet.joinTokenFile = "/run/secrets/invite";
         volumes.data.spec.size = 8;

@@ -5,7 +5,8 @@ use std::{
 
 use anyhow::{Context as _, bail};
 use berth_api::{
-    ImageSpec, Kind, Manifest, NodeSettings, NodeSpec, RelaySpec, StoragePoolSpec, VolumeSpec,
+    BackupKeySpec, ImageSpec, Kind, Manifest, NodeSettings, NodeSpec, RelaySpec, StoragePoolSpec,
+    VolumeSpec,
 };
 use berth_auth::{
     AclSpec, DeviceSpec, FleetSettings, GrantSpec, GroupSpec, ProjectSpec, RoleSpec, TokenSpec,
@@ -45,6 +46,7 @@ fn spec_schema(kind: Kind) -> Option<Schema> {
         Kind::Token => of::<TokenSpec>(),
         Kind::Device => of::<DeviceSpec>(),
         Kind::Relay => of::<RelaySpec>(),
+        Kind::BackupKey => of::<BackupKeySpec>(),
         Kind::Node => of::<NodeSpec>(),
         Kind::NodeSettings => of::<NodeSettings>(),
         Kind::FleetSettings => of::<FleetSettings>(),

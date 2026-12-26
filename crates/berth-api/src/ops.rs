@@ -591,6 +591,26 @@ ops! {
         [Any, Fleet, Never, Home] { auth: AuthKind::Invite }
         "Join the fleet with an invite";
 
+    BACKUP_KEY_LIST: "backup.key.list" Get "/v1/backup-keys"
+        (NoPath, ListQuery, NoBody) -> List<BackupKey>
+        [FleetRead, Fleet, Never, Local]
+        "List the recovery keys, as far as the fleet knows them";
+
+    BACKUP_KEY_GET: "backup.key.get" Get "/v1/backup-keys/{name}"
+        (NamePath, NoQuery, NoBody) -> BackupKey
+        [FleetRead, Fleet, Never, Local]
+        "Show the public half of a recovery key";
+
+    BACKUP_KEY_PUT: "backup.key.put" Put "/v1/backup-keys/{name}"
+        (NamePath, PutQuery, PutRequest<BackupKeySpec>) -> Applied<BackupKey>
+        [FleetModify, Fleet, Never, Home]
+        "Create or replace a recovery key; later backups open with it";
+
+    BACKUP_KEY_DELETE: "backup.key.delete" Delete "/v1/backup-keys/{name}"
+        (NamePath, DeleteQuery, NoBody) -> NoBody
+        [FleetModify, Fleet, Never, Home] { success: 204 }
+        "Take back a recovery key; it still opens earlier backups";
+
     OPERATION_LIST: "operation.list" Get "/v1/operations"
         (NoPath, ListQuery, NoBody) -> List<Operation>
         [OperationRead, Operation, Granted, Fanout]

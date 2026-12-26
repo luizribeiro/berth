@@ -12,7 +12,7 @@ use berth_types::{
 
 use crate::{
     Assurance, Change, Genesis, InviteGrant, InviteKind, KeyEvidence, KeyGrant, KeyOwner,
-    NodeRecord, PassiveObject, RelayRecord, Removed, RosterError, RosterOp, Tombstone,
+    NodeRecord, RelayRecord, Removed, RosterError, RosterOp, Tombstone, passive::PassiveEntry,
 };
 
 const DEFAULT_PROJECT: &str = "default";
@@ -47,6 +47,8 @@ pub(crate) struct State {
     pub authorities: BTreeMap<PublicKey, Authority>,
     pub former_authorities: BTreeSet<PublicKey>,
     pub nodes: BTreeMap<NodeId, NodeRecord>,
+    /// When each of them was removed.
+    pub former_nodes: BTreeMap<NodeId, UnixMillis>,
     /// The part of `nodes` that authorization needs.
     pub facts: Nodes,
     pub relays: BTreeMap<Name, RelayRecord>,
@@ -56,8 +58,8 @@ pub(crate) struct State {
     /// revoked before anybody added them. An approval must not bring them in.
     pub barred: BTreeSet<SignerId>,
     pub policy: Policy,
-    /// By kind and name. This version reads none of them.
-    pub passive: BTreeMap<(Name, Name), PassiveObject>,
+    /// By kind and name. A newer version may have made kinds that this one does not know.
+    pub passive: BTreeMap<(Name, Name), PassiveEntry>,
 }
 
 /// Who signed a change, as far as the rules care. A home node can be an authority as well.
@@ -128,6 +130,7 @@ impl State {
             home: home.id,
             authorities: [(genesis.authority, root)].into(),
             former_authorities: BTreeSet::new(),
+            former_nodes: BTreeMap::new(),
             facts: [(home.id, home.facts())].into(),
             nodes: [(home.id, home)].into(),
             relays: BTreeMap::new(),
@@ -285,6 +288,7 @@ impl State {
                 if !self.remove_node(&node) {
                     return Err(unknown(&node));
                 }
+                self.former_nodes.insert(node, at);
             }
             RosterOp::RevokeKey { id } => {
                 if !self.revoke_key(&id) {
@@ -349,7 +353,9 @@ impl State {
                     }));
                 }
                 let key = (object.kind.clone(), object.name.clone());
-                self.passive.insert(key, *object);
+                let before = self.passive.get(&key);
+                let entry = PassiveEntry::next(before, *object, object_id, at);
+                self.passive.insert(key, entry);
             }
             RosterOp::DropPassive { kind, name } => {
                 let key = (kind, name);
@@ -1900,7 +1906,7 @@ mod tests {
     }
 
     fn passive(kind: &str, called: &str, spec_json: &[u8]) -> RosterOp {
-        RosterOp::PutPassive(Box::new(PassiveObject {
+        RosterOp::PutPassive(Box::new(crate::PassiveObject {
             kind: name(kind),
             name: name(called),
             labels: Labels::default(),
@@ -1927,7 +1933,11 @@ mod tests {
         }
         lab.push(HOME, passive("theme", "web", b"{}"));
         assert_eq!(*lab.roster().policy(), before);
-        let kinds: Vec<_> = lab.roster().unread().map(|o| o.kind.as_str()).collect();
+        let kinds: Vec<_> = lab
+            .roster()
+            .passive()
+            .map(|entry| entry.object.kind.as_str())
+            .collect();
         assert_eq!(kinds, ["template", "theme"]);
 
         lab.push(HOME, RosterOp::RevokeKey { id: alice });
@@ -1937,7 +1947,7 @@ mod tests {
             name: name("web"),
         };
         lab.push(HOME, gone());
-        assert_eq!(lab.roster().unread().count(), 1);
+        assert_eq!(lab.roster().passive().count(), 1);
         assert_eq!(
             lab.0.append(sign(HOME, &lab.change(gone()))),
             Err(RosterError::Unknown("theme web".into()))

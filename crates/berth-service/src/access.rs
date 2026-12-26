@@ -2,8 +2,8 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use berth_api::{
-    Applied, AskProject, AuditQuery, AuditRecord, OPS, OpSpec, Problem, ProjectContents,
-    RevokeQuery, RevokedKey,
+    Applied, AskProject, AuditQuery, AuditRecord, BackupKey, BackupKeySpec, OPS, OpSpec, Problem,
+    ProjectContents, PutRequest, RevokeQuery, RevokedKey,
 };
 use berth_auth::{
     GrantResolved, KeyDirectory, Permit, Policy, PolicyEntry, PolicyKind, PolicySpec, Principal,
@@ -101,6 +101,23 @@ pub trait AccessService: Send + Sync {
         permit: &Permit,
         query: RevokeQuery,
     ) -> Result<Applied<RevokedKey>, Problem>;
+
+    /// The public half of every key that opens backups. Whoever may read the fleet may see them.
+    async fn backup_keys(&self, principal: &Principal) -> Result<Vec<BackupKey>, Problem>;
+    async fn put_backup_key(
+        &self,
+        permit: &Permit,
+        name: Name,
+        key: PutRequest<BackupKeySpec>,
+        options: WriteOptions,
+    ) -> Result<Applied<BackupKey>, Problem>;
+    /// The key still opens what was encrypted for it.
+    async fn delete_backup_key(
+        &self,
+        permit: &Permit,
+        name: &Name,
+        options: WriteOptions,
+    ) -> Result<(), Problem>;
 
     /// Answers the home node that wants to delete a project.
     async fn answer_project(

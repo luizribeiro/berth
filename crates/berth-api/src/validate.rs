@@ -10,6 +10,7 @@ use berth_auth::{
     AclSpec, DeviceSpec, FleetSettings, GUEST_GRANTABLE, GrantSpec, GroupSpec, ProjectSpec,
     RoleSpec, TokenSpec, UserSpec,
 };
+use berth_fleet_core::is_recipient;
 use berth_spec::{FieldError, Issues, VmSpec, code, validate_defaults, validate_limits};
 use berth_types::{
     AgentDefaults, GiB, Labels, MAX_SHUTDOWN_SECONDS, MiB, Name, OnExpire, Overcommit,
@@ -17,8 +18,9 @@ use berth_types::{
 };
 
 use crate::{
-    CloneVm, CreateVm, ImageSpec, Manifest, ManifestImageSource, NodeSettings, NodeSpec, PatchVm,
-    PlanRequest, PortRange, PutKey, PutRequest, RelaySpec, RelayTls, StoragePoolSpec, VolumeSpec,
+    BackupKeySpec, CloneVm, CreateVm, ImageSpec, Manifest, ManifestImageSource, NodeSettings,
+    NodeSpec, PatchVm, PlanRequest, PortRange, PutKey, PutRequest, RelaySpec, RelayTls,
+    StoragePoolSpec, VolumeSpec,
 };
 
 const MAX_TEXT: usize = 1024;
@@ -176,6 +178,13 @@ validate! {
 
     RelaySpec: |relay, issues| { url(issues, "url", &relay.url, RELAY); }
 
+    BackupKeySpec: |key, issues| {
+        if !is_recipient(&key.recipient) {
+            let message = "must be the public half of a key for backups, which begins with age1pq1";
+            issues.add("recipient", code::INVALID, message);
+        }
+    }
+
     NodeSpec: |_node, _issues| {}
 
     NodeSettings: |settings, issues| {
@@ -311,7 +320,8 @@ validate! {
             };
         }
         entries!(
-            projects, users, groups, roles, acl, tokens, devices, relays, nodes, grants,
+            projects, users, groups, roles, acl, tokens, devices, relays, backup_keys, nodes,
+            grants,
             storage_pools, volumes, vms
         );
         for (name, vm) in &manifest.vms {

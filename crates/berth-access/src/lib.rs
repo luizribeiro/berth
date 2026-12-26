@@ -3,6 +3,7 @@
 
 mod accounts;
 mod audit;
+mod backup_keys;
 mod grants;
 mod policy;
 mod projects;
@@ -11,8 +12,8 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use berth_api::{
-    Applied, AskProject, AuditQuery, AuditRecord, Problem, ProblemCode, ProjectContents,
-    RevokeQuery, RevokedKey,
+    Applied, AskProject, AuditQuery, AuditRecord, BackupKey, BackupKeySpec, Problem, ProblemCode,
+    ProjectContents, PutRequest, RevokeQuery, RevokedKey,
 };
 use berth_auth::{
     KeyDirectory, KeyRecord, ObjectRef, Permit, Policy, PolicyKind, PolicySpec, Principal, Signed,
@@ -172,6 +173,31 @@ impl AccessService for Access {
         query: RevokeQuery,
     ) -> Result<Applied<RevokedKey>, Problem> {
         self.revoke(permit, query).await
+    }
+
+    async fn backup_keys(&self, _principal: &Principal) -> Result<Vec<BackupKey>, Problem> {
+        self.all_backup_keys()
+    }
+
+    async fn put_backup_key(
+        &self,
+        permit: &Permit,
+        name: Name,
+        key: PutRequest<BackupKeySpec>,
+        options: WriteOptions,
+    ) -> Result<Applied<BackupKey>, Problem> {
+        let options = options.permitted_by(permit);
+        self.write_backup_key(permit, name, key, options).await
+    }
+
+    async fn delete_backup_key(
+        &self,
+        permit: &Permit,
+        name: &Name,
+        options: WriteOptions,
+    ) -> Result<(), Problem> {
+        let options = options.permitted_by(permit);
+        self.remove_backup_key(permit, name, options).await
     }
 
     async fn answer_project(

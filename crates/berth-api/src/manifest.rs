@@ -12,8 +12,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::{
-    AppendChange, ImageSpec, Kind, NodeSettings, NodeSpec, PutKey, PutRequest, RelaySpec,
-    StoragePoolSpec, VolumeSpec,
+    AppendChange, BackupKeySpec, ImageSpec, Kind, NodeSettings, NodeSpec, PutKey, PutRequest,
+    RelaySpec, StoragePoolSpec, VolumeSpec,
 };
 
 /// A complete set of declared objects: what `berth apply` reads and the Nix module writes.
@@ -32,6 +32,8 @@ pub struct Manifest {
     pub tokens: BTreeMap<Name, KeyEntry<TokenSpec>>,
     pub devices: BTreeMap<Name, KeyEntry<DeviceSpec>>,
     pub relays: BTreeMap<Name, ManifestEntry<RelaySpec>>,
+    /// Who can open the backups that are made from now on. Only public halves.
+    pub backup_keys: BTreeMap<Name, ManifestEntry<BackupKeySpec>>,
     /// Nodes join with an invite. This only sets what the fleet says about them.
     pub nodes: BTreeMap<Name, ManifestEntry<NodeSpec>>,
     pub grants: BTreeMap<Name, ManifestEntry<GrantSpec>>,
@@ -60,6 +62,7 @@ impl Default for Manifest {
             tokens: BTreeMap::new(),
             devices: BTreeMap::new(),
             relays: BTreeMap::new(),
+            backup_keys: BTreeMap::new(),
             nodes: BTreeMap::new(),
             grants: BTreeMap::new(),
             node_settings: None,
@@ -306,6 +309,7 @@ impl Manifest {
             Kind::Token => key(self.tokens.get(name)?),
             Kind::Device => key(self.devices.get(name)?),
             Kind::Relay => json(self.relays.get(name)?.put()),
+            Kind::BackupKey => json(self.backup_keys.get(name)?.put()),
             Kind::Node => json(self.nodes.get(name)?.put()),
             Kind::Grant => json(self.grants.get(name)?.put()),
             Kind::StoragePool => json(self.storage_pools.get(name)?.put()),

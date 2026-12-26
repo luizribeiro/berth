@@ -222,6 +222,7 @@ fn a_change_that_shows_an_object_takes_the_right_to_read_it() {
             "device.put key.read",
             "relay.put relay.read",
             "fleet.settings.put fleet.read",
+            "backup.key.put fleet.read",
         ]
     );
     for op in OPS.iter().filter(|op| op.method == Method::Put) {

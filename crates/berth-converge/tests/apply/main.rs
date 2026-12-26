@@ -40,6 +40,7 @@ fn everything() -> Value {
         "tokens": { "bot": { "spec": { "owner": "ana", "publicKey": key(7).public() } } },
         "devices": { "laptop": { "spec": { "user": "ana", "publicKey": key(8).public() } } },
         "relays": { "porch": { "spec": { "url": "https://relay.example.org" } } },
+        "backupKeys": { "owner": { "spec": { "recipient": "age1pq1kvzza2", "project": "lab" } } },
         "nodes": { "attic": { "spec": { "pools": ["quiet"] } } },
         "nodeSettings": { "guestApi": false },
         "storagePools": { "fast": { "spec": { "path": "/srv/fast" } } },
@@ -145,7 +146,7 @@ async fn everything_is_created_in_an_order_that_works() {
     let report = bench.apply(&everything()).await;
     assert!(!report.failed(), "{report}");
     let created: Vec<_> = changes(&report);
-    assert_eq!(created.len(), 17, "{report}");
+    assert_eq!(created.len(), 18, "{report}");
     for (entry, outcome) in created {
         let expected = match entry {
             "nodes.attic" => updated(&["managedBy", "spec.pools"]),
@@ -166,7 +167,7 @@ async fn a_second_run_writes_nothing() {
     assert!(!bench.node.writes().is_empty());
     let report = bench.apply(&everything()).await;
     assert!(!report.changed(), "{report}");
-    assert_eq!(report.objects.len(), 17);
+    assert_eq!(report.objects.len(), 18);
     assert_eq!(bench.node.writes(), [""; 0]);
 }
 
@@ -327,6 +328,7 @@ async fn pruning_takes_only_what_this_manager_made() {
             "storagePools.fast deleted",
             "nodes.attic released",
             "relays.porch deleted",
+            "backupKeys.owner deleted",
             "projects.lab deleted",
         ]
     );

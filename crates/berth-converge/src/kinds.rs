@@ -1,10 +1,10 @@
 use std::fmt::Debug;
 
 use berth_api::{
-    Applied, DeleteQuery, DeviceStatus, ImagePath, ImageSpec, KeyEntry, ListQuery, Manifest,
-    ManifestEntry, ManifestImage, Metadata, NamePath, NoBody, NoPath, NodePath, NodeSpec, OnRemove,
-    PoolPath, ProblemCode, ProjectQuery, PutKey, PutQuery, PutRequest, RelaySpec, Resource,
-    StoragePoolSpec, TokenStatus, VolumeEntry, VolumePath, VolumeSpec, ops::*,
+    Applied, BackupKeySpec, DeleteQuery, DeviceStatus, ImagePath, ImageSpec, KeyEntry, ListQuery,
+    Manifest, ManifestEntry, ManifestImage, Metadata, NamePath, NoBody, NoPath, NodePath, NodeSpec,
+    OnRemove, PoolPath, ProblemCode, ProjectQuery, PutKey, PutQuery, PutRequest, RelaySpec,
+    Resource, StoragePoolSpec, TokenStatus, VolumeEntry, VolumePath, VolumeSpec, ops::*,
 };
 use berth_auth::{
     AclSpec, DeviceSpec, GrantSpec, GroupSpec, NodeRef, ProjectSpec, RoleSpec, TokenSpec, UserSpec,
@@ -250,6 +250,9 @@ declarable! {
 
     Relays(RelaySpec, PutRequest) = relays "relays", Fleet;
     RELAY_LIST RELAY_PUT RELAY_DELETE, name => named(name), |_| false;
+
+    BackupKeys(BackupKeySpec, PutRequest) = backup_keys "backupKeys", Fleet;
+    BACKUP_KEY_LIST BACKUP_KEY_PUT BACKUP_KEY_DELETE, name => named(name), |_| false;
 
     Nodes(NodeSpec, PutRequest) = nodes "nodes", Fleet { const ENROLLED: bool = true; };
     NODE_LIST NODE_PUT NODE_DELETE, name => NodePath { node: NodeRef::Name(name.clone()) }, |_| false;

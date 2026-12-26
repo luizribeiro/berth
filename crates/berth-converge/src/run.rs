@@ -12,8 +12,8 @@ use tokio::time::sleep;
 use crate::{
     ApplyError, ObjectReport, Outcome, Report,
     kinds::{
-        Acl, Body as _, Declarable, Devices, Existing, Grants, Groups, Images, Nodes, Projects,
-        Reach, Relays, Roles, StoragePools, Tokens, Users, Volumes, Wanted,
+        Acl, BackupKeys, Body as _, Declarable, Devices, Existing, Grants, Groups, Images, Nodes,
+        Projects, Reach, Relays, Roles, StoragePools, Tokens, Users, Volumes, Wanted,
     },
     ledger::{Ledger, LedgerError},
     report::{differences, document, problem},
@@ -113,6 +113,7 @@ pub async fn run(
         tokens: _,
         devices: _,
         relays: _,
+        backup_keys: _,
         nodes: _,
         grants: _,
         storage_pools: _,
@@ -146,6 +147,7 @@ pub async fn run(
     // A role stays while it limits a device, and deleting a user revokes the user's devices.
     run.prune::<Roles>(manifest).await;
     run.apply::<Relays>(manifest).await;
+    run.apply::<BackupKeys>(manifest).await;
     run.apply::<Nodes>(manifest).await;
     run.node_settings(node_settings.as_ref()).await;
     run.apply::<StoragePools>(manifest).await;
@@ -163,6 +165,8 @@ pub async fn run(
     run.prune::<StoragePools>(manifest).await;
     run.prune::<Nodes>(manifest).await;
     run.prune::<Relays>(manifest).await;
+    // A key can be for one of the projects.
+    run.prune::<BackupKeys>(manifest).await;
     run.prune::<Projects>(manifest).await;
     Ok(run.report)
 }

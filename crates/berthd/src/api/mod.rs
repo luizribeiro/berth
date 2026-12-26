@@ -3,6 +3,7 @@
 
 mod access;
 mod authenticate;
+mod backups;
 mod budget;
 mod call;
 mod create;
@@ -66,6 +67,7 @@ fn handlers() -> Routes {
     let mut routes = Routes::default();
     meta::add(&mut routes);
     vms::add(&mut routes);
+    backups::add(&mut routes);
     create::add(&mut routes);
     streams::add(&mut routes);
     events::add(&mut routes);

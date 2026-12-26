@@ -2,12 +2,14 @@
 //! the nodes, and the node that runs a VM owns its state.
 
 mod advert;
+mod backup_key;
 mod chain;
 mod change;
 mod coordinator;
 mod evidence;
 mod hello;
 mod invite;
+mod passive;
 mod placement;
 mod record;
 mod roster;
@@ -19,6 +21,7 @@ mod testing;
 mod vectors;
 
 pub use advert::{AdvertFacts, NodeAdvert, PoolFacts, Unreadable};
+pub use backup_key::{BackupKey, is_recipient};
 pub use chain::{ChainStore, Followed, follow};
 pub use change::{
     Assurance, Change, Genesis, KeyBinding, KeyEvidence, KeyGrant, KeyOwner, Origin, PassiveObject,
@@ -37,6 +40,6 @@ pub use placement::{
     decide, requirements, unsuitable,
 };
 pub use record::{HandOver, NodeAddr, NodeRecord, RelayRecord, VmRecord, claimed_twice};
-pub use roster::{Admitted, Roster, RosterError};
+pub use roster::{Admitted, Membership, Roster, RosterError};
 pub use state::Authority;
 pub use system::{Sources, SystemBuild, SystemRelease};
