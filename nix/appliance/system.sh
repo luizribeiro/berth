@@ -96,7 +96,8 @@ identify() {
 update() {
   local fields name value file store tree used_store used_tree tree_at store_at
   local version='' kernel_sha256='' kernel_size=0 tree_size=0 store_size=0 root_hash='' signed_at=0
-  fields=$(berth-os release "$KEYS" "$newest" < "$REQUEST/release" 2>&1) || refuse "$fields"
+  fields=$(berth-os release "$KEYS" "$newest" "$SOURCES" "$NODE" < "$REQUEST/release" 2>&1) \
+    || refuse "$fields"
   while IFS='=' read -r name value; do
     case $name in
       version | kernel_sha256 | kernel_size | tree_size | store_size | root_hash | signed_at)

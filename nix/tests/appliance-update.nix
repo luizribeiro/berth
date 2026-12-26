@@ -40,51 +40,62 @@ let
       '';
     };
   };
-  updates = pkgs.runCommand "updates.img" { nativeBuildInputs = [ pkgs.erofs-utils ]; } ''
-    mkdir updates
-    ln -s ${version "0.2.0" [ slowReload ]} updates/good
-    ln -s ${
-      version "0.3.0" [
-        {
-          systemd.services = {
-            berthd.serviceConfig.ExecStart = lib.mkForce (lib.getExe' pkgs.coreutils "false");
-            berth-system-well.serviceConfig.TimeoutStartSec = lib.mkForce "30s";
-          };
-        }
-      ]
-    } updates/broken
-    ln -s ${
-      version "0.4.0" [
-        {
-          # As if it had no driver for the network card.
-          systemd.network.networks."50-ethernet".matchConfig.Type = lib.mkForce "wlan";
-          systemd.services.berth-system-well.serviceConfig.TimeoutStartSec = lib.mkForce "30s";
-        }
-      ]
-    } updates/deaf
-    ln -s ${
-      version "0.5.0" [
-        {
-          berth.appliance.patience = "45s";
-          systemd.services.stuck = stuckBefore "sysinit.target" (lib.getExe' pkgs.coreutils "sleep");
-        }
-      ]
-    } updates/stuck
-    ln -s ${
-      version "0.6.0" [
-        {
-          berth.appliance.patience = "45s";
-          boot.initrd.systemd.services.stuck = stuckBefore "initrd-fs.target" "/bin/sleep";
-        }
-      ]
-    } updates/stuck-early
-    cp --recursive --dereference --no-preserve=mode updates copied
-    # Somebody changed one block, and the description still belongs to what it was.
-    mkdir copied/changed
-    cp copied/broken/* copied/changed
-    printf x | dd of=copied/changed/system.raw bs=1 seek=200M count=1 conv=notrunc status=none
-    mkfs.erofs $out copied
-  '';
+  updates =
+    pkgs.runCommand "updates.img"
+      {
+        nativeBuildInputs = [
+          pkgs.erofs-utils
+          pkgs.jq
+        ];
+      }
+      ''
+        mkdir updates
+        ln -s ${version "0.2.0" [ slowReload ]} updates/good
+        ln -s ${
+          version "0.3.0" [
+            {
+              systemd.services = {
+                berthd.serviceConfig.ExecStart = lib.mkForce (lib.getExe' pkgs.coreutils "false");
+                berth-system-well.serviceConfig.TimeoutStartSec = lib.mkForce "30s";
+              };
+            }
+          ]
+        } updates/broken
+        ln -s ${
+          version "0.4.0" [
+            {
+              # As if it had no driver for the network card.
+              systemd.network.networks."50-ethernet".matchConfig.Type = lib.mkForce "wlan";
+              systemd.services.berth-system-well.serviceConfig.TimeoutStartSec = lib.mkForce "30s";
+            }
+          ]
+        } updates/deaf
+        ln -s ${
+          version "0.5.0" [
+            {
+              berth.appliance.patience = "45s";
+              systemd.services.stuck = stuckBefore "sysinit.target" (lib.getExe' pkgs.coreutils "sleep");
+            }
+          ]
+        } updates/stuck
+        ln -s ${
+          version "0.6.0" [
+            {
+              berth.appliance.patience = "45s";
+              boot.initrd.systemd.services.stuck = stuckBefore "initrd-fs.target" "/bin/sleep";
+            }
+          ]
+        } updates/stuck-early
+        cp --recursive --dereference --no-preserve=mode updates copied
+        # Somebody changed one block, and the description still belongs to what it was.
+        mkdir copied/changed
+        cp copied/broken/* copied/changed
+        printf x | dd of=copied/changed/system.raw bs=1 seek=200M count=1 conv=notrunc status=none
+        mkdir copied/older
+        ln -s ../good/system.raw copied/older
+        jq '.sources.berth = 1000' copied/good/system.json > copied/older/system.json
+        mkfs.erofs $out copied
+      '';
 
   # The private key 1, whose public key is the generator of P-256. Everybody knows it.
   authority =
@@ -279,5 +290,14 @@ in
         )
         restarted()
         expect("0.2.0", first, True)
+
+    with subtest("an older system needs somebody who asks for it"):
+        older = update_command("older")
+        code, said = machine.execute(f"{older} 2>&1", timeout=600)
+        t.assertNotEqual(0, code)
+        t.assertIn("an older berth than the one that runs", said)
+        code, said = machine.execute(f"{older} --older 2>&1", timeout=600)
+        t.assertNotEqual(0, code)
+        t.assertIn("0.2.0 is what runs already", said)
   '';
 }

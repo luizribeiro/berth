@@ -28,8 +28,10 @@ let
       ];
       runtimeEnv = {
         KEYS = "${state}/seed/keys";
+        NODE = "${state}/seed/node";
         REQUEST = request;
         RUNNING = config.system.image.version;
+        SOURCES = pkgs.writeText "berth-sources.json" (builtins.toJSON (import ./sources.nix config));
         STATE = state;
         STATUS = "/run/berth-os";
         TRIAL = trial;

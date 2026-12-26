@@ -8,7 +8,7 @@ use std::sync::{
 use berth_api::ProblemCode;
 use berth_auth::Signed;
 use berth_fleet_core::{SystemBuild, SystemRelease};
-use berth_types::{Arch, Sha256};
+use berth_types::{Arch, Sha256, UnixMillis};
 use bytes::Bytes;
 use serde_json::{Value, json};
 
@@ -53,6 +53,7 @@ fn build() -> SystemBuild {
         tree_size: 4096,
         store_size: 4096,
         root_hash: Sha256::of(b"root"),
+        sources: [("berth".to_owned(), UnixMillis(1))].into(),
     }
 }
 
@@ -74,15 +75,37 @@ async fn an_update_is_signed_uploaded_and_waited_for() {
 
     let upload = node.last("image.import");
     assert_eq!(upload.body, "the system");
-    let sent = node.last("node.system").json();
-    let update = &sent["update"];
+    let release = sent_release(&node);
+    assert_eq!(release.build, build());
+    assert_eq!(release.older_on, None);
+    let update = &node.last("node.system").json()["update"];
     let digest = Sha256::of(b"the system").to_string();
     assert_eq!(update["sha256"], digest);
     let image = update["image"].as_str().unwrap();
     assert!(upload.path.contains(image), "{}", upload.path);
     let release: Signed<SystemRelease> = update["release"].as_str().unwrap().parse().unwrap();
-    let authority = &home.fleet().authorities[0];
-    assert_eq!(release.verify(&authority.key).unwrap().build, build());
+    release.verify(&home.fleet().authorities[0].key).unwrap();
+}
+
+fn sent_release(node: &Node) -> SystemRelease {
+    let sent = node.last("node.system").json();
+    let token = sent["update"]["release"].as_str().unwrap();
+    let release: Signed<SystemRelease> = token.parse().unwrap();
+    let release = release.verify(release.claimed_key()).unwrap();
+    release.into_inner()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_older_system_is_signed_for_one_node_only() {
+    let home = Home::new(None);
+    let node = start(&home, true);
+    node.ok(INIT).await;
+    let directory = system(&node, &build());
+    let args = ["node", "update", "attic", &directory, "--older"];
+    node.ok(&args).await;
+    let shown = node.json(&["node", "show", "attic"]).await;
+    let attic = shown["status"]["id"].as_str().unwrap().parse().unwrap();
+    assert_eq!(sent_release(&node).older_on, Some(attic));
 }
 
 #[tokio::test(flavor = "multi_thread")]

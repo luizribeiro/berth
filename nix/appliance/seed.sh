@@ -85,13 +85,16 @@ apply() {
 }
 
 # Whoever decides about the fleet of the node decides about its system too. That is settled once and
-# here, because berthd must not be able to change it later. The seed is not asked: a second one, right
-# after the first start, can name other administrators, and the fleet does not listen to it.
+# here, and so is which node this is, because berthd must not be able to change it later. The seed is
+# not asked: a second one, right after the first start, can name other administrators, and the fleet
+# does not listen to it.
 trust() {
   install --directory "$work/parts"
   install --directory --mode=0755 "$SEED_STATE"
   berth --output json fleet status | jq --raw-output '.authorities[].key' \
     | grep --extended-regexp --line-regexp '[A-Za-z0-9_-]{44}' > "$work/parts/keys"
+  berth --output json whoami | jq --raw-output .node > "$work/parts/node"
+  put node 0444
   put keys 0444
 }
 

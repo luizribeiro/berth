@@ -6,7 +6,16 @@ let
   image = berth.packages.appliance-image-test;
   shipped = berth.packages.appliance-image.variant [
     (import ./lib/programs.nix { inherit pkgs berth; })
-    { berth.appliance.package = berth.packages.berth-os; }
+    {
+      berth.appliance = {
+        package = berth.packages.berth-os;
+        # The same for every commit, so that only what changes an image builds it again.
+        sources = {
+          berth = 2;
+          nixpkgs = 2;
+        };
+      };
+    }
   ];
   closure =
     image: "${pkgs.closureInfo { rootPaths = [ image.config.system.build.toplevel ]; }}/store-paths";

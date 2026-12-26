@@ -129,8 +129,16 @@ What a node refuses, whatever berthd on it says:
   got into it. A node never changes them later: when `berth fleet authority` replaces a key, the node
   still trusts the old one, and takes no update from the new one until you install it again.
 - A system that was signed before the last one that it took. Nobody can bring an old version with
-  known holes back, except for the one that is still on the disk. A node that never took an update has
-  nothing to compare with: it takes everything that you ever signed.
+  known holes back, except for the one that is still on the disk.
+- A system that is made of an older berth or an older nixpkgs than the one that runs, also if it never
+  took an update and you once signed that system for another node. If you want it, say so with
+  `berth node update --older`. Such a signature is good for this one node. If you build the image in a
+  flake of your own, let it count too:
+
+  ```nix
+  berth.appliance.sources.mine = self.lastModified;
+  ```
+
 - Bytes other than the signed ones, and a system for which its disk has too little space. 1 GiB always
   stays free. The system from before is still there after that, so you can go back to it.
 

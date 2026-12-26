@@ -39,4 +39,4 @@ pub use placement::{
 pub use record::{HandOver, NodeAddr, NodeRecord, RelayRecord, VmRecord, claimed_twice};
 pub use roster::{Admitted, Roster, RosterError};
 pub use state::Authority;
-pub use system::{SystemBuild, SystemRelease};
+pub use system::{Sources, SystemBuild, SystemRelease};

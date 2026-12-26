@@ -53,6 +53,7 @@ def main() -> None:
         "treeSize": sizes["store-verity"],
         "storeSize": sizes["store"],
         "rootHash": root_hash,
+        "sources": json.loads(os.environ["SOURCES"]),
     }
     Path(directory, "system.json").write_text(json.dumps(build, indent=2) + "\n")
 

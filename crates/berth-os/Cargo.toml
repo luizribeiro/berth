@@ -13,6 +13,7 @@ berth-auth.workspace = true
 berth-fleet-core.workspace = true
 berth-service.workspace = true
 berth-types.workspace = true
+serde_json.workspace = true
 toml.workspace = true
 
 [dev-dependencies]

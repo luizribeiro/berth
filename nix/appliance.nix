@@ -8,9 +8,15 @@
         self.nixosModules.berth
         ./appliance
       ];
-      berth.appliance.package = lib.mkDefault (
-        self.packages.${pkgs.stdenv.hostPlatform.system}.berth-os.override { profile = "dist"; }
-      );
+      berth.appliance = {
+        package = lib.mkDefault (
+          self.packages.${pkgs.stdenv.hostPlatform.system}.berth-os.override { profile = "dist"; }
+        );
+        sources = {
+          berth = lib.mkDefault self.lastModified;
+          nixpkgs = lib.mkDefault inputs.nixpkgs.lastModified;
+        };
+      };
     };
 
   perSystem =
@@ -58,7 +64,14 @@
             berth = config;
           })
         ];
-        berth.appliance.package = config.packages.berth-os;
+        berth.appliance = {
+          package = config.packages.berth-os;
+          # The same for every commit, so that only what changes an image builds it again.
+          sources = {
+            berth = 2;
+            nixpkgs = 2;
+          };
+        };
       };
 
       programs =

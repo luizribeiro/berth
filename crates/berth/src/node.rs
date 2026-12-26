@@ -180,6 +180,10 @@ pub enum Command {
         /// What `nix build .#appliance-update` made.
         #[arg(value_name = "DIRECTORY")]
         system: PathBuf,
+        /// Also a version that is made of older parts than the one that runs, which may bring closed
+        /// holes back. Your signature lets only this node take it.
+        #[arg(long)]
+        older: bool,
         #[command(flatten)]
         authority: AuthorityOption,
         /// Return as soon as the node has begun.
@@ -449,9 +453,10 @@ pub async fn run(app: &App, command: Command) -> anyhow::Result<()> {
         Command::Update {
             node,
             system,
+            older,
             authority,
             no_wait,
-        } => system::update(app, node, &system, &authority, !no_wait).await,
+        } => system::update(app, node, &system, older, &authority, !no_wait).await,
         Command::Rollback { node, no_wait } => system::rollback(app, node, !no_wait).await,
         Command::Remove { node, options } => {
             let stays = what_stays(&app.client().await?, &node).await;

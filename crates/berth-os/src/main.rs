@@ -15,7 +15,8 @@ use std::{
 use anyhow::{Context as _, bail};
 use berth_types::UnixMillis;
 
-const USAGE: &str = "usage: berth-os seed FILE DIRECTORY | berth-os release KEYS NEWEST < RELEASE";
+const USAGE: &str = "usage: berth-os seed FILE DIRECTORY | berth-os release KEYS NEWEST \
+                     SOURCES NODE < RELEASE";
 
 fn main() -> ExitCode {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
@@ -24,9 +25,13 @@ fn main() -> ExitCode {
         [Some("seed"), Some(file), Some(directory)] => {
             seed::split(Path::new(file), Path::new(directory))
         }
-        [Some("release"), Some(keys), Some(newest)] => {
-            check_release(Path::new(keys), Path::new(newest))
-        }
+        [
+            Some("release"),
+            Some(keys),
+            Some(newest),
+            Some(sources),
+            Some(node),
+        ] => check_release([keys, newest, sources, node].map(Path::new)),
         _ => Err(anyhow::anyhow!(USAGE)),
     };
     match done {
@@ -38,7 +43,7 @@ fn main() -> ExitCode {
     }
 }
 
-fn check_release(keys: &Path, newest: &Path) -> anyhow::Result<()> {
+fn check_release(files: [&Path; 4]) -> anyhow::Result<()> {
     let mut token = String::new();
     let mut input = std::io::stdin().take(release::MAX_LEN + 1);
     input
@@ -47,12 +52,13 @@ fn check_release(keys: &Path, newest: &Path) -> anyhow::Result<()> {
     if token.len() as u64 > release::MAX_LEN {
         bail!("it is too long");
     }
-    let keys = read_or_empty(keys)?;
-    let newest = read_or_empty(newest)?;
+    let [keys, newest, sources, node] = files.map(read_or_empty);
     let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis();
     let known = release::Known {
-        keys: &keys,
-        newest: &newest,
+        keys: &keys?,
+        newest: &newest?,
+        sources: &sources?,
+        node: &node?,
         arch: std::env::consts::ARCH,
         now: UnixMillis(now.try_into()?),
     };

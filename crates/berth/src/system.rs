@@ -37,6 +37,7 @@ pub async fn update(
     app: &App,
     node: NodeRef,
     directory: &Path,
+    older: bool,
     authority: &AuthorityOption,
     wait: bool,
 ) -> anyhow::Result<()> {
@@ -59,6 +60,7 @@ pub async fn update(
     let (image, sha256) = provide(&client, &build, &directory.join(CONTENT), &mut progress).await?;
     let release = SystemRelease {
         build,
+        older_on: older.then_some(before.status.id),
         signed_at: parse::now(),
     };
     let action = SystemAction::Update {

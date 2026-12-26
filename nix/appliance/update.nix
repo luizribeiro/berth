@@ -14,6 +14,7 @@ pkgs.runCommand "berth-appliance-update-${image.config.system.image.version}"
     ];
     env = {
       ARCH = pkgs.stdenv.hostPlatform.parsed.cpu.name;
+      SOURCES = builtins.toJSON (import ./sources.nix image.config);
       VERSION = image.config.system.image.version;
     };
   }

@@ -46,6 +46,15 @@ in
       internal = true;
       description = "How long after its start a new system may still be on trial.";
     };
+    sources = lib.mkOption {
+      type = lib.types.attrsOf lib.types.ints.unsigned;
+      example = lib.literalExpression "{ mine = self.lastModified; }";
+      description = ''
+        What the system is made of, and when each of that last changed, in seconds since 1970. A node
+        takes no update in which one of them is older or missing, unless you ask for that. The flake
+        fills in `berth` and `nixpkgs`. Add your own flake if you build the image in it.
+      '';
+    };
     stateDirectory = lib.mkOption {
       type = lib.types.path;
       default = "/var/lib/berth-os";

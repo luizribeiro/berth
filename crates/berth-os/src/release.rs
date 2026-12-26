@@ -2,8 +2,8 @@
 
 use anyhow::{Context as _, bail};
 use berth_auth::{PublicKey, Signed, VerifyError};
-use berth_fleet_core::SystemRelease;
-use berth_types::UnixMillis;
+use berth_fleet_core::{Sources, SystemRelease};
+use berth_types::{NodeId, UnixMillis};
 
 pub const MAX_LEN: u64 = 16 << 10;
 
@@ -17,6 +17,9 @@ pub struct Known<'a> {
     pub keys: &'a str,
     /// When the last system that was taken was signed.
     pub newest: &'a str,
+    /// What the system that runs was made of, as JSON.
+    pub sources: &'a str,
+    pub node: &'a str,
     pub arch: &'a str,
     pub now: UnixMillis,
 }
@@ -52,7 +55,33 @@ pub fn verify(token: &str, known: Known<'_>) -> anyhow::Result<SystemRelease> {
             "a system that was signed later was here before; sign this one again to go back to it"
         );
     }
+    check_age(&release, known)?;
     Ok(release)
+}
+
+/// A node that never took an update knows of no earlier release, so the system that it was installed
+/// with has to say what is too old.
+fn check_age(release: &SystemRelease, known: Known<'_>) -> anyhow::Result<()> {
+    if let Some(node) = release.older_on {
+        let own: NodeId = (known.node.trim().parse()).context("this node does not know its id")?;
+        if node != own {
+            bail!("only the node {node} may go back to this system");
+        }
+        return Ok(());
+    }
+    let running: Sources =
+        serde_json::from_str(known.sources).context("the sources of this system are damaged")?;
+    if let Some(older) = release.build.older_source(&running) {
+        let what = match release.build.sources.contains_key(older) {
+            true => format!("has an older {older} than the one that runs"),
+            false => format!("does not say how old its {older} is, and the one that runs does"),
+        };
+        bail!(
+            "the system {what}, so it may have holes that are closed here; \
+             `berth node update --older` lets this node take it"
+        );
+    }
+    Ok(())
 }
 
 /// One `name=value` in each line. No value has a character that means something to a shell.
@@ -96,7 +125,9 @@ mod tests {
                 tree_size: 4096,
                 store_size: 8192,
                 root_hash: Sha256::of(b"store"),
+                sources: [("berth".to_owned(), UnixMillis(4))].into(),
             },
+            older_on: None,
             signed_at: UnixMillis(signed_at),
         }
     }
@@ -109,6 +140,8 @@ mod tests {
         Known {
             keys,
             newest,
+            sources: r#"{"berth":4}"#,
+            node: "",
             arch: "x86_64",
             now: UnixMillis(10),
         }
@@ -141,6 +174,44 @@ mod tests {
             assert!(refused.contains("signed later"), "{refused}");
         }
         assert!(refusal(&sign(&release(5), 1), &keys, "x").contains("damaged"));
+    }
+
+    #[test]
+    fn an_older_system_needs_somebody_who_asks_for_it() {
+        let keys = key(1).public().to_string();
+        let own = NodeId::new([1; 16]);
+        let take = |release: &SystemRelease, sources: &str, node: &str| {
+            let known = Known {
+                sources,
+                node,
+                ..known(&keys, "")
+            };
+            verify(&sign(release, 1), known).map_err(|error| format!("{error:#}"))
+        };
+        let newer = r#"{"berth":5}"#;
+        assert_eq!(take(&release(5), r#"{"berth":4}"#, ""), Ok(release(5)));
+        let refused = take(&release(5), newer, "").unwrap_err();
+        assert!(refused.contains("an older berth"), "{refused}");
+        assert!(refused.contains("--older"), "{refused}");
+        let refused = take(&release(5), r#"{"mine":1}"#, "").unwrap_err();
+        assert!(
+            refused.contains("does not say how old its mine is"),
+            "{refused}"
+        );
+        let refused = take(&release(5), "", "").unwrap_err();
+        assert!(refused.contains("damaged"), "{refused}");
+
+        let asked = SystemRelease {
+            older_on: Some(own),
+            ..release(5)
+        };
+        assert_eq!(take(&asked, newer, &format!("{own}\n")), Ok(asked.clone()));
+        // Otherwise it would do on every node that is installed later.
+        let other = NodeId::new([2; 16]).to_string();
+        let refused = take(&asked, r#"{"berth":1}"#, &other).unwrap_err();
+        assert!(refused.contains("only the node"), "{refused}");
+        let refused = take(&asked, newer, "").unwrap_err();
+        assert!(refused.contains("does not know its id"), "{refused}");
     }
 
     #[test]
