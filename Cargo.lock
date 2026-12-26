@@ -349,6 +349,7 @@ dependencies = [
 name = "berth-agent-proto"
 version = "0.1.0"
 dependencies = [
+ "berth-forms",
  "berth-types",
  "proptest",
  "serde",
@@ -364,6 +365,7 @@ dependencies = [
  "berth-auth",
  "berth-caps",
  "berth-fleet-core",
+ "berth-forms",
  "berth-spec",
  "berth-types",
  "jsonschema",
@@ -465,6 +467,7 @@ dependencies = [
  "berth-api",
  "berth-auth",
  "berth-fleet-core",
+ "berth-forms",
  "berth-spec",
  "berth-transport",
  "berth-transport-iroh",
@@ -519,6 +522,7 @@ dependencies = [
  "berth-auth",
  "berth-client",
  "berth-fleet-core",
+ "berth-forms",
  "berth-spec",
  "berth-transport",
  "berth-types",
@@ -647,12 +651,14 @@ dependencies = [
 name = "berth-hostfx"
 version = "0.1.0"
 dependencies = [
+ "berth-forms",
  "berth-privd-proto",
  "berth-types",
  "insta",
  "postcard",
  "rustix",
  "serde",
+ "serde_json",
  "sha2",
  "tempfile",
  "thiserror 2.0.24",
@@ -1015,6 +1021,7 @@ name = "berth-vmm-proto"
 version = "0.1.0"
 dependencies = [
  "berth-caps",
+ "berth-forms",
  "berth-types",
  "proptest",
  "serde",

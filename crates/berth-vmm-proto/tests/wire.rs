@@ -1,6 +1,7 @@
 #![allow(clippy::unwrap_used)]
 
 use berth_caps::Cap;
+use berth_forms::{Sample, again, forms};
 use berth_types::{
     AgentHello, Arch, Epoch, ExecRequest, Generation, GuestReport, Incarnation, Mac, MiB, Millis,
     NicReport, PtySize, SemVer, UnixMillis, VmId,
@@ -78,7 +79,7 @@ fn report() -> GuestReport {
         }],
         disk_serials: vec!["root".into()],
         smbios_uuid: None,
-        login: None,
+        login: Some("debian".parse().unwrap()),
     }
 }
 
@@ -226,6 +227,25 @@ fn survives<M: Message + PartialEq + std::fmt::Debug>(messages: Vec<M>) {
 fn every_message_survives_its_frame() {
     survives(to_backend());
     survives(from_backend());
+}
+
+/// The proxy of a VM is as old as its last start, and berthd may have been updated since. What
+/// either says has to keep every part that the other knew, in the same place.
+#[test]
+fn messages_only_gain() {
+    fn samples<M: Message>(messages: &[M]) -> Vec<Sample> {
+        let values = messages.iter().map(|m| serde_json::to_value(m).unwrap());
+        let title = |value: &Value| {
+            let inner = ["cmd", "event"].map(|part| value["c"][part]["t"].as_str());
+            let words = [value["t"].as_str(), inner[0], inner[1]];
+            words.into_iter().flatten().collect::<Vec<_>>().join(" ")
+        };
+        values
+            .map(|value| Sample::new(title(&value), value))
+            .collect()
+    }
+    forms!("to-proxy").check(&samples(&to_backend()), again::<ToBackend>);
+    forms!("from-proxy").check(&samples(&from_backend()), again::<FromBackend>);
 }
 
 #[test]

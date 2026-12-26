@@ -25,6 +25,7 @@ tokio = { workspace = true, features = ["fs", "time"] }
 
 [dev-dependencies]
 berth-fleet-core.workspace = true
+berth-forms.workspace = true
 berth-transport.workspace = true
 bytes.workspace = true
 http.workspace = true

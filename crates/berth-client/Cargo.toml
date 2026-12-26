@@ -46,6 +46,8 @@ zeroize.workspace = true
 
 [dev-dependencies]
 async-trait.workspace = true
+berth-forms.workspace = true
+berth-spec.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 
 [lints]

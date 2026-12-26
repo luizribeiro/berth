@@ -1,0 +1,375 @@
+[
+  {
+    "title": "hello",
+    "value": {
+      "c": {
+        "backend": "qemu",
+        "caps": [
+          "boot.uefi",
+          "lifecycle.pause"
+        ],
+        "endpoint": "berth-vmm-proxy 0.1.0",
+        "generation": 2,
+        "hosting": "per_vm_proxy",
+        "incarnation": "01a2aab6-3e80-7202-8202-020202020202",
+        "proto": {
+          "major": 2,
+          "minor": 0
+        },
+        "vm": "01a2aab6-3e80-7101-8101-010101010101"
+      },
+      "t": "hello"
+    }
+  },
+  {
+    "title": "ack",
+    "value": {
+      "c": {
+        "id": 7,
+        "result": {
+          "Ok": {
+            "t": "done"
+          }
+        }
+      },
+      "t": "ack"
+    }
+  },
+  {
+    "title": "ack",
+    "value": {
+      "c": {
+        "id": 7,
+        "result": {
+          "Ok": {
+            "c": 4,
+            "t": "stream"
+          }
+        }
+      },
+      "t": "ack"
+    }
+  },
+  {
+    "title": "ack",
+    "value": {
+      "c": {
+        "id": 7,
+        "result": {
+          "Ok": {
+            "c": {
+              "block_read_bytes": 0,
+              "block_written_bytes": 0
+            },
+            "t": "stats"
+          }
+        }
+      },
+      "t": "ack"
+    }
+  },
+  {
+    "title": "ack",
+    "value": {
+      "c": {
+        "id": 7,
+        "result": {
+          "Err": {
+            "kind": {
+              "c": "stop",
+              "t": "timeout"
+            },
+            "message": "the VM did not finish in time",
+            "native": null,
+            "retry": {
+              "t": "after_probe"
+            }
+          }
+        }
+      },
+      "t": "ack"
+    }
+  },
+  {
+    "title": "ack",
+    "value": {
+      "c": {
+        "id": 7,
+        "result": {
+          "Err": {
+            "kind": {
+              "c": "lifecycle.reset",
+              "t": "unsupported"
+            },
+            "message": "the backend of this VM cannot reset a guest; restart the VM",
+            "native": null,
+            "retry": {
+              "t": "never"
+            }
+          }
+        }
+      },
+      "t": "ack"
+    }
+  },
+  {
+    "title": "ack",
+    "value": {
+      "c": {
+        "id": 7,
+        "result": {
+          "Err": {
+            "kind": {
+              "c": "not_found",
+              "t": "agent_refused"
+            },
+            "message": "no",
+            "native": null,
+            "retry": {
+              "t": "never"
+            }
+          }
+        }
+      },
+      "t": "ack"
+    }
+  },
+  {
+    "title": "ack",
+    "value": {
+      "c": {
+        "id": 7,
+        "result": {
+          "Err": {
+            "kind": {
+              "t": "native"
+            },
+            "message": "the VMM refused: no",
+            "native": {
+              "class": "GenericError",
+              "description": "no",
+              "system": "qmp"
+            },
+            "retry": {
+              "t": "after_probe"
+            }
+          }
+        }
+      },
+      "t": "ack"
+    }
+  },
+  {
+    "title": "event observed",
+    "value": {
+      "c": {
+        "epoch": 3,
+        "event": {
+          "c": {
+            "caps": [
+              "lifecycle.pause"
+            ],
+            "console_lost_bytes": {
+              "4": 12
+            },
+            "devices": [
+              "disk-root"
+            ],
+            "incarnation": "01a2aab6-3e80-7202-8202-020202020202",
+            "machine": "pc-q35-11.1",
+            "run": {
+              "c": {
+                "reason": {
+                  "t": "user"
+                }
+              },
+              "t": "paused"
+            },
+            "vmm_version": "11.1.2"
+          },
+          "t": "observed"
+        },
+        "seq": 9,
+        "vm": "01a2aab6-3e80-7101-8101-010101010101"
+      },
+      "t": "event"
+    }
+  },
+  {
+    "title": "event state",
+    "value": {
+      "c": {
+        "epoch": 3,
+        "event": {
+          "c": {
+            "t": "unknown"
+          },
+          "t": "state"
+        },
+        "seq": 9,
+        "vm": "01a2aab6-3e80-7101-8101-010101010101"
+      },
+      "t": "event"
+    }
+  },
+  {
+    "title": "event hint",
+    "value": {
+      "c": {
+        "epoch": 3,
+        "event": {
+          "c": {
+            "c": {
+              "info": null
+            },
+            "t": "guest_panicked"
+          },
+          "t": "hint"
+        },
+        "seq": 9,
+        "vm": "01a2aab6-3e80-7101-8101-010101010101"
+      },
+      "t": "event"
+    }
+  },
+  {
+    "title": "event exited",
+    "value": {
+      "c": {
+        "epoch": 3,
+        "event": {
+          "c": {
+            "cause": {
+              "c": [
+                "guest_reset",
+                "guest_panic"
+              ],
+              "t": "indistinguishable"
+            }
+          },
+          "t": "exited"
+        },
+        "seq": 9,
+        "vm": "01a2aab6-3e80-7101-8101-010101010101"
+      },
+      "t": "event"
+    }
+  },
+  {
+    "title": "event control_lost",
+    "value": {
+      "c": {
+        "epoch": 3,
+        "event": {
+          "c": {
+            "reason": {
+              "c": "reset",
+              "t": "io"
+            }
+          },
+          "t": "control_lost"
+        },
+        "seq": 9,
+        "vm": "01a2aab6-3e80-7101-8101-010101010101"
+      },
+      "t": "event"
+    }
+  },
+  {
+    "title": "event agent",
+    "value": {
+      "c": {
+        "epoch": 3,
+        "event": {
+          "c": {
+            "c": {
+              "agent": {
+                "boot_id": "b",
+                "proto": 1,
+                "version": "0.1.0"
+              },
+              "arch": "x86_64",
+              "cpus": 2,
+              "disk_serials": [
+                "root"
+              ],
+              "hostname": "web-1",
+              "kernel": "6.18",
+              "login": "debian",
+              "machine_id": "m",
+              "memory": 2048,
+              "nics": [
+                {
+                  "addresses": [
+                    "10.0.2.15"
+                  ],
+                  "mac": "02:00:00:00:00:01",
+                  "name": "eth0"
+                }
+              ],
+              "smbios_uuid": null,
+              "uptime_ms": 12
+            },
+            "t": "report"
+          },
+          "t": "agent"
+        },
+        "seq": 9,
+        "vm": "01a2aab6-3e80-7101-8101-010101010101"
+      },
+      "t": "event"
+    }
+  },
+  {
+    "title": "event agent",
+    "value": {
+      "c": {
+        "epoch": 3,
+        "event": {
+          "c": {
+            "c": {
+              "reason": "sidecar"
+            },
+            "t": "lost"
+          },
+          "t": "agent"
+        },
+        "seq": 9,
+        "vm": "01a2aab6-3e80-7101-8101-010101010101"
+      },
+      "t": "event"
+    }
+  },
+  {
+    "title": "guest_request",
+    "value": {
+      "c": {
+        "conn": 3
+      },
+      "t": "guest_request"
+    }
+  },
+  {
+    "title": "guest_refused",
+    "value": {
+      "c": {
+        "count": 5,
+        "method": "GET",
+        "path_prefix": "/v1/self",
+        "reason": "over_budget"
+      },
+      "t": "guest_refused"
+    }
+  },
+  {
+    "title": "closing",
+    "value": {
+      "c": {
+        "reason": {
+          "t": "refused"
+        }
+      },
+      "t": "closing"
+    }
+  }
+]

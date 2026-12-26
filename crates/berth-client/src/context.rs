@@ -335,7 +335,8 @@ impl ContextStore {
 #[cfg(test)]
 mod tests {
     use berth_auth::{Signer, SignerId};
-    use berth_types::{Arch, Labels, UnixMillis};
+    use berth_forms::{Sample, forms};
+    use berth_types::{Arch, InviteId, Labels, UnixMillis};
     use tempfile::TempDir;
 
     use super::*;
@@ -459,6 +460,47 @@ mod tests {
         let text = fs::read_to_string(&file).unwrap();
         fs::write(&file, format!("colour = \"blue\"\n{text}")).unwrap();
         assert_eq!(store.get(&context.name).unwrap(), context);
+    }
+
+    #[test]
+    fn a_context_of_any_version_can_be_read() {
+        // Compared as the file has it, because TOML has less kinds of values than Rust.
+        let written = |stored: &Stored| -> serde_json::Value {
+            toml::from_str(&toml::to_string(stored).unwrap()).unwrap()
+        };
+        let mut context = context("a", Path::new("/k"));
+        // One that a search for secrets does not take for a secret.
+        let plain = "AgQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE";
+        context.members[0].sign_key = plain.parse().unwrap();
+        let node = context.nodes[0].node;
+        let new = Stored {
+            context: Context {
+                home: None,
+                members: Vec::new(),
+                ..context.clone()
+            },
+            roster: None,
+            removed: [].into(),
+            addresses: [].into(),
+        };
+        let used = Stored {
+            context,
+            roster: Some((Epoch(1), 7)),
+            removed: [
+                Removed::Node(node),
+                Removed::Key(SignerId::Node(node)),
+                Removed::Invite(InviteId::new([4; 16])),
+            ]
+            .into(),
+            addresses: [(node, vec!["192.0.2.7:7000".parse().unwrap()])].into(),
+        };
+        let samples = [("new", new), ("used", used)]
+            .map(|(title, stored)| Sample::new(title, written(&stored)));
+        forms!("context").check(&samples, |sample| {
+            let text = toml::to_string(&sample.value).map_err(|error| error.to_string())?;
+            let stored = toml::from_str(&text).map_err(|error| error.to_string())?;
+            Ok(written(&stored))
+        });
     }
 
     #[test]

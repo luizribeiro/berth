@@ -305,6 +305,8 @@ pub fn replace_chain(
 
 #[cfg(test)]
 mod tests {
+    use berth_forms::{Sample, again, forms};
+
     use super::*;
 
     #[test]
@@ -323,5 +325,20 @@ mod tests {
             CommitRecord,
             FloorRecord
         );
+    }
+
+    #[test]
+    fn a_high_water_mark_of_any_version_can_be_read() {
+        let high = HighWater {
+            fleet: FleetId::new([7; 16]),
+            epoch: Epoch(1),
+            seq: 300,
+            tombstones: [Blake3::of(b"removal")].into(),
+        };
+        let samples = [Sample::new(
+            "high-water",
+            serde_json::to_value(high).unwrap(),
+        )];
+        forms!("high-water").check(&samples, again::<HighWater>);
     }
 }

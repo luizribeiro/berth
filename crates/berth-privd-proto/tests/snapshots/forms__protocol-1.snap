@@ -32,6 +32,8 @@ applied
   000a1000000000000171018101010101010101
 set shutdown limit
   000b08
+set memory limit
+  000c018020
 hello of the storage
   010001
 put pool

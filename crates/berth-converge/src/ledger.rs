@@ -220,6 +220,7 @@ fn write(path: &Path, known: &Known) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use berth_forms::{Sample, again, forms};
     use serde_json::json;
 
     use super::*;
@@ -248,6 +249,27 @@ mod tests {
 
         open().forget_vm(&removed[0]).unwrap();
         assert!(open().removed_vms(&nothing).is_empty());
+    }
+
+    #[test]
+    fn a_ledger_of_any_version_can_be_read() {
+        let declared = |on_remove, made| Declared {
+            project: "default".parse().unwrap(),
+            name: "web".parse().unwrap(),
+            on_remove,
+            made,
+        };
+        let id = "vol_00000000000000000000000001".to_owned();
+        let known = Known {
+            vms: vec![
+                declared(OnRemove::KeepData, Made::No),
+                declared(OnRemove::DeleteData, Made::Maybe),
+                declared(OnRemove::Release, Made::Yes(id.clone())),
+            ],
+            volumes: [(id, declared(OnRemove::DeleteData, Made::No))].into(),
+        };
+        let known = Sample::new("known", serde_json::to_value(&known).unwrap());
+        forms!("ledger").check(&[known], again::<Known>);
     }
 
     #[test]

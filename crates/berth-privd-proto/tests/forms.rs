@@ -98,6 +98,7 @@ fn name(request: &HostRequest) -> &'static str {
             CoreRequest::SetAutostart { .. } => "set autostart",
             CoreRequest::Applied { .. } => "applied",
             CoreRequest::SetShutdownLimit { .. } => "set shutdown limit",
+            CoreRequest::SetMemoryLimit { .. } => "set memory limit",
         },
         HostRequest::Storage(request) => match request {
             StorageRequest::Hello { .. } => "hello of the storage",
@@ -121,7 +122,7 @@ fn name(request: &HostRequest) -> &'static str {
     }
 }
 
-const REQUESTS: usize = 30;
+const REQUESTS: usize = 31;
 
 fn requests() -> Vec<HostRequest> {
     let (vm, id, size) = (vm(), volume(2), GiB(9));
@@ -152,6 +153,9 @@ fn requests() -> Vec<HostRequest> {
         },
         CoreRequest::Applied { vm },
         CoreRequest::SetShutdownLimit { limit: Millis(8) },
+        CoreRequest::SetMemoryLimit {
+            limit: Some(MiB(4096)),
+        },
     ];
     let storage = [
         StorageRequest::Hello { proto: PROTO },

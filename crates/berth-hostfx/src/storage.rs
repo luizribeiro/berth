@@ -1045,3 +1045,58 @@ fn copy_extents(source: &File, target: &File) -> io::Result<()> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use berth_forms::{Sample, forms};
+    use berth_types::UnixMillis;
+    use serde_json::Value;
+
+    use super::*;
+
+    /// What is in the file next to the object, which was written with `T` in mind.
+    fn again<T: Record>(sample: &Sample) -> Result<Value, String> {
+        let directory = tempfile::tempdir().unwrap();
+        let object = directory.path().join("disk.img");
+        let text = toml::to_string(&sample.value).map_err(|error| error.to_string())?;
+        std::fs::write(record_path(&object), text).unwrap();
+        let read = read_record::<T>(&object).map_err(|error| error.to_string())?;
+        write_record(&object, &read.unwrap()).unwrap();
+        let text = std::fs::read_to_string(record_path(&object)).unwrap();
+        toml::from_str(&text).map_err(|error| error.to_string())
+    }
+
+    #[test]
+    fn what_lies_next_to_a_disk_can_be_read_by_every_version() {
+        let vm = VmId::new(UnixMillis(1), [1; 10]);
+        let of_a_vm = |purpose, format| new_record(Some(vm), purpose, format);
+        let volumes = [
+            of_a_vm(
+                Purpose::Disk,
+                VolumeFormat::Overlay {
+                    base: Sha256::new([3; 32]),
+                    size: GiB(5),
+                },
+            ),
+            of_a_vm(Purpose::Nvram, VolumeFormat::Raw),
+            of_a_vm(Purpose::Seed, VolumeFormat::Raw),
+            new_record(None, Purpose::Disk, VolumeFormat::Raw),
+        ];
+        let images = [ImageFormat::Raw, ImageFormat::Qcow2].map(|format| ImageRecord {
+            v: RECORD_VERSION,
+            format,
+            virtual_size: 1 << 30,
+        });
+        let sample =
+            |title: &str, text: String| Sample::new(title, toml::from_str::<Value>(&text).unwrap());
+        let volumes = volumes.map(|record| sample("volume", toml::to_string(&record).unwrap()));
+        let images = images.map(|record| sample("image", toml::to_string(&record).unwrap()));
+        forms!("records").check(
+            &[&volumes[..], &images[..]].concat(),
+            |sample| match sample.kind() {
+                "volume" => again::<VolumeRecord>(sample),
+                _ => again::<ImageRecord>(sample),
+            },
+        );
+    }
+}

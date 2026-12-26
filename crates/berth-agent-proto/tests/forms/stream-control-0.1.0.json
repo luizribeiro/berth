@@ -1,0 +1,54 @@
+[
+  {
+    "title": "started",
+    "value": {
+      "c": {
+        "pid": 7
+      },
+      "t": "started"
+    }
+  },
+  {
+    "title": "resize",
+    "value": {
+      "c": {
+        "cols": 80,
+        "rows": 24
+      },
+      "t": "resize"
+    }
+  },
+  {
+    "title": "signal",
+    "value": {
+      "c": 15,
+      "t": "signal"
+    }
+  },
+  {
+    "title": "stdinEof",
+    "value": {
+      "t": "stdinEof"
+    }
+  },
+  {
+    "title": "exited",
+    "value": {
+      "c": {
+        "code": 1,
+        "signal": null
+      },
+      "t": "exited"
+    }
+  },
+  {
+    "title": "exited",
+    "value": {
+      "c": {
+        "code": null,
+        "signal": 9
+      },
+      "t": "exited"
+    }
+  }
+]

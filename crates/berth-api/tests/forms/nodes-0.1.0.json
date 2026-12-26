@@ -1,0 +1,949 @@
+[
+  {
+    "title": "noderpc.advert.answers",
+    "value": {
+      "advert": "SxCmNHJoVVZk8jc_j8-jMQNA_-Sfhqs0EL1VM9T6BPLZwO9FcUEZbq7_5J-GqzQceyJmcmVlIjoxLCJ2ZXJzaW9uIjoiOS4wLjAifSECVQ9HEAPz35fD31Bqx5f2ch-xoft7j2-D0iRJimXIjiRA3pjzR-sw3PaS3HRcQPdRxBayEVGhUmSoXlT9NKHiMTx02CsdxTbAZ3nAzjbr_cL13jsJ7ydZY0LI95W2UfEVTA"
+    }
+  },
+  {
+    "title": "noderpc.commit.answers",
+    "value": {
+      "committed": "wwEQqcbzNKykDHWnf0UfVCsSzRAAAAAAAAF31ZLqdtytFAhQEL1VM9T6BPLZwO9FcUEZbq4BA3dlYgNsYWIQNmFs8JfOUIRcf_b-QhyzGSDzDKWqPuIjpvojzr3Zzos-tqFGMuGf_tpwQJC-p7F4GgAFYWxpY2UQkJBiRMQieCCjUu57ceJxRAEQAAAAAAABd9WS6nbcrRQIUBC9VTPU-gTy2cDvRXFBGW6uAAAQAaKwx_ulfgiBIfQzFAo8yKX3n4arNAAhAlUPRxAD89-Xw99QaseX9nIfsaH7e49vg9IkSYplyI4kQJf0Fw8KfIT4znBujgLCrwB-7FAxrN4r8GK68G2xgASiHJ8MMwPxKbfS5Pc2RN2dtL-9bnXnUaZzfTSE2guJoYM"
+    }
+  },
+  {
+    "title": "noderpc.commit.asks",
+    "value": {
+      "reservation": "aBDccjpLMleCaoTwk9zJuQ79EAGisMf4cnv6vu3o4h9Ow20QAAAAAAABcfO0oZjC2JQsiRC9VTPU-gTy2cDvRXFBGW6uASA12UJYaeeW2x1IysJyQCgYXcLNug1eOJmRicgKKdo59ph1IQJVD0cQA_Pfl8PfUGrHl_ZyH7Gh-3uPb4PSJEmKZciOJED8pio6zjmJ7EooM8bFDJBpzBJNGakiACTTvmNnEhtsEWMqopRovPUlck0pIBiQFnmdrHuqe9o162eAOEeA8gRh"
+    }
+  },
+  {
+    "title": "noderpc.created.answers 1",
+    "value": {
+      "operation": {
+        "createdAt": 1798262231040,
+        "error": null,
+        "finishedAt": null,
+        "id": "01a2b0c8-1000-7dbf-884e-04b6a1e08da3",
+        "kind": "create",
+        "node": "n_xvkthvh2atzntqhpivyucglovy",
+        "state": "running",
+        "steps": [],
+        "vm": "00000000-0001-7619-8b7a-ce1ccd901911"
+      },
+      "vm": {
+        "kind": "vm",
+        "metadata": {
+          "createdAt": 1798262231040,
+          "generation": 1,
+          "id": "00000000-0001-7619-8b7a-ce1ccd901911",
+          "labels": {},
+          "managedBy": null,
+          "name": "web",
+          "owner": null,
+          "project": "default",
+          "resourceVersion": "1"
+        },
+        "spec": {
+          "agent": {
+            "install": "on"
+          },
+          "autostart": {
+            "enabled": false,
+            "order": 0
+          },
+          "cpu": {
+            "model": "host",
+            "nested": false,
+            "vcpus": 2
+          },
+          "disks": {
+            "root": {
+              "readOnly": false,
+              "size": 4,
+              "source": {
+                "image": "debian"
+              },
+              "storage": "default"
+            }
+          },
+          "firmware": {
+            "kind": "uefi",
+            "secureBoot": false
+          },
+          "memory": {
+            "mib": 1024
+          },
+          "nics": {
+            "lan": {
+              "forwards": {},
+              "network": "user",
+              "reach": "lan"
+            }
+          },
+          "onExpire": "stop",
+          "placement": {
+            "prefer": {
+              "strategy": "balanced"
+            },
+            "require": {
+              "capabilities": [],
+              "nodeLabels": {},
+              "notOn": []
+            },
+            "target": "auto"
+          },
+          "protected": true,
+          "runStrategy": "rerunOnFailure",
+          "stop": {
+            "gracefulTimeoutSeconds": 90
+          }
+        },
+        "status": {
+          "abi": null,
+          "agent": {
+            "addresses": [],
+            "reason": null,
+            "since": null,
+            "state": "absent",
+            "user": "debian",
+            "version": null
+          },
+          "conditions": [],
+          "cpu": null,
+          "desiredPower": "running",
+          "disks": [],
+          "expiresAt": null,
+          "forwards": [],
+          "incarnation": null,
+          "lastStop": null,
+          "lock": null,
+          "missing": [],
+          "nics": [],
+          "node": {
+            "id": "n_xvkthvh2atzntqhpivyucglovy",
+            "name": "berth-2"
+          },
+          "observedGeneration": 1,
+          "pendingRestart": [],
+          "phase": "running",
+          "restartAt": null,
+          "userDataDigest": null
+        }
+      }
+    }
+  },
+  {
+    "title": "noderpc.created.answers 2",
+    "value": {
+      "operation": {
+        "createdAt": 1798262225858,
+        "error": null,
+        "finishedAt": null,
+        "id": "01a2b0c7-fbc2-7a0e-9f56-6fe6f7b00868",
+        "kind": "create",
+        "node": "n_xvkthvh2atzntqhpivyucglovy",
+        "state": "running",
+        "steps": [],
+        "vm": "00000000-0001-77d5-92ea-76dcad140850"
+      },
+      "vm": {
+        "kind": "vm",
+        "metadata": {
+          "createdAt": 1798262225858,
+          "generation": 1,
+          "id": "00000000-0001-77d5-92ea-76dcad140850",
+          "labels": {},
+          "managedBy": "tofu",
+          "name": "web",
+          "owner": null,
+          "project": "lab",
+          "resourceVersion": "1"
+        },
+        "spec": {
+          "agent": {
+            "install": "off"
+          },
+          "autostart": {
+            "enabled": false,
+            "order": 0
+          },
+          "cpu": {
+            "model": "host",
+            "nested": false,
+            "vcpus": 2
+          },
+          "disks": {},
+          "firmware": {
+            "kind": "uefi",
+            "secureBoot": false
+          },
+          "memory": {
+            "mib": 1024
+          },
+          "nics": {
+            "lan": {
+              "forwards": {},
+              "network": "user",
+              "reach": "lan"
+            }
+          },
+          "onExpire": "stop",
+          "placement": {
+            "prefer": {
+              "strategy": "balanced"
+            },
+            "require": {
+              "capabilities": [],
+              "nodeLabels": {},
+              "notOn": []
+            },
+            "target": "auto"
+          },
+          "protected": true,
+          "runStrategy": "rerunOnFailure",
+          "stop": {
+            "gracefulTimeoutSeconds": 90
+          }
+        },
+        "status": {
+          "abi": null,
+          "agent": {
+            "addresses": [],
+            "reason": null,
+            "since": null,
+            "state": "absent",
+            "user": null,
+            "version": null
+          },
+          "conditions": [],
+          "cpu": null,
+          "desiredPower": "running",
+          "disks": [],
+          "expiresAt": null,
+          "forwards": [],
+          "incarnation": null,
+          "lastStop": null,
+          "lock": null,
+          "missing": [],
+          "nics": [],
+          "node": {
+            "id": "n_xvkthvh2atzntqhpivyucglovy",
+            "name": "berth-2"
+          },
+          "observedGeneration": 1,
+          "pendingRestart": [],
+          "phase": "running",
+          "restartAt": null,
+          "userDataDigest": null
+        }
+      }
+    }
+  },
+  {
+    "title": "noderpc.created.answers 3",
+    "value": {
+      "operation": {
+        "createdAt": 1798262231903,
+        "error": null,
+        "finishedAt": null,
+        "id": "01a2b0c8-135f-7812-bd4d-2733e113a005",
+        "kind": "create",
+        "node": "n_xvkthvh2atzntqhpivyucglovy",
+        "state": "running",
+        "steps": [],
+        "vm": "00000000-0001-7fe0-aa37-2d94153dfbe5"
+      },
+      "vm": {
+        "kind": "vm",
+        "metadata": {
+          "createdAt": 1798262231903,
+          "generation": 1,
+          "id": "00000000-0001-7fe0-aa37-2d94153dfbe5",
+          "labels": {},
+          "managedBy": null,
+          "name": "build",
+          "owner": null,
+          "project": "default",
+          "resourceVersion": "1"
+        },
+        "spec": {
+          "agent": {
+            "install": "on"
+          },
+          "autostart": {
+            "enabled": false,
+            "order": 0
+          },
+          "cpu": {
+            "model": "host",
+            "nested": false,
+            "vcpus": 2
+          },
+          "disks": {},
+          "firmware": {
+            "kind": "uefi",
+            "secureBoot": false
+          },
+          "memory": {
+            "mib": 1024
+          },
+          "nics": {
+            "lan": {
+              "forwards": {},
+              "network": "user",
+              "reach": "lan"
+            }
+          },
+          "onExpire": "stop",
+          "placement": {
+            "prefer": {
+              "strategy": "balanced"
+            },
+            "require": {
+              "capabilities": [],
+              "nodeLabels": {
+                "role": "build"
+              },
+              "notOn": []
+            },
+            "target": "auto"
+          },
+          "protected": true,
+          "runStrategy": "rerunOnFailure",
+          "stop": {
+            "gracefulTimeoutSeconds": 90
+          }
+        },
+        "status": {
+          "abi": null,
+          "agent": {
+            "addresses": [],
+            "reason": null,
+            "since": null,
+            "state": "absent",
+            "user": null,
+            "version": null
+          },
+          "conditions": [],
+          "cpu": null,
+          "desiredPower": "running",
+          "disks": [],
+          "expiresAt": null,
+          "forwards": [],
+          "incarnation": null,
+          "lastStop": null,
+          "lock": null,
+          "missing": [],
+          "nics": [],
+          "node": {
+            "id": "n_xvkthvh2atzntqhpivyucglovy",
+            "name": "berth-2"
+          },
+          "observedGeneration": 1,
+          "pendingRestart": [],
+          "phase": "running",
+          "restartAt": null,
+          "userDataDigest": null
+        }
+      }
+    }
+  },
+  {
+    "title": "noderpc.created.answers 4",
+    "value": {
+      "operation": {
+        "createdAt": 1798262231973,
+        "error": null,
+        "finishedAt": null,
+        "id": "01a2b0c8-13a5-7bfb-be78-fbd56e82181d",
+        "kind": "create",
+        "node": "n_xvkthvh2atzntqhpivyucglovy",
+        "state": "running",
+        "steps": [],
+        "vm": "00000000-0001-732a-b982-41eabdbb06e9"
+      },
+      "vm": {
+        "kind": "vm",
+        "metadata": {
+          "createdAt": 1798262231973,
+          "generation": 1,
+          "id": "00000000-0001-732a-b982-41eabdbb06e9",
+          "labels": {},
+          "managedBy": null,
+          "name": "lab",
+          "owner": null,
+          "project": "default",
+          "resourceVersion": "1"
+        },
+        "spec": {
+          "agent": {
+            "install": "off"
+          },
+          "autostart": {
+            "enabled": false,
+            "order": 0
+          },
+          "cpu": {
+            "model": "host",
+            "nested": false,
+            "vcpus": 2
+          },
+          "disks": {},
+          "firmware": {
+            "kind": "uefi",
+            "secureBoot": false
+          },
+          "memory": {
+            "mib": 1024
+          },
+          "nics": {
+            "lan": {
+              "forwards": {},
+              "network": "user",
+              "reach": "lan"
+            }
+          },
+          "onExpire": "stop",
+          "placement": {
+            "prefer": {
+              "strategy": "balanced"
+            },
+            "require": {
+              "capabilities": [],
+              "nodeLabels": {},
+              "notOn": []
+            },
+            "target": {
+              "pool": "lab"
+            }
+          },
+          "protected": true,
+          "runStrategy": "rerunOnFailure",
+          "stop": {
+            "gracefulTimeoutSeconds": 90
+          }
+        },
+        "status": {
+          "abi": null,
+          "agent": {
+            "addresses": [],
+            "reason": null,
+            "since": null,
+            "state": "absent",
+            "user": null,
+            "version": null
+          },
+          "conditions": [],
+          "cpu": null,
+          "desiredPower": "running",
+          "disks": [],
+          "expiresAt": null,
+          "forwards": [],
+          "incarnation": null,
+          "lastStop": null,
+          "lock": null,
+          "missing": [],
+          "nics": [],
+          "node": {
+            "id": "n_xvkthvh2atzntqhpivyucglovy",
+            "name": "berth-2"
+          },
+          "observedGeneration": 1,
+          "pendingRestart": [],
+          "phase": "running",
+          "restartAt": null,
+          "userDataDigest": null
+        }
+      }
+    }
+  },
+  {
+    "title": "noderpc.created.asks 1",
+    "value": {
+      "create": "eyJpZCI6IjAwMDAwMDAwLTAwMDEtNzdkNS05MmVhLTc2ZGNhZDE0MDg1MCIsIm5hbWUiOiJ3ZWIiLCJwcm9qZWN0IjoibGFiIiwibGFiZWxzIjp7fSwic3BlYyI6eyJjcHUiOnt9LCJtZW1vcnkiOnsibWliIjoxMDI0fSwiZmlybXdhcmUiOnsia2luZCI6InVlZmkiLCJzZWN1cmVCb290IjpmYWxzZX0sImRpc2tzIjp7fSwic3RvcCI6e30sImF1dG9zdGFydCI6eyJvcmRlciI6MH0sInBsYWNlbWVudCI6eyJ0YXJnZXQiOiJhdXRvIiwicmVxdWlyZSI6eyJub2RlTGFiZWxzIjp7fSwibm90T24iOltdLCJjYXBhYmlsaXRpZXMiOltdfSwicHJlZmVyIjp7InN0cmF0ZWd5IjoiYmFsYW5jZWQifX19LCJwaW5zIjp7fX0",
+      "evidence": {
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ],
+          [
+            "berth-manager",
+            "tofu"
+          ]
+        ],
+        "lease": null,
+        "proof": "0QEQqcbzNKykDHWnf0UfVCsSzRxkX2l5eXIzdmtnZnhtb2I0bG40dXR2dnFmbWR5AAEQQNjSJfQYDvkqdnvY6IpC8AIQQNjSJfQYDvkqdnvY6IpC8BC9VTPU-gTy2cDvRXFBGW6uBFBPU1QHL3YxL3ZtcyCL4mOixz3p40WTT_kN24zAymDRF00u4LFayQd76Ick-wEgqM06EgGYZKr8GT08zr1ag-H-fSnUumBqsnOd-f4fvHCuXS6lfKj0IgDA5whSNUK4_Pafhqs03Mujhqs0ACECiDSYtQwsrAv8IXhTmYxrZ6Wsgi6CIsFET9PdNiYC9lhAMRAwKeqB1YETjUZzLYe1X7Uu3pYzjbwZK0pi_-xC-tZhsdgjJXOjD6MOv7W3RYV2DdXUa6EQRKc-e8ulJ6hByA"
+      },
+      "manager": "tofu",
+      "vm": "00000000-0001-77d5-92ea-76dcad140850"
+    }
+  },
+  {
+    "title": "noderpc.created.asks 2",
+    "value": {
+      "create": "eyJpZCI6IjAwMDAwMDAwLTAwMDEtNzJjNy1hZGY5LTNiYWU1OWUzYzIxZSIsIm5hbWUiOiJjaGlsZCIsInByb2plY3QiOiJkZWZhdWx0IiwibGFiZWxzIjp7fSwic3BlYyI6eyJjcHUiOnt9LCJtZW1vcnkiOnsibWliIjoxMDI0fSwiZmlybXdhcmUiOnsia2luZCI6InVlZmkiLCJzZWN1cmVCb290IjpmYWxzZX0sImRpc2tzIjp7fSwic3RvcCI6e30sImF1dG9zdGFydCI6eyJvcmRlciI6MH0sInBsYWNlbWVudCI6eyJ0YXJnZXQiOiJhdXRvIiwicmVxdWlyZSI6eyJub2RlTGFiZWxzIjp7fSwibm90T24iOltdLCJjYXBhYmlsaXRpZXMiOltdfSwicHJlZmVyIjp7InN0cmF0ZWd5IjoiYmFsYW5jZWQifX19LCJwaW5zIjp7fX0",
+      "evidence": {
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "lease": "rQMQUinjaJPh1foSX-nJt_X6XRABorDH-Zx_EJ9dshy8oQiOAmNpEK5aPs4LgbNplRi-gOyNdegQAAAAAAABcset-TuuWePCHgAFYWxpY2UQYWTKhT50ciU0xzmtUZSc0wEQAAAAAAAHdweHBwcHBwcHBxBA2NIl9BgO-Sp2e9joikLwAAAHZGVmYXVsdBBSKeNok-HV-hJf6cm39fpdAQl2bS5jcmVhdGXaAXsidmNwdXMiOjIsIm1lbW9yeSI6MTAyNCwiZGlzayI6MCwidHRsU2Vjb25kcyI6bnVsbCwiaW1hZ2VzIjp7fSwibmV0d29ya3MiOlsidXNlciJdLCJzdG9yYWdlIjpbXSwiaG9zdEZvcndhcmRzIjowLCJleHBvc2VzIjpmYWxzZSwibm9kZXMiOlsibl9pZG1uZWpwdWRhaHBza3R3cHBtb3Jjc2M2YSIsIm5feHZrdGh2aDJhdHpudHFocGl2eXVjZ2xvdnkiXSwiZGVsZWdhdGUiOm51bGx9AhBA2NIl9BgO-Sp2e9joikLwEL1VM9T6BPLZwO9FcUEZbq78x6OGqzQhAm_wO5SSQc4drdQ1GeaWDgqFtBppoFwygQOqK84VlMoWQLXtecp8V57NjrWj0jFLjRUKMqH--zPRb7ZG6a3WTFo_NyCYYZ0O3DyXbcjdcYstiUXySCB__sl_Oc_tPNWvPd0",
+        "proof": "2wIQUinjaJPh1foSX-nJt_X6XRxuX2lkbW5lanB1ZGFocHNrdHdwcG1vcmNzYzZhAQIQAAAAAAAHdweHBwcHBwcHBxAAAAAAAAh4CIgICAgICAgIEEDY0iX0GA75KnZ72OiKQvAHZGVmYXVsdBBSKeNok-HV-hJf6cm39fpdAAVhbGljZRBhZMqFPnRyJTTHOa1RlJzTARAAAAAAAAd3B4cHBwcHBwcHEEDY0iX0GA75KnZ72OiKQvAAAAEQQNjSJfQYDvkqdnvY6IpC8AIQQNjSJfQYDvkqdnvY6IpC8BC9VTPU-gTy2cDvRXFBGW6uBFBPU1QHL3YxL3ZtcyCp8JPCkL7BWGvBCaBEeJ3BLv6fefqtoOuNdI0b47rWcAEgvSf0QoTu7ilr_T7MSSDKd-4iG9_BnxHSDhE-A-WvRSOJEcojEDTKbuOs2S9llFxTnPOfhqs0_Mejhqs0ACECb_A7lJJBzh2t1DUZ5pYOCoW0GmmgXDKBA6orzhWUyhZA7xyIKz4GxBN5ONYI_QP84KNKlw1r_MGP98ky9XLbrKgCCymasw_-tM-eUg9jmRKEhaXnegPeU0E3iuIph0tSsg"
+      },
+      "manager": null,
+      "vm": "00000000-0001-72c7-adf9-3bae59e3c21e"
+    }
+  },
+  {
+    "title": "noderpc.lease.answers",
+    "value": {
+      "lease": "lQQQ4aG4ZKB0jqgiLJpty32jORABpLPEMRR2D6f7K14oMpk4BWZyZXNoEHeX_pfyJo1IVSaG7tPjifMQAaSzxDEUdIOQ5g4blCMLygAFYWxpY2UQGMCipN_L1rcHqIc7tNtJLgEQAAAAAAABcQGBAQEBAQEBARC9VTPU-gTy2cDvRXFBGW6uAAADbGFiEFHOnyGqbbimenIX9GeS2OQIB3ZtLnJlYWQJdm0uY3JlYXRlCHZtLnBvd2VyCnZtLmNvbnNvbGUHdm0uZXhlYwp2bS5jb25uZWN0CXZtLmRlbGV0ZQ5vcGVyYXRpb24ucmVhZIwCeyJ2Y3B1cyI6MSwibWVtb3J5IjoxMDI0LCJkaXNrIjoxMCwidHRsU2Vjb25kcyI6NjAwLCJpbWFnZXMiOnsiZGViaWFuIjoiODFkOTM3NTc0NTdmOTg4NTIzODE0YWUwMDA5ODM3YWU4OTNmMzhkM2ZlMTIzZjJjMzc4OTZmMTE4YjRjNzgwNCJ9LCJuZXR3b3JrcyI6WyJ1c2VyIl0sInN0b3JhZ2UiOlsicmFjayJdLCJob3N0Rm9yd2FyZHMiOjAsImV4cG9zZXMiOmZhbHNlLCJub2RlcyI6WyJuX2lkbW5lanB1ZGFocHNrdHdwcG1vcmNzYzZhIl0sImRlbGVnYXRlIjpudWxsfQEQQNjSJfQYDvkqdnvY6IpC8NSLmJ7LNCECWRq3ceu8_W2cuQlNEGUordGmnUTCwfYn8InsWLnGGt9AX_y1mLgcFMnJCICXGVcdN8RGE-eTadJT4lseHFD8b5c580Onn1LEZp_7e_rrESMtr9YRqDlKsTo3DmabMldBGw"
+    }
+  },
+  {
+    "title": "noderpc.lease.asks 1",
+    "value": {
+      "demand": {
+        "delegate": {
+          "ceilings": {
+            "hostForwards": 1,
+            "images": [
+              "debian"
+            ],
+            "maxDepth": 1,
+            "maxTtlSeconds": 3600,
+            "maxVms": 1,
+            "nested": false,
+            "networks": [
+              "user"
+            ],
+            "nodes": "any",
+            "persistent": false,
+            "reach": "internet",
+            "storage": [
+              "rack"
+            ],
+            "totalDisk": 40,
+            "totalMemory": 8192,
+            "totalVcpus": 8,
+            "vmCpuWeight": 100,
+            "vmDisk": 20,
+            "vmMemory": 4096,
+            "vmVcpus": 2
+          },
+          "privileges": [
+            "vm.read",
+            "vm.create",
+            "vm.power",
+            "vm.console",
+            "vm.exec",
+            "vm.connect",
+            "vm.delete",
+            "operation.read"
+          ]
+        },
+        "disk": 10,
+        "exposes": false,
+        "hostForwards": 0,
+        "images": {
+          "debian": "81d93757457f988523814ae0009837ae893f38d3fe123f2c37896f118b4c7804"
+        },
+        "memory": 1024,
+        "networks": [
+          "user"
+        ],
+        "nodes": [
+          "n_awgvl7eez7fab622manuc63pu4"
+        ],
+        "storage": [
+          "rack"
+        ],
+        "ttlSeconds": 600,
+        "vcpus": 1
+      },
+      "grant": null,
+      "request": "u_lXrtzZkoUL-VjS5LVUgA"
+    }
+  },
+  {
+    "title": "noderpc.lease.asks 2",
+    "value": {
+      "demand": {
+        "delegate": null,
+        "disk": 10,
+        "exposes": false,
+        "hostForwards": 0,
+        "images": {
+          "debian": "81d93757457f988523814ae0009837ae893f38d3fe123f2c37896f118b4c7804"
+        },
+        "memory": 1024,
+        "networks": [
+          "user"
+        ],
+        "nodes": [
+          "n_idmnejpudahpsktwppmorcsc6a"
+        ],
+        "storage": [
+          "rack"
+        ],
+        "ttlSeconds": 600,
+        "vcpus": 1
+      },
+      "grant": "fresh",
+      "request": "kQYtnNm0YTI8vpWi5gp5xA"
+    }
+  },
+  {
+    "title": "noderpc.lease.asks 3",
+    "value": {
+      "demand": {
+        "delegate": null,
+        "disk": 10,
+        "exposes": false,
+        "hostForwards": 0,
+        "images": {
+          "debian": "81d93757457f988523814ae0009837ae893f38d3fe123f2c37896f118b4c7804"
+        },
+        "memory": 1024,
+        "networks": [
+          "user"
+        ],
+        "nodes": [
+          "n_awgvl7eez7fab622manuc63pu4"
+        ],
+        "storage": [
+          "rack"
+        ],
+        "ttlSeconds": null,
+        "vcpus": 1
+      },
+      "grant": null,
+      "request": "NZ_ls_z3AoY8Qm7gTz2fiw"
+    }
+  },
+  {
+    "title": "noderpc.lease.asks 4",
+    "value": {
+      "demand": {
+        "delegate": null,
+        "disk": 10,
+        "exposes": false,
+        "hostForwards": 0,
+        "images": {
+          "debian": "81d93757457f988523814ae0009837ae893f38d3fe123f2c37896f118b4c7804"
+        },
+        "memory": 1024,
+        "networks": [
+          "user"
+        ],
+        "nodes": [
+          "n_xvkthvh2atzntqhpivyucglovy"
+        ],
+        "storage": [
+          "rack"
+        ],
+        "ttlSeconds": 600,
+        "vcpus": 1
+      },
+      "grant": "agents",
+      "request": "Z1cFpWY34ygyyUaHowlOYA"
+    }
+  },
+  {
+    "title": "noderpc.locate.answers 1",
+    "value": {
+      "records": []
+    }
+  },
+  {
+    "title": "noderpc.locate.answers 2",
+    "value": {
+      "records": [
+        "wgEQ4RWF9gfznwCmlKc9pLso5hAAAAAAAAF3W4a7Qj5CeTGtEL1VM9T6BPLZwO9FcUEZbq4BA29sZAdkZWZhdWx0EF92ICMBEYX8JfAreEJYAqEg7IeW5nTe4fXctLQsDxobHyg9gPN82QYq0pgRXW4SrZEDEL1VM9T6BPLZwO9FcUEZbq4AARAAAAAAAAF3W4a7Qj5CeTGtEL1VM9T6BPLZwO9FcUEZbq4AABABorDILrZ9ZJxf1vkGyT2wtt2ghqs0ACECVQ9HEAPz35fD31Bqx5f2ch-xoft7j2-D0iRJimXIjiRA-m8yvFU4qKuEwPwoPqepS_BMCnXfgFQk__IHQz5GIAUjCkplATMO358FHjQqwQ3_GZ315W4UJwWxpqMNUN3vlg"
+      ]
+    }
+  },
+  {
+    "title": "noderpc.locate.asks 1",
+    "value": {
+      "project": "default",
+      "vm": "child"
+    }
+  },
+  {
+    "title": "noderpc.locate.asks 2",
+    "value": {
+      "project": "default",
+      "vm": "twice"
+    }
+  },
+  {
+    "title": "noderpc.locate.asks 3",
+    "value": {
+      "project": "default",
+      "vm": "after"
+    }
+  },
+  {
+    "title": "noderpc.locate.asks 4",
+    "value": {
+      "project": "default",
+      "vm": "build"
+    }
+  },
+  {
+    "title": "noderpc.outcome.answers 1",
+    "value": "unknown"
+  },
+  {
+    "title": "noderpc.outcome.answers 2",
+    "value": "reserved"
+  },
+  {
+    "title": "noderpc.outcome.answers 3",
+    "value": {
+      "committed": "wwEQqcbzNKykDHWnf0UfVCsSzRAAAAAAAAF31ZLqdtytFAhQEL1VM9T6BPLZwO9FcUEZbq4BA3dlYgNsYWIQNmFs8JfOUIRcf_b-QhyzGSDzDKWqPuIjpvojzr3Zzos-tqFGMuGf_tpwQJC-p7F4GgAFYWxpY2UQkJBiRMQieCCjUu57ceJxRAEQAAAAAAABd9WS6nbcrRQIUBC9VTPU-gTy2cDvRXFBGW6uAAAQAaKwx_ulfgiBIfQzFAo8yKX3n4arNAAhAlUPRxAD89-Xw99QaseX9nIfsaH7e49vg9IkSYplyI4kQJf0Fw8KfIT4znBujgLCrwB-7FAxrN4r8GK68G2xgASiHJ8MMwPxKbfS5Pc2RN2dtL-9bnXnUaZzfTSE2guJoYM"
+    }
+  },
+  {
+    "title": "noderpc.outcome.asks",
+    "value": {
+      "vm": "00000000-0001-71f3-b4a1-98c2d8942c89"
+    }
+  },
+  {
+    "title": "noderpc.project.answers",
+    "value": {
+      "vms": 1,
+      "volumes": 0
+    }
+  },
+  {
+    "title": "noderpc.project.asks",
+    "value": {
+      "askedAt": 2,
+      "createdAt": 1,
+      "project": {
+        "id": "o_rg7n5r7gdvj5x2libg3szc5dfm",
+        "name": "default"
+      },
+      "step": "look"
+    }
+  },
+  {
+    "title": "noderpc.quote.answers 1",
+    "value": {
+      "offer": {
+        "advert": "UhBZ0n60FXxVi6XR6db62qOeroGghqs0EL1VM9T6BPLZwO9FcUEZbq6ugaCGqzQjeyJmcmVlIjoicGxlbnR5IiwidmVyc2lvbiI6IjkuMC4wIn0hAlUPRxAD89-Xw99QaseX9nIfsaH7e49vg9IkSYplyI4kQN-H09JZSX9R3nTPAn7aIFOGO01TD9RVp95TaIEqLtLacPeSzP9k0TWS87mEVs0tg9KvV8gwwR2XCPOwNuo6q5I"
+      }
+    }
+  },
+  {
+    "title": "noderpc.quote.answers 2",
+    "value": {
+      "existing": "xwEQePjuNWpyiGX0aKFYbPQyehAAAAAAAAF6dpDYykLxu6cAEL1VM9T6BPLZwO9FcUEZbq4BA3dlYgdkZWZhdWx0EHj47jVqcohl9GihWGz0Mnog8wylqj7iI6b6I8692c6LPrahRjLhn_7acECQvqexeBoABWFsaWNlEPp9IUfHZdQafdowkay346sBEAAAAAAAAXp2kNjKQvG7pwAQvVUz1PoE8tnA70VxQRlurgAAEAGisMgG9Hsmu6F0eZcQsUL0jaCGqzQAIQJVD0cQA_Pfl8PfUGrHl_ZyH7Gh-3uPb4PSJEmKZciOJEDNKR-CHAA5J714Zr-xiRAd2co3ITf9l-S1rljruc9UgBf7lmbosB_D2SdphyVq66bwHXTth05_HtDoobg-70Wy"
+    }
+  },
+  {
+    "title": "noderpc.quote.asks 1",
+    "value": {
+      "create": "ccab9b72f42c6b0d2483a4f417f6100cc0f3f3b253acf1b83ff9a795e6539d43",
+      "evidence": {
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ],
+          [
+            "berth-manager",
+            "tofu"
+          ]
+        ],
+        "lease": null,
+        "proof": "0QEQQ-4nK4m4ad-v9oBx__EJ-RxkX2l5eXIzdmtnZnhtb2I0bG40dXR2dnFmbWR5AAEQQNjSJfQYDvkqdnvY6IpC8AIQQNjSJfQYDvkqdnvY6IpC8BC9VTPU-gTy2cDvRXFBGW6uBFBPU1QHL3YxL3ZtcyCL4mOixz3p40WTT_kN24zAymDRF00u4LFayQd76Ick-wEgzKubcvQsaw0kg6T0F_YQDMDz87JTrPG4P_mnleZTnUPYuousBRgkQ7sjk7q7Ss8WzPSfhqs0rMmjhqs0ACECiDSYtQwsrAv8IXhTmYxrZ6Wsgi6CIsFET9PdNiYC9lhArFVjpCk1rA7N8P_ICELE6b-5BGHLHZbIYF6_jTrxt60j_E9JpOUtLp93dWu3Cfed-zjg_yPtJmgfIYseVcezpg"
+      },
+      "vm": "00000000-0001-7839-adf2-5ef33e8e3e5a"
+    }
+  },
+  {
+    "title": "noderpc.quote.asks 2",
+    "value": {
+      "create": "bd27f44284eeee296bfd3ecc4920ca77ee221bdfc19f11d20e113e03e5af4523",
+      "evidence": {
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "lease": "rQMQUinjaJPh1foSX-nJt_X6XRABorDH-Zx_EJ9dshy8oQiOAmNpEK5aPs4LgbNplRi-gOyNdegQAAAAAAABcset-TuuWePCHgAFYWxpY2UQYWTKhT50ciU0xzmtUZSc0wEQAAAAAAAHdweHBwcHBwcHBxBA2NIl9BgO-Sp2e9joikLwAAAHZGVmYXVsdBBSKeNok-HV-hJf6cm39fpdAQl2bS5jcmVhdGXaAXsidmNwdXMiOjIsIm1lbW9yeSI6MTAyNCwiZGlzayI6MCwidHRsU2Vjb25kcyI6bnVsbCwiaW1hZ2VzIjp7fSwibmV0d29ya3MiOlsidXNlciJdLCJzdG9yYWdlIjpbXSwiaG9zdEZvcndhcmRzIjowLCJleHBvc2VzIjpmYWxzZSwibm9kZXMiOlsibl9pZG1uZWpwdWRhaHBza3R3cHBtb3Jjc2M2YSIsIm5feHZrdGh2aDJhdHpudHFocGl2eXVjZ2xvdnkiXSwiZGVsZWdhdGUiOm51bGx9AhBA2NIl9BgO-Sp2e9joikLwEL1VM9T6BPLZwO9FcUEZbq78x6OGqzQhAm_wO5SSQc4drdQ1GeaWDgqFtBppoFwygQOqK84VlMoWQLXtecp8V57NjrWj0jFLjRUKMqH--zPRb7ZG6a3WTFo_NyCYYZ0O3DyXbcjdcYstiUXySCB__sl_Oc_tPNWvPd0",
+        "proof": "2wIQUinjaJPh1foSX-nJt_X6XRxuX2lkbW5lanB1ZGFocHNrdHdwcG1vcmNzYzZhAQIQAAAAAAAHdweHBwcHBwcHBxAAAAAAAAh4CIgICAgICAgIEEDY0iX0GA75KnZ72OiKQvAHZGVmYXVsdBBSKeNok-HV-hJf6cm39fpdAAVhbGljZRBhZMqFPnRyJTTHOa1RlJzTARAAAAAAAAd3B4cHBwcHBwcHEEDY0iX0GA75KnZ72OiKQvAAAAEQQNjSJfQYDvkqdnvY6IpC8AIQQNjSJfQYDvkqdnvY6IpC8BC9VTPU-gTy2cDvRXFBGW6uBFBPU1QHL3YxL3ZtcyCp8JPCkL7BWGvBCaBEeJ3BLv6fefqtoOuNdI0b47rWcAEgvSf0QoTu7ilr_T7MSSDKd-4iG9_BnxHSDhE-A-WvRSOJEcojEDTKbuOs2S9llFxTnPOfhqs0_Mejhqs0ACECb_A7lJJBzh2t1DUZ5pYOCoW0GmmgXDKBA6orzhWUyhZA7xyIKz4GxBN5ONYI_QP84KNKlw1r_MGP98ky9XLbrKgCCymasw_-tM-eUg9jmRKEhaXnegPeU0E3iuIph0tSsg"
+      },
+      "vm": "00000000-0001-72c7-adf9-3bae59e3c21e"
+    }
+  },
+  {
+    "title": "noderpc.release.asks",
+    "value": {
+      "reservation": "00000000-0005-7505-8505-050505050505",
+      "vm": "00000000-0005-7505-8505-050505050505"
+    }
+  },
+  {
+    "title": "noderpc.reserve.answers 1",
+    "value": {
+      "refuse": {
+        "class": "capacity",
+        "field": null,
+        "reason": "no memory left",
+        "unsupported": []
+      }
+    }
+  },
+  {
+    "title": "noderpc.reserve.answers 2",
+    "value": {
+      "refuse": {
+        "class": "policy",
+        "field": null,
+        "reason": "no role gives vm.create here",
+        "unsupported": []
+      }
+    }
+  },
+  {
+    "title": "noderpc.reserve.answers 3",
+    "value": {
+      "reserved": "aBA6vbijhzuoEtlgpww3coPqEAGisMfpZXpFvpRtEGbiOW4QAAAAAAABeYOMoWinX0A21hC9VTPU-gTy2cDvRXFBGW6uASB7lmD8JI66FAQMpE7MRmV75-GJEuM0YR20MEBWQRngEJh1IQJVD0cQA_Pfl8PfUGrHl_ZyH7Gh-3uPb4PSJEmKZciOJEA5lTuzJGEBS3UF1v3grTuBN_lCck863573PbjiLb-DTHaKwActspEob5B9PJb4W-SX5tpw7-8mBs53fpjqnyEj"
+    }
+  },
+  {
+    "title": "noderpc.reserve.asks 1",
+    "value": {
+      "create": "eyJpZCI6IjAwMDAwMDAwLTAwMDEtNzdkNS05MmVhLTc2ZGNhZDE0MDg1MCIsIm5hbWUiOiJ3ZWIiLCJwcm9qZWN0IjoibGFiIiwibGFiZWxzIjp7fSwic3BlYyI6eyJjcHUiOnt9LCJtZW1vcnkiOnsibWliIjoxMDI0fSwiZmlybXdhcmUiOnsia2luZCI6InVlZmkiLCJzZWN1cmVCb290IjpmYWxzZX0sImRpc2tzIjp7fSwic3RvcCI6e30sImF1dG9zdGFydCI6eyJvcmRlciI6MH0sInBsYWNlbWVudCI6eyJ0YXJnZXQiOiJhdXRvIiwicmVxdWlyZSI6eyJub2RlTGFiZWxzIjp7fSwibm90T24iOltdLCJjYXBhYmlsaXRpZXMiOltdfSwicHJlZmVyIjp7InN0cmF0ZWd5IjoiYmFsYW5jZWQifX19LCJwaW5zIjp7fX0",
+      "evidence": {
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ],
+          [
+            "berth-manager",
+            "tofu"
+          ]
+        ],
+        "lease": null,
+        "proof": "0QEQqcbzNKykDHWnf0UfVCsSzRxkX2l5eXIzdmtnZnhtb2I0bG40dXR2dnFmbWR5AAEQQNjSJfQYDvkqdnvY6IpC8AIQQNjSJfQYDvkqdnvY6IpC8BC9VTPU-gTy2cDvRXFBGW6uBFBPU1QHL3YxL3ZtcyCL4mOixz3p40WTT_kN24zAymDRF00u4LFayQd76Ick-wEgqM06EgGYZKr8GT08zr1ag-H-fSnUumBqsnOd-f4fvHCuXS6lfKj0IgDA5whSNUK4_Pafhqs03Mujhqs0ACECiDSYtQwsrAv8IXhTmYxrZ6Wsgi6CIsFET9PdNiYC9lhAMRAwKeqB1YETjUZzLYe1X7Uu3pYzjbwZK0pi_-xC-tZhsdgjJXOjD6MOv7W3RYV2DdXUa6EQRKc-e8ulJ6hByA"
+      },
+      "manager": "tofu",
+      "vm": "00000000-0001-77d5-92ea-76dcad140850"
+    }
+  },
+  {
+    "title": "noderpc.reserve.asks 2",
+    "value": {
+      "create": "eyJpZCI6IjAwMDAwMDAwLTAwMDEtNzEyOS04M2NjLTg3NTFlMWVkYTc3OCIsIm5hbWUiOiJvbmUiLCJwcm9qZWN0IjoiZGVmYXVsdCIsImxhYmVscyI6e30sInNwZWMiOnsiY3B1Ijp7fSwibWVtb3J5Ijp7Im1pYiI6MTAyNH0sImZpcm13YXJlIjp7ImtpbmQiOiJ1ZWZpIiwic2VjdXJlQm9vdCI6ZmFsc2V9LCJkaXNrcyI6e30sInN0b3AiOnt9LCJhdXRvc3RhcnQiOnsib3JkZXIiOjB9LCJwbGFjZW1lbnQiOnsidGFyZ2V0IjoiYXV0byIsInJlcXVpcmUiOnsibm9kZUxhYmVscyI6e30sIm5vdE9uIjpbXSwiY2FwYWJpbGl0aWVzIjpbXX0sInByZWZlciI6eyJzdHJhdGVneSI6ImJhbGFuY2VkIn19fSwicGlucyI6e319",
+      "evidence": {
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "lease": "rQMQus2d0wmehw1MIdyFZerZpRABorDIEjxwsL7_AUiasoK2AmNpEM7eiwLP7ilaAhKP-gqDA7cQAAAAAAABcSmDzIdR4e2neAAFYWxpY2UQFqWSowR0k0MrukPWChddYAEQAAAAAAAHdweHBwcHBwcHBxBA2NIl9BgO-Sp2e9joikLwAAAHZGVmYXVsdBC6zZ3TCZ6HDUwh3IVl6tmlAQl2bS5jcmVhdGXaAXsidmNwdXMiOjIsIm1lbW9yeSI6MTAyNCwiZGlzayI6MCwidHRsU2Vjb25kcyI6bnVsbCwiaW1hZ2VzIjp7fSwibmV0d29ya3MiOlsidXNlciJdLCJzdG9yYWdlIjpbXSwiaG9zdEZvcndhcmRzIjowLCJleHBvc2VzIjpmYWxzZSwibm9kZXMiOlsibl9pZG1uZWpwdWRhaHBza3R3cHBtb3Jjc2M2YSIsIm5feHZrdGh2aDJhdHpudHFocGl2eXVjZ2xvdnkiXSwiZGVsZWdhdGUiOm51bGx9AhBA2NIl9BgO-Sp2e9joikLwEL1VM9T6BPLZwO9FcUEZbq6c-aOGqzQhAm_wO5SSQc4drdQ1GeaWDgqFtBppoFwygQOqK84VlMoWQN6oy3KlVSc_XpY0q-R_TQ0iw7SD55dZzsAndQyDoU7OelfMyVfUQRooUq0hSo1S7o0cdVm1ZVHfP9dbRq_zGnk",
+        "proof": "2wIQus2d0wmehw1MIdyFZerZpRxuX2lkbW5lanB1ZGFocHNrdHdwcG1vcmNzYzZhAQIQAAAAAAAHdweHBwcHBwcHBxAAAAAAAAh4CIgICAgICAgIEEDY0iX0GA75KnZ72OiKQvAHZGVmYXVsdBC6zZ3TCZ6HDUwh3IVl6tmlAAVhbGljZRAWpZKjBHSTQyu6Q9YKF11gARAAAAAAAAd3B4cHBwcHBwcHEEDY0iX0GA75KnZ72OiKQvAAAAEQQNjSJfQYDvkqdnvY6IpC8AIQQNjSJfQYDvkqdnvY6IpC8BC9VTPU-gTy2cDvRXFBGW6uBFBPU1QHL3YxL3ZtcyCp8JPCkL7BWGvBCaBEeJ3BLv6fefqtoOuNdI0b47rWcAEgHoFqSIZPTaGI1draME3XOoNxxXavD0ULz3XbU3elOwk8POPMq1AGDb1rM78bOaK4vaSghqs0nfmjhqs0ACECb_A7lJJBzh2t1DUZ5pYOCoW0GmmgXDKBA6orzhWUyhZArzKomt95vYHdi1tG_PFf7iZw1ykQ6urPMKOebhZ5ytxQXv8F1FVAksiKgvyIW16bj7uzwdAGZjQD-RNdkvxu0Q"
+      },
+      "manager": null,
+      "vm": "00000000-0001-7129-83cc-8751e1eda778"
+    }
+  },
+  {
+    "title": "noderpc.reserve.asks 3",
+    "value": {
+      "create": "eyJpZCI6IjAwMDAwMDAwLTAwMDEtNzQwZC04NjIxLTQ0Mzk0ZWRmNjczYSIsIm5hbWUiOiJ3ZWIiLCJwcm9qZWN0IjoiZGVmYXVsdCIsImxhYmVscyI6e30sInNwZWMiOnsiY3B1Ijp7fSwibWVtb3J5Ijp7Im1pYiI6MTAyNH0sImZpcm13YXJlIjp7ImtpbmQiOiJ1ZWZpIiwic2VjdXJlQm9vdCI6ZmFsc2V9LCJkaXNrcyI6e30sInN0b3AiOnt9LCJhdXRvc3RhcnQiOnsib3JkZXIiOjB9LCJwbGFjZW1lbnQiOnsidGFyZ2V0IjoiYXV0byIsInJlcXVpcmUiOnsibm9kZUxhYmVscyI6e30sIm5vdE9uIjpbXSwiY2FwYWJpbGl0aWVzIjpbXX0sInByZWZlciI6eyJzdHJhdGVneSI6ImJhbGFuY2VkIn19fSwicGlucyI6e319",
+      "evidence": {
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "lease": null,
+        "proof": "4gEQVBH9VmRyQl3CJJrRQN5-8xxkX2l5eXIzdmtnZnhtb2I0bG40dXR2dnFmbWR5AAEQBY1V_ITPygD7WmAbQXtvpwMQQNjSJfQYDvkqdnvY6IpC8BC9VTPU-gTy2cDvRXFBGW6uEAWNVfyEz8oA-1pgG0F7b6cEUE9TVAcvdjEvdm1zIKnwk8KQvsFYa8EJoER4ncEu_p95-q2g6410jRvjutZwASAdktk0a0m_fAvlxn29LrDQVUB7tE-kkUAN_qeszflmZNGEykYI6a1xTQpl6caDgEr_0p-GqzTfp6OGqzQAIQKINJi1DCysC_wheFOZjGtnpayCLoIiwURP0902JgL2WEDBIUYtUOvtZc5RLjJ3V_xaJyBmqR3VEEdGSw5oTkXhSB18ysHr23_F2jSLyL9dlhtR8iOyEiSEbsrNrsYLRj7y"
+      },
+      "manager": "nix",
+      "vm": "00000000-0001-740d-8621-44394edf673a"
+    }
+  },
+  {
+    "title": "noderpc.roster.answers 1",
+    "value": {
+      "changes": [],
+      "epoch": 0,
+      "genesis": "nwEdsLQkMwSunbgI31Q8zUtUy8qfhqs0IQJv8DuUkkHOHa3UNRnmlg4KhbQaaaBcMoEDqivOFZTKFgAQQNjSJfQYDvkqdnvY6IpC8AdiZXJ0aC0xIQJv8DuUkkHOHa3UNRnmlg4KhbQaaaBcMoEDqivOFZTKFgEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAAAAAADLyp-GqzQhAm_wO5SSQc4drdQ1GeaWDgqFtBppoFwygQOqK84VlMoWQFDI5aaQ1Jbrd3xB1WgVhOJy_HQqt3UkCt2LKXPirP8pJEshG9z6s_qfsj62hMRStqXAkGX0Nimci3QAfALfu0o",
+      "head": "9ff09e5a645d2964eaa47315884286ab85aafa9c9277a950f783fda340d59240",
+      "seq": 6,
+      "tombstones": []
+    }
+  },
+  {
+    "title": "noderpc.roster.answers 2",
+    "value": {
+      "changes": [
+        "WRAgp5OiqqlYHg6stxlDiJJeAAggVwpF0MsqC-Ysza49LI_vUm_LwYfReXIQs1DDrQNza0qls6CGqzQGHGRfaXl5cjN2a2dmeG1vYjRsbjR1dHZ2cWZtZHkCIQJv8DuUkkHOHa3UNRnmlg4KhbQaaaBcMoEDqivOFZTKFkAfWXFTpJQDMMdPgvpKIlTHYFvkm3Pzz-l4IFij6AjQ9AZc4bJWjyKSc2q-Gh3XxI3RTKLK4olAgSBJfp7Hmu4A"
+      ],
+      "epoch": 0,
+      "genesis": "nwHVSh0ReEp_B0jdLyuyNNoiyaqghqs0IQJv8DuUkkHOHa3UNRnmlg4KhbQaaaBcMoEDqivOFZTKFgAQQNjSJfQYDvkqdnvY6IpC8AdiZXJ0aC0xIQJv8DuUkkHOHa3UNRnmlg4KhbQaaaBcMoEDqivOFZTKFgEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAAAAAADJqqCGqzQhAm_wO5SSQc4drdQ1GeaWDgqFtBppoFwygQOqK84VlMoWQIRndgDLCLE95wI0k3qllzP1w1zhRxIaNEzQ2aPEeWY4A2oK99rWdw9H7xL1I3bTQFkoUr6pR84w2MOERFozAso",
+      "head": "452df8e1f86d4e956eead31ed33bb80029355d1a71212239fe4d0d3d1a589ca7",
+      "seq": 8,
+      "tombstones": [
+        "NRAgp5OiqqlYHg6stxlDiJJeARxkX2l5eXIzdmtnZnhtb2I0bG40dXR2dnFmbWR5iLKghqs0IQPUYMpPMyU4YH0hyOdfhR-Sf8jtZfCASbJIdMHYY1LhDkCZzayYH1GAJlHnGYucCN6-NZJkCpQoj_rTlq5Ik1N1YQL7sUKwwZ1ySRnA2-Y1zKgLQpdO4xVzhTbWGO4GidoM"
+      ]
+    }
+  },
+  {
+    "title": "noderpc.roster.asks 1",
+    "value": {
+      "changes": [],
+      "head": {
+        "epoch": 0,
+        "head": "1475424898ed8e801ae186ca4f621197058c47dcf54b788005d420d6554b268e",
+        "seq": 6
+      },
+      "tombstones": []
+    }
+  },
+  {
+    "title": "noderpc.roster.asks 2",
+    "value": {
+      "changes": [
+        "WRAgp5OiqqlYHg6stxlDiJJeAAggVwpF0MsqC-Ysza49LI_vUm_LwYfReXIQs1DDrQNza0qls6CGqzQGHGRfaXl5cjN2a2dmeG1vYjRsbjR1dHZ2cWZtZHkCIQJv8DuUkkHOHa3UNRnmlg4KhbQaaaBcMoEDqivOFZTKFkAfWXFTpJQDMMdPgvpKIlTHYFvkm3Pzz-l4IFij6AjQ9AZc4bJWjyKSc2q-Gh3XxI3RTKLK4olAgSBJfp7Hmu4A"
+      ],
+      "head": {
+        "epoch": 0,
+        "head": "452df8e1f86d4e956eead31ed33bb80029355d1a71212239fe4d0d3d1a589ca7",
+        "seq": 8
+      },
+      "tombstones": [
+        "NRAgp5OiqqlYHg6stxlDiJJeARxkX2l5eXIzdmtnZnhtb2I0bG40dXR2dnFmbWR5iLKghqs0IQPUYMpPMyU4YH0hyOdfhR-Sf8jtZfCASbJIdMHYY1LhDkCZzayYH1GAJlHnGYucCN6-NZJkCpQoj_rTlq5Ik1N1YQL7sUKwwZ1ySRnA2-Y1zKgLQpdO4xVzhTbWGO4GidoM"
+      ]
+    }
+  },
+  {
+    "title": "noderpc.settle.asks",
+    "value": {
+      "lease": "lgQQgnlBq7gDO2I1_bnWT7jerxABorDIP4hy_594iMVqQfoJBmFnZW50cxCpbARvbEaWlMOjYZa6eC-4EAGisMg_iHCfnQaneDDlCF4ABWFsaWNlEO3SxxDQl6XAdaJ3I4sHDRQBEAAAAAAAAXEBgQEBAQEBAQEQvVUz1PoE8tnA70VxQRlurgAAA2xhYhCuA6oZ2LNhzQW77tF-PxZuCAd2bS5yZWFkCXZtLmNyZWF0ZQh2bS5wb3dlcgp2bS5jb25zb2xlB3ZtLmV4ZWMKdm0uY29ubmVjdAl2bS5kZWxldGUOb3BlcmF0aW9uLnJlYWSMAnsidmNwdXMiOjEsIm1lbW9yeSI6MTAyNCwiZGlzayI6MTAsInR0bFNlY29uZHMiOjYwMCwiaW1hZ2VzIjp7ImRlYmlhbiI6IjgxZDkzNzU3NDU3Zjk4ODUyMzgxNGFlMDAwOTgzN2FlODkzZjM4ZDNmZTEyM2YyYzM3ODk2ZjExOGI0Yzc4MDQifSwibmV0d29ya3MiOlsidXNlciJdLCJzdG9yYWdlIjpbInJhY2siXSwiaG9zdEZvcndhcmRzIjowLCJleHBvc2VzIjpmYWxzZSwibm9kZXMiOlsibl9hd2d2bDdlZXo3ZmFiNjIybWFudWM2M3B1NCJdLCJkZWxlZ2F0ZSI6bnVsbH0BEAWNVfyEz8oA-1pgG0F7b6fIqKiGqzQhAm_wO5SSQc4drdQ1GeaWDgqFtBppoFwygQOqK84VlMoWQLDzGkg6qIvStmMQq_PjdPH-S6aVMnaz2Ls0Z4cYeocSM5P-1_Raz_k4g-4CFs0pcwbB9pdoocWgSi8Ng87vMhI",
+      "record": "xgEQgnlBq7gDO2I1_bnWT7jerxABorDIP4hwn50Gp3gw5QheEAWNVfyEz8oA-1pgG0F7b6cABndvcmtlcgNsYWIQrgOqGdizYc0Fu-7Rfj8WbiAntKkJ34S34W36Tja9F-G2S2fy4d2eVu4zl8VJ4pVdeQAFYWxpY2UQ7dLHENCXpcB1oncjiwcNFAEQAAAAAAABcQGBAQEBAQEBARC9VTPU-gTy2cDvRXFBGW6uAAAQAaKwyD-Mc06BdMPOpdOlroz_oIarNAAhAlkat3HrvP1tnLkJTRBlKK3Rpp1EwsH2J_CJ7Fi5xhrfQBHyW2v2Ig_epQJW9l2h1qYCDDaD9X1C-WQXetYUCAlKN3NK5Oqka-8onU2Ic3w3p0psV32GoZfgoKyxuz7x1FI"
+    }
+  },
+  {
+    "title": "noderpc.unlease.asks",
+    "value": {
+      "child": "00000000-0001-7101-8101-010101010101"
+    }
+  }
+]
