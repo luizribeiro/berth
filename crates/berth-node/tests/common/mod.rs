@@ -1147,6 +1147,14 @@ impl StorageService for Storage {
         Ok(())
     }
 
+    fn has_grown(&self, _: &mut Tx<'_>, volume: VolumeId, size: GiB) -> Result<(), StoreError> {
+        let mut volumes = self.volumes.lock().unwrap();
+        for grown in volumes.iter_mut().filter(|has| has.status.id == volume) {
+            grown.spec.size = grown.spec.size.max(size);
+        }
+        Ok(())
+    }
+
     async fn volume_base(&self, volume: VolumeId) -> Result<Option<VolumeBase>, Problem> {
         Ok(self.bases.lock().unwrap().get(&volume).copied())
     }

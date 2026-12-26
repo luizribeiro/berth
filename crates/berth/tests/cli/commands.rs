@@ -1043,6 +1043,25 @@ async fn whoever_first_gives_a_vm_something_for_cloud_init_hears_what_it_does() 
     }
 }
 
+/// The guest does not know what to do with the space, and nobody but its owner can tell it.
+#[tokio::test(flavor = "multi_thread")]
+async fn whoever_makes_a_disk_larger_hears_what_is_left_to_do() {
+    let node = Node::start(|seen| {
+        let mut vm = vm();
+        vm["spec"]["disks"] = json!({ "root": { "source": "blank", "size": 10 } });
+        if seen.op.id != "vm.patch" {
+            return ok(&vm);
+        }
+        vm["spec"]["disks"]["root"]["size"] = 20.into();
+        ok(&json!({ "changed": true, "object": vm }))
+    });
+    let output = node.berth(&["vm", "set", "web", "--disk", "20G"]).await;
+    let said = String::from_utf8(output.stderr).unwrap();
+    assert!(said.contains("more space on root"), "{said}");
+    let body = node.last("vm.patch").json();
+    assert_eq!(body["spec"], json!({ "disks": { "root": { "size": 20 } } }));
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn whoever_changes_the_keys_of_a_guest_without_an_agent_hears_that_it_does_nothing() {
     for (state, warns) in [("ready", false), ("absent", true)] {

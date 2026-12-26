@@ -68,8 +68,9 @@ fn apply(rendered: &Rendered, autostart: Option<Autostart>) -> HostRequest {
 /// A volume that is not in the operation would outlive its rollback.
 fn volumes(vm: VmId, own: &[OwnVolume], ops: &[VolumeOp]) -> Result<Vec<HostRequest>, Problem> {
     let expected = ops.iter().all(|op| match op {
-        // Replaces the content of a volume that the VM may have already.
-        VolumeOp::WriteSeed { .. } => true,
+        // These are about a volume that the VM may have already, and there is nothing to undo: a disk
+        // that is larger than its VM says does no harm.
+        VolumeOp::WriteSeed { .. } | VolumeOp::Grow { .. } => true,
         VolumeOp::Attach { id, .. } => own.iter().any(|own| own.id == *id && own.keep),
         op => op
             .creates()

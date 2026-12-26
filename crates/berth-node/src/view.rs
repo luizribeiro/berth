@@ -19,7 +19,7 @@ use crate::{
     operations::event,
     platform::unexpected,
     reconfigure::hardware_changes,
-    records::{Definition, RunningAs, VmRow, needs, user_data_digest},
+    records::{Definition, RunningAs, VmRow, grown, needs, user_data_digest},
 };
 
 /// Why a VM is down, and whether its record says so.
@@ -80,10 +80,15 @@ impl Node {
         let active = started.map(|(_, started)| started);
         let earlier = active.filter(|earlier| earlier.launch != definition.launch);
         let mut pending_restart = earlier.map_or_else(Vec::new, |earlier| {
-            hardware_changes(
+            let mut changes = hardware_changes(
                 (&earlier.spec, &earlier.has),
                 (&definition.spec, &definition.has),
-            )
+            );
+            let grown = grown(&earlier.disks, &definition.disks).into_keys();
+            let grown = grown.map(|name| format!("disks.{name}.size"));
+            let unsaid: Vec<_> = grown.filter(|field| !changes.contains(field)).collect();
+            changes.extend(unsaid);
+            changes
         });
         let (heard, nics, mut from_link) = self.link_status(row.id, running);
         let incarnation = running.and_then(|unit| unit.incarnation);
@@ -222,18 +227,39 @@ impl Node {
             observed_generation,
             incarnation,
             last_stop,
-            disks: (row.spec().disks.keys())
-                .filter_map(|name| {
+            disks: (row.spec().disks.iter())
+                .filter_map(|(name, spec)| {
                     let serial = definition
                         .identity
                         .disk_serials
                         .get(&DeviceSlot::disk(name))?;
                     let disk = definition.disks.get(name);
                     let volume = disk.filter(|disk| disk.own().keep);
+                    let mut size = disk.and_then(|disk| disk.size);
+                    // Only the VMM can grow an overlay. The host cannot read its header to tell
+                    // whether a writable start has taken place since the last growth.
+                    let read_only = spec.read_only || earlier.is_some_and(|run| {
+                        run.spec.disks.get(name).is_some_and(|disk| disk.read_only)
+                            && disk.is_some_and(|disk| run.has_disk(disk))
+                    });
+                    if read_only && disk.is_some_and(|disk| disk.base.is_some())
+                        && let Some(wanted) = size
+                    {
+                        size = None;
+                        conditions.push(Condition {
+                            kind: "diskSize".into(),
+                            ok: false,
+                            message: format!(
+                                "the guest may see less than {wanted} GiB while disk {name} is \
+                                 read-only. Start the VM with this disk writable to apply any growth"
+                            ),
+                            since: row.created_at,
+                        });
+                    }
                     Some(DiskStatus {
                         name: name.clone(),
                         serial: serial.clone(),
-                        size: disk.and_then(|disk| disk.size),
+                        size,
                         volume: volume.map(|disk| disk.volume),
                     })
                 })

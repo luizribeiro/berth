@@ -285,6 +285,11 @@ pub async fn set(app: &App, options: Set) -> anyhow::Result<()> {
              volume, see `berth volume list`"
         ));
     }
+    if !options.write.dry_run
+        && let Some(note) = larger_disks(&current, &applied.object)
+    {
+        output::note(note);
+    }
     if options.parts.adds_keys() && has_no_agent(&applied.object) {
         output::note(
             "no agent has answered in the guest, and without one it reads its keys only when it \
@@ -324,6 +329,23 @@ fn taken_out<'a>(before: &'a VmSpec, after: &'a VmSpec) -> impl Iterator<Item = 
     let own = own.filter(|(_, disk)| !matches!(disk.source, DiskSource::Volume(_)));
     own.filter(|(name, _)| !after.disks.contains_key(*name))
         .map(|(name, _)| name)
+}
+
+/// What is left to do about disks that grew, or will when the VM starts.
+fn larger_disks(before: &Vm, after: &Vm) -> Option<String> {
+    let grown = after.spec.disks.iter().filter(|(name, disk)| {
+        let earlier = before.spec.disks.get(*name);
+        earlier.is_some_and(|earlier| earlier.size != disk.size)
+    });
+    let grown: Vec<_> = grown.map(|(name, _)| name).collect();
+    if grown.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "more space on {}: a cloud image makes its file system larger when it boots, and any other \
+         guest has to be told",
+        output::joined(grown)
+    ))
 }
 
 /// What another end of the VM means for its network, if nobody said it.
@@ -464,12 +486,6 @@ mod tests {
         ] {
             assert_eq!(ok(both), None);
         }
-    }
-
-    #[test]
-    fn no_option_promises_that_a_disk_grows() {
-        let error = patch(&["--disk-size", "data=50G"]).unwrap_err();
-        assert!(error.to_string().contains("unexpected argument"), "{error}");
     }
 
     #[test]

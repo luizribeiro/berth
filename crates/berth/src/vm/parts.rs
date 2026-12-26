@@ -18,7 +18,8 @@ use crate::exit::usage;
 #[derive(Debug, Default, clap::Args)]
 pub struct PartOptions {
     /// Give the VM another disk, as NAME=20G for a blank one, or NAME=volume:VOLUME, or
-    /// NAME=image:IMAGE.
+    /// NAME=image:IMAGE. For a disk that it has, NAME=20G is the size to grow to, and a size alone
+    /// is that of the disk `root`. A disk on an image must be writable for the guest to see it grow.
     #[arg(long, value_name = "NAME=SOURCE")]
     disk: Vec<DiskOption>,
     /// Take this disk away. What is on it stays: a volume that was attached is free again, and any
@@ -196,14 +197,31 @@ impl Parts<'_> {
             put(patch, &["disks", name.as_str()], Value::Null)?;
         }
         for disk in &self.options.disk {
+            let root = Name::root_disk();
             let (name, source, size) = match disk {
-                DiskOption::RootSize(size) => (&Name::root_disk(), None, Some(size)),
+                DiskOption::RootSize(size) => (&root, None, Some(size)),
                 DiskOption::Blank(name, size) => (name, Some(DiskSource::Blank), Some(size)),
                 DiskOption::From(name, source) => (name, Some(pinned(source, images)), None),
             };
             if removed.contains(name) {
                 return Err(usage(format!("the disk {name} is given and taken away")));
             }
+            // Whoever says only a size does not have to know what the disk was made from.
+            let source = match (current.disks.get(name).map(|disk| &disk.source), size) {
+                (Some(DiskSource::Volume(volume)), Some(size)) => {
+                    return Err(usage(format!(
+                        "the disk {name} is the volume {volume}, and grows with it: `berth volume \
+                         set {volume} --size {size}G`"
+                    )));
+                }
+                (Some(_), Some(_)) => None,
+                (None, Some(size)) if source.is_none() => {
+                    return Err(usage(format!(
+                        "the VM has no disk {name}; name the one that you mean, as NAME={size}G"
+                    )));
+                }
+                _ => source,
+            };
             if let Some(source) = source {
                 put(patch, &["disks", name.as_str(), "source"], json!(source))?;
             }
@@ -427,6 +445,30 @@ mod tests {
             let refused = patch(args).unwrap_err().to_string();
             assert!(refused.contains(why), "{refused}");
         }
+    }
+
+    #[test]
+    fn a_size_is_for_the_disk_that_is_there() {
+        let mut spec = current();
+        let old = json!({ "source": { "volume": "backup" } });
+        (spec.disks).insert("old".parse().unwrap(), serde_json::from_value(old).unwrap());
+        let disks = |size: &str| -> anyhow::Result<Value> {
+            Ok(patch_of(json!({}), &spec, &["--disk", size])?["disks"].take())
+        };
+        for (size, expected) in [
+            ("20G", json!({ "root": { "size": 20 } })),
+            ("root=20G", json!({ "root": { "size": 20 } })),
+            ("data=30G", json!({ "data": { "size": 30 } })),
+        ] {
+            assert_eq!(disks(size).unwrap(), expected);
+        }
+        let refused = disks("old=30G").unwrap_err();
+        let hint = "berth volume set backup --size 30G";
+        assert!(refused.to_string().contains(hint), "{refused}");
+        spec.disks.clear();
+        let disks = |size: &str| patch_of(json!({}), &spec, &["--disk", size]);
+        let refused = disks("20G").unwrap_err().to_string();
+        assert!(refused.contains("no disk root"), "{refused}");
     }
 
     #[test]

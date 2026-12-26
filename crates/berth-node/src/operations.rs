@@ -748,6 +748,9 @@ impl Node {
             self.state().ledger.release(&vm);
         } else {
             row.settle(&done);
+            for (volume, size) in row.definition.attached() {
+                self.deps.late.storage()?.has_grown(tx, volume, size)?;
+            }
             self.claim_again(&mut row);
             if let Some(units) = units {
                 row.follow(units.iter().find(|unit| unit.vm == vm && is_up(unit)));

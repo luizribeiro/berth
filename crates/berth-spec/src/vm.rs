@@ -205,7 +205,8 @@ pub enum FirmwareKind {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DiskSpec {
     pub source: DiskSource,
-    /// Grows the image to this size, or sets the size of a blank disk.
+    /// In GiB. A disk from an image is at least as large as that, and one from a volume as large as
+    /// the volume. It can only grow.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub size: Option<GiB>,
     #[serde(default)]

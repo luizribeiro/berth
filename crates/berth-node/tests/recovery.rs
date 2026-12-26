@@ -12,16 +12,18 @@ use std::{
 };
 
 use berth_api::{
-    Applied, Condition, DesiredPower, OpKind, OpState, Operation, PatchVm, PeerKind, Problem,
-    ProblemCode, StopReason, Verdict, Vm,
+    Applied, Condition, DesiredPower, OpState, Operation, PatchVm, PeerKind, Problem, ProblemCode,
+    StopReason, Verdict, Vm,
 };
 use berth_auth::{AllowReason, SystemTask};
 use berth_fleet_core::ReserveReply;
 use berth_host::HostEffects;
 use berth_privd_proto::{CoreRequest, HostRefusal, HostRequest, PoolId, RefusalKind, UnitVerb};
-use berth_service::{Clock as _, DeleteOptions, PowerOptions, PowerVerb, WriteOptions};
+use berth_service::{
+    Clock as _, DeleteOptions, PowerOptions, PowerVerb, StorageService as _, WriteOptions,
+};
 use berth_spec::VmPhase;
-use berth_types::{Millis, ObjectId, OperationId, UniqueName, VmId, VmRef};
+use berth_types::{GiB, Millis, ObjectId, OperationId, UniqueName, VmId, VmRef};
 use serde_json::{Value, json};
 
 use common::{Cut, Node, World, berthd, create, id, name};
@@ -77,6 +79,25 @@ async fn begin_power(node: &Node, vm: VmId, verb: PowerVerb) -> Operation {
     let permit = node.on(verb.op(), vm).await;
     let power = node.vms.power(&permit, verb, PowerOptions::default());
     power.await.unwrap()
+}
+
+async fn begin_change(node: &Node, vm: VmId, spec: Value) -> Operation {
+    let known = node.vms.operations(&node.admin()).await.unwrap();
+    let patch = PatchVm {
+        labels: None,
+        spec: Some(spec),
+    };
+    let (vms, permit) = (node.vms.clone(), node.on("vm.patch", vm).await);
+    // It waits for its operation, which may never end.
+    tokio::spawn(async move {
+        let _ = vms.patch(&permit, patch, WriteOptions::default()).await;
+    });
+    node.eventually("the change begins", async || {
+        let all = node.vms.operations(&node.admin()).await.unwrap();
+        let is_new = |new: &Operation| known.iter().all(|known| known.id != new.id);
+        all.into_iter().find(is_new)
+    })
+    .await
 }
 
 /// Every operation ended well, and deleting the VM leaves nothing.
@@ -169,23 +190,11 @@ fn a_change_survives_a_crash_at_any_point() {
     let kills = killed_everywhere(
         async |_, node| id(&node.create("web", spec()).await),
         async |node, vm| {
-            let patch = PatchVm {
-                labels: None,
-                spec: Some(json!({
-                    "memory": { "mib": 512 },
-                    "disks": { "more": { "source": "blank", "size": 1 } },
-                })),
-            };
-            let (vms, permit) = (node.vms.clone(), node.on("vm.patch", vm).await);
-            // It waits for its operation, which may never end.
-            tokio::spawn(async move {
-                let _ = vms.patch(&permit, patch, WriteOptions::default()).await;
+            let more = json!({
+                "memory": { "mib": 512 },
+                "disks": { "more": { "source": "blank", "size": 1 } },
             });
-            node.eventually("the change begins", async || {
-                let all = node.vms.operations(&node.admin()).await.unwrap();
-                (all.into_iter()).find(|operation| operation.kind == OpKind::Reconfigure)
-            })
-            .await
+            begin_change(node, vm, more).await
         },
         async |world, node, vm| {
             let changed = node.settled(vm, VmPhase::Running).await;
@@ -193,6 +202,31 @@ fn a_change_survives_a_crash_at_any_point() {
             let restarted = node.power(vm, PowerVerb::Restart).await;
             assert_eq!(restarted.status.pending_restart, Vec::<String>::new());
             all_is_well(world, node, vm).await;
+        },
+    );
+    assert!(kills > 1, "{kills}");
+}
+
+/// The disk has a record as a volume, which has to say how large it is as well.
+#[test]
+fn the_growth_of_a_volume_survives_a_crash_at_any_point() {
+    let kills = killed_everywhere(
+        async |_, node| {
+            let vm = id(&node.create("web", spec()).await);
+            let without = json!({ "disks": { "data": null } });
+            let patched = node.patch(vm, without, WriteOptions::default());
+            patched.await.unwrap();
+            vm
+        },
+        async |node, vm| {
+            let larger = json!({ "disks": { "data": { "source": "blank", "size": 3 } } });
+            begin_change(node, vm, larger).await
+        },
+        async |world, node, vm| {
+            node.settled(vm, VmPhase::Running).await;
+            let volumes = world.storage.volumes(&node.admin()).await.unwrap();
+            let sizes: Vec<_> = volumes.iter().map(|volume| volume.spec.size).collect();
+            assert_eq!(sizes, [GiB(3)]);
         },
     );
     assert!(kills > 1, "{kills}");
@@ -1019,8 +1053,8 @@ fn a_change_goes_through_after_one_that_the_host_had_and_refused() {
         let vm = id(&node.create("web", spec()).await);
         node.power(vm, PowerVerb::Stop).await;
         world.host.cut(Some(Cut {
-            // The account and the seed come first.
-            calls_before: 2,
+            // The account, the disk and the seed come first.
+            calls_before: 3,
             works: true,
         }));
         let (vms, permit) = (node.vms.clone(), node.on("vm.patch", vm).await);

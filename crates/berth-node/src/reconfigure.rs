@@ -1,10 +1,10 @@
 //! Changes of a VM that exists, and copies of it.
 
-use std::{sync::Arc, time::Duration};
+use std::{collections::BTreeMap, sync::Arc, time::Duration};
 
 use berth_api::{Applied, CloneVm, DesiredPower, EventAction, Problem, ProblemCode, Vm, VmCreated};
 use berth_auth::{OwnerChain, Permit, Privilege, Signed};
-use berth_caps::{CapSet, Granted};
+use berth_caps::{Cap, CapSet, Granted};
 use berth_fleet_core::VmRecord;
 use berth_node_core::{HostPort, Ledger, LedgerError, LedgerState};
 use berth_ops::{Define, OwnVolume, VmOp};
@@ -19,7 +19,7 @@ use berth_spec::{
     PlacementSpec, SpecChange, VmSpec, code, mint_copy,
 };
 use berth_store::{Expect, StoreError, Version, Versioned};
-use berth_types::{Blake3, Generation, Labels, Reach};
+use berth_types::{Blake3, Generation, GiB, Labels, Name, Reach};
 use serde_json::{Value, json};
 
 use crate::{
@@ -31,7 +31,7 @@ use crate::{
     limits::PartOf,
     operations::{Change, PATIENCE, event, locked},
     records::{
-        AgentSetup, Before, Definition, DiskRow, Made, RunningAs, VmRow, addresses, needs,
+        AgentSetup, Before, Definition, DiskRow, Made, RunningAs, VmRow, addresses, grown, needs,
         recorded_hash,
     },
 };
@@ -195,12 +195,20 @@ fn check_fixed(from: &Definition, to: &CompleteSpec) -> Result<(), Problem> {
             continue;
         };
         let path = |field: &str| format!("disks.{name}.{field}");
-        let size = from.disks.get(name).and_then(|row| row.size);
-        let same_size = disk.size == before.size || (disk.size.is_some() && disk.size == size);
         let another = "belongs to the data on the disk; add a disk with another name";
         fixed(path("source"), disk.source == before.source, another);
-        fixed(path("size"), same_size, another);
         fixed(path("storage"), disk.storage == before.storage, another);
+        let row = from.disks.get(name);
+        let Some(size) = row.and_then(|row| row.size) else {
+            continue;
+        };
+        let is_smaller = disk.size != before.size && disk.size < Some(size);
+        let message = format!("the disk has {size} GiB, and nothing makes a disk smaller");
+        fixed(path("size"), !is_smaller, &message);
+        // The table that says how large such a disk is lies in a file that only the VMM may write.
+        let is_stuck = disk.read_only && row.is_some_and(|row| row.base.is_some());
+        let message = "a disk on an image cannot grow while it is readOnly";
+        fixed(path("size"), !is_stuck || disk.size <= Some(size), message);
     }
     if fields.is_empty() {
         return Ok(());
@@ -296,16 +304,16 @@ impl Node {
         }
         let changed = redefined || (&row.labels, &row.manager) != (&old.labels, &old.manager);
         if options.dry_run || !changed {
-            let version = stored.version;
-            let object = self
-                .view(
-                    Versioned {
-                        version,
-                        record: row,
-                    },
-                    &units,
-                )
-                .await?;
+            let mut stored = Versioned {
+                version: stored.version,
+                record: row,
+            };
+            if let Some(unit) = unit.filter(|_| !options.dry_run) {
+                // Whoever repeats a change may do so because the guest has not heard of it.
+                self.grow_disks(vm, unit).await?;
+                stored = self.row(vm).await?;
+            }
+            let object = self.view(stored, &units).await?;
             return Ok(Applied { changed, object });
         }
         if let Some(lock) = old.lock.as_ref().filter(|_| redefined) {
@@ -394,8 +402,11 @@ impl Node {
                 return Err(problem);
             }
         }
-        if let Some(unit) = unit.filter(|_| has_new_keys) {
-            self.tell_keys(vm, unit).await;
+        if let Some(unit) = unit {
+            if has_new_keys {
+                self.tell_keys(vm, unit).await;
+            }
+            self.grow_disks(vm, unit).await?;
         }
         self.changed.notify_one();
         let object = self.view(self.row(vm).await?, &self.units().await?).await?;
@@ -514,12 +525,17 @@ impl Node {
         let pins = old.pins.clone();
         let mut next = self.define(completed, Some(&old), running.as_ref(), pins, &volumes)?;
         self.keep_cards(Some(row), &mut next).await?;
-        let grown = self.over_limit(Some(&old), &next, levels).await?;
-        if !grown.is_empty() {
-            return Err(Problem::unprocessable(grown));
+        let over = self.over_limit(Some(&old), &next, levels).await?;
+        if !over.is_empty() {
+            return Err(Problem::unprocessable(over));
         }
+        // One that comes back can be larger too.
+        let mut before = (running.as_ref()).map_or_else(BTreeMap::new, |had| had.disks.clone());
+        before.extend(old.disks.clone());
+        let grown = grown(&before, &next.disks);
+        self.check_growth(&next, &grown)?;
         let changes = hardware_changes((&old.spec, &old.has), (&next.spec, &next.has));
-        let hardware = !changes.is_empty();
+        let hardware = !changes.is_empty() || !grown.is_empty();
         next.generation = Generation(old.generation.0 + 1);
         next.abi.clone_from(&old.abi);
         next.runtime = old.runtime;
@@ -583,6 +599,21 @@ impl Node {
         }
         row.signed = self.signed_with(row, row.spec())?;
         Ok(kept)
+    }
+
+    /// The host makes any file longer. How large a disk on an image is, only a VMM can write down.
+    fn check_growth(&self, next: &Definition, grown: &BTreeMap<Name, GiB>) -> Result<(), Problem> {
+        let Err(why) = self.platform.offer.has(Cap::DiskGrow) else {
+            return Ok(());
+        };
+        let is_on_image = |name: &Name| next.disks.get(name).is_some_and(|row| row.base.is_some());
+        let stuck = grown.keys().filter(|name| is_on_image(name));
+        let fields = stuck.map(|name| FieldError::unsupported(format!("disks.{name}.size"), &*why));
+        let fields: Vec<_> = fields.collect();
+        if fields.is_empty() {
+            return Ok(());
+        }
+        Err(Problem::unsupported(fields))
     }
 
     fn signed_with(&self, row: &VmRow, spec: &CompleteSpec) -> Result<Signed<VmRecord>, Problem> {

@@ -223,16 +223,18 @@ impl RunningAs {
         self.disks.values().any(|had| had.volume == disk.volume)
     }
 
-    /// The disk that the guest still has, if it is the one that `spec` describes. One that comes back
-    /// before the VM has restarted is the same as before, and has become a volume by then.
+    /// The disk that the guest still has, if it is the one that `spec` describes, or that one made
+    /// larger. One that comes back before the VM has restarted is the same as before, and has become a
+    /// volume by then.
     pub fn disk(&self, name: &Name, spec: &DiskSpec) -> Option<DiskRow> {
-        let had = self.spec.disks.get(name)?;
-        let is_same = (&had.source, &had.storage, had.size)
-            == (&spec.source, &spec.storage, spec.size)
+        let (had, row) = (self.spec.disks.get(name)?, self.disks.get(name)?);
+        let is_larger = spec.size.is_some() && row.size.is_some() && spec.size >= row.size;
+        let is_same = (&had.source, &had.storage) == (&spec.source, &spec.storage)
+            && (spec.size == had.size || is_larger)
             && !matches!(spec.source, DiskSource::Volume(_));
-        let row = self.disks.get(name).filter(|_| is_same)?;
-        Some(DiskRow {
+        is_same.then(|| DiskRow {
             made: Made::Attached,
+            size: row.size.max(spec.size),
             ..row.clone()
         })
     }
@@ -245,6 +247,20 @@ impl DiskRow {
             keep: self.made == Made::Attached,
         }
     }
+}
+
+/// The disks that became larger, and how large they are now. The spec does not say it of a volume.
+pub fn grown(from: &BTreeMap<Name, DiskRow>, to: &BTreeMap<Name, DiskRow>) -> BTreeMap<Name, GiB> {
+    let grown = to.iter().filter_map(|(name, now)| {
+        let before = from
+            .get(name)
+            .filter(|before| before.volume == now.volume)?;
+        let size = now
+            .size
+            .filter(|size| before.size.is_some_and(|before| *size > before))?;
+        Some((name.clone(), size))
+    });
+    grown.collect()
 }
 
 /// What a VM with this spec on these volumes asks for. Only the node that has a volume knows that it
@@ -341,6 +357,13 @@ impl Definition {
         made.map(|id| OwnVolume { id, keep: false })
             .chain(self.disks.values().map(DiskRow::own))
             .collect()
+    }
+
+    /// The volumes with a record of their own and how large they are, once the host has made them so.
+    pub fn attached(&self) -> impl Iterator<Item = (VolumeId, GiB)> {
+        let disks = self.disks.values().filter(|_| self.applied);
+        let attached = disks.filter(|disk| disk.made == Made::Attached);
+        attached.filter_map(|disk| Some((disk.volume, disk.size?)))
     }
 
     pub fn ports(&self) -> Vec<HostPort> {

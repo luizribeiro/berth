@@ -20,7 +20,7 @@ use berth_service::{
 };
 use berth_spec::{CloudInitSpec, GuestIdentity, ImageRef};
 use berth_store::{Expect, Record as _, StoreError, Tx, Versioned};
-use berth_types::{GuestMetadata, Name, NodeId, Sha256, UnixMillis, VolumeId, VolumeRef};
+use berth_types::{GiB, GuestMetadata, Name, NodeId, Sha256, UnixMillis, VolumeId, VolumeRef};
 use reqwest::Certificate;
 use tokio::sync::Semaphore;
 
@@ -314,6 +314,10 @@ impl StorageService for Handle {
 
     fn let_go(&self, tx: &mut Tx<'_>, volume: VolumeId) -> Result<(), StoreError> {
         Storage::let_go(tx, volume)
+    }
+
+    fn has_grown(&self, tx: &mut Tx<'_>, volume: VolumeId, size: GiB) -> Result<(), StoreError> {
+        self.0.has_grown(tx, volume, size)
     }
 
     async fn volume_base(&self, volume: VolumeId) -> Result<Option<VolumeBase>, Problem> {

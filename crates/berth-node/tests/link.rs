@@ -13,7 +13,7 @@ use berth_privd_proto::{
 };
 use berth_service::{PowerOptions, PowerVerb, StreamFrame, StreamRequest, WriteOptions};
 use berth_spec::VmPhase;
-use berth_types::{DeviceSlot, Millis, NicReport, VmId};
+use berth_types::{DeviceSlot, GiB, Millis, NicReport, VmId};
 use berth_vmm_proto::{
     Ack, AgentCommand, AgentEvent, AgentRefusal, BackendError, CloseReason, ExecDecoder,
     FromBackend, GuestRefusal, GuestRefused, Hint, PauseReason, RunState, StopCause, StopMode,
@@ -25,7 +25,7 @@ use tokio::{
     net::UnixStream,
 };
 
-use common::{Gate, Node, Proxy, World, berthd, id};
+use common::{Gate, Node, Proxy, World, berthd, id, name};
 
 /// A VM and its proxy, which has heard what the guest may do.
 async fn linked(world: &World, node: &Node) -> (VmId, Proxy) {
@@ -452,6 +452,50 @@ async fn a_guest_without_an_agent_does_not_take_new_keys() {
     let changed = node.patch(vm, change, WriteOptions::default()).await;
     let pending = changed.unwrap().object.status.pending_restart;
     assert_eq!(pending, ["cloudInit"]);
+}
+
+#[tokio::test]
+async fn a_disk_grows_under_a_guest_that_runs() {
+    let world = World::new();
+    let node = world.boot().await;
+    let with_disk = |size: u64| {
+        json!({
+            "runStrategy": "manual",
+            "disks": { "data": { "source": "blank", "size": size } },
+        })
+    };
+    let vm = id(&node.create("web", with_disk(1)).await);
+    start(&node, vm).await;
+    let mut proxy = connected(&world, vm).await;
+    for (size, answer) in [
+        (2, Ok(Ack::Done)),
+        (3, Err(BackendError::control_lost())),
+        (3, Ok(Ack::Done)),
+        (4, Ok(Ack::NoChange)),
+    ] {
+        let vmm = async {
+            let ToBackend::Cmd { id, cmd, .. } = proxy.next().await else {
+                panic!("not a command");
+            };
+            let result = answer.clone();
+            proxy.send(&FromBackend::Ack { id, result }).await;
+            cmd
+        };
+        let change = node.patch(vm, with_disk(size), WriteOptions::default());
+        let (changed, command) = tokio::join!(change, vmm);
+        let disk = DeviceSlot::disk(&name("data"));
+        let size = GiB(size);
+        assert_eq!(command, VmmCommand::GrowDisk { disk, size });
+        let object = changed.unwrap().object;
+        let (status, now) = (&object.status, object.metadata.generation);
+        if answer.is_ok() {
+            assert_eq!(status.pending_restart, Vec::<String>::new());
+            assert_eq!(status.observed_generation, now);
+        } else {
+            assert_eq!(status.pending_restart, ["disks.data.size"]);
+            assert!(status.observed_generation < now);
+        }
+    }
 }
 
 #[tokio::test]

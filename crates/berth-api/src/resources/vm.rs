@@ -192,7 +192,8 @@ pub struct DiskStatus {
     pub name: Name,
     /// The guest sees it too, and it never changes. The names of the disks in a guest may.
     pub serial: String,
-    /// As large as its image, if the spec says nothing. Unknown until the image is on the node.
+    /// Configured size in GiB, including the image minimum. Unknown until the image is on the node
+    /// or while its overlay is read-only. A guest may see less until the next writable start.
     pub size: Option<GiB>,
     /// The volume that this disk is, if that stays when the VM is deleted. So does a disk that was
     /// taken out of the VM and came back before the VM had restarted.

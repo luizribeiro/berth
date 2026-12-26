@@ -14,7 +14,7 @@ use berth_service::{
 use berth_spec::{DiskSource, GuestIdentity, code};
 use berth_store::{Expect, Record, StoreError, Tx, Versioned};
 use berth_types::{
-    Generation, ImageFormat, Labels, Name, Sha256, UniqueName, VmId, VolumeId, VolumeRef,
+    Generation, GiB, ImageFormat, Labels, Name, Sha256, UniqueName, VmId, VolumeId, VolumeRef,
 };
 use serde::{Deserialize, Serialize};
 
@@ -366,6 +366,33 @@ impl Storage {
         Ok(rows
             .find(|row| row.id == volume)
             .and_then(|row| row.identity))
+    }
+
+    pub fn has_grown(
+        &self,
+        tx: &mut Tx<'_>,
+        volume: VolumeId,
+        size: GiB,
+    ) -> Result<(), StoreError> {
+        let mut rows = tx.list::<VolumeRow>()?.into_iter();
+        let grown = rows.find(|row| row.record.id == volume && row.record.spec.size < size);
+        let Some(Versioned { version, record }) = grown else {
+            return Ok(());
+        };
+        let row = VolumeRow {
+            spec: VolumeSpec {
+                size,
+                ..record.spec
+            },
+            meta: Meta {
+                generation: Generation(record.meta.generation.0 + 1),
+                ..record.meta
+            },
+            ..record
+        };
+        tx.put(&row, Expect::Version(version))?;
+        tx.append_event(objects::event(&row, EventAction::Updated, self.now()))?;
+        Ok(())
     }
 
     /// The disks that need this content although no VM may use them.

@@ -137,6 +137,10 @@ pub trait StorageService: Send + Sync {
     fn let_go(&self, _tx: &mut Tx<'_>, _volume: VolumeId) -> Result<(), StoreError> {
         Ok(())
     }
+    /// A VM has made a volume larger that it has as a disk, in the step in which it says so itself.
+    fn has_grown(&self, _tx: &mut Tx<'_>, _volume: VolumeId, _: GiB) -> Result<(), StoreError> {
+        Err(Problem::not_implemented("growing the volumes of a VM").into())
+    }
     /// What [`Self::keep_volume`] said about the volume.
     async fn volume_base(&self, _volume: VolumeId) -> Result<Option<VolumeBase>, Problem> {
         Ok(None)

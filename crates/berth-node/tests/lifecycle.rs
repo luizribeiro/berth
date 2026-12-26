@@ -4,6 +4,7 @@
 mod common;
 
 use std::{
+    collections::BTreeMap,
     net::{Ipv4Addr, SocketAddr, TcpListener},
     sync::atomic::Ordering,
     time::Duration,
@@ -16,17 +17,19 @@ use berth_api::{
 use berth_auth::{Permit, Principal, Privilege, Target, WorkloadId};
 use berth_fleet_core::ReserveReply;
 use berth_host::HostEffects as _;
-use berth_hostfx::{UnitKind, UnitManager as _};
+use berth_hostfx::{UnitKind, UnitManager as _, find_volume};
 use berth_privd_proto::{
-    ActiveState, CoreRequest, HostRefusal, HostRequest, RefusalKind, RenderedLaunch,
-    StorageRequest, UnitVerb, VolumeOp,
+    ActiveState, CoreRequest, HostRefusal, HostRequest, LaunchResourceKind, RefusalKind,
+    RenderedLaunch, StorageRequest, UnitVerb, VolumeFormat, VolumeOp,
 };
 use berth_service::{
     Clock as _, DeleteOptions, PowerOptions, PowerVerb, StorageService as _, StreamRequest,
     WriteOptions,
 };
 use berth_spec::{CompleteSpec, VmPhase, VmSpec, merge, spec_hash};
-use berth_types::{Blake3, DeviceSlot, GiB, Labels, Manager, MiB, Millis, NodeId, VmId, VmRef};
+use berth_types::{
+    Blake3, DeviceSlot, GiB, Labels, Manager, MiB, Millis, NodeId, VmId, VmRef, VolumeId,
+};
 use serde_json::{Value, json};
 
 use common::{Node, World, berthd, create, id, is_look, name};
@@ -478,11 +481,11 @@ async fn a_changed_weight_reaches_the_host_without_a_restart() {
 async fn a_disk_keeps_its_data_and_a_vm_its_class() {
     let world = World::new();
     let node = world.boot().await;
-    let spec = json!({ "disks": { "data": { "source": "blank", "size": 1 } } });
+    let spec = json!({ "disks": { "data": { "source": "blank", "size": 2 } } });
     let vm = id(&node.create("web", spec).await);
     for (change, path) in [
         (
-            json!({ "disks": { "data": { "size": 2 } } }),
+            json!({ "disks": { "data": { "size": 1 } } }),
             "disks.data.size",
         ),
         (
@@ -506,6 +509,116 @@ async fn a_disk_keeps_its_data_and_a_vm_its_class() {
         .await
         .unwrap_err();
     assert_eq!(problem.fields[0].path, "disks.root.source");
+}
+
+/// The disks that the host was last told to give to a VM.
+fn launched_disks(world: &World) -> BTreeMap<DeviceSlot, (VolumeId, VolumeFormat)> {
+    let launch = launches(world).pop().unwrap();
+    let disks = launch.resources.into_iter().filter_map(|resource| {
+        let LaunchResourceKind::Volume {
+            volume,
+            disk,
+            format,
+            ..
+        } = resource.kind
+        else {
+            return None;
+        };
+        Some((disk, (volume, format)))
+    });
+    disks.collect()
+}
+
+#[tokio::test]
+async fn a_disk_grows_and_never_gets_smaller() {
+    let world = World::new();
+    let node = world.boot().await;
+    let digest = world.storage.add_image("debian", 3);
+    let spec = json!({
+        "disks": {
+            "root": { "source": { "image": format!("sha256:{digest}") } },
+            "data": { "source": "blank", "size": 1 },
+        },
+        "runStrategy": "manual",
+    });
+    let vm = id(&node.create("web", spec).await);
+    let size = async |root: Value| {
+        let change = json!({ "disks": { "root": { "size": root } } });
+        let options = WriteOptions::default();
+        Ok::<_, Problem>(node.patch(vm, change, options).await?.changed)
+    };
+    // As large as the image, which the spec did not say so far.
+    assert!(size(json!(3)).await.unwrap());
+    assert!(size(json!(5)).await.unwrap());
+    assert!(!size(json!(5)).await.unwrap());
+    let (_, format) = &launched_disks(&world)[&DeviceSlot::disk(&name("root"))];
+    let grown = GiB(5);
+    assert!(matches!(format, VolumeFormat::Overlay { size, .. } if *size == grown));
+    for smaller in [json!(4), json!(null)] {
+        let refused = size(smaller).await.unwrap_err();
+        assert_eq!(refused.fields[0].path, "disks.root.size");
+        assert!(refused.fields[0].message.contains("5 GiB"), "{refused:?}");
+    }
+    let options = WriteOptions::default();
+    let more = json!({ "disks": { "data": { "size": 2 } } });
+    node.patch(vm, more, options).await.unwrap();
+    for (disk, (volume, wanted)) in launched_disks(&world) {
+        let (file, record) = find_volume(world.host.fake.paths(), &volume)
+            .unwrap()
+            .unwrap();
+        assert_eq!(record.unwrap().format, wanted);
+        if disk == DeviceSlot::disk(&name("data")) {
+            assert_eq!(file.metadata().unwrap().len(), 2 << 30);
+        }
+    }
+
+    let locked = json!({ "disks": { "root": { "size": 6, "readOnly": true } } });
+    let options = WriteOptions::default();
+    let refused = node.patch(vm, locked, options).await.unwrap_err();
+    assert!(
+        refused.fields[0].message.contains("readOnly"),
+        "{refused:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_read_only_overlay_may_still_have_the_size_from_before() {
+    let world = World::new();
+    let node = world.boot().await;
+    let digest = world.storage.add_image("debian", 3);
+    let root = json!({ "source": { "image": format!("sha256:{digest}") }, "size": 3 });
+    let spec = json!({ "disks": { "root": root }, "runStrategy": "manual" });
+    let vm = id(&node.create("web", spec).await);
+    let patch = async |disk: Value| {
+        let patch = json!({ "disks": { "root": disk } });
+        node.patch(vm, patch, WriteOptions::default())
+            .await
+            .unwrap();
+    };
+    let pending = async || {
+        let vm = node.vm(vm).await;
+        assert_eq!(vm.spec.disks[&name("root")].size, Some(GiB(5)));
+        assert_eq!(vm.status.disks[0].size, None);
+        assert!(vm.status.conditions.iter().any(|condition| {
+            condition.kind == "diskSize" && condition.message.contains("writable")
+        }));
+    };
+    patch(json!({ "size": 5 })).await;
+    patch(json!({ "readOnly": true })).await;
+    pending().await;
+    node.power(vm, PowerVerb::Start).await;
+    pending().await;
+    patch(json!({ "readOnly": false })).await;
+    pending().await;
+    node.power(vm, PowerVerb::Restart).await;
+    let status = node.vm(vm).await.status;
+    assert_eq!(status.disks[0].size, Some(GiB(5)));
+    assert!(
+        status
+            .conditions
+            .iter()
+            .all(|condition| condition.kind != "diskSize")
+    );
 }
 
 #[tokio::test]
@@ -2624,7 +2737,7 @@ async fn a_disk_that_comes_back_before_the_restart_is_the_one_from_before() {
     let node = world.boot().await;
     let image = world.storage.add_image("debian", 3);
     let disks = json!({
-        "data": { "source": "blank", "size": 1 },
+        "data": { "source": "blank", "size": 2 },
         "root": { "source": { "image": "debian" }, "size": 5 },
     });
     let mut body = create("web", json!({ "disks": disks, "nics": { "lan": {} } }));
@@ -2656,11 +2769,28 @@ async fn a_disk_that_comes_back_before_the_restart_is_the_one_from_before() {
     let names = names.map(|(name, vm)| (name.to_owned(), vm));
     assert_eq!(volumes(&world, &node).await, names);
 
-    // Another one of that name is another disk.
-    let without = json!({ "disks": { "data": null } });
-    node.patch(vm, without, options()).await.unwrap();
-    let larger = json!({ "disks": { "data": { "source": "blank", "size": 2 } } });
-    node.patch(vm, larger, options()).await.unwrap();
+    // It can have grown on the way, but nothing makes a disk smaller, so that is another one.
+    let without = || json!({ "disks": { "data": null } });
+    let data = |size: u64| json!({ "disks": { "data": { "source": "blank", "size": size } } });
+    node.patch(vm, without(), options()).await.unwrap();
+    node.patch(vm, data(3), options()).await.unwrap();
+    assert_eq!(world.leftovers(), files);
+    let volumes = world.storage.volumes(&node.admin()).await.unwrap();
+    let sizes: Vec<_> = volumes.iter().map(|volume| volume.spec.size.0).collect();
+    assert_eq!(sizes, [3, 5]);
+    let data_file = volumes[0].status.id.to_string();
+    let data_file = files.iter().filter(|path| path.contains(&data_file));
+    let lengths = data_file.map(|path| std::fs::metadata(path).unwrap().len());
+    assert_eq!(lengths.max(), Some(3 << 30));
+    let root = json!({ "source": { "image": "debian" }, "size": 8 });
+    for root in [Value::Null, root] {
+        let change = json!({ "disks": { "root": root } });
+        node.patch(vm, change, options()).await.unwrap();
+    }
+    let volumes = world.storage.volumes(&node.admin()).await.unwrap();
+    assert_eq!(volumes[1].spec.size, GiB(8));
+    node.patch(vm, without(), options()).await.unwrap();
+    node.patch(vm, data(1), options()).await.unwrap();
     assert_eq!(world.leftovers().len(), files.len() + 2);
 }
 

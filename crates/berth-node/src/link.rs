@@ -14,7 +14,11 @@ use berth_host::ctl::{CtlClient, CtlError, CtlEvent, CtlEvents};
 use berth_privd_proto::{ExitRecord, StopStep, UnitState};
 use berth_service::{Backend, GuestRefusals};
 use berth_spec::FieldError;
-use berth_types::{DeviceSlot, GuestMetadata, Incarnation, Millis, NicReport, UnixMillis, VmId};
+use berth_store::{Expect, Versioned};
+use berth_types::{
+    DeviceSlot, Generation, GiB, GuestMetadata, Incarnation, Millis, Name, NicReport, UnixMillis,
+    VmId,
+};
 use berth_vmm_proto::{
     Ack, AgentCommand, AgentEvent, BackendError, ClientRole, EndpointHello, ErrorKind, ExitInfo,
     GuestBudget, GuestPolicy, Hint, PauseReason, RunState, StopCause, StopMode, VmmCommand,
@@ -26,7 +30,11 @@ use tokio::{
     time::sleep,
 };
 
-use crate::{Node, definition::metadata, records::VmRow};
+use crate::{
+    Node,
+    definition::metadata,
+    records::{VmRow, grown},
+};
 
 /// For a proxy to answer at all. One that runs does so at once.
 const PATIENCE: Duration = Duration::from_secs(2);
@@ -451,18 +459,91 @@ impl Node {
     /// Tells the guest of a VM that runs which keys count now. One whose agent is not there yet hears
     /// it as soon as it is.
     pub async fn tell_keys(self: &Arc<Self>, vm: VmId, unit: &UnitState) {
-        let link = {
-            let state = self.state();
-            let link = state.links.get(&vm).filter(|link| link.is_of(unit));
-            let link = link.filter(|link| {
-                matches!(link.agent.state, AgentState::Connected | AgentState::Ready)
-            });
-            link.and_then(|link| Some((link.run, link.client.borrow().clone()?)))
-        };
+        let link = self.client_if(unit, |link| {
+            matches!(link.agent.state, AgentState::Connected | AgentState::Ready)
+        });
         let Some((run, client)) = link else { return };
         if let Err(error) = tell(&Arc::downgrade(self), vm, run, &client).await {
             tracing::warn!(%vm, %error, "cannot tell a guest that its SSH keys changed");
         }
+    }
+
+    /// The way to the proxy of a run that berthd hears, if that is as asked for.
+    fn client_if(
+        &self,
+        unit: &UnitState,
+        is_wanted: impl Fn(&Link) -> bool,
+    ) -> Option<(Incarnation, CtlClient)> {
+        let state = self.state();
+        let link = state.links.get(&unit.vm).filter(|link| link.is_of(unit))?;
+        let client = link.client.borrow().clone()?;
+        is_wanted(link).then_some((link.run, client))
+    }
+
+    /// Lets a VM that runs have the disks that became larger, if its VMM can do that. What it does
+    /// not get now waits for its next start.
+    pub async fn grow_disks(self: &Arc<Self>, vm: VmId, unit: &UnitState) -> Result<(), Problem> {
+        let row = self.row(vm).await?.record;
+        let running = row.running.as_ref();
+        let running = running.filter(|running| running.launch == unit.generation);
+        // Before the host has made a volume larger, its VMM has no business doing so.
+        let Some(running) = running.filter(|_| row.definition.applied) else {
+            return Ok(());
+        };
+        let mut wanted = grown(&running.disks, &row.definition.disks);
+        wanted.retain(|name, _| {
+            let disk = running.spec.disks.get(name);
+            disk.is_some_and(|disk| !disk.read_only)
+        });
+        if wanted.is_empty() || self.check_cap(unit, Cap::DiskGrow).is_err() {
+            return Ok(());
+        }
+        let Some((_, client)) = self.client_if(unit, |_| true) else {
+            return Ok(());
+        };
+        let mut grown = Vec::new();
+        for (name, size) in wanted {
+            let disk = DeviceSlot::disk(&name);
+            let answer = client.command(VmmCommand::GrowDisk { disk, size }, ANSWER);
+            match answer.await {
+                Ok(_) => grown.push((name, size)),
+                Err(error) => {
+                    tracing::warn!(%vm, disk = %name, %error, "a disk grows at the next start");
+                }
+            }
+        }
+        self.note_growth(vm, unit.generation, grown).await
+    }
+
+    async fn note_growth(
+        self: &Arc<Self>,
+        vm: VmId,
+        launch: Generation,
+        grown: Vec<(Name, GiB)>,
+    ) -> Result<(), Problem> {
+        let write = self.deps.store.write(move |tx| {
+            let Some(Versioned { version, record }) = tx.get::<VmRow>(&vm.to_string())? else {
+                return Ok(());
+            };
+            let mut row = record;
+            let running = row.running.as_mut();
+            let Some(running) = running.filter(|running| running.launch == launch) else {
+                return Ok(());
+            };
+            for (name, size) in &grown {
+                if let Some(disk) = running.disks.get_mut(name) {
+                    disk.size = Some(*size);
+                }
+                let asked = row.definition.spec.disks.get(name).map(|disk| disk.size);
+                // A volume says itself how large it is.
+                let asked = asked.filter(|asked| asked.is_none_or(|asked| asked == *size));
+                if let Some((disk, asked)) = running.spec.disks_mut().get_mut(name).zip(asked) {
+                    disk.size = asked;
+                }
+            }
+            tx.put(&row, Expect::Version(version)).map(drop)
+        });
+        Ok(write.await?)
     }
 
     /// Whether the guest that runs has taken these keys.

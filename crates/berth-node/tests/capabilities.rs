@@ -487,6 +487,28 @@ async fn a_volume_that_lies_on_an_image_needs_what_an_image_does() {
     patch.await.unwrap();
 }
 
+/// Only a VMM may write down how large a disk on an image is. The host makes any other file longer.
+#[tokio::test]
+async fn a_disk_on_an_image_grows_only_with_a_vmm_that_can_do_that() {
+    let (world, node) = world_without([Cap::DiskGrow]).await;
+    let digest = world.storage.add_image("debian", 1);
+    let spec = json!({
+        "disks": {
+            "root": { "source": { "image": format!("sha256:{digest}") } },
+            "data": { "source": "blank", "size": 1 },
+        },
+        "runStrategy": "manual",
+    });
+    let vm = id(&node.create("web", spec).await);
+    let grow = |disk: &str| json!({ "disks": { disk: { "size": 2 } } });
+    let refused = node.patch(vm, grow("root"), WriteOptions::default());
+    let refused = refused.await.unwrap_err();
+    is_unsupported(&refused, "disk.grow");
+    assert_eq!(refused.fields[0].path, "disks.root.size");
+    let grown = node.patch(vm, grow("data"), WriteOptions::default()).await;
+    assert!(grown.unwrap().changed);
+}
+
 /// The host would start the VM from its old launch file, and the owner would be told nothing of it.
 #[test]
 fn a_vm_whose_change_waits_starts_with_its_host_only_through_berthd() {

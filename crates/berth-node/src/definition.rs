@@ -234,7 +234,7 @@ impl Definition {
         row.ok_or_else(|| internal(format!("the disk {name} has no volume")))
     }
 
-    /// Makes the volumes that are new.
+    /// Makes the volumes that are new, and the others as large as they have to be.
     fn volume_ops(&self, vm: VmId, new: &[OwnVolume]) -> Result<Vec<VolumeOp>, Problem> {
         let is_new = |id: VolumeId| new.iter().any(|own| own.id == id);
         let mut ops = Vec::new();
@@ -247,10 +247,12 @@ impl Definition {
         }
         for (name, disk) in &self.spec.disks {
             let row = self.disk(name)?;
-            if !is_new(row.volume) {
+            let (id, pool) = (row.volume, PoolId(disk.storage.clone()));
+            let grow = row.size.map(|size| VolumeOp::Grow { id, size });
+            if !is_new(id) {
+                ops.extend(grow);
                 continue;
             }
-            let (id, pool) = (row.volume, PoolId(disk.storage.clone()));
             let size = || {
                 row.size
                     .ok_or_else(|| internal(format!("the disk {name} has no size")))
@@ -272,6 +274,10 @@ impl Definition {
                     size: size()?,
                 },
             });
+            if row.made != Made::ForTheVm {
+                // It has the size that it had elsewhere.
+                ops.extend(grow);
+            }
         }
         Ok(ops)
     }
@@ -296,7 +302,21 @@ impl Node {
         let mut disks = BTreeMap::new();
         for (name, disk) in &spec.disks {
             if let Some(row) = before.and_then(|before| before.disks.get(name)) {
-                disks.insert(name.clone(), row.clone());
+                let size = match &disk.source {
+                    DiskSource::Volume(volume) => {
+                        let same = volumes.get(volume).filter(|same| same.id == row.volume);
+                        same.map(|same| same.size)
+                    }
+                    _ => disk.size,
+                };
+                let size = row.size.max(size);
+                disks.insert(
+                    name.clone(),
+                    DiskRow {
+                        size,
+                        ..row.clone()
+                    },
+                );
                 continue;
             }
             if let Some(row) = running.and_then(|running| running.disk(name, disk)) {

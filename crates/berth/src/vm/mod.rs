@@ -502,7 +502,7 @@ fn lines(vm: &Vm) -> Vec<(&'static str, String)> {
     );
     for (name, disk) in &spec.disks {
         let status_of = status.disks.iter().find(|disk| disk.name == *name);
-        let size = disk.size.or(status_of.and_then(|disk| disk.size));
+        let size = status_of.map_or(disk.size, |status| status.size);
         let serial = status_of.map(|disk| format!(", serial {}", disk.serial));
         let disk = describe_disk(name, disk, size) + &serial.unwrap_or_default();
         add("disk", Some(disk));

@@ -78,6 +78,21 @@ reads its keys only when it boots for the first time. Those of its first boot ar
 own `~/.ssh/authorized_keys`, so remove a lost key from that file too. A VM starts with its
 machine only if berth runs as a service of the system.
 
+For a disk that the VM has, the size is the one to grow to. Nothing makes a disk smaller.
+
+```sh
+berth vm set web --disk root=40G
+```
+
+A running guest can see the new size at once if its VMM supports live growth. Otherwise
+it sees it at the next start. A disk or volume on an image must be writable for the VMM
+to make it larger. While it is read-only, `berth vm show` says how much space was
+requested and warns that the guest may still see less.
+
+The guest still has to make its partition and file system larger. Most cloud images do
+that whenever they boot. In one that shall not boot now, it takes `growpart /dev/vda 1`
+and, for ext4, `resize2fs /dev/vda1`.
+
 ## Guests with berth's agent
 
 A new VM gets berth's agent when it boots for the first time. Through it you run
