@@ -3,7 +3,10 @@
 
 mod common;
 
-use std::sync::atomic::Ordering;
+use std::{
+    future::ready,
+    sync::{atomic::Ordering, mpsc},
+};
 
 use berth_api::{AskProject, CloneVm, CreateVm, PatchVm, Problem, ProblemCode, ProjectStep, Vm};
 use berth_auth::{
@@ -1134,6 +1137,50 @@ async fn a_repeated_commit_does_not_bring_a_deleted_vm_back() {
 
     let gone = node.admission.commit(reservation).await.unwrap_err();
     assert_eq!(gone.code, ProblemCode::AlreadyExists);
+}
+
+#[tokio::test]
+async fn a_commit_that_another_one_overtakes_hears_of_its_vm() {
+    let world = World::new();
+    let node = world.boot().await;
+    for is_deleted in [false, true] {
+        let vm = node.new_id();
+        let reservation = reserved(&node, vm, "web").await;
+        // All reads use one worker. Keep it busy until the first commit has queued its
+        // lookup, or the whole commit can finish on its first poll.
+        let (release, wait) = mpsc::channel();
+        let held = world.store.read(move |_| {
+            let _ = wait.recv();
+            Ok(())
+        });
+        tokio::pin!(held);
+        let mut slow = node.admission.commit(reservation.clone());
+        tokio::select! {
+            biased;
+            result = &mut held => panic!("{result:?}"),
+            reply = &mut slow => panic!("{reply:?}"),
+            () = ready(()) => {}
+        }
+        release.send(()).unwrap();
+        held.await.unwrap();
+        let reply = node.admission.commit(reservation).await;
+        assert!(matches!(reply, Ok(CommitReply::Committed(_))), "{reply:?}");
+        let created = node.admission.created(vm).await.unwrap();
+        assert_eq!(node.finished(&created.operation).await.error, None);
+        let delete = async || {
+            let permit = node.on("vm.delete", vm).await;
+            let deleted = node.vms.delete(&permit, DeleteOptions::default()).await;
+            node.finished(&deleted.unwrap()).await;
+        };
+        if is_deleted {
+            delete().await;
+            assert_eq!(slow.await.unwrap_err().code, ProblemCode::AlreadyExists);
+        } else {
+            let reply = slow.await;
+            assert!(matches!(reply, Ok(CommitReply::Committed(_))), "{reply:?}");
+            delete().await;
+        }
+    }
 }
 
 #[tokio::test]

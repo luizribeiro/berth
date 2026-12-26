@@ -365,6 +365,20 @@ impl Node {
         })
     }
 
+    /// The answer to a commit if an earlier one of the same reservation has made the VM.
+    async fn made(&self, vm: VmId) -> Result<Option<CommitReply>, Problem> {
+        match self.id_state(vm).await? {
+            IdState::Known(row) => Ok(Some(CommitReply::Committed(self.signed(&row)?))),
+            // `Expired` or a refusal would say that nothing was made, and then another node could be
+            // asked.
+            IdState::Buried => {
+                let detail = format!("the VM {vm} was created before, and is gone since");
+                Err(Problem::new(ProblemCode::AlreadyExists, detail))
+            }
+            IdState::New => Ok(None),
+        }
+    }
+
     async fn hold_new(
         &self,
         request: ReserveRequest,
@@ -729,27 +743,21 @@ impl Admission for Handle {
             return Err(VerifyError::WrongFleet.into());
         }
         let vm = reservation.vm;
-        match self.id_state(vm).await? {
-            IdState::Known(row) => return Ok(CommitReply::Committed(self.signed(&row)?)),
-            // This is the commit of its reservation once more. `Expired` or a refusal would say that
-            // nothing was made, and then another node could be asked.
-            IdState::Buried => {
-                let detail = format!("the VM {vm} was created before, and is gone since");
-                return Err(Problem::new(ProblemCode::AlreadyExists, detail));
-            }
-            IdState::New => {}
+        if let Some(reply) = self.made(vm).await? {
+            return Ok(reply);
         }
-        let pending = {
+        let taken = {
             let mut state = self.state();
             let now = self.deps.clock.monotonic();
-            if state.ledger.commit(&vm, &reservation.id, now).is_err() {
-                // What waits here may be for a later reservation of the same VM.
-                return Ok(CommitReply::Expired);
-            }
-            match state.pending.remove(&vm) {
-                Some(pending) => pending,
-                None => return Ok(CommitReply::Pending),
-            }
+            let held = state.ledger.commit(&vm, &reservation.id, now);
+            // What waits here may be for a later reservation of the same VM.
+            held.ok().map(|()| state.pending.remove(&vm))
+        };
+        let pending = match taken {
+            Some(Some(pending)) => pending,
+            Some(None) => return Ok(CommitReply::Pending),
+            // Another commit of the reservation may have made the VM since the first look.
+            None => return Ok(self.made(vm).await?.unwrap_or(CommitReply::Expired)),
         };
         let mut row = *pending.row;
         let op = VmOp::Create {
