@@ -4,6 +4,7 @@
   "type": "object",
   "properties": {
     "size": {
+      "description": "In GiB. It can only grow, also while a VM uses the volume.",
       "type": "integer",
       "format": "uint64",
       "minimum": 0

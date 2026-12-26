@@ -210,6 +210,7 @@
         "abi.smbios",
         "identity.vmgenid",
         "disk.overlay",
+        "disk.grow",
         "boot.order",
         "cpu.models",
         "cpu.nested-off",
@@ -521,7 +522,7 @@
           "default": false
         },
         "size": {
-          "description": "Grows the image to this size, or sets the size of a blank disk.",
+          "description": "In GiB. A disk from an image is at least as large as that, and one from a volume as large as\nthe volume. It can only grow.",
           "type": [
             "integer",
             "null"

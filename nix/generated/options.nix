@@ -130,6 +130,7 @@ let
       "abi.smbios"
       "identity.vmgenid"
       "disk.overlay"
+      "disk.grow"
       "boot.order"
       "cpu.models"
       "cpu.nested-off"
@@ -584,7 +585,7 @@ let
         size = mkOption {
           type = nullOr ints.unsigned;
           default = null;
-          description = "Grows the image to this size, or sets the size of a blank disk.";
+          description = "In GiB. A disk from an image is at least as large as that, and one from a volume as large as\nthe volume. It can only grow.";
         };
         source = mkOption {
           type = types.DiskSource;
@@ -1446,6 +1447,7 @@ let
       options = {
         size = mkOption {
           type = ints.unsigned;
+          description = "In GiB. It can only grow, also while a VM uses the volume.";
         };
         storage = mkOption {
           type = types.Name;

@@ -940,6 +940,7 @@
           "abi.smbios",
           "identity.vmgenid",
           "disk.overlay",
+          "disk.grow",
           "boot.order",
           "cpu.models",
           "cpu.nested-off",
@@ -2017,7 +2018,7 @@
             "type": "boolean"
           },
           "size": {
-            "description": "Grows the image to this size, or sets the size of a blank disk.",
+            "description": "In GiB. A disk from an image is at least as large as that, and one from a volume as large as\nthe volume. It can only grow.",
             "format": "uint64",
             "minimum": 0,
             "type": [
@@ -2049,7 +2050,7 @@
             "type": "string"
           },
           "size": {
-            "description": "As large as its image, if the spec says nothing. Unknown until the image is on the node.",
+            "description": "Configured size in GiB, including the image minimum. Unknown until the image is on the node\nor while its overlay is read-only. A guest may see less until the next writable start.",
             "format": "uint64",
             "minimum": 0,
             "type": [
@@ -5778,6 +5779,19 @@
         ],
         "type": "object"
       },
+      "RenameVm": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "$ref": "#/components/schemas/Name",
+            "description": "Also the host name of the guest from its next start on, if it has cloud-init and\n`cloudInit.hostname` says nothing else."
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
       "ReservationId": {
         "format": "uuid",
         "type": "string"
@@ -7283,6 +7297,24 @@
         },
         "type": "object"
       },
+      "VmLog": {
+        "description": "The last output of a serial console, at most 1 MiB.",
+        "properties": {
+          "incarnation": {
+            "$ref": "#/components/schemas/Incarnation",
+            "description": "The run of the VM that it comes from."
+          },
+          "text": {
+            "description": "As the guest wrote it, with everything that is meant for a terminal. What is no UTF-8 is\nreplaced.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "incarnation",
+          "text"
+        ],
+        "type": "object"
+      },
       "VmPhase": {
         "anyOf": [
           {
@@ -7672,6 +7704,7 @@
         "additionalProperties": false,
         "properties": {
           "size": {
+            "description": "In GiB. It can only grow, also while a VM uses the volume.",
             "format": "uint64",
             "minimum": 0,
             "type": "integer"
@@ -14018,6 +14051,66 @@
         "x-berth-target": "vm"
       }
     },
+    "/v1/vms/{vm}/log": {
+      "get": {
+        "operationId": "vm.log",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "vm",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/VmRef"
+            }
+          },
+          {
+            "description": "The run before, such as the one that ended when the node started the VM again.",
+            "in": "query",
+            "name": "previous",
+            "schema": {
+              "default": false,
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "project",
+            "schema": {
+              "default": null,
+              "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VmLog"
+                }
+              }
+            },
+            "description": "The result"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "summary": "Read what the serial console has shown, also of a VM that is stopped",
+        "tags": [
+          "vm"
+        ],
+        "x-berth-auth": "principal",
+        "x-berth-guest": "granted",
+        "x-berth-privilege": "vm.console",
+        "x-berth-runs-on": "host",
+        "x-berth-target": "vm"
+      }
+    },
     "/v1/vms/{vm}/record": {
       "get": {
         "operationId": "vm.locate",
@@ -14067,6 +14160,79 @@
         "x-berth-privilege": "vm.read",
         "x-berth-runs-on": "any",
         "x-berth-target": "vm"
+      }
+    },
+    "/v1/vms/{vm}/rename": {
+      "post": {
+        "operationId": "vm.rename",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "vm",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/VmRef"
+            }
+          },
+          {
+            "in": "query",
+            "name": "project",
+            "schema": {
+              "default": null,
+              "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "description": "Whoever manages the object, such as `tofu`. `nix` is the configuration of the node on whose socket the request comes, and `nix@<id>` that of another one.",
+            "in": "header",
+            "name": "berth-manager",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RenameVm"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VmSpecResource"
+                }
+              }
+            },
+            "description": "The result"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "summary": "Give a VM another name",
+        "tags": [
+          "vm"
+        ],
+        "x-berth-auth": "principal",
+        "x-berth-guest": "never",
+        "x-berth-privilege": "vm.configure",
+        "x-berth-runs-on": "host",
+        "x-berth-target": "vm",
+        "x-berth-uses": [
+          "vm.read",
+          "vm.create"
+        ]
       }
     },
     "/v1/vms/{vm}/reset": {
