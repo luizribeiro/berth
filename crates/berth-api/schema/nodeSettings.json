@@ -7,6 +7,7 @@
     "capacity": {
       "$ref": "#/$defs/CapacityOverride",
       "default": {
+        "cpuOvercommit": null,
         "disk": null,
         "memory": null,
         "vcpus": null
@@ -70,10 +71,21 @@
       ]
     },
     "CapacityOverride": {
-      "description": "Offers less than the machine has. Absent fields are detected.",
+      "description": "What the VMs on the node may have together. A change stops no VM: those that are there keep what\nthey have, and new ones wait until there is room.",
       "type": "object",
       "properties": {
+        "cpuOvercommit": {
+          "description": "How many vCPUs there are for each CPU thread of the node: 1 to 16, with at most two decimals,\nand 4 when absent. With more than 1 the VMs share the CPUs when all of them are busy. A single\nVM never gets more vCPUs than the node has threads.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "default": null,
+          "maximum": 16,
+          "minimum": 1
+        },
         "disk": {
+          "description": "Less than the size of the storage pool `default`. That is all when absent.",
           "type": [
             "integer",
             "null"
@@ -83,6 +95,7 @@
           "minimum": 0
         },
         "memory": {
+          "description": "Less than what the node has for VMs. That is all when absent.",
           "type": [
             "integer",
             "null"
@@ -92,6 +105,7 @@
           "minimum": 0
         },
         "vcpus": {
+          "description": "Less than what `cpuOvercommit` gives. That is all when absent.",
           "type": [
             "integer",
             "null"

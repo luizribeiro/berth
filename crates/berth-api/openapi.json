@@ -943,6 +943,7 @@
           "cpu.models",
           "cpu.nested-off",
           "cpu.nested",
+          "cpu.weight",
           "stop.acpi",
           "lifecycle.pause",
           "lifecycle.reset",
@@ -970,6 +971,7 @@
           },
           "vcpus": {
             "default": 0,
+            "description": "More than the CPU threads of the node if it gives them out more than once.",
             "format": "uint32",
             "minimum": 0,
             "type": "integer"
@@ -979,10 +981,21 @@
       },
       "CapacityOverride": {
         "additionalProperties": false,
-        "description": "Offers less than the machine has. Absent fields are detected.",
+        "description": "What the VMs on the node may have together. A change stops no VM: those that are there keep what\nthey have, and new ones wait until there is room.",
         "properties": {
+          "cpuOvercommit": {
+            "default": null,
+            "description": "How many vCPUs there are for each CPU thread of the node: 1 to 16, with at most two decimals,\nand 4 when absent. With more than 1 the VMs share the CPUs when all of them are busy. A single\nVM never gets more vCPUs than the node has threads.",
+            "maximum": 16,
+            "minimum": 1,
+            "type": [
+              "number",
+              "null"
+            ]
+          },
           "disk": {
             "default": null,
+            "description": "Less than the size of the storage pool `default`. That is all when absent.",
             "format": "uint64",
             "minimum": 0,
             "type": [
@@ -992,6 +1005,7 @@
           },
           "memory": {
             "default": null,
+            "description": "Less than what the node has for VMs. That is all when absent.",
             "format": "uint64",
             "minimum": 0,
             "type": [
@@ -1001,6 +1015,7 @@
           },
           "vcpus": {
             "default": null,
+            "description": "Less than what `cpuOvercommit` gives. That is all when absent.",
             "format": "uint32",
             "minimum": 0,
             "type": [
@@ -1101,6 +1116,14 @@
           "totalVcpus": {
             "default": 0,
             "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "vmCpuWeight": {
+            "default": 100,
+            "description": "How much of busy CPUs a child may have beside others. 100 is what every VM has.",
+            "format": "uint16",
+            "maximum": 65535,
             "minimum": 0,
             "type": "integer"
           },
@@ -1371,6 +1394,16 @@
               "integer",
               "null"
             ]
+          },
+          "weight": {
+            "description": "How much of the CPUs the VM gets beside the others on its node when they are all busy. One with\n200 gets twice as much as one with 100, which is what a VM has when absent. An idle CPU is for\nwhoever wants it, whatever its weight is. A change counts at once.",
+            "format": "uint16",
+            "maximum": 10000,
+            "minimum": 1,
+            "type": [
+              "integer",
+              "null"
+            ]
           }
         },
         "type": "object"
@@ -1583,6 +1616,7 @@
               "totalDisk": 0,
               "totalMemory": 0,
               "totalVcpus": 0,
+              "vmCpuWeight": 100,
               "vmDisk": 0,
               "vmMemory": 0,
               "vmVcpus": 0
@@ -1603,6 +1637,13 @@
         "additionalProperties": false,
         "description": "What a new VM would consume, compared with a grant's ceilings field by field.\n\nHome nodes sign it for nodes of other versions. A field that comes later is left out while it\nasks for nothing, so that those can go on reading what does not use it.",
         "properties": {
+          "cpuWeight": {
+            "description": "How much of busy CPUs the VM gets beside others.",
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 0,
+            "type": "integer"
+          },
           "delegate": {
             "anyOf": [
               {
@@ -2342,6 +2383,7 @@
               "totalDisk": 0,
               "totalMemory": 0,
               "totalVcpus": 0,
+              "vmCpuWeight": 100,
               "vmDisk": 0,
               "vmMemory": 0,
               "vmVcpus": 0
@@ -3153,6 +3195,26 @@
         "pattern": "^([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$",
         "type": "string"
       },
+      "Machine": {
+        "description": "What a node has once, however often it is given out.",
+        "properties": {
+          "cpuThreads": {
+            "default": 0,
+            "description": "Of its CPUs, as many as its system may use.",
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "memory": {
+            "default": 0,
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
       "MachineType": {
         "pattern": "^[a-z0-9._-]{1,64}$",
         "type": "string"
@@ -3394,6 +3456,7 @@
           "capacity": {
             "$ref": "#/components/schemas/CapacityOverride",
             "default": {
+              "cpuOvercommit": null,
               "disk": null,
               "memory": null,
               "vcpus": null
@@ -3529,7 +3592,8 @@
             "$ref": "#/components/schemas/Arch"
           },
           "capacity": {
-            "$ref": "#/components/schemas/Capacity"
+            "$ref": "#/components/schemas/Capacity",
+            "description": "What the VMs together may have. Those that are there keep what they have, also if it is more."
           },
           "cpu": {
             "anyOf": [
@@ -3585,6 +3649,18 @@
                 "type": "null"
               }
             ]
+          },
+          "machine": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Machine"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "What the node has itself. Nothing, as long as the node has not said it."
           },
           "offers": {
             "default": [],
@@ -6919,6 +6995,16 @@
         "additionalProperties": false,
         "description": "The most that one VM may have.",
         "properties": {
+          "cpuWeight": {
+            "description": "A VM that says nothing has 100, and less if this is less.",
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "diskGib": {
             "description": "For all disks of the VM together, volumes included.",
             "format": "uint64",

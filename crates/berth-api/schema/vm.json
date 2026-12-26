@@ -214,6 +214,7 @@
         "cpu.models",
         "cpu.nested-off",
         "cpu.nested",
+        "cpu.weight",
         "stop.acpi",
         "lifecycle.pause",
         "lifecycle.reset",
@@ -316,6 +317,14 @@
           "default": 0,
           "minimum": 0
         },
+        "vmCpuWeight": {
+          "description": "How much of busy CPUs a child may have beside others. 100 is what every VM has.",
+          "type": "integer",
+          "format": "uint16",
+          "default": 100,
+          "maximum": 65535,
+          "minimum": 0
+        },
         "vmDisk": {
           "type": "integer",
           "format": "uint64",
@@ -408,6 +417,16 @@
           "format": "uint16",
           "maximum": 65535,
           "minimum": 0
+        },
+        "weight": {
+          "description": "How much of the CPUs the VM gets beside the others on its node when they are all busy. One with\n200 gets twice as much as one with 100, which is what a VM has when absent. An idle CPU is for\nwhoever wants it, whatever its weight is. A change counts at once.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint16",
+          "maximum": 10000,
+          "minimum": 1
         }
       },
       "additionalProperties": false
@@ -433,6 +452,7 @@
             "totalDisk": 0,
             "totalMemory": 0,
             "totalVcpus": 0,
+            "vmCpuWeight": 100,
             "vmDisk": 0,
             "vmMemory": 0,
             "vmVcpus": 0

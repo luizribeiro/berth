@@ -111,6 +111,16 @@
       "description": "The most that one VM may have.",
       "type": "object",
       "properties": {
+        "cpuWeight": {
+          "description": "A VM that says nothing has 100, and less if this is less.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
         "diskGib": {
           "description": "For all disks of the VM together, volumes included.",
           "type": [

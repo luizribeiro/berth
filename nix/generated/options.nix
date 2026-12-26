@@ -12,6 +12,7 @@ let
     ints
     listOf
     nullOr
+    numbers
     optionDescriptionPhrase
     str
     strMatching
@@ -133,6 +134,7 @@ let
       "cpu.models"
       "cpu.nested-off"
       "cpu.nested"
+      "cpu.weight"
       "stop.acpi"
       "lifecycle.pause"
       "lifecycle.reset"
@@ -143,17 +145,25 @@ let
     ];
     CapacityOverride = submodule {
       options = {
+        cpuOvercommit = mkOption {
+          type = nullOr (numbers.between 1 16);
+          default = null;
+          description = "How many vCPUs there are for each CPU thread of the node: 1 to 16, with at most two decimals,\nand 4 when absent. With more than 1 the VMs share the CPUs when all of them are busy. A single\nVM never gets more vCPUs than the node has threads.";
+        };
         disk = mkOption {
           type = nullOr ints.unsigned;
           default = null;
+          description = "Less than the size of the storage pool `default`. That is all when absent.";
         };
         memory = mkOption {
           type = nullOr ints.unsigned;
           default = null;
+          description = "Less than what the node has for VMs. That is all when absent.";
         };
         vcpus = mkOption {
           type = nullOr (ints.between 0 4294967295);
           default = null;
+          description = "Less than what `cpuOvercommit` gives. That is all when absent.";
         };
       };
     };
@@ -221,6 +231,11 @@ let
           type = ints.between 0 4294967295;
           default = 0;
         };
+        vmCpuWeight = mkOption {
+          type = ints.between 0 65535;
+          default = 100;
+          description = "How much of busy CPUs a child may have beside others. 100 is what every VM has.";
+        };
         vmDisk = mkOption {
           type = ints.unsigned;
           default = 0;
@@ -273,6 +288,11 @@ let
           type = nullOr (ints.between 0 65535);
           default = null;
           description = "2 when absent.";
+        };
+        weight = mkOption {
+          type = nullOr (ints.between 1 10000);
+          default = null;
+          description = "How much of the CPUs the VM gets beside the others on its node when they are all busy. One with\n200 gets twice as much as one with 100, which is what a VM has when absent. An idle CPU is for\nwhoever wants it, whatever its weight is. A change counts at once.";
         };
       };
     };
@@ -739,7 +759,7 @@ let
         capacity = mkOption {
           type = types.CapacityOverride;
           default = { };
-          description = "Offers less than the machine has. Absent fields are detected.";
+          description = "What the VMs on the node may have together. A change stops no VM: those that are there keep what\nthey have, and new ones wait until there is room.";
         };
         defaults = mkOption {
           type = types.VmDefaults;
@@ -1210,6 +1230,11 @@ let
     };
     VmLimits = submodule {
       options = {
+        cpuWeight = mkOption {
+          type = nullOr (ints.between 0 65535);
+          default = null;
+          description = "A VM that says nothing has 100, and less if this is less.";
+        };
         diskGib = mkOption {
           type = nullOr ints.unsigned;
           default = null;
