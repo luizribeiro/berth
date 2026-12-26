@@ -385,8 +385,10 @@ impl World {
         let home = root.path().to_str().unwrap().to_owned();
         let env = ["HOME", "XDG_RUNTIME_DIR"].map(|name| (name.to_owned(), home.clone()));
         let paths = Paths::new(HostMode::User, None, &BTreeMap::from(env)).unwrap();
+        let clock = Arc::<TestClock>::default();
+        let of_host = clock.clone();
         let host = Arc::new(TestHost {
-            fake: FakeEffects::new(paths).unwrap(),
+            fake: (FakeEffects::new(paths).unwrap()).with_clock(move || of_host.now()),
             cut: Mutex::default(),
             hangs: Notify::new(),
             holds: Mutex::default(),
@@ -411,7 +413,7 @@ impl World {
             }),
             host,
             store: Store::in_memory().unwrap(),
-            clock: Arc::default(),
+            clock,
             workload: Arc::default(),
             config: NodeConfig::default(),
             key,

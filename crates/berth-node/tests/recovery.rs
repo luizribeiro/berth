@@ -463,7 +463,8 @@ async fn a_vm_that_stays_is_stopped_when_its_time_is_up() {
         let changed = node.patch(vm, change, WriteOptions::default()).await;
         changed.unwrap()
     };
-    lifetime(1).await;
+    lifetime(3600).await;
+    world.clock.pass(HOUR);
     let stopped = node.settled(vm, VmPhase::Stopped).await;
     let reason = stopped.status.last_stop.unwrap().reason;
     assert_eq!(reason, StopReason::Expired);

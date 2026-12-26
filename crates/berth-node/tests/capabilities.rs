@@ -181,8 +181,9 @@ async fn a_vm_is_never_cut_off_without_a_word() {
 
 #[tokio::test]
 async fn a_vm_whose_time_is_up_is_stopped_also_without_a_word() {
-    let (_world, node) = world_without([Cap::AcpiShutdown]).await;
-    let vm = id(&node.create("web", json!({ "ttlSeconds": 1 })).await);
+    let (world, node) = world_without([Cap::AcpiShutdown]).await;
+    let vm = id(&node.create("web", json!({ "ttlSeconds": 3600 })).await);
+    world.clock.pass(Millis(3_601_000));
     node.settled(vm, VmPhase::Stopped).await;
     let stopped = node.vm(vm).await.status.last_stop.unwrap();
     assert_eq!(stopped.reason, StopReason::Expired);

@@ -31,6 +31,7 @@ pub struct FakeEffects {
     state: Mutex<State>,
     proxies: mpsc::UnboundedSender<(VmId, UnixStream)>,
     accepted: tokio::sync::Mutex<mpsc::UnboundedReceiver<(VmId, UnixStream)>>,
+    clock: Box<dyn Fn() -> UnixMillis + Send + Sync>,
 }
 
 #[derive(Default)]
@@ -53,7 +54,15 @@ impl FakeEffects {
             state: Mutex::default(),
             proxies,
             accepted: tokio::sync::Mutex::new(accepted),
+            clock: Box::new(now),
         })
+    }
+
+    /// The host notes when a VM starts and ends by this clock, for a test that moves its own.
+    #[must_use]
+    pub fn with_clock(mut self, clock: impl Fn() -> UnixMillis + Send + Sync + 'static) -> Self {
+        self.clock = Box::new(clock);
+        self
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
@@ -115,7 +124,7 @@ impl FakeEffects {
             code,
             signal,
             oom: false,
-            at: now(),
+            at: (self.clock)(),
             stop,
         };
         write_exit(self.paths(), vm, &record)
@@ -138,7 +147,7 @@ impl FakeEffects {
                 unique[..8].copy_from_slice(&start.to_be_bytes());
                 prepare_runtime(self.paths(), vm)?;
                 let record = StartRecord {
-                    incarnation: Incarnation::new(now(), unique),
+                    incarnation: Incarnation::new((self.clock)(), unique),
                     generation: launch.generation,
                 };
                 write_start(self.paths(), vm, &record)
