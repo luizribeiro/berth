@@ -2,7 +2,7 @@ use std::{collections::BTreeMap, fmt, str::FromStr};
 
 use serde::{Deserialize, Serialize};
 
-use crate::ParseError;
+use crate::{ParseError, VmId};
 
 pub const DEFAULT_PROJECT: &str = "default";
 
@@ -100,12 +100,13 @@ fn is_label_value(text: &str) -> bool {
 }
 
 bounded_string!(
-    /// An RFC 1123 label.
+    /// An RFC 1123 label that nobody can mistake for an ID, because most commands take either.
     Name,
     "Name",
     "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
-    |text| is_dns_label(text, 63),
-    "must be 1 to 63 characters from a-z, 0-9 and '-', without a leading or trailing '-'"
+    |text| is_dns_label(text, 63) && text.parse::<VmId>().is_err(),
+    "must be 1 to 63 characters from a-z, 0-9 and '-', without a leading or trailing '-', and \
+     must not look like an ID"
 );
 bounded_string!(
     /// Short enough that socket paths built from it stay under the 108 byte limit.

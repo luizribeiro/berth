@@ -125,6 +125,16 @@ fn references_prefer_the_id_over_the_name() {
     assert!("../etc".parse::<VmRef>().is_err());
 }
 
+/// Or whoever may create a VM decides which one a command with that ID acts on.
+#[test]
+fn no_name_looks_like_an_id() {
+    let id = vm_id().to_string();
+    for text in [&id, &id.replace('-', "")] {
+        assert!(text.parse::<Name>().is_err(), "{text}");
+        assert_eq!(text.parse(), Ok(VmRef::Id(vm_id())));
+    }
+}
+
 #[test]
 fn every_device_name_makes_a_valid_slot() {
     let longest: Name = "a".repeat(63).parse().unwrap();
