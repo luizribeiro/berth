@@ -11,7 +11,8 @@ use std::{
 
 use berth_api::HostConfigView;
 use berth_auth::PublicKey;
-use berth_types::Name;
+use berth_spec::validate_limits;
+use berth_types::{Name, SettingLimits};
 use serde::{Deserialize, de::DeserializeOwned};
 
 /// In bytes. Longer files are refused before they are parsed.
@@ -30,6 +31,9 @@ pub struct NodeConfig {
     pub local_admins: BTreeSet<u32>,
     /// Objects that this file declares may be written by the converger.
     pub manifest: Option<PathBuf>,
+    /// For every VM on this node, whatever the fleet allows. Whoever owns the machine has the last
+    /// word about it, so no API changes them.
+    pub limits: SettingLimits,
     pub fleet: FleetConfig,
 }
 
@@ -98,14 +102,14 @@ pub enum ConfigError {
     #[error("line {line}: {message}")]
     Syntax { line: usize, message: String },
     #[error("{field}: {message}")]
-    Invalid {
-        field: &'static str,
-        message: &'static str,
-    },
+    Invalid { field: String, message: String },
 }
 
-const fn invalid(field: &'static str, message: &'static str) -> ConfigError {
-    ConfigError::Invalid { field, message }
+fn invalid(field: &str, message: &str) -> ConfigError {
+    ConfigError::Invalid {
+        field: field.to_owned(),
+        message: message.to_owned(),
+    }
 }
 
 impl NodeConfig {
@@ -129,6 +133,7 @@ impl NodeConfig {
             storage_roots: self.storage_roots.iter().map(text).collect(),
             local_admins: self.local_admins.clone(),
             manifest: self.manifest.as_ref().map(text),
+            limits: self.limits.clone(),
             fleet_admins: self.fleet.admins.keys().cloned().collect(),
             join_token_file: self.fleet.join_token_file.as_ref().map(text),
             host_hints: self.fleet.host_hints.clone(),
@@ -147,6 +152,11 @@ impl NodeConfig {
         }
         if !self.fleet.admins.is_empty() && self.fleet.join_token_file.is_some() {
             return Err(invalid("fleet", ONE_WAY));
+        }
+        if let Err(errors) = validate_limits(&self.limits)
+            && let Some(error) = errors.first()
+        {
+            return Err(invalid(&format!("limits.{}", error.path), &error.message));
         }
         Ok(())
     }
@@ -242,6 +252,12 @@ mod tests {
             manifest = "/etc/berth/manifest.json"
             listen.iroh = "0.0.0.0:7845"
 
+            [limits.vm]
+            vcpus = 8
+            memoryMib = 16384
+            diskGib = 200
+            ttlSeconds = 86400
+
             [fleet.admins.alice]
             authority = "{AUTHORITY}"
             devices.laptop = "{LAPTOP}"
@@ -267,6 +283,9 @@ mod tests {
                 "storageRoots": ["/srv/vms"],
                 "localAdmins": [1000],
                 "manifest": "/etc/berth/manifest.json",
+                "limits": { "vm": {
+                    "vcpus": 8, "memoryMib": 16384, "diskGib": 200, "ttlSeconds": 86400,
+                } },
                 "fleetAdmins": ["alice"],
                 "joinTokenFile": null,
                 "hostHints": { "relay.example.net": ["192.0.2.1", "2001:db8::1"] },
@@ -311,6 +330,17 @@ mod tests {
             assert!(error(manifest).starts_with("manifest: "), "{bad}");
         }
         assert!(NodeConfig::parse("storageRoots = [\"/\", \"/srv/vms\"]").is_ok());
+    }
+
+    /// A limit that the node cannot keep would be a promise.
+    #[test]
+    fn a_limit_that_makes_no_sense_or_is_unknown_is_refused() {
+        let message = error(NodeConfig::parse("limits.vm.memoryMib = 8"));
+        assert!(message.starts_with("limits.vm.memoryMib: "), "{message}");
+        for unknown in ["limits.vm.gpus = 1", "limits.vms = 4"] {
+            let message = error(NodeConfig::parse(unknown));
+            assert!(message.contains("unknown field"), "{message}");
+        }
     }
 
     #[test]

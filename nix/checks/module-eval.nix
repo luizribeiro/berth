@@ -26,15 +26,15 @@ let
     boot.isContainer = true;
     services.berth.enable = true;
   };
-  system =
+  configOf =
     module:
     (nixosSystem {
       modules = [
         minimal
         module
       ];
-    }).config.system.build.toplevel;
-  works = module: (builtins.tryEval (system module).drvPath).success;
+    }).config;
+  works = module: (builtins.tryEval (configOf module).system.build.toplevel.drvPath).success;
   withSettings = lib.mapAttrs (_: settings: { services.berth = settings; });
   withUsers = count: {
     users.users = lib.genAttrs' (lib.range 1 count) (
@@ -65,6 +65,7 @@ let
         subject.user = "ana";
         role = "admin";
       };
+      "a limit under which there is no VM".node.limits.vm.memoryMib = 64;
       "a private key".tokens.bot.spec = {
         owner = "ana";
         publicKey = "-----BEGIN PRIVATE KEY-----";
@@ -114,10 +115,14 @@ lib.throwIfNot (wrong == [ ]) (lib.concatStringsSep "\n" wrong) (
       ];
       inherit (consumer.packages.x86_64-linux) vm;
       schemas = ../../crates/berth-api/schema;
+      limited =
+        (configOf { services.berth.node.limits.vm.memoryMib = 4096; })
+        .environment.etc."berth/node.toml".source;
     }
     ''
       check-jsonschema --schemafile $schemas/manifest.json $manifests
       check-jsonschema --schemafile $schemas/vm.json $vm
+      grep --quiet "memoryMib = 4096" $limited
       echo $evaluated > $out
     ''
 )

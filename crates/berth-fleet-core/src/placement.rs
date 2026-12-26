@@ -5,9 +5,12 @@ use std::{
 
 use berth_caps::{Needs, Offer};
 use berth_spec::{
-    CompleteSpec, DiskSource, FieldError, ImageRef, PlacementSpec, PlacementTarget, Strategy,
+    CompleteSpec, DiskSource, FieldError, ImageRef, Level, PlacementSpec, PlacementTarget,
+    Strategy, VmSize, over_limit,
 };
-use berth_types::{Arch, GiB, ImageFormat, MiB, Millis, Name, NodeId, Sha256};
+use berth_types::{
+    Arch, GiB, ImageFormat, MiB, Millis, Name, NodeId, Origins, SettingOrigin, Sha256, VmLimits,
+};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -50,6 +53,28 @@ pub struct Requirements {
     pub images: BTreeSet<ImageRef>,
     /// Disk needed in each storage pool.
     pub storage: BTreeMap<Name, GiB>,
+    /// What counts against the limits of the node. A disk that nobody knows the size of here counts
+    /// as nothing, and the node compares it.
+    pub size: VmSize,
+}
+
+impl Requirements {
+    /// Each node cuts a default to its own limits, so only what somebody chose can be too much.
+    #[must_use]
+    pub fn with_defaults(self, origins: &Origins) -> Self {
+        let size = self.size.chosen(origins);
+        Self { size, ..self }
+    }
+
+    /// What the VM takes on a node with these limits. Only a default gets smaller there, because more
+    /// than that is refused.
+    fn within(&self, limits: &VmLimits) -> Self {
+        let mut own = self.clone();
+        let Capacity { vcpus, memory, .. } = &mut own.capacity;
+        *vcpus = (limits.vcpus).map_or(*vcpus, |most| (*vcpus).min(most.into()));
+        *memory = (limits.memory_mib).map_or(*memory, |most| (*memory).min(most));
+        own
+    }
 }
 
 /// `images` has the facts of every image that the spec names. The size of a disk on an image that
@@ -76,8 +101,10 @@ pub fn requirements(spec: &CompleteSpec, images: &BTreeMap<ImageRef, ImageFacts>
         *sum = sum.saturating_add(size.unwrap_or_default());
     }
 
+    let named = storage.values().copied().fold(GiB(0), GiB::saturating_add);
     Requirements {
         needs,
+        size: VmSize::of(spec, Some(named)),
         capacity: Capacity {
             vcpus: spec.vcpus().into(),
             memory: spec.memory(),
@@ -132,7 +159,8 @@ pub struct RejectedNode {
     pub node: NodeId,
     pub name: Name,
     pub reasons: Vec<String>,
-    /// Those of the reasons that no time changes: what the backend or the host cannot do.
+    /// Those of the reasons that no time changes: what the backend or the host cannot do, and what
+    /// the limits of the node do not allow.
     #[serde(default)]
     pub unsupported: Vec<FieldError>,
     /// The VM may not go there, whatever the node can do.
@@ -218,12 +246,16 @@ pub fn decide(
             .collect();
         match &candidate.facts {
             Ok(facts) => {
+                let requirements = &requirements.within(&facts.limits.vm);
                 reasons.extend(shortages(requirements, facts));
+                let limits = Level::new(SettingOrigin::Node, None, Some(&facts.limits));
+                let over = over_limit(&requirements.size, &[limits]);
                 match facts.best_offer(&requirements.needs) {
                     Some((offer, refused)) => {
                         if unsupported.is_empty() {
                             unsupported.extend(refused.0.into_iter().map(FieldError::from));
                         }
+                        unsupported.extend(over);
                         if reasons.is_empty() && unsupported.is_empty() {
                             let scored =
                                 score(requirements, placement, candidate, facts, offer, record);
@@ -384,6 +416,7 @@ fn score(
 #[cfg(test)]
 mod tests {
     use berth_caps::Cap;
+    use berth_spec::{Asker, code, resolve};
     use proptest::{
         prelude::{Just, any, prop, prop_assert, prop_assert_eq, prop_oneof, proptest},
         strategy::Strategy as Generator,
@@ -603,6 +636,56 @@ mod tests {
             ..candidate(ATTIC)
         });
         assert_eq!(exact.chosen[0].headroom, 0);
+    }
+
+    /// Only so many nodes are asked, so those that would refuse must not come first.
+    #[test]
+    fn a_node_gets_no_vm_beyond_its_own_limits() {
+        let lab = lab();
+        let decide_with = |asked: serde_json::Value, limits: serde_json::Value, free: u64| {
+            let asked = serde_json::from_value(asked).unwrap();
+            let completed = resolve(&asked, Asker::Person, &[]).unwrap();
+            let needs = requirements(&completed.spec, &BTreeMap::new());
+            let mut strict = candidate(ATTIC);
+            let facts = strict.facts.as_mut().unwrap();
+            facts.limits = serde_json::from_value(limits).unwrap();
+            facts.free.memory = MiB(free);
+            let candidates = [strict, candidate(CELLAR)];
+            let needs = needs.with_defaults(&completed.origins);
+            decide(&needs, &placement(json!({})), &candidates, lab.roster())
+        };
+        let decide = |asked, limits| decide_with(asked, limits, 8192);
+        let disk = json!({ "source": "blank", "size": 10 });
+        for (asked, limit, path) in [
+            (
+                json!({ "cpu": { "vcpus": 2 } }),
+                json!({ "vcpus": 1 }),
+                "cpu.vcpus",
+            ),
+            (
+                json!({ "memory": { "mib": 1024 } }),
+                json!({ "memoryMib": 512 }),
+                "memory.mib",
+            ),
+            (
+                json!({ "disks": { "root": disk, "data": disk } }),
+                json!({ "diskGib": 19 }),
+                "disks",
+            ),
+            (json!({}), json!({ "ttlSeconds": 60 }), "ttlSeconds"),
+        ] {
+            let decision = decide(asked, json!({ "vm": limit }));
+            assert_eq!(chosen(&decision), ["cellar"], "{path}");
+            let reason = &decision.rejected[0].unsupported[0];
+            assert_eq!((&*reason.path, &*reason.code), (path, code::OVER_LIMIT));
+            assert!(reason.message.contains("limits of the node"), "{reason}");
+        }
+        // The node cuts what nobody asked for.
+        let little = json!({ "vm": { "vcpus": 1, "memoryMib": 128, "diskGib": 1 } });
+        assert_eq!(
+            chosen(&decide_with(json!({}), little, 128)),
+            ["attic", "cellar"]
+        );
     }
 
     #[test]

@@ -7,7 +7,7 @@ use berth_service::settings;
 use berth_spec::{
     FieldError, Level, VmSize, code, grown_over_limit, limits_of, over_limit, strictest,
 };
-use berth_types::{GiB, Sha256, UnixMillis};
+use berth_types::{GiB, Sha256};
 
 use crate::{
     Node,
@@ -79,15 +79,24 @@ impl Node {
 
     /// Says that a VM has more than it could get today. It keeps that, also when it starts again.
     pub fn over_limit_now(&self, row: &VmRow) -> Result<Option<Condition>, Problem> {
-        let roster = self.deps.late.fleet()?.roster();
-        let levels = settings::levels_of(roster.policy(), &row.project);
-        let over = over_limit(&size_of(&row.definition, &BTreeMap::new()), &levels);
+        let here = settings::Here::now(&self.deps)?;
+        let size = size_of(&row.definition, &BTreeMap::new());
+        let over = over_limit(&size, &here.levels_of(&row.project));
         if over.is_empty() {
             return Ok(None);
         }
         let over: Vec<_> = over.iter().map(ToString::to_string).collect();
-        let settings = roster.policy().fleet_settings();
-        let since = settings.map_or(UnixMillis(0), |settings| settings.updated_at);
+        let policy = here.roster.policy();
+        // Nobody notes when the VM went over the limit. This is the latest that it can have been.
+        let since = match policy.fleet_settings() {
+            Some(fleet)
+                if !over_limit(&size, &settings::levels_of(policy, &row.project)).is_empty() =>
+            {
+                fleet.updated_at
+            }
+            // The file of the node was read then.
+            _ => self.platform.since,
+        };
         Ok(Some(Condition {
             kind: "overLimit".into(),
             ok: false,

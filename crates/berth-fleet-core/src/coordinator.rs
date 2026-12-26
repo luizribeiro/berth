@@ -585,6 +585,12 @@ mod tests {
                 capacity: vcpus(1),
                 images: [].into(),
                 storage: [].into(),
+                size: berth_spec::VmSize {
+                    vcpus: 1,
+                    memory: berth_types::MiB(0),
+                    disk: None,
+                    ttl_seconds: None,
+                },
             },
             placement: PlacementSpec::default(),
             near: None,

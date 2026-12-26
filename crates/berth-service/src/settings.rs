@@ -1,17 +1,20 @@
 //! What the spec of a VM means. Whoever decides about a VM asks here first, so that all of them
 //! decide about the same one.
 
-use berth_api::{Problem, Vm};
+use std::sync::Arc;
+
+use berth_api::{NodeSettings, Problem, Vm};
 use berth_auth::{
     AuthContext, Lease, OwnerChain, Policy, PolicyEntry, PolicyKind, Principal, Privilege,
     ProjectSpec, grant_of,
 };
+use berth_fleet_core::Roster;
 use berth_spec::{
     Asker, CompleteSpec, Completed, FieldError, Level, SpecChange, VmSpec, code, resolve, rewrite,
 };
 use berth_types::{Name, OnExpire, Reach, SettingOrigin, UniqueName};
 
-use crate::WriteOptions;
+use crate::{Deps, NodeConfig, WriteOptions};
 
 /// The spec of a new VM with everything that nobody said.
 pub fn complete(asked: &VmSpec, asker: Asker, levels: &[Level<'_>]) -> Result<Completed, Problem> {
@@ -36,9 +39,48 @@ pub fn complete_to_run(
     })
 }
 
-/// What counts for a new VM of the project that has the name now. The limits of a project are in the
-/// settings of the fleet, so whoever may change the project cannot lift them, and they stay when it
-/// is deleted and made again.
+/// Everything that counts for the VMs of this node, as of now.
+pub struct Here {
+    pub roster: Arc<Roster>,
+    settings: Arc<NodeSettings>,
+    config: Arc<NodeConfig>,
+}
+
+impl Here {
+    pub fn now(deps: &Deps) -> Result<Self, Problem> {
+        let fleet = deps.late.fleet()?;
+        Ok(Self {
+            roster: fleet.roster(),
+            settings: fleet.own_settings(),
+            config: deps.config.clone(),
+        })
+    }
+
+    /// For a new VM of the project that has the name now.
+    pub fn levels(&self, project: &Name) -> Vec<Level<'_>> {
+        self.with_own(levels(self.roster.policy(), project))
+    }
+
+    /// For a VM that is there.
+    pub fn levels_of(&self, made_in: &UniqueName) -> Vec<Level<'_>> {
+        self.with_own(levels_of(self.roster.policy(), made_in))
+    }
+
+    fn with_own<'a>(&'a self, mut levels: Vec<Level<'a>>) -> Vec<Level<'a>> {
+        let node = Level::new(
+            SettingOrigin::Node,
+            Some(&self.settings.defaults),
+            Some(&self.config.limits),
+        );
+        // The project is the first.
+        levels.insert(1, node);
+        levels
+    }
+}
+
+/// What the fleet says for a new VM of the project that has the name now, wherever it runs. The
+/// limits of a project are in the settings of the fleet, so whoever may change the project cannot
+/// lift them, and they stay when it is deleted and made again.
 pub fn levels<'a>(policy: &'a Policy, project: &Name) -> Vec<Level<'a>> {
     with_defaults(policy, project, policy.projects.get(project))
 }

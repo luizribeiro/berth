@@ -1,6 +1,6 @@
 //! What nobody may go beyond, whoever asks. All levels hold at once, so the strictest one counts.
 
-use berth_types::{GiB, MiB, SettingLimits, SettingOrigin, VmLimits, time_text};
+use berth_types::{GiB, MiB, Origins, SettingLimits, SettingOrigin, VmLimits, time_text};
 
 use crate::{CompleteSpec, FieldError, Issues, Level, MIN_MEMORY, code, path};
 
@@ -22,6 +22,30 @@ impl VmSize {
             memory: spec.memory(),
             disk,
             ttl_seconds: spec.ttl_seconds,
+        }
+    }
+
+    /// Without what the VM has from a default, except for its disks, which have none.
+    #[must_use]
+    pub fn chosen(self, origins: &Origins) -> Self {
+        let is_default = |path: &str| origins.contains_key(path);
+        Self {
+            vcpus: if is_default(path::VCPUS) {
+                0
+            } else {
+                self.vcpus
+            },
+            memory: if is_default(path::MEMORY) {
+                MiB(0)
+            } else {
+                self.memory
+            },
+            disk: self.disk,
+            ttl_seconds: if is_default(path::TTL_SECONDS) {
+                Some(0)
+            } else {
+                self.ttl_seconds
+            },
         }
     }
 }

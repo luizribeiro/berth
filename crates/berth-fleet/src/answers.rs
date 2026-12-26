@@ -224,7 +224,8 @@ impl FleetNode {
         let volumes = self.volumes(create).await?;
         let live = self.replica.now();
         let asker = settings::asker(caller.lease());
-        let levels = settings::levels(live.roster.policy(), &create.project);
+        let here = settings::Here::now(&self.deps)?;
+        let levels = here.levels(&create.project);
         let completed = settings::complete_to_run(&create.spec, asker, &levels)?;
         let needs = Needs::of(&Ask {
             create,

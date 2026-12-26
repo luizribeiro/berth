@@ -6,7 +6,7 @@ mod common;
 use berth_api::{Problem, ProblemCode, Vm};
 use berth_auth::{FleetSettings, PolicySpec, ProjectSpec};
 use berth_fleet_core::{Refusal, RefusalClass, ReserveReply};
-use berth_service::{PowerVerb, WriteOptions, testing::TestFleet};
+use berth_service::{NodeConfig, PowerVerb, WriteOptions, testing::TestFleet};
 use berth_spec::VmPhase;
 use berth_types::{Millis, SettingOrigin, Sha256, VmId};
 use serde_json::{Value, json};
@@ -219,6 +219,59 @@ async fn all_disks_of_a_vm_count_together() {
     let grow = json!({ "disks": { "data": null, "last": blank(2) } });
     let more = node.change(vm, grow).await;
     assert_eq!(paths(&more.unwrap_err()), ["disks"]);
+}
+
+/// Whoever owns the machine decides about it, and the fleet can only be stricter.
+#[tokio::test]
+async fn the_file_of_a_node_is_a_limit_for_the_whole_fleet() {
+    let mut world = World::new();
+    world.config = NodeConfig::parse("limits.vm = { vcpus = 1, memoryMib = 4096 }").unwrap();
+    let (node, fleet) = world.boot_in_fleet().await;
+    // The others hear of it, so that they need not ask this node in vain.
+    let advert = node.admission.advert().await.unwrap();
+    let facts = advert.peek_unverified().unwrap().facts().unwrap();
+    assert_eq!(facts.limits, world.config.limits);
+    let limits = json!({ "vm": { "vcpus": 4, "memoryMib": 512 } });
+    settings(&fleet, json!({ "limits": limits }));
+    let large = json!({ "cpu": { "vcpus": 2 }, "memory": { "mib": 1024 } });
+    let over = refused(&node, &in_project("default", &large)).await;
+    assert_eq!(
+        over[0].1,
+        "the limits of the node allow at most 1 for one VM"
+    );
+    assert_eq!(
+        over[1].1,
+        "the limits of the fleet allow at most 512 MiB for one VM"
+    );
+
+    let vm = node.made(in_project("default", &json!({}))).await;
+    let vm = node.vm(vm).await;
+    assert_eq!(vm.spec.cpu.vcpus, Some(1));
+    assert_eq!(vm.status.origins["cpu.vcpus"].cut_by.unwrap().key(), "node");
+    let more = node.change(id(&vm), json!({ "cpu": { "vcpus": 2 } })).await;
+    assert_eq!(paths(&more.unwrap_err()), ["cpu.vcpus"]);
+}
+
+#[tokio::test]
+async fn a_node_has_defaults_between_the_project_and_the_fleet() {
+    let world = World::new();
+    let (node, fleet) = world.boot_in_fleet().await;
+    let stop = |seconds: u32| json!({ "stop": { "gracefulTimeoutSeconds": seconds } });
+    settings(&fleet, json!({ "defaults": stop(300) }));
+    let of_node = json!({ "defaults": stop(200) });
+    fleet.set_settings(serde_json::from_value(of_node).unwrap());
+    let of_lab = json!({ "defaults": stop(100) });
+    let of_lab: ProjectSpec = serde_json::from_value(of_lab).unwrap();
+    fleet.put("lab", &PolicySpec::Project(of_lab));
+    for (project, seconds, from) in [
+        ("lab", 100, SettingOrigin::Project),
+        ("default", 200, SettingOrigin::Node),
+    ] {
+        let vm = node.made(in_project(project, &json!({}))).await;
+        let vm = node.vm(vm).await;
+        assert_eq!(vm.spec.stop.graceful_timeout_seconds, Some(seconds));
+        assert_eq!(vm.status.origins["stop.gracefulTimeoutSeconds"].from, from);
+    }
 }
 
 #[tokio::test]

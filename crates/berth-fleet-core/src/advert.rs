@@ -6,7 +6,7 @@ use std::{
 
 use berth_auth::{SignedPayload, lenient};
 use berth_caps::{CpuLabel, Needs, Offer, Rejections};
-use berth_types::{FleetId, GiB, Name, NodeId, Sha256, UnixMillis};
+use berth_types::{FleetId, GiB, Name, NodeId, SettingLimits, Sha256, UnixMillis};
 use serde::{Deserialize, Serialize, Serializer};
 
 use crate::Capacity;
@@ -98,6 +98,12 @@ pub struct AdvertFacts {
     /// One for each backend.
     #[serde(deserialize_with = "lenient::items")]
     pub offers: Vec<Offer>,
+    /// Those that the node itself sets. The others are in the policy, which everybody has.
+    #[serde(
+        deserialize_with = "lenient::or_default",
+        skip_serializing_if = "SettingLimits::is_empty"
+    )]
+    pub limits: SettingLimits,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -226,6 +232,7 @@ mod tests {
                 common_types: [CommonCpu::V2].into(),
                 aes: true,
             }),
+            limits: serde_json::from_value(json!({ "vm": { "vcpus": 4 } })).unwrap(),
             ..facts()
         };
         let mut later: Value = serde_json::from_slice(&known.to_json()).unwrap();
@@ -256,21 +263,28 @@ mod tests {
         }
         assert_eq!(read(later.to_string()).unwrap(), known);
 
-        // What only people read keeps no VM away.
+        // What only people read keeps no VM away, and the node keeps its limits by itself.
         for (field, value) in [
             ("cpu", json!("AMD Ryzen 9 9950X")),
             ("cpu", json!({ "commonTypes": [{ "x86": 5 }] })),
             ("cpu", json!(null)),
             ("virtualMachine", json!("kvm")),
+            ("limits", json!({ "vm": { "vcpus": "few" } })),
+            ("limits", json!(null)),
         ] {
             let mut later = later.clone();
             later[field] = value.clone();
             let mut facts = read(later.to_string()).unwrap();
-            if field == "cpu" {
-                assert_eq!(facts.cpu, None, "{value}");
-                facts.cpu = known.cpu.clone();
-            } else {
-                assert_eq!(facts.virtual_machine, None, "{value}");
+            match field {
+                "cpu" => {
+                    assert_eq!(facts.cpu, None, "{value}");
+                    facts.cpu = known.cpu.clone();
+                }
+                "limits" => {
+                    assert!(facts.limits.is_empty(), "{value}");
+                    facts.limits = known.limits.clone();
+                }
+                _ => assert_eq!(facts.virtual_machine, None, "{value}"),
             }
             assert_eq!(facts, known, "{field}: {value}");
         }

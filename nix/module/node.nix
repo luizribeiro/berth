@@ -81,6 +81,34 @@ in
         default = null;
         description = "The file with the objects that are declared in Nix.";
       };
+      limits.vm =
+        let
+          atLeast =
+            least:
+            types.addCheck types.ints.positive (most: most >= least)
+            // {
+              description = "integer of at least ${toString least}";
+            };
+          limit =
+            type: description:
+            mkOption {
+              type = types.nullOr type;
+              default = null;
+              inherit description;
+            };
+        in
+        {
+          vcpus = limit (types.ints.between 1 65535) ''
+            The most vCPUs that one VM on this node may have. The limits here hold for everybody, root
+            and administrators of the fleet included, and only this option changes them. The fleet can
+            be stricter, but not more generous. VMs that have more already keep it.
+          '';
+          memoryMib = limit (atLeast 128) "The most memory that one VM on this node may have, in MiB.";
+          diskGib = limit types.ints.positive "The most that all disks of one VM on this node may have together, in GiB.";
+          ttlSeconds = limit types.ints.positive ''
+            How long a VM may exist on this node, in seconds. A new VM without an end is refused then.
+          '';
+        };
       fleet = {
         admins = mkOption {
           type = types.attrsOf (

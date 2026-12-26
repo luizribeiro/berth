@@ -251,12 +251,11 @@ impl Call {
                 self.permit_found().await?
             } else {
                 let stored = settings::of_vm(&current)?;
-                let (roster, owner) = (self.roster()?, self.found()?.chain.as_ref());
-                let project = self
-                    .found()?
-                    .its_project()
-                    .ok_or_else(|| internal("a VM without a project"))?;
-                let levels = settings::levels_of(roster.policy(), &project);
+                let here = settings::Here::now(self.deps())?;
+                let found = self.found()?;
+                let project = found.its_project();
+                let project = project.ok_or_else(|| internal("a VM without a project"))?;
+                let (levels, owner) = (here.levels_of(&project), found.chain.as_ref());
                 let new = settings::changed(&stored, change, owner, &levels)?;
                 self.permit_change(&stored.spec, &new.spec, names_user_data(change))
                     .await?

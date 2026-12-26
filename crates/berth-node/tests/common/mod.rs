@@ -315,6 +315,8 @@ pub struct World {
     pub clock: Arc<TestClock>,
     pub storage: Arc<Storage>,
     pub workload: Arc<Workload>,
+    /// The file `node.toml`, for the next start of berthd.
+    pub config: NodeConfig,
     key: Arc<SoftwareKey>,
 }
 
@@ -364,6 +366,7 @@ impl World {
             store: Store::in_memory().unwrap(),
             clock: Arc::default(),
             workload: Arc::default(),
+            config: NodeConfig::default(),
             key,
         }
     }
@@ -379,7 +382,7 @@ impl World {
                 signer: self.key.clone(),
                 transport_key: berth_transport_iroh::endpoint_key(&[7; 32]),
             },
-            config: Arc::new(NodeConfig::default()),
+            config: Arc::new(self.config.clone()),
             backend: Backend::Fake,
             late: Late::default(),
         }

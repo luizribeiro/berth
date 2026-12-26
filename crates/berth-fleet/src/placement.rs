@@ -131,7 +131,7 @@ impl FleetNode {
         };
         let completed = self.completed(caller, spec, &request.project, is_made);
         let completed = completed.await?;
-        let requirements = requirements(&completed.spec, &images);
+        let requirements = requirements(&completed.spec, &images).with_defaults(&completed.origins);
         let placement = &completed.spec.placement;
         if let Some(holder) = &holder {
             self.check_holder(caller, holder, placement)?;
@@ -306,7 +306,7 @@ impl FleetNode {
         let is_made = self.has_made(vm, &request.project);
         let completed = self.completed(caller, &request.spec, &request.project, is_made);
         let completed = completed.await?;
-        let requirements = requirements(&completed.spec, &facts);
+        let requirements = requirements(&completed.spec, &facts).with_defaults(&completed.origins);
         let placement = completed.spec.placement.clone();
         let near = placement.prefer.near.as_ref();
         let near = self.near(caller, &request.project, near).await;

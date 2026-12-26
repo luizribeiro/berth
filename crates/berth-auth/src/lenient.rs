@@ -69,6 +69,17 @@ where
     Ok(T::deserialize(Value::deserialize(deserializer)?).ok())
 }
 
+/// For a value whose type refuses unknown fields: leaves those out, and all of it if the rest cannot
+/// be read either.
+pub fn or_default<'de, T, D>(deserializer: D) -> Result<T, D::Error>
+where
+    T: DeserializeOwned + JsonSchema + Default,
+    D: Deserializer<'de>,
+{
+    let read = read(Value::deserialize(deserializer)?);
+    Ok(read.map_or_else(|_| T::default(), |read| read.value))
+}
+
 /// Removes what the schema of `T` does not have, and names it.
 pub fn prune<T: JsonSchema>(mut value: Value) -> (Value, BTreeSet<String>) {
     let schema = SchemaGenerator::default().into_root_schema_for::<T>();

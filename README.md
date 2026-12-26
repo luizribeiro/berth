@@ -148,6 +148,8 @@ of its own:
     enable = true;
     # The ids of the users who may do everything with berth, besides root.
     node.localAdmins = [ 1000 ];
+    # The most that one VM may have here, whoever asks for it.
+    node.limits.vm.memoryMib = 16384;
   };
 }
 ```

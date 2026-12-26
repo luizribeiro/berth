@@ -8,7 +8,7 @@ use berth_auth::{
     UserSpec,
 };
 use berth_spec::{FieldError, Issues, VmSpec, code, validate_defaults};
-use berth_types::{GiB, Labels, MAX_SHUTDOWN_SECONDS, Name, OnExpire};
+use berth_types::{GiB, Labels, MAX_SHUTDOWN_SECONDS, Name, OnExpire, StopDefaults, VmDefaults};
 
 use crate::{
     CloneVm, CreateVm, ImageSpec, Manifest, ManifestImageSource, NodeSettings, NodeSpec, PatchVm,
@@ -166,6 +166,10 @@ validate! {
                 }
             }
         }
+        // What decides about rights, or about which node takes a VM, is settled before the VM has a
+        // node. The pattern names every field, so that nobody adds such a one here by accident.
+        let VmDefaults { stop: StopDefaults { graceful_timeout_seconds: _ } } = &settings.defaults;
+        prefixed(issues, "defaults", validate_defaults(&settings.defaults));
     }
 
     ProjectSpec: |project, issues| {
@@ -391,6 +395,17 @@ mod tests {
         assert_eq!(problems::<NodeSettings>(settings(1500)), NONE);
         let too_long = problems::<NodeSettings>(settings(1501));
         assert_eq!(too_long, ["shutdownTimeoutSeconds out_of_range"]);
+    }
+
+    #[test]
+    fn a_node_has_only_defaults_that_a_vm_can_have() {
+        let stop =
+            |seconds: u32| json!({ "defaults": { "stop": { "gracefulTimeoutSeconds": seconds } } });
+        assert_eq!(problems::<NodeSettings>(stop(3600)), NONE);
+        assert_eq!(
+            problems::<NodeSettings>(stop(3601)),
+            ["defaults.stop.gracefulTimeoutSeconds out_of_range"]
+        );
     }
 
     #[test]

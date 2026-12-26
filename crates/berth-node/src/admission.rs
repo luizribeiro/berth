@@ -384,16 +384,16 @@ impl Node {
             return Ok(ReserveReply::Refuse(refusal));
         };
         hear_of_project(&self.deps, &project.name).await?;
-        let (roster, now) = (self.deps.late.fleet()?.roster(), self.deps.clock.now());
+        let (here, now) = (settings::Here::now(&self.deps)?, self.deps.clock.now());
         let asker = settings::asker(lease.as_ref());
         // Once, so that the VM is the one that was compared with the lease.
-        let levels = settings::levels(roster.policy(), &project.name);
+        let levels = here.levels(&project.name);
         let completed = settings::complete_to_run(&create.spec, asker, &levels)?;
         if let Some(lease) = &lease {
             self.check_demand(lease, &create, &completed.spec).await?;
         }
-        let (wanted, policy) = (project.clone(), roster.clone());
-        let check = move |tx: &Tx<'_>| check_project(tx, policy.policy(), &wanted, now);
+        let (wanted, roster) = (project.clone(), here.roster.clone());
+        let check = move |tx: &Tx<'_>| check_project(tx, roster.policy(), &wanted, now);
         if let Err(error) = self.deps.store.read(check).await {
             return no_project(error).map(ReserveReply::Refuse);
         }
@@ -628,6 +628,7 @@ impl Admission for Handle {
                 cpu: Some(self.platform.cpu.clone()),
                 virtual_machine: self.platform.virtual_machine,
                 offers: vec![self.platform.offer.clone()],
+                limits: self.deps.config.limits.clone(),
             };
             NodeAdvert {
                 fleet,

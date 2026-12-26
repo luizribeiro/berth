@@ -6,7 +6,9 @@ use std::{
 use berth_auth::lenient;
 use berth_caps::{CpuLabel, Offer};
 use berth_fleet_core::Capacity;
-use berth_types::{Arch, GiB, MiB, Name, NodeId, Reach, Sha256, UnixMillis};
+use berth_types::{
+    Arch, GiB, MiB, Name, NodeId, Reach, SettingLimits, Sha256, UnixMillis, VmDefaults,
+};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -81,6 +83,9 @@ pub struct HostConfigView {
     /// Unix user ids.
     pub local_admins: BTreeSet<u32>,
     pub manifest: Option<String>,
+    /// For every VM on this node, whatever the fleet allows.
+    #[serde(default, deserialize_with = "crate::lenient::spec")]
+    pub limits: SettingLimits,
     pub fleet_admins: BTreeSet<Name>,
     pub join_token_file: Option<String>,
     #[schemars(with = "BTreeMap<String, Vec<String>>")]
@@ -157,6 +162,9 @@ pub struct NodeSettings {
     /// How long the VMs together may take to shut down when the node does, whatever each may take
     /// otherwise. At most 1500, and 600 when absent. Only for a node that runs as a system service.
     pub shutdown_timeout_seconds: Option<u32>,
+    /// For new VMs on this node, before those of the fleet and after those of the project.
+    #[serde(skip_serializing_if = "VmDefaults::is_empty")]
+    pub defaults: VmDefaults,
 }
 
 impl Default for NodeSettings {
@@ -166,6 +174,7 @@ impl Default for NodeSettings {
             relay: None,
             guest_api: true,
             shutdown_timeout_seconds: None,
+            defaults: VmDefaults::default(),
         }
     }
 }

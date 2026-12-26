@@ -240,8 +240,8 @@ impl Node {
         } else {
             row.manager = options.manager.clone().or(row.manager);
             row.labels = labels.unwrap_or(row.labels);
-            let (roster, before) = (self.deps.late.fleet()?.roster(), old.definition.completed());
-            let levels = settings::levels_of(roster.policy(), &old.project);
+            let (here, before) = (settings::Here::now(&self.deps)?, old.definition.completed());
+            let levels = here.levels_of(&old.project);
             let completed = settings::changed(&before, change, Some(&old.chain), &levels)?;
             if !completed.spec.same_credentials(old.spec()) {
                 permit.require_also(Privilege::VmCredentials)?;
@@ -573,9 +573,9 @@ impl Node {
         // The rights were checked for this one, and not for another that has the name after the news.
         let project = project_named(self.deps.late.fleet()?.roster().policy(), project)?;
         hear_of_project(&self.deps, &project.name).await?;
-        let (roster, at) = (self.deps.late.fleet()?.roster(), self.deps.clock.now());
+        let (here, at) = (settings::Here::now(&self.deps)?, self.deps.clock.now());
         let definition = self.duplicate(&original.definition);
-        let levels = settings::levels(roster.policy(), &project.name);
+        let levels = here.levels(&project.name);
         let mut over = self.over_limit(None, &definition, &levels).await?;
         for field in over.iter_mut().filter(|field| field.path == "ttlSeconds") {
             // The request has no such field.
@@ -624,7 +624,7 @@ impl Node {
             let mut original = current.ok_or(StoreError::Stale)?.record;
             original.lock = lock;
             tx.put(&original, Expect::Version(stored.version))?;
-            store_new(tx, &roster, at, &row, &for_store)
+            store_new(tx, &here.roster, at, &row, &for_store)
         });
         if let Err(error) = stored.await {
             self.state().ledger.release(&vm);
