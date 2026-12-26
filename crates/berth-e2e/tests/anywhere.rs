@@ -1,9 +1,11 @@
 //! A laptop that has the CLI and nothing else uses a fleet through its relay.
-//! fixtures: debian-cloud-image
+//! fixtures: guest-image
 #![allow(clippy::unwrap_used)]
 
 use std::{
+    ffi::OsString,
     io,
+    path::Path,
     pin::Pin,
     process::{Output, Stdio},
     sync::{Arc, Mutex},
@@ -40,6 +42,8 @@ impl Laptop {
             .args(args)
             .env_clear()
             .env("HOME", self.0.home())
+            // `berth vm ssh` runs the ssh of the machine.
+            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
             .kill_on_drop(true);
         command
     }
@@ -117,15 +121,32 @@ async fn a_laptop_runs_a_vm_through_the_relay() {
     let who = laptop.ok(&["whoami"]).await;
     assert!(who.contains("alice"), "{who}");
 
-    let image = fixture("debian-cloud-image");
+    let image = fixture("guest-image");
     let image = image.to_str().unwrap();
-    let args = ["image", "import", "debian", image, "--format", "qcow2"];
+    let args = ["image", "import", "nixos", image, "--format", "qcow2"];
     laptop.ok(&args).await;
-    let args = ["vm", "create", "web", "--image", "debian"];
+    let key = laptop.0.home().join("id");
+    let made = Command::new("ssh-keygen")
+        .args(["-q", "-t", "ed25519", "-N", "", "-f"])
+        .arg(&key)
+        .status();
+    assert!(made.await.unwrap().success());
+    let public = key.with_extension("pub");
+    let public = public.to_str().unwrap();
+    let args = [
+        "vm",
+        "create",
+        "web",
+        "--image",
+        "nixos",
+        "--ssh-key",
+        public,
+    ];
     let size = ["--cpus", "1", "--memory", "1G"];
     let vm: Vm = laptop.read(&[&args[..], &size].concat()).await;
     assert_eq!(vm.status.phase, VmPhase::Running);
     console_shows(&laptop, "web", "login:").await;
+    ssh(&laptop, &key, "web").await;
 
     let stopped: Vm = laptop.read(&["vm", "stop", "web"]).await;
     assert_eq!(stopped.status.phase, VmPhase::Stopped);
@@ -174,6 +195,36 @@ async fn console_shows(laptop: &Laptop, vm: &str, text: &str) {
     };
     timeout(BOOT, found).await.unwrap();
     console.kill().await.unwrap();
+}
+
+async fn ssh(laptop: &Laptop, key: &Path, vm: &str) {
+    let mut identity = OsString::from("--ssh-arg=-i");
+    identity.push(key);
+    let identity = identity.to_str().unwrap();
+    let args = [
+        "vm",
+        "ssh",
+        vm,
+        identity,
+        // Whatever HOME says, ssh would read the configuration of whoever runs this test.
+        "--ssh-arg=-F/dev/null",
+        "--ssh-arg=-oBatchMode=yes",
+        "--",
+        "echo",
+        "it",
+        "works",
+    ];
+    let deadline = Instant::now() + BOOT;
+    loop {
+        let output = laptop.run(&args).await;
+        if output.status.success() {
+            assert_eq!(output.stdout, b"it works\n");
+            return;
+        }
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(Instant::now() < deadline, "ssh never worked: {stderr}");
+        sleep(Duration::from_secs(2)).await;
+    }
 }
 
 #[tokio::test]
