@@ -20,6 +20,9 @@ use crate::{
 
 const MAX_TEXT: usize = 1024;
 const MAX_URL: usize = 2048;
+/// Nobody on the way may see or change what is downloaded.
+const IMAGE: &[&str] = &["https"];
+const RELAY: &[&str] = &["https", "http"];
 const MAX_LABELS: usize = 64;
 const MAX_VOLUME: GiB = GiB(64 << 10);
 
@@ -47,12 +50,9 @@ fn text(issues: &mut Issues, path: &str, text: &str) {
     }
 }
 
-/// Only `http` and `https`, and no password in it, because URLs are shown to everybody who may read
-/// the object.
-fn url(issues: &mut Issues, path: &str, url: &str) {
-    let rest = ["https://", "http://"]
-        .iter()
-        .find_map(|scheme| url.strip_prefix(scheme));
+/// No password in it, because URLs are shown to everybody who may read the object.
+fn url(issues: &mut Issues, path: &str, url: &str, schemes: &[&str]) {
+    let rest = (schemes.iter()).find_map(|scheme| url.strip_prefix(scheme)?.strip_prefix("://"));
     let authority = rest.and_then(|rest| rest.split(['/', '?', '#']).next());
     let printable = url.bytes().all(|b| b.is_ascii_graphic());
     match authority {
@@ -60,7 +60,10 @@ fn url(issues: &mut Issues, path: &str, url: &str) {
             issues.add(path, code::INVALID, "must not contain a user or password");
         }
         Some(authority) if !authority.is_empty() && printable && url.len() <= MAX_URL => {}
-        _ => issues.add(path, code::INVALID, "must be an http or https URL"),
+        _ => {
+            let message = format!("must be a URL of {}", schemes.join(" or "));
+            issues.add(path, code::INVALID, message);
+        }
     }
 }
 
@@ -127,7 +130,7 @@ validate! {
 
     ImageSpec: |image, issues| {
         if let Some(address) = &image.url {
-            url(issues, "url", address);
+            url(issues, "url", address, IMAGE);
         }
     }
 
@@ -143,7 +146,7 @@ validate! {
         }
     }
 
-    RelaySpec: |relay, issues| { url(issues, "url", &relay.url); }
+    RelaySpec: |relay, issues| { url(issues, "url", &relay.url, RELAY); }
 
     NodeSpec: |_node, _issues| {}
 
@@ -157,7 +160,7 @@ validate! {
             issues.add("shutdownTimeoutSeconds", code::OUT_OF_RANGE, message);
         }
         if let Some(relay) = &settings.relay {
-            url(issues, "relay.url", &relay.url);
+            url(issues, "relay.url", &relay.url, RELAY);
             if let RelayTls::Files { cert, key } = &relay.tls {
                 absolute(issues, "relay.tls.files.cert", cert);
                 absolute(issues, "relay.tls.files.key", key);
@@ -271,7 +274,7 @@ validate! {
             let path = |field: &str| format!("images.{name}.{field}");
             match &image.source {
                 ManifestImageSource::Url(address) => {
-                    url(issues, &path("source.url"), address);
+                    url(issues, &path("source.url"), address, IMAGE);
                     if image.sha256.is_none() {
                         issues.add(path("sha256"), code::REQUIRED, "a download needs a digest");
                     }
@@ -372,14 +375,15 @@ mod tests {
     }
 
     #[test]
-    fn urls_are_http_without_credentials() {
+    fn urls_of_images_are_https_without_credentials() {
         let image = |url: &str| json!({ "url": url, "sha256": "0".repeat(64), "format": "raw" });
-        for good in ["https://example.net/x.img", "http://192.0.2.1:8080/a?b=c"] {
+        for good in ["https://example.net/x.img", "https://192.0.2.1:8080/a?b=c"] {
             assert_eq!(problems::<ImageSpec>(image(good)), NONE, "{good}");
         }
         for bad in [
             "",
             "file:///etc/shadow",
+            "http://example.net/x.img",
             "https://",
             "https:///x",
             "https://user:secret@example.net/x",

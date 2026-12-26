@@ -501,9 +501,13 @@ impl VmRow {
     pub fn time_is_over(&self) -> &'static str {
         // Without a lifetime of its own, a VM that is deleted at its end has the default one.
         match self.spec().on_expire() {
-            OnExpire::Stop => "the time of the VM is over; give it a longer ttlSeconds, or none",
+            OnExpire::Stop => {
+                "the time of the VM is over; `berth vm set` gives it more with --stop-after, or no \
+                 end with --keep (a longer ttlSeconds, or none)"
+            }
             OnExpire::Delete => {
-                "the time of the VM is over; give it a longer ttlSeconds, or set onExpire to stop"
+                "the time of the VM is over; `berth vm set` gives it more with --delete-after, or no \
+                 end with --keep (a longer ttlSeconds, or onExpire stop)"
             }
         }
     }

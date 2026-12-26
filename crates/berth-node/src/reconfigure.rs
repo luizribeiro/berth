@@ -462,7 +462,10 @@ impl Node {
                 && !old.disks.contains_key(name)
                 && (running.as_ref()).is_none_or(|running| running.disk(name, disk).is_none())
             {
-                let message = format!("name the content of {image} by its digest");
+                let message = format!(
+                    "a new disk names its image by the digest, sha256:…, which `berth image show \
+                     {image} -o json` prints"
+                );
                 let path = format!("disks.{name}.source");
                 return Err(unprocessable(path, code::REQUIRED, message));
             }
