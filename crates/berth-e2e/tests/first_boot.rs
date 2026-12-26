@@ -11,7 +11,7 @@ use std::{
 
 use berth_api::{AgentState, Vm};
 use berth_e2e::{Instance, fixture};
-use berth_types::VmId;
+use berth_types::{Mac, VmId};
 use tokio::time::sleep;
 
 use common::{fails, leaves_nothing, ok, read, start};
@@ -86,7 +86,64 @@ async fn gets_the_agent(image: &str, network: &str) {
 }
 
 async fn shown(node: &Instance) -> Vm {
-    read(node, &["vm", "show", "web"]).await
+    show(node, "web").await
+}
+
+async fn show(node: &Instance, vm: &str) -> Vm {
+    read(node, &["vm", "show", vm]).await
+}
+
+/// The settings of the network that cloud-init leaves in this image name the MAC address of the card,
+/// and it runs only once for each machine.
+#[tokio::test]
+#[ignore = "e2e"]
+async fn guest_debian_has_a_network_in_every_vm_with_its_disk() {
+    let node = with_image("debian").await;
+    let small = ["--memory", "1G", "--protected", "off"];
+    let create = async |vm: &str, disk: [&str; 2]| {
+        ok(&node, &[&["vm", "create", vm][..], &disk, &small].concat()).await;
+    };
+    create("web", ["--image", "debian"]).await;
+    let first = has_network(&node, "web").await;
+    ok(&node, &["vm", "delete", "web", "--keep-volumes"]).await;
+
+    create("next", ["--disk", "root=volume:web-root"]).await;
+    let next = has_network(&node, "next").await;
+    assert_eq!(next, first, "the system is the same machine");
+
+    ok(&node, &["vm", "stop", "next"]).await;
+    ok(&node, &["vm", "clone", "next", "copy"]).await;
+    ok(&node, &["vm", "start", "next"]).await;
+    ok(&node, &["vm", "start", "copy"]).await;
+    let (mac, key) = has_network(&node, "copy").await;
+    assert_ne!(mac, first.0);
+    assert_ne!(key, first.1);
+    assert_eq!(has_network(&node, "next").await, first);
+
+    for vm in ["next", "copy"] {
+        ok(&node, &["vm", "delete", vm, "--force"]).await;
+    }
+    ok(&node, &["volume", "delete", "web-root"]).await;
+    leaves_nothing(node).await;
+}
+
+/// The MAC address and the host key of the guest, once its network works.
+async fn has_network(node: &Instance, vm: &str) -> (Mac, String) {
+    let key = "/etc/ssh/ssh_host_ed25519_key.pub";
+    let key = ok(node, &["vm", "exec", vm, "cat", key]).await;
+    let deadline = Instant::now() + Duration::from_secs(120);
+    loop {
+        let shown = show(node, vm).await;
+        let [card] = &shown.status.nics[..] else {
+            panic!("{shown:?}");
+        };
+        let mut addresses = card.addresses.iter().flatten();
+        if addresses.any(|address| address.starts_with("10.0.2.")) {
+            return (card.mac, key);
+        }
+        assert!(Instant::now() < deadline, "{vm} has none: {card:?}");
+        sleep(Duration::from_secs(1)).await;
+    }
 }
 
 #[tokio::test]

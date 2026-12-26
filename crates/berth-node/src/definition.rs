@@ -404,7 +404,7 @@ impl Node {
     }
 
     /// What this node does about the guest agent of a new VM.
-    fn agent_for(&self, spec: &CompleteSpec, origins: &Origins, has: &Granted) -> AgentSetup {
+    pub fn agent_for(&self, spec: &CompleteSpec, origins: &Origins, has: &Granted) -> AgentSetup {
         let is_default = origins.contains_key("agent.install");
         if !spec.installs_agent() {
             AgentSetup::Off

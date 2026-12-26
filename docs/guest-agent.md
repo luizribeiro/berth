@@ -47,8 +47,8 @@ run from remembers nothing, for instance one that you filled by other means. `be
 tells the MAC address of each VM, and says if the guest has given its network card no
 address.
 
-A copy of such a VM is not set up anew either. It has a MAC address of its own, so with an
-image like Debian's it has no network, and both have the same host keys.
+A copy of such a VM is another machine than the original, like the copy of one that was made
+from an image: it has a MAC address of its own, and cloud-init sets it up as a new one.
 
 To make a VM without it, say `berth vm create --agent off`, or in its spec:
 

@@ -88,11 +88,11 @@ pub enum Command {
     /// The copy has its own addresses, serial numbers and host name. What its system wrote on its
     /// disks is the same, such as the machine id, passwords and tokens.
     ///
-    /// If the VM has settings for cloud-init, as one from an image has unless you gave a file, then
-    /// cloud-init runs in the copy as at the first boot. The images of most distributions make new
-    /// keys for the ssh server then, but Alpine keeps those of the original. The user that you named
-    /// with --user has no password again. A host name in your own user data is the same in the copy.
-    /// Without cloud-init the keys stay the same, and maybe the host name.
+    /// If the VM has settings for cloud-init, as one from an image has unless you gave a file, or was
+    /// made from a volume, then cloud-init runs in the copy as at the first boot. The images of most
+    /// distributions make new keys for the ssh server then, but Alpine keeps those of the original.
+    /// The user that you named with --user has no password again. A host name in your own user data
+    /// is the same in the copy. Without cloud-init the keys stay the same, and maybe the host name.
     Clone {
         #[command(flatten)]
         which: Which,

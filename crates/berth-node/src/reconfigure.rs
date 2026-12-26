@@ -31,7 +31,8 @@ use crate::{
     limits::PartOf,
     operations::{Change, PATIENCE, event, locked},
     records::{
-        Before, Definition, DiskRow, Made, RunningAs, VmRow, addresses, needs, recorded_hash,
+        AgentSetup, Before, Definition, DiskRow, Made, RunningAs, VmRow, addresses, needs,
+        recorded_hash,
     },
 };
 
@@ -690,8 +691,12 @@ impl Node {
         let mut row = row.ok_or_else(begun)?;
         row.labels = clone.labels;
         row.desired_power = DesiredPower::Stopped;
-        row.had_agent = original.had_agent;
-        row.agent_user = original.agent_user;
+        // Whatever its agent was, the copy gets one if it is set up and the original was not.
+        let is_same = row.definition.agent == original.definition.agent;
+        if is_same || row.definition.agent != AgentSetup::OnSeed {
+            row.had_agent = original.had_agent;
+            row.agent_user = original.agent_user;
+        }
         let op = VmOp::Clone {
             vm,
             source,
@@ -744,18 +749,26 @@ impl Node {
         // which it notices that it is a copy.
         let mut needs = needs(&spec, &disks);
         needs.keep_all(&original.has);
+        let has = Granted {
+            caps: needs.caps.into_keys().collect(),
+            unknown: needs.unknown.into_keys().collect(),
+        };
+        let agent = match original.agent {
+            // Nothing is left that would keep the agent out, because the copy is set up anew.
+            AgentSetup::OldSystem => self.agent_for(&spec, &origins, &has),
+            agent => agent,
+        };
+        let is_set_up =
+            original.seed.is_some() || spec.cloud_init.is_some() || agent == AgentSetup::OnSeed;
         Definition {
             generation: Generation(1),
             launch: Generation(1),
             identity: mint_copy(&original.identity, &spec, &mut rand::rng()),
-            has: Granted {
-                caps: needs.caps.into_keys().collect(),
-                unknown: needs.unknown.into_keys().collect(),
-            },
+            has,
             nvram: self.new_volume(),
             nvram_from: Some(original.nvram),
-            seed: original.seed.map(|_| self.new_volume()),
-            agent: original.agent,
+            seed: is_set_up.then(|| self.new_volume()),
+            agent,
             disks,
             forwards: Vec::new(),
             pins: original.pins.clone(),

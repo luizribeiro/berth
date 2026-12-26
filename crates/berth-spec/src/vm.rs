@@ -60,6 +60,11 @@ impl VmSpec {
         // guest take the name of the VM.
         if let Some(cloud_init) = &mut spec.cloud_init {
             cloud_init.hostname = None;
+        } else if self.has_old_system() {
+            // It was the same machine in this VM as before, and goes on with the settings that an
+            // earlier VM had from cloud-init. In the copy they belong to another machine: its keys, its
+            // name, and the address of its network card.
+            spec.cloud_init = Some(CloudInitSpec::default());
         }
         for nic in spec.nics.iter_mut().flat_map(BTreeMap::values_mut) {
             nic.mac = None;
@@ -436,6 +441,23 @@ mod tests {
         let cloud_init = clone.cloud_init.unwrap();
         assert_eq!(cloud_init.hostname, None);
         assert_eq!(cloud_init.user, spec.cloud_init.unwrap().user);
+    }
+
+    #[test]
+    fn the_copy_of_an_old_system_is_set_up_as_a_new_machine() {
+        let copied = |spec| {
+            let spec: VmSpec = serde_json::from_value(spec).unwrap();
+            spec.for_clone().cloud_init
+        };
+        let old = json!({ "root": { "source": { "volume": "old" } } });
+        let set_up = Some(CloudInitSpec::default());
+        assert_eq!(copied(json!({ "disks": old })), set_up);
+        let user = json!({ "user": "ops" });
+        let named = copied(json!({ "disks": old, "cloudInit": user }));
+        assert_eq!(named, serde_json::from_value(user).unwrap());
+        // It could answer the questions of an installer.
+        let blank = json!({ "root": { "source": "blank" }, "old": old["root"] });
+        assert_eq!(copied(json!({ "disks": blank })), None);
     }
 
     #[test]

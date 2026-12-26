@@ -316,6 +316,30 @@ async fn a_copy_has_the_agent_that_its_original_has() {
     }
 }
 
+/// The original is still the machine that it was, and the copy is another one.
+#[tokio::test]
+async fn a_copy_of_an_old_system_is_set_up_anew() {
+    let world = World::new();
+    world.host.has_guest_agent();
+    let node = world.boot().await;
+    let original = with_volume(&node, "kept", json!({})).await;
+    let vm = id(&original);
+    assert!(seeds(&world, vm).is_empty());
+    // It has no agent, and that is known from now on.
+    let _proxy = Proxy::serve(&world, vm).await;
+    world.host.ends_later(TOO_LONG);
+    node.power(vm, PowerVerb::Stop).await;
+    let permit = node.on_credentials("vm.clone", vm).await;
+    let copy = node.copy(&permit, vm, node.a_clone("copy")).await.unwrap();
+    assert_eq!(node.finished(&copy.operation).await.error, None);
+    let copy = node.power(id(&copy.vm), PowerVerb::Start).await;
+    assert_eq!(why(&copy).0, AgentState::Starting);
+    let seeds = seeds(&world, id(&copy));
+    assert_eq!(seeds.len(), 1);
+    assert_eq!(seeds[0]["agent"], "/agent");
+    assert_ne!(copy.status.nics[0].mac, original.status.nics[0].mac);
+}
+
 #[tokio::test]
 async fn a_project_can_say_no_to_the_agent() {
     let world = World::new();
