@@ -370,6 +370,12 @@ impl Admission for Fake {
     async fn commit(&self, reservation: Signed<Reservation>) -> Result<CommitReply, Problem> {
         let reservation = reservation.verify(&self.deps.node.signer.public())?;
         let mut state = self.state();
+        if let Some(guest) = state.vms.get(&reservation.vm) {
+            return Ok(CommitReply::Committed(guest.signed.clone()));
+        }
+        if state.deleted.contains(&reservation.vm) {
+            return Err(Problem::new(ProblemCode::AlreadyExists, "it is gone"));
+        }
         match state.held.remove(&reservation.vm) {
             Some((id, guest)) if id == reservation.id => {
                 let signed = guest.signed.clone();

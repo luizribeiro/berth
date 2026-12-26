@@ -424,10 +424,7 @@ impl FleetNode {
                 }
                 Fate::Placed(record) => return self.finish(&placing, record).await,
                 // A request creates only one VM.
-                Fate::Deleted => {
-                    let detail = format!("the VM {vm} was created before, and is gone since");
-                    return Err(Problem::new(ProblemCode::AlreadyExists, detail));
-                }
+                Fate::Deleted => return Err(deleted(vm)),
                 Fate::Gone => self.forget_commit(vm).await?,
                 Fate::Unknown(why) => return Err(unknown(&self.called(before.node), vm, &why)),
             }
@@ -478,6 +475,7 @@ impl FleetNode {
                 (code, refusal.reason)
             }
             PlacementOutcome::Conflict(_) => return Err(conflict()),
+            PlacementOutcome::Deleted(_) => return Err(deleted(vm)),
             PlacementOutcome::OutcomeUnknown(node) => {
                 return Err(unknown(&self.called(node), vm, "the answer was lost"));
             }
@@ -624,10 +622,9 @@ impl FleetNode {
                         failpoint!("place.after_reserve");
                         self.note_commit(placing.commit(node, CommitState::Sent, clock.now()))
                             .await?;
-                        asked.push(Box::pin(async move {
-                            CoordinatorIn::Commit(node, self.ask_commit(node, reservation).await)
-                        }));
+                        asked.push(Box::pin(self.ask_commit(node, reservation)));
                     }
+                    CoordinatorOut::NotMade(_) => self.forget_commit(vm).await?,
                     CoordinatorOut::Release(node, reservation) => {
                         // It lapses anyway, and this placement goes on without it.
                         if let Err(problem) = self.give_back(node, reservation, vm).await {
@@ -635,9 +632,6 @@ impl FleetNode {
                             tracing::warn!(%node, %vm, %detail, "cannot give a reservation back");
                         }
                     }
-                    CoordinatorOut::AskOutcome(node) => asked.push(Box::pin(async move {
-                        CoordinatorIn::Outcome(node, self.ask_outcome(node, vm).await)
-                    })),
                     CoordinatorOut::WakeAt(at) => wake_at = Some(at),
                     CoordinatorOut::Finished(outcome) => return Ok(outcome),
                 }
@@ -648,12 +642,6 @@ impl FleetNode {
                 Some(answer) = asked.next() => answer,
                 () = sleep(wait) => CoordinatorIn::Tick,
             };
-            // The node says that nothing was created, so the next one may be asked.
-            if let CoordinatorIn::Commit(_, Ok(CommitReply::Refuse(_) | CommitReply::Expired)) =
-                &input
-            {
-                self.forget_commit(vm).await?;
-            }
             todo = coordinator.step(clock.monotonic(), input);
         }
     }
@@ -718,40 +706,32 @@ impl FleetNode {
         }
     }
 
-    async fn ask_commit(
-        &self,
-        node: NodeId,
-        reservation: Signed<Reservation>,
-    ) -> Result<CommitReply, Lost> {
-        // Certain, and not a lost answer: a commit that fails stores nothing.
-        let refused = |class, reason| {
-            Ok(CommitReply::Refuse(Refusal {
-                class,
-                reason,
-                field: None,
-                unsupported: Vec::new(),
-            }))
-        };
+    async fn ask_commit(&self, node: NodeId, reservation: Signed<Reservation>) -> CoordinatorIn {
+        let is_deleted = |problem: &Problem| problem.code == ProblemCode::AlreadyExists;
+        let had_no_effect = |reason| CoordinatorIn::NoCommit(node, Lost(reason));
         if node == self.deps.node.id {
             let commit = async { self.deps.late.admission()?.commit(reservation).await };
-            return commit.await.or_else(|problem| {
-                let class = match problem.code {
-                    ProblemCode::AlreadyExists => RefusalClass::Invalid,
-                    _ => RefusalClass::Internal,
-                };
-                refused(class, problem.detail)
-            });
+            return match commit.await {
+                Ok(reply) => CoordinatorIn::Commit(node, Ok(reply)),
+                Err(problem) if is_deleted(&problem) => CoordinatorIn::Deleted(node),
+                // A commit that fails stores nothing.
+                Err(problem) => had_no_effect(problem.detail),
+            };
         }
-        let peer = self.peer(node)?;
+        let peer = match self.peer(node) {
+            Ok(peer) => peer,
+            Err(Lost(why)) => return had_no_effect(why),
+        };
         let ask = CommitRequest { reservation };
         let is_final = |reply: &_| !matches!(reply, CommitReply::Pending);
-        match (self
-            .peers
-            .call_until(&peer, &NODERPC_COMMIT, &NoPath {}, &ask, REPLY, is_final))
-        .await
-        {
-            Err(CallError::Unsent(why)) => refused(RefusalClass::Internal, why),
-            reply => Ok(reply?),
+        let reply =
+            (self.peers).call_until(&peer, &NODERPC_COMMIT, &NoPath {}, &ask, REPLY, is_final);
+        match reply.await {
+            Err(CallError::Unsent(why)) => had_no_effect(why),
+            Err(CallError::Refused(problem)) if is_deleted(&problem) => {
+                CoordinatorIn::Deleted(node)
+            }
+            reply => CoordinatorIn::Commit(node, reply.map_err(Lost::from)),
         }
     }
 
@@ -924,6 +904,11 @@ fn is_due(commit: &CommitRecord, now: UnixMillis) -> bool {
         CommitState::Placed => REMEMBERED,
     };
     commit.at.after(kept) < now
+}
+
+fn deleted(vm: VmId) -> Problem {
+    let detail = format!("the VM {vm} was created before, and is gone since");
+    Problem::new(ProblemCode::AlreadyExists, detail)
 }
 
 fn conflict() -> Problem {

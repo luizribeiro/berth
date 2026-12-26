@@ -20,8 +20,9 @@ pub const QUOTE_DEADLINE: Millis = Millis(800);
 pub const REPLY_DEADLINE: Millis = Millis(5_000);
 pub const RESERVATION_TTL: Millis = Millis(15_000);
 pub const MAX_ALTERNATES: usize = 3;
-const OUTCOME_ASKS: u32 = 3;
-const OUTCOME_INTERVAL: Millis = Millis(1_000);
+/// How often to look after a commit whose answer is overdue, and how long to wait in between.
+const COMMIT_LOOKS: u32 = 3;
+const COMMIT_INTERVAL: Millis = Millis(1_000);
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -56,6 +57,9 @@ pub struct ReserveRequest {
 }
 
 /// The clock starts at the node that issued it; other nodes only know the length.
+///
+/// The node keeps it in memory alone, and commits it at most once. So once the node says that there
+/// is nothing under this id, no commit of it that is still on its way can make a VM.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Reservation {
     pub fleet: FleetId,
@@ -88,9 +92,11 @@ pub enum ReserveReply {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum CommitReply {
+    /// Also to every later commit of the reservation, as long as the VM is there.
     Committed(Signed<VmRecord>),
+    /// Final, like `Expired`.
     Refuse(Refusal),
-    /// Nothing was made and nothing will be.
+    /// Nothing was made and nothing will be, whatever became of earlier commits.
     Expired,
     /// An earlier commit of the same reservation is not finished. The outcome will tell.
     Pending,
@@ -140,7 +146,11 @@ pub enum CoordinatorIn {
     Quote(NodeId, Result<QuoteReply, Lost>),
     Reserve(NodeId, Result<ReserveReply, Lost>),
     Commit(NodeId, Result<CommitReply, Lost>),
-    Outcome(NodeId, Result<OutcomeReply, Lost>),
+    /// The commit had no effect, for example because nothing got to the node. This says nothing
+    /// about an earlier one.
+    NoCommit(NodeId, Lost),
+    /// The node had made the VM after an earlier commit, and somebody has deleted it since.
+    Deleted(NodeId),
     /// The first one starts the placement.
     Tick,
 }
@@ -149,9 +159,11 @@ pub enum CoordinatorIn {
 pub enum CoordinatorOut {
     Quote(NodeId),
     Reserve(NodeId),
+    /// Comes again if the answer was lost. From the first one on, the node may have the VM.
     Commit(NodeId, Signed<Reservation>),
+    /// The node has no VM from these commits and will get none, so others may be asked.
+    NotMade(NodeId),
     Release(NodeId, ReservationId),
-    AskOutcome(NodeId),
     /// Send a `Tick` at this time. Replaces every earlier one.
     WakeAt(Millis),
     Finished(PlacementOutcome),
@@ -166,6 +178,8 @@ pub enum PlacementOutcome {
     Refused(NodeId, Refusal),
     /// Another VM on this node has the id or the name.
     Conflict(NodeId),
+    /// The VM was made on this node and is gone since. A request makes only one.
+    Deleted(NodeId),
     /// The answer to the commit was lost, so the VM may exist. Whoever repeats the create has to ask
     /// this node alone, or there could be two of it.
     OutcomeUnknown(NodeId),
@@ -195,13 +209,21 @@ enum Phase {
         offers: BTreeMap<NodeId, Option<Candidate>>,
     },
     Reserving(NodeId),
-    Committing(NodeId),
-    /// The commit was sent and no answer came. From here on no other node may be asked.
-    InDoubt {
-        node: NodeId,
-        asks: u32,
-    },
+    Committing(Committing),
     Done,
+}
+
+/// One commit is under way at a time. Otherwise one that never got to the node could look like the
+/// end of the matter while another one makes the VM.
+#[derive(Clone, Debug)]
+struct Committing {
+    node: NodeId,
+    reservation: Signed<Reservation>,
+    /// Whether nobody knows yet what became of the last one that was sent.
+    is_under_way: bool,
+    /// Whether an answer was lost. Then only the node can say that it has not made the VM.
+    in_doubt: bool,
+    looks: u32,
 }
 
 /// Quote, decide, reserve, commit, with fallback to the next best node. Sans-IO.
@@ -251,7 +273,11 @@ impl Coordinator {
             CoordinatorIn::Quote(node, reply) => self.quoted(now, node, reply),
             CoordinatorIn::Reserve(node, reply) => self.reserved(now, node, reply),
             CoordinatorIn::Commit(node, reply) => self.committed(now, node, reply),
-            CoordinatorIn::Outcome(node, reply) => self.outcome(node, reply),
+            CoordinatorIn::NoCommit(node, why) => self.not_committed(now, node, why),
+            CoordinatorIn::Deleted(node) if self.committing(node).is_some() => {
+                self.finish(PlacementOutcome::Deleted(node))
+            }
+            CoordinatorIn::Deleted(_) => Vec::new(),
         }
     }
 
@@ -272,9 +298,7 @@ impl Coordinator {
             }
             Phase::Quoting { .. } => self.choose(now),
             Phase::Reserving(node) => self.pass_over(now, node, "did not answer in time"),
-            Phase::Committing(node) => self.doubt(now, node, 1),
-            Phase::InDoubt { node, asks } if asks < OUTCOME_ASKS => self.doubt(now, node, asks + 1),
-            Phase::InDoubt { node, .. } => self.finish(PlacementOutcome::OutcomeUnknown(node)),
+            Phase::Committing(_) => self.look_after_commit(now),
         }
     }
 
@@ -398,7 +422,13 @@ impl Coordinator {
                     vec![CoordinatorOut::Release(node, reservation.id)]
                 }
                 Some(reservation) if reservation.body == self.ask.create => {
-                    self.phase = Phase::Committing(node);
+                    self.phase = Phase::Committing(Committing {
+                        node,
+                        reservation: signed.clone(),
+                        is_under_way: true,
+                        in_doubt: false,
+                        looks: 0,
+                    });
                     let wait = self.wait(now, REPLY_DEADLINE);
                     vec![CoordinatorOut::Commit(node, signed), wait]
                 }
@@ -420,43 +450,70 @@ impl Coordinator {
         node: NodeId,
         reply: Result<CommitReply, Lost>,
     ) -> Vec<CoordinatorOut> {
-        let in_doubt = match self.phase {
-            Phase::Committing(asked) if asked == node => false,
-            Phase::InDoubt { node: asked, .. } if asked == node => true,
-            _ => return Vec::new(),
-        };
+        if self.committing(node).is_none() {
+            return Vec::new();
+        }
         match reply {
             Ok(CommitReply::Committed(record)) if self.is_ours(node, &record) => {
                 self.placed(record)
             }
-            Ok(CommitReply::Refuse(refusal)) => self.refused(now, node, refusal),
-            Ok(CommitReply::Expired) => self.pass_over(now, node, "let the reservation expire"),
+            Ok(CommitReply::Refuse(refusal)) => not_made(node, self.refused(now, node, refusal)),
+            Ok(CommitReply::Expired) => not_made(
+                node,
+                self.pass_over(now, node, "let the reservation expire"),
+            ),
             // The node says that it took the VM, so a record that proves nothing is no refusal.
-            Ok(CommitReply::Committed(_) | CommitReply::Pending) | Err(_) if in_doubt => Vec::new(),
-            Ok(CommitReply::Committed(_) | CommitReply::Pending) | Err(_) => {
-                self.doubt(now, node, 1)
-            }
+            Ok(CommitReply::Committed(_) | CommitReply::Pending) | Err(_) => self.doubt(now, node),
         }
     }
 
-    fn doubt(&mut self, now: Millis, node: NodeId, asks: u32) -> Vec<CoordinatorOut> {
-        self.phase = Phase::InDoubt { node, asks };
-        vec![
-            CoordinatorOut::AskOutcome(node),
-            self.wait(now, OUTCOME_INTERVAL),
-        ]
+    fn not_committed(&mut self, now: Millis, node: NodeId, Lost(why): Lost) -> Vec<CoordinatorOut> {
+        match self.committing(node) {
+            Some(commit) if commit.in_doubt => {
+                commit.is_under_way = false;
+                Vec::new()
+            }
+            Some(_) => not_made(node, self.pass_over(now, node, &why)),
+            None => Vec::new(),
+        }
     }
 
-    /// Only a record settles the doubt. After any other answer the commit could still arrive.
-    fn outcome(&mut self, from: NodeId, reply: Result<OutcomeReply, Lost>) -> Vec<CoordinatorOut> {
-        match (&self.phase, reply) {
-            (Phase::InDoubt { node, .. }, Ok(OutcomeReply::Committed(record)))
-                if *node == from && self.is_ours(from, &record) =>
-            {
-                self.placed(record)
-            }
-            _ => Vec::new(),
+    fn committing(&mut self, node: NodeId) -> Option<&mut Committing> {
+        match &mut self.phase {
+            Phase::Committing(commit) if commit.node == node => Some(commit),
+            _ => None,
         }
+    }
+
+    /// Nobody knows what came of the commit but the node, which answers the same commit again
+    /// with what is true then. It may have been restarted since.
+    fn doubt(&mut self, now: Millis, node: NodeId) -> Vec<CoordinatorOut> {
+        let Some(commit) = self.committing(node) else {
+            return Vec::new();
+        };
+        commit.is_under_way = false;
+        if std::mem::replace(&mut commit.in_doubt, true) {
+            return Vec::new();
+        }
+        // So far it was only late, and from now on there is something to look after.
+        commit.looks = 0;
+        self.look_after_commit(now)
+    }
+
+    fn look_after_commit(&mut self, now: Millis) -> Vec<CoordinatorOut> {
+        let Phase::Committing(commit) = &mut self.phase else {
+            return Vec::new();
+        };
+        if commit.looks == COMMIT_LOOKS {
+            let node = commit.node;
+            return self.finish(PlacementOutcome::OutcomeUnknown(node));
+        }
+        commit.looks += 1;
+        let again = (!commit.is_under_way)
+            .then(|| CoordinatorOut::Commit(commit.node, commit.reservation.clone()));
+        commit.is_under_way = true;
+        let wait = self.wait(now, COMMIT_INTERVAL);
+        again.into_iter().chain([wait]).collect()
     }
 
     /// The node has the VM from an earlier attempt.
@@ -551,6 +608,10 @@ impl Coordinator {
     }
 }
 
+fn not_made(node: NodeId, then: Vec<CoordinatorOut>) -> Vec<CoordinatorOut> {
+    [vec![CoordinatorOut::NotMade(node)], then].concat()
+}
+
 /// What a node signs during a placement.
 trait Issued: SignedPayload {
     /// The fleet and the node that it is about, and the VM if it is about one.
@@ -577,6 +638,8 @@ impl Issued for VmRecord {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::LazyLock;
+
     use berth_caps::Needs;
     use proptest::prelude::*;
 
@@ -623,7 +686,9 @@ mod tests {
     }
 
     fn roster() -> Arc<Roster> {
-        Arc::new(Lab::new().roster().clone())
+        static ROSTER: LazyLock<Arc<Roster>> =
+            LazyLock::new(|| Arc::new(Lab::new().roster().clone()));
+        ROSTER.clone()
     }
 
     fn advert(on: u8, free: u32) -> NodeAdvert {
@@ -642,7 +707,7 @@ mod tests {
 
     fn reservation(on: u8) -> Reservation {
         Reservation {
-            fleet: Lab::new().fleet(),
+            fleet: roster().fleet_id(),
             id: ReservationId::new(NOW, [on; 10]),
             vm: vm(1),
             node: node(on),
@@ -872,13 +937,16 @@ mod tests {
             let refuse = Ok(ReserveReply::Refuse(refusal(class)));
             let out = coordinator.step(START, CoordinatorIn::Reserve(node(ATTIC), refuse));
             assert_eq!(asked(&out), [&next]);
-            let refuse = Ok(CommitReply::Refuse(refusal(class)));
-            let out = committing().step(START, CoordinatorIn::Commit(node(ATTIC), refuse));
-            assert_eq!(asked(&out), [&next]);
+            let not_made = CoordinatorOut::NotMade(node(ATTIC));
+            for reply in [
+                CoordinatorIn::Commit(node(ATTIC), Ok(CommitReply::Refuse(refusal(class)))),
+                CoordinatorIn::NoCommit(node(ATTIC), lost()),
+                CoordinatorIn::Commit(node(ATTIC), Ok(CommitReply::Expired)),
+            ] {
+                let out = committing().step(START, reply);
+                assert_eq!(asked(&out), [&not_made, &next]);
+            }
         }
-        let expired = CoordinatorIn::Commit(node(ATTIC), Ok(CommitReply::Expired));
-        let out = committing().step(START, expired);
-        assert_eq!(asked(&out), [&CoordinatorOut::Reserve(node(CELLAR))]);
 
         let mut coordinator = Coordinator::new(ask(1, &[ATTIC]), roster());
         coordinator.step(START, CoordinatorIn::Tick);
@@ -979,73 +1047,80 @@ mod tests {
         }
     }
 
+    fn commit(on: u8) -> CoordinatorOut {
+        CoordinatorOut::Commit(node(on), sign(on, &reservation(on)))
+    }
+
     #[test]
     fn after_a_lost_commit_no_other_node_is_asked() {
-        let forged = CommitReply::Committed(placed_on(CELLAR));
-        for reply in [Err(lost()), Ok(forged)] {
-            let mut coordinator = committing();
-            let mut out = coordinator.step(START, CoordinatorIn::Commit(node(ATTIC), reply));
-            let mut now = START;
-            for _ in 0..OUTCOME_ASKS {
-                assert_eq!(asked(&out), [&CoordinatorOut::AskOutcome(node(ATTIC))]);
-                for useless in [
-                    Err(lost()),
-                    Ok(OutcomeReply::Unknown),
-                    Ok(OutcomeReply::Reserved),
-                    Ok(OutcomeReply::Released),
-                    Ok(OutcomeReply::Committed(placed_on(CELLAR))),
-                ] {
-                    let input = CoordinatorIn::Outcome(node(ATTIC), useless);
-                    assert_eq!(coordinator.step(now, input), []);
+        let useless: [fn() -> CoordinatorIn; 4] = [
+            || CoordinatorIn::Commit(node(ATTIC), Err(lost())),
+            || CoordinatorIn::Commit(node(ATTIC), Ok(CommitReply::Pending)),
+            || CoordinatorIn::Commit(node(ATTIC), Ok(CommitReply::Committed(placed_on(CELLAR)))),
+            // The one before may have arrived all the same.
+            || CoordinatorIn::NoCommit(node(ATTIC), lost()),
+        ];
+        for first in &useless[..3] {
+            for later in &useless {
+                let mut coordinator = committing();
+                let mut out = coordinator.step(START, first());
+                let mut now = START;
+                for _ in 0..COMMIT_LOOKS {
+                    assert_eq!(asked(&out), [&commit(ATTIC)]);
+                    assert_eq!(coordinator.step(now, later()), []);
+                    now = now.saturating_add(COMMIT_INTERVAL);
+                    out = coordinator.step(now, CoordinatorIn::Tick);
                 }
-                now = now.saturating_add(OUTCOME_INTERVAL);
-                out = coordinator.step(now, CoordinatorIn::Tick);
+                let unknown = PlacementOutcome::OutcomeUnknown(node(ATTIC));
+                assert_eq!(*finished(&out), unknown);
             }
-            assert_eq!(
-                *finished(&out),
-                PlacementOutcome::OutcomeUnknown(node(ATTIC))
-            );
         }
     }
 
-    /// A repeated create must not move on while the node still stores the first one.
+    /// It could not tell a commit that never got to the node from the end of the matter.
     #[test]
-    fn a_commit_that_is_under_way_is_waited_for() {
-        let (mut coordinator, _) = quoted();
-        coordinator.step(START, reserved(ATTIC));
-        let pending = || CoordinatorIn::Commit(node(ATTIC), Ok(CommitReply::Pending));
-        let out = coordinator.step(START, pending());
-        assert_eq!(asked(&out), [&CoordinatorOut::AskOutcome(node(ATTIC))]);
-        assert_eq!(coordinator.step(START, pending()), []);
-        let outcome = OutcomeReply::Committed(placed_on(ATTIC));
-        let out = coordinator.step(START, CoordinatorIn::Outcome(node(ATTIC), Ok(outcome)));
-        assert!(matches!(
-            &out[..],
-            [CoordinatorOut::Finished(PlacementOutcome::Placed(..))]
-        ));
+    fn no_commit_is_sent_while_nobody_knows_what_became_of_the_last() {
+        let mut coordinator = committing();
+        let mut now = START.saturating_add(REPLY_DEADLINE);
+        for _ in 0..COMMIT_LOOKS {
+            let out = coordinator.step(now, CoordinatorIn::Tick);
+            assert!(asked(&out).is_empty(), "{out:?}");
+            now = now.saturating_add(COMMIT_INTERVAL);
+        }
+        let mut never_sent = coordinator.clone();
+        let out = coordinator.step(now, CoordinatorIn::Tick);
+        let unknown = PlacementOutcome::OutcomeUnknown(node(ATTIC));
+        assert_eq!(*finished(&out), unknown);
+
+        let out = never_sent.step(now, CoordinatorIn::NoCommit(node(ATTIC), lost()));
+        let next = CoordinatorOut::Reserve(node(CELLAR));
+        assert_eq!(asked(&out), [&CoordinatorOut::NotMade(node(ATTIC)), &next]);
     }
 
     #[test]
-    fn a_doubt_ends_with_the_record_or_with_the_late_answer() {
-        let in_doubt = || {
+    fn a_doubt_ends_with_what_the_node_says_to_the_same_commit() {
+        let answer = |reply| {
             let mut coordinator = committing();
-            let now = START.saturating_add(REPLY_DEADLINE);
-            let out = coordinator.step(now, CoordinatorIn::Tick);
-            assert_eq!(asked(&out), [&CoordinatorOut::AskOutcome(node(ATTIC))]);
-            coordinator
+            let out = coordinator.step(START, CoordinatorIn::Commit(node(ATTIC), Err(lost())));
+            assert_eq!(asked(&out), [&commit(ATTIC)]);
+            let other = CoordinatorIn::Commit(node(CELLAR), Ok(CommitReply::Expired));
+            assert_eq!(coordinator.step(START, other), []);
+            coordinator.step(START, reply)
         };
-        let record = || Ok(OutcomeReply::Committed(placed_on(ATTIC)));
-        let out = in_doubt().step(START, CoordinatorIn::Outcome(node(ATTIC), record()));
+        let to_commit = |reply| answer(CoordinatorIn::Commit(node(ATTIC), Ok(reply)));
+        let out = to_commit(CommitReply::Committed(placed_on(ATTIC)));
         assert!(matches!(finished(&out), PlacementOutcome::Placed(..)));
-        let other = in_doubt().step(START, CoordinatorIn::Outcome(node(CELLAR), record()));
-        assert_eq!(other, []);
-
-        let late = CommitReply::Committed(placed_on(ATTIC));
-        let out = in_doubt().step(START, CoordinatorIn::Commit(node(ATTIC), Ok(late)));
-        assert!(matches!(finished(&out), PlacementOutcome::Placed(..)));
-        let late = CommitReply::Refuse(refusal(RefusalClass::Busy));
-        let out = in_doubt().step(START, CoordinatorIn::Commit(node(ATTIC), Ok(late)));
-        assert_eq!(asked(&out), [&CoordinatorOut::Reserve(node(CELLAR))]);
+        for no in [
+            CommitReply::Expired,
+            CommitReply::Refuse(refusal(RefusalClass::Busy)),
+        ] {
+            let next = CoordinatorOut::Reserve(node(CELLAR));
+            let not_made = CoordinatorOut::NotMade(node(ATTIC));
+            assert_eq!(asked(&to_commit(no)), [&not_made, &next]);
+        }
+        let out = answer(CoordinatorIn::Deleted(node(ATTIC)));
+        assert_eq!(*finished(&out), PlacementOutcome::Deleted(node(ATTIC)));
+        assert_eq!(answer(CoordinatorIn::Deleted(node(CELLAR))), []);
     }
 
     #[test]
@@ -1084,68 +1159,134 @@ mod tests {
         assert_ne!(decision.rejected[0].name, name("home"));
     }
 
-    /// A node with room for a few VMs of one vCPU, which does what the protocol asks of it.
+    /// A node with room for a few VMs of one vCPU, which does what the protocol asks of it. What it
+    /// has reserved is only in its memory.
     #[derive(Debug)]
     struct Model {
         key: u8,
         room: usize,
-        reserved: BTreeMap<ReservationId, VmId>,
-        vms: BTreeMap<VmId, Signed<VmRecord>>,
+        is_off: bool,
+        reserved: BTreeMap<u8, ReservationId>,
+        /// Committed, and not on the disk yet.
+        storing: BTreeMap<u8, ReservationId>,
+        vms: BTreeMap<u8, Signed<VmRecord>>,
+        deleted: Vec<u8>,
+        /// Every VM that it ever made.
+        made: Vec<u8>,
         issued: u8,
     }
 
     impl Model {
+        fn new(key: u8, room: usize) -> Self {
+            Self {
+                key,
+                room,
+                is_off: false,
+                reserved: BTreeMap::new(),
+                storing: BTreeMap::new(),
+                vms: BTreeMap::new(),
+                deleted: Vec::new(),
+                made: Vec::new(),
+                issued: 0,
+            }
+        }
+
         fn free(&self) -> usize {
-            self.room - self.reserved.len() - self.vms.len()
+            self.room - self.reserved.len() - self.storing.len() - self.vms.len()
+        }
+
+        fn store_all(&mut self) {
+            for number in std::mem::take(&mut self.storing).into_keys() {
+                let record = vm_record(number, self.key, &format!("vm-{number}"));
+                self.vms.insert(number, sign(self.key, &record));
+                self.made.push(number);
+            }
+        }
+
+        fn dies(&mut self) {
+            self.is_off = true;
+            self.reserved.clear();
+            self.storing.clear();
+        }
+
+        fn delete(&mut self, number: u8) {
+            if self.vms.remove(&number).is_some() {
+                self.deleted.push(number);
+            }
+        }
+
+        fn has(&self, number: u8) -> bool {
+            self.vms.contains_key(&number) || self.storing.contains_key(&number)
         }
 
         fn answer(&mut self, number: u8, request: &CoordinatorOut) -> Option<CoordinatorIn> {
             let me = node(self.key);
-            let known = self.vms.get(&vm(number)).cloned();
+            let known = self.vms.get(&number).cloned();
             Some(match request {
                 CoordinatorOut::Quote(_) => match known {
                     Some(record) => CoordinatorIn::Quote(me, Ok(QuoteReply::Existing(record))),
                     None => offer(self.key, u32::try_from(self.free()).unwrap()),
                 },
                 CoordinatorOut::Reserve(_) => {
+                    let held = (self.reserved.get(&number)).or_else(|| self.storing.get(&number));
+                    let held = held.copied();
                     let reply = if let Some(record) = known {
                         ReserveReply::Existing(record)
-                    } else if self.free() == 0 {
+                    } else if self.deleted.contains(&number) {
+                        ReserveReply::Conflict
+                    } else if held.is_none() && self.free() == 0 {
                         ReserveReply::Refuse(refusal(RefusalClass::Capacity))
                     } else {
-                        self.issued += 1;
+                        let id = held.unwrap_or_else(|| {
+                            self.issued += 1;
+                            let id = ReservationId::new(NOW, [self.issued; 10]);
+                            self.reserved.insert(number, id);
+                            id
+                        });
                         let reservation = Reservation {
-                            id: ReservationId::new(NOW, [self.issued; 10]),
+                            id,
                             vm: vm(number),
                             ..reservation(self.key)
                         };
-                        self.reserved.insert(reservation.id, reservation.vm);
                         ReserveReply::Reserved(sign(self.key, &reservation))
                     };
                     CoordinatorIn::Reserve(me, Ok(reply))
                 }
                 CoordinatorOut::Commit(_, reservation) => {
                     let id = reservation.peek_unverified().unwrap().id;
-                    let reply = match self.reserved.remove(&id) {
-                        Some(vm) => {
-                            let called = format!("vm-{number}");
-                            let record = sign(self.key, &vm_record(number, self.key, &called));
-                            self.vms.insert(vm, record.clone());
-                            CommitReply::Committed(record)
-                        }
-                        None => CommitReply::Expired,
+                    let reply = if let Some(record) = known {
+                        CommitReply::Committed(record)
+                    } else if self.deleted.contains(&number) {
+                        return Some(CoordinatorIn::Deleted(me));
+                    } else if self.storing.get(&number) == Some(&id) {
+                        CommitReply::Pending
+                    } else if self.reserved.get(&number) == Some(&id) {
+                        self.reserved.remove(&number);
+                        self.storing.insert(number, id);
+                        return None;
+                    } else {
+                        CommitReply::Expired
                     };
                     CoordinatorIn::Commit(me, Ok(reply))
                 }
                 CoordinatorOut::Release(_, id) => {
-                    self.reserved.remove(id);
+                    self.reserved.retain(|_, held| held != id);
                     return None;
                 }
-                CoordinatorOut::AskOutcome(_) => {
-                    let reply = known.map_or(OutcomeReply::Unknown, OutcomeReply::Committed);
-                    CoordinatorIn::Outcome(me, Ok(reply))
-                }
-                CoordinatorOut::WakeAt(_) | CoordinatorOut::Finished(_) => return None,
+                _ => return None,
+            })
+        }
+
+        /// Waits until the VM of a commit is on the disk.
+        fn answer_in_full(
+            &mut self,
+            number: u8,
+            request: &CoordinatorOut,
+        ) -> Option<CoordinatorIn> {
+            self.answer(number, request).or_else(|| {
+                self.store_all();
+                let is_commit = matches!(request, CoordinatorOut::Commit(..));
+                is_commit.then(|| self.answer(number, request)).flatten()
             })
         }
     }
@@ -1155,9 +1296,8 @@ mod tests {
             CoordinatorOut::Quote(node)
             | CoordinatorOut::Reserve(node)
             | CoordinatorOut::Commit(node, _)
-            | CoordinatorOut::Release(node, _)
-            | CoordinatorOut::AskOutcome(node) => Some(*node),
-            CoordinatorOut::WakeAt(_) | CoordinatorOut::Finished(_) => None,
+            | CoordinatorOut::Release(node, _) => Some(*node),
+            _ => None,
         }
     }
 
@@ -1167,123 +1307,369 @@ mod tests {
             CoordinatorOut::Quote(node) => Some(CoordinatorIn::Quote(*node, Err(lost()))),
             CoordinatorOut::Reserve(node) => Some(CoordinatorIn::Reserve(*node, Err(lost()))),
             CoordinatorOut::Commit(node, _) => Some(CoordinatorIn::Commit(*node, Err(lost()))),
-            CoordinatorOut::AskOutcome(node) => Some(CoordinatorIn::Outcome(*node, Err(lost()))),
             _ => None,
         }
     }
 
-    enum Mail {
-        Request(usize, CoordinatorOut),
-        Reply(usize, CoordinatorIn),
+    fn unsent(request: &CoordinatorOut) -> Option<CoordinatorIn> {
+        match request {
+            CoordinatorOut::Commit(node, _) => Some(CoordinatorIn::NoCommit(*node, lost())),
+            other => no_answer(other),
+        }
     }
 
-    /// Lets coordinators place one VM each, with messages delayed, reordered and lost as `fate` says.
-    fn play(rooms: [usize; 2], callers: u8, fate: &[u8]) -> (Vec<Model>, Vec<PlacementOutcome>) {
-        let mut nodes: Vec<_> = [ATTIC, CELLAR]
-            .into_iter()
-            .zip(rooms)
-            .map(|(key, room)| Model {
-                key,
-                room,
-                reserved: BTreeMap::new(),
-                vms: BTreeMap::new(),
-                issued: 0,
-            })
-            .collect();
-        let roster = roster();
-        let mut coordinators: Vec<_> = (1..=callers)
-            .map(|n| Coordinator::new(ask(n, &[ATTIC, CELLAR]), roster.clone()))
-            .collect();
-        let mut wake = vec![Some(START); coordinators.len()];
-        let mut outcomes = vec![None; coordinators.len()];
-        let mut mail: Vec<Mail> = Vec::new();
-        let mut now = START;
-        let mut fate = fate.iter().copied();
-        for _ in 0..1_000 {
-            let roll = usize::from(fate.next().unwrap_or(0));
-            let timer = roll % 7 == 6 || mail.is_empty();
-            let (to, out) = if timer {
-                let Some((to, at)) = (wake.iter().enumerate())
-                    .filter_map(|(to, at)| at.map(|at| (to, at)))
-                    .min_by_key(|(_, at)| *at)
-                else {
-                    break;
+    /// Who asked, and for which of its creates.
+    type From = (usize, u32);
+
+    const NOBODY_WAITS: u32 = u32::MAX;
+
+    enum Mail {
+        Request(From, CoordinatorOut),
+        Reply(From, CoordinatorIn),
+    }
+
+    /// The numbers choose among the messages that are on their way, the nodes or the callers.
+    #[derive(Clone, Copy, Debug)]
+    enum Event {
+        Arrives(u8),
+        /// So does a request, and once more later: it was sent on two connections.
+        Twice(u8),
+        /// A request does not get there, and the caller may or may not know that.
+        Lost(u8),
+        Unsent(u8),
+        /// A request has its effect, and the answer does not get back.
+        Unanswered(u8),
+        /// So does a commit, but later: see [`Event::Stored`].
+        Slow(u8),
+        Stored(u8),
+        TimeIsUp,
+        /// Nobody hears of it, and requests wait until the node is back or until they are lost.
+        Dies(u8),
+        ComesBack(u8),
+        /// A request reaches the node, which dies of it and starts again at once.
+        DiesOf(u8),
+        Deletes(u8),
+        /// A caller that has an answer sends the same request again.
+        Repeats(u8),
+    }
+
+    fn events() -> impl Strategy<Value = Vec<Event>> {
+        let any = any::<u8>;
+        let event = prop_oneof![
+            8 => any().prop_map(Event::Arrives),
+            1 => any().prop_map(Event::Twice),
+            1 => any().prop_map(Event::Lost),
+            1 => any().prop_map(Event::Unsent),
+            2 => any().prop_map(Event::Unanswered),
+            2 => any().prop_map(Event::Slow),
+            1 => any().prop_map(Event::Stored),
+            3 => Just(Event::TimeIsUp),
+            1 => any().prop_map(Event::Dies),
+            2 => any().prop_map(Event::ComesBack),
+            1 => any().prop_map(Event::DiesOf),
+            2 => any().prop_map(Event::Deletes),
+            1 => any().prop_map(Event::Repeats),
+        ];
+        prop::collection::vec(event, 0..120)
+    }
+
+    struct Caller {
+        coordinator: Coordinator,
+        wake: Option<Millis>,
+        outcome: Option<PlacementOutcome>,
+        /// What it has stored about the node that may have its VM.
+        commit: Option<NodeId>,
+        creates: u32,
+    }
+
+    /// Callers that want one VM each, who number them from 1.
+    struct Play {
+        nodes: Vec<Model>,
+        callers: Vec<Caller>,
+        mail: Vec<Mail>,
+        now: Millis,
+    }
+
+    impl Play {
+        fn new(rooms: [usize; 2], callers: u8) -> Self {
+            let nodes = [ATTIC, CELLAR].into_iter().zip(rooms);
+            let callers = (1..=callers).map(|n| Caller {
+                coordinator: Coordinator::new(ask(n, &[ATTIC, CELLAR]), roster()),
+                wake: Some(START),
+                outcome: None,
+                commit: None,
+                creates: 0,
+            });
+            Self {
+                nodes: nodes.map(|(key, room)| Model::new(key, room)).collect(),
+                callers: callers.collect(),
+                mail: Vec::new(),
+                now: START,
+            }
+        }
+
+        fn run(rooms: [usize; 2], callers: u8, events: &[Event]) -> Self {
+            let mut play = Self::new(rooms, callers);
+            for event in events {
+                play.happens(*event);
+            }
+            play.end()
+        }
+
+        /// Nothing is lost but what some nodes have in memory when they die of a request, and every
+        /// answer comes in time. A node that dies whenever it hears of the VM would be another matter.
+        fn with_deaths(
+            rooms: [usize; 2],
+            callers: u8,
+            deaths: &[(u8, bool)],
+            mortal: &[u8],
+        ) -> Self {
+            let mut play = Self::new(rooms, callers);
+            let mut left = COMMIT_LOOKS;
+            for (at, dies) in deaths {
+                if play.mail.is_empty() {
+                    play.happens(Event::TimeIsUp);
+                    continue;
+                }
+                let to = match &play.mail[usize::from(*at) % play.mail.len()] {
+                    Mail::Request(_, request) => receiver(request),
+                    Mail::Reply(..) => None,
                 };
-                now = now.max(at);
-                (to, coordinators[to].step(now, CoordinatorIn::Tick))
-            } else {
-                let lost = roll % 5 == 4;
-                match mail.remove(roll % mail.len()) {
-                    Mail::Request(from, request) if lost => {
-                        mail.extend(no_answer(&request).map(|reply| Mail::Reply(from, reply)));
-                        continue;
+                let is_mortal = mortal.iter().any(|key| Some(node(*key)) == to);
+                if *dies && is_mortal && left > 0 {
+                    left -= 1;
+                    play.happens(Event::DiesOf(*at));
+                } else {
+                    play.happens(Event::Arrives(*at));
+                }
+            }
+            play.end()
+        }
+
+        /// Everything that is still on its way arrives, and at nodes that are on.
+        fn end(mut self) -> Self {
+            for at in [0, 1] {
+                self.happens(Event::ComesBack(at));
+                self.happens(Event::Stored(at));
+            }
+            for _ in 0..1_000 {
+                if !self.mail.is_empty() {
+                    self.happens(Event::Arrives(0));
+                } else if self.callers.iter().any(|caller| caller.wake.is_some()) {
+                    self.happens(Event::TimeIsUp);
+                } else {
+                    return self;
+                }
+            }
+            panic!("it does not end");
+        }
+
+        /// However it goes on, one request has made one VM at most, and whoever placed it knows where.
+        fn check(&self) {
+            for node in &self.nodes {
+                assert!(node.reserved.len() + node.storing.len() + node.vms.len() <= node.room);
+            }
+            for (n, caller) in (1..).zip(&self.callers) {
+                let made = self.nodes.iter().flat_map(|node| &node.made);
+                assert!(
+                    made.filter(|vm| **vm == n).count() <= 1,
+                    "{n} was made twice"
+                );
+                let mut here = self.nodes.iter().filter(|node| node.has(n));
+                assert!(here.all(|its| caller.commit == Some(node(its.key))));
+            }
+        }
+
+        fn happens(&mut self, event: Event) {
+            let nodes = self.nodes.len();
+            match event {
+                Event::TimeIsUp => {
+                    let callers = self.callers.iter().enumerate();
+                    let next = callers.filter_map(|(n, caller)| Some((caller.wake?, n)));
+                    if let Some((at, n)) = next.min() {
+                        self.now = self.now.max(at);
+                        self.step(n, CoordinatorIn::Tick);
                     }
-                    Mail::Request(from, request) => {
-                        let to = receiver(&request);
-                        let to = nodes.iter_mut().find(|n| Some(node(n.key)) == to).unwrap();
-                        let number = u8::try_from(from).unwrap() + 1;
-                        let reply = if roll % 11 == 10 {
-                            to.answer(number, &request);
-                            no_answer(&request)
-                        } else {
-                            to.answer(number, &request)
-                        };
-                        assert!(to.reserved.len() + to.vms.len() <= to.room);
-                        mail.extend(reply.map(|reply| Mail::Reply(from, reply)));
-                        continue;
+                }
+                Event::Stored(at) => self.nodes[usize::from(at) % nodes].store_all(),
+                Event::Dies(at) => self.nodes[usize::from(at) % nodes].dies(),
+                Event::ComesBack(at) => self.nodes[usize::from(at) % nodes].is_off = false,
+                Event::Deletes(n) => {
+                    let number = n % u8::try_from(self.callers.len()).unwrap() + 1;
+                    self.nodes.iter_mut().for_each(|node| node.delete(number));
+                }
+                Event::Repeats(n) => self.repeat(usize::from(n) % self.callers.len()),
+                Event::Arrives(at)
+                | Event::Twice(at)
+                | Event::Lost(at)
+                | Event::Unsent(at)
+                | Event::Unanswered(at)
+                | Event::Slow(at)
+                | Event::DiesOf(at) => {
+                    if !self.mail.is_empty() {
+                        let mail = self.mail.remove(usize::from(at) % self.mail.len());
+                        self.moves(mail, event);
                     }
-                    Mail::Reply(to, reply) => (to, coordinators[to].step(now, reply)),
+                }
+            }
+            self.check();
+        }
+
+        fn moves(&mut self, mail: Mail, event: Event) {
+            let (from, request) = match mail {
+                Mail::Request(from, request) => (from, request),
+                Mail::Reply((to, create), reply) => {
+                    // Nobody listens any more to what comes for an earlier one.
+                    if create == self.callers[to].creates {
+                        self.step(to, reply);
+                    }
+                    return;
                 }
             };
-            for out in out {
-                match out {
-                    CoordinatorOut::WakeAt(at) => wake[to] = Some(at),
-                    CoordinatorOut::Finished(outcome) => {
-                        assert!(outcomes[to].replace(outcome).is_none());
-                        wake[to] = None;
+            let to = receiver(&request).unwrap();
+            let to = self.nodes.iter_mut().find(|n| node(n.key) == to).unwrap();
+            let number = u8::try_from(from.0).unwrap() + 1;
+            let reply = match event {
+                Event::Lost(_) => no_answer(&request),
+                Event::Unsent(_) => unsent(&request),
+                _ if to.is_off => return self.mail.push(Mail::Request(from, request)),
+                Event::Slow(_) => (to.answer(number, &request)).or_else(|| no_answer(&request)),
+                Event::Unanswered(_) => {
+                    to.answer_in_full(number, &request);
+                    no_answer(&request)
+                }
+                Event::DiesOf(at) => {
+                    to.answer(number, &request);
+                    if at % 2 == 0 {
+                        to.store_all();
                     }
-                    request => mail.push(Mail::Request(to, request)),
+                    to.dies();
+                    to.is_off = false;
+                    no_answer(&request)
+                }
+                _ => to.answer_in_full(number, &request),
+            };
+            if matches!(event, Event::Twice(_)) {
+                self.mail
+                    .push(Mail::Request((from.0, NOBODY_WAITS), request));
+            }
+            self.mail
+                .extend(reply.map(|reply| Mail::Reply(from, reply)));
+        }
+
+        fn step(&mut self, to: usize, input: CoordinatorIn) {
+            let caller = &mut self.callers[to];
+            for out in caller.coordinator.step(self.now, input) {
+                match out {
+                    CoordinatorOut::WakeAt(at) => caller.wake = Some(at),
+                    CoordinatorOut::Finished(outcome) => {
+                        assert!(caller.outcome.replace(outcome).is_none());
+                        caller.wake = None;
+                    }
+                    CoordinatorOut::NotMade(node) => {
+                        assert_eq!(caller.commit.take(), Some(node));
+                    }
+                    request => {
+                        if let CoordinatorOut::Commit(node, _) = &request {
+                            caller.commit = Some(*node);
+                        }
+                        (self.mail).push(Mail::Request((to, caller.creates), request));
+                    }
                 }
             }
         }
-        (nodes, outcomes.into_iter().map(Option::unwrap).collect())
+
+        /// Whoever may have a VM already looks for that one first, and begins anew only once the
+        /// node has never made it and nothing is on its way there any more.
+        fn repeat(&mut self, n: usize) {
+            let number = u8::try_from(n).unwrap() + 1;
+            let is_its_commit = |mail: &Mail| match mail {
+                Mail::Request((from, _), CoordinatorOut::Commit(..)) => *from == n,
+                _ => false,
+            };
+            let caller = &mut self.callers[n];
+            if let Some(on) = caller.commit {
+                let its = self.nodes.iter().find(|its| node(its.key) == on).unwrap();
+                let is_known = its.has(number) || its.deleted.contains(&number);
+                let is_held = its.reserved.contains_key(&number);
+                if its.is_off || is_known || is_held || self.mail.iter().any(is_its_commit) {
+                    return;
+                }
+            }
+            if caller.outcome.is_some() {
+                *caller = Caller {
+                    coordinator: Coordinator::new(caller.coordinator.ask.clone(), roster()),
+                    wake: Some(self.now),
+                    outcome: None,
+                    commit: None,
+                    creates: caller.creates + 1,
+                };
+            }
+        }
+
+        fn made(&self, n: u8) -> Vec<NodeId> {
+            let nodes = self.nodes.iter().filter(|node| node.made.contains(&n));
+            nodes.map(|its| node(its.key)).collect()
+        }
+    }
+
+    #[test]
+    fn without_losses_every_vm_that_fits_is_placed() {
+        for rooms in (0..9).map(|n| [n / 3, n % 3]) {
+            let play = Play::run(rooms, 3, &[]);
+            let is_placed =
+                |caller: &&Caller| matches!(caller.outcome, Some(PlacementOutcome::Placed(..)));
+            let placed = play.callers.iter().filter(is_placed).count();
+            assert_eq!(placed, rooms.iter().sum::<usize>().min(3));
+            assert!(play.nodes.iter().all(|node| node.reserved.is_empty()));
+        }
     }
 
     proptest! {
-        #![proptest_config(ProptestConfig::with_cases(64))]
+        #![proptest_config(ProptestConfig::with_cases(256))]
 
         #[test]
         fn coordinators_never_overcommit_or_create_a_vm_twice(
             rooms in [0..3usize, 0..3usize],
-            fate in prop::collection::vec(any::<u8>(), 0..120),
+            callers in 1..3u8,
+            events in events(),
         ) {
-            let (nodes, outcomes) = play(rooms, 3, &fate);
-            for (n, outcome) in (1..).zip(outcomes) {
-                let holders: Vec<_> = (nodes.iter())
-                    .filter(|node| node.vms.contains_key(&vm(n)))
-                    .map(|holder| node(holder.key))
-                    .collect();
-                prop_assert!(holders.len() <= 1, "{holders:?}");
-                match outcome {
+            let play = Play::run(rooms, callers, &events);
+            for (n, caller) in (1..).zip(&play.callers) {
+                let made = play.made(n);
+                match caller.outcome.as_ref().unwrap() {
                     PlacementOutcome::Placed(record, decision) => {
                         let on = record.peek_unverified().unwrap().node;
-                        prop_assert_eq!(holders, [on]);
-                        prop_assert_eq!(decision.chosen[0].node, on);
+                        prop_assert_eq!(made, [on]);
+                        let chosen = decision.chosen.first();
+                        prop_assert!(chosen.is_none_or(|chosen| chosen.node == on));
                     }
                     PlacementOutcome::OutcomeUnknown(on) => {
-                        prop_assert!(holders.iter().all(|holder| *holder == on));
+                        prop_assert!(made.iter().all(|node| node == on));
                     }
-                    other => prop_assert!(holders.is_empty(), "{other:?}"),
+                    PlacementOutcome::Deleted(on) => prop_assert_eq!(made, [*on]),
+                    other => prop_assert!(made.is_empty(), "{other:?}"),
                 }
             }
         }
 
+        /// A node that is back knows whether it has the VM, so nobody is left with a riddle.
         #[test]
-        fn without_losses_every_vm_that_fits_is_placed(rooms in [0..3usize, 0..3usize]) {
-            let (nodes, outcomes) = play(rooms, 3, &[]);
-            let placed = outcomes.iter().filter(|o| matches!(o, PlacementOutcome::Placed(..)));
-            prop_assert_eq!(placed.count(), rooms.iter().sum::<usize>().min(3));
-            prop_assert!(nodes.iter().all(|node| node.reserved.is_empty()));
+        fn a_node_that_dies_and_comes_back_leaves_no_doubt(
+            rooms in [0..3usize, 0..3usize],
+            deaths in prop::collection::vec((any::<u8>(), any::<bool>()), 0..60),
+        ) {
+            let is_unknown = |caller: &Caller| {
+                matches!(caller.outcome, Some(PlacementOutcome::OutcomeUnknown(_)))
+            };
+            let play = Play::with_deaths(rooms, 3, &deaths, &[ATTIC, CELLAR]);
+            prop_assert!(!play.callers.iter().any(is_unknown));
+
+            // As long as one node stays on and has room, there is a VM.
+            let play = Play::with_deaths([3, 1], 1, &deaths, &[ATTIC]);
+            let outcome = play.callers[0].outcome.as_ref().unwrap();
+            prop_assert!(matches!(outcome, PlacementOutcome::Placed(..)), "{outcome:?}");
+            prop_assert_eq!(play.made(1).len(), 1);
         }
     }
 }

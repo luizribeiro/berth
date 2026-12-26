@@ -297,6 +297,10 @@ impl TestNode {
         hit
     }
 
+    pub fn is_off(&self) -> bool {
+        !self.has_power.load(Ordering::SeqCst)
+    }
+
     /// The services stay in memory and go on trying, which must reach nobody.
     pub fn power_off(&self) {
         self.has_power.store(false, Ordering::SeqCst);

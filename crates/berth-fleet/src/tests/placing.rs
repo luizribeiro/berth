@@ -557,6 +557,45 @@ async fn a_lost_commit_never_makes_two_vms() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_node_that_dies_of_a_commit_and_comes_back_leaves_no_riddle() {
+    let world = World::fleet(&["berth-1", "berth-2", "berth-3"]).await;
+    with_memory(&world, &[256, 1100, 65536]);
+    let dying = &world.nodes[2];
+    for (called, dies, on) in [("before", Dies::Before, 1), ("after", Dies::After, 2)] {
+        dying.die_at("/v1/node/commit", dies);
+        let comes_back = async {
+            eventually("the node dies", async || dying.is_off()).await;
+            // It was only in memory.
+            dying.fake.state().held.clear();
+            sleep(Duration::from_millis(500)).await;
+            dying.power_on();
+        };
+        let create = vm(called, 1024);
+        let (created, ()) = tokio::join!(world.create(0, &create), comes_back);
+        let on = world.nodes[on].id();
+        assert_eq!(place_of(&created.unwrap()), on);
+        assert_eq!(holders(&world, create.id.unwrap()), [on]);
+    }
+
+    dying.die_at("/v1/node/commit", Dies::After);
+    let create = vm("gone", 1024);
+    let id = create.id.unwrap();
+    let comes_back = async {
+        eventually("the node dies", async || dying.is_off()).await;
+        {
+            let mut state = dying.fake.state();
+            state.vms.remove(&id).unwrap();
+            state.deleted.insert(id);
+        }
+        dying.power_on();
+    };
+    let (gone, ()) = tokio::join!(world.create(0, &create), comes_back);
+    assert_eq!(gone.unwrap_err().code, ProblemCode::AlreadyExists);
+    let gone = world.create(0, &create).await.unwrap_err();
+    assert_eq!(gone.code, ProblemCode::AlreadyExists);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_slow_look_at_an_old_commit_does_not_undo_a_new_one() {
     let world = World::fleet(&["berth-1", "berth-2", "berth-3"]).await;
     with_memory(&world, &[256, 1100, 65536]);
