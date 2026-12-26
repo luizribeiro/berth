@@ -31,6 +31,7 @@ in
     ./os-status.nix
     ./seed.nix
     ./status.nix
+    ./system.nix
   ];
 
   options.berth.appliance = {
@@ -38,6 +39,12 @@ in
       type = lib.types.package;
       internal = true;
       description = "The package with `berth-os`, which the scripts of the system use.";
+    };
+    patience = lib.mkOption {
+      type = lib.types.str;
+      default = "10min";
+      internal = true;
+      description = "How long after its start a new system may still be on trial.";
     };
     stateDirectory = lib.mkOption {
       type = lib.types.path;

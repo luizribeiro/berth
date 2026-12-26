@@ -155,6 +155,13 @@ of its own:
 It can also declare VMs, networks, disks and who may do what. A switch makes them,
 next to what you make with `berth`: see [Declaring objects in Nix](docs/nix.md).
 
+## On a machine of its own
+
+The appliance is an image for a disk: a whole operating system that does nothing but
+run berth, and that `berth` updates and rolls back. Try it in QEMU with
+`nix run github:luizribeiro/berth#appliance-vm`, or read
+[how to install it](docs/appliance.md).
+
 ## More than one machine
 
 Nodes form a fleet, and `berth` reaches all of it from any of them, or from a
@@ -223,7 +230,7 @@ backends other than QEMU; and the web UI.
 
 ## Planned platforms
 
-- A bare-metal appliance OS for x86_64 and Raspberry Pi 4/5.
+- The appliance on Raspberry Pi 4/5.
 - A systemd daemon on any Linux distribution, using KVM with Cloud Hypervisor
   and QEMU backends.
 - A launchd daemon on Apple Silicon macOS, using Virtualization.framework.

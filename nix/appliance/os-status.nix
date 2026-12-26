@@ -5,10 +5,18 @@
   pkgs,
   ...
 }:
+let
+  state = config.berth.appliance.stateDirectory;
+in
 {
   systemd.services.berth-os-status = {
     description = "Describe the running system to berthd";
     before = [ "berthd.service" ];
+    unitConfig = {
+      RequiresMountsFor = state;
+      # Whoever asks for a change waits for what this writes, however often that happens.
+      StartLimitIntervalSec = 0;
+    };
     after = [ "berth-root-read-only.service" ];
     wantedBy = [ "multi-user.target" ];
     serviceConfig = {
@@ -47,7 +55,14 @@
                 --arg boot "$(< /proc/sys/kernel/random/boot_id)" \
                 --arg verity "$verity" \
                 --argjson readOnly "$read_only" \
-                '{ imageVersion: $version, bootId: $boot, verity: $verity, rootReadOnly: $readOnly }' \
+                --argjson trial "$([[ -e $RUNTIME_DIRECTORY/trial ]] && echo true || echo false)" \
+                --rawfile other <(cat "$RUNTIME_DIRECTORY/other" 2> /dev/null || true) \
+                --slurpfile last <(cat ${state}/last-change 2> /dev/null || true) \
+                '{
+                  imageVersion: $version, bootId: $boot, verity: $verity, rootReadOnly: $readOnly,
+                  trial: $trial, otherVersion: ($other | rtrimstr("\n") | if . == "" then null end),
+                  lastChange: $last[0]
+                }' \
                 > "$RUNTIME_DIRECTORY/status.json.new"
               mv "$RUNTIME_DIRECTORY/status.json.new" "$RUNTIME_DIRECTORY/status.json"
             '';

@@ -29,21 +29,27 @@
               self.nixosModules.berth-appliance
               {
                 nixpkgs.pkgs = pkgs;
-                system.image.version = (lib.importTOML ../Cargo.toml).workspace.package.version;
+                system.image.version = lib.mkDefault (lib.importTOML ../Cargo.toml).workspace.package.version;
               }
             ]
             ++ modules;
           };
           inherit (system) config;
           inherit (config.system.build) image;
-        in
-        image.overrideAttrs {
-          passthru = {
-            inherit config;
-            file = "${image}/${config.image.filePath}";
-            variant = more: build (modules ++ more);
+          built = image.overrideAttrs {
+            passthru = {
+              inherit config;
+              file = "${image}/${config.image.filePath}";
+              # What `berth node update` takes.
+              update = import ./appliance/update.nix {
+                inherit pkgs;
+                image = built;
+              };
+              variant = more: build (modules ++ more);
+            };
           };
-        };
+        in
+        built;
 
       programsForTests = {
         imports = [
@@ -97,7 +103,7 @@
       checks = lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
         appliance-seed = import ./appliance/seed-check.nix {
           inherit pkgs;
-          inherit (config.packages) berth-os;
+          inherit (config.packages) berth berth-os;
         };
         appliance-own-disk = import ./appliance/own-disk-check.nix { inherit pkgs; };
       };
@@ -109,6 +115,7 @@
           ./appliance/test-image.nix
           programsForTests
         ];
+        appliance-update = config.packages.appliance-image.update;
         appliance-vm = program "appliance-vm" [ pkgs.openssl ] {
           BERTH_APPLIANCE_IMAGE = config.packages.appliance-image.file;
         };

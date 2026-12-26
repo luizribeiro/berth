@@ -24,10 +24,10 @@ def seed_credential(name, text):
     return f"-fw_cfg name=opt/io.systemd.credentials/berth.seed,file={seed}"
 
 
-def boot(machine, disk, options=""):
+def boot(machine, disk, options="", **how):
     os.environ["NIX_DISK_IMAGE"] = str(disk)
     os.environ["QEMU_OPTS"] = options
-    machine.start()
+    machine.start(**how)
 
 
 def berth(machine, *args):

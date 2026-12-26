@@ -20,6 +20,7 @@ let
     SEED_GROUP = "berth";
   };
   seed = pkgs.callPackage ./seed-program.nix {
+    berth = config.services.berth.clientPackage;
     berth-os = config.berth.appliance.package;
     systemd = config.systemd.package;
   };

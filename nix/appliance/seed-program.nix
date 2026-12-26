@@ -1,4 +1,5 @@
 {
+  berth,
   berth-os,
   coreutils,
   gnugrep,
@@ -10,6 +11,7 @@
 writeShellApplication {
   name = "berth-seed";
   runtimeInputs = [
+    berth
     berth-os
     coreutils
     gnugrep

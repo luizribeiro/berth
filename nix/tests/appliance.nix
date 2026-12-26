@@ -100,8 +100,16 @@ in
         machine.execute("systemctl restart berth-seed.service")
         machine.succeed("journalctl --unit berth-seed --grep 'has no FAT file system'")
         machine.succeed("rm /dev/disk/by-label/BERTH-SEED")
+
+    with subtest("a second seed in the first seconds does not say who updates the node"):
+        machine.succeed("systemctl stop berth-claimed.timer")
         apply(Path("${seed}").read_text())
+        machine.wait_until_succeeds("berth --output json fleet status | jq -e .claimed")
+        apply(${builtins.toJSON otherSeed})
+        machine.wait_until_succeeds("berth fleet status && grep mallory /etc/berth/node.toml")
+        machine.succeed("systemctl start berth-claimed.timer")
         machine.wait_for_file("/var/lib/berth-os/claimed", timeout=timedelta(minutes=5))
+        t.assertEqual("${authority}\n", machine.succeed("cat /var/lib/berth-os/seed/keys"))
         machine.shutdown()
 
     medium = Path(os.environ["TMPDIR"]) / "medium.img"

@@ -84,9 +84,21 @@ apply() {
   echo "applied berth.seed"
 }
 
+# Whoever decides about the fleet of the node decides about its system too. That is settled once and
+# here, because berthd must not be able to change it later. The seed is not asked: a second one, right
+# after the first start, can name other administrators, and the fleet does not listen to it.
+trust() {
+  install --directory "$work/parts"
+  install --directory --mode=0755 "$SEED_STATE"
+  berth --output json fleet status | jq --raw-output '.authorities[].key' \
+    | grep --extended-regexp --line-regexp '[A-Za-z0-9_-]{44}' > "$work/parts/keys"
+  put keys 0444
+}
+
 # An invite can still be refused by the fleet, so the medium keeps the seed until it worked.
 finish() {
   local given said
+  trust
   touch "$SEED_CLAIMED"
   if ! given=$(seed_on_medium rw); then
     said="there is no berth.seed on a medium that can be written"

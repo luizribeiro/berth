@@ -1,11 +1,12 @@
 # What berth-seed does with a seed, without a VM. Which seeds are good is up to `berth-os seed`.
 {
   pkgs,
+  berth,
   berth-os,
 }:
 let
   inherit (pkgs) lib;
-  seed = pkgs.callPackage ./seed-program.nix { inherit berth-os; };
+  seed = pkgs.callPackage ./seed-program.nix { inherit berth berth-os; };
 in
 pkgs.runCommand "berth-seed-check" { nativeBuildInputs = [ pkgs.yj ]; } ''
   secret=i_supersecret
@@ -47,7 +48,8 @@ pkgs.runCommand "berth-seed-check" { nativeBuildInputs = [ pkgs.yj ]; } ''
   seed="node.fleet.admins.alice.authority = \"$authority\""
   apply <<< "$seed" || fail "administrators are refused"
   grep --quiet "$authority" state/seed/node.toml || fail "berthd does not hear of them"
-  [[ $(stat --format=%a state/seed/node.toml) == 444 ]] || fail "berthd cannot read them"
+  [[ $(stat --format=%a state/seed/node.toml) == 444 ]] || fail "modes"
+  [[ ! -e state/seed/keys ]] || fail "somebody may update a node that belongs to nobody"
   # Such as after a crash: the same seed is no reason to write anything.
   apply <<< "$seed" || fail "the same seed is refused"
   grep --quiet "applied before" said || fail "the same seed is applied twice"
