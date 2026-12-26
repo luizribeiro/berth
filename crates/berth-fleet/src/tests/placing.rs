@@ -532,6 +532,7 @@ async fn a_lost_commit_never_makes_two_vms() {
         let id = create.id.unwrap();
         let unknown = world.create(0, &create).await.unwrap_err();
         assert_eq!(unknown.code, ProblemCode::OutcomeUnknown);
+        assert!(unknown.hint.unwrap().ends_with("the same node, berth-1"));
         // The node is still away, and nobody else may be asked instead.
         let unknown = world.create(0, &create).await.unwrap_err();
         assert_eq!(unknown.code, ProblemCode::OutcomeUnknown);

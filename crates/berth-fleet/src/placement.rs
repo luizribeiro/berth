@@ -96,13 +96,22 @@ enum Fate {
     Unknown(String),
 }
 
-fn unknown(node: &str, vm: VmId, why: &str) -> Problem {
-    let detail = format!("the node {node} did not say whether it created the VM: {why}");
-    let hint = format!("send the same request again with the id {vm} to find out");
-    Problem::new(ProblemCode::OutcomeUnknown, detail).with_hint(hint)
-}
-
 impl FleetNode {
+    fn unknown(&self, caller: &Principal, node: NodeId, vm: VmId, why: &str) -> Problem {
+        let node = self.called(node);
+        let detail = format!("the node {node} did not say whether it created the VM: {why}");
+        // Others do not know where this one is looking for a place, and could find another.
+        let me = self.called(self.deps.node.id);
+        let hint = format!(
+            "send the same request again with the id {vm} to find out, and to the same node, {me}"
+        );
+        hinted(
+            caller,
+            Problem::new(ProblemCode::OutcomeUnknown, detail),
+            hint,
+        )
+    }
+
     pub(crate) async fn explain(
         &self,
         permit: &Permit,
@@ -426,7 +435,9 @@ impl FleetNode {
                 }
                 Fate::Deleted => return Err(deleted(vm)),
                 Fate::Gone => self.forget_commit(vm).await?,
-                Fate::Unknown(why) => return Err(unknown(&self.called(before.node), vm, &why)),
+                Fate::Unknown(why) => {
+                    return Err(self.unknown(placing.caller, before.node, vm, &why));
+                }
             }
         }
         self.look_elsewhere(&mut placing).await?;
@@ -485,7 +496,7 @@ impl FleetNode {
                 return Err(self.gone(node, placing).await);
             }
             PlacementOutcome::OutcomeUnknown(node) => {
-                return Err(unknown(&self.called(node), vm, "the answer was lost"));
+                return Err(self.unknown(placing.caller, node, vm, "the answer was lost"));
             }
         };
         Err(Problem::new(code, detail))
@@ -522,7 +533,7 @@ impl FleetNode {
         reply.await.map_err(|error| match error {
             // The VM is there, only the signature is too old to ask for it.
             CallError::Refused(problem) if problem.status != 401 => *problem,
-            error => unknown(record.name.as_str(), placing.ask.vm, &error.to_string()),
+            error => self.unknown(placing.caller, node, placing.ask.vm, &error.to_string()),
         })
     }
 

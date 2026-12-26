@@ -3,7 +3,7 @@ use std::io;
 use berth_api::{MANAGER_HEADER, Method, Op, OpSpec, PathParams, Payload, ops::PLACEMENT_PLAN};
 use berth_auth::{BodyDigest, NodeRef};
 use berth_transport::UPGRADE_HEADER;
-use berth_types::{Blake3, Name, OperationId, VmId, VmRef};
+use berth_types::{Blake3, Name, NodeId, OperationId, VmId, VmRef};
 use bytes::Bytes;
 use http::{
     HeaderName, HeaderValue, Request,
@@ -48,6 +48,8 @@ pub(crate) struct Draft {
     pub(crate) is_new_vm: bool,
     /// Whether any node may have seen the request.
     pub(crate) sent: bool,
+    /// The node of the fleet that was asked last.
+    pub(crate) via: Option<NodeId>,
 }
 
 pub(crate) enum Content {
@@ -127,6 +129,7 @@ impl Draft {
             vm: None,
             is_new_vm: false,
             sent: false,
+            via: None,
         })
     }
 
@@ -138,8 +141,10 @@ impl Draft {
     /// The error for a request that got no answer.
     pub(crate) fn unanswered(&self, why: ClientError) -> ClientError {
         if self.sent && !self.is_read() {
-            self.vm
-                .map_or(ClientError::UnknownOutcome, ClientError::MaybeCreated)
+            let via = self.via;
+            self.vm.map_or(ClientError::UnknownOutcome, |vm| {
+                ClientError::MaybeCreated { vm, via }
+            })
         } else {
             why
         }

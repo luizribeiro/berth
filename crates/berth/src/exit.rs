@@ -108,10 +108,11 @@ fn hint(error: &anyhow::Error) -> Option<String> {
         return Some(hint.to_owned());
     }
     let error = error.downcast_ref::<ClientError>()?;
-    if let ClientError::MaybeCreated(vm) = error {
+    if let ClientError::MaybeCreated { vm, via } = error {
+        let via = via.map(|node| format!(" --via {node}")).unwrap_or_default();
         return Some(format!(
             "look for it with `berth vm show {vm}`; `berth vm create` with the same name and \
-             `--id {vm}` never makes a second one"
+             `--id {vm}{via}` never makes a second one"
         ));
     }
     if matches!(error, ClientError::UnknownOutcome) {
@@ -161,6 +162,19 @@ mod tests {
             said(&error),
             "reading the roster: cannot reach the node: no route to the node: there is no way"
         );
+    }
+
+    #[test]
+    fn whoever_repeats_a_create_asks_the_same_node() {
+        let vm = berth_types::VmId::new(berth_types::UnixMillis(0), [0; 10]);
+        let node = berth_types::NodeId::new([1; 16]);
+        for (via, expected) in [
+            (Some(node), format!("`--id {vm} --via {node}` never")),
+            (None, format!("`--id {vm}` never")),
+        ] {
+            let hint = hint(&ClientError::MaybeCreated { vm, via }.into()).unwrap();
+            assert!(hint.contains(&expected), "{hint}");
+        }
     }
 
     #[test]

@@ -5,7 +5,7 @@ use berth_service::ManagedBinding;
 use berth_store::Expect;
 use berth_types::{Name, NodeId, VmRef};
 
-use super::{Fate, Placing, unknown};
+use super::{Fate, Placing};
 use crate::{FleetNode, records::BindingRecord};
 
 impl FleetNode {
@@ -76,7 +76,7 @@ impl FleetNode {
                 Fate::Placed(record) => placed = Some(record),
                 Fate::Gone | Fate::Deleted => {}
                 Fate::Unknown(why) => {
-                    return Err(unknown(&self.called(commit.node), bound.vm, &why));
+                    return Err(self.unknown(&commit.caller, commit.node, bound.vm, &why));
                 }
             }
         }

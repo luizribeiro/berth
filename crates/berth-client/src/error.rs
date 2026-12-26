@@ -23,9 +23,10 @@ pub enum ClientError {
     /// The request may or may not have taken effect.
     #[error("no answer to a change; the outcome is unknown")]
     UnknownOutcome,
-    /// The same for a new VM. A request with this id finds it, or makes the only one.
+    /// The same for a new VM. A request with this id finds it, or makes the only one, if it goes to
+    /// the same node of the fleet. Others do not know that this one still looks for a place.
     #[error("no answer to the request for a new VM; the outcome is unknown")]
-    MaybeCreated(VmId),
+    MaybeCreated { vm: VmId, via: Option<NodeId> },
     /// Nothing was changed.
     #[error("the connection was lost: {0}")]
     Lost(String),
@@ -50,7 +51,7 @@ impl ClientError {
     /// Whether a change may have been made although nobody confirmed it.
     pub fn leaves_outcome_open(&self) -> bool {
         match self {
-            Self::UnknownOutcome | Self::MaybeCreated(_) => true,
+            Self::UnknownOutcome | Self::MaybeCreated { .. } => true,
             Self::Api(problem) => problem.code == ProblemCode::OutcomeUnknown,
             _ => false,
         }
@@ -78,7 +79,9 @@ impl ClientError {
     pub fn is_transient(&self) -> bool {
         match self {
             Self::Dial(error) => !matches!(error, DialError::Config(_) | DialError::NotAdmitted(_)),
-            Self::Lost(_) | Self::Timeout | Self::UnknownOutcome | Self::MaybeCreated(_) => true,
+            Self::Lost(_) | Self::Timeout | Self::UnknownOutcome | Self::MaybeCreated { .. } => {
+                true
+            }
             // The clock of this device may be behind the start of a node that has just restarted.
             Self::Api(problem) => {
                 problem.code == ProblemCode::ProofStale || matches!(problem.status, 429 | 502..=504)

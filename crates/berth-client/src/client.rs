@@ -808,6 +808,7 @@ impl Client {
         let (body, returned) = draft.body().await?;
         let request = head.map(|()| body);
         (draft.sent, draft.is_new_vm) = (true, false);
+        draft.via = to.target.as_ref().map(|_| to.node.node);
         let reply = if upgrade {
             match request_upgrade(io, request).await {
                 Ok(UpgradeReply::Accepted(io)) => return Ok(Reply::Stream(io)),

@@ -549,14 +549,19 @@ async fn a_lost_answer_about_a_new_vm_names_the_vm() {
     fleet.start_with(1, [ok(&plan), Answer::HangUp, ok(&plan), Answer::HangUp]);
     let client = fleet.client([1]);
     let reply = client.call(&VM_CREATE, NoPath {}, NoQuery {}, create(&[]));
-    let Err(ClientError::MaybeCreated(made_up)) = reply.await else {
+    let Err(ClientError::MaybeCreated { vm, via }) = reply.await else {
         panic!("the outcome is unknown");
     };
+    let (made_up, asked) = (vm, Some(node(1)));
+    assert_eq!(via, asked);
     // With the id, the node says first where the VM is, if it is there.
     let mut again = create(&[]);
     again.id = Some(made_up);
     let reply = client.call(&VM_CREATE, NoPath {}, NoQuery {}, again).await;
-    assert!(matches!(reply, Err(ClientError::MaybeCreated(vm)) if vm == made_up));
+    let Err(ClientError::MaybeCreated { vm, via }) = reply else {
+        panic!("the outcome is unknown");
+    };
+    assert_eq!((vm, via), (made_up, asked));
     let asked: Vec<_> = (fleet.seen().iter())
         .map(|seen| serde_json::from_slice::<serde_json::Value>(&seen.body).unwrap()["id"].clone())
         .collect();
