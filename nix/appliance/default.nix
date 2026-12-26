@@ -28,6 +28,7 @@ in
     "${modulesPath}/profiles/image-based-appliance.nix"
     "${modulesPath}/profiles/perlless.nix"
     ./disk.nix
+    ./os-status.nix
   ];
 
   options.berth.appliance.stateDirectory = lib.mkOption {

@@ -30,6 +30,9 @@ survives a restart. To reset a node, write the image again. The node then starts
 but what was in the old one stays on the disk until something overwrites it. Erase the disk first if
 that matters.
 
+`berth node list --output json` says under `os` which version of the image each node runs, whether
+dm-verity still finds the system intact, and whether the root directory is read-only.
+
 ## Limits
 
 **dm-verity finds damage, not an attacker who can write to the disk.** The hash that the system
@@ -39,7 +42,7 @@ for whoever controls the firmware of a machine or the options of a VM, because s
 to the kernel command line from there. What dm-verity does give:
 
 - A block that rotted, or that a program changed underneath the running system, is never used. Reading
-  it fails.
+  it fails, and `verity` becomes `corrupt`.
 - Nothing that gets into a running node changes its system for longer than until the next start, as
   long as it cannot write to the disk as root.
 

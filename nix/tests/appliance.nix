@@ -64,6 +64,17 @@ in
         node = berth(machine, "node", "show", "appliance")
         t.assertEqual("", machine.succeed("systemctl list-units --failed --plain --quiet"))
 
+    with subtest("the API describes the system"):
+        t.assertEqual("${image.config.system.image.version}", node["status"]["os"]["imageVersion"])
+        t.assertEqual("ok", node["status"]["os"]["verity"])
+        t.assertTrue(node["status"]["os"]["rootReadOnly"])
+        boot_id = machine.succeed("cat /proc/sys/kernel/random/boot_id").strip()
+        t.assertEqual(boot_id, node["status"]["os"]["bootId"])
+        for option, expected in [("rw", False), ("ro", True)]:
+            machine.succeed(f"mount -o remount,{option} /", "systemctl start berth-os-status.service")
+            answer = berth(machine, "node", "show", "appliance")["status"]["os"]
+            t.assertEqual(expected, answer["rootReadOnly"])
+
     with subtest("nothing but /var can be written"):
         machine.succeed("findmnt --type tmpfs --options ro /")
         for path in ["/", "/etc", "/usr", "/nix/store", "/root"]:
@@ -119,9 +130,23 @@ in
         again = berth(machine, "node", "show", "appliance")
         t.assertEqual(node["status"]["id"], again["status"]["id"])
         t.assertEqual(node["metadata"]["name"], again["metadata"]["name"])
+        t.assertNotEqual(boot_id, again["status"]["os"]["bootId"])
         t.assertEqual(fleet, berth(machine, "fleet", "status"))
         t.assertEqual(machine_id, machine.succeed("cat /etc/machine-id"))
         machine.succeed("[ $(journalctl --list-boots --quiet | wc -l) = 2 ]")
+
+    with subtest("damage that a running system finds is reported"):
+        # The last block, which no file is in.
+        block = int(machine.succeed("blockdev --getsize64 /dev/mapper/usr")) // 4096 - 1
+        read = f"dd if=/dev/mapper/usr of=/dev/null bs=4096 skip={block} count=1 iflag=direct"
+        machine.succeed(read)
+        machine.succeed(
+            f"dd if=/dev/urandom of=/dev/disk/by-partlabel/store bs=4096 seek={block} count=1"
+            " oflag=direct conv=notrunc"
+        )
+        machine.fail(read)
+        machine.succeed("systemctl start berth-os-status.service")
+        t.assertEqual("corrupt", berth(machine, "node", "show", "appliance")["status"]["os"]["verity"])
         machine.shutdown()
 
     with subtest("a damaged system does not start"):
