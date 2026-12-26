@@ -20,6 +20,7 @@ unwrap_used = "warn"
 
 [workspace.dependencies]
 berth-access = { path = "crates/berth-access" }
+berth-age = { path = "crates/berth-age" }
 berth-agent-proto = { path = "crates/berth-agent-proto" }
 berth-api = { path = "crates/berth-api" }
 berth-auth = { path = "crates/berth-auth" }
@@ -52,6 +53,7 @@ berth-types = { path = "crates/berth-types" }
 berth-vmm-proto = { path = "crates/berth-vmm-proto" }
 berth-workload = { path = "crates/berth-workload" }
 
+age = { version = "0.13.0", default-features = false }
 anyhow = "1.0.105"
 assert_cmd = "2.2.2"
 async-trait = "0.1.92"

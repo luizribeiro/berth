@@ -27,6 +27,7 @@ crates = [
 name = "platform"
 peers = true
 crates = [
+  "berth-age",
   "berth-backend-ch",
   "berth-backend-fake",
   "berth-backend-qemu",
@@ -77,6 +78,7 @@ crates = ["berth-conformance", "berth-e2e", "xtask"]
 name = "client"
 roots = ["berth", "berth-client", "berth-converge"]
 workspace = [
+  "berth-age",
   "berth-api",
   "berth-auth",
   "berth-backup-core",
@@ -93,11 +95,11 @@ forbid = ["axum", "rusqlite", "zbus"]
 forbid-features = { iroh-relay = ["server"] }
 
 # berthd holds the node's keys, so nothing in it may parse bytes that a guest or a VMM wrote, or
-# that strangers send to a relay.
+# that strangers send to a relay. Neither may it be able to open a backup.
 [[closure]]
 name = "daemon"
 roots = ["berthd"]
-forbid = ["berth-agent-proto", "berth-relay"]
+forbid = ["age", "berth-agent-proto", "berth-relay", "zstd"]
 forbid-features = { berth-backend-qemu = ["endpoint"], iroh-relay = ["server"] }
 
 # Everything in here runs as root.

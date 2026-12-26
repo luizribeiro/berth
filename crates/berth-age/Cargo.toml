@@ -1,0 +1,16 @@
+[package]
+name = "berth-age"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "The keys of backups, which are those of age"
+
+[dependencies]
+age.workspace = true
+thiserror.workspace = true
+zeroize.workspace = true
+
+[lints]
+workspace = true
