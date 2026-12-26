@@ -119,6 +119,10 @@
         appliance-vm = program "appliance-vm" [ pkgs.openssl ] {
           BERTH_APPLIANCE_IMAGE = config.packages.appliance-image.file;
         };
+        fleet-demo = program "fleet-demo" [ config.packages.berth-node ] {
+          BERTH_APPLIANCE_IMAGE = config.packages.appliance-image.file;
+          BERTH_DEBIAN_IMAGE = config.packages.debian-cloud-image;
+        };
       };
     };
 }

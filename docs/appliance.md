@@ -6,15 +6,18 @@ berth's API, with a key that the node knows.
 
 ## Try it
 
-It needs `/dev/kvm` and nothing else: no root, and no network of its own on the host.
+Both programs need `/dev/kvm`, but no root and no network of their own on the host. `fleet-demo` also
+needs 9 GB of memory and a login with systemd, because its home node is a service of your user.
 
 ```sh
 nix run .#appliance-vm              # one appliance, reached through a UDP port of 127.0.0.1
+nix run .#fleet-demo                # a home node, a relay and three appliances
 ```
 
 `appliance-vm` keeps its disk and the keys that it made in `$XDG_STATE_HOME/berth/appliance-vm` and
 prints how to log in. `--fresh` starts over with an empty node, for which you first have to
-`berth logout appliance-vm`. With `--check` it tests a temporary VM.
+`berth logout appliance-vm`. `fleet-demo` prints commands to type, and deletes everything when it
+ends. With `--check` both test a temporary copy of themselves.
 
 ## Install it
 
