@@ -1,0 +1,51 @@
+[
+  {
+    "title": "berth/request/v2 plain",
+    "value": {
+      "digest": "014ffdc6f27722559fdeb19ffcc923c1d55e995665cbf42232177bed7c024aec",
+      "signed": "kgEQBwcHBwcHBwcHBwcHBwcHBxxkX2lyZnJlaWRoaHRxcmhtNGFtdWFyanpib2hxAAAQQNjSJfQYDvkqdnvY6IpC8ANHRVQTL3YxL3Ztcz9wcm9qZWN0PWxhYiCvE0m59fmhpqBATeo23MlJm8slya3BErfMmpPK5B8yYgAJCQkJCQkJCQkJCQkJCQkJwIQ98O4-ACECb_A7lJJBzh2t1DUZ5pYOCoW0GmmgXDKBA6orzhWUyhZAeS91tCyxrttSPdccUVKtHxhpLONUaWPZXQ1_Yfi_xJAD1hooNbAmJm7Xf3ORib4U6rdozwEL-ATR_cLLXFa9ww"
+    }
+  },
+  {
+    "title": "berth/request/v2 create",
+    "value": {
+      "digest": "3cc334f3a39d2e8ec990f063f45220380d20e17feb28dd8da4dcbdd0a1450182",
+      "signed": "7AEQBwcHBwcHBwcHBwcHBwcHBxx0XzR3d2h4dXh3eWV0c25zYXZ4emYzbm9jZW1tAAEQQNjSJfQYDvkqdnvY6IpC8AIQQNjSJfQYDvkqdnvY6IpC8BC9VTPU-gTy2cDvRXFBGW6uBFBPU1QHL3YxL3ZtcyCvE0m59fmhpqBATeo23MlJm8slya3BErfMmpPK5B8yYgEgbkbdEN78m1bCmm7Fa1CMIfVMCBkhlOTfJb828MnDwnkJCQkJCQkJCQkJCQkJCQkJwIQ98O4-ASA18eoAK_sAwSWITmUPhkBGtofgpIpu3BpZHEWfjDQdpSECb_A7lJJBzh2t1DUZ5pYOCoW0GmmgXDKBA6orzhWUyhZAVqxXndyvbVrgalfMxzk6FtBUHH02wy9l5iO94TqyVVAoHgWDQ4l2dP_wFyB9VvQ-W-0CZYwYEchQ2DMzAI09rw"
+    }
+  },
+  {
+    "title": "berth/request/v2 upload",
+    "value": {
+      "digest": "0ddc03efd6e628471708995ecec69fe477566ac48ee622ac8dc1a0ae4d81829d",
+      "signed": "swEQBwcHBwcHBwcHBwcHBwcHBxxkX2lyZnJlaWRoaHRxcmhtNGFtdWFyanpib2hxAAAQQNjSJfQYDvkqdnvY6IpC8ANHRVQTL3YxL3Ztcz9wcm9qZWN0PWxhYiCvE0m59fmhpqBATeo23MlJm8slya3BErfMmpPK5B8yYgIgYQXWzHavQAMl6U1YjOURvlv9u3O0N9xR7KQ5F9ekPj0JCQkJCQkJCQkJCQkJCQkJwIQ98O4-ACECb_A7lJJBzh2t1DUZ5pYOCoW0GmmgXDKBA6orzhWUyhZACqunXwCUKUZwwVRXhf4-pJd7p3ngNoAd6CRVt4zSBcAET-sMpMNHXjbwleIorB7ghX8RQcIlclCQFcuPrNItow"
+    }
+  },
+  {
+    "title": "berth/request/v2 for the converger",
+    "value": {
+      "digest": "06b11693ac855136b6fae711b5eca765aed899899c74e27955595aafbb643b48",
+      "signed": "mgEQBwcHBwcHBwcHBwcHBwcHBxxuX2lkbW5lanB1ZGFocHNrdHdwcG1vcmNzYzZhAQDeBwEDbml4AhBA2NIl9BgO-Sp2e9joikLwA0dFVBMvdjEvdm1zP3Byb2plY3Q9bGFiIK8TSbn1-aGmoEBN6jbcyUmbyyXJrcESt8yak8rkHzJiAAkJCQkJCQkJCQkJCQkJCQnAhD3w7j4AIQJv8DuUkkHOHa3UNRnmlg4KhbQaaaBcMoEDqivOFZTKFkCQvadSoQJMA5lxetG7px5kcS4KzxmCLaieXitvZaJQAAznLsILLOgaCy6CLH1xkiVtUGP0ERXtbQIeXgvTHu7X"
+    }
+  },
+  {
+    "title": "berth/request/v2 for root",
+    "value": {
+      "digest": "4ae2db4db52a70323b8fe6d3b2ac42b0ad2b312ad762f270db149d86963857be",
+      "signed": "lQEQBwcHBwcHBwcHBwcHBwcHBxxuX2lkbW5lanB1ZGFocHNrdHdwcG1vcmNzYzZhAQAAAAIQQNjSJfQYDvkqdnvY6IpC8ANHRVQTL3YxL3Ztcz9wcm9qZWN0PWxhYiCvE0m59fmhpqBATeo23MlJm8slya3BErfMmpPK5B8yYgAJCQkJCQkJCQkJCQkJCQkJwIQ98O4-ACECb_A7lJJBzh2t1DUZ5pYOCoW0GmmgXDKBA6orzhWUyhZAqkHM8lFB94hshVnt94WYSLrU_deGEo-fWhJrRIrbeoc1CFPx4OdoyUx5RQ8sD7yJ4vagZEB06-E3yJ0J0OKeTQ"
+    }
+  },
+  {
+    "title": "berth/request/v2 for a user",
+    "value": {
+      "digest": "aa54dbdb25a0deb613a9e30fa5aa0cb5a87901969e0be53a83ad8a10dcc20162",
+      "signed": "mQEQBwcHBwcHBwcHBwcHBwcHBxxuX2lkbW5lanB1ZGFocHNrdHdwcG1vcmNzYzZhAQHpBwNib2ICEEDY0iX0GA75KnZ72OiKQvADR0VUEy92MS92bXM_cHJvamVjdD1sYWIgrxNJufX5oaagQE3qNtzJSZvLJcmtwRK3zJqTyuQfMmIACQkJCQkJCQkJCQkJCQkJCcCEPfDuPgAhAm_wO5SSQc4drdQ1GeaWDgqFtBppoFwygQOqK84VlMoWQNsbmvfE864kQcqo_f1gh3VOM5RauLxPMFIXZZVch5gzEsJO644a9XPUanD3YOjAtr5-hmfnOc0kqedo1ChK_NE"
+    }
+  },
+  {
+    "title": "berth/request/v2 for a guest",
+    "value": {
+      "digest": "c329a59a663ad1581fbd15f1c0c02ee97c3ba9b7486045175d0a34b602f8214c",
+      "signed": "pgMQBwcHBwcHBwcHBwcHBwcHBxxuX2lkbW5lanB1ZGFocHNrdHdwcG1vcmNzYzZhAQIQAAAAAAACcgKCAgICAgICAhAAAAAAAAFxAYEBAQEBAQEBEL1VM9T6BPLZwO9FcUEZbq4DbGFiEOohx7PIhc8vtUe7UQFsi7sABWFsaWNlEOPVAD6tGpNjgAICIGN_e44CEAAAAAAAAXEBgQEBAQEBAQEQQNjSJfQYDvkqdnvY6IpC8AAAEAAAAAAAAnICggICAgICAgIQvVUz1PoE8tnA70VxQRlurgEGYWdlbnRzEES4yKOImx66sbGGHSOHCogIB3ZtLnJlYWQJdm0uY3JlYXRlCHZtLnBvd2VyCnZtLmNvbnNvbGUHdm0uZXhlYwp2bS5jb25uZWN0CXZtLmRlbGV0ZQ5vcGVyYXRpb24ucmVhZAIQQNjSJfQYDvkqdnvY6IpC8ANHRVQTL3YxL3Ztcz9wcm9qZWN0PWxhYiCvE0m59fmhpqBATeo23MlJm8slya3BErfMmpPK5B8yYgAJCQkJCQkJCQkJCQkJCQkJwIQ98O4-ACECb_A7lJJBzh2t1DUZ5pYOCoW0GmmgXDKBA6orzhWUyhZAi-ccR9JwsjCK-eTglKS-fJu-3EMX6GIRqQv5uCmso74Bvne2_5C1x3anXs3iiZYrseTbJ4_LT7a-rizo37gdDg"
+    }
+  }
+]

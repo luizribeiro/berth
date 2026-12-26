@@ -1,25 +1,28 @@
 //! What is signed must never change, or fleets with different versions of berth stop trusting each
 //! other. Every payload is here twice: with everything in it, and with as little as possible.
 
-use std::fmt::{Debug, Write as _};
+use std::fmt::Debug;
 
 use berth_auth::{
     Creator, OwnerChain, PolicyKind, PolicyObject, PolicySpec, Principal, Signed, SignedPayload,
     SignerId,
 };
+use berth_caps::{Cap, CommonCpu, CpuLabel, Offer};
+use berth_forms::{Sample, forms};
 use berth_types::{
-    Arch, Blake3, DeviceId, Epoch, FleetId, Generation, InviteId, Labels, Millis, Name, ObjectId,
-    ReservationId, TokenId, UniqueName, UnixMillis,
+    Arch, Blake3, DeviceId, Epoch, FleetId, Generation, GiB, InviteId, Labels, MiB, Millis, Name,
+    ObjectId, ReservationId, Sha256, TokenId, UniqueName, UnixMillis,
 };
-use data_encoding::HEXLOWER;
+use serde_json::{Value, json};
 
 use crate::{
-    Assurance, Change, Genesis, HandOver, HelloAudience, HelloSigner, InviteAccept, InviteGrant,
-    InviteKind, KeyBinding, KeyEvidence, KeyGrant, NodeAdvert, NodeRecord, Origin, PassiveObject,
-    PeerHello, RelayRecord, Removed, Reservation, RosterOp, Tombstone, VmRecord,
+    AdvertFacts, Assurance, Change, Genesis, HandOver, HelloAudience, HelloSigner, InviteAccept,
+    InviteGrant, InviteKind, KeyBinding, KeyEvidence, KeyGrant, Machine, NodeAdvert, NodeRecord,
+    Origin, PassiveObject, PeerHello, PoolFacts, RelayRecord, Removed, Reservation, RosterOp,
+    SystemBuild, SystemRelease, Tombstone, VmRecord,
     testing::{
-        ALICE, ATTIC, CI, HOME, LATER, NOW, ROOT, accept_node, add_key, device_of, invite, name,
-        node, node_invite, public, put_user, record, sign, token_of, vm, vm_record,
+        self, ALICE, ATTIC, CI, HOME, LATER, NOW, ROOT, accept_node, add_key, device_of, invite,
+        name, node, node_invite, public, put_user, record, sign, token_of, vm, vm_record,
     },
 };
 
@@ -32,15 +35,50 @@ fn unique(called: &str, id: u8) -> UniqueName {
     }
 }
 
-/// Fails unless the payload survives the way through bytes and text.
-fn vector<T: SignedPayload + Debug + PartialEq>(out: &mut String, title: &str, payload: &T) {
+/// Signs a payload as a sample. Fails unless it survives the way through bytes and text.
+fn vector<T: SignedPayload + Debug + PartialEq>(out: &mut Vec<Sample>, title: &str, payload: &T) {
     let signed = sign(ROOT, payload);
-    let back: Signed<T> = signed.to_token().parse().unwrap();
-    assert_eq!(*back.verify(&public(ROOT)).unwrap(), *payload, "{title}");
-    writeln!(out, "{}", format!("{} {title}", T::DOMAIN).trim_end()).unwrap();
-    writeln!(out, "  {}", HEXLOWER.encode(signed.payload_bytes())).unwrap();
-    writeln!(out, "  {}", signed.digest()).unwrap();
-    writeln!(out, "  {signed}").unwrap();
+    let title = format!("{} {title}", T::DOMAIN);
+    out.push(Sample::new(title.trim_end(), form(&signed)));
+}
+
+fn form<T: SignedPayload>(signed: &Signed<T>) -> Value {
+    json!({ "signed": signed.to_token(), "digest": signed.digest() })
+}
+
+/// Reads what any version of berth signed.
+fn again(sample: &Sample) -> Result<Value, String> {
+    match sample.kind() {
+        Genesis::DOMAIN => verified::<Genesis>(sample),
+        Change::DOMAIN => verified::<Change>(sample),
+        Tombstone::DOMAIN => verified::<Tombstone>(sample),
+        KeyBinding::DOMAIN => verified::<KeyBinding>(sample),
+        InviteGrant::DOMAIN => verified::<InviteGrant>(sample),
+        InviteAccept::DOMAIN => verified::<InviteAccept>(sample),
+        PeerHello::DOMAIN => verified::<PeerHello>(sample),
+        Reservation::DOMAIN => verified::<Reservation>(sample),
+        NodeAdvert::DOMAIN => verified::<NodeAdvert>(sample),
+        VmRecord::DOMAIN => verified::<VmRecord>(sample),
+        HandOver::DOMAIN => verified::<HandOver>(sample),
+        SystemRelease::DOMAIN => verified::<SystemRelease>(sample),
+        _ => Err("nothing reads it any more, so nobody can check it".to_owned()),
+    }
+}
+
+fn verified<T: SignedPayload>(sample: &Sample) -> Result<Value, String> {
+    let token = sample.value["signed"].as_str().unwrap_or_default();
+    let signed: Signed<T> = token.parse().map_err(|error| format!("{error}"))?;
+    let read = signed.verify(signed.claimed_key());
+    let read = read.map_err(|error| format!("{error}"))?.into_inner();
+    let written = Signed::sign(&read, &testing::key(ROOT)).unwrap();
+    // Otherwise a part of what was signed is not in the payload any more.
+    assert_eq!(
+        written.payload_bytes(),
+        signed.payload_bytes(),
+        "{}",
+        sample.title
+    );
+    Ok(form(&signed))
 }
 
 fn full_record() -> NodeRecord {
@@ -76,7 +114,7 @@ fn full_grant() -> KeyGrant {
 }
 
 fn fleet_settings() -> PolicyObject {
-    let settings = serde_json::json!({
+    let settings = json!({
         "defaults": { "stop": { "gracefulTimeoutSeconds": 600 } },
         "limits": {
             "vm": { "vcpus": 16, "memoryMib": 65536, "diskGib": 1000, "ttlSeconds": 604_800 },
@@ -141,10 +179,10 @@ fn genesis() {
         assurance: Assurance::Software,
         home,
     };
-    let mut out = String::new();
+    let mut out = Vec::new();
     vector(&mut out, "full", &genesis(full_record()));
     vector(&mut out, "empty", &genesis(empty_record()));
-    insta::assert_snapshot!(out);
+    forms!("genesis").check(&out, again);
 }
 
 #[test]
@@ -213,7 +251,7 @@ fn changes() {
         },
         RosterOp::PutPolicy(Box::new(fleet_settings())),
     ];
-    let mut out = String::new();
+    let mut out = Vec::new();
     for op in ops {
         let title = format!("{op:?}");
         let title: String = title.chars().take_while(|c| c.is_alphanumeric()).collect();
@@ -240,12 +278,12 @@ fn changes() {
     for (title, origin) in origins {
         vector(&mut out, title, &change(drop_relay(), origin));
     }
-    insta::assert_snapshot!(out);
+    forms!("changes").check(&out, again);
 }
 
 #[test]
 fn tombstones() {
-    let mut out = String::new();
+    let mut out = Vec::new();
     let removed = [
         Removed::Node(node(ATTIC)),
         Removed::Key(SignerId::Token(TokenId::from_digest(&public(CI).digest()))),
@@ -259,7 +297,7 @@ fn tombstones() {
         };
         vector(&mut out, "", &tombstone);
     }
-    insta::assert_snapshot!(out);
+    forms!("tombstones").check(&out, again);
 }
 
 #[test]
@@ -268,7 +306,7 @@ fn invites() {
         user: unique("alice", 8),
         roles_ceiling,
     };
-    let mut out = String::new();
+    let mut out = Vec::new();
     vector(&mut out, "node", &node_invite(FLEET, 40, &full_record()));
     vector(
         &mut out,
@@ -291,19 +329,19 @@ fn invites() {
         ..accept
     };
     vector(&mut out, "device", &accept);
-    insta::assert_snapshot!(out);
+    forms!("invites").check(&out, again);
 }
 
 #[test]
 fn key_bindings() {
-    let mut out = String::new();
+    let mut out = Vec::new();
     vector(&mut out, "full", &binding(full_grant(), Some(LATER)));
     vector(
         &mut out,
         "empty",
         &binding(token_of(unique("alice", 8), "ci", CI), None),
     );
-    insta::assert_snapshot!(out);
+    forms!("key-bindings").check(&out, again);
 }
 
 #[test]
@@ -317,13 +355,13 @@ fn hellos() {
     };
     let device = SignerId::Device(DeviceId::from_digest(&public(ALICE).digest()));
     let invited = sign(ROOT, &node_invite(FLEET, 40, &full_record()));
-    let mut out = String::new();
+    let mut out = Vec::new();
     let to_node = hello(HelloAudience::Node(node(HOME)), HelloSigner::Key(device));
     vector(&mut out, "device to a node", &to_node);
     let audience = HelloAudience::Relay("https://relay.example".into());
     let to_relay = hello(audience, HelloSigner::Invite(invited));
     vector(&mut out, "invite to a relay", &to_relay);
-    insta::assert_snapshot!(out);
+    forms!("hellos").check(&out, again);
 }
 
 #[test]
@@ -357,7 +395,7 @@ fn placement() {
         chain: OwnerChain::new(root, vm(1), node(ATTIC)),
         ..placed.clone()
     };
-    let mut out = String::new();
+    let mut out = Vec::new();
     vector(&mut out, "", &reservation);
     vector(&mut out, "full", &advert);
     vector(&mut out, "empty", &empty);
@@ -379,5 +417,65 @@ fn placement() {
         ..placed
     };
     vector(&mut out, "moved", &moved);
-    insta::assert_snapshot!(out);
+    forms!("placement").check(&out, again);
+}
+
+#[test]
+fn systems() {
+    let build = SystemBuild {
+        version: "0.2.0".to_owned(),
+        arch: Arch::X86_64,
+        kernel_sha256: Sha256::of(b"kernel"),
+        kernel_size: 3,
+        tree_size: 4096,
+        store_size: 8192,
+        root_hash: Sha256::of(b"store"),
+        sources: [("berth".to_owned(), NOW), ("nixpkgs".to_owned(), NOW)].into(),
+    };
+    let release = SystemRelease {
+        build,
+        older_on: None,
+        signed_at: LATER,
+    };
+    let older = SystemRelease {
+        older_on: Some(node(ATTIC)),
+        ..release.clone()
+    };
+    let mut out = Vec::new();
+    vector(&mut out, "", &release);
+    vector(&mut out, "for one node", &older);
+    forms!("systems").check(&out, again);
+}
+
+/// What a node says about itself is JSON inside of its signed advert.
+#[test]
+fn facts() {
+    let pools = [(name("fast"), PoolFacts { free: GiB(100) })];
+    let facts = AdvertFacts {
+        version: "0.1.0".to_owned(),
+        capacity: testing::capacity(8, 8192, 100),
+        free: testing::capacity(4, 4096, 50),
+        machine: Some(Machine {
+            cpu_threads: 8,
+            memory: MiB(16384),
+        }),
+        storage: pools.into(),
+        images: [Sha256::of(b"debian")].into(),
+        image_names: [(name("debian"), Sha256::of(b"debian"))].into(),
+        cpu: Some(CpuLabel {
+            name: "Cortex-A72".to_owned(),
+            common_types: CommonCpu::ALL.iter().copied().collect(),
+            aes: true,
+        }),
+        virtual_machine: Some(false),
+        offers: vec![Offer {
+            lacking: [("cpu.nested".to_owned(), "it is off".to_owned())].into(),
+            conflicts: vec![(Cap::ALL[0], Cap::ALL[1])],
+            blocked: vec!["there is no /dev/kvm".to_owned()],
+            ..testing::offer()
+        }],
+        limits: serde_json::from_value(json!({ "vm": { "vcpus": 4 } })).unwrap(),
+    };
+    let samples = [Sample::new("facts", serde_json::to_value(facts).unwrap())];
+    forms!("facts").check(&samples, berth_forms::again::<AdvertFacts>);
 }

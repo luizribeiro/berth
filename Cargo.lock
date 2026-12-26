@@ -378,10 +378,10 @@ dependencies = [
 name = "berth-auth"
 version = "0.1.0"
 dependencies = [
+ "berth-forms",
  "berth-types",
  "blake3",
  "data-encoding",
- "insta",
  "p256",
  "postcard",
  "proptest",
@@ -601,10 +601,10 @@ version = "0.1.0"
 dependencies = [
  "berth-auth",
  "berth-caps",
+ "berth-forms",
  "berth-spec",
  "berth-types",
  "data-encoding",
- "insta",
  "postcard",
  "proptest",
  "schemars",
