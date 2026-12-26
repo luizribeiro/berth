@@ -16,7 +16,7 @@ use berth_api::{
 };
 use berth_client::{Client, ClientError};
 use berth_spec::{CpuModel, RunStrategy, VmSpec};
-use berth_types::{CutBy, Name, NetworkName, OnExpire, Reach, SettingOrigin, VmRef};
+use berth_types::{CutBy, GiB, Name, NetworkName, OnExpire, Reach, SettingOrigin, VmRef};
 
 use crate::{
     app::App,
@@ -472,9 +472,10 @@ fn lines(vm: &Vm) -> Vec<(&'static str, String)> {
         creator.and_then(|owner| owner.chain.last().map(|vm| format!("VM {vm}"))),
     );
     for (name, disk) in &spec.disks {
-        let serial = status.disks.iter().find(|disk| disk.name == *name);
-        let serial = serial.map(|disk| format!(", serial {}", disk.serial));
-        let disk = describe_disk(name, disk) + &serial.unwrap_or_default();
+        let status_of = status.disks.iter().find(|disk| disk.name == *name);
+        let size = disk.size.or(status_of.and_then(|disk| disk.size));
+        let serial = status_of.map(|disk| format!(", serial {}", disk.serial));
+        let disk = describe_disk(name, disk, size) + &serial.unwrap_or_default();
         add("disk", Some(disk));
     }
     for (name, nic) in spec.nics.iter().flatten() {
@@ -597,14 +598,14 @@ const fn run_strategy(strategy: RunStrategy) -> &'static str {
     }
 }
 
-fn describe_disk(name: &Name, disk: &berth_spec::DiskSpec) -> String {
+fn describe_disk(name: &Name, disk: &berth_spec::DiskSpec, size: Option<GiB>) -> String {
     use berth_spec::DiskSource;
     let source = match &disk.source {
         DiskSource::Image(image) => format!("from image {image}"),
         DiskSource::Blank => "blank".to_owned(),
         DiskSource::Volume(volume) => format!("volume {volume}"),
     };
-    let size = disk.size.map(|size| format!(", {size} GiB"));
+    let size = size.map(|size| format!(", {size} GiB"));
     let order = disk.boot_order.map(|order| format!(", boot order {order}"));
     let (size, order) = (size.unwrap_or_default(), order.unwrap_or_default());
     format!("{name}: {source}{size}{order}")

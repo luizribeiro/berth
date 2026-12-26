@@ -25,7 +25,7 @@ use berth_service::{
     WriteOptions,
 };
 use berth_spec::{CompleteSpec, VmPhase, VmSpec, merge, spec_hash};
-use berth_types::{Blake3, DeviceSlot, Labels, MiB, Millis, VmId, VmRef};
+use berth_types::{Blake3, DeviceSlot, GiB, Labels, MiB, Millis, VmId, VmRef};
 use serde_json::{Value, json};
 
 use common::{Node, World, berthd, create, id, is_look, name};
@@ -808,7 +808,7 @@ async fn the_disks_of_a_vm_say_what_the_guest_knows_them_by() {
         .map(|disk| disk.name.as_str())
         .collect();
     assert_eq!(names, ["data", "root"]);
-    for DiskStatus { name, serial } in &vm.status.disks {
+    for DiskStatus { name, serial, .. } in &vm.status.disks {
         let slot = format!("{},", DeviceSlot::disk(name));
         let device = launch.split("device=").find(|text| text.starts_with(&slot));
         assert!(
@@ -816,6 +816,21 @@ async fn the_disks_of_a_vm_say_what_the_guest_knows_them_by() {
             "{launch}"
         );
     }
+}
+
+#[tokio::test]
+async fn a_disk_without_a_size_says_how_large_its_image_made_it() {
+    let world = World::new();
+    let node = world.boot().await;
+    let image = world.storage.add_image("debian", 3);
+    let disks = json!({ "root": { "source": { "image": "debian" } } });
+    let mut body = create("web", json!({ "disks": disks }));
+    body["pins"] = json!({ "debian": image });
+    let created = node.begin(node.new_id(), body).await;
+    node.finished(&created.operation).await;
+    let vm = node.vm(id(&created.vm)).await;
+    assert_eq!(vm.spec.disks[&name("root")].size, None);
+    assert_eq!(vm.status.disks[0].size, Some(GiB(3)));
 }
 
 #[tokio::test]

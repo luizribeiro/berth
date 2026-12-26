@@ -200,6 +200,7 @@ impl Node {
                     Some(DiskStatus {
                         name: name.clone(),
                         serial: serial.clone(),
+                        size: definition.disks.get(name).and_then(|disk| disk.size),
                     })
                 })
                 .collect(),

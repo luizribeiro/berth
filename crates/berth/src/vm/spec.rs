@@ -35,8 +35,9 @@ pub struct SpecOptions {
     /// For example 512M or 2G.
     #[arg(long, value_parser = parse::memory)]
     pub memory: Option<MiB>,
-    /// The size of the root disk, as 20G. Or another disk, as NAME=20G for a blank one, or
-    /// NAME=volume:VOLUME, or NAME=image:IMAGE.
+    /// The size of the root disk, as 20G. Without one it is as large as its image, which often has
+    /// little room left. Or another disk, as NAME=20G for a blank one, or NAME=volume:VOLUME, or
+    /// NAME=image:IMAGE.
     #[arg(long, value_name = "SIZE|NAME=SOURCE")]
     disk: Vec<DiskOption>,
     #[command(flatten)]

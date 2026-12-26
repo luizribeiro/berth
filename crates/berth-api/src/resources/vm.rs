@@ -4,7 +4,7 @@ use berth_caps::CpuLabel;
 use berth_fleet_core::Decision;
 use berth_spec::{AbiPin, VmPhase, VmSpec};
 use berth_types::{
-    Blake3, Generation, Incarnation, Labels, LoginName, Name, NodeId, OperationId, Origins,
+    Blake3, Generation, GiB, Incarnation, Labels, LoginName, Name, NodeId, OperationId, Origins,
     Protocol, Sha256, UnixMillis, VmId,
 };
 use schemars::JsonSchema;
@@ -189,6 +189,8 @@ pub struct DiskStatus {
     pub name: Name,
     /// The guest sees it too, and it never changes. The names of the disks in a guest may.
     pub serial: String,
+    /// As large as its image, if the spec says nothing. Unknown until the image is on the node.
+    pub size: Option<GiB>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

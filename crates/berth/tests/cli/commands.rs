@@ -761,6 +761,8 @@ async fn a_vm_says_how_its_agent_is() {
         let node = Node::start(move |_| {
             let mut vm = vm();
             vm["status"]["agent"] = agent.clone();
+            // Nobody chose it.
+            vm["spec"]["disks"]["root"]["size"] = Value::Null;
             ok(&vm)
         });
         node.ok(&["vm", "show", "web"]).await
