@@ -1256,6 +1256,7 @@ dependencies = [
  "berth-access",
  "berth-age",
  "berth-api",
+ "berth-archive",
  "berth-auth",
  "berth-backup",
  "berth-client",

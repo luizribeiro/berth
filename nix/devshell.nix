@@ -45,6 +45,10 @@
           pkgs.mold
           # The conformance cases make images with qemu-img, which berth itself does not run.
           pkgs.qemu-utils
+          # One test gets a disk out of a backup as somebody without berth does.
+          pkgs.age
+          pkgs.openssl
+          pkgs.zstd
         ];
         env = lib.optionalAttrs isLinux fastLinkEnv;
         shellHook = config.pre-commit.installationScript;

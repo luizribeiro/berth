@@ -16,7 +16,7 @@ use berth_client::Client;
 use berth_types::InstanceName;
 use rustix::{
     io::Errno,
-    process::{Pid, Signal, kill_process},
+    process::{Pid, Resource, Rlimit, Signal, getrlimit, kill_process, setrlimit},
 };
 use tempfile::TempDir;
 use tokio::{
@@ -195,6 +195,15 @@ impl Instance {
 
     /// Runs the CLI against this instance.
     pub async fn berth(&self, args: &[&str]) -> anyhow::Result<Output> {
+        self.run(args, None).await
+    }
+
+    /// Runs the CLI, and answers what it asks.
+    pub async fn berth_answered(&self, args: &[&str], answer: &str) -> anyhow::Result<Output> {
+        self.run(args, Some(answer)).await
+    }
+
+    async fn run(&self, args: &[&str], answer: Option<&str>) -> anyhow::Result<Output> {
         // `vm ssh` runs the ssh that it finds there.
         let path = std::env::var_os("PATH").unwrap_or_default();
         let env = [
@@ -202,7 +211,7 @@ impl Instance {
             ("XDG_RUNTIME_DIR", self.runtime_home.as_os_str()),
             ("PATH", path.as_os_str()),
         ];
-        Ok(berth(self.root.path(), &env, args).await?)
+        Ok(berth(self.root.path(), &env, args, answer).await?)
     }
 
     fn daemon(&mut self) -> anyhow::Result<&mut Child> {
@@ -232,6 +241,13 @@ impl Instance {
             self.log()
         );
         Ok(())
+    }
+
+    /// Waits until a failpoint has killed the daemon, and starts it again without any.
+    pub async fn revive(&mut self) -> anyhow::Result<()> {
+        self.wait_for_exit().await?;
+        self.set_failpoints("");
+        self.start_daemon().await
     }
 
     async fn wait_for_exit(&mut self) -> anyhow::Result<std::process::ExitStatus> {
@@ -266,6 +282,10 @@ impl Instance {
         let notify_path = notify.path().join("ready");
         let ready = UnixDatagram::bind(&notify_path)?;
         ready.set_nonblocking(true)?;
+        // Writing the core of a daemon that a failpoint ends can take half a minute.
+        let Rlimit { maximum, .. } = getrlimit(Resource::Core);
+        let current = Some(0);
+        setrlimit(Resource::Core, Rlimit { current, maximum })?;
         let backend = if self.options.fake { "fake" } else { "qemu" };
         let guests: Option<OsString> = (!self.options.fake).then(|| bundle().into());
         let daemon = Command::new(bin("berthd"))

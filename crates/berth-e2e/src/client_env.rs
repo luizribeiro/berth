@@ -27,7 +27,7 @@ impl ClientEnv {
 
     /// Runs the CLI with this home and none of the caller's environment.
     pub async fn berth(&self, args: &[&str]) -> anyhow::Result<Output> {
-        Ok(berth(self.home(), &[], args).await?)
+        Ok(berth(self.home(), &[], args, None).await?)
     }
 }
 
@@ -36,6 +36,7 @@ pub(crate) async fn berth(
     home: &Path,
     env: &[(&str, &std::ffi::OsStr)],
     args: &[&str],
+    answer: Option<&str>,
 ) -> std::io::Result<Output> {
     let mut command = Command::new(bin("berth"));
     command
@@ -43,17 +44,24 @@ pub(crate) async fn berth(
         .env("HOME", home)
         .envs(env.iter().copied())
         .kill_on_drop(true);
-    run(command, args).await
+    match answer {
+        Some(answer) => run_with(command, args, answer).await,
+        None => run(command, args).await,
+    }
 }
 
 /// Runs `berth` with these arguments. It takes an invite only on its standard input, so one among
 /// them goes there.
-pub async fn run(mut command: Command, args: &[&str]) -> std::io::Result<Output> {
+pub async fn run(command: Command, args: &[&str]) -> std::io::Result<Output> {
     let is_invite = |arg: &&str| arg.starts_with(InviteToken::PREFIX);
     let invite = args.iter().copied().find(is_invite).unwrap_or_default();
     let args = args
         .iter()
         .map(|arg| if is_invite(arg) { "-" } else { *arg });
+    run_with(command, &args.collect::<Vec<_>>(), invite).await
+}
+
+async fn run_with(mut command: Command, args: &[&str], input: &str) -> std::io::Result<Output> {
     let mut child = command
         .args(args)
         .stdin(Stdio::piped())
@@ -62,7 +70,7 @@ pub async fn run(mut command: Command, args: &[&str]) -> std::io::Result<Output>
         .spawn()?;
     if let Some(mut stdin) = child.stdin.take() {
         // A program that ends early does not read it.
-        let _ = stdin.write_all(invite.as_bytes()).await;
+        let _ = stdin.write_all(input.as_bytes()).await;
     }
     child.wait_with_output().await
 }

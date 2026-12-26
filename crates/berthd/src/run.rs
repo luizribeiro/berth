@@ -119,11 +119,20 @@ fn open(paths: &Paths, backend: Backend) -> anyhow::Result<(Store, Arc<dyn HostE
     Ok((store, host(paths, backend)?))
 }
 
+/// Only the tests have backups of VMs that are pretended. berthd itself comes without what encrypts
+/// them.
+fn pretended(paths: Paths) -> anyhow::Result<FakeEffects> {
+    let host = FakeEffects::new(paths)?;
+    #[cfg(feature = "failpoints")]
+    host.play_archive(berth_archive::pretend::Pretend);
+    Ok(host)
+}
+
 /// The only choice of how this process changes the host.
 fn host(paths: &Paths, backend: Backend) -> anyhow::Result<Arc<dyn HostEffects>> {
     let paths = paths.clone();
     Ok(match (paths.mode(), backend) {
-        (HostMode::User, Backend::Fake) => Arc::new(FakeEffects::new(paths)?),
+        (HostMode::User, Backend::Fake) => Arc::new(pretended(paths)?),
         (HostMode::System, Backend::Fake) => bail!("the fake backend is only for user mode"),
         (HostMode::System, _) => Arc::new(PrivdClient::new(paths)),
         (HostMode::User, _) => {

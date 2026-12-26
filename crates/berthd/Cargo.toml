@@ -12,6 +12,7 @@ anyhow.workspace = true
 async-trait.workspace = true
 berth-access.workspace = true
 berth-api.workspace = true
+berth-archive = { workspace = true, features = ["testing"], optional = true }
 berth-auth.workspace = true
 berth-backup.workspace = true
 berth-fleet.workspace = true
@@ -61,7 +62,7 @@ tracing-subscriber.workspace = true
 zeroize.workspace = true
 
 [features]
-failpoints = ["berth-service/failpoints"]
+failpoints = ["berth-service/failpoints", "dep:berth-archive"]
 
 [dev-dependencies]
 berth-access = { workspace = true, features = ["testing"] }
