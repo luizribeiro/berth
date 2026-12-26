@@ -24,6 +24,7 @@ use berth_types::{CutBy, GiB, Name, NetworkName, OnExpire, Reach, SettingOrigin,
 
 use crate::{
     app::App,
+    backup,
     history::print_operation,
     node,
     output::{self, Format, Row},
@@ -31,7 +32,7 @@ use crate::{
 };
 
 pub use create::{created_vm, made_up_name, send};
-pub use spec::SpecOptions;
+pub use spec::{SpecOptions, Switch};
 
 #[derive(Debug, clap::Subcommand)]
 pub enum Command {
@@ -121,6 +122,20 @@ pub enum Command {
         #[arg(long)]
         no_wait: bool,
     },
+    /// Back a stopped VM up into a directory of its node.
+    ///
+    /// The backup has all disks and everything that the VM is. It is always encrypted, and only a
+    /// recovery key opens it, which `berth backup init` makes. A node keeps it for 14 days at least,
+    /// unless its owner chose otherwise. berth makes no backups by itself.
+    Backup(backup::Make),
+    /// Bring a VM back from a backup: beside the one that it is of, or over it.
+    ///
+    /// It asks for the recovery key and uses it on this machine. The node gets only the key of this
+    /// one series of backups, and uses that series for no further backup.
+    ///
+    /// The new VM is not started. It has its own addresses and serial numbers, as a clone has, unless
+    /// you say --same-identity. Nobody gets rights by a restore, and the VM gets none over other VMs.
+    Restore(Box<backup::Restore>),
     /// Release the lock of an operation that is stuck.
     Unlock(Which),
     /// Attach to the serial console. Press Ctrl-] and then a dot to leave.
@@ -161,13 +176,13 @@ pub struct Which {
 }
 
 impl Which {
-    fn path(&self) -> VmPath {
+    pub fn path(&self) -> VmPath {
         VmPath {
             vm: self.vm.clone(),
         }
     }
 
-    async fn get(&self, client: &Client) -> Result<Vm, ClientError> {
+    pub async fn get(&self, client: &Client) -> Result<Vm, ClientError> {
         get(client, self.path(), self.project.clone()).await
     }
 }
@@ -269,6 +284,8 @@ pub async fn run(app: &App, command: Command) -> anyhow::Result<()> {
             let vm = client.call(&ops::VM_RENAME, which.path(), query, RenameVm { name });
             print(app, &vm.await?)
         }
+        Command::Backup(options) => backup::make(app, options).await,
+        Command::Restore(options) => backup::restore(app, *options).await,
         Command::Unlock(which) => {
             let query = ProjectQuery {
                 project: which.project.clone(),
@@ -310,7 +327,7 @@ impl Power {
 }
 
 /// How long a guest may take to shut down. Whoever deletes a VM has to ask before that.
-async fn shutdown(
+pub async fn shutdown(
     app: &App,
     which: &Which,
     grace: Option<Duration>,

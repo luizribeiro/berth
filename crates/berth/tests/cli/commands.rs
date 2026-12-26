@@ -12,7 +12,7 @@ use berth_api::{OPS, ProblemCode};
 use serde_json::{Value, json};
 
 use crate::{
-    replies::{self, DIGEST, NODE, OPERATION, VM, event, everything, vm},
+    replies::{self, BACKUP, DIGEST, NODE, OPERATION, VM, event, everything, vm},
     server::{Answer, Node, ok, problem},
 };
 
@@ -51,6 +51,13 @@ fn commands(node: &Node) -> Vec<(Vec<String>, &'static str)> {
         ("volume show data", "volume.get"),
         ("volume set data --size 20G", "volume.put"),
         ("volume delete data --dry-run", "volume.delete"),
+        ("vm backup web --stop", "vm.backup"),
+        ("backup list", "backup.list"),
+        (&format!("backup delete {BACKUP}"), "backup.delete"),
+        ("backup key list", "backup.key.list"),
+        ("backup key show recovery", "backup.key.get"),
+        ("backup key set recovery --project lab", "backup.key.put"),
+        ("backup key delete recovery", "backup.key.delete"),
         ("storage list", "storage.list"),
         ("storage show default", "storage.get"),
         ("storage set fast --path /srv/fast", "storage.put"),
@@ -176,6 +183,9 @@ const WITHOUT_COMMAND: &[&str] = &[
     "invite.create",
     "invite.accept",
     "key.revoke",
+    "backup.open",
+    "backup.restore",
+    "vm.restore",
 ];
 
 #[tokio::test(flavor = "multi_thread")]

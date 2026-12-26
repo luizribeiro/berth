@@ -8,6 +8,7 @@ use crate::server::{Answer, Seen, ok, status};
 
 pub const VM: &str = "018bcfe5-6800-7000-8000-000000000001";
 pub const OPERATION: &str = "018bcfe5-6800-7000-8000-000000000002";
+pub const BACKUP: &str = "018bcfe5-6800-7000-8000-000000000004";
 pub const NODE: &str = "n_aaaaaaaaaaaaaaaaaaaaaaaaaa";
 pub const DIGEST: &str = "0000000000000000000000000000000000000000000000000000000000000000";
 
@@ -208,6 +209,19 @@ pub fn object(kind: &str) -> Option<Value> {
                 "usage": { "vms": 1, "vcpus": 2, "memory": 1024, "disk": 10 },
             }),
         ),
+        "backup" => json!({
+            "id": BACKUP, "node": NODE, "root": "usb", "vm": VM, "vmName": "web",
+            "project": "default", "madeBy": NODE, "origin": "member",
+            "fleet": "f_aaaaaaaaaaaaaaaaaaaaaaaaaa", "takenAt": 1_700_000_000_000_u64,
+            "how": "stopped", "disks": { "root": 1 << 30 }, "leftOut": [], "number": 1,
+            "bytes": 4096, "staysUntil": 1_700_000_000_000_u64, "problem": null,
+        }),
+        "backup.key" => resource(
+            "backupKey",
+            "recovery",
+            json!({ "recipient": "age1pq1kvzza2", "project": "lab" }),
+            none,
+        ),
         "relay" => resource(
             kind,
             "home",
@@ -225,6 +239,7 @@ fn other(op: &str) -> Value {
             "principal": { "localAdmin": { "node": NODE, "uid": 1000, "manifest": null } },
             "node": NODE,
         }),
+        "vm.backup" | "vm.restore" => operation("succeeded"),
         "vm.start" | "vm.stop" | "vm.restart" | "vm.reset" | "vm.delete" | "operation.get" => {
             operation("succeeded")
         }

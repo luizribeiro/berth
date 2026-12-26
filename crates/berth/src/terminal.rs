@@ -6,8 +6,9 @@ use berth_types::PtySize;
 use rustix::{
     io::Errno,
     stdio::{stdin, stdout},
-    termios::{OptionalActions, Termios, isatty, tcgetattr, tcgetwinsize, tcsetattr},
+    termios::{LocalModes, OptionalActions, Termios, isatty, tcgetattr, tcgetwinsize, tcsetattr},
 };
+use zeroize::Zeroizing;
 
 pub fn is_interactive() -> bool {
     isatty(stdin())
@@ -20,6 +21,53 @@ pub fn size() -> Option<PtySize> {
         cols: size.ws_col,
         rows: size.ws_row,
     })
+}
+
+/// Reads a line without showing it.
+pub fn ask_secret(prompt: &str) -> io::Result<Zeroizing<String>> {
+    struct Hidden(Termios);
+    impl Drop for Hidden {
+        fn drop(&mut self) {
+            let _ = tcsetattr(stdin(), OptionalActions::Flush, &self.0);
+            write_all_to_stderr(b"\n");
+        }
+    }
+    const INTERRUPT: u8 = 0x03;
+    const END: u8 = 0x04;
+    const ERASE: [u8; 2] = [0x08, 0x7f];
+
+    let before = tcgetattr(stdin())?;
+    let mut hidden = before.clone();
+    // A signal would end the program and leave a terminal that shows nothing that is typed.
+    hidden.local_modes -= LocalModes::ECHO | LocalModes::ICANON | LocalModes::ISIG;
+    write_all_to_stderr(prompt.as_bytes());
+    tcsetattr(stdin(), OptionalActions::Now, &hidden)?;
+    let _shown_again = Hidden(before);
+    let mut line = Zeroizing::new(Vec::with_capacity(4_096));
+    loop {
+        let mut byte = [0];
+        let read = match rustix::io::read(stdin(), &mut byte) {
+            Err(Errno::INTR) => continue,
+            read => read?,
+        };
+        match byte[0] {
+            _ if read == 0 => break,
+            b'\r' | b'\n' | END => break,
+            INTERRUPT => return Err(io::ErrorKind::Interrupted.into()),
+            erase if ERASE.contains(&erase) => {
+                line.pop();
+            }
+            _ if line.len() == line.capacity() => return Err(io::ErrorKind::InvalidInput.into()),
+            byte => line.push(byte),
+        }
+    }
+    let line = std::str::from_utf8(&line).map_err(|_| io::ErrorKind::InvalidData)?;
+    Ok(Zeroizing::new(line.to_owned()))
+}
+
+fn write_all_to_stderr(bytes: &[u8]) {
+    // Nobody can be told that it cannot be told.
+    let _ = io::Write::write_all(&mut io::stderr(), bytes);
 }
 
 /// Undoes what programs in the guest commonly leave switched on: colours, a scrolling region, a

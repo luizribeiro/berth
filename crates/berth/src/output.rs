@@ -241,7 +241,7 @@ pub fn everything<S: Serialize, T: Serialize>(
     Ok(lines)
 }
 
-fn flatten(path: &str, value: &Value, lines: &mut Vec<(String, String)>) {
+pub fn flatten(path: &str, value: &Value, lines: &mut Vec<(String, String)>) {
     let below = |name: &str| match path {
         "" => name.to_owned(),
         path => format!("{path}.{name}"),

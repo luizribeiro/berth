@@ -3,6 +3,7 @@
 #![allow(clippy::unwrap_used)]
 
 mod apply;
+mod backups;
 mod commands;
 mod copy;
 mod failures;

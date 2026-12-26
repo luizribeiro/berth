@@ -341,8 +341,10 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "async-trait",
+ "berth-age",
  "berth-api",
  "berth-auth",
+ "berth-backup-core",
  "berth-caps",
  "berth-client",
  "berth-converge",

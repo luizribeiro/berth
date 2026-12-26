@@ -3,6 +3,7 @@
 mod access;
 mod app;
 mod apply;
+mod backup;
 mod context;
 mod exit;
 mod fleet;
@@ -101,6 +102,9 @@ enum Command {
     /// Manage disks that outlive a VM.
     #[command(subcommand)]
     Volume(volume::Command),
+    /// See what backups there are, and manage the keys that open them. `berth vm backup` makes one.
+    #[command(subcommand)]
+    Backup(backup::Command),
     /// Manage the storage pools of a node.
     #[command(subcommand)]
     Storage(storage::Command),
@@ -216,6 +220,7 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
         Command::Sandbox(command) => sandbox::run(&app, command).await,
         Command::Image(command) => image::run(&app, command).await,
         Command::Volume(command) => volume::run(&app, command).await,
+        Command::Backup(command) => backup::run(&app, command).await,
         Command::Storage(command) => storage::run(&app, command).await,
         Command::Node(command) => node::run(&app, command).await,
         Command::Fleet(command) => fleet::run(&app, command).await,
