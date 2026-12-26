@@ -189,7 +189,15 @@ def is_new_program() -> bool:
 
 
 def has_sshd_file() -> bool:
-    return ssh("root", "own_key", f"test -e {SSHD_FILE}").returncode == 0
+    words: list[str] = []
+
+    def answered() -> bool:
+        words[:] = ssh("root", "own_key", f"ls {SSHD_FILE}; echo end").stdout.split()
+        return "end" in words
+
+    # A removal reloads sshd, which refuses connections until it is back.
+    wait_until("sshd answers", answered, 30)
+    return SSHD_FILE in words
 
 
 def test() -> None:
