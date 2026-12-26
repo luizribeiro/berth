@@ -584,6 +584,28 @@ mod tests {
     }
 
     #[test]
+    fn whatever_a_node_claims_the_roster_keeps_vms_away() {
+        let lab = lab();
+        let mut boastful = candidate(HOME);
+        boastful.facts = Ok(AdvertFacts {
+            capacity: capacity(1024, 1 << 30, 1 << 30),
+            free: capacity(1024, 1 << 30, 1 << 30),
+            storage: pool(1 << 30),
+            images: [debian()].into(),
+            ..facts()
+        });
+        let all = [boastful, candidate(ATTIC), candidate(CELLAR)];
+        for (json, expected) in [
+            (json!({}), vec!["attic", "cellar"]),
+            (json!({ "target": { "pool": "rack" } }), vec!["attic"]),
+            (json!({ "require": { "notOn": ["attic"] } }), vec!["cellar"]),
+        ] {
+            let decision = decide(&needs(), &placement(json.clone()), &all, lab.roster());
+            assert_eq!(chosen(&decision), expected, "{json}");
+        }
+    }
+
+    #[test]
     fn a_node_that_lacks_something_is_rejected_with_the_reason() {
         type Bend = fn(&mut AdvertFacts);
         let table: [(Bend, &str); 6] = [

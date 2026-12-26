@@ -11,8 +11,9 @@ use serde::{Deserialize, Serialize, Serializer};
 
 use crate::Capacity;
 
-/// What a node says about itself, signed by it. Pools, labels and explicit-only come from the
-/// roster instead, so a node cannot attract VMs by claiming them.
+/// What a node says about itself, signed by it. Nobody else can check it: a member of the fleet that
+/// claims much gets VMs that name no place. What keeps a VM away from a node is in the roster, which
+/// has its pools, its labels and whether it takes only VMs that name it.
 ///
 /// These fields say who speaks and when, and stay as they are for good, as in everything that is
 /// signed. What there is to say grows with every release, so it is in `facts_json`.

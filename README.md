@@ -197,6 +197,13 @@ berth fleet invite device   # on the first node again
 berth login -               # on the laptop
 ```
 
+A VM that names no place can go to any node of the fleet, and whoever controls that node can
+read all of the VM: its memory, its disks, and the keys and user data that you gave to it. So
+invite only machines that you trust with that. `berth fleet invite node --explicit-only` is for
+the others: such a node gets only the VMs that name it. What you do with other nodes does not go
+through it, unless you name it with `--via`. Then it sees what you send, and says what the names
+of images mean.
+
 From then on it does not matter where you are:
 
 ```sh
