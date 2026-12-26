@@ -17,7 +17,7 @@ use tokio::sync::broadcast;
 
 pub use audit::{AuditClass, AuditPage};
 pub use error::StoreError;
-pub use tx::Tx;
+pub use tx::{Tx, read_row};
 
 use database::Database;
 use worker::Worker;

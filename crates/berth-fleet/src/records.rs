@@ -302,3 +302,26 @@ pub fn replace_chain(
         ChainStore::new(after.genesis().clone()).map_err(|error| internal(error.to_string()))?;
     store_chain(tx, &empty, after)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rows_of_every_version_can_be_read() {
+        berth_forms::check_rows!(
+            GenesisRecord,
+            ChangeRecord,
+            TombstoneRecord,
+            FormerFleet,
+            InviteRecord,
+            UsedInvite,
+            SettingsRecord,
+            RelayLogRecord,
+            BindingRecord,
+            AbortRecord,
+            CommitRecord,
+            FloorRecord
+        );
+    }
+}

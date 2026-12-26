@@ -1,0 +1,42 @@
+[
+  {
+    "title": "closed_project 1",
+    "schema": 1,
+    "value": {
+      "askedAt": 40,
+      "createdAt": 9,
+      "project": "lab",
+      "until": 0
+    }
+  },
+  {
+    "title": "closed_project 2",
+    "schema": 1,
+    "value": {
+      "askedAt": 1798261168930,
+      "createdAt": 1798261168859,
+      "project": "some",
+      "until": 1798261768930
+    }
+  },
+  {
+    "title": "closed_project 3",
+    "schema": 1,
+    "value": {
+      "askedAt": 1798261170280,
+      "createdAt": 1798261170271,
+      "project": "shop",
+      "until": 1798261770280
+    }
+  },
+  {
+    "title": "closed_project 4",
+    "schema": 1,
+    "value": {
+      "askedAt": 1798261175109,
+      "createdAt": 1798261175054,
+      "project": "yard",
+      "until": 1798261775110
+    }
+  }
+]

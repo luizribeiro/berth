@@ -17,7 +17,9 @@ use tokio::{
 };
 
 use crate::{
-    service::run_in_background,
+    children::{Child, Gone},
+    ledger::{Homes, LeaseRow, Tenure},
+    service::{Ready, run_in_background},
     testing::{
         ATTIC, CELLAR, HOME, LONER, Lab, Node, PARENT, admin, ceilings, demand, incarnation, key,
         name, node, sign, user, vm,
@@ -25,6 +27,11 @@ use crate::{
 };
 
 const MINUTE: Millis = Millis(60_000);
+
+#[test]
+fn rows_of_every_version_can_be_read() {
+    berth_forms::check_rows!(LeaseRow, Tenure, Homes, Child, Gone, Ready);
+}
 
 /// Longer than an open connection may take to notice anything.
 const SOON: Duration = Duration::from_secs(5);

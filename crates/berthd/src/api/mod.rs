@@ -311,6 +311,11 @@ mod tests {
     use super::*;
 
     #[test]
+    fn rows_of_every_version_can_be_read() {
+        berth_forms::check_rows!(floor::FloorRow, manifest::Disposable);
+    }
+
+    #[test]
     fn every_operation_is_found_by_its_own_path() {
         for spec in OPS {
             let path = spec.path.replace(['{', '}'], "");

@@ -31,6 +31,7 @@ berth-client = { path = "crates/berth-client" }
 berth-converge = { path = "crates/berth-converge" }
 berth-fleet = { path = "crates/berth-fleet" }
 berth-fleet-core = { path = "crates/berth-fleet-core" }
+berth-forms = { path = "crates/berth-forms" }
 berth-host = { path = "crates/berth-host" }
 berth-hostfx = { path = "crates/berth-hostfx" }
 berth-lower = { path = "crates/berth-lower" }

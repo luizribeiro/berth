@@ -58,7 +58,7 @@ pub struct Workload {
 
 /// The run of a VM that last said it is ready.
 #[derive(Serialize, Deserialize)]
-struct Ready {
+pub struct Ready {
     vm: VmId,
     incarnation: Incarnation,
 }

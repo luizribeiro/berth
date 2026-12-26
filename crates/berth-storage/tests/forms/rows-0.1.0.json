@@ -1,0 +1,261 @@
+[
+  {
+    "title": "volume 1",
+    "schema": 2,
+    "value": {
+      "id": "018bcfe5-6800-77d4-9b96-77c2662d37df",
+      "identity": null,
+      "kept": {
+        "base": [
+          "ebdeba42ee6b2dce7779e9756bbbf66dee067baac2c5c1a95ad5e4e59e9bb03e",
+          "qcow2"
+        ],
+        "chain": {
+          "links": [
+            {
+              "grant": null,
+              "node": "n_aeaqcaibaeaqcaibaeaqcaibae",
+              "privileges": [],
+              "vm": "018bcfe5-6800-70c2-bb0b-5a1c9342bfe1"
+            }
+          ],
+          "root": {
+            "localAdmin": {
+              "node": "n_aeaqcaibaeaqcaibaeaqcaibae",
+              "uid": 0
+            }
+          }
+        },
+        "vm": "018bcfe5-6800-70c2-bb0b-5a1c9342bfe1"
+      },
+      "made": true,
+      "meta": {
+        "createdAt": 1700000000000,
+        "generation": 1,
+        "labels": {
+          "tier": "db"
+        },
+        "managedBy": null
+      },
+      "name": "web-root",
+      "project": {
+        "id": "o_aeaqcaibaeaqcaibaeaqcaibae",
+        "name": "lab"
+      },
+      "spec": {
+        "size": 10,
+        "storage": "default"
+      }
+    }
+  },
+  {
+    "title": "volume 2",
+    "schema": 2,
+    "value": {
+      "id": "018bcfe5-6800-759c-b0f9-e9616170b0bc",
+      "identity": null,
+      "kept": null,
+      "made": true,
+      "meta": {
+        "createdAt": 1700000000000,
+        "generation": 1,
+        "labels": {},
+        "managedBy": null
+      },
+      "name": "data",
+      "project": {
+        "id": "o_aeaqcaibaeaqcaibaeaqcaibae",
+        "name": "lab"
+      },
+      "spec": {
+        "size": 1,
+        "storage": "fast"
+      }
+    }
+  },
+  {
+    "title": "volume 3",
+    "schema": 2,
+    "value": {
+      "id": "01a2b0b7-da46-70dd-867d-7855768e33d4",
+      "identity": null,
+      "kept": null,
+      "made": true,
+      "meta": {
+        "createdAt": 1798261168710,
+        "generation": 1,
+        "labels": {},
+        "managedBy": "nix@n_eprvsvhcboe24i22ofjsbrqpci"
+      },
+      "name": "dear",
+      "project": {
+        "id": "o_6k3eeayi7hjyvbr3cj3252isky",
+        "name": "lab"
+      },
+      "spec": {
+        "size": 1,
+        "storage": "default"
+      }
+    }
+  },
+  {
+    "title": "image 1",
+    "schema": 1,
+    "value": {
+      "anywhere": false,
+      "failure": null,
+      "meta": {
+        "createdAt": 1700000000000,
+        "generation": 1,
+        "labels": {
+          "tier": "db"
+        },
+        "managedBy": null
+      },
+      "name": "raw",
+      "proven": true,
+      "since": 1700000000000,
+      "spec": {
+        "arch": "x86_64",
+        "format": "raw",
+        "sha256": "15933044960fd23a7daaac9ce51355f1f39894d1c3fe6de21b59b28ce2c77e77",
+        "storage": "default",
+        "url": null
+      }
+    }
+  },
+  {
+    "title": "image 2",
+    "schema": 1,
+    "value": {
+      "anywhere": false,
+      "failure": null,
+      "meta": {
+        "createdAt": 1700000000000,
+        "generation": 1,
+        "labels": {},
+        "managedBy": "nix"
+      },
+      "name": "debian",
+      "proven": true,
+      "since": 1700000000000,
+      "spec": {
+        "arch": null,
+        "format": "qcow2",
+        "sha256": "ebdeba42ee6b2dce7779e9756bbbf66dee067baac2c5c1a95ad5e4e59e9bb03e",
+        "storage": "default",
+        "url": null
+      }
+    }
+  },
+  {
+    "title": "image 3",
+    "schema": 1,
+    "value": {
+      "anywhere": true,
+      "failure": "an image may have 64 GiB",
+      "meta": {
+        "createdAt": 1700000000000,
+        "generation": 5,
+        "labels": {},
+        "managedBy": null
+      },
+      "name": "debian",
+      "proven": false,
+      "since": 1700000000000,
+      "spec": {
+        "arch": null,
+        "format": "qcow2",
+        "sha256": "ebdeba42ee6b2dce7779e9756bbbf66dee067baac2c5c1a95ad5e4e59e9bb03e",
+        "storage": "default",
+        "url": "https://127.0.0.1:35985/huge"
+      }
+    }
+  },
+  {
+    "title": "image 4",
+    "schema": 1,
+    "value": {
+      "anywhere": false,
+      "failure": null,
+      "meta": {
+        "createdAt": 1700000000000,
+        "generation": 1,
+        "labels": {},
+        "managedBy": null
+      },
+      "name": "debian",
+      "proven": true,
+      "since": 1700000000000,
+      "spec": {
+        "arch": null,
+        "format": "qcow2",
+        "sha256": "ebdeba42ee6b2dce7779e9756bbbf66dee067baac2c5c1a95ad5e4e59e9bb03e",
+        "storage": "fast",
+        "url": null
+      }
+    }
+  },
+  {
+    "title": "image-content 1",
+    "schema": 1,
+    "value": {
+      "arch": "aarch64",
+      "digest": "15933044960fd23a7daaac9ce51355f1f39894d1c3fe6de21b59b28ce2c77e77",
+      "format": "raw",
+      "importedAt": 1700000000000,
+      "lastUsed": 1700000000000,
+      "pool": "default",
+      "size": 512,
+      "virtualSize": 512
+    }
+  },
+  {
+    "title": "image-content 2",
+    "schema": 1,
+    "value": {
+      "arch": "aarch64",
+      "digest": "ebdeba42ee6b2dce7779e9756bbbf66dee067baac2c5c1a95ad5e4e59e9bb03e",
+      "format": "qcow2",
+      "importedAt": 1700000000000,
+      "lastUsed": 1700000000000,
+      "pool": "fast",
+      "size": 262144,
+      "virtualSize": 10737418240
+    }
+  },
+  {
+    "title": "storage-pool 1",
+    "schema": 1,
+    "value": {
+      "meta": {
+        "createdAt": 0,
+        "generation": 1,
+        "labels": {
+          "disk": "fast"
+        },
+        "managedBy": "nix@n_ttbbnd3wijcozwevjgj6qvrkmu"
+      },
+      "name": "default",
+      "spec": {
+        "path": "/srv/pool"
+      }
+    }
+  },
+  {
+    "title": "storage-pool 2",
+    "schema": 1,
+    "value": {
+      "meta": {
+        "createdAt": 1700000000000,
+        "generation": 1,
+        "labels": {},
+        "managedBy": null
+      },
+      "name": "fast",
+      "spec": {
+        "path": null
+      }
+    }
+  }
+]

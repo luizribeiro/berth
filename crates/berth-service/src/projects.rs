@@ -263,6 +263,11 @@ mod tests {
     use super::*;
     use ProjectStep::{Close, Look, Open};
 
+    #[test]
+    fn rows_of_every_version_can_be_read() {
+        berth_forms::check_rows!(ClosedProject);
+    }
+
     fn lab() -> Name {
         "lab".parse().unwrap()
     }

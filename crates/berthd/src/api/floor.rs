@@ -12,7 +12,7 @@ use tokio::sync::Mutex as AsyncMutex;
 
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct FloorRow {
+pub struct FloorRow {
     floor: UnixMillis,
 }
 

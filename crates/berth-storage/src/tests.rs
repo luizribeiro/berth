@@ -53,6 +53,16 @@ fn identity() -> GuestIdentity {
     mint(None, &spec.unwrap().spec, &mut rand::rng())
 }
 
+#[test]
+fn rows_of_every_version_can_be_read() {
+    berth_forms::check_rows!(
+        crate::volumes::VolumeRow,
+        crate::pools::PoolRow,
+        crate::images::ImageRow,
+        crate::images::ContentRow,
+    );
+}
+
 struct TestClock(AtomicU64);
 
 impl Clock for TestClock {

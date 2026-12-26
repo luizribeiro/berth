@@ -568,6 +568,7 @@ dependencies = [
  "berth-caps",
  "berth-client",
  "berth-fleet-core",
+ "berth-forms",
  "berth-host",
  "berth-hostfx",
  "berth-privd-proto",
@@ -611,6 +612,15 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.24",
  "zeroize",
+]
+
+[[package]]
+name = "berth-forms"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]
@@ -691,6 +701,7 @@ dependencies = [
  "berth-caps",
  "berth-fleet",
  "berth-fleet-core",
+ "berth-forms",
  "berth-host",
  "berth-hostfx",
  "berth-lower",
@@ -820,6 +831,7 @@ dependencies = [
  "berth-api",
  "berth-auth",
  "berth-fleet-core",
+ "berth-forms",
  "berth-host",
  "berth-spec",
  "berth-store",
@@ -862,6 +874,7 @@ dependencies = [
  "berth-api",
  "berth-auth",
  "berth-fleet-core",
+ "berth-forms",
  "berth-host",
  "berth-hostfx",
  "berth-ops",
@@ -1053,6 +1066,7 @@ dependencies = [
  "berth-auth",
  "berth-client",
  "berth-fleet-core",
+ "berth-forms",
  "berth-service",
  "berth-spec",
  "berth-store",
@@ -1083,6 +1097,7 @@ dependencies = [
  "berth-client",
  "berth-fleet",
  "berth-fleet-core",
+ "berth-forms",
  "berth-host",
  "berth-hostfx",
  "berth-node",

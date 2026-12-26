@@ -282,7 +282,7 @@ fn declares_create(manifest: &Manifest, create: &CreateVm) -> bool {
 /// A VM or a volume whose data goes with its entry. Once the entry is gone, the manifest cannot say
 /// it any more.
 #[derive(Serialize, Deserialize)]
-struct Disposable {
+pub struct Disposable {
     kind: Kind,
     project: Name,
     name: Name,

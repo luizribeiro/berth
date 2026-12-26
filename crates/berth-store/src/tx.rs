@@ -50,8 +50,7 @@ impl Stored {
         let record = if self.schema == R::SCHEMA {
             decode(&self.body)
         } else {
-            let upgraded = R::upgrade(self.schema, decode(&self.body)?)?;
-            serde_json::from_value(upgraded).map_err(|error| corrupt(&error))
+            read_row(self.schema, decode(&self.body)?)
         };
         Ok(Versioned {
             version: Version(self.version),
@@ -63,6 +62,15 @@ impl Stored {
             })?,
         })
     }
+}
+
+/// Reads a row that may be of an earlier schema.
+pub fn read_row<R: Record>(schema: u16, row: serde_json::Value) -> Result<R, StoreError> {
+    let row = match schema == R::SCHEMA {
+        true => row,
+        false => R::upgrade(schema, row)?,
+    };
+    serde_json::from_value(row).map_err(|error| corrupt(&error))
 }
 
 impl<'a> Tx<'a> {

@@ -65,6 +65,7 @@ failpoints = ["berth-service/failpoints"]
 [dev-dependencies]
 berth-access = { workspace = true, features = ["testing"] }
 berth-client.workspace = true
+berth-forms.workspace = true
 berth-service = { workspace = true, features = ["testing"] }
 berth-store = { workspace = true, features = ["testing"] }
 tempfile.workspace = true

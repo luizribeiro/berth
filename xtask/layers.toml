@@ -11,6 +11,7 @@ crates = [
   "berth-auth",
   "berth-caps",
   "berth-fleet-core",
+  "berth-forms",
   "berth-lower",
   "berth-node-core",
   "berth-ops",

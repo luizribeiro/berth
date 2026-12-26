@@ -32,7 +32,7 @@ pub fn gone_at(lease: &Lease) -> Option<UnixMillis> {
 
 #[derive(Serialize, Deserialize)]
 #[serde(transparent)]
-struct LeaseRow(LeaseEntry);
+pub struct LeaseRow(LeaseEntry);
 
 impl Record for LeaseRow {
     const KIND: &'static str = "lease";
@@ -48,7 +48,7 @@ const TENURE: &str = "tenure";
 /// The epoch in which this node was last the home node.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Tenure {
+pub struct Tenure {
     fleet: FleetId,
     epoch: Epoch,
     /// When this node took over from another one, whose leases it does not know.
@@ -193,7 +193,7 @@ const HOMES: &str = "homes";
 /// The home nodes that this node has seen. Only their signatures make a lease, and the roster
 /// names only the latest.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-struct Homes {
+pub struct Homes {
     fleet: Option<FleetId>,
     nodes: BTreeSet<NodeId>,
 }
