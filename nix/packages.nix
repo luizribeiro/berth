@@ -44,6 +44,12 @@
           pname = "berth-failpoints";
           meta.mainProgram = "berth";
         };
+        # What the scripts of the appliance leave to a program.
+        berth-os = berthBuild {
+          crates = [ "berth-os" ];
+          pname = "berth-os";
+          meta.mainProgram = "berth-os";
+        };
       };
     };
 }

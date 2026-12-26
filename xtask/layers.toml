@@ -58,6 +58,7 @@ crates = [
   "berth",
   "berth-agent",
   "berth-launch",
+  "berth-os",
   "berth-privd",
   "berth-vmctl",
   "berth-vmm-proxy",

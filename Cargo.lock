@@ -740,6 +740,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "berth-os"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "berth-auth",
+ "berth-fleet-core",
+ "berth-service",
+ "berth-types",
+ "proptest",
+ "tempfile",
+ "toml",
+]
+
+[[package]]
 name = "berth-privd"
 version = "0.1.0"
 dependencies = [

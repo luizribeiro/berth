@@ -29,14 +29,22 @@ in
     "${modulesPath}/profiles/perlless.nix"
     ./disk.nix
     ./os-status.nix
+    ./seed.nix
   ];
 
-  options.berth.appliance.stateDirectory = lib.mkOption {
-    type = lib.types.path;
-    default = "/var/lib/berth-os";
-    internal = true;
-    readOnly = true;
-    description = "What the system itself keeps, apart from berthd's own state.";
+  options.berth.appliance = {
+    package = lib.mkOption {
+      type = lib.types.package;
+      internal = true;
+      description = "The package with `berth-os`, which the scripts of the system use.";
+    };
+    stateDirectory = lib.mkOption {
+      type = lib.types.path;
+      default = "/var/lib/berth-os";
+      internal = true;
+      readOnly = true;
+      description = "What the system itself keeps, apart from berthd's own state.";
+    };
   };
 
   config = {
@@ -91,7 +99,7 @@ in
     networking = {
       hostName = lib.mkDefault "appliance";
       useDHCP = false;
-      # Only berth listens, on ports that its configuration chooses.
+      # Only berth listens, on ports that the seed and the API choose.
       firewall.enable = false;
     };
     systemd.network = {

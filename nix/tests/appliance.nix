@@ -1,15 +1,28 @@
-# The image of the appliance on one machine: what it checks and refuses at boot, and what its first
-# start keeps.
+# The image of the appliance on one machine: what it checks and refuses at boot, what its first
+# start keeps, and who may configure it.
 { pkgs, berth }:
 let
   inherit (pkgs) lib;
   image = berth.packages.appliance-image-test;
   shipped = berth.packages.appliance-image.variant [
     (import ./lib/programs.nix { inherit pkgs berth; })
+    { berth.appliance.package = berth.packages.berth-os; }
   ];
   closure =
     image: "${pkgs.closureInfo { rootPaths = [ image.config.system.build.toplevel ]; }}/store-paths";
 
+  # The generator of P-256 and its double, so everybody knows the private keys.
+  authority = "A2sX0fLhLEJH-Lzm5WOkQPJ3A32BLeszoPShOUXYmMKW";
+  laptop = "A3zyexiNA09-ilI4AwS1GsPAiWnid_IbNaYLSPxHZpl4";
+  seed = pkgs.writeText "berth.seed" ''
+    [node]
+    name = "attic"
+    listen.iroh = "0.0.0.0:7845"
+
+    [node.fleet.admins.alice]
+    authority = "${authority}"
+    devices.laptop = "${laptop}"
+  '';
   relay = pkgs.writeText "settings.json" (
     builtins.toJSON {
       relay = {
@@ -18,6 +31,9 @@ let
       };
     }
   );
+  otherSeed =
+    builtins.replaceStrings [ "attic" "alice" authority laptop ] [ "cellar" "mallory" laptop authority ]
+      seed.text;
 in
 {
   name = "berth-appliance";
@@ -53,16 +69,46 @@ in
         # So the search finds a door where there is one.
         t.assertIn("unit-backdoor", Path("${closure image}").read_text())
 
-    disk = new_disk("appliance")
-
-    with subtest("the first start makes a node that is a fleet of its own"):
-        boot(machine, disk)
+    with subtest("without a seed the node is a fleet of its own"):
+        boot(machine, new_disk("unclaimed"))
         machine.wait_for_unit(booted)
         machine.wait_for_unit("berthd.service")
-        fleet = berth(machine, "fleet", "status")
-        t.assertFalse(fleet["claimed"])
-        node = berth(machine, "node", "show", "appliance")
+        t.assertFalse(berth(machine, "fleet", "status")["claimed"])
         t.assertEqual("", machine.succeed("systemctl list-units --failed --plain --quiet"))
+        machine.shutdown()
+
+    medium = Path(os.environ["TMPDIR"]) / "medium.img"
+    subprocess.run(["${lib.getExe' pkgs.coreutils "truncate"}", "-s", "8M", medium], check=True)
+    subprocess.run(
+        ["${lib.getExe' pkgs.dosfstools "mkfs.vfat"}", "-n", "BERTH-SEED", medium], check=True
+    )
+    mtools = "${lib.getExe' pkgs.mtools "mtools"}"
+    subprocess.run([mtools, "-c", "mcopy", "-i", medium, "${seed}", "::berth.seed"], check=True)
+    disk = new_disk("attic")
+
+    with subtest("the first start applies the seed on a disk and erases it"):
+        boot(
+            machine,
+            disk,
+            f"-drive if=none,id=seed,format=raw,file={medium} -device virtio-blk-pci,drive=seed",
+        )
+        machine.wait_for_unit(booted)
+        machine.wait_for_unit("berthd.service")
+        machine.wait_until_succeeds(
+            "journalctl --unit berth-claimed.service --grep 'erased berth.seed from the medium'",
+            timeout=timedelta(minutes=5),
+        )
+        fleet = berth(machine, "fleet", "status")
+        t.assertTrue(fleet["claimed"])
+        t.assertEqual(["${authority}"], [each["key"] for each in fleet["authorities"]])
+        node = berth(machine, "node", "show", "attic")
+        t.assertEqual("attic", node["metadata"]["name"])
+        t.assertEqual("0.0.0.0:7845", node["status"]["hostConfig"]["listen"])
+        listing = subprocess.run(
+            [mtools, "-c", "mdir", "-b", "-i", medium, "::"], capture_output=True, text=True
+        )
+        t.assertNotIn("berth.seed", listing.stdout)
+        t.assertNotIn(b"alice", medium.read_bytes())
 
     with subtest("the API describes the system"):
         t.assertEqual("${image.config.system.image.version}", node["status"]["os"]["imageVersion"])
@@ -72,7 +118,7 @@ in
         t.assertEqual(boot_id, node["status"]["os"]["bootId"])
         for option, expected in [("rw", False), ("ro", True)]:
             machine.succeed(f"mount -o remount,{option} /", "systemctl start berth-os-status.service")
-            answer = berth(machine, "node", "show", "appliance")["status"]["os"]
+            answer = berth(machine, "node", "show", "attic")["status"]["os"]
             t.assertEqual(expected, answer["rootReadOnly"])
 
     with subtest("nothing but /var can be written"):
@@ -103,9 +149,11 @@ in
         machine.fail("test -e /run/wrappers")
         for unit in ["*getty*", "sshd*", "nix-daemon*"]:
             t.assertEqual("", machine.succeed(f"systemctl list-units --all --plain -q '{unit}'"))
+        machine.succeed("ss --no-header --udp --listening --numeric | grep -w 0.0.0.0:7845")
 
     with subtest("the daemons run under their own accounts"):
-        machine.succeed("berth node settings appliance --file ${relay}")
+        relay = shlex.quote(Path("${relay}").read_text())
+        machine.succeed(f"printf %s {relay} | berth node settings attic --file -")
         machine.wait_for_unit("berth-relay.service")
 
         def account(unit):
@@ -121,19 +169,33 @@ in
         for instance in ["core", "storage"]:
             t.assertEqual("root", account(f"berth-privd-{instance}.service")[0])
 
-    with subtest("a second start keeps /var"):
+    with subtest("a second start keeps /var, and ignores another seed and the /var of another disk"):
         machine_id = machine.succeed("cat /etc/machine-id")
+        config = machine.succeed("cat /etc/berth/node.toml")
         machine.shutdown()
-        boot(machine, disk)
+        stick = Path(os.environ["TMPDIR"]) / "stick.img"
+        with stick.open("wb") as file:
+            file.truncate(64 << 20)
+        table = 'label: gpt\ntype=linux, name="berth-var"\n'
+        sfdisk = "${lib.getExe' pkgs.util-linux "sfdisk"}"
+        subprocess.run([sfdisk, "--quiet", stick], input=table, text=True, check=True)
+        with_stick = f"-drive if=none,id=stick,format=raw,file={stick}"
+        with_stick += " -device virtio-blk-pci,drive=stick"
+        other_seed = seed_credential("other", ${builtins.toJSON otherSeed})
+        boot(machine, disk, f"{with_stick} {other_seed}")
         machine.wait_for_unit(booted)
         machine.wait_for_unit("berthd.service")
-        again = berth(machine, "node", "show", "appliance")
+        # Otherwise nothing would be there to ignore.
+        machine.succeed("systemd-creds --system cat berth.seed | grep mallory")
+        again = berth(machine, "node", "show", "attic")
         t.assertEqual(node["status"]["id"], again["status"]["id"])
         t.assertEqual(node["metadata"]["name"], again["metadata"]["name"])
         t.assertNotEqual(boot_id, again["status"]["os"]["bootId"])
+        t.assertEqual(config, machine.succeed("cat /etc/berth/node.toml"))
         t.assertEqual(fleet, berth(machine, "fleet", "status"))
         t.assertEqual(machine_id, machine.succeed("cat /etc/machine-id"))
         machine.succeed("[ $(journalctl --list-boots --quiet | wc -l) = 2 ]")
+        machine.succeed("[ $(lsblk --noheadings --list --output PARTLABEL | grep -c berth-var) = 2 ]")
 
     with subtest("damage that a running system finds is reported"):
         # The last block, which no file is in.
@@ -146,7 +208,7 @@ in
         )
         machine.fail(read)
         machine.succeed("systemctl start berth-os-status.service")
-        t.assertEqual("corrupt", berth(machine, "node", "show", "appliance")["status"]["os"]["verity"])
+        t.assertEqual("corrupt", berth(machine, "node", "show", "attic")["status"]["os"]["verity"])
         machine.shutdown()
 
     with subtest("a damaged system does not start"):
@@ -169,6 +231,15 @@ in
             machine.wait_for_console_text(symptom, timeout=timedelta(minutes=5))
         # Only the log of this start.
         t.assertNotIn(success, machine.get_console_log())
+        machine.crash()
+
+    with subtest("a node does not guess which of two disks with the same system is its own"):
+        stranger = Path(os.environ["TMPDIR"]) / "unclaimed.qcow2"
+        with_stranger = f"-drive if=none,id=stranger,file={stranger}"
+        with_stranger += " -device virtio-blk-pci,drive=stranger"
+        boot(machine, new_disk("attic-2"), with_stranger)
+        message = "The node does not start: another disk has the same system"
+        machine.wait_for_console_text(message, timeout=timedelta(minutes=5))
         machine.crash()
   '';
 }

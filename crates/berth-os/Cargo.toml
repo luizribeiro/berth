@@ -1,0 +1,23 @@
+[package]
+name = "berth-os"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Reads what others hand to the appliance's own root scripts"
+
+[dependencies]
+anyhow.workspace = true
+berth-fleet-core.workspace = true
+berth-service.workspace = true
+toml.workspace = true
+
+[dev-dependencies]
+berth-auth.workspace = true
+berth-types.workspace = true
+proptest.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true

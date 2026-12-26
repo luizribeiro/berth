@@ -1,12 +1,17 @@
 # The appliance as disk images.
 { inputs, self, ... }:
 {
-  flake.nixosModules.berth-appliance = {
-    imports = [
-      self.nixosModules.berth
-      ./appliance
-    ];
-  };
+  flake.nixosModules.berth-appliance =
+    { lib, pkgs, ... }:
+    {
+      imports = [
+        self.nixosModules.berth
+        ./appliance
+      ];
+      berth.appliance.package = lib.mkDefault (
+        self.packages.${pkgs.stdenv.hostPlatform.system}.berth-os.override { profile = "dist"; }
+      );
+    };
 
   perSystem =
     {
@@ -40,13 +45,22 @@
           };
         };
 
-      programsForTests = import ./tests/lib/programs.nix {
-        inherit pkgs;
-        berth = config;
+      programsForTests = {
+        imports = [
+          (import ./tests/lib/programs.nix {
+            inherit pkgs;
+            berth = config;
+          })
+        ];
+        berth.appliance.package = config.packages.berth-os;
       };
     in
     {
       checks = lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
+        appliance-seed = import ./appliance/seed-check.nix {
+          inherit pkgs;
+          inherit (config.packages) berth-os;
+        };
         appliance-own-disk = import ./appliance/own-disk-check.nix { inherit pkgs; };
       };
 

@@ -16,6 +16,58 @@ dd if=result/berth-appliance_0.1.0.raw of=/dev/DISK bs=4M conv=fsync status=prog
 The disk needs at least 8 GB, and the first start uses all of it. The machine gets its addresses with
 DHCP, on every wired network interface.
 
+## Tell it who may use it
+
+A node without configuration is a fleet of its own that nobody can use. Its first configuration is a
+file in TOML, `berth.seed`, of at most 64 KiB. Everything later goes through the API.
+
+To start a fleet, name its administrators. The private keys never go near the node:
+
+```toml
+[node]
+name = "attic"
+listen.iroh = "0.0.0.0:7845"
+
+[node.fleet.admins.alice]
+authority = "A2sX..."       # decides who belongs to the fleet; keep its private key offline
+devices.laptop = "A3zy..."  # signs alice's commands
+```
+
+To join a fleet, put an invite from `berth fleet invite node` into it. It works once, and until it is
+used, whoever reads it can use it:
+
+```toml
+joinToken = "..."
+
+[node]
+name = "cellar"
+```
+
+`node` takes the same settings as `/etc/berth/node.toml` on any other host, except for `storageRoots`,
+`manifest` and `fleet.joinTokenFile`, because nobody can put files and directories into the appliance.
+Without `listen.iroh` the node only dials out, and is reached through the fleet's relay.
+
+The node finds the seed in one of two places:
+
+- A partition or disk with the label `BERTH-SEED` and a FAT file system, with `berth.seed` in it. A
+  USB stick made with `mkfs.vfat -n BERTH-SEED` will do. Once the node is in a fleet, it overwrites and
+  deletes the file, if the medium can be written. A flash medium may keep an old copy all the same.
+- The systemd credential `berth.seed`, for a VM: `-fw_cfg
+  name=opt/io.systemd.credentials/berth.seed,file=berth.seed` in QEMU, or the same through SMBIOS.
+
+A seed can be corrected, and applies again at the next start, until the node belongs to a fleet that
+somebody administers. From then on every seed is ignored, so a USB stick does not take a node over.
+The node notes that within 15 seconds after it got into the fleet. If it loses power before, its next
+start still applies another seed, which cannot replace the administrators but can change the other
+settings of `node`.
+
+A disk that somebody plugs in does not take the node over either: the node only uses the `/var` that is
+on the same disk as its system. If another disk has the same version of the system, the node cannot
+tell which of them is its own. It says so on the console and **does not start until you detach the
+other disk**. None of this helps if the machine starts from the other disk, or if its own disk shows up
+so late that the other one was the only one. So keep strangers away from the machine, and protect the
+settings of its firmware.
+
 ## What is on the disk
 
 | Partition              | Size             | Content                                         |

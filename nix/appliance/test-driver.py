@@ -18,6 +18,12 @@ def new_disk(name, size="16G"):
     return disk
 
 
+def seed_credential(name, text):
+    seed = Path(os.environ["TMPDIR"]) / f"{name}.seed"
+    seed.write_text(text)
+    return f"-fw_cfg name=opt/io.systemd.credentials/berth.seed,file={seed}"
+
+
 def boot(machine, disk, options=""):
     os.environ["NIX_DISK_IMAGE"] = str(disk)
     os.environ["QEMU_OPTS"] = options
