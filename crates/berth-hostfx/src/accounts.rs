@@ -23,6 +23,8 @@ use rustix::{
 use crate::{HostError, Paths, error::Context, files, storage};
 
 const VM_UIDS: RangeInclusive<u32> = 900_000..=965_535;
+/// The kernel follows no more in one path.
+const MAX_LINKS: u32 = 40;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Owner {
@@ -152,12 +154,25 @@ impl Ownership {
         if self.mode == HostMode::User {
             return Ok(Vec::new());
         }
-        let real = root.canonicalize().context("opening", root.display())?;
-        let way = root.ancestors().chain(real.ancestors());
-        Ok(way
-            .filter(|directory| directory.starts_with(&self.top))
-            .map(Path::to_owned)
-            .collect())
+        let mut way = BTreeSet::new();
+        let mut next = root.to_owned();
+        for _ in 0..MAX_LINKS {
+            // With a slash at its end, a link would already be what it leads to.
+            let path: PathBuf = next.components().collect();
+            let ancestors: Vec<_> = path.ancestors().collect();
+            way.extend(ancestors.iter().map(|&directory| directory.to_owned()));
+            // The first one on the way, because what comes after it is somewhere else.
+            let mut from_the_top = ancestors.into_iter().rev();
+            let Some(link) = from_the_top.find(|path| path.is_symlink()) else {
+                way.retain(|directory| directory.starts_with(&self.top));
+                return Ok(way.into_iter().collect());
+            };
+            let target = link.read_link().context("reading", link.display())?;
+            let rest = path.strip_prefix(link).unwrap_or(Path::new(""));
+            next = link.parent().unwrap_or(link).join(target).join(rest);
+        }
+        let error = io::Error::from(rustix::io::Errno::LOOP);
+        Err(error).context("opening", root.display())
     }
 
     /// Whether berthd gets into a directory, on the way to what it stages.

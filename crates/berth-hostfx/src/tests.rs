@@ -1070,21 +1070,31 @@ fn pools_stay_inside_the_storage_roots() {
         assert_eq!(host.refused(put("big", &pool)), RefusalKind::NotOwned);
         give(ours);
     }
-    // The real way counts too.
-    let (hidden, link) = (
-        host.root.path().join("hidden"),
-        host.root.path().join("link"),
-    );
+    // The real way counts too, with every link on it.
+    let [between, hidden, link, ends] =
+        ["between", "hidden", "link", "ends"].map(|name| host.root.path().join(name));
+    std::fs::create_dir(&between).unwrap();
     std::fs::create_dir_all(hidden.join("disk")).unwrap();
-    symlink(hidden.join("disk"), &link).unwrap();
+    symlink("../hidden", between.join("link")).unwrap();
+    symlink(between.join("link/disk"), &link).unwrap();
+    symlink("../hidden/disk/", between.join("last")).unwrap();
+    symlink(between.join("last"), &ends).unwrap();
     host.executor = host
         .executor
-        .with_storage_roots(vec![srv.clone(), link.clone()]);
-    for (mode, expected) in [(0o777, Some(RefusalKind::NotOwned)), (0o755, None)] {
-        std::fs::set_permissions(&hidden, std::fs::Permissions::from_mode(mode)).unwrap();
-        let result = host.call(put("linked", &link.join("vms")));
-        assert_eq!(result.err().map(|refusal| refusal.kind), expected);
+        .with_storage_roots(vec![srv.clone(), link.clone(), ends.clone()]);
+    let allow = |directory: &Path, mode| {
+        std::fs::set_permissions(directory, std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    allow(&between, 0o755);
+    for directory in [&hidden, &between] {
+        allow(directory, 0o777);
+        for root in [&link, &ends] {
+            let linked = put("linked", &root.join("vms"));
+            assert_eq!(host.refused(linked), RefusalKind::NotOwned);
+        }
+        allow(directory, 0o755);
     }
+    host.ok(put("linked", &link.join("vms")));
     assert!(!pool.join("volumes").exists());
 
     host.ok(put("big", &srv.join("a/b")));
