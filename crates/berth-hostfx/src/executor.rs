@@ -4,13 +4,13 @@ use berth_privd_proto::{
     ActiveState, CoreRequest, HostMode, HostRefusal, HostReply, HostRequest, HostResult,
     MAX_GRACEFUL, PROTO, RefusalKind, RenderedLaunch, UnitState, UnitVerb,
 };
-use berth_types::{Autostart, Generation, Millis, VmId};
+use berth_types::{Autostart, Generation, MiB, Millis, VmId};
 
 use crate::{
     Bundle, Env, HostError, Paths, Systemctl, UnitKind, UnitManager,
     accounts::{self, Ownership, me},
-    facts, files, records,
-    render::{drop_ins, loosen, relay_unit, remove_vm_units},
+    facts, files, memory, records,
+    render::{drop_ins, loosen, relay_unit, remove_vm_units, vms_slice},
     runtimes,
     shutdown::{self, MAX_SHUTDOWN},
     storage,
@@ -134,6 +134,7 @@ impl<U: UnitManager> Executor<U> {
                 Ok(HostReply::Done)
             }
             CoreRequest::SetShutdownLimit { limit } => self.set_shutdown_limit(limit),
+            CoreRequest::SetMemoryLimit { limit } => self.set_memory_limit(limit),
         }
     }
 
@@ -149,6 +150,41 @@ impl<U: UnitManager> Executor<U> {
             return Err(refuse(RefusalKind::Invalid, message));
         }
         shutdown::write_limit(&self.paths, limit)?;
+        Ok(HostReply::Done)
+    }
+
+    fn set_memory_limit(&self, limit: Option<MiB>) -> HostResult {
+        if self.paths.mode() == HostMode::User {
+            return Err(refuse(
+                RefusalKind::Unsupported,
+                "the kernel decides what to end when the memory of a user's host runs out",
+            ));
+        }
+        if let Some(limit) = limit {
+            if !self.units.has_controller("memory") {
+                return Err(refuse(
+                    RefusalKind::Unsupported,
+                    "the host has no memory controller for the VMs",
+                ));
+            }
+            let used = self.units.memory_in_use(&vms_slice(&self.paths))?;
+            if used > limit {
+                let message =
+                    format!("the VMs use {used} MiB, so a limit of {limit} would end one");
+                return Err(refuse(RefusalKind::Busy, message));
+            }
+        }
+        memory::set_limit(&self.paths, limit, || self.units.reload())?;
+        if let Some(limit) = limit
+            && !self
+                .units
+                .enforces_memory_limit(&vms_slice(&self.paths), limit)?
+        {
+            return Err(refuse(
+                RefusalKind::Unsupported,
+                "the kernel did not apply the memory limit to the VMs",
+            ));
+        }
         Ok(HostReply::Done)
     }
 
@@ -282,7 +318,8 @@ impl<U: UnitManager> Executor<U> {
 
     /// Writes the limits of every VM again. They live in a runtime directory, which a reboot empties.
     fn restore_drop_ins(&self) -> Result<(), HostError> {
-        let mut changed = false;
+        // The VMs start without it rather than not at all, and berthd asks for it again.
+        let mut changed = memory::install(&self.paths).unwrap_or(true);
         let vms = files::entries::<VmId>(&self.paths.vms())?;
         for vm in &vms {
             // One damaged VM must not keep every other one down. Its own start will say what is wrong.

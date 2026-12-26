@@ -44,6 +44,10 @@ impl Lower for Careless {
         })
     }
 
+    fn memory_max(memory: MiB, vcpus: u32) -> MiB {
+        FakeLower::memory_max(memory, vcpus)
+    }
+
     fn readback(native: &FakePlan) -> Result<GuestAbi, ReadError> {
         FakeLower::readback(native)
     }

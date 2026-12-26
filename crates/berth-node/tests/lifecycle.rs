@@ -1048,7 +1048,108 @@ async fn the_host_knows_how_long_it_may_wait_for_its_vms() {
     });
     world.host.looked().await;
     assert_eq!(told(), [600_000, 120_000]);
+
+    let is_limit = |request: &HostRequest| {
+        matches!(
+            request,
+            HostRequest::Core(CoreRequest::SetShutdownLimit { .. })
+        )
+    };
+    let busy = HostRefusal::new(RefusalKind::Busy, "not now");
+    world.host.fake.refuse_next(is_limit, busy);
+    fleet.set_settings(NodeSettings::default());
+    for _ in 0..3 {
+        world.host.looked().await;
+    }
+    // It writes down each time that it was asked.
+    let refused = told();
+    assert_eq!(refused, [600_000, 120_000, 600_000]);
+    world.clock.pass(Millis(60_000));
+    world.host.looked().await;
+    assert_eq!(told()[3..], [600_000]);
+
+    // This can be over sooner.
+    let gone = HostRefusal::new(RefusalKind::Io, "berth-privd is not there");
+    world.host.fake.refuse_next(is_limit, gone);
+    fleet.set_settings(NodeSettings {
+        shutdown_timeout_seconds: Some(120),
+        ..NodeSettings::default()
+    });
+    world.host.looked().await;
+    world.clock.pass(Millis(10_000));
+    world.host.looked().await;
+    assert_eq!(told()[4..], [120_000, 120_000]);
     drop(node);
+}
+
+#[tokio::test]
+async fn memory_that_was_promised_twice_is_taken_from_vms_and_not_from_the_host() {
+    let world = World::new();
+    let (node, fleet) = world.boot_in_fleet().await;
+    let last = || {
+        let requests = world.host.fake.requests().into_iter();
+        let mut limits = requests.filter_map(|request| match request {
+            HostRequest::Core(CoreRequest::SetMemoryLimit { limit }) => Some(limit),
+            _ => None,
+        });
+        limits.next_back().unwrap()
+    };
+    let set = async |capacity: Value| {
+        let settings = json!({ "capacity": capacity });
+        fleet.set_settings(serde_json::from_value(settings).unwrap());
+        world.host.looked().await;
+    };
+    let facts = async || {
+        let advert = node.admission.advert().await.unwrap();
+        advert.peek_unverified().unwrap().facts().unwrap()
+    };
+    world.host.looked().await;
+    assert_eq!(last(), None);
+
+    let shared = json!({ "memoryOvercommit": 1.5 });
+    let once = facts().await.capacity.memory;
+    set(shared.clone()).await;
+    assert_eq!(last(), Some(once));
+    let vmms = || {
+        let requests = world.host.fake.requests().into_iter();
+        let vmms = requests.filter_map(|request| match request {
+            HostRequest::Core(CoreRequest::Apply { launch, .. }) => Some(launch.limits.memory_max),
+            _ => None,
+        });
+        vmms.collect::<Vec<_>>()
+    };
+    let half = json!({ "memory": { "mib": once.0 / 2 } });
+    let vms = [
+        id(&node.create("first", half.clone()).await),
+        id(&node.create("second", half).await),
+    ];
+    world.host.looked().await;
+    // Both fit, so none of them loses anything, and a VMM takes some memory beside its guest's.
+    assert_eq!(last(), Some(MiB(vmms().iter().map(|most| most.0).sum())));
+    let more = json!({ "memory": { "mib": once.0 / 4 * 3 } });
+    let more = node.patch(vms[1], more, WriteOptions::default()).await;
+    more.unwrap();
+    world.host.looked().await;
+    assert_eq!(last(), Some(once));
+    // Each of them can still run alone, however much the node keeps for itself.
+    set(json!({ "memoryOvercommit": 1.5, "hostReserveMib": 1_u64 << 40 })).await;
+    assert_eq!(last(), vmms().last().copied());
+
+    // The setting stops no VM, so they can still want more than there is. That begins where the
+    // memory begins that the node keeps for itself.
+    let machine = facts().await.machine.unwrap().memory;
+    let rest = json!({ "memory": { "mib": machine.0 - once.0 / 2 } });
+    set(shared).await;
+    let all = node.patch(vms[1], rest, WriteOptions::default()).await;
+    all.unwrap();
+    set(json!({})).await;
+    assert_eq!(last(), Some(once));
+    node.power(vms[0], PowerVerb::Stop).await;
+    let permit = node.on("vm.delete", vms[0]).await;
+    let deleted = node.vms.delete(&permit, DeleteOptions::default()).await;
+    node.finished(&deleted.unwrap()).await;
+    world.host.looked().await;
+    assert_eq!(last(), None);
 }
 
 #[tokio::test]

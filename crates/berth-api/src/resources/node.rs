@@ -207,7 +207,9 @@ pub struct CapacityOverride {
     #[schemars(range(max = 2))]
     pub memory_overcommit: Option<Overcommit>,
     /// The memory that the node keeps for itself, in MiB and at least 128. When absent, that is a
-    /// sixteenth of what it has, but not less than 256 and not more than 4096.
+    /// sixteenth of what it has, but not less than 256 and not more than 4096. VMs that were promised
+    /// more than the rest keep it, but it is they who run out of memory then, as with
+    /// `memoryOvercommit`.
     pub host_reserve_mib: Option<MiB>,
     /// Less than the size of the storage pool `default`. That is all when absent.
     pub disk: Option<GiB>,

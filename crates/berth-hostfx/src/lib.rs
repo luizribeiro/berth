@@ -9,6 +9,7 @@ mod error;
 mod executor;
 mod facts;
 mod files;
+mod memory;
 mod paths;
 mod qcow2;
 mod records;

@@ -196,6 +196,12 @@ impl HostEffects for FakeEffects {
                 return Err(state.refusals.remove(index).1);
             }
         }
+        if matches!(
+            request,
+            HostRequest::Core(CoreRequest::SetMemoryLimit { .. })
+        ) {
+            return Ok(HostReply::Done);
+        }
         let HostRequest::Core(CoreRequest::Unit { vm, verb }) = request else {
             let mut reply = self.local.call(request).await?;
             if let HostReply::Facts(facts) = &mut reply {

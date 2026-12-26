@@ -31,7 +31,7 @@ pub(crate) fn gather(bundle: &Bundle, units: &impl UnitManager) -> Result<HostFa
         nesting: NESTED
             .iter()
             .any(|path| read(path).is_ok_and(|value| is_on(&value))),
-        weighs_cpus: units.weighs_cpus(),
+        weighs_cpus: units.has_controller("cpu"),
         cpu_vendor: cpu.vendor,
         cpu_name: cpu.name,
         cpu_features: cpu.features,

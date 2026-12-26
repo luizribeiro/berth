@@ -2,6 +2,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     path::PathBuf,
     process::Stdio,
+    sync::atomic::{AtomicU64, Ordering},
     time::Duration,
 };
 
@@ -40,6 +41,9 @@ pub struct Platform {
     pub machine: Machine,
     /// How large the storage pool `default` is.
     disk: GiB,
+    /// Admission also runs on copies of the ledger. Only the host can confirm that the current
+    /// budget is protected, and a daemon that just started has no such confirmation.
+    pub protected_memory: AtomicU64,
     /// What VMs can have here. [`Node::check_hardware`] and placement ask it.
     pub offer: Offer,
     pub runtime: RuntimeId,
@@ -65,6 +69,8 @@ trait Launches: Send + Sync {
         runtime: RuntimeId,
         for_host: ForHost,
     ) -> Result<(RenderedLaunch, AbiPin), Problem>;
+
+    fn memory_max(&self, memory: MiB, vcpus: u32) -> MiB;
 }
 
 struct On<L: Lower>(PlatformFacts<L::Facts>);
@@ -92,6 +98,10 @@ where
             .render(&context)
             .map_err(|error| internal(error.to_string()))?;
         Ok((launch, plan.pin()))
+    }
+
+    fn memory_max(&self, memory: MiB, vcpus: u32) -> MiB {
+        L::memory_max(memory, vcpus)
     }
 }
 
@@ -265,6 +275,7 @@ impl Platform {
                 memory: raw.memory,
             },
             disk: total,
+            protected_memory: AtomicU64::new(0),
             offer,
             runtime: raw.runtime,
             guest_agent: raw.guest_agent.map(PathBuf::from),
@@ -274,11 +285,21 @@ impl Platform {
     }
 
     pub fn offered(&self, settings: &CapacityOverride) -> Capacity {
-        offered(self.machine, self.disk, settings)
+        let mut capacity = offered(self.machine, self.disk, settings);
+        let budget = self.memory_for_vms(settings);
+        if self.protected_memory.load(Ordering::Relaxed) != budget.0 {
+            capacity.memory = capacity.memory.min(budget);
+        }
+        capacity
     }
 
     pub fn memory_for_vms(&self, settings: &CapacityOverride) -> MiB {
         memory_for_vms(self.machine, settings)
+    }
+
+    /// What a VM may use together with its VMM.
+    pub fn memory_max(&self, vm: Capacity) -> MiB {
+        self.backend.memory_max(vm.memory, vm.vcpus)
     }
 
     pub fn launch(

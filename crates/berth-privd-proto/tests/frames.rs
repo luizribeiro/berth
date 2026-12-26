@@ -5,7 +5,7 @@ use berth_privd_proto::{
     HostRequest, HostResult, MAX_FRAME, MAX_SEED, PoolId, RefusalKind, StorageRequest, UnitVerb,
     VolumeOp, encode,
 };
-use berth_types::{GiB, ImageFormat, Millis, Sha256, UnixMillis, VmId, VolumeId};
+use berth_types::{GiB, ImageFormat, MiB, Millis, Sha256, UnixMillis, VmId, VolumeId};
 use proptest::prelude::*;
 
 fn requests() -> Vec<HostRequest> {
@@ -26,6 +26,10 @@ fn requests() -> Vec<HostRequest> {
         }
         .into(),
         CoreRequest::SetShutdownLimit { limit: Millis(6) }.into(),
+        CoreRequest::SetMemoryLimit {
+            limit: Some(MiB(7)),
+        }
+        .into(),
         StorageRequest::PutPool {
             pool: pool.clone(),
             path: Some("/srv/vms".into()),

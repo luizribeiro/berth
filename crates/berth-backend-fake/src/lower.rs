@@ -266,7 +266,7 @@ impl Lower for FakeLower {
             sidecars: Vec::new(),
             net,
             limits: VmmLimits {
-                memory_max: MiB(spec.memory.0 + 512),
+                memory_max: Self::memory_max(spec.memory, spec.vcpus.into()),
                 tasks_max: 256,
                 nofile: 1024,
             },
@@ -275,6 +275,10 @@ impl Lower for FakeLower {
             },
             bringup_timeout: Millis(60_000),
         })
+    }
+
+    fn memory_max(memory: MiB, _vcpus: u32) -> MiB {
+        MiB(memory.0 + 512)
     }
 
     fn readback(native: &FakePlan) -> Result<GuestAbi, ReadError> {

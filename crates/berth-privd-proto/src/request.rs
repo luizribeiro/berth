@@ -1,4 +1,4 @@
-use berth_types::{Autostart, GiB, ImageFormat, Millis, Name, Sha256, VmId, VolumeId};
+use berth_types::{Autostart, GiB, ImageFormat, MiB, Millis, Name, Sha256, VmId, VolumeId};
 use serde::{Deserialize, Serialize};
 
 use crate::RenderedLaunch;
@@ -62,6 +62,11 @@ pub enum CoreRequest {
     /// How long the VMs may take to shut down when the host does. It holds without berthd.
     SetShutdownLimit {
         limit: Millis,
+    },
+    /// The most memory that all VMs together may use. If they want more, the kernel ends one of them
+    /// and nothing else of the host. It holds without berthd. Refused while they use more.
+    SetMemoryLimit {
+        limit: Option<MiB>,
     },
 }
 

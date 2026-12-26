@@ -56,7 +56,8 @@ pub struct CapacityOptions {
     #[arg(long, value_name = "NUMBER", value_parser = parse::or_none(parse::number::<Overcommit>))]
     memory_overcommit: Option<Maybe<Overcommit>>,
     /// Keep this much memory for the node itself, such as 2G. If nobody says it, that is a sixteenth
-    /// of its memory, from 256M to 4G.
+    /// of its memory, from 256M to 4G. VMs that were promised more than the rest keep it, but they can
+    /// lose their power when they use it.
     #[arg(long, value_name = "SIZE", value_parser = parse::or_none(parse::memory))]
     host_reserve: Option<Maybe<MiB>>,
     /// Offer at most this much disk, such as 500G.

@@ -6,9 +6,9 @@ use std::{
 };
 
 use berth_privd_proto::ActiveState;
-use berth_types::VmId;
+use berth_types::{MiB, VmId};
 
-use crate::{HostError, Paths, error::Context};
+use crate::{HostError, Paths, error::Context, files};
 
 /// The template units that make up one VM.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -71,8 +71,10 @@ pub trait UnitManager: Send + Sync {
     fn states(&self, pattern: &str) -> Result<Vec<RawUnit>, HostError>;
     /// Makes changed unit files known.
     fn reload(&self) -> Result<(), HostError>;
-    /// Whether `CPUWeight=` has an effect.
-    fn weighs_cpus(&self) -> bool;
+    fn has_controller(&self, name: &str) -> bool;
+    fn enforces_memory_limit(&self, unit: &str, limit: MiB) -> Result<bool, HostError>;
+    /// What all processes of a unit use and cannot give back.
+    fn memory_in_use(&self, unit: &str) -> Result<MiB, HostError>;
 }
 
 /// Runs `systemctl` with fixed arguments and never through a shell.
@@ -144,14 +146,65 @@ impl UnitManager for Systemctl {
 
     /// The kernel can lack the controller, and the systemd of the system can keep it from that of a
     /// user. Both only show in what the control group of the manager has.
-    fn weighs_cpus(&self) -> bool {
+    fn has_controller(&self, name: &str) -> bool {
         let group = self.run(&["show", "--property=ControlGroup", "--value"]);
         let controllers = group.ok().and_then(|group| {
-            let group = Path::new("/sys/fs/cgroup").join(group.trim().trim_start_matches('/'));
-            std::fs::read_to_string(group.join("cgroup.controllers")).ok()
+            std::fs::read_to_string(control_group(&group).join("cgroup.controllers")).ok()
         });
-        controllers.is_some_and(|all| all.split_whitespace().any(|one| one == "cpu"))
+        controllers.is_some_and(|all| all.split_whitespace().any(|one| one == name))
     }
+
+    fn enforces_memory_limit(&self, unit: &str, limit: MiB) -> Result<bool, HostError> {
+        // An empty slice may not have a cgroup yet, and a parent may disable the controller.
+        self.start_and_wait(unit)?;
+        let group = self.run(&["show", "--property=ControlGroup", "--value", "--", unit])?;
+        if group.trim().is_empty() {
+            return Ok(false);
+        }
+        let path = control_group(&group).join("memory.max");
+        let text = files::read_text(&path)?;
+        Ok(limit_matches(text.as_deref(), limit))
+    }
+
+    fn memory_in_use(&self, unit: &str) -> Result<MiB, HostError> {
+        let group = self.run(&["show", "--property=ControlGroup", "--value", "--", unit])?;
+        if group.trim().is_empty() {
+            return Ok(MiB(0));
+        }
+        let path = control_group(&group).join("memory.stat");
+        let stat = files::read_text(&path)?;
+        Ok(stat.as_deref().map_or(MiB(0), used))
+    }
+}
+
+fn limit_matches(value: Option<&str>, limit: MiB) -> bool {
+    let bytes = value.and_then(|text| text.trim().parse::<u64>().ok());
+    bytes.is_some() && bytes == limit.checked_bytes()
+}
+
+fn control_group(name: &str) -> PathBuf {
+    Path::new("/sys/fs/cgroup").join(name.trim().trim_start_matches('/'))
+}
+
+/// The kernel takes back what it only keeps of files, and some of its own, before it ends a process.
+fn used(stat: &str) -> MiB {
+    const STAYS: [&str; 9] = [
+        "anon",
+        "shmem",
+        "kernel_stack",
+        "pagetables",
+        "sec_pagetables",
+        "percpu",
+        "sock",
+        "vmalloc",
+        "slab_unreclaimable",
+    ];
+    let fields = stat.lines().filter_map(|line| line.split_once(' '));
+    let kept = fields.filter(|(name, _)| STAYS.contains(name));
+    let bytes: u64 = kept
+        .filter_map(|(_, bytes)| bytes.parse::<u64>().ok())
+        .sum();
+    MiB(bytes.div_ceil(1 << 20))
 }
 
 /// Of `list-units`, whose lines begin with the unit, whether its file was found, and its state, and
@@ -190,6 +243,10 @@ pub struct MemoryUnits {
 struct Memory {
     units: BTreeMap<String, RawUnit>,
     calls: Vec<String>,
+    used: u64,
+    cannot_reload: bool,
+    missing_controller: Option<&'static str>,
+    ignores_limit: bool,
 }
 
 impl MemoryUnits {
@@ -207,6 +264,26 @@ impl MemoryUnits {
         if let Some(unit) = self.lock().units.get_mut(unit) {
             unit.active = active;
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn ignore_limit(&self) {
+        self.lock().ignores_limit = true;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn lose_controller(&self, name: &'static str) {
+        self.lock().missing_controller = Some(name);
+    }
+
+    /// How much memory every unit seems to use.
+    pub fn use_memory(&self, used: MiB) {
+        self.lock().used = used.0;
+    }
+
+    /// Whether systemd fails to read its files.
+    pub fn fail_reloads(&self, fail: bool) {
+        self.lock().cannot_reload = fail;
     }
 
     fn call(&self, verb: &str, unit: &str) -> MutexGuard<'_, Memory> {
@@ -276,12 +353,22 @@ impl UnitManager for MemoryUnits {
     }
 
     fn reload(&self) -> Result<(), HostError> {
-        drop(self.call("reload", ""));
+        if self.call("reload", "").cannot_reload {
+            return Err(HostError::Busy("systemd is busy".to_owned()));
+        }
         Ok(())
     }
 
-    fn weighs_cpus(&self) -> bool {
-        true
+    fn has_controller(&self, name: &str) -> bool {
+        self.lock().missing_controller != Some(name)
+    }
+
+    fn enforces_memory_limit(&self, _: &str, _: MiB) -> Result<bool, HostError> {
+        Ok(!self.lock().ignores_limit)
+    }
+
+    fn memory_in_use(&self, _: &str) -> Result<MiB, HostError> {
+        Ok(MiB(self.lock().used))
     }
 }
 
@@ -292,6 +379,22 @@ mod tests {
 
     use super::*;
     use crate::ProcessEnv;
+
+    #[test]
+    fn only_the_requested_memory_limit_confirms_the_budget() {
+        let limit = MiB(4096);
+        assert!(limit_matches(Some("4294967296\n"), limit));
+        for other in [None, Some("max"), Some("1073741824"), Some("8589934592")] {
+            assert!(!limit_matches(other, limit));
+        }
+    }
+
+    #[test]
+    fn memory_that_only_holds_files_is_not_in_use() {
+        let stat = "anon 1048577\nfile 9000000000\nshmem 2097152\nshmem_thp 2097152\n\
+                    pagetables 2097152\nslab_reclaimable 9000000\nslab_unreclaimable 1048576\n";
+        assert_eq!(used(stat), MiB(7));
+    }
 
     #[test]
     fn unit_names_lead_back_to_their_vm() {

@@ -74,9 +74,23 @@ pub fn daemon_unit(paths: &Paths) -> String {
     }
 }
 
-/// The same for all instances of a user. A slice that is named after one lies in those of others,
-/// as `berth-a-b` does in `berth-a`, and ends with them.
-const VMS_SLICE: &str = "berth-vms.slice";
+/// Each instance on a host with accounts has its own, because it limits the memory of its VMs and of
+/// no others. systemd puts the slice `a-b` into the slice `a`, so the name of an instance goes in
+/// without a dash: otherwise its slice could lie in that of another one, and end with it.
+///
+/// Those of a user share one. They limit nothing, and systemd never ends a slice by itself.
+pub(crate) fn vms_slice(paths: &Paths) -> String {
+    match (paths.mode(), paths.instance()) {
+        (HostMode::System, Some(instance)) => {
+            format!("berth_{}-vms.slice", instance.as_str().replace('-', "_"))
+        }
+        _ => "berth-vms.slice".to_owned(),
+    }
+}
+
+/// For what a VM needs beside its VMM. When the VMs together use too much memory, the kernel has to
+/// take a VM: these give nothing back, and berth starts them again.
+const KEPT_LONGER_THAN_VMS: &str = "OOMScoreAdjust=-900\n";
 
 pub fn relay_unit(paths: &Paths) -> String {
     format!("{}-relay.service", paths.unit_prefix())
@@ -220,7 +234,7 @@ impl Render<'_> {
             (daemon_unit(self.paths), self.daemon()?),
         ];
         if self.system {
-            units.push((VMS_SLICE.to_owned(), self.slice_text()));
+            units.push((vms_slice(self.paths), self.slice_text()));
             units.push((self.name("kvm.service"), self.kvm()?));
             units.push((self.name("autostart.service"), self.autostart()?));
             units.push((self.name("shutdown.service"), self.shutdown()?));
@@ -312,7 +326,8 @@ impl Render<'_> {
         if self.system {
             let _ = write!(
                 text,
-                "BindReadOnlyPaths=/run/systemd/notify\n\
+                "{KEPT_LONGER_THAN_VMS}\
+                 BindReadOnlyPaths=/run/systemd/notify\n\
                  {HIDDEN_ETC}\
                  PrivateNetwork=yes\n\
                  PrivateIPC=yes\n\
@@ -353,7 +368,8 @@ impl Render<'_> {
         if self.system {
             let _ = write!(
                 text,
-                "{HIDDEN_ETC}\
+                "{KEPT_LONGER_THAN_VMS}\
+                 {HIDDEN_ETC}\
                  BindReadOnlyPaths=-/etc/resolv.conf\n\
                  PrivateIPC=yes\n\
                  PrivateDevices=yes\n\
@@ -369,7 +385,8 @@ impl Render<'_> {
     /// For every process that runs, or is about to run, as a VM's account.
     fn vm_common(&self, families: &str) -> Result<String, HostError> {
         let mut text = format!(
-            "Slice={VMS_SLICE}\n{}{}",
+            "Slice={}\n{}{}",
+            vms_slice(self.paths),
             self.environment(&[])?,
             hardening(families)
         );

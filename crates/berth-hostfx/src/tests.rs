@@ -24,7 +24,7 @@ use tempfile::TempDir;
 use crate::{
     Bundle, Executor, MemoryUnits, Paths, Programs, StartRecord, UnitKind, UnitManager, accounts,
     accounts::{Chown, Owner, Ownership},
-    limit_stops, read_launch, read_stop_request, render_tmpfiles, render_units, runtime,
+    limit_stops, memory, read_launch, read_stop_request, render_tmpfiles, render_units, runtime,
     stop_of_run, storage_roots, write_exit, write_start,
 };
 
@@ -1883,6 +1883,102 @@ fn no_vm_holds_up_its_host_for_longer_than_the_host_allows() {
     assert_eq!(host.refused(set(Millis(1_500_001))), RefusalKind::Invalid);
     let user = Host::new(HostMode::User);
     assert_eq!(user.refused(set(Millis(1))), RefusalKind::Unsupported);
+}
+
+#[test]
+fn all_vms_together_use_no_more_memory_than_somebody_says() {
+    let host = Host::new(HostMode::System);
+    host.define(1);
+    let set = |limit: Option<u64>| CoreRequest::SetMemoryLimit {
+        limit: limit.map(MiB),
+    };
+    let units = host.executor.units();
+    let told = || {
+        let path = host.paths().units().join("berth-vms.slice.d/berth.conf");
+        let text = std::fs::read_to_string(path).unwrap_or_default();
+        let line = text.lines().find(|line| line.starts_with("MemoryMax="));
+        line.map(str::to_owned)
+    };
+    host.ok(set(None));
+    assert_eq!((told(), units.calls()), (None, Vec::new()));
+    host.ok(set(Some(4096)));
+    assert_eq!(told().as_deref(), Some("MemoryMax=4096M"));
+    assert!(units.calls().contains(&"reload".to_owned()));
+
+    // A lower limit would end a VM at once.
+    units.use_memory(MiB(3000));
+    assert_eq!(host.refused(set(Some(2999))), RefusalKind::Busy);
+    assert_eq!(told().as_deref(), Some("MemoryMax=4096M"));
+    host.ok(set(Some(3000)));
+
+    // The VMs that start with the host are there before berthd.
+    std::fs::remove_dir_all(host.paths().units()).unwrap();
+    host.executor.autostart(|_, _| {}).unwrap();
+    assert_eq!(told().as_deref(), Some("MemoryMax=3000M"));
+    // Until systemd has read that it is gone, the limit still holds.
+    units.fail_reloads(true);
+    host.refused(set(None));
+    units.fail_reloads(false);
+    let before = units.calls().len();
+    host.ok(set(None));
+    assert_eq!(units.calls()[before..], ["reload"]);
+    assert_eq!(told(), None);
+    host.executor.autostart(|_, _| {}).unwrap();
+    assert_eq!(told(), None);
+
+    units.ignore_limit();
+    assert_eq!(host.refused(set(Some(4096))), RefusalKind::Unsupported);
+    assert_eq!(told().as_deref(), Some("MemoryMax=4096M"));
+    host.ok(set(None));
+
+    units.lose_controller("memory");
+    assert_eq!(host.refused(set(Some(4096))), RefusalKind::Unsupported);
+    assert_eq!(told(), None);
+    host.ok(set(None));
+
+    let user = Host::new(HostMode::User);
+    assert_eq!(user.refused(set(Some(1))), RefusalKind::Unsupported);
+}
+
+#[test]
+fn the_vms_of_an_instance_have_a_limit_of_their_own() {
+    let root = tempfile::tempdir().unwrap();
+    let all = [None, Some("a"), Some("a-b"), Some("vms"), Some("a--b")].map(|instance| {
+        let instance = instance.map(|name| name.parse().unwrap());
+        let paths = Paths::new(HostMode::System, instance.as_ref(), &BTreeMap::new());
+        let paths = paths.unwrap().under(root.path());
+        std::fs::create_dir_all(paths.vms()).unwrap();
+        paths
+    });
+    let set = |paths, limit| memory::set_limit(paths, limit, || Ok(())).unwrap();
+    for paths in &all {
+        set(paths, Some(MiB(4096)));
+    }
+    set(&all[1], None);
+    let limited = std::fs::read_dir(all[0].units()).unwrap();
+    let limited = limited.map(|slice| slice.unwrap().path());
+    let limited = limited.filter(|slice| slice.join("berth.conf").exists());
+    let limited = limited.map(|slice| {
+        let slice = slice.file_name().unwrap().to_str().unwrap();
+        slice.strip_suffix(".slice.d").unwrap().to_owned()
+    });
+    let mut limited: Vec<_> = limited.collect();
+    limited.sort();
+    assert_eq!(
+        limited,
+        [
+            "berth-vms",
+            "berth_a__b-vms",
+            "berth_a_b-vms",
+            "berth_vms-vms"
+        ]
+    );
+    for (slice, other) in limited.iter().zip(limited.iter().skip(1)) {
+        assert!(
+            !other.starts_with(&format!("{slice}-")),
+            "{other} lies in {slice}"
+        );
+    }
 }
 
 #[test]

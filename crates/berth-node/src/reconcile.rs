@@ -1,19 +1,24 @@
 //! Makes the VMs follow their records without anybody asking.
 
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::{Arc, atomic::Ordering},
+    time::Duration,
+};
 
 use berth_api::{
-    AuditRecord, DesiredPower, EventAction, OpKind, PeerKind, Problem, ProblemCode, StopReason,
-    Verdict,
+    AuditRecord, CapacityOverride, DesiredPower, EventAction, OpKind, PeerKind, Problem,
+    ProblemCode, StopReason, Verdict,
 };
 use berth_auth::{Permit, SystemTask};
 use berth_node_core::{Backoff, DesiredVm, Ledger, ReconcileAction, plan_reconcile, rearm};
 use berth_ops::host_problem;
-use berth_privd_proto::{CoreRequest, HostReply, RefusalKind, UnitState};
+use berth_privd_proto::{CoreRequest, HostReply, HostResult, RefusalKind, UnitState};
 use berth_service::{DeleteOptions, PowerOptions, PowerVerb, WriteOptions};
 use berth_spec::RunStrategy;
 use berth_store::{Expect, Tx, Version, Versioned};
-use berth_types::{Autostart, Incarnation, Millis, OnExpire, SHUTDOWN_SECONDS, UnixMillis, VmId};
+use berth_types::{
+    Autostart, Incarnation, MiB, Millis, OnExpire, Overcommit, SHUTDOWN_SECONDS, UnixMillis, VmId,
+};
 
 use crate::{
     Node, State,
@@ -24,6 +29,10 @@ use crate::{
 
 /// How long a VM that ended by itself goes unnoticed at most.
 const EVERY: Duration = Duration::from_secs(2);
+/// For a limit that the host refused, because it writes each request to its journal.
+const ASK_AGAIN: Millis = Millis(10_000);
+/// For one below what the VMs use, which can last for days.
+const ASK_BUSY_AGAIN: Millis = Millis(60_000);
 
 /// What the node remembers of a VM between two looks at it. All of it can start afresh.
 #[derive(Default)]
@@ -91,6 +100,14 @@ impl Watch {
         self.reap = Some((end, at));
         Some((at, row.spec().on_expire()))
     }
+}
+
+#[derive(Clone)]
+pub struct Told {
+    request: CoreRequest,
+    answer: HostResult,
+    /// On the monotonic clock.
+    again: Millis,
 }
 
 impl Node {
@@ -170,7 +187,54 @@ impl Node {
         let limit = settings
             .shutdown_timeout_seconds
             .unwrap_or(SHUTDOWN_SECONDS);
-        self.limit_shutdown(Millis(u64::from(limit) * 1000)).await;
+        let limit = Millis(u64::from(limit) * 1000);
+        let request = CoreRequest::SetShutdownLimit { limit };
+        self.limit_host("how long a shutdown of the host takes", request)
+            .await;
+        let budget = self.platform.memory_for_vms(&settings.capacity);
+        let limit = self.memory_limit(&settings.capacity);
+        let request = CoreRequest::SetMemoryLimit { limit };
+        if self
+            .limit_host("the memory of all VMs together", request)
+            .await
+            && limit.is_some()
+        {
+            self.platform
+                .protected_memory
+                .store(budget.0, Ordering::Relaxed);
+        }
+    }
+
+    /// When VMs can want more memory than there is for them, one of them has to go, and not berth or
+    /// whatever else runs on the host. If nothing was promised twice, no VM may lose what it was
+    /// promised.
+    fn memory_limit(&self, settings: &CapacityOverride) -> Option<MiB> {
+        let for_vms = self.platform.memory_for_vms(settings);
+        let (mut promised, mut with_vmms, mut largest) = (MiB(0), MiB(0), MiB(0));
+        let now = self.deps.clock.monotonic();
+        let state = self.state();
+        // A reservation must either count towards this limit or wait for the host to accept it.
+        // In particular the host may be about to remove the previous limit.
+        self.platform.protected_memory.store(0, Ordering::Relaxed);
+        for vm in state.ledger.promised(now) {
+            // Such a VM is down and has to claim its memory again.
+            if vm.memory == MiB(0) {
+                continue;
+            }
+            let with_vmm = self.platform.memory_max(vm);
+            promised = promised.saturating_add(vm.memory);
+            with_vmms = with_vmms.saturating_add(with_vmm);
+            largest = largest.max(with_vmm);
+        }
+        // The VMs from before a setting changed keep their memory, so the settings alone do not tell.
+        if promised > for_vms {
+            // With less than that, the largest one could not even run alone.
+            return Some(for_vms.max(largest));
+        }
+        // This one has to be there already when somebody promises more: the host refuses a limit while
+        // the VMs use more than that.
+        let is_shared = (settings.memory_overcommit).is_some_and(|times| times > Overcommit::NONE);
+        is_shared.then(|| for_vms.max(with_vmms))
     }
 
     /// Whoever compares something with the ledger does this first, so that a setting counts at once.
@@ -180,27 +244,39 @@ impl Node {
         }
     }
 
-    /// The host keeps the limit, because it goes down without asking berthd.
-    async fn limit_shutdown(&self, limit: Millis) {
-        let told = self.state().shutdown_limit.clone();
-        let earlier = told.filter(|(told, _)| *told == limit);
-        let earlier = earlier.map(|(_, answer)| answer);
-        if matches!(earlier, Some(Ok(_))) {
-            return;
-        }
-        let set = CoreRequest::SetShutdownLimit { limit };
-        let answer = match self.deps.host.call(set.into()).await {
-            // Nothing can be limited for the services of a user, and berthd does not claim it.
-            Err(refusal) if refusal.kind == RefusalKind::Unsupported => Ok(HostReply::Done),
-            answer => answer,
-        };
-        // A problem that lasts would fill the log.
-        if let Err(refusal) = &answer
-            && earlier.as_ref() != Some(&answer)
+    /// The host keeps the limit, because it has to hold without berthd.
+    async fn limit_host(&self, what: &'static str, request: CoreRequest) -> bool {
+        let told = self.state().told.get(what).cloned();
+        let earlier = told.filter(|told| told.request == request);
+        let now = self.deps.clock.monotonic();
+        if let Some(told) = &earlier
+            && (told.answer.is_ok() || now < told.again)
         {
-            tracing::warn!(%refusal, "cannot limit how long a shutdown of the host takes");
+            return matches!(told.answer, Ok(HostReply::Done));
         }
-        self.state().shutdown_limit = Some((limit, answer));
+        let answer = self.deps.host.call(request.clone().into()).await;
+        // A problem that lasts would fill the log, and its text can have a number that changes.
+        let kind = |answer: &HostResult| answer.as_ref().err().map(|refusal| refusal.kind);
+        if let Err(refusal) = &answer
+            && (refusal.kind != RefusalKind::Unsupported
+                || matches!(request, CoreRequest::SetMemoryLimit { limit: Some(_) }))
+            && earlier.and_then(|told| kind(&told.answer)) != Some(refusal.kind)
+        {
+            tracing::warn!(%refusal, "cannot limit {what}");
+        }
+        let wait = match kind(&answer) {
+            // A berth-privd of another version says the same, until the update is over.
+            Some(RefusalKind::Busy | RefusalKind::Unsupported) => ASK_BUSY_AGAIN,
+            _ => ASK_AGAIN,
+        };
+        let applied = matches!(answer, Ok(HostReply::Done));
+        let told = Told {
+            request,
+            answer,
+            again: now.saturating_add(wait),
+        };
+        self.state().told.insert(what, told);
+        applied
     }
 
     fn report(&self, vm: VmId, trouble: Option<Problem>) {

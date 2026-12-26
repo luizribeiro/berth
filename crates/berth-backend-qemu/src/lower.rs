@@ -218,7 +218,7 @@ impl Lower for QemuLower {
             sidecars: vec![vsock_sidecar()],
             net: net(spec),
             limits: VmmLimits {
-                memory_max: memory_max(spec),
+                memory_max: Self::memory_max(spec.memory, spec.vcpus.into()),
                 // Besides the vCPUs, QEMU has up to 64 threads for files, and there are the sidecars.
                 tasks_max: u32::from(spec.vcpus) + 256,
                 nofile: 4096,
@@ -230,17 +230,16 @@ impl Lower for QemuLower {
         })
     }
 
+    fn memory_max(memory: MiB, vcpus: u32) -> MiB {
+        // KVM and QEMU both map every page of 4 KiB with 8 bytes, and those count too.
+        let page_tables = memory.0.div_ceil(256);
+        let vcpus = 4 * u64::from(vcpus);
+        MiB(memory.0 + page_tables + MEMORY_OVERHEAD.0 + vcpus)
+    }
+
     fn readback(native: &QemuArgv) -> Result<GuestAbi, ReadError> {
         readback::readback(&native.args)
     }
-}
-
-/// What the guest's memory and QEMU itself may take together.
-fn memory_max(spec: &ResolvedVmSpec) -> MiB {
-    // KVM and QEMU both map every page of 4 KiB with 8 bytes, and those count too.
-    let page_tables = spec.memory.0.div_ceil(256);
-    let vcpus = 4 * u64::from(spec.vcpus);
-    MiB(spec.memory.0 + page_tables + MEMORY_OVERHEAD.0 + vcpus)
 }
 
 pub(crate) fn nesting(host: &HostFacts) -> &'static str {

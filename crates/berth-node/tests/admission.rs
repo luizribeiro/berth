@@ -286,7 +286,30 @@ async fn memory_is_given_out_twice_only_if_the_node_says_so() {
     let first = id(&node.create("first", memory(once)).await);
     assert_eq!(refusal(128).await.unwrap().class, RefusalClass::Capacity);
 
+    let limit = |request: &HostRequest| {
+        matches!(
+            request,
+            HostRequest::Core(CoreRequest::SetMemoryLimit { limit: Some(_) })
+        )
+    };
+    let gate = world.host.hold_next(limit);
+    world.host.fake.refuse_next(
+        limit,
+        berth_privd_proto::HostRefusal::new(
+            berth_privd_proto::RefusalKind::Unsupported,
+            "user services",
+        ),
+    );
     set(json!({ "memoryOvercommit": 2 }));
+    gate.reached.notified().await;
+    assert_eq!(facts().await.capacity.memory.0, once);
+    assert_eq!(refusal(128).await.unwrap().class, RefusalClass::Capacity);
+    gate.open.notify_one();
+    world.host.looked().await;
+    assert_eq!(facts().await.capacity.memory.0, once);
+    assert_eq!(refusal(128).await.unwrap().class, RefusalClass::Capacity);
+    world.clock.pass(Millis(60_000));
+    world.host.looked().await;
     let has = facts().await;
     assert_eq!((has.capacity.memory.0, has.free.memory.0), (2 * once, once));
     // One VM could use as much as it has only if the node had it.

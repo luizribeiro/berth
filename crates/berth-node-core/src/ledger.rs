@@ -180,6 +180,11 @@ impl Ledger {
         self.entries.get(vm).map(|entry| &entry.holding)
     }
 
+    /// What each VM was promised.
+    pub fn promised(&self, now: Millis) -> impl Iterator<Item = Capacity> {
+        self.live(now).map(|(_, entry)| entry.holding.capacity)
+    }
+
     pub fn free(&self, now: Millis) -> Capacity {
         self.free_without(None, now)
     }

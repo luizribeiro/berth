@@ -13,6 +13,7 @@ pub use berth_privd_proto::{
     ProcessRole, RenderedLaunch, SidecarRole, SlotName, SocketFile,
 };
 use berth_spec::{GuestAbi, ResolvedVmSpec};
+use berth_types::MiB;
 use serde::{Serialize, de::DeserializeOwned};
 
 pub use check::{check, resources, slot_name};
@@ -43,6 +44,9 @@ pub trait Lower: 'static {
     /// The plan has to make the VMM fail on a host that cannot keep what the VM was promised. When the
     /// host boots, systemd starts the VM from it again, and nobody asks before.
     fn lower(input: &LowerInput<'_, Self::Facts>) -> Result<LaunchPlan<Self::Native>, Rejections>;
+    /// The most that the VMM of a guest with this memory may use, that of the guest included. The
+    /// limits of a plan say the same.
+    fn memory_max(memory: MiB, vcpus: u32) -> MiB;
     /// Parses our own native plan back, so a wrong rendering cannot hide behind a right claim.
     fn readback(native: &Self::Native) -> Result<GuestAbi, ReadError>;
 }

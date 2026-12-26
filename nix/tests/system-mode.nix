@@ -75,6 +75,8 @@ in
       ];
     };
     systemd.tmpfiles.rules = [ "d /srv/disks 0755 root root -" ];
+    # The hosts of these tests panic otherwise, and here memory runs out on purpose.
+    boot.kernel.sysctl."vm.panic_on_oom" = 0;
 
     virtualisation = {
       cores = 4;
@@ -412,6 +414,49 @@ in
         kinds = [condition["kind"] for condition in show("one")["status"]["conditions"]]
         assert "cpuWeight" not in kinds, kinds
         assert one.run() == before
+
+    with subtest("VMs that use up their memory leave the host alone"):
+        # The first can have all that there is for both.
+        most = 1024
+        for vm, memory in [(one, most), (two, 768)]:
+            host.succeed(berth("vm", "set", vm.name, "--memory", f"{memory}M"), timeout=300)
+            host.succeed(berth("vm", "restart", vm.name), timeout=300)
+            vm.boot_id()
+        [node] = json.loads(host.succeed(berth("--output", "json", "node", "list")))["items"]
+        name, all_memory = node["metadata"]["name"], node["status"]["machine"]["memory"]
+        settings = ["node", "settings", name, "--memory-overcommit"]
+        host.succeed(berth(*settings, "2", "--host-reserve", f"{all_memory - most}M"))
+        limit, alone = "systemctl show --property=MemoryMax --value berth-vms.slice", prop(one.unit, "MemoryMax")
+        assert int(alone) > most << 20
+        host.wait_until_succeeds(f"test $({limit}) = {alone}")
+        daemon = prop("berthd.service", "InvocationID")
+
+        def use(vm, memory):
+            return vm.ssh(f"dd if=/dev/zero of=/dev/null bs={memory}M count=1")
+
+        # Alone it can use all of that. Its VMM needs some memory as well.
+        host.succeed(berth("vm", "stop", "two"), timeout=300)
+        before = one.run()
+        host.succeed(use(one, 800), timeout=300)
+        assert one.run() == before
+        host.succeed(berth("vm", "start", "two"), timeout=300)
+        two.boot_id()
+        # Nobody can wait for the guest: at the limit it stands still, or the kernel ends one of them.
+        host.execute(f"timeout 30 {use(two, 550)}")
+        group = f"/sys/fs/cgroup{prop('berth-vms.slice', 'ControlGroup')}"
+        host.wait_until_succeeds(f"grep '^max [1-9]' {group}/memory.events", timeout=300)
+        # As the README says. The other guest goes on although the limit is still there.
+        host.wait_until_succeeds(berth("vm", "stop", "one", "--force"), timeout=300)
+        two.boot_id()
+        assert prop("berth-vms.slice", "MemoryMax") == alone
+        _, killed = host.execute("journalctl --dmesg --output=cat --grep='oom-kill:'")
+        for line in killed.splitlines():
+            assert "/berth-vm@" in line.split("task_memcg=")[1], line
+        assert prop("berthd.service", "InvocationID") == daemon
+        host.succeed(berth(*settings, "none", "--host-reserve", "none"))
+        host.wait_until_succeeds(f"test $({limit}) = infinity")
+        host.succeed(berth("vm", "start", "one"), timeout=300)
+        one.boot_id()
 
     with subtest("an upgrade leaves VMs and their programs alone"):
         before, old = one.run(), one.program()

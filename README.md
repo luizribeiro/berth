@@ -166,6 +166,9 @@ Memory is given out once, without the part that the node keeps for itself: a six
 berth node settings <node> --memory-overcommit 1.5 --host-reserve 2G
 ```
 
+A node offers the extra memory only after the host has limited the VMs as a group.
+A node running as your own user cannot set that limit and gives out memory only once.
+
 Be careful with that. If all VMs together use more than there is, all of them can stand
 still for minutes, and then the kernel kills one, which is for its guest as if somebody
 pulled the plug. `berth vm stop <vm> --force` ends that sooner.
