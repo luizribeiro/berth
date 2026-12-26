@@ -3504,6 +3504,33 @@
         },
         "type": "object"
       },
+      "NicStatus": {
+        "properties": {
+          "addresses": {
+            "default": null,
+            "description": "What the guest says that the addresses of the card are. Absent as long as nobody knows, and\nempty if the guest has booted and the card has none.",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "mac": {
+            "$ref": "#/components/schemas/Mac",
+            "description": "The guest sees it too. It stays the same unless the spec gets another `mac`, or the VM another\nsystem that knows its network card from an earlier VM."
+          },
+          "name": {
+            "$ref": "#/components/schemas/Name"
+          }
+        },
+        "required": [
+          "name",
+          "mac"
+        ],
+        "type": "object"
+      },
       "NoStatus": {
         "description": "For kinds that have no state beyond their spec.",
         "type": "object"
@@ -7554,6 +7581,13 @@
             "description": "What VMs usually have, and this one does without. It is no fault, and the VM runs.",
             "items": {
               "$ref": "#/components/schemas/MissingCapability"
+            },
+            "type": "array"
+          },
+          "nics": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/NicStatus"
             },
             "type": "array"
           },
