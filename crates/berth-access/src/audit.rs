@@ -62,7 +62,8 @@ impl Key {
 }
 
 struct Waiting {
-    /// The first of them, with the number of those that are not on disk yet.
+    /// The first of them, with the number of those that are not on disk yet and the time of the
+    /// last one.
     record: AuditRecord,
     until: Millis,
     /// Whether any of them is on disk.
@@ -170,6 +171,8 @@ impl Inner {
             .entry(key)
             .and_modify(|waiting| {
                 waiting.record.count = waiting.record.count.saturating_add(record.count);
+                // Whoever asks for the last minute wants to see it, whenever the first one was.
+                waiting.record.at = waiting.record.at.max(record.at);
             })
             .or_insert_with(|| {
                 is_new = true;
@@ -389,6 +392,23 @@ mod tests {
         setup.log.0.flush(false).await.unwrap();
         assert_eq!(counts(setup.stored().await), [500, 1, 3]);
         assert!(setup.log.0.pending().records.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_repeated_read_is_found_by_the_time_of_the_last_one() {
+        let setup = setup(CAPACITY);
+        let mut read = record("vm.get", "/vms/a", allow());
+        for at in [1_000_000, 1_020_000, 1_058_000] {
+            read.at = UnixMillis(at);
+            setup.log.add(read.clone()).await.unwrap();
+        }
+        let query = AuditQuery {
+            since: Some(UnixMillis(1_040_000)),
+            ..AuditQuery::default()
+        };
+        let found = setup.log.list(&query).await.unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!((found[0].at, found[0].count), (read.at, 3));
     }
 
     #[tokio::test]

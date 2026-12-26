@@ -19,7 +19,7 @@ pub struct Audit {
     /// Only what happened after this time, such as 1h for the last hour.
     #[arg(long, value_parser = parse::past)]
     since: Option<UnixMillis>,
-    /// Show at most this many decisions.
+    /// Show this many decisions, and a few more if those of the last moment belong together.
     #[arg(long)]
     limit: Option<u32>,
     /// Only what was denied.

@@ -100,6 +100,7 @@ pub struct AuditRecord {
     pub peer: PeerKind,
     /// Digest of the signed request, if there was one.
     pub proof: Option<Blake3>,
+    /// How many times the same happened within a short time. `at` is the time of the last one.
     #[serde(default = "one")]
     pub count: u32,
 }
