@@ -17,6 +17,7 @@ mod remote;
 mod reply;
 mod resolve;
 mod routes;
+mod settings;
 mod storage;
 mod streams;
 mod vms;
@@ -71,6 +72,7 @@ fn handlers() -> Routes {
     nodes::add(&mut routes);
     fleet::add(&mut routes);
     access::add(&mut routes);
+    settings::add(&mut routes);
     guests::add(&mut routes);
     remote::add(&mut routes);
     routes

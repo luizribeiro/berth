@@ -1,0 +1,157 @@
+//! What counts for the VMs of a project before anybody has made one.
+
+use std::{convert::Infallible, ops::ControlFlow};
+
+use berth_types::{FieldOrigin, Origins, SettingOrigin};
+use serde_json::Value;
+
+use crate::{
+    Asker, Level, VmSpec,
+    limits::strictest_all,
+    resolve::{EachField, Pick, each_field, fill},
+};
+
+/// One field of a VM that has a default or a limit.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InForce {
+    pub path: &'static str,
+    /// What a new VM gets that does not say it, if it gets anything then.
+    pub default: Option<(Value, FieldOrigin)>,
+    /// The most that a VM may have, and who says it.
+    pub limit: Option<(Value, SettingOrigin)>,
+}
+
+struct Paths(Vec<&'static str>);
+
+impl EachField for Paths {
+    type Break = Infallible;
+
+    fn field<T: Clone + PartialEq>(
+        &mut self,
+        path: &'static str,
+        _: Pick<T>,
+    ) -> ControlFlow<Infallible> {
+        self.0.push(path);
+        ControlFlow::Continue(())
+    }
+}
+
+/// For the VM of a person, by the same rules by which it will be made. A guest has less, by its
+/// grant.
+pub fn in_force(levels: &[Level<'_>]) -> Vec<InForce> {
+    let new = fill(VmSpec::default(), Origins::new(), Asker::Person, levels);
+    let values = serde_json::to_value(&new.spec).unwrap_or_default();
+    let mut limits = strictest_all(levels);
+    let mut paths = Paths(Vec::new());
+    let ControlFlow::Continue(()) = each_field(&mut paths);
+    let with_default = paths.0.into_iter().map(|path| {
+        let value = values.pointer(&format!("/{}", path.replace('.', "/")));
+        InForce {
+            path,
+            default: value.cloned().zip(new.origins.get(path).copied()),
+            limit: limits.remove(path),
+        }
+    });
+    let mut settings: Vec<_> = with_default.collect();
+    settings.extend(limits.into_iter().map(|(path, limit)| InForce {
+        path,
+        default: None,
+        limit: Some(limit),
+    }));
+    settings.retain(|setting| setting.default.is_some() || setting.limit.is_some());
+    settings
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use berth_types::{CutBy, GiB, MiB, SettingLimits, StopDefaults, VmDefaults, VmLimits};
+    use serde_json::json;
+
+    use super::*;
+
+    fn count(value: &Value) -> usize {
+        match value {
+            Value::Object(fields) => fields.values().map(count).sum(),
+            _ => 1,
+        }
+    }
+
+    /// Neither has `..`, so whoever adds a field comes by here.
+    const DEFAULTS: VmDefaults = VmDefaults {
+        stop: StopDefaults {
+            graceful_timeout_seconds: Some(600),
+        },
+    };
+    const LIMITS: SettingLimits = SettingLimits {
+        vm: VmLimits {
+            vcpus: Some(1),
+            memory_mib: Some(MiB(4096)),
+            disk_gib: Some(GiB(100)),
+            ttl_seconds: Some(3600),
+        },
+    };
+
+    #[test]
+    fn nothing_that_somebody_can_set_is_left_out() {
+        let level = Level::new(SettingOrigin::Fleet, Some(&DEFAULTS), Some(&LIMITS));
+        let settings = in_force(&[level]);
+        let defaults = settings.iter().filter(|setting| {
+            (setting.default.as_ref())
+                .is_some_and(|(_, origin)| origin.from == SettingOrigin::Fleet)
+        });
+        let of_fleet = serde_json::to_value(DEFAULTS).unwrap();
+        assert_eq!(defaults.count(), count(&of_fleet), "{settings:?}");
+        let limits = settings.iter().filter(|setting| setting.limit.is_some());
+        let of_fleet = serde_json::to_value(LIMITS).unwrap();
+        assert_eq!(limits.count(), count(&of_fleet), "{settings:?}");
+    }
+
+    #[test]
+    fn a_setting_says_what_it_is_and_whose() {
+        let node = Level::new(SettingOrigin::Node, None, Some(&LIMITS));
+        let fleet = Level::new(SettingOrigin::Fleet, Some(&DEFAULTS), None);
+        let settings = in_force(&[node, fleet]);
+        let find = |path| {
+            settings
+                .iter()
+                .find(|setting| setting.path == path)
+                .unwrap()
+        };
+        let of = |path| {
+            let InForce { default, limit, .. } = find(path).clone();
+            (default, limit)
+        };
+        let built_in = FieldOrigin::from(SettingOrigin::BuiltIn);
+        let most = |most: u64| Some((json!(most), SettingOrigin::Node));
+        for (path, default, limit) in [
+            (
+                "stop.gracefulTimeoutSeconds",
+                Some((json!(600), SettingOrigin::Fleet.into())),
+                None,
+            ),
+            (
+                "cpu.vcpus",
+                Some((
+                    json!(1),
+                    FieldOrigin {
+                        cut_by: Some(CutBy::Node),
+                        ..built_in
+                    },
+                )),
+                most(1),
+            ),
+            ("memory.mib", Some((json!(2048), built_in)), most(4096)),
+            ("autostart.enabled", Some((json!(false), built_in)), None),
+            // A VM that nobody deletes has no end, and here it has to say one.
+            ("ttlSeconds", None, most(3600)),
+            ("disks", None, most(100)),
+        ] {
+            assert_eq!(of(path), (default, limit), "{path}");
+        }
+        // Nobody says anything about these.
+        for setting in in_force(&[]) {
+            assert!(!["ttlSeconds", "disks"].contains(&setting.path));
+        }
+    }
+}

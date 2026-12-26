@@ -348,6 +348,11 @@ ops! {
         [ProjectModify, Project, Never, Home] { success: 204 }
         "Delete a project";
 
+    SETTINGS_SHOW: "settings.show" Get "/v1/access/projects/{name}/settings"
+        (NamePath, SettingsQuery, NoBody) -> SettingsInForce
+        [ProjectRead, Project, Never, Host]
+        "Show which defaults and limits count for the VMs of a project, and who set them";
+
     USER_LIST: "user.list" Get "/v1/access/users"
         (NoPath, ListQuery, NoBody) -> List<User>
         [AccessRead, Access, Never, Local]

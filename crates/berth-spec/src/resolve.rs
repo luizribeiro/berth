@@ -495,10 +495,10 @@ fn checked(completed: Completed) -> Result<Completed, Vec<FieldError>> {
     Ok(completed)
 }
 
-type Pick<T> = fn(&mut VmSpec) -> &mut Option<T>;
+pub(crate) type Pick<T> = fn(&mut VmSpec) -> &mut Option<T>;
 
 /// Does something with every field that has a default.
-trait EachField {
+pub(crate) trait EachField {
     type Break;
 
     fn field<T: Clone + PartialEq>(
@@ -519,7 +519,7 @@ trait EachField {
 
 /// The only list of these fields, besides the reach of each interface, which has no path that is always
 /// the same. One that is missing here is noticed when [`fill`] has a value for it, by a test.
-fn each_field<E: EachField>(each: &mut E) -> ControlFlow<E::Break> {
+pub(crate) fn each_field<E: EachField>(each: &mut E) -> ControlFlow<E::Break> {
     each.field(path::VCPUS, |spec| &mut spec.cpu.vcpus)?;
     each.field(path::CPU_MODEL, |spec| &mut spec.cpu.model)?;
     each.field(path::NESTED, |spec| &mut spec.cpu.nested)?;
@@ -762,7 +762,12 @@ impl Fill<'_> {
 
 /// The pattern names every field, so that a new one does not compile before somebody has decided
 /// whether it has a default. One that has is in [`each_field`] too.
-fn fill(mut spec: VmSpec, origins: Origins, asker: Asker, levels: &[Level<'_>]) -> Completed {
+pub(crate) fn fill(
+    mut spec: VmSpec,
+    origins: Origins,
+    asker: Asker,
+    levels: &[Level<'_>],
+) -> Completed {
     let VmSpec {
         cpu: CpuSpec {
             vcpus,

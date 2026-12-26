@@ -1,0 +1,58 @@
+use berth_types::{CutBy, Name, SettingOrigin};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use super::NodeSummary;
+use crate::payload::json_payload;
+
+/// What counts for the VMs of a project, from all who have a say in it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SettingsInForce {
+    pub project: Name,
+    /// The node whose own defaults and limits are in this too. They are left out when nobody asked
+    /// about a node.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub node: Option<NodeSummary>,
+    pub settings: Vec<SettingInForce>,
+    /// What only a newer version of the answering node understands. If it can be a limit, this node
+    /// makes no VM in the project.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unknown: Vec<UnknownSetting>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SettingInForce {
+    /// Of the field in the spec of a VM.
+    pub path: String,
+    /// What a new VM gets if nobody says it for this one. Absent if it gets nothing then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<SettingOrigin>,
+    /// Whose limit made the default smaller.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cut_by: Option<CutBy>,
+    /// Who looks after the object that the value is from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub managed_by: Option<Name>,
+    /// The most that any VM may have, in the unit of the field. For `disks`, it is the size of all
+    /// of them together in GiB.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit_from: Option<SettingOrigin>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct UnknownSetting {
+    /// Whose object has it.
+    pub from: SettingOrigin,
+    /// In the object.
+    pub path: String,
+}
+
+json_payload!(SettingsInForce);

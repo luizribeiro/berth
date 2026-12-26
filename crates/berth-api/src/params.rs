@@ -141,6 +141,10 @@ query! {
         /// The node that runs the operation. The answering node when absent.
         node: Option<NodeRef>,
     }
+    SettingsQuery {
+        /// Also with what this node says. It answers itself.
+        node: Option<NodeRef>,
+    }
     EffectiveQuery {
         path: Option<ScopePath>,
         user: Option<Name>,

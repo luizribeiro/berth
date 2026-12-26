@@ -478,16 +478,20 @@ fn unknown_limit(path: &str) -> Option<UnknownLimit<'_>> {
     })
 }
 
+/// Whether something in the settings of a fleet is about another project.
+fn is_of_another(path: &str, project: &Name) -> bool {
+    let of_one = path.strip_prefix("projectLimits.");
+    of_one.is_some_and(|path| section(path) != project.as_str())
+}
+
 /// The same for the settings of a fleet, if it is a limit on the project.
 fn unknown_limit_on<'a>(path: &'a str, project: &Name) -> Option<UnknownLimit<'a>> {
+    if is_of_another(path, project) {
+        return None;
+    }
     let within = match path.split_once('.') {
         Some(("limits", rest)) => rest,
-        Some(("projectLimits", rest)) => match rest.split_once('.') {
-            Some((name, _)) if name != project.as_str() => return None,
-            Some((_, rest)) => rest,
-            None if rest != project.as_str() => return None,
-            None => "",
-        },
+        Some(("projectLimits", rest)) => rest.split_once('.').map_or("", |(_, rest)| rest),
         _ => return unknown_limit(path),
     };
     Some(UnknownLimit {
@@ -513,26 +517,36 @@ impl Policy {
         paths.into_iter().flatten()
     }
 
+    /// What this version does not know of all that counts for the VMs of the project. Limits of
+    /// other projects are none of it, and nobody hears of those who asks about this one.
+    pub fn unknown_about(&self, project: &Name) -> impl Iterator<Item = (PolicyKind, &str)> {
+        let of_project = self.unknown_in(PolicyKind::Project, project);
+        let of_project = of_project.map(|path| (PolicyKind::Project, path.as_str()));
+        // Whatever they are called: a newer version may have more of these objects than one.
+        let settings = self.unknown.get(&PolicyKind::Settings);
+        let of_fleet = settings.into_iter().flatten().flat_map(|(_, paths)| paths);
+        let of_fleet = of_fleet.filter(|path| !is_of_another(path, project));
+        of_project.chain(of_fleet.map(|path| (PolicyKind::Settings, path.as_str())))
+    }
+
     /// Something in the policy that may be a limit on the use of the privilege in the project, and
     /// that only a newer version can enforce.
     pub fn unknown_limit(&self, project: &Name, privilege: Privilege) -> Option<String> {
         let counts = |limit: &UnknownLimit<'_>| {
             privilege.has_limits() && (!limit.is_size || privilege.makes_vms())
         };
-        let mut of_project = (self.unknown_in(PolicyKind::Project, project))
-            .filter_map(|path| unknown_limit(path))
-            .filter(counts);
-        if let Some(limit) = of_project.next() {
-            return Some(format!("{} of the project {project}", limit.path));
-        }
-        // Whatever they are called: a newer version may have more of these objects than one.
-        let settings = self.unknown.get(&PolicyKind::Settings);
-        let mut of_fleet = (settings.into_iter().flatten())
-            .flat_map(|(_, paths)| paths)
-            .filter_map(|path| unknown_limit_on(path, project))
-            .filter(counts);
-        let limit = of_fleet.next()?;
-        Some(format!("{} of the settings of the fleet", limit.path))
+        self.unknown_about(project).find_map(|(kind, path)| {
+            let (limit, whose) = if kind == PolicyKind::Project {
+                (unknown_limit(path), format!("the project {project}"))
+            } else {
+                (
+                    unknown_limit_on(path, project),
+                    "the settings of the fleet".to_owned(),
+                )
+            };
+            let limit = limit.filter(counts)?;
+            Some(format!("{} of {whose}", limit.path))
+        })
     }
 
     pub fn fleet_settings(&self) -> Option<&PolicyEntry<FleetSettings>> {

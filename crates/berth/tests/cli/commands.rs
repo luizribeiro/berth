@@ -157,6 +157,7 @@ const WITHOUT_COMMAND: &[&str] = &[
     // No command knows the settings of the fleet yet.
     "fleet.settings.get",
     "fleet.settings.put",
+    "settings.show",
     // They need a stream, or a fleet with keys. Other tests are about them.
     "vm.console",
     "vm.exec",

@@ -139,6 +139,10 @@ fn changing_the_fleets_view_of_a_node_takes_a_fleet_administrator() {
         assert_eq!(op.privilege, Some(Privilege::FleetModify), "{op:?}");
         assert_eq!(op.scope, OpScope::Home, "{op:?}");
     }
+    // They have the limits of every project, so whoever runs one could lift its own.
+    let settings = find("fleet.settings.put").unwrap();
+    assert_eq!(settings.privilege, Some(Privilege::FleetModify));
+    assert_eq!(settings.scope, OpScope::Home);
     let settings = find("node.settings.put").unwrap();
     assert_eq!(settings.privilege, Some(Privilege::NodeModify));
 }
@@ -161,10 +165,11 @@ fn only_the_home_node_writes_what_the_fleet_shares() {
         TargetKind::Relay,
     ];
     for op in OPS.iter().filter(|op| shared.contains(&op.target)) {
-        let expected = if op.method == Method::Get {
-            OpScope::Local
-        } else {
-            OpScope::Home
+        let expected = match op.method {
+            // A node may have something to add, and only it knows its file.
+            Method::Get if op.id == "settings.show" => OpScope::Host,
+            Method::Get => OpScope::Local,
+            _ => OpScope::Home,
         };
         assert_eq!(op.scope, expected, "{op:?}");
     }

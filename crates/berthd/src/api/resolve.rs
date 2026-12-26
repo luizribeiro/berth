@@ -3,11 +3,11 @@
 use std::collections::BTreeSet;
 
 use berth_api::{
-    NodePath, OpScope, OperationPath, OperationQuery, Problem, ProblemCode, VmPath,
-    ops::{NODE_SETTINGS_PUT, OPERATION_GET, VM_PUT},
+    NodePath, OpScope, OperationPath, OperationQuery, Problem, ProblemCode, SettingsQuery, VmPath,
+    ops::{NODE_SETTINGS_GET, NODE_SETTINGS_PUT, OPERATION_GET, SETTINGS_SHOW, VM_PUT},
 };
 use berth_auth::{
-    NodeCeiling, NodeRef, PolicyKind, Privilege, ScopePath, Signed, Target, grant_of,
+    NodeCeiling, NodeRef, Permit, PolicyKind, Privilege, ScopePath, Signed, Target, grant_of,
 };
 use berth_fleet_core::VmRecord;
 use berth_service::{any_image, own_record};
@@ -98,6 +98,14 @@ impl Call {
                     None => me,
                 };
                 Ok(at(node, None))
+            }
+            OpScope::Host if self.spec.id == SETTINGS_SHOW.spec.id => {
+                let query: SettingsQuery = self.query()?;
+                let Some(node) = query.node else {
+                    return Ok(at(me, None));
+                };
+                let target = self.node_with_settings(&node).await?;
+                Ok(at(target.node.unwrap_or(me), Some(target)))
             }
             OpScope::Host if self.params.contains_key("vm") => {
                 let path: VmPath = self.path()?;
@@ -263,6 +271,31 @@ impl Call {
                 Err(self.hide(problem, &self.missing_operation(id)).await)
             }
         }
+    }
+
+    /// Whoever may not read the node hears the same about one that does not exist.
+    async fn node_with_settings(&self, node: &NodeRef) -> Result<Target, Problem> {
+        let nodes = self.deps().late.fleet()?.node_facts();
+        let known = nodes.values().find(|facts| match node {
+            NodeRef::Id(id) => facts.id == *id,
+            NodeRef::Name(name) => facts.name == *name,
+        });
+        let nobody = NodeId::new([0; 16]);
+        let target = Target::node(known.map_or(nobody, |facts| facts.id), &nodes);
+        if !self.has(Privilege::NodeRead, &target) {
+            self.permit_to_see_settings(&target).await?;
+        }
+        if known.is_none() {
+            let detail = "there is no such node";
+            return Err(Problem::new(ProblemCode::NotFound, detail));
+        }
+        Ok(target)
+    }
+
+    /// Whoever hears what counts on a node sees its settings.
+    pub async fn permit_to_see_settings(&self, node: &Target) -> Result<Permit, Problem> {
+        let look = NODE_SETTINGS_GET.spec;
+        self.permit_for(look, node, Also::NOTHING).await
     }
 
     /// Only an operation that writes has to know the manager, and finding out takes a list.

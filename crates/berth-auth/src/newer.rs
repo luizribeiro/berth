@@ -324,6 +324,32 @@ fn a_default_that_nobody_knows_is_ignored_and_a_limit_is_not() {
     );
 }
 
+/// Whoever asks about one project does not hear that there are others.
+#[test]
+fn what_is_unknown_about_a_project_names_no_other_one() {
+    let mut world = world();
+    let limits = json!({ "vm": { "gpus": 1 } });
+    let settings = json!({
+        "defaults": { "agent": "off" },
+        "projectLimits": { "lab": limits, "web": limits },
+    });
+    put(&mut world, PolicyKind::Settings, "fleet", &settings);
+    for called in ["lab", "web"] {
+        let project = json!({ called: 9 });
+        put(&mut world, PolicyKind::Project, called, &project);
+    }
+    let lab = name("lab");
+    let about: Vec<_> = world.policy.unknown_about(&lab).collect();
+    assert_eq!(
+        about,
+        [
+            (PolicyKind::Project, "lab"),
+            (PolicyKind::Settings, "defaults.agent"),
+            (PolicyKind::Settings, "projectLimits.lab.vm.gpus"),
+        ]
+    );
+}
+
 /// What the settings of a newer fleet stop in two projects, of making VMs and of using them.
 #[test]
 fn an_unknown_limit_of_the_fleet_stops_only_what_it_may_be_about() {

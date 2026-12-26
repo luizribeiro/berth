@@ -12,9 +12,9 @@ use std::{
 use async_trait::async_trait;
 use berth_api::{
     AcceptInvite, AppendChange, Applied, AskProject, ClaimFleet, CreateInvite, CreateVm, Fleet,
-    Invite, JoinFleet, Node, NodeSettings, NodeSettingsObject, NodeSpec, PlanReply, PlanRequest,
-    Problem, ProblemCode, ProjectContents, PutRequest, Relay, RelaySpec, RosterHead, RosterPage,
-    RosterQuery, RosterSync, VmCreated,
+    Invite, JoinFleet, Kind, Metadata, NoStatus, Node, NodeSettings, NodeSettingsObject, NodeSpec,
+    PlanReply, PlanRequest, Problem, ProblemCode, ProjectContents, PutRequest, Relay, RelaySpec,
+    Resource, RosterHead, RosterPage, RosterQuery, RosterSync, VmCreated,
 };
 use berth_auth::{
     NodeRef, Nodes, Permit, PolicyKind, PolicyObject, PolicySpec, Principal, Signed, Signer,
@@ -27,8 +27,8 @@ use berth_fleet_core::{
     VmRecord, verify_evidence,
 };
 use berth_types::{
-    Arch, Blake3, Bytes64, InviteId, Labels, Name, NodeId, Sha256, UniqueName, UnixMillis, VmId,
-    VmRef,
+    Arch, Blake3, Bytes64, Generation, InviteId, Labels, Name, NodeId, Sha256, UniqueName,
+    UnixMillis, VmId, VmRef,
 };
 use tokio::sync::watch;
 
@@ -412,7 +412,26 @@ impl FleetService for TestFleet {
 
     async fn settings(&self, permit: &Permit) -> Result<NodeSettingsObject, Problem> {
         permit.require("node.settings.get")?;
-        unsupported("node.settings.get")
+        // As if they were in a manifest.
+        let metadata = Metadata {
+            id: self.me.id.to_string(),
+            name: self.me.name.clone(),
+            project: None,
+            project_id: None,
+            labels: Labels::default(),
+            generation: Generation(1),
+            resource_version: "1-1".to_owned(),
+            managed_by: Some("nix".parse().expect("a valid name")),
+            created_at: UnixMillis(0),
+            owner: None,
+            partial: false,
+        };
+        Ok(Resource {
+            kind: Kind::NodeSettings,
+            metadata,
+            spec: NodeSettings::clone(&self.own_settings()),
+            status: NoStatus {},
+        })
     }
 
     async fn put_settings(

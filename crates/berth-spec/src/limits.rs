@@ -1,6 +1,9 @@
 //! What nobody may go beyond, whoever asks. All levels hold at once, so the strictest one counts.
 
+use std::collections::BTreeMap;
+
 use berth_types::{GiB, MiB, Origins, SettingLimits, SettingOrigin, VmLimits, time_text};
+use serde_json::{Value, json};
 
 use crate::{CompleteSpec, FieldError, Issues, Level, MIN_MEMORY, code, path};
 
@@ -58,6 +61,33 @@ pub fn strictest<T: Ord + Copy>(
     let set = levels.iter();
     let set = set.filter_map(|level| Some((level.origin, of(&level.limits.vm)?)));
     set.min_by_key(|(_, most)| *most)
+}
+
+/// Every limit, by the path of what it is about.
+pub(crate) fn strictest_all(
+    levels: &[Level<'_>],
+) -> BTreeMap<&'static str, (Value, SettingOrigin)> {
+    let limits = [
+        (
+            path::VCPUS,
+            strictest(levels, |limits| limits.vcpus.map(u64::from)),
+        ),
+        (
+            path::MEMORY,
+            strictest(levels, |limits| limits.memory_mib.map(|most| most.0)),
+        ),
+        (
+            path::DISKS,
+            strictest(levels, |limits| limits.disk_gib.map(|most| most.0)),
+        ),
+        (
+            path::TTL_SECONDS,
+            strictest(levels, |limits| limits.ttl_seconds),
+        ),
+    ];
+    let set = limits.into_iter();
+    set.filter_map(|(path, limit)| limit.map(|(by, most)| (path, (json!(most), by))))
+        .collect()
 }
 
 /// Whose limits they are, in the words for whoever is refused. The fleet sets those of a project, so

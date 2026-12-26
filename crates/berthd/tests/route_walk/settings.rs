@@ -1,6 +1,8 @@
 //! Defaults and limits for more than one VM: who sets them, and for whom they hold.
 
-use berth_api::{MANAGER_HEADER, ProblemCode, ops};
+use berth_api::{MANAGER_HEADER, NodeSettings, ProblemCode, ops};
+use berth_auth::{PolicySpec, ProjectSpec};
+use berth_service::NodeConfig;
 use http::{StatusCode, header::IF_MATCH};
 use serde_json::{Value, json};
 
@@ -8,7 +10,22 @@ use crate::world::{Answer, Caller, World, acl, code, request, root, user};
 
 const FLEET: &str = "/v1/fleet/settings";
 
+/// By its path.
+fn setting<'a>(answer: &'a Answer, path: &str) -> &'a Value {
+    let settings = answer.body["settings"].as_array().unwrap();
+    let found = settings.iter().find(|setting| setting["path"] == path);
+    found.unwrap_or_else(|| panic!("no {path} in {}", answer.body))
+}
+
 impl World {
+    /// What counts in a project, and with `?node=` on a node.
+    async fn in_force(&self, by: Caller, project_and_query: (&str, &str)) -> Answer {
+        let (project, query) = project_and_query;
+        let path = format!("/v1/access/projects/{project}/settings{query}");
+        let request = request("GET", &path, &Value::Null);
+        self.ask(by, ops::SETTINGS_SHOW.spec, request).await
+    }
+
     async fn fleet_settings(&self, by: Caller) -> Answer {
         let request = request("GET", FLEET, &Value::Null);
         self.ask(by, ops::FLEET_SETTINGS_GET.spec, request).await
@@ -120,4 +137,124 @@ async fn settings_from_a_manifest_are_not_changed_by_hand() {
     );
     let refused = write(None, "").await;
     assert_eq!(code(&refused.body), Some(ProblemCode::ManagedByOther));
+}
+
+fn settings(settings: Value) -> PolicySpec {
+    PolicySpec::Settings(serde_json::from_value(settings).unwrap())
+}
+
+/// He may not look at the settings of the fleet, and has to know what a VM of his will be.
+#[tokio::test(flavor = "multi_thread")]
+async fn whoever_sees_a_project_sees_what_counts_there_and_why() {
+    let config = NodeConfig {
+        limits: serde_json::from_value(json!({ "vm": { "vcpus": 1 } })).unwrap(),
+        ..NodeConfig::default()
+    };
+    let world = World::with(config).await;
+    let stop = |seconds: u32| json!({ "stop": { "gracefulTimeoutSeconds": seconds } });
+    let of_fleet = settings(json!({
+        "defaults": stop(600),
+        "limits": { "vm": { "memoryMib": 1024, "ttlSeconds": 7200 } },
+        "projectLimits": {
+            "yard": { "vm": { "ttlSeconds": 3600 } },
+            "secret": { "vm": { "diskGib": 7 } },
+        },
+    }));
+    world.fleet.put_managed("fleet", Some("nix"), &of_fleet);
+
+    let shown = world.in_force(Caller::ForeignOperator, ("yard", "")).await;
+    assert_eq!(shown.status, StatusCode::OK, "{}", shown.body);
+    assert_eq!(shown.body["project"], "yard");
+    for (path, expected) in [
+        (
+            "stop.gracefulTimeoutSeconds",
+            json!({ "value": 600, "from": "fleet", "managedBy": "nix" }),
+        ),
+        (
+            "memory.mib",
+            json!({
+                "value": 1024, "from": "builtIn", "cutBy": "fleet", "limit": 1024,
+                "limitFrom": "fleet",
+            }),
+        ),
+        (
+            "ttlSeconds",
+            json!({ "limit": 3600, "limitFrom": "project" }),
+        ),
+        // Nobody asked about a node.
+        ("cpu.vcpus", json!({ "value": 2, "from": "builtIn" })),
+    ] {
+        let mut expected = expected;
+        expected["path"] = path.into();
+        assert_eq!(*setting(&shown, path), expected);
+    }
+    // Of another project he hears nothing, not even that it has a limit.
+    let text = shown.body.to_string();
+    assert!(
+        !text.contains("secret") && !text.contains("disks"),
+        "{text}"
+    );
+    for project in ["lab", "nowhere"] {
+        let hidden = world.in_force(Caller::ForeignOperator, (project, "")).await;
+        assert_eq!(hidden.status, StatusCode::FORBIDDEN, "{project}");
+    }
+    let missing = world.in_force(Caller::Viewer, ("nowhere", "")).await;
+    assert_eq!(missing.status, StatusCode::NOT_FOUND);
+
+    // What a node says is for those who may look at the node.
+    let mut answers = Vec::new();
+    for query in ["?node=home", "?node=nowhere", "?node=attic"] {
+        let hidden = world
+            .in_force(Caller::ForeignOperator, ("yard", query))
+            .await;
+        assert_eq!(hidden.status, StatusCode::FORBIDDEN, "{query}");
+        answers.push(hidden.body["detail"].clone());
+    }
+    answers.dedup();
+    assert_eq!(answers.len(), 1, "{answers:?}");
+    let missing = world
+        .in_force(Caller::Viewer, ("yard", "?node=nowhere"))
+        .await;
+    assert_eq!(missing.status, StatusCode::NOT_FOUND);
+    let on_node = world.in_force(Caller::Viewer, ("yard", "?node=home")).await;
+    assert_eq!(on_node.status, StatusCode::OK, "{}", on_node.body);
+    assert_eq!(on_node.body["node"]["name"], "home");
+    let cut = json!({
+        "path": "cpu.vcpus", "value": 1, "from": "builtIn", "cutBy": "node", "limit": 1,
+        "limitFrom": "node",
+    });
+    assert_eq!(*setting(&on_node, "cpu.vcpus"), cut);
+    // Only the node itself knows its file.
+    let elsewhere = world
+        .in_force(Caller::Viewer, ("yard", "?node=attic"))
+        .await;
+    assert_eq!(elsewhere.status, StatusCode::MISDIRECTED_REQUEST);
+    assert_eq!(elsewhere.body["hint"], world.attic.to_string());
+}
+
+/// Whom to ask about a value.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_setting_says_who_looks_after_it() {
+    let world = World::new().await;
+    let stop = |seconds: u32| json!({ "stop": { "gracefulTimeoutSeconds": seconds } });
+    let of_fleet = settings(json!({ "defaults": stop(600) }));
+    world.fleet.put_managed("fleet", Some("tofu"), &of_fleet);
+    let who = async || {
+        let shown = world.in_force(Caller::Viewer, ("yard", "?node=home")).await;
+        let stop = setting(&shown, "stop.gracefulTimeoutSeconds").clone();
+        (stop["from"].clone(), stop["managedBy"].clone())
+    };
+    assert_eq!(who().await, (json!("fleet"), json!("tofu")));
+    world.fleet.set_settings(NodeSettings {
+        defaults: serde_json::from_value(stop(300)).unwrap(),
+        ..NodeSettings::default()
+    });
+    assert_eq!(who().await, (json!("node"), json!("nix")));
+    let yard = ProjectSpec {
+        defaults: serde_json::from_value(stop(60)).unwrap(),
+        ..ProjectSpec::default()
+    };
+    let yard = PolicySpec::Project(yard);
+    world.fleet.put("yard", &yard);
+    assert_eq!(who().await, (json!("project"), Value::Null));
 }
