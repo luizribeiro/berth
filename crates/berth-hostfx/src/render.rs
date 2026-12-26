@@ -284,6 +284,7 @@ impl Render<'_> {
                  PrivateDevices=yes\n\
                  BindPaths=/dev/kvm\n\
                  DeviceAllow=/dev/kvm rw\n\
+                 MemoryDenyWriteExecute=yes\n\
                  RestrictNamespaces=yes\n\
                  SystemCallFilter=@system-service\n"
             );

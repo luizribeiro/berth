@@ -9,7 +9,10 @@ in
   globalTimeout = 3600;
 
   nodes.host = {
-    imports = [ berth.nixosModules.berth ];
+    imports = [
+      berth.nixosModules.berth
+      ./lib/emulator.nix
+    ];
 
     services.berth = {
       enable = true;

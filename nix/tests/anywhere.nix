@@ -15,7 +15,10 @@ let
     name:
     { config, ... }:
     {
-      imports = [ berth.nixosModules.berth ];
+      imports = [
+        berth.nixosModules.berth
+        ./lib/emulator.nix
+      ];
       services.berth = {
         enable = true;
         # The ones for people to install take much longer to build.

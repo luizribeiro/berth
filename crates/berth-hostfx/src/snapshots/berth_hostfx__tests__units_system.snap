@@ -65,6 +65,7 @@ TemporaryFileSystem=/etc:ro
 PrivateDevices=yes
 BindPaths=/dev/kvm
 DeviceAllow=/dev/kvm rw
+MemoryDenyWriteExecute=yes
 RestrictNamespaces=yes
 SystemCallFilter=@system-service
 

@@ -24,7 +24,10 @@ in
   globalTimeout = 7200;
 
   nodes.host = {
-    imports = [ berth.nixosModules.berth ];
+    imports = [
+      berth.nixosModules.berth
+      ./lib/emulator.nix
+    ];
 
     services.berth = {
       enable = true;
@@ -214,6 +217,12 @@ in
         real = Vm("real", 2206, cpus=2, strategy="manual")
         # Without a limit it brings the host to a standstill on GitHub.
         host.succeed(f"systemctl set-property --runtime {real.unit} CPUQuota=20%")
+        # The other VMs here have an exception from this, and this one runs what is shipped.
+        own = f"/run/systemd/system/{real.unit}.d"
+        strict = r"[Service]\nMemoryDenyWriteExecute=yes\n"
+        host.succeed(f"mkdir --parents {own} && printf '{strict}' > {own}/strict.conf")
+        host.succeed("systemctl daemon-reload")
+        assert prop(real.unit, "MemoryDenyWriteExecute") == "yes"
         host.succeed(berth("vm", "start", "real"), timeout=300)
         opened = host.succeed(f"ls -l /proc/{prop(real.unit, 'MainPID')}/fd")
         assert "anon_inode:kvm-vcpu:1" in opened, opened

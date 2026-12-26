@@ -2,6 +2,7 @@
 # build.
 { pkgs, berth }:
 {
+  imports = [ ./emulator.nix ];
   services.berth = {
     package = berth.packages.berth-node;
     clientPackage = berth.packages.berth;

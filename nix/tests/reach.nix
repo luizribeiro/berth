@@ -73,7 +73,10 @@ in
     };
 
     host = {
-      imports = [ berth.nixosModules.berth ];
+      imports = [
+        berth.nixosModules.berth
+        ./lib/emulator.nix
+      ];
 
       services.berth = {
         enable = true;
