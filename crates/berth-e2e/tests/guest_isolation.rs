@@ -549,6 +549,7 @@ async fn a_grant_has_no_way_around_its_ceilings() {
     ok(node, &["vm", "delete", &winner, "--force"]).await;
     unused(node, "agents").await;
     let winner = race().await;
+    settled(node, &winner, VmPhase::Running).await;
     // Volumes that outlive their VM would count for nobody.
     let keep = format!("berth vm delete {winner} --keep-volumes");
     lab.is_denied(&lab.granted, &keep, DenyCode::GuestNever)
