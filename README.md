@@ -400,12 +400,11 @@ worth having. A fleet uses all that it knows.
   berth has no copies.
 - The first node is the home node, which writes down every change of the fleet: who may do
   what, and who belongs to it. Without it all VMs go on, and nobody can change those things.
-  If it never comes back, run this on another node, with the authority key that you have put
-  away, and then remove the old one:
+  If it never comes back, another node takes its place, for which you need the authority key
+  that you have put away.
 
-  ```sh
-  berth fleet home set <node> --authority-key authority.pem
-  ```
+[When a machine is gone](docs/when-a-machine-is-gone.md) has the commands for each of these,
+what comes back by itself, and what to prepare.
 
 ## More than one person
 
