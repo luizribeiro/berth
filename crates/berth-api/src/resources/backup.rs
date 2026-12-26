@@ -1,9 +1,10 @@
 use std::collections::BTreeMap;
 
 use berth_auth::Signed;
-use berth_backup_core::{BackupDoor, LeftOut, Manifest};
+use berth_backup_core::{BackupDoor, LeftOut, Manifest, SavedIdentity};
 use berth_fleet_core::{Membership, Roster};
-use berth_types::{BackupId, Bytes64, FleetId, HowTaken, Name, NodeId, UnixMillis, VmId};
+use berth_spec::VmSpec;
+use berth_types::{BackupId, Bytes64, FleetId, HowTaken, Labels, Name, NodeId, UnixMillis, VmId};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -122,6 +123,37 @@ pub struct BackupAccess {
     pub force: bool,
 }
 
+/// Puts the disks of a backup in the place of those that a stopped VM has. Everything else of the VM
+/// stays as it is, and its present disks become volumes.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RestoreVm {
+    pub backup: BackupId,
+    pub access: BackupAccess,
+}
+
+/// Makes a VM with the disks of a backup. It is not started.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RestoreBackup {
+    #[serde(default)]
+    pub id: Option<VmId>,
+    pub name: Name,
+    #[serde(default = "Name::default_project")]
+    pub project: Name,
+    #[serde(default)]
+    pub labels: Labels,
+    /// Its disks are those of the backup, and each says `blank` for its source.
+    pub spec: VmSpec,
+    /// What the guest knew of its hardware.
+    pub identity: SavedIdentity,
+    /// Let the guest have just that again. Only for a VM whose node is no longer in the fleet, because
+    /// no two guests may have it. Otherwise only its devices are where they were.
+    #[serde(default)]
+    pub same_identity: bool,
+    pub access: BackupAccess,
+}
+
 pub type BackupKey = Resource<BackupKeySpec, NoStatus>;
 
 /// The public half of a key that opens backups. The other half never reaches a node.
@@ -135,4 +167,4 @@ pub struct BackupKeySpec {
     pub project: Option<Name>,
 }
 
-json_payload!(Backup, BackupVm, OpenedBackup);
+json_payload!(Backup, BackupVm, OpenedBackup, RestoreVm, RestoreBackup);

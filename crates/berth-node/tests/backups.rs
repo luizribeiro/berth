@@ -1,5 +1,5 @@
-//! Backups of VMs. The disks are files with real content, and everything between them and the store is
-//! what a node runs.
+//! Backups of VMs, and VMs that come out of backups. The disks are files with real content, and
+//! everything between them and the store is what a node runs.
 #![allow(clippy::unwrap_used)]
 
 mod common;
@@ -7,22 +7,23 @@ mod common;
 use std::{
     fs::{self, File},
     os::unix::fs::FileExt,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{LazyLock, atomic::Ordering},
     time::Duration,
 };
 
-use berth_age::Key;
+use berth_age::{Key, Recipients};
 use berth_api::{
-    Backup, BackupKeySpec, BackupVm, DesiredPower, OpKind, OpState, Operation, Problem,
-    ProblemCode, PutRequest,
+    Backup, BackupAccess, BackupKeySpec, BackupVm, DesiredPower, OpKind, OpState, Operation,
+    Problem, ProblemCode, PutRequest, RestoreBackup, Vm, VmCreated,
 };
-use berth_auth::{Privilege, Target};
+use berth_auth::{Permit, Privilege, Target};
+use berth_backup_core::BackedUpVm;
 use berth_host::HostEffects as _;
-use berth_privd_proto::{CoreRequest, HostRequest, PoolId};
+use berth_privd_proto::{CoreRequest, HostRequest, PoolId, UnitVerb};
 use berth_service::{PowerOptions, PowerVerb, WriteOptions};
-use berth_spec::VmPhase;
-use berth_types::{BackupId, BackupRoot, GiB, HowTaken, Labels, Name, VmId, VolumeId};
+use berth_spec::{DiskSource, VmPhase};
+use berth_types::{BackupId, BackupRoot, Bytes64, GiB, HowTaken, Labels, Name, VmId, VolumeId};
 use serde_json::{Value, json};
 
 use common::{Node, World, berthd, id, killed_everywhere, name};
@@ -59,6 +60,22 @@ fn disk(world: &World, volume: VolumeId) -> File {
     File::options().read(true).write(true).open(path).unwrap()
 }
 
+fn byte(world: &World, volume: VolumeId, at: u64) -> u8 {
+    let mut byte = [0];
+    disk(world, volume).read_exact_at(&mut byte, at).unwrap();
+    byte[0]
+}
+
+/// How many keys the backups in a directory have.
+fn keys(directory: &Path) -> usize {
+    let entries = fs::read_dir(directory).unwrap();
+    let keys = entries.map(|entry| match entry.unwrap().path() {
+        path if path.is_dir() => keys(&path),
+        path => usize::from(path.ends_with("key.age")),
+    });
+    keys.sum()
+}
+
 /// Puts a mark on each disk of a VM, at its first and its last byte.
 async fn mark(world: &World, node: &Node, vm: VmId, mark: u8) {
     for (n, volume) in (0..).zip(node.volumes(vm).await.into_values()) {
@@ -66,6 +83,16 @@ async fn mark(world: &World, node: &Node, vm: VmId, mark: u8) {
             disk(world, volume).write_all_at(&[mark + n], at).unwrap();
         }
     }
+}
+
+async fn marks(world: &World, node: &Node, vm: VmId) -> Vec<u8> {
+    let volumes = node.volumes(vm).await.into_values();
+    let marks = volumes.map(|volume| {
+        let first = byte(world, volume, 0);
+        assert_eq!(first, byte(world, volume, LAST));
+        first
+    });
+    marks.collect()
 }
 
 async fn add_key(node: &Node) {
@@ -116,6 +143,100 @@ async fn backups(node: &Node) -> Vec<Backup> {
     let (backups, problems) = node.deps.late.backups().unwrap().list().await.unwrap();
     assert_eq!(problems, [""; 0]);
     backups
+}
+
+async fn on_backup(node: &Node, op: &str, backup: BackupId) -> Permit {
+    let service = node.deps.late.backups().unwrap();
+    let target = service.target(backup).await.unwrap();
+    let uses = [Privilege::VmConfigure, Privilege::VmCredentials];
+    let uses = uses.map(|privilege| (privilege, target.clone()));
+    let roster = node.deps.late.fleet().unwrap().roster();
+    let context = roster.auth(node.me(), node.deps.clock.now());
+    node.permit_for(&context, &node.admin(), op, &target, &uses, None)
+}
+
+/// What the computer of the owner does with the recovery key.
+async fn unlocked(node: &Node, backup: BackupId) -> (BackedUpVm, BackupAccess) {
+    let service = node.deps.late.backups().unwrap();
+    let permit = on_backup(node, "backup.open", backup).await;
+    let opened = service.open(&permit).await.unwrap();
+    let key = OWNER.open(&opened.key.0).unwrap();
+    let secret = Key::parse(str::from_utf8(&key).unwrap()).unwrap();
+    let definition = secret.open(&opened.definition.0).unwrap();
+    let door = opened.door.peek_unverified().unwrap().recipient;
+    let sealed = Recipients::parse([door.as_str()]).unwrap().seal(&key);
+    let access = BackupAccess {
+        door,
+        key: Bytes64(sealed.unwrap()),
+        force: false,
+    };
+    (BackedUpVm::parse(&definition).unwrap(), access)
+}
+
+async fn restore_beside(
+    node: &Node,
+    backup: BackupId,
+    called: &str,
+    change: impl FnOnce(&mut RestoreBackup),
+) -> Result<VmCreated, Problem> {
+    let restore = request(node, backup, called, change).await;
+    send(node, backup, restore).await
+}
+
+async fn request(
+    node: &Node,
+    backup: BackupId,
+    called: &str,
+    change: impl FnOnce(&mut RestoreBackup),
+) -> RestoreBackup {
+    let (definition, access) = unlocked(node, backup).await;
+    let mut spec = definition.spec;
+    for disk in spec.disks.values_mut() {
+        disk.source = DiskSource::Blank;
+        disk.size = Some(GiB(1));
+    }
+    let mut restore = RestoreBackup {
+        id: Some(node.new_id()),
+        name: name(called),
+        project: Name::default_project(),
+        labels: definition.labels,
+        spec,
+        identity: definition.identity,
+        same_identity: false,
+        access,
+    };
+    change(&mut restore);
+    restore
+}
+
+async fn send(node: &Node, backup: BackupId, restore: RestoreBackup) -> Result<VmCreated, Problem> {
+    let permit = on_backup(node, "backup.restore", backup).await;
+    node.vms.restore_beside(&permit, restore).await
+}
+
+async fn restore_over(node: &Node, vm: VmId, backup: BackupId) -> Result<Operation, Problem> {
+    let (_, access) = unlocked(node, backup).await;
+    let also = [Privilege::VmConfigure, Privilege::VmCredentials];
+    let permit = node.on_with("vm.restore", vm, &also).await;
+    let opens = on_backup(node, "backup.open", backup).await;
+    node.vms.restore_over(&permit, &opens, access).await
+}
+
+async fn restored(node: &Node, created: VmCreated) -> Vm {
+    let operation = node.finished(&created.operation).await;
+    assert_eq!(operation.error, None);
+    node.vm(id(&created.vm)).await
+}
+
+async fn kept(node: &Node) -> Vec<(String, VolumeId)> {
+    let storage = node.deps.late.storage().unwrap();
+    let volumes = storage.volumes(&node.admin()).await.unwrap();
+    let volumes = volumes.iter().map(|volume| {
+        // Otherwise nobody could look into it from another VM, or delete it.
+        assert_eq!(volume.status.attached_to, None);
+        (volume.metadata.name.to_string(), volume.status.id)
+    });
+    volumes.collect()
 }
 
 #[test]
@@ -178,6 +299,41 @@ fn a_backup_says_that_the_guest_did_not_shut_down() {
     });
 }
 
+/// Nobody has started the VM since, so nothing repaired its file systems.
+#[test]
+fn a_backup_of_what_was_restored_says_how_that_was_taken() {
+    let world = world();
+    berthd(async {
+        let node = world.boot().await;
+        let vm = a_vm(&world, &node).await;
+        let clean = back_up(&node, vm).await;
+        cut_power(&node, vm).await;
+        let cut = back_up(&node, vm).await;
+        let how = async |vm: VmId| {
+            let backup = back_up(&node, vm).await;
+            let listed = backups(&node).await.into_iter();
+            let mut listed = listed.filter(|listed| listed.id == backup);
+            listed.next().unwrap().how
+        };
+        let created = restore_beside(&node, cut, "web-old", |_| {}).await;
+        let copy = id(&restored(&node, created.unwrap()).await);
+        assert_eq!(how(copy).await, HowTaken::PowerCut);
+        let permit = node.on_credentials("vm.clone", copy).await;
+        let created = node.copy(&permit, copy, node.a_clone("web-older")).await;
+        let clone = id(&restored(&node, created.unwrap()).await);
+        assert_eq!(how(clone).await, HowTaken::PowerCut);
+        node.power(copy, PowerVerb::Start).await;
+        assert_eq!(how(copy).await, HowTaken::Stopped);
+
+        // How it stopped last is nothing that its new disks know.
+        for (from, expected) in [(clean, HowTaken::Stopped), (cut, HowTaken::PowerCut)] {
+            let operation = restore_over(&node, vm, from).await.unwrap();
+            assert_eq!(node.finished(&operation).await.error, None);
+            assert_eq!(how(vm).await, expected);
+        }
+    });
+}
+
 async fn cut_power(node: &Node, vm: VmId) {
     let permit = node.on("vm.stop", vm).await;
     let force = PowerOptions {
@@ -205,6 +361,295 @@ fn whoever_stops_a_vm_by_force_does_not_wait_for_its_backup() {
         assert!(problem.detail.contains("took its place"), "{problem}");
         assert_eq!(node.vm(vm).await.status.phase, VmPhase::Stopped);
         assert_eq!(backups(&node).await, []);
+    });
+}
+
+#[test]
+fn a_restore_beside_makes_another_vm_with_the_same_disks() {
+    let world = world();
+    berthd(async {
+        let node = world.boot().await;
+        let vm = a_vm(&world, &node).await;
+        let backup = back_up(&node, vm).await;
+        mark(&world, &node, vm, 50).await;
+        let created = restore_beside(&node, backup, "web-old", |_| {}).await;
+        let copy = restored(&node, created.unwrap()).await;
+        assert_eq!(copy.metadata.name, name("web-old"));
+        assert_eq!(marks(&world, &node, id(&copy)).await, [1, 2]);
+        // The original goes on, and nobody started another guest that is called the same.
+        assert_eq!(marks(&world, &node, vm).await, [50, 51]);
+        assert_eq!(copy.status.phase, VmPhase::Stopped);
+        assert_eq!(copy.status.desired_power, DesiredPower::Stopped);
+        let [old, new] = [vm, id(&copy)].map(async |vm| node.definition(vm).await);
+        let (old, new) = (old.await["identity"].take(), new.await["identity"].take());
+        for own in ["smbios_uuid", "vmgenid", "macs"] {
+            assert!(!old[own].is_null());
+            assert_ne!(old[own], new[own], "{own}");
+        }
+        // Where its devices are does not change, or the guest would call them something else.
+        assert!(!old["ports"].is_null());
+        assert_eq!(old["ports"], new["ports"]);
+        assert_eq!(copy.spec.cpu, node.vm(vm).await.spec.cpu);
+        node.power(id(&copy), PowerVerb::Start).await;
+    });
+}
+
+/// The answer to the first request may be lost, together with everything that berthd remembers.
+#[test]
+fn a_restore_that_is_asked_for_twice_makes_one_vm() {
+    let world = world();
+    let (backup, asked, copy) = berthd(async {
+        let node = world.boot().await;
+        let vm = a_vm(&world, &node).await;
+        let backup = back_up(&node, vm).await;
+        let asked = request(&node, backup, "web-old", |_| {}).await;
+        let created = send(&node, backup, asked.clone()).await.unwrap();
+        (backup, asked, id(&restored(&node, created).await))
+    });
+    berthd(async {
+        let node = world.boot().await;
+        let mut larger = asked.clone();
+        larger.spec.disks.get_mut(&name("root")).unwrap().size = Some(GiB(2));
+        let refused = send(&node, backup, larger).await.unwrap_err();
+        assert_eq!(refused.code, ProblemCode::AlreadyExists);
+        let created = send(&node, backup, asked).await.unwrap();
+        assert_eq!(id(&restored(&node, created).await), copy);
+        assert_eq!(node.vms.list(&node.admin()).await.unwrap().len(), 2);
+    });
+}
+
+/// A guest from an image looks for its settings, such as those of the network, on the disk that berth
+/// makes for cloud-init. An old system without one would be set up anew if it had one.
+#[test]
+fn a_restored_guest_has_a_disk_for_cloud_init_if_it_had_one() {
+    let world = world();
+    world.host.has_guest_agent();
+    berthd(async {
+        let node = world.boot().await;
+        add_key(&node).await;
+        let image = format!("sha256:{}", world.storage.add_image("system", 1));
+        let image = json!({ "disks": { "root": { "source": { "image": image }, "size": 1 } } });
+        let blank = json!({ "disks": { "root": { "source": "blank", "size": 1 } } });
+        for (called, spec, has_one) in [("web", image, true), ("old", blank, false)] {
+            let vm = id(&node.create(called, spec).await);
+            let backup = back_up(&node, vm).await;
+            let created = restore_beside(&node, backup, &format!("{called}-2"), |_| {}).await;
+            let copy = restored(&node, created.unwrap()).await;
+            let [before, after] = [vm, id(&copy)].map(async |vm| node.definition(vm).await);
+            let (before, after) = (before.await, after.await);
+            assert_eq!(before["seed"].is_string(), has_one, "{before}");
+            assert_eq!(after["seed"].is_string(), has_one, "{after}");
+            assert_eq!(after["agent"], before["agent"]);
+        }
+    });
+}
+
+/// Two guests with one identity are one for everything that knows them by it.
+#[test]
+fn a_vm_gets_its_old_identity_only_once_the_other_is_gone() {
+    let world = world();
+    berthd(async {
+        let node = world.boot().await;
+        let vm = a_vm(&world, &node).await;
+        let backup = back_up(&node, vm).await;
+        let same = |restore: &mut RestoreBackup| restore.same_identity = true;
+        let refused = restore_beside(&node, backup, "web-old", same).await;
+        let refused = refused.unwrap_err();
+        assert_eq!(refused.code, ProblemCode::Conflict);
+        assert!(refused.detail.contains("still in the fleet"), "{refused:?}");
+        assert_eq!(node.vms.list(&node.admin()).await.unwrap().len(), 1);
+    });
+}
+
+/// Otherwise the next backup would store all disks again.
+#[test]
+fn a_restore_that_is_refused_leaves_the_backups_as_they_are() {
+    let world = world();
+    berthd(async {
+        let node = world.boot().await;
+        let vm = a_vm(&world, &node).await;
+        let backup = back_up(&node, vm).await;
+        let service = node.deps.late.backups().unwrap();
+        let permit = on_backup(&node, "backup.restore", backup).await;
+        // Whoever takes over the node later finds no key in its memory.
+        let has_key = async |asked: &RestoreBackup| {
+            let has = service.check_access(&permit, &asked.access).await;
+            has.is_ok()
+        };
+        let asked = request(&node, backup, "web", |_| {}).await;
+        assert!(has_key(&asked).await);
+        let refused = send(&node, backup, asked.clone()).await.unwrap_err();
+        assert_eq!(refused.code, ProblemCode::AlreadyExists);
+        assert!(
+            refused.detail.contains("has a VM web already"),
+            "{refused:?}"
+        );
+        assert!(!has_key(&asked).await);
+        back_up(&node, vm).await;
+        assert_eq!(keys(&vault(&world)), 1);
+        let asked = request(&node, backup, "web-old", |_| {}).await;
+        let created = send(&node, backup, asked.clone()).await;
+        restored(&node, created.unwrap()).await;
+        assert!(!has_key(&asked).await);
+        back_up(&node, vm).await;
+        assert_eq!(keys(&vault(&world)), 2);
+    });
+}
+
+/// The host has started the VM by itself, and berthd looks only after the restore has begun.
+#[test]
+fn a_run_that_nobody_saw_says_nothing_about_restored_disks() {
+    let world = world();
+    berthd(async {
+        let node = world.boot().await;
+        let vm = a_vm(&world, &node).await;
+        cut_power(&node, vm).await;
+        let backup = back_up(&node, vm).await;
+        let start = CoreRequest::Unit {
+            vm,
+            verb: UnitVerb::Start,
+        };
+        world.host.call(start.into()).await.unwrap();
+        world.host.fake.exit(&vm, 0).unwrap();
+        let operation = restore_over(&node, vm, backup).await.unwrap();
+        assert_eq!(node.finished(&operation).await.error, None);
+        let last = back_up(&node, vm).await;
+        let listed = backups(&node).await;
+        let listed = listed.iter().find(|listed| listed.id == last).unwrap();
+        assert_eq!(listed.how, HowTaken::PowerCut);
+    });
+}
+
+#[test]
+fn a_restore_over_a_vm_keeps_what_was_there() {
+    let world = world();
+    berthd(async {
+        let node = world.boot().await;
+        let vm = a_vm(&world, &node).await;
+        let backup = back_up(&node, vm).await;
+        mark(&world, &node, vm, 50).await;
+        let refused = restore_over(&node, vm, backup).await.unwrap_err();
+        assert!(refused.detail.contains("stop it first"), "{refused:?}");
+        // The node did not see the key, and uses it for further backups.
+        back_up(&node, vm).await;
+        assert_eq!(keys(&vault(&world)), 1);
+        node.power(vm, PowerVerb::Stop).await;
+        let before = node.vm(vm).await;
+        let mut old = node.definition(vm).await["identity"].take();
+        let operation = restore_over(&node, vm, backup).await.unwrap();
+        let operation = node.finished(&operation).await;
+        assert_eq!((operation.error, operation.backup), (None, Some(backup)));
+
+        assert_eq!(marks(&world, &node, vm).await, [1, 2]);
+        let after = node.vm(vm).await;
+        // Whoever manages the VM has nothing to undo.
+        assert_eq!(
+            (&after.spec, &after.metadata.name),
+            (&before.spec, &before.metadata.name)
+        );
+        let mut new = node.definition(vm).await["identity"].take();
+        // The guest hears that it went back in time, and knows its hardware.
+        assert_ne!(old["vmgenid"].take(), new["vmgenid"].take());
+        assert_eq!(old, new);
+        let kept = kept(&node).await;
+        let mut contents = Vec::new();
+        for (called, volume) in &kept {
+            assert!(
+                called.starts_with("web-") && called.contains("-before-20"),
+                "{called}"
+            );
+            contents.push(byte(&world, *volume, LAST));
+        }
+        contents.sort_unstable();
+        assert_eq!(contents, [50, 51]);
+        node.power(vm, PowerVerb::Start).await;
+    });
+}
+
+#[test]
+fn a_restore_keeps_the_full_grown_disk_and_clears_the_tail_of_its_replacement() {
+    let world = world();
+    berthd(async {
+        let node = world.boot().await;
+        let vm = a_vm(&world, &node).await;
+        let backup = back_up(&node, vm).await;
+        node.power(vm, PowerVerb::Stop).await;
+        let grow = json!({ "disks": { "data": { "size": 2 } } });
+        node.patch(vm, grow, WriteOptions::default()).await.unwrap();
+        node.settled(vm, VmPhase::Stopped).await;
+        node.power(vm, PowerVerb::Start).await;
+        let data = async |vm| node.volumes(vm).await[&name("data")];
+        let previous = data(vm).await;
+        let end = (2 << 30) - 1;
+        assert_eq!(disk(&world, previous).metadata().unwrap().len(), end + 1);
+        disk(&world, previous).write_all_at(&[50], LAST).unwrap();
+        disk(&world, previous).write_all_at(&[51], end).unwrap();
+        node.power(vm, PowerVerb::Stop).await;
+        let operation = restore_over(&node, vm, backup).await.unwrap();
+        assert_eq!(node.finished(&operation).await.error, None);
+        assert!(kept(&node).await.iter().any(|(_, id)| *id == previous));
+        assert_eq!(byte(&world, previous, LAST), 50);
+        assert_eq!(byte(&world, previous, end), 51);
+        let larger = |new: &mut RestoreBackup| {
+            new.spec.disks.get_mut(&name("data")).unwrap().size = Some(GiB(2));
+        };
+        let copy = restore_beside(&node, backup, "copy", larger).await.unwrap();
+        let copy = id(&restored(&node, copy).await);
+        for volume in [data(vm).await, data(copy).await] {
+            assert_ne!(volume, previous);
+            assert_eq!(disk(&world, volume).metadata().unwrap().len(), end + 1);
+            assert_eq!(byte(&world, volume, LAST), 1);
+            assert_eq!(byte(&world, volume, end), 0);
+        }
+    });
+}
+
+#[test]
+fn a_restore_never_mixes_disks_from_different_dates() {
+    let world = world();
+    berthd(async {
+        let node = world.boot().await;
+        let vm = a_vm(&world, &node).await;
+        let backup = back_up(&node, vm).await;
+        node.power(vm, PowerVerb::Stop).await;
+        let extra = json!({ "disks": { "wal": { "source": "blank", "size": 1 } } });
+        node.patch(vm, extra, WriteOptions::default())
+            .await
+            .unwrap();
+        node.settled(vm, VmPhase::Stopped).await;
+        node.power(vm, PowerVerb::Start).await;
+        mark(&world, &node, vm, 50).await;
+        node.power(vm, PowerVerb::Stop).await;
+        let refused = restore_over(&node, vm, backup).await.unwrap_err();
+        assert_eq!(refused.code, ProblemCode::Conflict);
+        assert!(refused.detail.contains("wal"), "{refused:?}");
+        assert!(refused.hint.unwrap().contains("--as"));
+        assert_eq!(marks(&world, &node, vm).await, [50, 51, 52]);
+        assert!(kept(&node).await.is_empty());
+    });
+}
+
+#[test]
+fn a_backup_takes_the_place_of_no_other_vm() {
+    let world = world();
+    berthd(async {
+        let node = world.boot().await;
+        let vm = a_vm(&world, &node).await;
+        let other = json!({ "disks": { "root": { "source": "blank", "size": 1 } } });
+        let other = id(&node.create("other", other).await);
+        node.power(other, PowerVerb::Stop).await;
+        let backup = back_up(&node, vm).await;
+        let refused = restore_over(&node, other, backup).await.unwrap_err();
+        assert!(refused.detail.contains("another VM"), "{refused:?}");
+
+        // The VM has fewer disks than it had.
+        node.power(vm, PowerVerb::Stop).await;
+        let fewer = json!({ "disks": { "data": null } });
+        let patched = node.patch(vm, fewer, WriteOptions::default()).await;
+        patched.unwrap();
+        node.settled(vm, VmPhase::Stopped).await;
+        let refused = restore_over(&node, vm, backup).await.unwrap_err();
+        assert!(refused.hint.is_some(), "{refused:?}");
     });
 }
 
@@ -302,14 +747,17 @@ fn a_backup_survives_a_crash_at_any_point() {
         async |world, node, vm| {
             no_operation_runs(node).await;
             node.settled(vm, VmPhase::Running).await;
-            // Whatever became of it, what is listed is whole, and the next one works.
-            back_up(node, vm).await;
+            // Whatever became of it, what is listed can be restored, and the next one works.
+            let backup = back_up(node, vm).await;
             for listed in backups(node).await {
                 assert_eq!(listed.problem, None);
             }
             let unfinished = files(&vault(world));
             let unfinished = unfinished.iter().filter(|path| path.contains("/.new-"));
             assert_eq!(unfinished.count(), 0);
+            let created = restore_beside(node, backup, "web-old", |_| {}).await;
+            let copy = restored(node, created.unwrap()).await;
+            assert_eq!(marks(world, node, id(&copy)).await, [1, 2]);
         },
     );
     assert!(kills > 3, "{kills}");
@@ -325,4 +773,77 @@ fn files(directory: &std::path::Path) -> Vec<String> {
         found.push(path.display().to_string());
     }
     found
+}
+
+/// The key was only in the memory of the process that is gone.
+#[test]
+fn a_restore_beside_leaves_the_whole_vm_or_none() {
+    let kills = killed_everywhere(
+        world,
+        async |world, node| {
+            let vm = a_vm(world, node).await;
+            back_up(node, vm).await;
+            vm
+        },
+        async |node, _| {
+            let backup = backups(node).await[0].id;
+            let created = restore_beside(node, backup, "web-old", |_| {}).await;
+            created.unwrap().operation
+        },
+        async |world, node, vm| {
+            no_operation_runs(node).await;
+            let all = node.vms.list(&node.admin()).await.unwrap();
+            let copy = all.iter().map(id).find(|copy| *copy != vm);
+            if let Some(copy) = copy {
+                assert_eq!(marks(world, node, copy).await, [1, 2]);
+                node.power(copy, PowerVerb::Start).await;
+                let permit = node.on("vm.delete", copy).await;
+                let delete = node.vms.delete(&permit, Default::default()).await;
+                node.finished(&delete.unwrap()).await;
+            }
+            let backup = backups(node).await[0].id;
+            let created = restore_beside(node, backup, "web-old", |_| {}).await;
+            let copy = restored(node, created.unwrap()).await;
+            assert_eq!(marks(world, node, id(&copy)).await, [1, 2]);
+        },
+    );
+    assert!(kills > 3, "{kills}");
+}
+
+#[test]
+fn a_restore_over_a_vm_happens_as_a_whole_or_not_at_all() {
+    let kills = killed_everywhere(
+        world,
+        async |world, node| {
+            let vm = a_vm(world, node).await;
+            back_up(node, vm).await;
+            node.power(vm, PowerVerb::Stop).await;
+            mark(world, node, vm, 50).await;
+            vm
+        },
+        async |node, vm| {
+            let backup = backups(node).await[0].id;
+            restore_over(node, vm, backup).await.unwrap()
+        },
+        async |world, node, vm| {
+            let operations = no_operation_runs(node).await;
+            let restore = operations
+                .iter()
+                .find(|operation| operation.kind == OpKind::Restore)
+                .unwrap();
+            let (now, kept) = (marks(world, node, vm).await, kept(node).await);
+            if restore.state == OpState::Succeeded {
+                assert_eq!((now, kept.len()), (vec![1, 2], 2));
+            } else {
+                assert_eq!((now, kept.len()), (vec![50, 51], 0));
+            }
+            node.power(vm, PowerVerb::Start).await;
+            node.power(vm, PowerVerb::Stop).await;
+            let backup = backups(node).await[0].id;
+            let operation = restore_over(node, vm, backup).await.unwrap();
+            assert_eq!(node.finished(&operation).await.error, None);
+            assert_eq!(marks(world, node, vm).await, [1, 2]);
+        },
+    );
+    assert!(kills > 3, "{kills}");
 }

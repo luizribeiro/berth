@@ -1,7 +1,7 @@
 use std::{collections::BTreeMap, net::SocketAddrV4};
 
 use berth_api::{
-    Condition, DesiredPower, LockInfo, OpKind, OpState, Operation, Problem, StopRecord,
+    Condition, DesiredPower, LockInfo, OpKind, OpState, Operation, Problem, ProblemCode, StopRecord,
 };
 use berth_auth::{OwnerChain, RequestTarget, Signed, Target};
 use berth_caps::{Cap, Granted, Needs};
@@ -16,9 +16,9 @@ use berth_spec::{
 };
 use berth_store::{Record, Tx};
 use berth_types::{
-    Autostart, Blake3, Generation, GiB, ImageFormat, Incarnation, Labels, LoginName, Manager, MiB,
-    Millis, Name, NodeId, OnExpire, OperationId, Origins, RuntimeId, Sha256, UniqueName,
-    UnixMillis, VmId, VolumeId,
+    Autostart, Blake3, Generation, GiB, HowTaken, ImageFormat, Incarnation, Labels, LoginName,
+    Manager, MiB, Millis, Name, NodeId, OnExpire, OperationId, Origins, RuntimeId, Sha256,
+    UniqueName, UnixMillis, VmId, VolumeId,
 };
 use serde::{Deserialize, Serialize};
 
@@ -69,6 +69,8 @@ pub struct VmRow {
     #[serde(default)]
     pub ran: Option<Ran>,
     pub last_stop: Option<StopRecord>,
+    #[serde(default)]
+    pub inherited: Option<Inherited>,
     /// Whether an agent answered in an earlier run. Not known before one took long enough to tell.
     pub had_agent: Option<bool>,
     /// Who logs in according to the agent that answered last, for as long as the next one starts.
@@ -81,6 +83,16 @@ pub struct VmRow {
     /// Why the last operation failed.
     pub failure: Option<Condition>,
     pub lock: Option<LockInfo>,
+}
+
+/// How the disks were left that a VM got from a backup or from another VM. Its own runs say nothing
+/// about them until there is a later one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Inherited {
+    pub how: HowTaken,
+    /// The latest run before the VM had them.
+    pub after: Option<Incarnation>,
 }
 
 /// What everybody who may read a VM gets in place of its user data, which often is a short password.
@@ -418,31 +430,8 @@ impl VmRow {
         if disk.made == Made::Attached || !self.definition.was_made(disk) {
             return None;
         }
-        // Neither is known until the image is here.
-        let base = match disk.base {
-            None => None,
-            Some(Base { digest, format }) => Some(VolumeBase {
-                digest,
-                format: format?,
-            }),
-        };
-        let own_name = format!("{}-{name}", self.name).parse();
-        let known = self.has_run().map(|mut ran| {
-            let own = ran.own_systems.remove(&disk.volume);
-            // Where one disk has no system, the machine goes on to the next.
-            own.unwrap_or(ran.identity)
-        });
-        Some(KeptVolume {
-            id: disk.volume,
-            vm: self.id,
-            project: self.project.clone(),
-            name: own_name.unwrap_or_else(|_| name.clone()),
-            storage: self.spec().disks.get(name)?.storage.clone(),
-            size: disk.size?,
-            base,
-            chain: self.chain.clone(),
-            identity: known,
-        })
+        self.kept_volume(name, disk, &self.spec().disks.get(name)?.storage)
+            .ok()
     }
 
     pub fn next_launch(&mut self) -> Generation {
@@ -474,6 +463,63 @@ impl VmRow {
             ..self.definition.since(Some(&before.definition))
         };
         (Some(define), Some(before))
+    }
+
+    /// Takes a definition with other disks. The present ones go with the VM until somebody else has
+    /// them.
+    pub fn replace_disks(&mut self, mut next: Definition) {
+        next.launch = self.next_launch();
+        next.applied = false;
+        // Another system may have it, or not.
+        self.had_agent = None;
+        let before = std::mem::replace(&mut self.definition, next);
+        let used = self.definition.volumes();
+        for own in before.volumes() {
+            if used.iter().any(|used| used.id == own.id) {
+                continue;
+            }
+            let is_disk = before.disks.values().any(|disk| disk.volume == own.id);
+            let list = if is_disk {
+                &mut self.unused
+            } else {
+                &mut self.drop
+            };
+            list.push(own);
+        }
+    }
+
+    /// One of its disks, as a volume that stays when the VM goes.
+    pub fn kept_volume(
+        &self,
+        name: &Name,
+        disk: &DiskRow,
+        storage: &Name,
+    ) -> Result<KeptVolume, Problem> {
+        let unmade = || {
+            let detail = format!("the disk {name} was never made, so it cannot be kept");
+            Problem::new(ProblemCode::Conflict, detail)
+        };
+        let base = disk.base.map(|base| {
+            let (digest, format) = (base.digest, base.format.ok_or_else(unmade)?);
+            Ok::<_, Problem>(VolumeBase { digest, format })
+        });
+        let own_name = format!("{}-{name}", self.name).parse();
+        let known = self.has_run().map(|mut ran| {
+            let own = ran.own_systems.remove(&disk.volume);
+            // Where one disk has no system, the machine goes on to the next.
+            own.unwrap_or(ran.identity)
+        });
+        Ok(KeptVolume {
+            id: disk.volume,
+            vm: self.id,
+            project: self.project.clone(),
+            name: own_name.unwrap_or_else(|_| name.clone()),
+            storage: storage.clone(),
+            size: disk.size.ok_or_else(unmade)?,
+            base: base.transpose()?,
+            identity: known,
+            chain: self.chain.clone(),
+        })
     }
 
     /// Whether the host lost the launch file that it had for sure. `on_host` is what it has now.
@@ -566,7 +612,13 @@ impl VmRow {
                 // The operation lists every volume as new if nobody knew what the host had.
                 self.drop = self.to_drop();
             }
-            None => self.definition.applied = done.reached("apply", &StepState::Done),
+            None => {
+                self.definition.applied = done.reached("apply", &StepState::Done);
+                if let (VmOp::Restore { .. }, Some(inherited)) = (&done.op, &mut self.inherited) {
+                    // That there was a later run may have come to light since the restore began.
+                    inherited.after = self.last_run;
+                }
+            }
         }
         if done.reached("drop", &StepState::Done) {
             self.drop.retain(|own| !define.drop.contains(own));
@@ -576,6 +628,7 @@ impl VmRow {
     fn go_back_to(&mut self, before: &Before) {
         self.definition = before.definition.clone();
         self.signed = before.signed.clone();
+        self.inherited = before.inherited;
         // The definition has them again.
         let used = self.definition.volumes();
         let is_free = |own: &OwnVolume| !used.iter().any(|used| used.id == own.id);
@@ -744,6 +797,8 @@ pub fn addresses(ports: &[HostPort]) -> Vec<SocketAddrV4> {
 pub struct Before {
     pub definition: Definition,
     pub signed: Signed<VmRecord>,
+    #[serde(default)]
+    pub inherited: Option<Inherited>,
 }
 
 impl Before {
@@ -751,6 +806,7 @@ impl Before {
         Self {
             definition: row.definition.clone(),
             signed: row.signed.clone(),
+            inherited: row.inherited,
         }
     }
 }
@@ -831,15 +887,15 @@ impl OperationRow {
     }
 
     pub const fn makes_vm(&self) -> bool {
-        matches!(self.op, VmOp::Create { .. } | VmOp::Clone { .. })
+        self.op.makes_vm()
     }
 
     /// Whether the VM is gone now that the operation ended. A failed create that could not be
     /// undone completely leaves the VM, so that deleting it can try again.
     pub fn leaves_no_vm(&self) -> bool {
-        match (self.op.kind(), self.operation.state) {
-            (OpKind::Delete, state) => state == OpState::Succeeded,
-            (OpKind::Create | OpKind::Clone, OpState::Failed) => {
+        match self.operation.state {
+            OpState::Succeeded => self.op.kind() == OpKind::Delete,
+            OpState::Failed if self.makes_vm() => {
                 !self.reached("apply", &StepState::Done) && self.volumes_are_undone()
             }
             _ => false,

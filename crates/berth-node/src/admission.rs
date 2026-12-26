@@ -327,7 +327,15 @@ impl Node {
 
     /// Whether the pools really have the space, whatever the ledger thinks: other files use it too.
     pub async fn check_storage(&self, spec: &CompleteSpec) -> Result<Result<(), Refusal>, Problem> {
-        let wanted = requirements(spec, &BTreeMap::new()).storage;
+        self.check_pools(requirements(spec, &BTreeMap::new()).storage)
+            .await
+    }
+
+    /// The same for volumes of these sizes.
+    pub async fn check_pools(
+        &self,
+        wanted: BTreeMap<Name, GiB>,
+    ) -> Result<Result<(), Refusal>, Problem> {
         if wanted.is_empty() {
             return Ok(Ok(()));
         }
@@ -576,6 +584,7 @@ impl Node {
             last_run: None,
             ran: None,
             last_stop: None,
+            inherited: None,
             had_agent: None,
             agent_user: None,
             must_claim: false,

@@ -143,6 +143,40 @@ fn backup_with(pause: bool, define: Option<Define>) -> VmOp {
     }
 }
 
+/// The disk of the VM and its variables come from the backup.
+fn restore(exists: bool) -> VmOp {
+    let new = [4, 5].map(|n| OwnVolume {
+        id: id(n),
+        keep: false,
+    });
+    let old = [(1, true), (2, false)].map(|(n, keep)| OwnVolume { id: id(n), keep });
+    VmOp::Restore {
+        vm: vm(1),
+        backup: BackupId::new(UnixMillis(1), [0; 10]),
+        door: "age1pq1".into(),
+        define: Define {
+            volumes: new.to_vec(),
+            undo: exists,
+            drop: if exists { old.to_vec() } else { Vec::new() },
+            ..Define::default()
+        },
+        exists,
+    }
+}
+
+fn restored(generation: u64) -> Rendered {
+    let blank = |n| VolumeOp::CreateBlank {
+        id: id(n),
+        vm: Some(vm(1)),
+        pool: pool(),
+        size: GiB(1),
+    };
+    Rendered {
+        volumes: vec![blank(4), blank(5)],
+        launch: launch(generation),
+    }
+}
+
 /// How the VMM behaves.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Vmm {
@@ -172,6 +206,8 @@ struct World {
     backup: Option<bool>,
     /// The program that read the disks has answered, and its unit is not down yet.
     still_reads: bool,
+    filled: bool,
+    kept: bool,
 }
 
 impl World {
@@ -191,6 +227,8 @@ impl World {
             rendered: rendered(1),
             backup: None,
             still_reads: false,
+            filled: false,
+            kept: false,
         }
     }
 
@@ -206,6 +244,14 @@ impl World {
                 self.backup = Some(true);
             }
             Errand::GiveUp => self.backup = self.backup.filter(|is_checked| *is_checked),
+            Errand::Fill => {
+                assert!(self.volumes.contains_key(&id(4)) && self.unit.is_down());
+                self.filled = true;
+            }
+            Errand::Keep => {
+                assert_eq!(self.volumes[&id(1)], Some(vm(1)), "not let go of yet");
+                self.kept = true;
+            }
         }
     }
 
@@ -714,11 +760,30 @@ fn a_volume_that_does_not_go_keeps_no_vm_down_after_its_backup() {
 }
 
 #[test]
+fn the_disks_of_before_are_kept_before_the_vm_lets_go_of_them() {
+    let mut world = World::with_vm(Vmm::Good, ActiveState::Inactive);
+    world.rendered = restored(2);
+    run(&mut world, &restore(true), &[]).unwrap();
+    let done = steps(&world)
+        .into_iter()
+        .filter(|(_, state)| *state == "done");
+    let done: Vec<_> = done.map(|(step, _)| step).collect();
+    assert_eq!(done, ["image", "volumes", "write", "apply", "keep", "drop"]);
+    assert!(world.filled && world.kept);
+    // Its data stays, and what was only for the firmware goes.
+    assert_eq!(world.volumes[&id(1)], None);
+    assert!(!world.volumes.contains_key(&id(2)));
+    assert_eq!(world.volumes[&id(KEPT)], Some(vm(1)));
+    assert_eq!(world.starts, 0);
+}
+
+#[test]
 fn operations_survive_storage() {
     for op in [
         create(true),
         delete(),
         backup(true),
+        restore(true),
         VmOp::Reconfigure {
             vm: vm(1),
             define: define(),
@@ -873,6 +938,40 @@ proptest! {
         let gave_up = result.is_err_and(|problem| !cleaned_up(&problem));
         prop_assert!(is_up || starts || gave_up || vmm == Vmm::Broken, "{:?}", steps(&world));
         prop_assert_eq!(world.volumes.len(), 4);
+    }
+
+    #[test]
+    fn a_failed_restore_leaves_no_vm(faults in faults()) {
+        let mut world = World::new(Vmm::Good);
+        world.rendered = restored(1);
+        match run(&mut world, &restore(false), &faults) {
+            Ok(()) => assert!(world.filled && world.applied == Generation(1)),
+            Err(problem) if cleaned_up(&problem) => assert!(world.has_no_vm(), "{problem:?}"),
+            Err(_) => {}
+        }
+        assert_eq!(world.starts, 0);
+    }
+
+    /// Until the VM has its new disks for sure, it has the old ones.
+    #[test]
+    fn a_failed_restore_leaves_the_disks_of_before(faults in faults()) {
+        let mut world = World::with_vm(Vmm::Good, ActiveState::Inactive);
+        world.rendered = restored(2);
+        let result = run(&mut world, &restore(true), &faults);
+        if world.volumes.get(&id(1)) != Some(&Some(vm(1))) {
+            assert!(world.kept && world.filled && world.applied == Generation(2));
+        }
+        if result.is_ok() {
+            assert!(world.kept && world.filled && world.applied == Generation(2));
+        }
+        assert!(world.volumes.contains_key(&id(1)));
+        // After a crash nobody knows whether the VM has the new disks already.
+        if !crashed(&faults) && world.applied == Generation(1)
+            && result.is_err_and(|problem| cleaned_up(&problem))
+        {
+            assert_eq!(world.volumes.len(), 4);
+        }
+        assert!(world.account);
     }
 
     #[test]

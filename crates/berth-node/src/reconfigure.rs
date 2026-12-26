@@ -5,7 +5,7 @@ use std::{collections::BTreeMap, sync::Arc, time::Duration};
 use berth_api::{Applied, CloneVm, DesiredPower, EventAction, Problem, ProblemCode, Vm, VmCreated};
 use berth_auth::{OwnerChain, Permit, Privilege, Signed};
 use berth_caps::{Cap, CapSet, Granted};
-use berth_fleet_core::VmRecord;
+use berth_fleet_core::{Roster, VmRecord};
 use berth_node_core::{HostPort, Ledger, LedgerError, LedgerState};
 use berth_ops::{Define, OwnVolume, VmOp};
 use berth_privd_proto::UnitState;
@@ -19,20 +19,21 @@ use berth_spec::{
     PlacementSpec, SpecChange, VmSpec, code, mint_copy,
 };
 use berth_store::{Expect, StoreError, Version, Versioned};
-use berth_types::{Blake3, Generation, GiB, Labels, Name, Reach};
+use berth_types::{Blake3, Generation, GiB, HowTaken, Labels, LoginName, Name, Reach, VmId};
 use serde_json::{Value, json};
 
 use crate::{
     Node,
     admission::{IdState, NewVm, STALE_ID, sign, store_new},
     asked_by,
+    backups::how_left,
     definition::{no_capacity, unprocessable},
     internal,
     limits::PartOf,
     operations::{Change, PATIENCE, event, locked},
     records::{
-        AgentSetup, Before, Definition, DiskRow, Made, RunningAs, VmRow, addresses, grown, needs,
-        recorded_hash,
+        AgentSetup, Before, Definition, DiskRow, Inherited, Made, RunningAs, VmRow, addresses,
+        grown, needs, recorded_hash,
     },
 };
 
@@ -233,6 +234,20 @@ fn check_lease(row: &VmRow, new: &CompleteSpec) -> Result<(), Problem> {
          a clone of the VM can stay"
     );
     Err(Problem::new(ProblemCode::Forbidden, detail))
+}
+
+/// A VM to be made from something that is on this node already.
+pub struct New {
+    pub vm: NewVm,
+    pub chain: OwnerChain,
+    pub labels: Labels,
+    /// The VM that it copies, as it was looked at.
+    pub source: Option<(VmId, Version)>,
+    /// How its disks were left.
+    pub how: HowTaken,
+    /// What is known of the agent in the guest.
+    pub had_agent: Option<bool>,
+    pub agent_user: Option<LoginName>,
 }
 
 impl Node {
@@ -457,7 +472,7 @@ impl Node {
     }
 
     /// Takes what the VM needs from the ledger, before a new definition counts on it.
-    fn hold_more(
+    pub fn hold_more(
         &self,
         ledger: &mut Ledger,
         row: &mut VmRow,
@@ -785,7 +800,7 @@ impl Node {
             let detail = "only a stopped VM can be copied";
             return Err(Problem::new(ProblemCode::Conflict, detail));
         }
-        let original = stored.record;
+        let original = &stored.record;
         if !original.definition.applied {
             // It may have disks that nobody has made yet.
             let detail = "a change of the VM waits for its next start; start it once, then copy it";
@@ -795,7 +810,7 @@ impl Node {
         // The rights were checked for this one, and not for another that has the name after the news.
         let project = project_named(self.deps.late.fleet()?.roster().policy(), project)?;
         hear_of_project(&self.deps, &project.name).await?;
-        let (here, at) = (settings::Here::now(&self.deps)?, self.deps.clock.now());
+        let here = settings::Here::now(&self.deps)?;
         let mut definition = self.duplicate(&original.definition);
         let levels = here.levels(&project.name);
         let mut over = self.over_limit(None, &definition, &levels).await?;
@@ -818,27 +833,66 @@ impl Node {
             asked_by,
             body,
         };
-        let chain = OwnerChain::new(creator, vm, self.deps.node.id);
-        let begun = || Problem::new(ProblemCode::Conflict, "the same copy has just begun");
-        let (reservation, row) = self.hold(new, chain, &part)?.map_err(no_capacity)?;
-        let mut row = row.ok_or_else(begun)?;
-        row.labels = clone.labels;
-        row.desired_power = DesiredPower::Stopped;
-        // Whatever its agent was, the copy gets one if it is set up and the original was not.
-        let is_same = row.definition.agent == original.definition.agent;
-        if is_same || row.definition.agent != AgentSetup::OnSeed {
-            row.had_agent = original.had_agent;
-            row.agent_user = original.agent_user;
-        }
-        let op = VmOp::Clone {
+        let seeded = new.definition.agent == AgentSetup::OnSeed
+            && new.definition.agent != original.definition.agent;
+        let new = New {
+            vm: new,
+            chain: OwnerChain::new(creator, vm, self.deps.node.id),
+            labels: clone.labels,
+            source: Some((source, stored.version)),
+            how: how_left(original),
+            had_agent: if seeded { None } else { original.had_agent },
+            agent_user: if seeded {
+                None
+            } else {
+                original.agent_user.clone()
+            },
+        };
+        let copy = move |define| VmOp::Clone {
             vm,
             source,
-            define: row.definition.since(None),
+            define,
             start: false,
         };
+        self.make(new, &part, &here.roster, copy).await?;
+        self.created(vm).await
+    }
+
+    /// Begins an operation that makes a VM on this node, which nobody but the node decides about. The
+    /// VM waits for somebody to start it.
+    pub async fn make(
+        self: &Arc<Self>,
+        new: New,
+        part: &PartOf,
+        roster: &Arc<Roster>,
+        op: impl FnOnce(Define) -> VmOp,
+    ) -> Result<(), Problem> {
+        let New {
+            vm: new,
+            chain,
+            labels,
+            source,
+            how,
+            had_agent,
+            agent_user,
+        } = new;
+        let vm = new.id;
+        let begun = || Problem::new(ProblemCode::Conflict, "the same request has just begun");
+        let taken = format!(
+            "the project {} has a VM {} already",
+            new.project.name, new.name
+        );
+        let (reservation, row) = self.hold(new, chain, part)?.map_err(no_capacity)?;
+        let mut row = row.ok_or_else(begun)?;
+        row.labels = labels;
+        row.desired_power = DesiredPower::Stopped;
+        row.inherited = Some(Inherited { how, after: None });
+        row.had_agent = had_agent;
+        row.agent_user = agent_user;
+        let op = op(row.definition.since(None));
         let (operation, claim) = self.operation(&mut row, Change::from(op))?;
         let (for_store, lock) = (operation.clone(), row.lock.clone());
-        let now = self.deps.clock.monotonic();
+        let (now, at) = (self.deps.clock.monotonic(), self.deps.clock.now());
         {
             let ledger = &mut self.state().ledger;
             if ledger.state(&vm) == Some(LedgerState::Committed) {
@@ -846,21 +900,27 @@ impl Node {
             }
             ledger.commit(&vm, &reservation, now).map_err(no_capacity)?;
         }
+        let roster = roster.clone();
         let stored = self.deps.store.write(move |tx| {
             // The source must stay as it is until the copy is complete.
-            let current = tx.get::<VmRow>(&source.to_string())?;
-            let current = current.filter(|current| current.version == stored.version);
-            let mut original = current.ok_or(StoreError::Stale)?.record;
-            original.lock = lock;
-            tx.put(&original, Expect::Version(stored.version))?;
-            store_new(tx, &here.roster, at, &row, &for_store)
+            if let Some((source, version)) = source {
+                let current = tx.get::<VmRow>(&source.to_string())?;
+                let current = current.filter(|current| current.version == version);
+                let mut original = current.ok_or(StoreError::Stale)?.record;
+                original.lock = lock;
+                tx.put(&original, Expect::Version(version))?;
+            }
+            store_new(tx, &roster, at, &row, &for_store)
         });
         if let Err(error) = stored.await {
             self.state().ledger.release(&vm);
-            return Err(error.into());
+            return Err(match error {
+                StoreError::Exists => Problem::new(ProblemCode::AlreadyExists, taken),
+                error => error.into(),
+            });
         }
         self.clone().run(operation, claim);
-        self.created(vm).await
+        Ok(())
     }
 
     /// The same disks with the same content, and nothing that tells one guest from another.

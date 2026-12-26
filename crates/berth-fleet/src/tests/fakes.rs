@@ -555,6 +555,19 @@ impl VmService for Fake {
         unused()
     }
 
+    async fn restore_over(
+        &self,
+        _: &Permit,
+        _: &Permit,
+        _: BackupAccess,
+    ) -> Result<Operation, Problem> {
+        unused()
+    }
+
+    async fn restore_beside(&self, _: &Permit, _: RestoreBackup) -> Result<VmCreated, Problem> {
+        unused()
+    }
+
     async fn stream(&self, _permit: &Permit, _request: StreamRequest) -> Result<VmStream, Problem> {
         unused()
     }

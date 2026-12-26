@@ -2,8 +2,9 @@ use std::{collections::BTreeMap, sync::Arc};
 
 use async_trait::async_trait;
 use berth_api::{
-    Applied, BackupVm, CloneVm, DesiredPower, Event, EventQuery, LocateReply, LocateRequest,
-    Operation, PatchVm, Problem, ProblemCode, PutVm, Vm, VmCreated, VmLog,
+    Applied, BackupAccess, BackupVm, CloneVm, DesiredPower, Event, EventQuery, LocateReply,
+    LocateRequest, Operation, PatchVm, Problem, ProblemCode, PutVm, RestoreBackup, Vm, VmCreated,
+    VmLog,
 };
 use berth_auth::{Permit, Principal, Signed, Target};
 use berth_caps::Cap;
@@ -403,6 +404,23 @@ impl VmService for Handle {
 
     async fn back_up(&self, permit: &Permit, backup: BackupVm) -> Result<Operation, Problem> {
         self.0.back_up(permit, backup).await
+    }
+
+    async fn restore_over(
+        &self,
+        permit: &Permit,
+        opens: &Permit,
+        access: BackupAccess,
+    ) -> Result<Operation, Problem> {
+        self.0.restore_over(permit, opens, access).await
+    }
+
+    async fn restore_beside(
+        &self,
+        permit: &Permit,
+        new: RestoreBackup,
+    ) -> Result<VmCreated, Problem> {
+        self.0.restore_beside(permit, new).await
     }
 
     async fn stream(&self, permit: &Permit, request: StreamRequest) -> Result<VmStream, Problem> {

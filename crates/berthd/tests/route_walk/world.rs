@@ -678,6 +678,7 @@ impl World {
     fn body(&self, spec: &OpSpec) -> Value {
         let digest = "0".repeat(64);
         let spec_of = |spec: Value| json!({ "spec": spec });
+        let access = json!({ "door": "age1pq1", "key": "" });
         match spec.id {
             "vm.create" => json!({ "name": "new", "project": "lab", "spec": {} }),
             "vm.put" => spec_of(json!({})),
@@ -685,6 +686,20 @@ impl World {
             "vm.clone" => json!({ "name": "copy" }),
             "vm.rename" => json!({ "name": "renamed" }),
             "vm.backup" => json!({ "stop": true }),
+            "vm.restore" => json!({ "backup": BACKUP, "access": access }),
+            "backup.restore" => json!({
+                "name": "back",
+                "project": "lab",
+                "spec": { "disks": { "root": { "source": "blank", "size": 1 } } },
+                "identity": {
+                    "smbiosUuid": BACKUP,
+                    "vmgenid": BACKUP,
+                    "macs": {},
+                    "diskSerials": {},
+                    "ports": {},
+                },
+                "access": access,
+            }),
             "backup.key.put" => spec_of(json!({ "recipient": recipient() })),
             "placement.plan" => json!({ "project": "lab", "spec": {} }),
             "image.put" => spec_of(json!({

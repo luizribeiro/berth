@@ -1,11 +1,12 @@
 //! Who may do what with backups, and that a restore gives nobody anything that they did not have.
 
 use berth_api::{Backup, List, OpSpec, ProblemCode, ops};
+use berth_auth::{AclSpec, PolicySpec, Privilege, RoleSpec};
 use berth_types::{BackupId, UnixMillis};
 use http::StatusCode;
 use serde_json::{Value, json};
 
-use crate::world::{Answer, BACKUP, Caller, World, code, recipient, request};
+use crate::world::{Answer, BACKUP, Caller, World, acl, code, recipient, request, user};
 
 /// What the service is asked after everything was allowed, which no VM of this world can do.
 fn got_through(answer: &Answer) -> bool {
@@ -90,6 +91,117 @@ async fn whoever_may_read_the_node_hears_that_backups_are_missing() {
     let missing = async |caller| list(&world, caller, "").await.unreachable.len();
     assert_eq!(missing(Caller::Viewer).await, 1);
     assert_eq!(missing(Caller::ForeignOperator).await, 0);
+}
+
+/// Every right that somebody lacks who makes a VM from scratch is missing for a restore as well.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_restore_takes_every_right_that_the_new_vm_takes() {
+    let world = World::new().await;
+    world.vm("web").await;
+    let oscar = Caller::ForeignOperator;
+    let needed = [
+        Privilege::BackupRestore,
+        Privilege::VmConfigure,
+        Privilege::VmCredentials,
+        Privilege::VmCreate,
+        Privilege::StorageUse,
+        Privilege::NetworkUse,
+    ];
+    let as_oscar = async |privileges: &[Privilege]| {
+        let role = RoleSpec {
+            privileges: privileges.iter().copied().collect(),
+            ..RoleSpec::default()
+        };
+        world.fleet.put("restorer", &PolicySpec::Role(role));
+        about(&world, oscar, ops::BACKUP_RESTORE.spec, BACKUP).await
+    };
+    let everywhere = acl("/", user("oscar"), "restorer");
+    world
+        .fleet
+        .put("restorer", &PolicySpec::Role(RoleSpec::default()));
+    world.fleet.put("oscar-restores", &everywhere);
+    let answer = as_oscar(&needed).await;
+    assert!(got_through(&answer), "{}", answer.body);
+    for missing in needed {
+        let others: Vec<_> = needed.into_iter().filter(|one| *one != missing).collect();
+        let answer = as_oscar(&others).await;
+        assert_eq!(answer.status, StatusCode::FORBIDDEN, "{missing}");
+    }
+    // In the project of the backup alone they do not let him make a VM in another one.
+    let PolicySpec::Acl(everywhere) = everywhere else {
+        panic!("an entry of an ACL");
+    };
+    world.fleet.put(
+        "oscar-restores",
+        &PolicySpec::Acl(AclSpec {
+            path: "/projects/lab".parse().unwrap(),
+            ..everywhere
+        }),
+    );
+    let answer = as_oscar(&needed).await;
+    // Networks and storage are rights on the node.
+    assert_eq!(answer.status, StatusCode::FORBIDDEN, "{}", answer.body);
+}
+
+/// Over a VM, the rights on the backup do not make up for those on the VM, or the other way round.
+#[tokio::test(flavor = "multi_thread")]
+async fn whoever_restores_over_a_vm_has_rights_on_both() {
+    let world = World::new().await;
+    world.vm("web").await;
+    let foreign = BackupId::new(UnixMillis(7), [7; 10]);
+    world.back_up(foreign, Some("yard"));
+    let in_lab = acl("/projects/lab", user("kay"), "operator");
+    world.fleet.put("kay", &in_lab);
+    let restore = async |backup: BackupId| {
+        let web = world.vm_named("web").await;
+        let path = format!("/v1/vms/{}/restore", web.metadata.id);
+        let body = json!({ "backup": backup, "access": { "door": "age1pq1", "key": "" } });
+        let op = ops::VM_RESTORE.spec;
+        world
+            .ask(Caller::Keyless, op, request("POST", &path, &body))
+            .await
+    };
+    let answer = restore(BACKUP.parse().unwrap()).await;
+    assert!(got_through(&answer), "{}", answer.body);
+    let answer = restore(foreign).await;
+    assert_eq!(answer.status, StatusCode::FORBIDDEN, "{}", answer.body);
+}
+
+/// What the client sends is not what the VM may have because it once had it.
+#[tokio::test]
+async fn a_restore_gives_a_vm_no_rights_of_its_own() {
+    let world = World::new().await;
+    let restore = async |spec: Value| {
+        let web = world.vm_named("web").await;
+        let call = world.call(ops::BACKUP_RESTORE.spec, &web);
+        let mut body: Value = serde_json::from_slice(call.body()).unwrap();
+        for (field, value) in spec.as_object().unwrap() {
+            body["spec"][field] = value.clone();
+        }
+        let call = request("POST", call.uri().path(), &body);
+        world
+            .ask(Caller::Admin, ops::BACKUP_RESTORE.spec, call)
+            .await
+    };
+    world.vm("web").await;
+    for (refused, path) in [
+        (
+            json!({ "delegate": { "privileges": ["vm.create"] } }),
+            "spec.delegate",
+        ),
+        (
+            json!({ "placement": { "target": { "node": "attic" } } }),
+            "spec.placement.target",
+        ),
+        (
+            json!({ "disks": { "root": { "source": { "volume": "other" } } } }),
+            "spec.disks.root",
+        ),
+    ] {
+        let answer = restore(refused).await;
+        assert_eq!(answer.status, StatusCode::UNPROCESSABLE_ENTITY, "{path}");
+        assert!(answer.body.to_string().contains(path), "{}", answer.body);
+    }
 }
 
 #[tokio::test]

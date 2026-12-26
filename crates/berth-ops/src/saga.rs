@@ -54,6 +54,10 @@ pub enum Errand {
     Check,
     /// Removes what is left of a backup that did not work out.
     GiveUp,
+    /// Writes the content of a backup to the new volumes.
+    Fill,
+    /// Gives the disks that the VM had to its project.
+    Keep,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

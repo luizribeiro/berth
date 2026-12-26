@@ -48,7 +48,13 @@ const NOT_DECLARED: &[(&str, &[&str])] = &[
     ),
     (
         "A backup is of a moment that is over, and only a person with the recovery key restores one.",
-        &["vm.backup", "backup.open", "backup.delete"],
+        &[
+            "vm.backup",
+            "vm.restore",
+            "backup.open",
+            "backup.restore",
+            "backup.delete",
+        ],
     ),
     ("It changes nothing.", &["placement.plan"]),
     (

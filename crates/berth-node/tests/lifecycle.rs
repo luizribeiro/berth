@@ -919,6 +919,19 @@ async fn a_clone_has_the_disks_and_nothing_that_identifies_the_guest() {
 }
 
 #[tokio::test]
+async fn a_clone_does_not_ask_for_the_image_of_the_original() {
+    let world = World::new();
+    let node = world.boot().await;
+    let image = format!("sha256:{}", world.storage.add_image("system", 1));
+    let spec = json!({ "disks": { "root": { "source": { "image": image }, "size": 2 } } });
+    let vm = id(&node.create("web", spec).await);
+    node.power(vm, PowerVerb::Stop).await;
+    world.storage.forget_images();
+    let copy = node.try_clone(vm, node.a_clone("copy")).await.unwrap();
+    node.power(id(&copy), PowerVerb::Start).await;
+}
+
+#[tokio::test]
 async fn the_disks_of_a_vm_say_what_the_guest_knows_them_by() {
     let world = World::new();
     let node = world.boot().await;

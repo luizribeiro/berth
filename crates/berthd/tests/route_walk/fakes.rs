@@ -12,9 +12,9 @@ use async_trait::async_trait;
 use berth_api::{
     Applied, Backup, BackupAccess, BackupVm, CloneVm, Event, EventQuery, Image, ImageSpec,
     ImageState, ImageStatus, Kind, LeaseReply, LeaseRequest, LocateReply, LocateRequest, Metadata,
-    OpenedBackup, Operation, PatchVm, Problem, ProblemCode, PutRequest, PutVm, Quota, SelfInfo,
-    SelfMetadata, SettleRequest, StoragePool, StoragePoolSpec, UnleaseRequest, Vm, VmCreated,
-    VmLog, Volume, VolumeSpec,
+    OpenedBackup, Operation, PatchVm, Problem, ProblemCode, PutRequest, PutVm, Quota,
+    RestoreBackup, SelfInfo, SelfMetadata, SettleRequest, StoragePool, StoragePoolSpec,
+    UnleaseRequest, Vm, VmCreated, VmLog, Volume, VolumeSpec,
 };
 use berth_auth::{Demand, Lease, Permit, Principal, Signed, Target, WorkloadId};
 use berth_fleet_core::{ImageFacts, VmRecord};
@@ -309,6 +309,23 @@ impl VmService for Echo {
 
     async fn back_up(&self, permit: &Permit, backup: BackupVm) -> Result<Operation, Problem> {
         self.vms.back_up(permit, backup).await
+    }
+
+    async fn restore_over(
+        &self,
+        permit: &Permit,
+        opens: &Permit,
+        access: BackupAccess,
+    ) -> Result<Operation, Problem> {
+        self.vms.restore_over(permit, opens, access).await
+    }
+
+    async fn restore_beside(
+        &self,
+        permit: &Permit,
+        restore: RestoreBackup,
+    ) -> Result<VmCreated, Problem> {
+        self.vms.restore_beside(permit, restore).await
     }
 
     async fn stream(&self, permit: &Permit, request: StreamRequest) -> Result<VmStream, Problem> {

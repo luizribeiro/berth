@@ -74,7 +74,10 @@ impl Definition {
         let is_new = |own: &OwnVolume| !known.iter().any(|known| known.id == own.id);
         let new_disk = |name: &Name| {
             let disk = self.disks.get(name);
-            disk.is_some_and(|disk| disk.made == Made::ForTheVm && is_new(&disk.own()))
+            // One that was restored has all of its content, and needs no image.
+            disk.is_some_and(|disk| {
+                disk.made == Made::ForTheVm && disk.base.is_some() && is_new(&disk.own())
+            })
         };
         Define {
             images: images(&self.spec, new_disk),

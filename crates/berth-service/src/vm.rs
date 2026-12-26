@@ -2,8 +2,8 @@ use std::{collections::BTreeMap, net::SocketAddrV4};
 
 use async_trait::async_trait;
 use berth_api::{
-    Applied, BackupVm, CloneVm, Event, EventQuery, LocateReply, LocateRequest, Operation, PatchVm,
-    Problem, PutVm, StreamChannel, Vm, VmCreated, VmLog,
+    Applied, BackupAccess, BackupVm, CloneVm, Event, EventQuery, LocateReply, LocateRequest,
+    Operation, PatchVm, Problem, PutVm, RestoreBackup, StreamChannel, Vm, VmCreated, VmLog,
 };
 use berth_auth::{Permit, Principal, Signed, Target};
 use berth_fleet_core::VmRecord;
@@ -140,6 +140,20 @@ pub trait VmService: Send + Sync {
     ) -> Result<VmCreated, Problem>;
     /// Stores a backup of the VM in a directory of this node.
     async fn back_up(&self, permit: &Permit, backup: BackupVm) -> Result<Operation, Problem>;
+    /// Gives the VM the disks of a backup of it, which `opens` is about. Its present ones stay as
+    /// volumes.
+    async fn restore_over(
+        &self,
+        permit: &Permit,
+        opens: &Permit,
+        access: BackupAccess,
+    ) -> Result<Operation, Problem>;
+    /// Makes a VM with the disks of a backup. `new` has an id, and repeating it makes no other VM.
+    async fn restore_beside(
+        &self,
+        permit: &Permit,
+        new: RestoreBackup,
+    ) -> Result<VmCreated, Problem>;
     async fn stream(&self, permit: &Permit, request: StreamRequest) -> Result<VmStream, Problem>;
     /// What the serial console has shown, also of a VM that is stopped.
     async fn log(&self, permit: &Permit, previous: bool) -> Result<VmLog, Problem>;

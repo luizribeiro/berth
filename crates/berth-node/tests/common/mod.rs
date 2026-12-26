@@ -1012,6 +1012,11 @@ impl Storage {
         pool
     }
 
+    /// The VMs that have disks of them keep those.
+    pub fn forget_images(&self) {
+        self.images.lock().unwrap().clear();
+    }
+
     async fn add_volume(&self, called: &str, project: UniqueName, size: u64) -> VolumeId {
         let id = VolumeId::new(UnixMillis(1), rand::random());
         let (storage, size) = (Name::default_storage(), GiB(size));

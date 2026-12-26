@@ -117,6 +117,8 @@ const CLONE_USES: &[Privilege] = &[
 
 /// A name can be what others already call a VM, so taking one is like making a VM.
 const RENAME_USES: &[Privilege] = &[Privilege::VmCreate];
+/// Whoever has another copy of a VM sees everything that was on its disks, and can let others into it.
+const RESTORE_USES: &[Privilege] = CLONE_USES;
 
 /// Whoever may manage a user's keys may also invite a device of that user.
 const DEVICE_INVITE: Option<(TargetKind, Privilege)> =
@@ -206,6 +208,14 @@ ops! {
         (VmPath, ProjectQuery, BackupVm) -> Operation
         [BackupCreate, Vm, Never, Host] { success: 202, uses: &[Privilege::VmPower] }
         "Back up a stopped VM into a directory of its node";
+
+    VM_RESTORE: "vm.restore" Post "/v1/vms/{vm}/restore"
+        (VmPath, ProjectQuery, RestoreVm) -> Operation
+        [BackupRestore, Vm, Never, Host] {
+            success: 202,
+            uses: &[Privilege::VmConfigure, Privilege::VmCredentials]
+        }
+        "Give a stopped VM the disks of one of its backups";
 
     VM_CLONE: "vm.clone" Post "/v1/vms/{vm}/clone"
         (VmPath, ProjectQuery, CloneVm) -> VmCreated
@@ -604,6 +614,11 @@ ops! {
         (BackupPath, NoQuery, NoBody) -> OpenedBackup
         [BackupRestore, Backup, Never, Host]
         "Get what a recovery key opens, and where to send the key of the backup";
+
+    BACKUP_RESTORE: "backup.restore" Post "/v1/nodes/{node}/backups/{backup}/restore"
+        (BackupPath, NoQuery, RestoreBackup) -> VmCreated
+        [BackupRestore, Backup, Never, Host] { success: 202, uses: RESTORE_USES }
+        "Make another VM with the disks of a backup";
 
     BACKUP_DELETE: "backup.delete" Delete "/v1/nodes/{node}/backups/{backup}"
         (BackupPath, NoQuery, NoBody) -> NoBody

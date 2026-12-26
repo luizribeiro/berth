@@ -291,7 +291,8 @@ impl Node {
     async fn drive(self: &Arc<Self>, row: OperationRow) -> Result<(), Problem> {
         let (id, vm, kind) = (row.operation.id, row.op.vm(), row.op.kind());
         let mut turn = self.turn_to_read(&row).await?;
-        if kind != OpKind::Create {
+        let is_new = row.makes_vm() && row.op.source().is_none();
+        if !is_new {
             let settled = self.settle_before(&row).await;
             warn_of_unknown_stop(row.op.source().unwrap_or(vm), settled);
         }
@@ -372,6 +373,9 @@ impl Node {
                 }
                 Effect::Finish(result) => {
                     let started = has_started.then_some(vm);
+                    if let VmOp::Restore { door, .. } = &row.op {
+                        self.deps.late.backups()?.forget_key(door);
+                    }
                     return self.finish(id, started, result).await;
                 }
             };
@@ -968,6 +972,10 @@ async fn reached(kind: OpKind, record: &StepRecord) {
         (OpKind::Backup, "read") => failpoint!("backup.after_read"),
         (OpKind::Backup, "start") => failpoint!("backup.after_start"),
         (OpKind::Backup, "check") => failpoint!("backup.after_check"),
+        (OpKind::Restore, "volumes") => failpoint!("restore.after_volumes"),
+        (OpKind::Restore, "write") => failpoint!("restore.after_write"),
+        (OpKind::Restore, "apply") => failpoint!("restore.after_apply"),
+        (OpKind::Restore, "keep") => failpoint!("restore.after_keep"),
         _ => {}
     }
 }

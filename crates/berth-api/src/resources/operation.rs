@@ -12,7 +12,7 @@ pub struct Operation {
     /// Where to ask about it.
     pub node: NodeId,
     pub vm: Option<VmId>,
-    /// The backup that it makes.
+    /// The backup that it makes or restores.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub backup: Option<BackupId>,
     pub kind: OpKind,
@@ -35,6 +35,7 @@ berth_types::keyed_enum!(OpKind {
     Clone => "clone",
     Reconfigure => "reconfigure",
     Backup => "backup",
+    Restore => "restore",
     Unknown => "unknown",
 } else Unknown);
 

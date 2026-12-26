@@ -148,6 +148,16 @@ impl GuestIdentity {
         let system = disks.find(|(at, (_, disk))| !disk.read_only && !is_installer(*at, disk));
         system.map(|(_, (name, _))| *name)
     }
+
+    /// For a guest that wakes up in its own past, as after a restore. By this it notices that what it
+    /// takes for new was there before, such as its random numbers.
+    #[must_use]
+    pub fn back_in_time(self, rng: &mut impl CryptoRng) -> Self {
+        Self {
+            vmgenid: random_uuid(rng),
+            ..self
+        }
+    }
 }
 
 /// Fills only what `existing` lacks, and forgets devices that are not in the spec. For a new VM that

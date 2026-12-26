@@ -130,7 +130,7 @@ impl Call {
         Ok(allowed.is_some_and(|allowed| spec.image_names().all(|name| allowed.contains(name))))
     }
 
-    async fn completed(&self, create: &CreateVm) -> Result<Completed, Problem> {
+    pub(super) async fn completed(&self, create: &CreateVm) -> Result<Completed, Problem> {
         let (roster, by) = (self.roster()?, self.principal()?);
         let (context, spec, project) = (self.context(&roster), &create.spec, &create.project);
         let placement = self.deps().late.placement()?;

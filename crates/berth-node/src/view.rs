@@ -524,7 +524,7 @@ fn phase(row: &VmRow, unit: Option<&UnitState>) -> VmPhase {
         ActiveState::Failed => VmPhase::Failed,
         ActiveState::Inactive => {
             let makes = |reason: &str| {
-                [OpKind::Create, OpKind::Clone]
+                [OpKind::Create, OpKind::Clone, OpKind::Restore]
                     .map(OpKind::key)
                     .contains(&reason)
             };

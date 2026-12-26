@@ -254,6 +254,7 @@
       "failure": null,
       "hadAgent": true,
       "id": "01a2b0b6-9e01-7fc1-aa36-1c21737b3fcf",
+      "inherited": null,
       "labels": {},
       "lastRun": "01a2b0b6-9f8a-7000-8000-000000010000",
       "lastStop": null,
@@ -579,6 +580,7 @@
       },
       "hadAgent": false,
       "id": "01a2b0b6-abf3-767f-a4f2-d2b6ef901bdc",
+      "inherited": null,
       "labels": {},
       "lastRun": "01a2b0b6-ae2f-7000-8000-000000010000",
       "lastStop": {
@@ -796,6 +798,7 @@
       "failure": null,
       "hadAgent": null,
       "id": "01a2b0b8-0251-7d12-818a-52ae84186fa9",
+      "inherited": null,
       "labels": {
         "is": "theirs"
       },
@@ -1016,6 +1019,7 @@
       "failure": null,
       "hadAgent": null,
       "id": "01a2b0b6-c40e-768f-b650-c1741cc2c6b7",
+      "inherited": null,
       "labels": {},
       "lastRun": null,
       "lastStop": null,
@@ -1258,6 +1262,7 @@
       "failure": null,
       "hadAgent": null,
       "id": "01a2b0b7-36c7-7e1b-af61-6819ef2d3aee",
+      "inherited": null,
       "labels": {},
       "lastRun": "01a2b0b7-38be-7000-8000-000000010000",
       "lastStop": null,
@@ -1693,6 +1698,7 @@
       "failure": null,
       "hadAgent": null,
       "id": "01a2b0b6-a1f3-7a59-82b8-b4e5888de702",
+      "inherited": null,
       "labels": {},
       "lastRun": null,
       "lastStop": null,
@@ -1892,6 +1898,7 @@
       "failure": null,
       "hadAgent": null,
       "id": "01a2b0b7-c21c-7365-89d7-f8543818e9fd",
+      "inherited": null,
       "labels": {},
       "lastRun": "01a2b0b7-c382-7000-8000-000000010000",
       "lastStop": null,
@@ -2106,6 +2113,7 @@
       "failure": null,
       "hadAgent": null,
       "id": "01a2b0b7-df10-7816-a8ef-46b614ed3dc9",
+      "inherited": null,
       "labels": {},
       "lastRun": "01a2b0b7-e089-7000-8000-000000010000",
       "lastStop": null,
@@ -2437,6 +2445,7 @@
       "failure": null,
       "hadAgent": null,
       "id": "01a2b0b6-f751-78a8-9d6a-07962324d06d",
+      "inherited": null,
       "labels": {},
       "lastRun": null,
       "lastStop": null,
@@ -3236,6 +3245,7 @@
           },
           "unchecked": null
         },
+        "inherited": null,
         "signed": "vgEQ9xkIZq8ANJjMmlj9QKq1WxABorC3zoF8J4lMTHh61_-SEOYcXWkmA6roNiw7HUrImKIBA3dlYgNsYWIQZr5X1Nsih2c7PRiwAC5NhiC0nLezXKptUhH-rsXcXbpfZMhyRUrK5l-qTcnXAt8AXwMQ5hxdaSYDqug2LDsdSsiYogABEAGisLfOgXwniUxMeHrX_5IQ5hxdaSYDqug2LDsdSsiYogAAEAGisLfOhnxIr5prm-3kLaqGnd-FqzQAIQLR-hD4vYkXX5mp3JHViYdNg3K3kmvabOjw7oVVEoElUUDALeWrf6vq3IMHaW2DPdF72IXld-5TAcChtAwrYxW6Sw4o8z0e840qSYRkv2Wll61uVjJubWuz7ylKP74S5aQE"
       },
       "chain": {

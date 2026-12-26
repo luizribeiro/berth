@@ -98,6 +98,17 @@ pub enum VmOp {
         root: Name,
         pause: Option<Pause>,
     },
+    /// Fills the new volumes of `define` from a backup. A VM that exists gets them in the place of
+    /// its disks and has to be down.
+    Restore {
+        vm: VmId,
+        backup: BackupId,
+        /// The public half of the key that this node made for the way back. The other half is
+        /// nowhere but in its memory, so nobody continues a restore after a restart.
+        door: String,
+        define: Define,
+        exists: bool,
+    },
 }
 
 impl VmOp {
@@ -105,6 +116,8 @@ impl VmOp {
     pub const AUTOSTART: &'static str = "autostart";
     /// In a backup.
     pub const READ: &'static str = "read";
+    /// In a restore.
+    pub const WRITE: &'static str = "write";
 
     pub const fn vm(&self) -> VmId {
         match self {
@@ -117,7 +130,8 @@ impl VmOp {
             | Self::Delete { vm, .. }
             | Self::Reconfigure { vm, .. }
             | Self::Autostart { vm, .. }
-            | Self::Backup { vm, .. } => *vm,
+            | Self::Backup { vm, .. }
+            | Self::Restore { vm, .. } => *vm,
         }
     }
 
@@ -132,15 +146,24 @@ impl VmOp {
             Self::Delete { .. } => OpKind::Delete,
             Self::Reconfigure { .. } | Self::Autostart { .. } => OpKind::Reconfigure,
             Self::Backup { .. } => OpKind::Backup,
+            Self::Restore { .. } => OpKind::Restore,
         }
     }
 
-    /// The backup that it makes.
+    /// The backup that it makes or restores.
     pub const fn backup(&self) -> Option<BackupId> {
         match self {
-            Self::Backup { backup, .. } => Some(*backup),
+            Self::Backup { backup, .. } | Self::Restore { backup, .. } => Some(*backup),
             _ => None,
         }
+    }
+
+    /// Whether there was no such VM before.
+    pub const fn makes_vm(&self) -> bool {
+        matches!(
+            self,
+            Self::Create { .. } | Self::Clone { .. } | Self::Restore { exists: false, .. }
+        )
     }
 
     /// The new definition that the operation brings to the host.
@@ -148,7 +171,8 @@ impl VmOp {
         match self {
             Self::Create { define, .. }
             | Self::Clone { define, .. }
-            | Self::Reconfigure { define, .. } => Some(define),
+            | Self::Reconfigure { define, .. }
+            | Self::Restore { define, .. } => Some(define),
             Self::Start { define, .. }
             | Self::Restart { define, .. }
             | Self::Backup {
@@ -249,6 +273,9 @@ impl VmOp {
                 vec![step(Self::AUTOSTART, calls([set.into()]))]
             }
             Self::Backup { vm, pause, .. } => backup_steps(*vm, pause.as_ref()),
+            Self::Restore {
+                vm, define, exists, ..
+            } => restore_steps(*vm, define, *exists),
         }
     }
 }
@@ -298,6 +325,28 @@ fn backup_steps(vm: VmId, pause: Option<&Pause>) -> Vec<Step> {
         steps.extend([start, check, bring_up]);
     } else {
         steps.push(check);
+    }
+    steps
+}
+
+fn restore_steps(vm: VmId, define: &Define, exists: bool) -> Vec<Step> {
+    let mut steps = if exists {
+        redefine(vm, Some(define))
+    } else {
+        let undo = calls(remove(vm, &define.volumes));
+        define_steps(vm, define, Some(undo), false)
+    };
+    let apply = steps.iter().position(|step| step.name == "apply");
+    let apply = apply.unwrap_or(steps.len());
+    let write = step(VmOp::WRITE, Task::Errand(Errand::Fill));
+    steps.insert(apply, write);
+    if exists {
+        // They belong to the project before the VM lets go of them.
+        let keep = Step {
+            on_failure: OnFailure::UndoThis,
+            ..step("keep", Task::Errand(Errand::Keep))
+        };
+        steps.insert(apply + 2, keep);
     }
     steps
 }

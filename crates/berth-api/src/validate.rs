@@ -11,7 +11,10 @@ use berth_auth::{
     RoleSpec, TokenSpec, UserSpec,
 };
 use berth_fleet_core::is_recipient;
-use berth_spec::{FieldError, Issues, VmSpec, code, validate_defaults, validate_limits};
+use berth_spec::{
+    DiskSource, FieldError, Issues, PlacementTarget, VmSpec, code, validate_defaults,
+    validate_limits,
+};
 use berth_types::{
     AgentDefaults, GiB, Labels, MAX_GRACEFUL_SECONDS, MAX_SHUTDOWN_SECONDS, MiB, Name, OnExpire,
     Overcommit, StopDefaults, VmDefaults,
@@ -20,7 +23,7 @@ use berth_types::{
 use crate::{
     BackupKeySpec, BackupVm, CloneVm, CreateVm, ImageSpec, Manifest, ManifestImageSource,
     NodeSettings, NodeSpec, PatchVm, PlanRequest, PortRange, PutKey, PutRequest, RelaySpec,
-    RelayTls, StoragePoolSpec, VolumeSpec,
+    RelayTls, RestoreBackup, RestoreVm, StoragePoolSpec, VolumeSpec,
 };
 
 const MAX_TEXT: usize = 1024;
@@ -184,6 +187,27 @@ validate! {
             issues.add("recipient", code::INVALID, message);
         }
     }
+
+    RestoreBackup: |restore, issues| {
+        labels(issues, &restore.labels);
+        prefixed(issues, "spec", restore.spec.validate());
+        if restore.spec.delegate.is_some() {
+            let message = "a restore gives a VM no rights; give them to it afterwards";
+            issues.add("spec.delegate", code::CONFLICT, message);
+        }
+        if restore.spec.placement.target != PlacementTarget::Auto {
+            let message = "leave it out, because the VM comes to the node that has the backup";
+            issues.add("spec.placement.target", code::CONFLICT, message);
+        }
+        for (name, disk) in &restore.spec.disks {
+            if disk.source != DiskSource::Blank || disk.size.is_none() {
+                let message = "must be blank and have a size, because its content comes from the backup";
+                issues.add(format!("spec.disks.{name}"), code::INVALID, message);
+            }
+        }
+    }
+
+    RestoreVm: |_restore, _issues| {}
 
     BackupVm: |backup, issues| {
         if backup.graceful_seconds.is_some_and(|seconds| seconds > MAX_GRACEFUL_SECONDS) {

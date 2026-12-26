@@ -347,7 +347,7 @@ impl Node {
         let opened = self.open(backup).await?;
         let access = Self::access(&self.owner, &opened);
         let door = access.door.clone();
-        let permit = self.permit("backup.open", backup).await?;
+        let permit = self.permit("backup.restore", backup).await?;
         self.service.accept_key(&permit, access).await?;
         self.fill(backup, door).await
     }
@@ -497,7 +497,7 @@ async fn a_key_that_a_node_has_seen_is_for_no_further_backup() {
     // Neither is a restore that ends before the node has used it.
     let opened = node.open(second).await.unwrap();
     let access = Node::access(&node.owner, &opened);
-    let permit = node.permit("backup.open", second).await.unwrap();
+    let permit = node.permit("backup.restore", second).await.unwrap();
     let door = access.door.clone();
     let accept = async || node.service.accept_key(&permit, access.clone()).await;
     accept().await.unwrap();
@@ -648,7 +648,7 @@ async fn nothing_is_restored_from_a_store_that_somebody_changed() {
     let opened = node.open(backup).await.unwrap();
     let access = Node::access(&node.owner, &opened);
     let door = access.door.clone();
-    let permit = node.permit("backup.open", backup).await.unwrap();
+    let permit = node.permit("backup.restore", backup).await.unwrap();
     node.service.accept_key(&permit, access).await.unwrap();
     let (path, content) = keep(&pieces(&vault)[1]);
     fs::write(&path, pieces(&vault)[0].to_str().unwrap()).unwrap();
@@ -706,7 +706,7 @@ async fn a_restore_stays_with_the_manifest_that_was_opened() {
     let backup = node.back_up().await;
     let opened = node.open(backup).await.unwrap();
     let access = Node::access(&node.owner, &opened);
-    let permit = node.permit("backup.open", backup).await.unwrap();
+    let permit = node.permit("backup.restore", backup).await.unwrap();
 
     // Both versions are valid, and even the signer and the backup id agree.
     let mut other: Manifest = serde_json::from_slice(&opened.manifest.0).unwrap();
@@ -1019,7 +1019,7 @@ async fn only_a_node_of_this_fleet_is_believed() {
     assert_eq!(other.list().await[0].origin, BackupOrigin::OtherFleet);
     let opened = other.open(backup).await.unwrap();
     let access = Node::access(&node.owner, &opened);
-    let permit = other.permit("backup.open", backup).await.unwrap();
+    let permit = other.permit("backup.restore", backup).await.unwrap();
     let refused = other.service.accept_key(&permit, access.clone()).await;
     let refused = refused.unwrap_err();
     assert!(refused.detail.contains("another fleet"));
@@ -1070,7 +1070,7 @@ async fn a_backup_dated_after_its_node_left_is_doubted() {
     assert_eq!(origins, [BackupOrigin::Former, BackupOrigin::AfterRemoval]);
     let opened = node.open(later).await.unwrap();
     let access = Node::access(&node.owner, &opened);
-    let permit = node.permit("backup.open", later).await.unwrap();
+    let permit = node.permit("backup.restore", later).await.unwrap();
     let refused = node.service.accept_key(&permit, access).await.unwrap_err();
     assert!(refused.detail.contains("removed"), "{}", refused.detail);
     let _ = backup;

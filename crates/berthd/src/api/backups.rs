@@ -1,27 +1,35 @@
-//! Backups, and the keys that open them.
+//! Backups, the keys that open them, and VMs that come out of them.
 
 use berth_api::{
-    Applied, Backup, BackupKey, BackupKeySpec, BackupPath, BackupQuery, BackupVm, DeleteQuery,
-    List, ListQuery, NamePath, NoBody, NoPath, NoQuery, OpenedBackup, Operation, Problem,
-    ProblemCode, ProjectQuery, PutQuery, PutRequest, UnreachableNode, VmPath, ops,
+    Applied, Backup, BackupKey, BackupKeySpec, BackupPath, BackupQuery, BackupVm, CreateVm,
+    DeleteQuery, List, ListQuery, NamePath, NoBody, NoPath, NoQuery, OpenedBackup, Operation,
+    Problem, ProblemCode, ProjectQuery, PutQuery, PutRequest, RestoreBackup, RestoreVm,
+    UnreachableNode, VmCreated, VmPath, ops,
 };
 use berth_auth::{NodeRef, PolicyKind, Privilege, Target};
-use berth_types::{BackupId, Name, NodeId, UnixMillis, VmId};
+use berth_types::{BackupId, Name, NodeId, UnixMillis, VmId, VmRef};
 
 use super::{
     call::{Also, Call, validated},
+    resolve::target_of,
     routes::Routes,
 };
 
 pub fn add(routes: &mut Routes) {
     routes.add(&ops::VM_BACKUP, make);
+    routes.add(&ops::VM_RESTORE, restore_over);
     routes.add(&ops::BACKUP_LIST, list);
     routes.add(&ops::BACKUP_OPEN, open);
+    routes.add(&ops::BACKUP_RESTORE, restore_beside);
     routes.add(&ops::BACKUP_DELETE, delete);
     routes.add(&ops::BACKUP_KEY_LIST, keys);
     routes.add(&ops::BACKUP_KEY_GET, key);
     routes.add(&ops::BACKUP_KEY_PUT, put_key);
     routes.add(&ops::BACKUP_KEY_DELETE, delete_key);
+}
+
+fn conflict(detail: impl Into<String>) -> Problem {
+    Problem::new(ProblemCode::Conflict, detail)
 }
 
 impl Call {
@@ -88,6 +96,27 @@ async fn make(
     call.deps().late.vms()?.back_up(&permit, backup).await
 }
 
+async fn restore_over(
+    call: Call,
+    _: VmPath,
+    _: ProjectQuery,
+    restore: RestoreVm,
+) -> Result<Operation, Problem> {
+    validated(&restore)?;
+    let vm = call.found()?;
+    let uses = [
+        (Privilege::VmConfigure, vm.clone()),
+        // Whoever could log in then can log in again.
+        (Privilege::VmCredentials, vm.clone()),
+    ];
+    let permit = call.permit(vm, Also::uses(&uses)).await?;
+    let backup = call.backup(restore.backup).await?;
+    let opens = ops::BACKUP_OPEN.spec;
+    let opens = call.permit_for(opens, &backup, Also::NOTHING).await?;
+    let vms = call.deps().late.vms()?;
+    vms.restore_over(&permit, &opens, restore.access).await
+}
+
 async fn list(
     call: Call,
     _: NoPath,
@@ -139,6 +168,71 @@ async fn delete(call: Call, path: BackupPath, _: NoQuery, _: NoBody) -> Result<N
     let permit = call.permit(&target, Also::NOTHING).await?;
     call.deps().late.backups()?.delete(&permit).await?;
     Ok(NoBody)
+}
+
+async fn restore_beside(
+    call: Call,
+    path: BackupPath,
+    _: NoQuery,
+    mut restore: RestoreBackup,
+) -> Result<VmCreated, Problem> {
+    let source = call.backup(path.backup).await?;
+    call.screen(&source).await?;
+    validated(&restore)?;
+    let now = call.deps().clock.now();
+    let id = *restore
+        .id
+        .get_or_insert_with(|| VmId::new(now, rand::random()));
+    let copy = CreateVm {
+        id: Some(id),
+        name: restore.name.clone(),
+        project: restore.project.clone(),
+        labels: restore.labels.clone(),
+        spec: restore.spec.clone(),
+        pins: std::collections::BTreeMap::new(),
+    };
+    let completed = call.completed(&copy).await?;
+    let needs = call.needs(&copy, &completed.spec, &[call.me()]).await?;
+    let target = Target::new_vm(restore.project.clone(), call.me());
+    let mut uses = needs.uses;
+    // Whoever has a copy of a VM sees everything on its disks, and can let others into it.
+    uses.push((Privilege::VmConfigure, source.clone()));
+    uses.push((Privilege::VmCredentials, source.clone()));
+    uses.push((Privilege::VmCreate, target.clone()));
+    let permit = call.permit(&source, Also::uses(&uses)).await?;
+    let late = &call.deps().late;
+    if restore.same_identity {
+        let vm = source_vm(&source)?;
+        match late.fleet()?.locate(&vm, &restore.project).await {
+            Err(problem) if problem.code == ProblemCode::NotFound => {}
+            Ok(record) => {
+                let record = call.record(&record)?;
+                let there = if call.has(Privilege::VmRead, &target_of(&record)) {
+                    format!("the VM {} still exists", record.name)
+                } else {
+                    "the VM still exists".to_owned()
+                };
+                let hint = "restore it without the identity, which makes a new one";
+                let detail = format!("{there}, and no two guests may have the same identity");
+                return Err(conflict(detail).with_hint(hint));
+            }
+            Err(problem) => {
+                let hint = "the VM may run on a node that does not answer; if that node is gone for \
+                            good, take it out of the fleet with `berth node remove`";
+                return Err(problem.with_hint(hint));
+            }
+        }
+    }
+    let labels = restore.labels.clone();
+    let created = late.vms()?.restore_beside(&permit, restore).await?;
+    Ok(call.made(&target, created, labels, copy.spec))
+}
+
+fn source_vm(backup: &Target) -> Result<VmRef, Problem> {
+    match &backup.own {
+        berth_auth::ScopePath::Vm(vm) => Ok(VmRef::Id(*vm)),
+        _ => Err(conflict("nobody knows of which VM the backup is")),
+    }
 }
 
 async fn keys(call: Call, _: NoPath, _: ListQuery, _: NoBody) -> Result<List<BackupKey>, Problem> {
