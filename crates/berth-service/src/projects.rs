@@ -61,7 +61,10 @@ pub fn close_project(tx: &mut Tx<'_>, ask: &AskProject, now: UnixMillis) -> Resu
     if let Some(closed) = &closed {
         // The clock of the home node may have been set back since, which must not end deletions.
         let counts = closed.is_new(now) || ask.step == ProjectStep::Open;
-        if counts && closed.asked_at > ask.asked_at {
+        // A deletion closes a project first and opens it last, whatever order that arrives in.
+        let is_open_again = closed.until == UnixMillis(0) && closed.asked_at == ask.asked_at;
+        let is_late = is_open_again && ask.step == ProjectStep::Close;
+        if is_late || counts && closed.asked_at > ask.asked_at {
             let detail = "the home node has asked about this project again since";
             return Err(Problem::new(ProblemCode::Conflict, detail).into());
         }
@@ -343,6 +346,12 @@ mod tests {
         );
         ask(&store, 10, Open, 40).await;
         assert_eq!(check(&store, &policy, 41).await, None);
+        // The request that closed it can arrive once more.
+        ask(&store, 10, Close, 42).await;
+        ask_late(&store, 10, Open, 42, 43).await.unwrap();
+        let late = ask_late(&store, 10, Close, 42, 44).await;
+        assert!(matches!(late, Err(StoreError::Refused(_))));
+        assert_eq!(check(&store, &policy, 45).await, None);
 
         // Time alone does not open it.
         ask(&store, 10, Close, 50).await;

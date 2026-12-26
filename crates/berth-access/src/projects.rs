@@ -275,7 +275,9 @@ mod tests {
             checked.err().map(|error| Problem::from(error).code)
         }
 
+        /// Nodes tell deletions apart by their time, so each has one of its own.
         async fn delete_lab(&self, dry_run: bool) -> Result<(), Problem> {
+            self.clock.pass(Millis(1));
             let root = self.root();
             let kind = PolicyKind::Project;
             let permit = self.permit(&root, PolicyVerb::Delete, kind, "lab").await?;
@@ -404,11 +406,14 @@ mod tests {
     async fn a_node_closes_a_project_only_for_the_home_and_only_if_it_is_empty() {
         let setup = with_lab().await;
         let attic = setup.fleet.add_node("attic", 2);
-        let ask = |step| AskProject {
-            project: project_named(setup.roster().policy(), &name("lab")).unwrap(),
-            created_at: setup.roster().policy().projects[&name("lab")].created_at,
-            asked_at: setup.access.deps.clock.now(),
-            step,
+        let ask = |step| {
+            setup.clock.pass(Millis(1));
+            AskProject {
+                project: project_named(setup.roster().policy(), &name("lab")).unwrap(),
+                created_at: setup.roster().policy().projects[&name("lab")].created_at,
+                asked_at: setup.access.deps.clock.now(),
+                step,
+            }
         };
         let answer = async |from, ask| {
             let nodes = setup.fleet.node_facts();
