@@ -74,6 +74,11 @@ let
         node.fleet.joinTokenFile = "/run/secrets/invite";
         users.ana.spec = { };
       };
+      "limits for a fleet on a node that joins it" = {
+        node.fleet.joinTokenFile = "/run/secrets/invite";
+        fleetSettings.limits.vm.vcpus = 8;
+      };
+      "an unknown limit for the fleet".fleetSettings.limits.vm.floppies = 1;
     }
     // {
       "no room for the accounts of VMs" = withUsers 13;
@@ -85,6 +90,10 @@ let
   accepted =
     withSettings {
       nothing = { };
+      "limits for a fleet of one node".fleetSettings = {
+        limits.vm.vcpus = 8;
+        projectLimits.lab.vm.ttlSeconds = 3600;
+      };
       "objects of its own on a node that joins a fleet" = {
         node.fleet.joinTokenFile = "/run/secrets/invite";
         volumes.data.spec.size = 8;

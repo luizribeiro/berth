@@ -454,7 +454,7 @@ async fn no_object_is_shown_to_whoever_changes_it() {
             done.body
         );
     }
-    assert_eq!(kinds.len(), 10, "{kinds:?}");
+    assert_eq!(kinds.len(), 11, "{kinds:?}");
 }
 
 /// The answer to a change has the whole VM, and so has what is wrong with a changed spec.

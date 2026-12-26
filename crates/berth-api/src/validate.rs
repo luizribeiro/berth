@@ -4,10 +4,10 @@
 use std::collections::BTreeSet;
 
 use berth_auth::{
-    AclSpec, DeviceSpec, GUEST_GRANTABLE, GrantSpec, GroupSpec, ProjectSpec, RoleSpec, TokenSpec,
-    UserSpec,
+    AclSpec, DeviceSpec, FleetSettings, GUEST_GRANTABLE, GrantSpec, GroupSpec, ProjectSpec,
+    RoleSpec, TokenSpec, UserSpec,
 };
-use berth_spec::{FieldError, Issues, VmSpec, code, validate_defaults};
+use berth_spec::{FieldError, Issues, VmSpec, code, validate_defaults, validate_limits};
 use berth_types::{GiB, Labels, MAX_SHUTDOWN_SECONDS, Name, OnExpire, StopDefaults, VmDefaults};
 
 use crate::{
@@ -172,6 +172,15 @@ validate! {
         prefixed(issues, "defaults", validate_defaults(&settings.defaults));
     }
 
+    FleetSettings: |settings, issues| {
+        let FleetSettings { defaults, limits, project_limits } = settings;
+        prefixed(issues, "defaults", validate_defaults(defaults));
+        prefixed(issues, "limits", validate_limits(limits));
+        for (project, limits) in project_limits {
+            prefixed(issues, &format!("projectLimits.{project}"), validate_limits(limits));
+        }
+    }
+
     ProjectSpec: |project, issues| {
         text(issues, "description", &project.description);
         prefixed(issues, "defaults", validate_defaults(&project.defaults));
@@ -226,6 +235,9 @@ validate! {
                 let message = "the next look at the manifest would make the VM again";
                 issues.add(format!("vms.{name}.spec.onExpire"), code::CONFLICT, message);
             }
+        }
+        if let Some(settings) = &manifest.fleet_settings {
+            prefixed(issues, "fleetSettings", settings.validate());
         }
         if let Some(settings) = &manifest.node_settings {
             prefixed(issues, "nodeSettings", settings.validate());
@@ -409,6 +421,25 @@ mod tests {
     }
 
     #[test]
+    fn a_limit_that_allows_no_vm_is_refused() {
+        let settings = json!({
+            "defaults": { "stop": { "gracefulTimeoutSeconds": 3601 } },
+            "limits": { "vm": { "vcpus": 0, "memoryMib": 128 } },
+            "projectLimits": { "lab": { "vm": { "diskGib": 0, "memoryMib": 127 } } },
+        });
+        assert_eq!(
+            problems::<FleetSettings>(settings),
+            [
+                "defaults.stop.gracefulTimeoutSeconds out_of_range",
+                "limits.vm.vcpus out_of_range",
+                "projectLimits.lab.vm.memoryMib out_of_range",
+                "projectLimits.lab.vm.diskGib out_of_range",
+            ]
+        );
+        assert_eq!(problems::<FleetSettings>(json!({})), NONE);
+    }
+
+    #[test]
     fn a_manifest_reports_the_entry_that_is_wrong() {
         let manifest = json!({
             "version": 2,
@@ -421,6 +452,7 @@ mod tests {
                 "a": { "source": { "url": "https://example.net/a" }, "format": "raw" },
                 "b": { "source": { "file": "b.img" }, "format": "raw" },
             },
+            "fleetSettings": { "limits": { "vm": { "ttlSeconds": 0 } } },
             "nodeSettings": { "relay": { "bind": "127.0.0.1:0", "url": "relay" } },
         });
         assert_eq!(
@@ -430,6 +462,7 @@ mod tests {
                 "storagePools.fast.spec.path invalid",
                 "vms.web.spec.memory.mib out_of_range",
                 "vms.job.spec.onExpire conflict",
+                "fleetSettings.limits.vm.ttlSeconds out_of_range",
                 "nodeSettings.relay.url invalid",
                 "images.a.sha256 required",
                 "images.b.source.file invalid",

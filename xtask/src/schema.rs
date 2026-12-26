@@ -8,7 +8,8 @@ use berth_api::{
     ImageSpec, Kind, Manifest, NodeSettings, NodeSpec, RelaySpec, StoragePoolSpec, VolumeSpec,
 };
 use berth_auth::{
-    AclSpec, DeviceSpec, GrantSpec, GroupSpec, ProjectSpec, RoleSpec, TokenSpec, UserSpec,
+    AclSpec, DeviceSpec, FleetSettings, GrantSpec, GroupSpec, ProjectSpec, RoleSpec, TokenSpec,
+    UserSpec,
 };
 use berth_spec::VmSpec;
 use schemars::{JsonSchema, Schema, schema_for};
@@ -46,6 +47,7 @@ fn spec_schema(kind: Kind) -> Option<Schema> {
         Kind::Relay => of::<RelaySpec>(),
         Kind::Node => of::<NodeSpec>(),
         Kind::NodeSettings => of::<NodeSettings>(),
+        Kind::FleetSettings => of::<FleetSettings>(),
         Kind::Invite | Kind::Unknown => None,
     }
 }

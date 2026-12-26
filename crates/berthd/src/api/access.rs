@@ -8,15 +8,15 @@ use std::{
 
 use berth_api::{
     AclEntry, Applied, AuditQuery, AuditRecord, BoundVm, DeleteQuery, Device, DeviceStatus,
-    EffectiveAccess, EffectiveQuery, Grant, GrantStatus, Group, KeyPath, Kind, List, ListQuery,
-    Metadata, NamePath, NoBody, NoPath, NoQuery, NoStatus, Problem, ProblemCode, Project, PutKey,
-    PutQuery, PutRequest, Resource, RevokeQuery, RevokedKey, Role, RoleStatus, Token, TokenStatus,
-    User, Validate, ops,
+    EffectiveAccess, EffectiveQuery, FleetSettingsObject, Grant, GrantStatus, Group, KeyPath, Kind,
+    List, ListQuery, Metadata, NamePath, NoBody, NoPath, NoQuery, NoStatus, Problem, ProblemCode,
+    Project, PutKey, PutQuery, PutRequest, Resource, RevokeQuery, RevokedKey, Role, RoleStatus,
+    Token, TokenStatus, User, Validate, ops,
 };
 use berth_auth::{
-    AclSpec, BuiltinRole, Creator, Denied, DenyCode, DeviceSpec, GrantResolved, GrantSpec,
-    GroupSpec, ObjectRef, PolicyKind, PolicySpec, Privilege, ProjectSpec, RoleSpec, ScopePath,
-    Signed, Subject, Target, TargetKind, TokenSpec, UserSpec, effective_of,
+    AclSpec, BuiltinRole, Creator, Denied, DenyCode, DeviceSpec, FleetSettings, GrantResolved,
+    GrantSpec, GroupSpec, ObjectRef, PolicyKind, PolicySpec, Privilege, ProjectSpec, RoleSpec,
+    ScopePath, Signed, Subject, Target, TargetKind, TokenSpec, UserSpec, effective_of,
 };
 use berth_fleet_core::KeyBinding;
 use berth_service::NamedPolicy;
@@ -118,6 +118,7 @@ declared! {
         id: spec.id(),
         revoked: object.entry.revoked,
     };
+    FleetSettingsObject: Settings(FleetSettings) as FleetSettings, |object, spec| NoStatus {};
 }
 
 /// Like the subject of an ACL entry, in one word.
@@ -196,6 +197,8 @@ pub fn add(routes: &mut Routes) {
         Token TOKEN_LIST TOKEN_GET TOKEN_PUT TOKEN_DELETE;
         Device DEVICE_LIST DEVICE_GET DEVICE_PUT DEVICE_DELETE;
     }
+    routes.add(&ops::FLEET_SETTINGS_GET, fleet_settings);
+    routes.add(&ops::FLEET_SETTINGS_PUT, put_fleet_settings);
     routes.add(&ops::GRANT_LIST, grants);
     routes.add(&ops::GRANT_GET, grant);
     routes.add(&ops::GRANT_PUT, put::<Grant>);
@@ -266,15 +269,42 @@ async fn put<K: Declared>(
     query: PutQuery,
     body: K::Body,
 ) -> Result<Applied<K>, Problem> {
+    write(&call, path.name, &query, body).await
+}
+
+async fn fleet_settings(
+    call: Call,
+    _: NoPath,
+    _: NoQuery,
+    _: NoBody,
+) -> Result<FleetSettingsObject, Problem> {
+    one(&call, &Name::fleet_settings()).await
+}
+
+async fn put_fleet_settings(
+    call: Call,
+    _: NoPath,
+    query: PutQuery,
+    settings: PutRequest<FleetSettings>,
+) -> Result<Applied<FleetSettingsObject>, Problem> {
+    write(&call, Name::fleet_settings(), &query, settings).await
+}
+
+async fn write<K: Declared>(
+    call: &Call,
+    name: Name,
+    query: &PutQuery,
+    body: K::Body,
+) -> Result<Applied<K>, Problem> {
     if !query.release {
         validated(&body)?;
     }
     let (labels, spec, binding) = K::read(body);
     let access = call.deps().late.access()?;
-    let target = match (&spec, access.target(K::KIND, &path.name).await) {
+    let target = match (&spec, access.target(K::KIND, &name).await) {
         // A grant can move to another project, which takes rights in both of them.
         (PolicySpec::Grant { spec, .. }, existing) => {
-            let mut target = Target::grant(path.name, spec.project.clone());
+            let mut target = Target::grant(name, spec.project.clone());
             match existing {
                 Ok(existing) => {
                     call.screen(&existing).await?;
@@ -288,7 +318,7 @@ async fn put<K: Declared>(
         (_, target) => target?,
     };
     let permit = call.permit(&target, Also::NOTHING).await?;
-    let options = call.put_options(&query)?;
+    let options = call.put_options(query)?;
     let applied = (access.put(&permit, labels, spec, binding, options)).await?;
     Ok(Applied {
         changed: applied.changed,

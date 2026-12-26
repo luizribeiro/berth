@@ -8,6 +8,7 @@ use berth_api::{Method, OpScope, OpSpec, ops::OPS};
 
 /// The calls behind each property of a manifest.
 const DECLARED: &[(&str, &[&str])] = &[
+    ("fleetSettings", &["fleet.settings.put"]),
     ("projects", &["project.put", "project.delete"]),
     ("users", &["user.put", "user.delete"]),
     ("groups", &["group.put", "group.delete"]),
@@ -160,7 +161,7 @@ mod tests {
                 let kind = &manifest["properties"][*property];
                 let entry = match kind["patternProperties"].as_object() {
                     Some(entries) => entries.values().next().unwrap(),
-                    // The settings of a node are one object, without labels.
+                    // The settings of a fleet or a node are one object, without labels.
                     None => {
                         let settings = &request["properties"]["spec"]["$ref"];
                         assert_eq!(kind["anyOf"][0]["$ref"], *settings, "{property}");

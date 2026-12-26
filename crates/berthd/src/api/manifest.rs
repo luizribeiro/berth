@@ -225,6 +225,7 @@ fn kind_and_verb(op: &str) -> Option<(Kind, &str)> {
         "relay" => Kind::Relay,
         "node" => Kind::Node,
         "node.settings" => Kind::NodeSettings,
+        "fleet.settings" => Kind::FleetSettings,
         "storage" => Kind::StoragePool,
         "image" => Kind::Image,
         "volume" => Kind::Volume,
@@ -244,6 +245,7 @@ const fn policy_kind(kind: Kind) -> Option<PolicyKind> {
         Kind::Token => PolicyKind::Token,
         Kind::Device => PolicyKind::Device,
         Kind::Grant => PolicyKind::Grant,
+        Kind::FleetSettings => PolicyKind::Settings,
         _ => return None,
     })
 }
@@ -252,7 +254,7 @@ const fn policy_kind(kind: Kind) -> Option<PolicyKind> {
 fn may_adopt(manifest: &Manifest, kind: Kind, name: &Name) -> bool {
     match kind {
         // They exist before anybody can declare them.
-        Kind::Device | Kind::Node | Kind::NodeSettings => true,
+        Kind::Device | Kind::Node | Kind::NodeSettings | Kind::FleetSettings => true,
         Kind::Project => manifest.projects.get(name).is_some_and(|entry| entry.adopt),
         Kind::User => manifest.users.get(name).is_some_and(|entry| entry.adopt),
         Kind::Group => manifest.groups.get(name).is_some_and(|entry| entry.adopt),
@@ -515,6 +517,7 @@ impl Call {
                     _ => return Ok(None),
                 }
             }
+            Kind::FleetSettings => Name::fleet_settings(),
             _ => self.path::<NamePath>()?.name,
         };
         let has_project = matches!(kind, Kind::Vm | Kind::Volume);
@@ -574,6 +577,7 @@ impl Call {
             Kind::Relay => says::<berth_api::RelaySpec>(manifest, object, body),
             Kind::Node => says::<berth_api::NodeSpec>(manifest, object, body),
             Kind::NodeSettings => says::<berth_api::NodeSettings>(manifest, object, body),
+            Kind::FleetSettings => says::<berth_auth::FleetSettings>(manifest, object, body),
             Kind::StoragePool => says::<berth_api::StoragePoolSpec>(manifest, object, body),
             Kind::Image => says::<ImageSpec>(manifest, object, body),
             Kind::Volume => says::<berth_api::VolumeSpec>(manifest, object, body),

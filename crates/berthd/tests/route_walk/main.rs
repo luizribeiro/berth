@@ -12,6 +12,7 @@ mod nesting;
 mod permits;
 mod projects;
 mod reach;
+mod settings;
 mod silence;
 mod streams;
 mod visibility;

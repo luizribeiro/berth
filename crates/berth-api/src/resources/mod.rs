@@ -43,6 +43,7 @@ berth_types::keyed_enum!(Kind {
     Relay => "relay",
     Node => "node",
     NodeSettings => "nodeSettings",
+    FleetSettings => "fleetSettings",
     Invite => "invite",
     /// A kind from a newer release.
     Unknown => "unknown",

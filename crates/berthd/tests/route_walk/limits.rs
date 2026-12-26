@@ -473,7 +473,7 @@ async fn a_version_is_compared_or_refused() {
             Caller::Root
         };
         let mut request = world.call(spec, &web);
-        let stale = "\"0-0\"".parse().unwrap();
+        let stale = "\"7-7\"".parse().unwrap();
         request.headers_mut().insert(IF_MATCH, stale);
         let answer = world.ask(caller, spec, request).await;
         let expected = match answer.status {

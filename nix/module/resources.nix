@@ -24,7 +24,7 @@ let
   # The daemon takes only the changes that this file asks for, whoever sends them.
   path = "/etc/berth/manifest.json";
   joined = cfg.node.fleet.joinTokenFile != null;
-  isEmpty = value: value == { } || value == [ ];
+  isEmpty = value: value == null || value == { } || value == [ ];
   misplaced = lib.filter (name: !isEmpty cfg.${name}) generated.fleetWide;
 in
 {

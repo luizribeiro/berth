@@ -3,7 +3,7 @@ use std::{
     net::{IpAddr, SocketAddr},
 };
 
-use berth_auth::{PublicKey, Signed};
+use berth_auth::{FleetSettings, PublicKey, Signed};
 use berth_fleet_core::{Assurance, Change, Genesis, InviteAccept, InviteGrant, Tombstone};
 use berth_types::{Blake3, Epoch, FleetId, InviteId, Labels, Name, NodeId, UnixMillis};
 use schemars::JsonSchema;
@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use crate::{NoStatus, Resource, lenient::open_enum, payload::json_payload};
 
 pub type Relay = Resource<RelaySpec, NoStatus>;
+pub type FleetSettingsObject = Resource<FleetSettings, NoStatus>;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]

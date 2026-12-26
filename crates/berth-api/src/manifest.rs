@@ -1,8 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use berth_auth::{
-    AclSpec, DeviceSpec, GrantSpec, GroupSpec, ProjectSpec, RoleSpec, Signed, SignerId, TokenSpec,
-    UserSpec,
+    AclSpec, DeviceSpec, FleetSettings, GrantSpec, GroupSpec, ProjectSpec, RoleSpec, Signed,
+    SignerId, TokenSpec, UserSpec,
 };
 use berth_fleet_core::KeyBinding;
 use berth_spec::VmSpec;
@@ -21,6 +21,9 @@ use crate::{
 #[serde(rename_all = "camelCase", deny_unknown_fields, default)]
 pub struct Manifest {
     pub version: u32,
+    /// All defaults and limits that the fleet has for its VMs, also for those of single projects.
+    /// They replace what somebody has set by hand, so a limit that is not in here is lifted.
+    pub fleet_settings: Option<FleetSettings>,
     pub projects: BTreeMap<Name, ManifestEntry<ProjectSpec>>,
     pub users: BTreeMap<Name, ManifestEntry<UserSpec>>,
     pub groups: BTreeMap<Name, ManifestEntry<GroupSpec>>,
@@ -48,6 +51,7 @@ impl Default for Manifest {
     fn default() -> Self {
         Self {
             version: Self::VERSION,
+            fleet_settings: None,
             projects: BTreeMap::new(),
             users: BTreeMap::new(),
             groups: BTreeMap::new(),
@@ -308,6 +312,10 @@ impl Manifest {
             Kind::NodeSettings => json(PutRequest {
                 labels: Labels::default(),
                 spec: self.node_settings.clone()?,
+            }),
+            Kind::FleetSettings => json(PutRequest {
+                labels: Labels::default(),
+                spec: self.fleet_settings.clone()?,
             }),
             Kind::Image => {
                 let image = self.images.get(name)?;

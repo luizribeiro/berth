@@ -1,20 +1,21 @@
-//! What is not an object with a name: keys and signed changes, a node's settings, and images whose
-//! content is a file next to the manifest.
+//! What is not an object with a name: keys and signed changes, the settings of the fleet and of a
+//! node, and images whose content is a file next to the manifest.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use berth_api::{
-    AppendChange, Image, ImagePath, ImageSpec, ImageState, ImportQuery, KeyPath, ManifestImage,
-    ManifestImageSource, NoBody, NoPath, NoQuery, NodePath, NodeSettings, Problem, ProblemCode,
-    ProjectQuery, PutQuery, PutRequest, RevokeQuery, RosterQuery,
+    AppendChange, Applied, Image, ImagePath, ImageSpec, ImageState, ImportQuery, KeyPath,
+    ManifestImage, ManifestImageSource, NoBody, NoPath, NoQuery, NoStatus, NodePath, NodeSettings,
+    Problem, ProblemCode, ProjectQuery, PutQuery, PutRequest, Resource, RevokeQuery, RosterQuery,
     ops::{
-        IMAGE_GET, IMAGE_IMPORT, KEY_REVOKE, NODE_SETTINGS_GET, NODE_SETTINGS_PUT, ROSTER_APPEND,
-        ROSTER_GET,
+        FLEET_SETTINGS_GET, FLEET_SETTINGS_PUT, IMAGE_GET, IMAGE_IMPORT, KEY_REVOKE,
+        NODE_SETTINGS_GET, NODE_SETTINGS_PUT, ROSTER_APPEND, ROSTER_GET,
     },
 };
-use berth_auth::{NodeRef, SignerId};
-use berth_client::{ClientError, Upload};
-use berth_types::{Labels, Name, NodeId};
+use berth_auth::{FleetSettings, NodeRef, SignerId};
+use berth_client::{Client, ClientError, Upload};
+use berth_types::{Labels, Name};
+use serde::Serialize;
 use tokio::{
     fs::File,
     time::{Duration, Instant, sleep},
@@ -24,8 +25,23 @@ use crate::{
     Outcome,
     kinds::{Declarable, Entry, Existing, Images},
     report::{differences, document},
-    run::{Run, no_node, patiently},
+    run::{Run, is_code, no_node, patiently},
 };
+
+/// Sends the settings of one kind.
+trait PutSettings<S>:
+    AsyncFn(&Client, PutQuery, PutRequest<S>) -> Result<Applied<Resource<S, NoStatus>>, ClientError>
+{
+}
+
+impl<S, F> PutSettings<S> for F where
+    F: AsyncFn(
+        &Client,
+        PutQuery,
+        PutRequest<S>,
+    ) -> Result<Applied<Resource<S, NoStatus>>, ClientError>
+{
+}
 
 impl Run<'_> {
     /// Each takes effect once, so the ones that the roster has are done.
@@ -84,31 +100,83 @@ impl Run<'_> {
     }
 
     pub(crate) async fn node_settings(&mut self, settings: Option<&NodeSettings>) {
-        let Some(settings) = settings else {
+        let entry = "nodeSettings";
+        let Some(node) = self.node else {
+            if settings.is_some() {
+                self.record(entry.into(), None, Ok(no_node()));
+            }
             return;
         };
-        let outcome = match self.node {
-            Some(node) => self.put_settings(node, settings).await,
-            None => Ok(no_node()),
-        };
-        self.record("nodeSettings".into(), None, outcome);
-    }
-
-    async fn put_settings(
-        &self,
-        node: NodeId,
-        settings: &NodeSettings,
-    ) -> Result<Outcome, ClientError> {
+        if settings.is_none() {
+            return;
+        }
         let path = || NodePath {
             node: NodeRef::Id(node),
         };
-        let before = patiently(async || {
+        let get = async || {
             (self
                 .client
                 .call(&NODE_SETTINGS_GET, path(), NoQuery {}, NoBody))
             .await
-        });
-        let before = before.await?;
+        };
+        let put = async |client: &Client, query, body| {
+            client.call(&NODE_SETTINGS_PUT, path(), query, body).await
+        };
+        if let Some(outcome) = self.settle(settings, true, get, put).await {
+            self.record(entry.into(), None, outcome);
+        }
+    }
+
+    pub(crate) async fn fleet_settings(&mut self, settings: Option<&FleetSettings>) {
+        let get = async || {
+            (self
+                .client
+                .call(&FLEET_SETTINGS_GET, NoPath {}, NoQuery {}, NoBody))
+            .await
+        };
+        let put = async |client: &Client, query, body| {
+            let put = client.call(&FLEET_SETTINGS_PUT, NoPath {}, query, body);
+            put.await
+        };
+        let settled = self.settle(settings, self.owns_policy, get, put).await;
+        if let Some(outcome) = settled {
+            self.record("fleetSettings".into(), None, outcome);
+        }
+    }
+
+    /// Settings stay when their entry goes, and belong to nobody then: a line that is missing from a
+    /// file must not lift a limit. `None` if there is nothing to do and nothing to say.
+    async fn settle<S: Clone + Serialize>(
+        &self,
+        declared: Option<&S>,
+        may_release: bool,
+        get: impl AsyncFnMut() -> Result<Resource<S, NoStatus>, ClientError>,
+        put: impl PutSettings<S>,
+    ) -> Option<Result<Outcome, ClientError>> {
+        if declared.is_none() && !(self.options.prune && may_release) {
+            return None;
+        }
+        match (patiently(get).await, declared) {
+            (Ok(before), Some(settings)) => Some(self.put_settings(before, settings, put).await),
+            (Ok(before), None) => {
+                let is_own = before.metadata.managed_by.as_ref() == Some(&self.manager);
+                if !is_own {
+                    return None;
+                }
+                Some(self.release_settings(before, put).await)
+            }
+            // Then nobody can have declared any.
+            (Err(error), None) if is_code(&error, ProblemCode::NotImplemented) => None,
+            (Err(error), _) => Some(Err(error)),
+        }
+    }
+
+    async fn put_settings<S: Clone + Serialize>(
+        &self,
+        before: Resource<S, NoStatus>,
+        settings: &S,
+        put: impl PutSettings<S>,
+    ) -> Result<Outcome, ClientError> {
         let client = self.client.if_match(&before.metadata.resource_version)?;
         let put = async |dry_run| {
             let query = PutQuery {
@@ -120,10 +188,7 @@ impl Run<'_> {
                 labels: Labels::default(),
                 spec: settings.clone(),
             };
-            patiently(async || {
-                (client.call(&NODE_SETTINGS_PUT, path(), query.clone(), body.clone())).await
-            })
-            .await
+            patiently(async || put(&client, query.clone(), body.clone()).await).await
         };
         let dry = put(true).await?;
         if !dry.changed {
@@ -133,11 +198,33 @@ impl Run<'_> {
             put(false).await?;
         }
         let none = Labels::default();
-        let fields = differences(
+        let mut fields = differences(
             &document(&none, &before.spec),
             &document(&none, &dry.object.spec),
         );
+        if before.metadata.managed_by.as_ref() != Some(&self.manager) {
+            fields.insert(0, "managedBy".into());
+        }
         Ok(Outcome::Updated { fields })
+    }
+
+    async fn release_settings<S: Clone + Serialize>(
+        &self,
+        before: Resource<S, NoStatus>,
+        put: impl PutSettings<S>,
+    ) -> Result<Outcome, ClientError> {
+        let client = self.client.replacing(&before.metadata)?;
+        let query = PutQuery {
+            dry_run: self.options.dry_run,
+            release: true,
+            ..PutQuery::default()
+        };
+        let body = PutRequest {
+            labels: before.metadata.labels,
+            spec: before.spec,
+        };
+        let release = async || put(&client, query.clone(), body.clone()).await;
+        patiently(release).await.map(|_| Outcome::Released)
     }
 
     /// Uploads the images that are files, and then treats them like the others.

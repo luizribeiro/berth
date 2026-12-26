@@ -155,6 +155,33 @@ async fn the_converger_writes_exactly_what_root_declared() {
     assert!(count > 0);
 }
 
+/// They exist before anybody declares them, and stay when nobody does any more.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_converger_sets_the_limits_of_the_fleet_and_gives_them_up() {
+    let path = "/v1/fleet/settings";
+    let few = json!({ "limits": { "vm": { "vcpus": 4 } } });
+    let nix = Converger::new(&json!({ "version": 1, "fleetSettings": few })).await;
+    let put = |spec: &Value| json!({ "spec": spec });
+    let adopt = format!("{path}?adopt=true");
+    let refused = nix.ask("PUT", &adopt, &put(&json!({}))).await;
+    assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.body);
+    let done = nix.ask("PUT", &adopt, &put(&few)).await;
+    assert_eq!(done.status, StatusCode::OK, "{}", done.body);
+
+    let release = format!("{path}?release=true");
+    let refused = nix.ask("PUT", &release, &put(&few)).await;
+    assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.body);
+    declare(&nix.file, &json!({ "version": 1 }));
+    let refused = nix.ask("PUT", &adopt, &put(&few)).await;
+    assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.body);
+    // Whatever is sent with it, the limits stay.
+    let released = nix.ask("PUT", &release, &put(&json!({}))).await;
+    assert_eq!(released.status, StatusCode::OK, "{}", released.body);
+    let object = &released.body["object"];
+    assert_eq!(object["metadata"]["managedBy"], Value::Null);
+    assert_eq!(object["spec"]["limits"], few["limits"]);
+}
+
 /// The service has neither `vm.credentials` nor `vm.nest`, and a file that gives a VM new keys, or lets it
 /// run VMs, has that from root.
 #[tokio::test(flavor = "multi_thread")]

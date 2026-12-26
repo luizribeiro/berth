@@ -31,6 +31,19 @@ impl Store {
                     "epoch": 0, "seq": 1, "head": head,
                 }))
             }
+            ("fleet.settings", "get") => {
+                let nobody_wrote_any = json!({
+                    "kind": "fleetSettings",
+                    "metadata": {
+                        "id": "fleet", "name": "fleet", "project": null, "labels": {},
+                        "generation": 0, "resourceVersion": "0-0", "createdAt": 0, "owner": null,
+                        "managedBy": null,
+                    },
+                    "spec": {},
+                    "status": {},
+                });
+                ok(objects.get(&seen.path).unwrap_or(&nobody_wrote_any))
+            }
             (_, "list") => {
                 let below = format!("{}/", seen.path);
                 let items: Vec<_> = (objects.iter())

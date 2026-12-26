@@ -36,7 +36,7 @@ pub(crate) struct Run<'a> {
     /// The node that the parts for one node are meant for. `None` if nobody chose one.
     pub node: Option<NodeId>,
     /// Whether what this manager tagged in the fleet's policy came from this manifest.
-    owns_policy: bool,
+    pub owns_policy: bool,
     /// `None` if it cannot be read or written.
     pub ledger: Option<Ledger>,
     /// Whether a real run would have made something by now that this dry run cannot refer to.
@@ -103,6 +103,7 @@ pub async fn run(
         storage_pools: _,
         volumes: _,
         vms: _,
+        fleet_settings,
         node_settings,
         images,
         revoked_keys,
@@ -111,6 +112,7 @@ pub async fn run(
 
     run.signed_changes(signed_changes).await;
     run.revoked_keys(revoked_keys).await;
+    run.fleet_settings(fleet_settings.as_ref()).await;
     run.apply::<Projects>(manifest).await;
     run.apply::<Users>(manifest).await;
     run.apply::<Groups>(manifest).await;

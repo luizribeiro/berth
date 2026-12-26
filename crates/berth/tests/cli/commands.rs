@@ -154,6 +154,9 @@ const WITHOUT_COMMAND: &[&str] = &[
     "vm.locate",
     // `vm set` sends only what changes.
     "vm.put",
+    // No command knows the settings of the fleet yet.
+    "fleet.settings.get",
+    "fleet.settings.put",
     // They need a stream, or a fleet with keys. Other tests are about them.
     "vm.console",
     "vm.exec",

@@ -14,9 +14,9 @@ use berth_api::{
     RelaySpec, StoragePoolSpec, VolumeSpec,
 };
 use berth_auth::{
-    AclSpec, Creator, DeviceSpec, GrantResolved, GrantSpec, GroupSpec, NodeFacts, Policy,
-    PolicyKind, PolicyObject, PolicySpec, Principal, ProjectSpec, RoleSpec, SignerId, SoftwareKey,
-    TokenSpec, UserSpec,
+    AclSpec, Creator, DeviceSpec, FleetSettings, GrantResolved, GrantSpec, GroupSpec, NodeFacts,
+    Policy, PolicyKind, PolicyObject, PolicySpec, Principal, ProjectSpec, RoleSpec, SignerId,
+    SoftwareKey, TokenSpec, UserSpec,
 };
 use berth_client::{Client, ConnectOptions, Context, KeyKind, KeyRef, RequestSigner};
 use berth_fleet_core::NodeAddr;
@@ -550,12 +550,11 @@ impl State {
     fn object(&mut self, path: &str, body: &Value, manager: Option<Name>) -> Value {
         self.writes += 1;
         let (collection, own) = split(path);
-        let settings = path.ends_with("/settings");
         let kind = COLLECTIONS.iter().find(|(prefix, _)| *prefix == collection);
-        let kind = if settings {
-            "nodeSettings"
-        } else {
-            kind.unwrap().1
+        let kind = match own {
+            "settings" if collection == "/v1/fleet" => "fleetSettings",
+            "settings" => "nodeSettings",
+            _ => kind.unwrap().1,
         };
         let project = matches!(kind, "vm" | "volume").then_some("default");
         let mut metadata = json!({
@@ -707,6 +706,7 @@ fn normal(kind: &str, spec: &Value) -> Value {
         "storagePool" => through::<StoragePoolSpec>(spec),
         "node" => through::<NodeSpec>(spec),
         "nodeSettings" => through::<NodeSettings>(spec),
+        "fleetSettings" => through::<FleetSettings>(spec),
         "project" => through::<ProjectSpec>(spec),
         "user" => through::<UserSpec>(spec),
         "group" => through::<GroupSpec>(spec),

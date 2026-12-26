@@ -1,8 +1,8 @@
 //! Every route of the API. A route that is not here does not exist.
 
 use berth_auth::{
-    AclSpec, DeviceSpec, GrantSpec, GroupSpec, GuestExposure, Privilege, ProjectSpec, RoleSpec,
-    Signed, TargetKind, TokenSpec, UserSpec,
+    AclSpec, DeviceSpec, FleetSettings, GrantSpec, GroupSpec, GuestExposure, Privilege,
+    ProjectSpec, RoleSpec, Signed, TargetKind, TokenSpec, UserSpec,
 };
 use berth_fleet_core::{
     CommitReply, OutcomeReply, QuoteReply, QuoteRequest, ReserveReply, ReserveRequest, VmRecord,
@@ -522,6 +522,16 @@ ops! {
         (NoPath, NoQuery, NoBody) -> Fleet
         [FleetRead, Fleet, Never, Local]
         "Show the fleet this node belongs to";
+
+    FLEET_SETTINGS_GET: "fleet.settings.get" Get "/v1/fleet/settings"
+        (NoPath, NoQuery, NoBody) -> FleetSettingsObject
+        [FleetRead, Fleet, Never, Local]
+        "Show the defaults and limits of the fleet";
+
+    FLEET_SETTINGS_PUT: "fleet.settings.put" Put "/v1/fleet/settings"
+        (NoPath, PutQuery, PutRequest<FleetSettings>) -> Applied<FleetSettingsObject>
+        [FleetModify, Fleet, Never, Home]
+        "Replace the defaults and limits of the fleet";
 
     ROSTER_GET: "roster.get" Get "/v1/fleet/roster"
         (NoPath, RosterQuery, NoBody) -> RosterPage

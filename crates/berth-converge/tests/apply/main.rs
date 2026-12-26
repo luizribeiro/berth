@@ -25,6 +25,7 @@ fn key(n: u8) -> SoftwareKey {
 /// One of everything that refers to something else.
 fn everything() -> Value {
     json!({
+        "fleetSettings": { "limits": { "vm": { "vcpus": 8 } } },
         "projects": { "lab": { "spec": {} } },
         "users": { "ana": { "spec": {} } },
         "groups": { "ops": { "spec": { "members": ["ana"] } } },
@@ -65,6 +66,7 @@ impl Bench {
         node.insert("/v1/nodes/attic", None, json!({}));
         let settings = format!("/v1/nodes/{}/settings", id(1));
         node.insert(&settings, None, json!({}));
+        node.insert("/v1/fleet/settings", None, json!({}));
         Self {
             node,
             state: tempfile::tempdir().unwrap(),
@@ -140,11 +142,12 @@ async fn everything_is_created_in_an_order_that_works() {
     let report = bench.apply(&everything()).await;
     assert!(!report.failed(), "{report}");
     let created: Vec<_> = changes(&report);
-    assert_eq!(created.len(), 16, "{report}");
+    assert_eq!(created.len(), 17, "{report}");
     for (entry, outcome) in created {
         let expected = match entry {
             "nodes.attic" => updated(&["managedBy", "spec.pools"]),
-            "nodeSettings" => updated(&["spec.guestApi"]),
+            "nodeSettings" => updated(&["managedBy", "spec.guestApi"]),
+            "fleetSettings" => updated(&["managedBy", "spec.limits"]),
             _ => Outcome::Created,
         };
         assert_eq!(*outcome, expected, "{entry}");
@@ -159,7 +162,7 @@ async fn a_second_run_writes_nothing() {
     assert!(!bench.node.writes().is_empty());
     let report = bench.apply(&everything()).await;
     assert!(!report.changed(), "{report}");
-    assert_eq!(report.objects.len(), 16);
+    assert_eq!(report.objects.len(), 17);
     assert_eq!(bench.node.writes(), [""; 0]);
 }
 
@@ -300,6 +303,7 @@ async fn pruning_takes_only_what_this_manager_made() {
     assert_eq!(
         outcomes,
         [
+            "fleetSettings released",
             "acl.bot deleted",
             "acl.ops deleted",
             "grants.runner deleted",
@@ -322,6 +326,10 @@ async fn pruning_takes_only_what_this_manager_made() {
     assert!(node.has("/v1/access/users/by-hand") && node.has("/v1/access/users/other"));
     assert_eq!(node.manager("/v1/nodes/attic"), Value::Null);
     assert_eq!(node.manager("/v1/access/devices/laptop"), Value::Null);
+    // The limits hold until somebody lifts them.
+    assert_eq!(node.manager("/v1/fleet/settings"), Value::Null);
+    let limits = node.spec("/v1/fleet/settings");
+    assert_eq!(limits["limits"], json!({ "vm": { "vcpus": 8 } }));
 
     // A deleted token stays on record as a revoked key.
     node.writes();
