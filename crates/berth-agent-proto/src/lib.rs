@@ -27,4 +27,4 @@ pub const AGENT_STREAM_PORT: u32 = 1001;
 pub const GUEST_API_PORT: u32 = 1083;
 
 /// The socket inside the guest that `berth` talks to.
-pub const GUEST_API_SOCKET: &str = "/run/berth/guest-api.sock";
+pub const GUEST_API_SOCKET: &str = "/run/berth-guest/api.sock";

@@ -45,7 +45,7 @@ in
     };
 
     # Members may use the host's API with the rights of this VM.
-    users.groups.berth = { };
+    users.groups.berth-guest = { };
 
     systemd.services.berth-agent = {
       description = "berth guest agent";
@@ -67,7 +67,7 @@ in
     services.openssh = {
       enable = lib.mkDefault true;
       # The agent writes the keys that the host has for this VM.
-      authorizedKeysFiles = [ "/run/berth/ssh/%u" ];
+      authorizedKeysFiles = [ "/run/berth-guest/ssh/%u" ];
       settings = {
         PasswordAuthentication = lib.mkDefault false;
         KbdInteractiveAuthentication = lib.mkDefault false;

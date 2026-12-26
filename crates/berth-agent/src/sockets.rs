@@ -24,8 +24,9 @@ use crate::vsock::VsockListener;
 /// `VMADDR_CID_ANY`
 const ANY_CID: u32 = u32::MAX;
 
-/// Who may talk to the host's API.
-const GROUP: &str = "berth";
+/// Who may talk to the host's API. The guest may run berth itself, whose daemon is in the group
+/// `berth` and must not get the rights that the guest has at its host.
+const GROUP: &str = "berth-guest";
 
 pub struct Sockets {
     pub control: VsockListener,
@@ -94,7 +95,7 @@ mod tests {
     #[test]
     fn the_guest_api_socket_replaces_a_stale_one_and_is_private() {
         let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("berth/guest-api.sock");
+        let path = directory.path().join("berth-guest/api.sock");
         drop(listen_guest_api(&path).unwrap());
         // As if an earlier agent had been killed on the way.
         fs::create_dir(path.with_extension("new")).unwrap();

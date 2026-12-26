@@ -326,7 +326,7 @@ async fn guest_with_an_agent_lets_the_keys_of_its_spec_in() {
     let extra = json!({ "cloudInit": { "sshAuthorizedKeys": [key] } });
     let vm = boot(&node, "guest-image", extra).await;
     node.wait_console(&vm, "login:").await.unwrap();
-    let look = "until test -e /run/berth/ssh/root; do sleep 0.1; done; cat /run/berth/ssh/root";
+    let look = "until test -e /run/berth-guest/ssh/root; do sleep 0.1; done; cat /run/berth-guest/ssh/root";
     let look = ["vm", "exec", "web", "--", "timeout", "30", "sh", "-c", look];
     assert_eq!(ok(&node, &look).await.trim(), key);
 

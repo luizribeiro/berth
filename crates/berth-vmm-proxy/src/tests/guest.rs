@@ -310,7 +310,7 @@ async fn somebody_in_the_guest_without_the_key_is_refused() {
             guest.shutdown().await.unwrap();
             let (status, answer) = status(&mut guest).await;
             assert_eq!(status, 403);
-            assert!(answer.contains("/run/berth/guest-api.sock"), "{answer}");
+            assert!(answer.contains("/run/berth-guest/api.sock"), "{answer}");
             let next = event(&mut events, |event| match event {
                 CtlEvent::Refused(refused) => Some(refused.reason),
                 CtlEvent::Guest(_) => panic!("berthd got the request"),

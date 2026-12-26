@@ -15,10 +15,11 @@ runs_openrc() { [ -d /run/openrc/started ]; }
 
 add_group() {
   # Members may use the host's API with the rights of this machine.
-  getent group berth >/dev/null || groupadd --system berth 2>/dev/null || addgroup -S berth
+  getent group berth-guest >/dev/null || groupadd --system berth-guest 2>/dev/null ||
+    addgroup -S berth-guest
 }
 
-keys_line() { echo "AuthorizedKeysFile $1 /run/berth/ssh/%u"; }
+keys_line() { echo "AuthorizedKeysFile $1 /run/berth-guest/ssh/%u"; }
 
 # sshd takes the first value that it reads, so this file replaces the value of everybody else. Who
 # keeps keys in places of their own would be locked out.
@@ -46,7 +47,7 @@ X
     fi
     ;;
   esac
-  echo 'berth-agent: to let the host add SSH keys, add /run/berth/ssh/%u to AuthorizedKeysFile in sshd_config.'
+  echo 'berth-agent: to let the host add SSH keys, add /run/berth-guest/ssh/%u to AuthorizedKeysFile in sshd_config.'
 }
 
 # A file that somebody has changed stays, because it may name the places of their own keys.
@@ -110,7 +111,7 @@ removing() {
 
 # The agent finds that its program is gone and ends.
 removed() {
-  rm -rf /run/berth
+  rm -rf /run/berth-guest
   forget_keys
   if runs_systemd; then
     agent=$(systemctl show --property=MainPID --value berth-agent.service)

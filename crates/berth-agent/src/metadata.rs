@@ -13,7 +13,7 @@ use crate::{
 };
 
 /// sshd in the guest reads `<this directory>/<user>`.
-const SSH_KEYS: &str = "/run/berth/ssh";
+const SSH_KEYS: &str = "/run/berth-guest/ssh";
 const MAX_HOSTNAME: usize = 64;
 const MAX_LABEL: usize = 63;
 

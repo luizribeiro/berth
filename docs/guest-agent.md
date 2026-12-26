@@ -106,8 +106,8 @@ whoever has the host's disks, and it counts for what comes through the agent: a 
 that berth forwards to the machine's network is open to them as before.
 
 Inside the guest nobody gains anything: the agent answers to nobody but the
-host. The socket in `/run/berth` is for members of the group `berth`, which has
-none at first.
+host. The socket in `/run/berth-guest` is for members of the group `berth-guest`,
+which has none at first.
 
 ## Packages
 
@@ -143,13 +143,13 @@ none or an older one. `BERTH_RELEASES` names another place to download from.
 - **The service starts at once**, and again whenever it ends. If its package is
   updated, the new program takes over when nobody uses the old one, so an update
   may run through the agent itself. The same holds for removing it.
-- **SSH**: the package adds `/run/berth/ssh/%u` to the places where sshd looks
-  for keys, in `/etc/ssh/sshd_config.d/50-berth.conf`. If somebody has set
+- **SSH**: the package adds `/run/berth-guest/ssh/%u` to the places where sshd
+  looks for keys, in `/etc/ssh/sshd_config.d/50-berth.conf`. If somebody has set
   `AuthorizedKeysFile` to places of their own, it changes nothing and says what
   to add.
-- **What stays after a removal** is the group `berth`, settings that somebody has
-  changed (on Debian all of them, until `apt purge`), and the empty file
-  `/var/lib/berth/agent-installed`. It keeps an agent that somebody has removed
-  from being installed again by the disk that sets up a machine.
+- **What stays after a removal** is the group `berth-guest`, settings that
+  somebody has changed (on Debian all of them, until `apt purge`), and the empty
+  file `/var/lib/berth/agent-installed`. It keeps an agent that somebody has
+  removed from being installed again by the disk that sets up a machine.
 - **Systems that change only as a whole**, such as Fedora CoreOS, need the
   package in their image.

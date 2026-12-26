@@ -205,7 +205,7 @@ impl Lab {
         let proxy = format!("{systemd}/lib/systemd/systemd-socket-proxyd");
         let listen = format!("{systemd}/bin/systemd-socket-activate --listen=127.0.0.1:1083");
         let script = format!(
-            "systemd-run --unit raw {listen} {proxy} /run/berth/guest-api.sock || exit; \
+            "systemd-run --unit raw {listen} {proxy} /run/berth-guest/api.sock || exit; \
              for n in $(seq 100); do (: 3<>/dev/tcp/127.0.0.1/1083) 2>/dev/null && exit; \
              sleep 0.3; done; systemctl status raw >&2; exit 1"
         );

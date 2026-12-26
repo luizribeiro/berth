@@ -4,8 +4,9 @@ use berth_types::{InstanceName, Name};
 
 use crate::{ClientError, ContextStore};
 
-/// Exists only inside a guest.
-pub const GUEST_SOCKET: &str = "/run/berth/guest-api.sock";
+/// Exists only inside a guest. Its directory is not the one of [`SYSTEM_SOCKET`], where the daemon
+/// of a berth that runs inside the guest may write.
+pub const GUEST_SOCKET: &str = "/run/berth-guest/api.sock";
 /// The daemon that runs as a system service.
 pub const SYSTEM_SOCKET: &str = "/run/berth/api.sock";
 
@@ -106,6 +107,12 @@ mod tests {
             select(&input).unwrap(),
             Selection::Socket(SYSTEM_SOCKET.into())
         );
+    }
+
+    #[test]
+    fn the_daemon_inside_a_guest_cannot_write_beside_the_socket_of_the_agent() {
+        let directory = |socket| Path::new(socket).parent().unwrap();
+        assert_ne!(directory(GUEST_SOCKET), directory(SYSTEM_SOCKET));
     }
 
     #[test]

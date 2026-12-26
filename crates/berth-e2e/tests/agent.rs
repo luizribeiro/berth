@@ -567,7 +567,7 @@ async fn ports_and_the_hosts_api_are_reached_without_a_network_card() {
         client.write_all(answer.as_bytes()).await.unwrap();
         request
     };
-    let ask = "curl -sS --max-time 20 --unix-socket /run/berth/guest-api.sock http://berth/v1/self";
+    let ask = "curl -sS --max-time 20 --unix-socket /run/berth-guest/api.sock http://berth/v1/self";
     let (request, answer) = tokio::join!(serve, guest.ok(ask));
     assert!(
         request.starts_with("GET /v1/self HTTP/1.1\r\n"),
@@ -576,9 +576,9 @@ async fn ports_and_the_hosts_api_are_reached_without_a_network_card() {
     assert_eq!(answer, "berth");
 
     let mode = guest
-        .ok("stat -c '%U:%G %a' /run/berth/guest-api.sock")
+        .ok("stat -c '%U:%G %a' /run/berth-guest/api.sock")
         .await;
-    assert_eq!(mode, "root:berth 660");
+    assert_eq!(mode, "root:berth-guest 660");
     let stranger = guest.exec(&as_user("nobody", ask)).await.end().await;
     assert_ne!(stranger.code, Some(0));
     assert!(stranger.stdout.is_empty());

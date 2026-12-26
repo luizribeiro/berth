@@ -101,7 +101,7 @@ A NixOS guest of your own gets it from the module `berth-guest`, with
 `services.berth-guest.enable = true`.
 
 Inside a guest with the agent `berth` asks the guest's own host, which gives it the
-rights of the VM. Only root and the members of the guest's group `berth` can use it.
+rights of the VM. Only root and the members of the guest's group `berth-guest` can use it.
 
 ## What a VM reaches
 

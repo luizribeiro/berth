@@ -138,9 +138,9 @@ async fn has_no_secret(home: &Instance, token: &str) {
     }
     let files = inside(
         home,
-        "find /run/berth /etc/berth /root -type f 2>/dev/null || true",
+        "find /run/berth-guest /etc/berth /root -type f 2>/dev/null || true",
     )
     .await;
-    let known = |file: &&str| !file.starts_with("/run/berth/ssh/");
+    let known = |file: &&str| !file.starts_with("/run/berth-guest/ssh/");
     assert_eq!(files.lines().find(known), None);
 }

@@ -201,7 +201,7 @@ impl Door {
             return Err(End::Refused(Refused::before_reading(
                 ProblemCode::Forbidden,
                 GuestRefusal::WithoutKey,
-                "only the guest's agent can connect here; programs use /run/berth/guest-api.sock",
+                "only the guest's agent can connect here; programs use /run/berth-guest/api.sock",
             )));
         }
         let slot = Arc::clone(&self.slots).try_acquire_owned();
