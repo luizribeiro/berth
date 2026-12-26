@@ -567,7 +567,8 @@ async fn a_node_says_what_it_can_do_and_why_not_more() {
     assert_eq!(line(&shown, "cpu "), "AMD Ryzen 9 9950X, x86-64-v3");
     let threads = "8 threads, given to VMs as 32 vCPUs";
     assert_eq!(line(&shown, "cpu threads "), threads);
-    assert_eq!(line(&shown, "memory "), "17408 MiB");
+    let memory = "17408 MiB, given to VMs as 16384 MiB";
+    assert_eq!(line(&shown, "memory "), memory);
     assert!(!shown.contains("status.machine"), "{shown}");
     assert_eq!(line(&shown, "VMs inside "), "possible");
     assert_eq!(line(&shown, "last seen "), "2023-11-14T22:13:20Z");

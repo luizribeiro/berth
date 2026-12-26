@@ -186,9 +186,17 @@ async fn check_passt(programs: &BTreeMap<BundleProgram, String>) {
     }
 }
 
-/// Memory that VMs never get, so the host itself and its page cache keep working.
+/// Memory that VMs do not get unless somebody says otherwise, so the host itself and its page cache
+/// keep working.
 fn host_reserve(memory: MiB) -> MiB {
     MiB((memory.0 / 16).clamp(256, 4096))
+}
+
+/// What all VMs together can really use. One alone never gets more, because it could not use it.
+fn memory_for_vms(machine: Machine, settings: &CapacityOverride) -> MiB {
+    let reserve = settings.host_reserve_mib;
+    let reserve = reserve.unwrap_or_else(|| host_reserve(machine.memory));
+    machine.memory.saturating_sub(reserve)
 }
 
 /// What the VMs of a host may have together. They can have no more than what it gives out, whatever
@@ -198,15 +206,18 @@ fn offered(machine: Machine, disk: GiB, settings: &CapacityOverride) -> Capacity
         vcpus,
         cpu_overcommit,
         memory,
+        memory_overcommit,
+        host_reserve_mib: _,
         disk: disk_wanted,
     } = *settings;
     let threads = u64::from(machine.cpu_threads);
     let all = cpu_overcommit.unwrap_or(Overcommit::CPU).of(threads);
     let all = u32::try_from(all).unwrap_or(u32::MAX);
-    let for_vms = (machine.memory).saturating_sub(host_reserve(machine.memory));
+    let times = memory_overcommit.unwrap_or(Overcommit::NONE);
+    let all_memory = MiB(times.of(memory_for_vms(machine, settings).0));
     Capacity {
         vcpus: vcpus.map_or(all, |most| most.min(all)),
-        memory: memory.map_or(for_vms, |most| most.min(for_vms)),
+        memory: memory.map_or(all_memory, |most| most.min(all_memory)),
         disk: disk_wanted.map_or(disk, |most| most.min(disk)),
     }
 }
@@ -264,6 +275,10 @@ impl Platform {
 
     pub fn offered(&self, settings: &CapacityOverride) -> Capacity {
         offered(self.machine, self.disk, settings)
+    }
+
+    pub fn memory_for_vms(&self, settings: &CapacityOverride) -> MiB {
+        memory_for_vms(self.machine, settings)
     }
 
     pub fn launch(
@@ -394,6 +409,17 @@ mod tests {
             (json!({ "vcpus": 10, "cpuOvercommit": 1 }), (6, 15_360, 100)),
             (json!({ "memory": 1024, "disk": 7 }), (24, 1024, 7)),
             (json!({ "memory": 16_384, "disk": 101 }), (24, 15_360, 100)),
+            (json!({ "memoryOvercommit": 1.5 }), (24, 23_040, 100)),
+            (
+                json!({ "memoryOvercommit": 1.5, "memory": 16_384 }),
+                (24, 16_384, 100),
+            ),
+            (json!({ "hostReserveMib": 384 }), (24, 16_000, 100)),
+            (
+                json!({ "hostReserveMib": 384, "memoryOvercommit": 2 }),
+                (24, 32_000, 100),
+            ),
+            (json!({ "hostReserveMib": 20_000 }), (24, 0, 100)),
         ] {
             assert_eq!(offered(settings.clone()), expected, "{settings}");
         }

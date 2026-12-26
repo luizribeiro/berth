@@ -94,6 +94,42 @@ async fn an_option_changes_one_limit_and_keeps_the_others() {
     assert_eq!(spec["capacity"]["cpuOvercommit"], 1.5);
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn what_a_node_offers_can_be_said_and_left_to_berth_again() {
+    let node = Node::start(everything);
+    let line = "node settings attic --vcpus 6 --memory 8G --memory-overcommit 1.5 \
+                --host-reserve 2G --disk 1T";
+    let args: Vec<_> = line.split_whitespace().collect();
+    let output = node.berth(&args).await;
+    let told = String::from_utf8(output.stderr).unwrap();
+    assert!(output.status.success(), "{told}");
+    assert!(told.contains("lose its power"), "{told}");
+    let expected = json!({
+        "vcpus": 6, "cpuOvercommit": null, "memory": 8192, "memoryOvercommit": 1.5,
+        "hostReserveMib": 2048, "disk": 1024,
+    });
+    let written = node.last("node.settings.put").json()["spec"]["capacity"].clone();
+    assert_eq!(written, expected);
+    let directory = tempfile::tempdir().unwrap();
+    let file = directory.path().join("settings.json");
+    std::fs::write(&file, json!({ "capacity": written }).to_string()).unwrap();
+    let args = [
+        "node",
+        "settings",
+        "attic",
+        "--file",
+        file.to_str().unwrap(),
+    ];
+    let output = node.berth(&args).await;
+    let told = String::from_utf8(output.stderr).unwrap();
+    assert!(told.contains("lose its power"), "{told}");
+
+    let line = "node settings attic --vcpus none --memory-overcommit none --disk 7G";
+    let spec = self::written(&node, "node.settings.put", line).await;
+    assert_eq!(spec["capacity"]["vcpus"], json!(null));
+    assert_eq!(spec["capacity"]["disk"], 7);
+}
+
 /// They may say something that has no effect, which is no reason to write them again.
 #[tokio::test(flavor = "multi_thread")]
 async fn whoever_only_looks_changes_nothing() {

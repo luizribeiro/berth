@@ -1,6 +1,6 @@
 //! How values are written on the command line.
 
-use std::{fs, io::Read, path::Path, str::FromStr, time::Duration};
+use std::{fmt, fs, io::Read, path::Path, str::FromStr, time::Duration};
 
 use anyhow::Context;
 use berth_caps::{Cap, CapKey};
@@ -39,9 +39,8 @@ pub fn duration(text: &str) -> Result<Duration, String> {
     quantity(text, &units, expected).map(Duration::from_secs)
 }
 
-pub fn count(text: &str) -> Result<u16, String> {
-    text.parse()
-        .map_err(|error: std::num::ParseIntError| error.to_string())
+pub fn number<T: FromStr<Err: fmt::Display>>(text: &str) -> Result<T, String> {
+    text.parse().map_err(|error: T::Err| error.to_string())
 }
 
 /// Clap reads `Option` as an option that need not be given. This one is given, and may say `none`.
@@ -183,7 +182,7 @@ mod tests {
         assert_eq!(size("none"), Ok(Maybe(None)));
         assert_eq!(size("2G"), Ok(Maybe(Some(MiB(2048)))));
         assert!(size("").is_err());
-        assert!(or_none(count)("65536").is_err());
+        assert!(or_none(number::<u16>)("65536").is_err());
     }
 
     #[test]

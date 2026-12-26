@@ -7,7 +7,7 @@ use berth_service::settings;
 use berth_spec::{
     FieldError, Level, VmSize, code, grown_over_limit, limits_of, over_limit, strictest,
 };
-use berth_types::{GiB, Sha256};
+use berth_types::{GiB, MiB, Sha256};
 
 use crate::{
     Node,
@@ -33,6 +33,12 @@ fn disk_size(disk: &DiskRow, images: &BTreeMap<Sha256, GiB>) -> Option<GiB> {
 }
 
 impl Node {
+    /// What all VMs of this node together can really use, however often it is given out.
+    pub fn memory_for_vms(&self) -> Result<MiB, Problem> {
+        let settings = self.deps.late.fleet()?.own_settings();
+        Ok(self.platform.memory_for_vms(&settings.capacity))
+    }
+
     /// How large the images are that this node has.
     pub async fn image_sizes(&self) -> Result<BTreeMap<Sha256, GiB>, Problem> {
         let images = self.deps.late.storage()?.images(&self.itself()).await?;
@@ -61,6 +67,14 @@ impl Node {
         };
         let before_size = before.map(|before| size_of(before, &images));
         let mut errors = grown_over_limit(before_size.as_ref(), &size_of(after, &images), levels);
+        let (memory, most) = (after.spec.memory(), self.memory_for_vms()?);
+        if memory > most && before.is_none_or(|before| memory > before.spec.memory()) {
+            errors.push(FieldError {
+                path: "memory.mib".to_owned(),
+                code: code::OVER_LIMIT.to_owned(),
+                message: format!("this node has {most} MiB for VMs, and one VM gets no more"),
+            });
+        }
         let Some((by, most)) = limit else {
             return Ok(errors);
         };

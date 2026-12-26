@@ -261,6 +261,56 @@ async fn cpus_are_given_out_as_often_as_the_node_says() {
     assert_eq!(refusal(half).await, None);
 }
 
+#[tokio::test]
+async fn memory_is_given_out_twice_only_if_the_node_says_so() {
+    let world = World::new();
+    let (node, fleet) = world.boot_in_fleet().await;
+    let facts = async || {
+        let advert = node.admission.advert().await.unwrap();
+        advert.peek_unverified().unwrap().facts().unwrap()
+    };
+    let set = |capacity: serde_json::Value| {
+        let settings = json!({ "capacity": capacity });
+        fleet.set_settings(serde_json::from_value(settings).unwrap());
+    };
+    let memory = |mib: u64| json!({ "memory": { "mib": mib } });
+    let refusal = async |mib| {
+        let body = create("another", memory(mib));
+        match node.reserve(node.new_id(), &body).await.unwrap() {
+            ReserveReply::Refuse(refusal) => Some(refusal),
+            _ => None,
+        }
+    };
+
+    let once = facts().await.capacity.memory.0;
+    let first = id(&node.create("first", memory(once)).await);
+    assert_eq!(refusal(128).await.unwrap().class, RefusalClass::Capacity);
+
+    set(json!({ "memoryOvercommit": 2 }));
+    let has = facts().await;
+    assert_eq!((has.capacity.memory.0, has.free.memory.0), (2 * once, once));
+    // One VM could use as much as it has only if the node had it.
+    assert_eq!(has.offers[0].limits.max_memory.0, once);
+    let too_much = refusal(once + 1).await.unwrap();
+    assert_eq!(too_much.class, RefusalClass::Unsupported);
+    let why = format!("memory.mib: this node has {once} MiB for VMs, and one VM gets no more");
+    assert_eq!(too_much.reason, why);
+    let second = id(&node.create("second", memory(once)).await);
+    let grown = json!({ "memory": { "mib": once + 1 } });
+    let refused = node.patch(second, grown, WriteOptions::default()).await;
+    assert_eq!(refused.unwrap_err().fields[0].path, "memory.mib");
+
+    set(json!({ "hostReserveMib": facts().await.machine.unwrap().memory.0 - 512 }));
+    assert_eq!(facts().await.capacity.memory.0, 512);
+    // What is there stays, and may stop and start.
+    for vm in [first, second] {
+        assert_eq!(node.vm(vm).await.status.phase, VmPhase::Running);
+    }
+    node.power(first, PowerVerb::Stop).await;
+    node.power(first, PowerVerb::Start).await;
+    node.settled(first, VmPhase::Running).await;
+}
+
 fn forward(host_port: Option<u16>) -> serde_json::Value {
     let forward = json!({ "guestPort": 22, "hostPort": host_port });
     json!({ "nics": { "lan": { "forwards": { "ssh": forward } } } })

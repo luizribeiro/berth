@@ -1,8 +1,8 @@
 use std::{path::PathBuf, time::Duration};
 
 use berth_api::{
-    ListQuery, NoBody, NoPath, Node, NodePath, NodeSettings, NodeSpec, NodeStatus, ProjectQuery,
-    PutRequest, ops,
+    CapacityOverride, ListQuery, NoBody, NoPath, Node, NodePath, NodeSettings, NodeSpec,
+    NodeStatus, ProjectQuery, PutRequest, ops,
 };
 use berth_auth::NodeRef;
 use berth_caps::{Cap, CommonCpu, CpuLabel, Limits};
@@ -16,7 +16,7 @@ use crate::{
     keys::AuthorityOption,
     object::{DeleteOptions, Kind, SpecFile, Write},
     output::{self, Format, Row},
-    parse,
+    parse::{self, Maybe},
     settings::{DefaultOptions, Settings, is_given},
     system,
 };
@@ -36,6 +36,47 @@ const SETTINGS: Settings<NodePath, NodeSettings> = Settings {
     get: ops::NODE_SETTINGS_GET,
     put: ops::NODE_SETTINGS_PUT,
 };
+
+/// What the VMs of a node may have together. No VM stops because of a lower number.
+#[derive(Clone, Debug, Default, PartialEq, clap::Args)]
+#[command(next_help_heading = "What the node offers, or `none` for what berth offers by itself")]
+pub struct CapacityOptions {
+    /// Offer at most this many virtual CPUs.
+    #[arg(long, value_name = "COUNT", value_parser = parse::or_none(parse::number::<u32>))]
+    vcpus: Option<Maybe<u32>>,
+    /// Offer this many virtual CPUs for each CPU thread of the node, from 1 to 16. 4 if nobody says
+    /// it.
+    #[arg(long, value_name = "NUMBER", value_parser = parse::or_none(parse::number::<Overcommit>))]
+    cpu_overcommit: Option<Maybe<Overcommit>>,
+    /// Offer at most this much memory, such as 64G.
+    #[arg(long, value_name = "SIZE", value_parser = parse::or_none(parse::memory))]
+    memory: Option<Maybe<MiB>>,
+    /// Give out the memory for VMs this many times, from 1 to 2. 1 if nobody says it. With more, a VM
+    /// can lose its power at any moment, because the memory can run out.
+    #[arg(long, value_name = "NUMBER", value_parser = parse::or_none(parse::number::<Overcommit>))]
+    memory_overcommit: Option<Maybe<Overcommit>>,
+    /// Keep this much memory for the node itself, such as 2G. If nobody says it, that is a sixteenth
+    /// of its memory, from 256M to 4G.
+    #[arg(long, value_name = "SIZE", value_parser = parse::or_none(parse::memory))]
+    host_reserve: Option<Maybe<MiB>>,
+    /// Offer at most this much disk, such as 500G.
+    #[arg(long, value_name = "SIZE", value_parser = parse::or_none(parse::disk))]
+    disk: Option<Maybe<GiB>>,
+}
+
+impl CapacityOptions {
+    fn change(&self, capacity: &mut CapacityOverride) {
+        fn set<T: Copy>(field: &mut Option<T>, option: Option<Maybe<T>>) {
+            *field = option.map_or(*field, |Maybe(given)| given);
+        }
+        set(&mut capacity.vcpus, self.vcpus);
+        set(&mut capacity.cpu_overcommit, self.cpu_overcommit);
+        set(&mut capacity.memory, self.memory);
+        set(&mut capacity.memory_overcommit, self.memory_overcommit);
+        set(&mut capacity.host_reserve_mib, self.host_reserve);
+        set(&mut capacity.disk, self.disk);
+    }
+}
 
 #[derive(Debug, clap::Subcommand)]
 pub enum Command {
@@ -68,19 +109,8 @@ pub enum Command {
     /// Show what a node decides about itself, or change it.
     Settings {
         node: NodeRef,
-        /// Offer at most this many virtual CPUs.
-        #[arg(long)]
-        vcpus: Option<u32>,
-        /// Offer this many virtual CPUs for each CPU thread of the node, from 1 to 16. 4 if nobody
-        /// says it. No VM stops because of a lower number.
-        #[arg(long, value_name = "NUMBER")]
-        cpu_overcommit: Option<Overcommit>,
-        /// Offer at most this much memory, such as 64G.
-        #[arg(long, value_parser = parse::memory)]
-        memory: Option<MiB>,
-        /// Offer at most this much disk, such as 500G.
-        #[arg(long, value_parser = parse::disk)]
-        disk: Option<GiB>,
+        #[command(flatten)]
+        capacity: CapacityOptions,
         /// Whether guests may talk to the API at all.
         #[arg(long, value_name = "true|false")]
         guest_api: Option<bool>,
@@ -199,7 +229,11 @@ fn show(app: &App, node: &Node) -> anyhow::Result<()> {
         let vcpus = status.capacity.vcpus;
         let given = format!("{cpu_threads} {threads}, given to VMs as {vcpus} vCPUs");
         add("cpu threads", given);
-        add("memory", format!("{memory} MiB"));
+        let given = status.capacity.memory;
+        add(
+            "memory",
+            format!("{memory} MiB, given to VMs as {given} MiB"),
+        );
     }
     if let Some(nesting) = nesting(status) {
         let nesting = nesting.err().map(|why| format!("impossible: {why}"));
@@ -325,10 +359,7 @@ pub async fn run(app: &App, command: Command) -> anyhow::Result<()> {
         }
         Command::Settings {
             node,
-            vcpus,
-            cpu_overcommit,
-            memory,
-            disk,
+            capacity,
             guest_api,
             shutdown_timeout,
             defaults,
@@ -337,21 +368,28 @@ pub async fn run(app: &App, command: Command) -> anyhow::Result<()> {
         } => {
             let shutdown = shutdown_timeout.map(|limit| limit.as_secs().try_into());
             let shutdown: Option<u32> = shutdown.transpose()?;
-            let capacity = (vcpus, cpu_overcommit, memory, disk);
-            let options = (capacity, guest_api, shutdown);
-            let has_change = is_given(&options) || is_given(&defaults);
+            let has_change =
+                is_given(&(guest_api, shutdown)) || is_given(&capacity) || is_given(&defaults);
             let edit = has_change.then_some(|spec: &mut NodeSettings| {
-                spec.capacity.vcpus = vcpus.or(spec.capacity.vcpus);
-                spec.capacity.cpu_overcommit = cpu_overcommit.or(spec.capacity.cpu_overcommit);
-                spec.capacity.memory = memory.or(spec.capacity.memory);
-                spec.capacity.disk = disk.or(spec.capacity.disk);
+                capacity.change(&mut spec.capacity);
                 spec.guest_api = guest_api.unwrap_or(spec.guest_api);
                 spec.shutdown_timeout_seconds = shutdown.or(spec.shutdown_timeout_seconds);
                 defaults.change(&mut spec.defaults);
             });
             let whose = node.to_string();
             let change = SETTINGS.change(app, NodePath { node }, &whose, file, &write, edit);
-            change.await
+            let times = |settings: NodeSettings| {
+                let times = settings.capacity.memory_overcommit;
+                times.unwrap_or(Overcommit::NONE)
+            };
+            let change = change.await?;
+            if change.is_some_and(|(before, now)| times(now) > times(before)) {
+                output::note(
+                    "a VM on this node can lose its power at any moment now: when all of them use \
+                     their memory, they can stand still for minutes until the kernel kills one",
+                );
+            }
+            Ok(())
         }
         Command::Update {
             node,

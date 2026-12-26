@@ -198,8 +198,17 @@ pub struct CapacityOverride {
     /// VM never gets more vCPUs than the node has threads.
     #[schemars(range(max = 16))]
     pub cpu_overcommit: Option<Overcommit>,
-    /// Less than what the node has for VMs. That is all when absent.
+    /// Less than what `memoryOvercommit` gives. That is all when absent.
     pub memory: Option<MiB>,
+    /// How much memory the VMs may have for each MiB that the node has for them: 1 to 2, with at most
+    /// two decimals, and 1 when absent. With more than 1, a VM can lose its power at any moment: when
+    /// all of them together use more than there is, they can stand still for minutes until the kernel
+    /// kills one. A single VM never gets more than the node has for VMs.
+    #[schemars(range(max = 2))]
+    pub memory_overcommit: Option<Overcommit>,
+    /// The memory that the node keeps for itself, in MiB and at least 128. When absent, that is a
+    /// sixteenth of what it has, but not less than 256 and not more than 4096.
+    pub host_reserve_mib: Option<MiB>,
     /// Less than the size of the storage pool `default`. That is all when absent.
     pub disk: Option<GiB>,
 }

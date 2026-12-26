@@ -159,6 +159,17 @@ berth node settings <node> --cpu-overcommit 2
 
 A lower number stops no VM. The node only takes no new ones until there is room.
 
+Memory is given out once, without the part that the node keeps for itself: a sixteenth, from
+256 MiB to 4 GiB. If your VMs use much less than they may, a node can take more of them:
+
+```sh
+berth node settings <node> --memory-overcommit 1.5 --host-reserve 2G
+```
+
+Be careful with that. If all VMs together use more than there is, all of them can stand
+still for minutes, and then the kernel kills one, which is for its guest as if somebody
+pulled the plug. `berth vm stop <vm> --force` ends that sooner.
+
 When the CPUs are all busy, every VM gets the same part of them. One with a higher weight
 gets more, and one with a lower weight less. Everybody has 100, so `web` gets twice as
 much as another VM here, and `builds` a quarter:

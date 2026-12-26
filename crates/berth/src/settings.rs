@@ -72,10 +72,10 @@ impl DefaultOptions {
 #[command(next_help_heading = "Limits for every VM, or `none` to lift one")]
 pub struct LimitOptions {
     /// Virtual CPUs of one VM.
-    #[arg(long, value_name = "COUNT", value_parser = parse::or_none(parse::count))]
+    #[arg(long, value_name = "COUNT", value_parser = parse::or_none(parse::number::<u16>))]
     vm_vcpus: Option<Maybe<u16>>,
     /// The part of busy CPUs that one VM gets beside others. Every VM has 100 if nobody says it.
-    #[arg(long, value_name = "WEIGHT", value_parser = parse::or_none(parse::count))]
+    #[arg(long, value_name = "WEIGHT", value_parser = parse::or_none(parse::number::<u16>))]
     vm_cpu_weight: Option<Maybe<u16>>,
     /// Memory of one VM, such as 64G.
     #[arg(long, value_name = "SIZE", value_parser = parse::or_none(parse::memory))]
@@ -153,6 +153,8 @@ where
     ///
     /// What is there already is written all the same: the node that answers can be behind the one
     /// that decides, which refuses a change of settings that it does not have any more.
+    ///
+    /// Returns what was there and what was sent, unless this only looks.
     pub async fn change(
         &self,
         app: &App,
@@ -161,12 +163,13 @@ where
         file: Option<PathBuf>,
         write: &Write,
         edit: Option<impl FnOnce(&mut S)>,
-    ) -> anyhow::Result<()> {
+    ) -> anyhow::Result<Option<(S, S)>> {
         let client = app.client().await?;
         let current = client.call(&self.get, path.clone(), NoQuery {}, NoBody);
         let current = current.await?;
         if edit.is_none() && file.is_none() && !write.is_change() {
-            return output::object(&current, app.format());
+            output::object(&current, app.format())?;
+            return Ok(None);
         }
         let file: Option<S> = file
             .map(|file| parse::json_file(&file, MAX_JSON_BODY as u64))
@@ -177,11 +180,13 @@ where
         }
         let labels = write.relabel(Some(&current));
         let client = client.replacing(&current.metadata)?;
+        let sent = spec.clone();
         let body = PutRequest { labels, spec };
         let applied = client
             .call(&self.put, path, write.query(None), body)
             .await?;
-        object::report(app, self.kind, whose, Some(&current), &applied, write)
+        object::report(app, self.kind, whose, Some(&current), &applied, write)?;
+        Ok((!write.dry_run).then_some((current.spec, sent)))
     }
 }
 

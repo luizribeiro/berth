@@ -9,8 +9,8 @@ use berth_auth::{
 };
 use berth_spec::{FieldError, Issues, VmSpec, code, validate_defaults, validate_limits};
 use berth_types::{
-    AgentDefaults, GiB, Labels, MAX_SHUTDOWN_SECONDS, Name, OnExpire, Overcommit, StopDefaults,
-    VmDefaults,
+    AgentDefaults, GiB, Labels, MAX_SHUTDOWN_SECONDS, MiB, Name, OnExpire, Overcommit,
+    StopDefaults, VmDefaults,
 };
 
 use crate::{
@@ -25,6 +25,8 @@ const IMAGE: &[&str] = &["https"];
 const RELAY: &[&str] = &["https", "http"];
 const MAX_LABELS: usize = 64;
 const MAX_VOLUME: GiB = GiB(64 << 10);
+/// With less, berth itself has no room beside its VMs.
+const LEAST_HOST_RESERVE: MiB = MiB(128);
 
 pub trait Validate {
     /// Reports every problem at once, with paths relative to the object.
@@ -151,9 +153,18 @@ validate! {
     NodeSpec: |_node, _issues| {}
 
     NodeSettings: |settings, issues| {
-        if (settings.capacity.cpu_overcommit).is_some_and(|times| times > Overcommit::MAX_CPU) {
-            let message = format!("must be at most {}", Overcommit::MAX_CPU);
-            issues.add("capacity.cpuOvercommit", code::OUT_OF_RANGE, message);
+        let capacity = &settings.capacity;
+        for (path, times, most) in [
+            ("capacity.cpuOvercommit", capacity.cpu_overcommit, Overcommit::MAX_CPU),
+            ("capacity.memoryOvercommit", capacity.memory_overcommit, Overcommit::MAX_MEMORY),
+        ] {
+            if times.is_some_and(|times| times > most) {
+                issues.add(path, code::OUT_OF_RANGE, format!("must be at most {most}"));
+            }
+        }
+        if capacity.host_reserve_mib.is_some_and(|reserve| reserve < LEAST_HOST_RESERVE) {
+            let message = format!("must be at least {LEAST_HOST_RESERVE}");
+            issues.add("capacity.hostReserveMib", code::OUT_OF_RANGE, message);
         }
         if (settings.shutdown_timeout_seconds).is_some_and(|limit| limit > MAX_SHUTDOWN_SECONDS) {
             let message = format!("must be at most {MAX_SHUTDOWN_SECONDS}");
@@ -432,6 +443,23 @@ mod tests {
             problems::<NodeSettings>(settings(json!({ "bytesPerSecond": 0 }))),
             ["relay.limits.bytesPerSecond out_of_range"]
         );
+    }
+
+    #[test]
+    fn memory_is_given_out_twice_at_most_and_the_host_keeps_some() {
+        let settings = |capacity: Value| json!({ "capacity": capacity });
+        for (capacity, path) in [
+            (
+                json!({ "memoryOvercommit": 2.01 }),
+                "capacity.memoryOvercommit",
+            ),
+            (json!({ "hostReserveMib": 127 }), "capacity.hostReserveMib"),
+        ] {
+            let found = problems::<NodeSettings>(settings(capacity));
+            assert_eq!(found, [format!("{path} out_of_range")]);
+        }
+        let most = json!({ "memoryOvercommit": 2, "hostReserveMib": 128 });
+        assert_eq!(problems::<NodeSettings>(settings(most)), NONE);
     }
 
     #[test]

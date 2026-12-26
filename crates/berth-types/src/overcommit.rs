@@ -17,6 +17,7 @@ impl Overcommit {
     /// For CPUs, unless somebody says otherwise. Most VMs wait most of the time.
     pub const CPU: Self = Self { hundredths: 400 };
     pub const MAX_CPU: Self = Self { hundredths: 1600 };
+    pub const MAX_MEMORY: Self = Self { hundredths: 200 };
 
     /// What VMs together may have of an amount that the host has once.
     pub const fn of(self, amount: u64) -> u64 {

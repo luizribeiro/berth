@@ -621,6 +621,8 @@ impl Admission for Handle {
             .collect();
         let image_names = self.local_images().await;
         let fleet = self.fleet()?;
+        let mut offer = self.platform.offer.clone();
+        offer.limits.max_memory = offer.limits.max_memory.min(self.memory_for_vms()?);
         let now = self.deps.clock.now();
         let advert = {
             let mut state = self.state();
@@ -645,7 +647,7 @@ impl Admission for Handle {
                 image_names,
                 cpu: Some(self.platform.cpu.clone()),
                 virtual_machine: self.platform.virtual_machine,
-                offers: vec![self.platform.offer.clone()],
+                offers: vec![offer],
                 limits: self.deps.config.limits.clone(),
             };
             NodeAdvert {
