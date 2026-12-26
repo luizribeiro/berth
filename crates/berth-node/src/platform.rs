@@ -5,11 +5,11 @@ use std::{
     time::Duration,
 };
 
-use berth_api::Problem;
+use berth_api::{CapacityOverride, Problem};
 use berth_backend_fake::FakeLower;
 use berth_backend_qemu::QemuLower;
 use berth_caps::{CpuFacts, CpuLabel, HostFacts, Offer, PlatformFacts};
-use berth_fleet_core::Capacity;
+use berth_fleet_core::{Capacity, Machine};
 use berth_lower::{LaunchContext, Lower, LowerInput, Probe};
 use berth_ops::host_problem;
 use berth_privd_proto::{
@@ -18,7 +18,9 @@ use berth_privd_proto::{
 };
 use berth_service::{Backend, Deps};
 use berth_spec::{AbiPin, ResolvedVmSpec};
-use berth_types::{Arch, Generation, GiB, MiB, Millis, Name, RuntimeId, UnixMillis, VmId};
+use berth_types::{
+    Arch, Generation, GiB, MiB, Millis, Name, Overcommit, RuntimeId, UnixMillis, VmId,
+};
 use tokio::{
     io::AsyncWriteExt,
     process::Command,
@@ -35,7 +37,9 @@ pub struct Platform {
     pub arch: Arch,
     pub cpu: CpuLabel,
     pub virtual_machine: Option<bool>,
-    pub capacity: Capacity,
+    pub machine: Machine,
+    /// How large the storage pool `default` is.
+    disk: GiB,
     /// What VMs can have here. [`Node::check_hardware`] and placement ask it.
     pub offer: Offer,
     pub runtime: RuntimeId,
@@ -179,6 +183,26 @@ fn host_reserve(memory: MiB) -> MiB {
     MiB((memory.0 / 16).clamp(256, 4096))
 }
 
+/// What the VMs of a host may have together. They can have no more than what it gives out, whatever
+/// its owner says.
+fn offered(machine: Machine, disk: GiB, settings: &CapacityOverride) -> Capacity {
+    let CapacityOverride {
+        vcpus,
+        cpu_overcommit,
+        memory,
+        disk: disk_wanted,
+    } = *settings;
+    let threads = u64::from(machine.cpu_threads);
+    let all = cpu_overcommit.unwrap_or(Overcommit::CPU).of(threads);
+    let all = u32::try_from(all).unwrap_or(u32::MAX);
+    let for_vms = (machine.memory).saturating_sub(host_reserve(machine.memory));
+    Capacity {
+        vcpus: vcpus.map_or(all, |most| most.min(all)),
+        memory: memory.map_or(for_vms, |most| most.min(for_vms)),
+        disk: disk_wanted.map_or(disk, |most| most.min(disk)),
+    }
+}
+
 impl Platform {
     pub async fn detect(deps: &Deps) -> Result<Self, Problem> {
         // Every node has this pool. Nothing changes when it is there already.
@@ -216,17 +240,21 @@ impl Platform {
             arch: raw.arch,
             cpu: host.cpu.label(),
             virtual_machine: raw.virtual_machine,
-            capacity: Capacity {
-                vcpus: raw.cpu_threads.into(),
-                memory: raw.memory.saturating_sub(host_reserve(raw.memory)),
-                disk: total,
+            machine: Machine {
+                cpu_threads: raw.cpu_threads,
+                memory: raw.memory,
             },
+            disk: total,
             offer,
             runtime: raw.runtime,
             guest_agent: raw.guest_agent.map(PathBuf::from),
             since: deps.clock.now(),
             backend,
         })
+    }
+
+    pub fn offered(&self, settings: &CapacityOverride) -> Capacity {
+        offered(self.machine, self.disk, settings)
     }
 
     pub fn launch(
@@ -318,6 +346,8 @@ pub fn is_up(unit: &UnitState) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::*;
 
     async fn ask(program: &str, args: &'static [&'static str]) -> Result<Vec<u8>, Problem> {
@@ -328,6 +358,30 @@ mod tests {
         };
         let programs = [(BundleProgram::Qemu, program.to_owned())].into();
         ask_program(&probe, &programs).await
+    }
+
+    #[test]
+    fn a_node_offers_what_its_owner_says_and_no_more_than_it_gives_out() {
+        let machine = Machine {
+            cpu_threads: 6,
+            memory: MiB(16_384),
+        };
+        let offered = |settings: serde_json::Value| {
+            let settings = serde_json::from_value(settings).unwrap();
+            let offered = offered(machine, GiB(100), &settings);
+            (offered.vcpus, offered.memory.0, offered.disk.0)
+        };
+        for (settings, expected) in [
+            (json!({}), (24, 15_360, 100)),
+            (json!({ "cpuOvercommit": 1 }), (6, 15_360, 100)),
+            (json!({ "cpuOvercommit": 2.5 }), (15, 15_360, 100)),
+            (json!({ "vcpus": 10 }), (10, 15_360, 100)),
+            (json!({ "vcpus": 10, "cpuOvercommit": 1 }), (6, 15_360, 100)),
+            (json!({ "memory": 1024, "disk": 7 }), (24, 1024, 7)),
+            (json!({ "memory": 16_384, "disk": 101 }), (24, 15_360, 100)),
+        ] {
+            assert_eq!(offered(settings.clone()), expected, "{settings}");
+        }
     }
 
     #[tokio::test]

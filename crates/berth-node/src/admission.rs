@@ -462,14 +462,18 @@ impl Node {
             ports: wanted_ports(&definition.spec),
         };
         new.definition.abi = Some(abi);
-        let held = self.state().ledger.reserve(
-            vm,
-            origin(&new.asked_by, &new.body),
-            ReservationId::new(self.deps.clock.now(), rand::random()),
-            &demand,
-            self.deps.clock.monotonic(),
-            RESERVATION_TTL,
-        );
+        let held = {
+            let ledger = &mut self.state().ledger;
+            self.follow_capacity(ledger);
+            ledger.reserve(
+                vm,
+                origin(&new.asked_by, &new.body),
+                ReservationId::new(self.deps.clock.now(), rand::random()),
+                &demand,
+                self.deps.clock.monotonic(),
+                RESERVATION_TTL,
+            )
+        };
         let Held { state, ports } = match held {
             Ok(held) => held,
             Err(error) => return Ok(Err(error)),
@@ -614,6 +618,7 @@ impl Admission for Handle {
         let advert = {
             let mut state = self.state();
             state.last_advert = now.0.max(state.last_advert + 1);
+            self.follow_capacity(&mut state.ledger);
             let mut free = state.ledger.free(self.deps.clock.monotonic());
             // The ledger knows how much VMs may still write, and the host how much others have written.
             if let Some(default) = storage.get_mut(&Name::default_storage()) {
@@ -625,6 +630,7 @@ impl Admission for Handle {
                 version: env!("CARGO_PKG_VERSION").into(),
                 capacity: state.ledger.capacity(),
                 free,
+                machine: Some(self.platform.machine),
                 storage: pools
                     .map(|(name, free)| (name, PoolFacts { free }))
                     .collect(),

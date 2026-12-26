@@ -86,9 +86,10 @@ async fn an_option_changes_one_limit_and_keeps_the_others() {
         spec,
         json!({ "description": "for tests", "defaults": of_lab })
     );
-    let line = "node settings attic --stop-timeout 5m";
+    let line = "node settings attic --stop-timeout 5m --cpu-overcommit 1.5";
     let spec = written(&node, "node.settings.put", line).await;
     assert_eq!(spec["defaults"], of_lab);
+    assert_eq!(spec["capacity"]["cpuOvercommit"], 1.5);
 }
 
 /// They may say something that has no effect, which is no reason to write them again.

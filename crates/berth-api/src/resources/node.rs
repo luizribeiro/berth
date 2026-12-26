@@ -5,9 +5,9 @@ use std::{
 
 use berth_auth::lenient;
 use berth_caps::{CpuLabel, Offer};
-use berth_fleet_core::Capacity;
+use berth_fleet_core::{Capacity, Machine};
 use berth_types::{
-    Arch, GiB, MiB, Name, NodeId, Reach, SettingLimits, Sha256, UnixMillis, VmDefaults,
+    Arch, GiB, MiB, Name, NodeId, Overcommit, Reach, SettingLimits, Sha256, UnixMillis, VmDefaults,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -35,8 +35,12 @@ pub struct NodeStatus {
     pub arch: Arch,
     pub kernel: String,
     pub version: String,
+    /// What the VMs together may have. Those that are there keep what they have, also if it is more.
     pub capacity: Capacity,
     pub free: Capacity,
+    /// What the node has itself. Nothing, as long as the node has not said it.
+    #[serde(default)]
+    pub machine: Option<Machine>,
     /// What is known of the processor. Nothing, as long as the node has not answered.
     pub cpu: Option<CpuLabel>,
     /// Whether the node is itself a virtual machine. Only x86 processors say it.
@@ -182,12 +186,21 @@ impl Default for NodeSettings {
     }
 }
 
-/// Offers less than the machine has. Absent fields are detected.
+/// What the VMs on the node may have together. A change stops no VM: those that are there keep what
+/// they have, and new ones wait until there is room.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields, default)]
 pub struct CapacityOverride {
+    /// Less than what `cpuOvercommit` gives. That is all when absent.
     pub vcpus: Option<u32>,
+    /// How many vCPUs there are for each CPU thread of the node: 1 to 16, with at most two decimals,
+    /// and 4 when absent. With more than 1 the VMs share the CPUs when all of them are busy. A single
+    /// VM never gets more vCPUs than the node has threads.
+    #[schemars(range(max = 16))]
+    pub cpu_overcommit: Option<Overcommit>,
+    /// Less than what the node has for VMs. That is all when absent.
     pub memory: Option<MiB>,
+    /// Less than the size of the storage pool `default`. That is all when absent.
     pub disk: Option<GiB>,
 }
 

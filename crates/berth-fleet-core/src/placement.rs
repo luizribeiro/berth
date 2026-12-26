@@ -19,10 +19,20 @@ use crate::{AdvertFacts, NodeRecord, Roster};
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Capacity {
+    /// More than the CPU threads of the node if it gives them out more than once.
     pub vcpus: u32,
     pub memory: MiB,
     /// In the storage pool `default`. Every other pool is counted by itself.
     pub disk: GiB,
+}
+
+/// What a node has once, however often it is given out.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Machine {
+    /// Of its CPUs, as many as its system may use.
+    pub cpu_threads: u16,
+    pub memory: MiB,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

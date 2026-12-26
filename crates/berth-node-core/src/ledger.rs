@@ -8,7 +8,8 @@ use std::{
 use berth_fleet_core::{Capacity, Refusal, RefusalClass};
 use berth_types::{Blake3, Millis, Protocol, ReservationId, VmId};
 
-/// The node's only record of promised capacity and host ports. Overcommit is refused.
+/// The node's only record of promised capacity and host ports. How often the node gives out what it
+/// has is up to whoever says what the capacity is. Beyond that, every request is refused.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Ledger {
     capacity: Capacity,

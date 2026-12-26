@@ -9,7 +9,8 @@ use berth_auth::{
 };
 use berth_spec::{FieldError, Issues, VmSpec, code, validate_defaults, validate_limits};
 use berth_types::{
-    AgentDefaults, GiB, Labels, MAX_SHUTDOWN_SECONDS, Name, OnExpire, StopDefaults, VmDefaults,
+    AgentDefaults, GiB, Labels, MAX_SHUTDOWN_SECONDS, Name, OnExpire, Overcommit, StopDefaults,
+    VmDefaults,
 };
 
 use crate::{
@@ -147,6 +148,10 @@ validate! {
     NodeSpec: |_node, _issues| {}
 
     NodeSettings: |settings, issues| {
+        if (settings.capacity.cpu_overcommit).is_some_and(|times| times > Overcommit::MAX_CPU) {
+            let message = format!("must be at most {}", Overcommit::MAX_CPU);
+            issues.add("capacity.cpuOvercommit", code::OUT_OF_RANGE, message);
+        }
         if (settings.shutdown_timeout_seconds).is_some_and(|limit| limit > MAX_SHUTDOWN_SECONDS) {
             let message = format!("must be at most {MAX_SHUTDOWN_SECONDS}");
             issues.add("shutdownTimeoutSeconds", code::OUT_OF_RANGE, message);
@@ -413,6 +418,17 @@ mod tests {
             problems::<NodeSettings>(settings(json!({ "bytesPerSecond": 0 }))),
             ["relay.limits.bytesPerSecond out_of_range"]
         );
+    }
+
+    #[test]
+    fn a_cpu_is_given_out_sixteen_times_at_most() {
+        let settings = |times: Value| json!({ "capacity": { "cpuOvercommit": times } });
+        for times in [json!(1), json!(1.5), json!(16)] {
+            assert_eq!(problems::<NodeSettings>(settings(times)), NONE);
+        }
+        let too_often = problems::<NodeSettings>(settings(json!(16.01)));
+        assert_eq!(too_often, ["capacity.cpuOvercommit out_of_range"]);
+        serde_json::from_value::<NodeSettings>(settings(json!(0.5))).unwrap_err();
     }
 
     #[test]

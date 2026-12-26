@@ -60,6 +60,10 @@ fn commands(node: &Node) -> Vec<(Vec<String>, &'static str)> {
         ("node settings attic", "node.settings.get"),
         ("node settings attic --vcpus 4", "node.settings.put"),
         (
+            "node settings attic --cpu-overcommit 1.5",
+            "node.settings.put",
+        ),
+        (
             "node settings attic --shutdown-timeout 5m",
             "node.settings.put",
         ),
@@ -555,6 +559,10 @@ async fn a_node_says_what_it_can_do_and_why_not_more() {
     let node = Node::start(everything);
     let shown = node.ok(&["node", "show", "attic"]).await;
     assert_eq!(line(&shown, "cpu "), "AMD Ryzen 9 9950X, x86-64-v3");
+    let threads = "8 threads, given to VMs as 32 vCPUs";
+    assert_eq!(line(&shown, "cpu threads "), threads);
+    assert_eq!(line(&shown, "memory "), "17408 MiB");
+    assert!(!shown.contains("status.machine"), "{shown}");
     assert_eq!(line(&shown, "VMs inside "), "possible");
     assert_eq!(line(&shown, "last seen "), "2023-11-14T22:13:20Z");
     assert_eq!(line(&shown, "cpu types "), "EPYC-v4, Haswell-v2");
@@ -585,12 +593,16 @@ async fn a_node_says_what_it_can_do_and_why_not_more() {
     // A node that has never answered.
     let node = Node::start(|_| {
         ok(&node_with(|status| {
-            (status["cpu"], status["virtualMachine"]) = (Value::Null, Value::Null);
+            for unknown in ["cpu", "machine", "virtualMachine"] {
+                status[unknown] = Value::Null;
+            }
             status["offers"] = json!([]);
         }))
     });
     let shown = node.ok(&["node", "show", "attic"]).await;
-    assert!(!shown.contains("VMs inside"), "{shown}");
+    for unknown in ["VMs inside", "cpu threads", "status.machine"] {
+        assert!(!shown.contains(unknown), "{shown}");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -78,7 +78,7 @@ fn image() -> Value {
 }
 
 pub fn node() -> Value {
-    let capacity = json!({ "vcpus": 8, "memory": 16384, "disk": 500 });
+    let capacity = json!({ "vcpus": 32, "memory": 16384, "disk": 500 });
     resource(
         "node",
         "attic",
@@ -86,6 +86,7 @@ pub fn node() -> Value {
         json!({
             "id": NODE, "home": true, "online": true, "arch": "x86_64", "kernel": "6.18",
             "version": "0.1.0", "capacity": capacity, "free": capacity,
+            "machine": { "cpuThreads": 8, "memory": 17408 },
             "cpu": {
                 "name": "AMD Ryzen 9 9950X", "commonTypes": ["x86-64-v2", "x86-64-v3"], "aes": true,
             },

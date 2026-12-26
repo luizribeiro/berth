@@ -20,6 +20,7 @@ let
     ints
     listOf
     nullOr
+    numbers
     optionDescriptionPhrase
     str
     strMatching
@@ -58,6 +59,11 @@ enum Type {
     Int {
         min: i64,
         max: Option<i64>,
+    },
+    /// Also with decimals.
+    Number {
+        min: i64,
+        max: i64,
     },
     Str,
     Matching(String),
@@ -225,6 +231,15 @@ fn plain(ty: &str, keys: &mut Keywords<'_>) -> anyhow::Result<Type> {
                 Some(other) => bail!("{at}: no Nix type for {other}"),
             });
             Type::Int { min, max }
+        }
+        "number" => {
+            let mut bound = |name| {
+                let value = keys.take(name);
+                let value = value.with_context(|| format!("{at}: a number without a {name}"))?;
+                (value.as_i64()).with_context(|| format!("{at}: a {name} of {value}"))
+            };
+            let (min, max) = (bound("minimum")?, bound("maximum")?);
+            Type::Number { min, max }
         }
         "string" => {
             if let Some(options) = keys.take("enum") {
@@ -448,6 +463,7 @@ impl Writer<'_> {
                 max: Some(max),
             } => format!("ints.between {min} {max}"),
             Type::Int { min, max: None } => bail!("no Nix type for integers from {min}"),
+            Type::Number { min, max } => format!("numbers.between {min} {max}"),
             Type::Matching(pattern) => format!("strMatching {}", string(pattern)),
             Type::Enum(words) => {
                 return self.words(&format!("{before}enum ["), words, &format!("]{after}"));
@@ -748,8 +764,12 @@ mod tests {
             ),
             (json!({ "type": "boolean" }), "without a default"),
             (
-                json!({ "type": "number", "default": 1 }),
-                "no Nix type for number",
+                json!({ "type": "number", "minimum": 1, "default": 1 }),
+                "a number without a maximum",
+            ),
+            (
+                json!({ "type": "number", "minimum": 0.5, "maximum": 1, "default": 1 }),
+                "a minimum of 0.5",
             ),
             (
                 json!({ "type": ["string", "integer"], "default": 1 }),

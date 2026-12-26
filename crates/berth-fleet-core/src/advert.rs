@@ -9,7 +9,7 @@ use berth_caps::{CpuLabel, Needs, Offer, Rejections};
 use berth_types::{FleetId, GiB, Name, NodeId, SettingLimits, Sha256, UnixMillis};
 use serde::{Deserialize, Serialize, Serializer};
 
-use crate::Capacity;
+use crate::{Capacity, Machine};
 
 /// What a node says about itself, signed by it. Nobody else can check it: a member of the fleet that
 /// claims much gets VMs that name no place. What keeps a VM away from a node is in the roster, which
@@ -84,8 +84,11 @@ impl fmt::Display for Unreadable {
 pub struct AdvertFacts {
     /// Of berth.
     pub version: String,
+    /// What the VMs there may have together.
     pub capacity: Capacity,
     pub free: Capacity,
+    #[serde(deserialize_with = "lenient::or_none")]
+    pub machine: Option<Machine>,
     #[serde(deserialize_with = "lenient::entries")]
     pub storage: BTreeMap<Name, PoolFacts>,
     /// Some of the images that are there, which saves a download. Others may be there, too.
@@ -156,6 +159,7 @@ impl AdvertFacts {
 #[cfg(test)]
 mod tests {
     use berth_caps::{Cap, CommonCpu};
+    use berth_types::MiB;
     use proptest::prelude::*;
     use serde_json::{Value, json};
 
@@ -176,6 +180,7 @@ mod tests {
         "version": "0.1.0",
         "capacity": { "vcpus": 8, "memory": 8192, "disk": 100 },
         "free": { "vcpus": 4, "memory": 4096, "disk": 50 },
+        "machine": { "cpuThreads": 4, "memory": 8704 },
         "storage": { "default": { "free": 50 } },
         "images": ["5b3eae8e2ecfbb8b7a3ee1f3b1ca9b52fbfa7c1ff8dc2e3e9e8f5c4bb0e6a0d1"],
         "cpu": { "name": "Cortex-A76", "commonTypes": [], "aes": true },
@@ -198,6 +203,8 @@ mod tests {
         assert_eq!(facts.version, "0.1.0");
         assert_eq!(facts.capacity, testing::capacity(8, 8192, 100));
         assert_eq!(facts.free, testing::capacity(4, 4096, 50));
+        let machine = facts.machine.unwrap();
+        assert_eq!((machine.cpu_threads, machine.memory.0), (4, 8704));
         assert_eq!(facts.storage, testing::pool(50));
         assert_eq!((facts.images.len(), facts.offers.len()), (1, 1));
         let cpu = facts.cpu.unwrap();
@@ -244,6 +251,10 @@ mod tests {
                 common_types: [CommonCpu::V2].into(),
                 aes: true,
             }),
+            machine: Some(Machine {
+                cpu_threads: 32,
+                memory: MiB(131_072),
+            }),
             limits: serde_json::from_value(json!({ "vm": { "vcpus": 4 } })).unwrap(),
             ..facts()
         };
@@ -281,6 +292,7 @@ mod tests {
             ("cpu", json!({ "commonTypes": [{ "x86": 5 }] })),
             ("cpu", json!(null)),
             ("virtualMachine", json!("kvm")),
+            ("machine", json!({ "memory": "much" })),
             ("limits", json!({ "vm": { "vcpus": "few" } })),
             ("limits", json!(null)),
         ] {
@@ -295,6 +307,10 @@ mod tests {
                 "limits" => {
                     assert!(facts.limits.is_empty(), "{value}");
                     facts.limits = known.limits.clone();
+                }
+                "machine" => {
+                    assert_eq!(facts.machine, None, "{value}");
+                    facts.machine = known.machine;
                 }
                 _ => assert_eq!(facts.virtual_machine, None, "{value}"),
             }

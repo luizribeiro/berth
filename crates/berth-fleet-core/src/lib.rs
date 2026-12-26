@@ -33,8 +33,8 @@ pub use evidence::{CallerEvidence, EvidenceUse, VerifiedCaller, verify_evidence}
 pub use hello::{HelloAudience, HelloSigner, MAX_HELLO_LIFETIME, PeerHello};
 pub use invite::{InviteAccept, InviteGrant, InviteKind, InviteToken, SecretBytes};
 pub use placement::{
-    Candidate, Capacity, Decision, ImageFacts, RejectedNode, Requirements, ScoredNode, decide,
-    requirements, unsuitable,
+    Candidate, Capacity, Decision, ImageFacts, Machine, RejectedNode, Requirements, ScoredNode,
+    decide, requirements, unsuitable,
 };
 pub use record::{NodeAddr, NodeRecord, RelayRecord, VmRecord, claimed_twice};
 pub use roster::{Admitted, Roster, RosterError};

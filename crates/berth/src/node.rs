@@ -7,7 +7,8 @@ use berth_api::{
 use berth_auth::NodeRef;
 use berth_caps::{Cap, CommonCpu, CpuLabel, Limits};
 use berth_client::Client;
-use berth_types::{Arch, GiB, MiB, Name, NodeId};
+use berth_fleet_core::Machine;
+use berth_types::{Arch, GiB, MiB, Name, NodeId, Overcommit};
 
 use crate::{
     app::App,
@@ -70,6 +71,10 @@ pub enum Command {
         /// Offer at most this many virtual CPUs.
         #[arg(long)]
         vcpus: Option<u32>,
+        /// Offer this many virtual CPUs for each CPU thread of the node, from 1 to 16. 4 if nobody
+        /// says it. No VM stops because of a lower number.
+        #[arg(long, value_name = "NUMBER")]
+        cpu_overcommit: Option<Overcommit>,
         /// Offer at most this much memory, such as 64G.
         #[arg(long, value_parser = parse::memory)]
         memory: Option<MiB>,
@@ -167,6 +172,7 @@ fn show(app: &App, node: &Node) -> anyhow::Result<()> {
     let mut lines = output::everything(node)?;
     let described = [
         "status.cpu.",
+        "status.machine",
         "status.virtualMachine",
         "status.offers.",
         "status.lastSeen",
@@ -179,6 +185,21 @@ fn show(app: &App, node: &Node) -> anyhow::Result<()> {
     }
     if let Some(cpu) = &status.cpu {
         add("cpu", describe(cpu));
+    }
+    if let Some(Machine {
+        cpu_threads,
+        memory,
+    }) = status.machine
+    {
+        let threads = if cpu_threads == 1 {
+            "thread"
+        } else {
+            "threads"
+        };
+        let vcpus = status.capacity.vcpus;
+        let given = format!("{cpu_threads} {threads}, given to VMs as {vcpus} vCPUs");
+        add("cpu threads", given);
+        add("memory", format!("{memory} MiB"));
     }
     if let Some(nesting) = nesting(status) {
         let nesting = nesting.err().map(|why| format!("impossible: {why}"));
@@ -305,6 +326,7 @@ pub async fn run(app: &App, command: Command) -> anyhow::Result<()> {
         Command::Settings {
             node,
             vcpus,
+            cpu_overcommit,
             memory,
             disk,
             guest_api,
@@ -315,10 +337,12 @@ pub async fn run(app: &App, command: Command) -> anyhow::Result<()> {
         } => {
             let shutdown = shutdown_timeout.map(|limit| limit.as_secs().try_into());
             let shutdown: Option<u32> = shutdown.transpose()?;
-            let options = (vcpus, memory, disk, guest_api, shutdown);
+            let capacity = (vcpus, cpu_overcommit, memory, disk);
+            let options = (capacity, guest_api, shutdown);
             let has_change = is_given(&options) || is_given(&defaults);
             let edit = has_change.then_some(|spec: &mut NodeSettings| {
                 spec.capacity.vcpus = vcpus.or(spec.capacity.vcpus);
+                spec.capacity.cpu_overcommit = cpu_overcommit.or(spec.capacity.cpu_overcommit);
                 spec.capacity.memory = memory.or(spec.capacity.memory);
                 spec.capacity.disk = disk.or(spec.capacity.disk);
                 spec.guest_api = guest_api.unwrap_or(spec.guest_api);

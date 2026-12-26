@@ -205,6 +205,62 @@ async fn nobody_gets_what_the_host_does_not_have() {
     assert_eq!(refusal.class, RefusalClass::Capacity);
 }
 
+#[tokio::test]
+async fn cpus_are_given_out_as_often_as_the_node_says() {
+    let world = World::new();
+    let (node, fleet) = world.boot_in_fleet().await;
+    let facts = async || {
+        let advert = node.admission.advert().await.unwrap();
+        advert.peek_unverified().unwrap().facts().unwrap()
+    };
+    let times = |times: f64| {
+        let settings = json!({ "capacity": { "cpuOvercommit": times } });
+        fleet.set_settings(serde_json::from_value(settings).unwrap());
+    };
+    let all = |vcpus: u16| json!({ "cpu": { "vcpus": vcpus } });
+    let refusal = async |vcpus| {
+        let body = create("another", all(vcpus));
+        match node.reserve(node.new_id(), &body).await.unwrap() {
+            ReserveReply::Refuse(refusal) => Some((refusal.class, refusal.reason)),
+            _ => None,
+        }
+    };
+
+    let has = facts().await;
+    let threads = has.machine.unwrap().cpu_threads;
+    assert_eq!(has.capacity.vcpus, 4 * u32::from(threads));
+    let first = id(&node.create("first", all(threads)).await);
+    node.settled(first, VmPhase::Running).await;
+    let second = id(&node.create("second", all(threads)).await);
+    node.settled(second, VmPhase::Running).await;
+    // The CPUs that a VM shares are still all different ones for the VM itself.
+    let alone = all(threads + 1);
+    let alone = node.reserve(node.new_id(), &create("wide", alone)).await;
+    assert!(
+        matches!(&alone, Ok(ReserveReply::Refuse(refusal)) if refusal.class == RefusalClass::Unsupported),
+        "{alone:?}"
+    );
+
+    // Nobody waits for the node to look at its settings.
+    times(1.5);
+    let half = threads / 2;
+    assert_eq!(facts().await.capacity.vcpus, u32::from(threads + half));
+    let (class, reason) = refusal(1).await.unwrap();
+    assert_eq!(class, RefusalClass::Capacity);
+    assert_eq!(reason, "not enough vCPUs: 1 wanted, 0 free");
+    // What is there stays, and may stop and start.
+    for vm in [first, second] {
+        assert_eq!(node.vm(vm).await.status.phase, VmPhase::Running);
+    }
+    node.power(first, PowerVerb::Stop).await;
+    node.power(first, PowerVerb::Start).await;
+    node.settled(first, VmPhase::Running).await;
+
+    times(2.5);
+    assert_eq!(refusal(half + 1).await.unwrap().0, RefusalClass::Capacity);
+    assert_eq!(refusal(half).await, None);
+}
+
 fn forward(host_port: Option<u16>) -> serde_json::Value {
     let forward = json!({ "guestPort": 22, "hostPort": host_port });
     json!({ "nics": { "lan": { "forwards": { "ssh": forward } } } })

@@ -20,7 +20,7 @@ use std::{
     sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 
-use berth_api::{Problem, ProblemCode};
+use berth_api::{CapacityOverride, Problem, ProblemCode};
 use berth_auth::{Principal, SystemAuthority};
 use berth_host::ctl::Closers;
 use berth_node_core::{Ledger, Origin};
@@ -46,7 +46,8 @@ pub struct NodeServices {
 pub async fn new(deps: Deps, authority: SystemAuthority) -> Result<NodeServices, Problem> {
     let platform = Platform::detect(&deps).await?;
     let (vms, _) = (deps.store).read(|tx| tx.list_readable::<VmRow>()).await?;
-    let mut ledger = Ledger::new(platform.capacity, DYNAMIC_PORTS);
+    let offered = platform.offered(&CapacityOverride::default());
+    let mut ledger = Ledger::new(offered, DYNAMIC_PORTS);
     for vm in vms {
         ledger.adopt(vm.record.id, vm.record.holding());
     }

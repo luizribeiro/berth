@@ -7,8 +7,7 @@ use berth_api::{
     Verdict,
 };
 use berth_auth::{Permit, SystemTask};
-use berth_fleet_core::Capacity;
-use berth_node_core::{Backoff, DesiredVm, ReconcileAction, plan_reconcile, rearm};
+use berth_node_core::{Backoff, DesiredVm, Ledger, ReconcileAction, plan_reconcile, rearm};
 use berth_privd_proto::{CoreRequest, HostReply, RefusalKind, UnitState};
 use berth_service::{DeleteOptions, PowerOptions, PowerVerb, WriteOptions};
 use berth_spec::RunStrategy;
@@ -163,17 +162,19 @@ impl Node {
             return;
         };
         let settings = fleet.own_settings();
-        let (has, offers) = (self.platform.capacity, settings.capacity);
-        self.state().ledger.set_capacity(Capacity {
-            vcpus: offers.vcpus.unwrap_or(has.vcpus).min(has.vcpus),
-            memory: offers.memory.unwrap_or(has.memory).min(has.memory),
-            disk: offers.disk.unwrap_or(has.disk).min(has.disk),
-        });
+        self.follow_capacity(&mut self.state().ledger);
         self.refresh_policies(settings.guest_api).await;
         let limit = settings
             .shutdown_timeout_seconds
             .unwrap_or(SHUTDOWN_SECONDS);
         self.limit_shutdown(Millis(u64::from(limit) * 1000)).await;
+    }
+
+    /// Whoever compares something with the ledger does this first, so that a setting counts at once.
+    pub fn follow_capacity(&self, ledger: &mut Ledger) {
+        if let Ok(fleet) = self.deps.late.fleet() {
+            ledger.set_capacity(self.platform.offered(&fleet.own_settings().capacity));
+        }
     }
 
     /// The host keeps the limit, because it goes down without asking berthd.

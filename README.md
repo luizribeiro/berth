@@ -147,6 +147,18 @@ the module for NixOS that is `journalctl -u 'berth-net@*'`, and otherwise:
 journalctl --user -u 'berth-default-net@*'
 ```
 
+## How VMs share a machine
+
+Most VMs wait most of the time, so a node gives out four vCPUs for each of its CPU
+threads. A single VM gets at most as many vCPUs as there are threads. This makes it two
+for each thread, and 1 gives nothing out twice:
+
+```sh
+berth node settings <node> --cpu-overcommit 2
+```
+
+A lower number stops no VM. The node only takes no new ones until there is room.
+
 ## On NixOS
 
 The module runs berth as a service of the system, in which each VM has an account
