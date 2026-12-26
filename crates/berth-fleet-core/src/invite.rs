@@ -78,7 +78,8 @@ impl fmt::Debug for SecretBytes {
     }
 }
 
-/// What a new node or device needs to join: `berth-invite-<base64url>`.
+/// What a new node or device needs to join: `berth-invite-<base64url>`. Whoever reads it can have
+/// another version of berth than who made it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InviteToken {
     pub grant: Signed<InviteGrant>,
@@ -90,11 +91,14 @@ pub struct InviteToken {
 impl InviteToken {
     pub const PREFIX: &'static str = "berth-invite-";
     const MAX_LEN: usize = 32 << 10;
+    /// The first byte, raised with every change of the fields.
+    const VERSION: u8 = 1;
 
     /// Whoever has this text can join.
     pub fn to_text(&self) -> Zeroizing<String> {
         // Serializing into a vector has no way to fail.
-        let bytes = Zeroizing::new(postcard::to_stdvec(self).unwrap_or_default());
+        let bytes = postcard::to_stdvec(&(Self::VERSION, self)).unwrap_or_default();
+        let bytes = Zeroizing::new(bytes);
         let mut text = Zeroizing::new(Self::PREFIX.to_owned());
         BASE64URL_NOPAD.encode_append(&bytes, &mut text);
         text
@@ -114,8 +118,18 @@ impl FromStr for InviteToken {
         }
         let bytes = (BASE64URL_NOPAD.decode(body.as_bytes()).map(Zeroizing::new))
             .map_err(|_| ParseError::new(KIND, "is damaged; copy the whole text"))?;
+        if bytes
+            .first()
+            .is_some_and(|version| *version != Self::VERSION)
+        {
+            return Err(ParseError::new(
+                KIND,
+                "is from another version of berth, or damaged; update berth on both machines, or \
+                 copy the whole text",
+            ));
+        }
         match postcard::take_from_bytes(&bytes) {
-            Ok((token, [])) => Ok(token),
+            Ok(((Self::VERSION, token), [])) => Ok(token),
             _ => Err(ParseError::new(KIND, "is damaged; copy the whole text")),
         }
     }
@@ -123,6 +137,7 @@ impl FromStr for InviteToken {
 
 #[cfg(test)]
 mod tests {
+    use berth_forms::{Sample, forms};
     use proptest::prelude::*;
 
     use super::*;
@@ -161,6 +176,24 @@ mod tests {
         for bad in ["", "berth-invite-", "invite", cut, &doubled, &long] {
             bad.parse::<InviteToken>().unwrap_err();
         }
+    }
+
+    #[test]
+    fn an_invite_of_another_version_says_so() {
+        let text = token().to_text();
+        let body = &text[InviteToken::PREFIX.len()..];
+        let mut bytes = BASE64URL_NOPAD.decode(body.as_bytes()).unwrap();
+        bytes[0] += 1;
+        let later = format!("{}{}", InviteToken::PREFIX, BASE64URL_NOPAD.encode(&bytes));
+        let error = later.parse::<InviteToken>().unwrap_err().to_string();
+        assert!(error.contains("another version of berth"), "{error}");
+
+        let samples = [Sample::new("node", serde_json::json!(*text))];
+        forms!("invite-token").check(&samples, |sample| {
+            let text = sample.value.as_str().unwrap_or_default();
+            let token: InviteToken = text.parse().map_err(|error| format!("{error}"))?;
+            Ok(serde_json::json!(*token.to_text()))
+        });
     }
 
     #[test]
