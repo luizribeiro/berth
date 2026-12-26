@@ -9,13 +9,13 @@ description = "Reads what others hand to the appliance's own root scripts"
 
 [dependencies]
 anyhow.workspace = true
+berth-auth.workspace = true
 berth-fleet-core.workspace = true
 berth-service.workspace = true
+berth-types.workspace = true
 toml.workspace = true
 
 [dev-dependencies]
-berth-auth.workspace = true
-berth-types.workspace = true
 proptest.workspace = true
 tempfile.workspace = true
 

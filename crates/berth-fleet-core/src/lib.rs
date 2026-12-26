@@ -12,6 +12,7 @@ mod placement;
 mod record;
 mod roster;
 mod state;
+mod system;
 #[cfg(test)]
 mod testing;
 #[cfg(test)]
@@ -38,3 +39,4 @@ pub use placement::{
 pub use record::{NodeAddr, NodeRecord, RelayRecord, VmRecord, claimed_twice};
 pub use roster::{Admitted, Roster, RosterError};
 pub use state::Authority;
+pub use system::{SystemBuild, SystemRelease};

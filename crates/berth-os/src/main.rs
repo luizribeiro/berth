@@ -1,11 +1,21 @@
 //! What the root scripts of the appliance ask about files that somebody else wrote. The scripts move
-//! bytes between disks. Everything that has to be parsed first is parsed here.
+//! bytes between disks. Everything that has to be parsed or verified first is parsed and verified
+//! here.
 
+mod release;
 mod seed;
 
-use std::{path::Path, process::ExitCode};
+use std::{
+    io::Read as _,
+    path::Path,
+    process::ExitCode,
+    time::{SystemTime, UNIX_EPOCH},
+};
 
-const USAGE: &str = "usage: berth-os seed FILE DIRECTORY";
+use anyhow::{Context as _, bail};
+use berth_types::UnixMillis;
+
+const USAGE: &str = "usage: berth-os seed FILE DIRECTORY | berth-os release KEYS NEWEST < RELEASE";
 
 fn main() -> ExitCode {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
@@ -13,6 +23,9 @@ fn main() -> ExitCode {
     let done = match words[..] {
         [Some("seed"), Some(file), Some(directory)] => {
             seed::split(Path::new(file), Path::new(directory))
+        }
+        [Some("release"), Some(keys), Some(newest)] => {
+            check_release(Path::new(keys), Path::new(newest))
         }
         _ => Err(anyhow::anyhow!(USAGE)),
     };
@@ -22,5 +35,35 @@ fn main() -> ExitCode {
             eprintln!("{error:#}");
             ExitCode::FAILURE
         }
+    }
+}
+
+fn check_release(keys: &Path, newest: &Path) -> anyhow::Result<()> {
+    let mut token = String::new();
+    let mut input = std::io::stdin().take(release::MAX_LEN + 1);
+    input
+        .read_to_string(&mut token)
+        .context("reading the release")?;
+    if token.len() as u64 > release::MAX_LEN {
+        bail!("it is too long");
+    }
+    let keys = read_or_empty(keys)?;
+    let newest = read_or_empty(newest)?;
+    let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis();
+    let known = release::Known {
+        keys: &keys,
+        newest: &newest,
+        arch: std::env::consts::ARCH,
+        now: UnixMillis(now.try_into()?),
+    };
+    let release = release::verify(&token, known)?;
+    print!("{}", release::for_shell(&release));
+    Ok(())
+}
+
+fn read_or_empty(path: &Path) -> anyhow::Result<String> {
+    match std::fs::read_to_string(path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
+        text => text.with_context(|| format!("reading {}", path.display())),
     }
 }
