@@ -1280,6 +1280,7 @@
         "oneOf": [
           {
             "additionalProperties": false,
+            "description": "Also to every later commit of the reservation, as long as the VM is there.",
             "properties": {
               "committed": {
                 "$ref": "#/components/schemas/SignedToken"
@@ -1292,6 +1293,7 @@
           },
           {
             "additionalProperties": false,
+            "description": "Final, like `Expired`.",
             "properties": {
               "refuse": {
                 "$ref": "#/components/schemas/Refusal"
@@ -1304,7 +1306,7 @@
           },
           {
             "const": "expired",
-            "description": "Nothing was made and nothing will be.",
+            "description": "Nothing was made and nothing will be, whatever became of earlier commits.",
             "type": "string"
           },
           {
@@ -4137,8 +4139,7 @@
           {
             "enum": [
               "unknown",
-              "reserved",
-              "released"
+              "reserved"
             ],
             "type": "string"
           },
@@ -4153,6 +4154,11 @@
               "committed"
             ],
             "type": "object"
+          },
+          {
+            "const": "released",
+            "description": "The node had the VM, and it is gone.",
+            "type": "string"
           }
         ]
       },
