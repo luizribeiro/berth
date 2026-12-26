@@ -7,7 +7,7 @@ use berth_auth::{
 };
 use berth_fleet_core::{HelloAudience, HelloSigner, InviteGrant, PeerHello};
 use berth_transport::HelloSource;
-use berth_types::{Blake3, DeviceId, FleetId, NodeId, TokenId, UnixMillis};
+use berth_types::{DeviceId, FleetId, NodeId, TokenId, UnixMillis};
 use http::{HeaderValue, Request};
 
 use crate::clock::now;
@@ -27,8 +27,6 @@ pub struct ProofScope {
     pub body: BodyDigest,
     /// Set only by a node, for whoever spoke on one of its own channels.
     pub on_behalf: Option<ChannelPrincipal>,
-    /// The newest state of the fleet that the signer knows.
-    pub roster_head: Option<Blake3>,
 }
 
 impl ProofScope {
@@ -37,7 +35,6 @@ impl ProofScope {
             target,
             body,
             on_behalf: None,
-            roster_head: None,
         }
     }
 }
@@ -106,7 +103,6 @@ impl RequestSigner {
             nonce,
             iat: now,
             exp: UnixMillis(now.0.saturating_add(MAX_PROOF_LIFETIME.0)),
-            roster_head: scope.roster_head,
         }
     }
 }

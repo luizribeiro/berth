@@ -253,7 +253,6 @@ impl Call {
             nonce: rand::random(),
             iat: now,
             exp: UnixMillis(now.0.saturating_add(MAX_PROOF_LIFETIME.0)),
-            roster_head: None,
         };
         let proof = Signed::sign(&proof, &*self.deps().node.signer)
             .map_err(|error| Problem::new(ProblemCode::Internal, error.to_string()))?;

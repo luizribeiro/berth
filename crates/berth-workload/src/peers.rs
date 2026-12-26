@@ -89,7 +89,6 @@ impl Peers {
             .map_err(|error| internal(error.to_string()))?;
         let scope = ProofScope {
             on_behalf: on_behalf.cloned().map(ChannelPrincipal::Workload),
-            roster_head: Some(roster.head().2),
             ..ProofScope::new(RequestTarget::Node(to), BodyDigest::of(&body))
         };
         RequestSigner::node(roster.fleet_id(), self.signer.clone())

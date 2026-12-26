@@ -521,7 +521,6 @@ impl World {
             nonce: rand::random(),
             iat: now,
             exp: UnixMillis(now.0 + 10_000),
-            roster_head: None,
         }
     }
 

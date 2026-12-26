@@ -971,7 +971,6 @@ fn signed(
         nonce: unique(),
         iat: at,
         exp: at.after(Millis(60_000)),
-        roster_head: None,
     };
     Asked {
         method,

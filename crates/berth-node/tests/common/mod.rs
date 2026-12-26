@@ -639,7 +639,6 @@ impl Node {
             nonce: rand::random(),
             iat: now,
             exp: now.after(MAX_PROOF_LIFETIME),
-            roster_head: None,
         };
         CallerEvidence {
             proof: Signed::sign(&proof, &*self.deps.node.signer).unwrap(),

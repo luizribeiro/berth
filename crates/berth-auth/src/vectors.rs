@@ -72,7 +72,6 @@ fn requests() {
         nonce: [9; 16],
         iat: NOW,
         exp: NOW.after(Millis(30_000)),
-        roster_head: None,
     };
     let place = RequestProof {
         signer: SignerId::Token(token_id("ci")),
@@ -83,7 +82,6 @@ fn requests() {
         method: "POST".into(),
         path_and_query: "/v1/vms".into(),
         body: BodyDigest::of(b"{}"),
-        roster_head: Some(Blake3::of(b"head")),
         ..plain.clone()
     };
     let channel = |on_behalf| RequestProof {

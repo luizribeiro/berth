@@ -118,11 +118,10 @@ pub struct RequestProof {
     pub nonce: [u8; 16],
     pub iat: UnixMillis,
     pub exp: UnixMillis,
-    pub roster_head: Option<Blake3>,
 }
 
 impl SignedPayload for RequestProof {
-    const DOMAIN: &'static str = "berth/request/v2";
+    const DOMAIN: &'static str = "berth/request/v3";
     const MAX_LEN: usize = 16 << 10;
 }
 
@@ -424,7 +423,6 @@ mod tests {
             nonce: [1; 16],
             iat: NOW,
             exp: UnixMillis(NOW.0 + 30_000),
-            roster_head: None,
         }
     }
 

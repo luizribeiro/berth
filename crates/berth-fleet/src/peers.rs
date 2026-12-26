@@ -253,7 +253,6 @@ impl Peers {
         let signer = RequestSigner::node(roster.fleet_id(), self.deps.node.signer.clone());
         let scope = ProofScope {
             on_behalf,
-            roster_head: Some(roster.head().2),
             ..ProofScope::new(target, body)
         };
         let signed = signer.sign(request, scope);

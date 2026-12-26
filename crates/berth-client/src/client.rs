@@ -800,10 +800,7 @@ impl Client {
         if let (Route::Fleet { signer, .. }, Some(target), true) =
             (&self.shared.route, &to.target, needs_proof(draft.spec.auth))
         {
-            let mut scope = ProofScope::new(target.clone(), digest);
-            let roster = self.learned().roster.clone();
-            scope.roster_head = roster.map(|roster| roster.head().2);
-            signer.sign(&mut head, scope)?;
+            signer.sign(&mut head, ProofScope::new(target.clone(), digest))?;
         }
         let (body, returned) = draft.body().await?;
         let request = head.map(|()| body);
