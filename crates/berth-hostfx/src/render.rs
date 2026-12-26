@@ -437,6 +437,9 @@ impl Render<'_> {
              # Nothing ties a VM to this unit: VMs outlive it.\n\
              Description=berth daemon\n\
              After=network.target\n\
+             # A node may wait for its address longer than systemd tries by default, and nobody can\n\
+             # reach a node that has given up.\n\
+             StartLimitIntervalSec=0\n\
              {}\n\
              [Service]\n\
              Type=notify\n\

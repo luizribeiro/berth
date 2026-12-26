@@ -99,6 +99,9 @@ RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
 # Nothing ties a VM to this unit: VMs outlive it.
 Description=berth daemon
 After=network.target
+# A node may wait for its address longer than systemd tries by default, and nobody can
+# reach a node that has given up.
+StartLimitIntervalSec=0
 
 [Service]
 Type=notify
