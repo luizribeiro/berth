@@ -244,6 +244,23 @@ async fn a_new_vm_gets_what_the_options_say() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn whoever_removes_a_node_hears_which_vms_stay_on_it() {
+    let node = Node::start(everything);
+    for (called, says) in [
+        ("attic", "until it joins again: web"),
+        ("cellar", "cannot tell which VMs cellar has"),
+    ] {
+        for more in [&[][..], &["--dry-run"]] {
+            let args = [&["node", "remove", called], more].concat();
+            let output = node.berth(&args).await;
+            let stderr = String::from_utf8(output.stderr).unwrap();
+            assert!(output.status.success(), "{stderr}");
+            assert!(stderr.contains(says), "{args:?}: {stderr}");
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_dry_run_shows_the_decision_and_creates_nothing() {
     let args = ["vm", "create", "web", "--image", "debian-13", "--dry-run"];
     let taken = Node::start(everything).fails(&args, 1).await;

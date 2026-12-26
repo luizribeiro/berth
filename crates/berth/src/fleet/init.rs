@@ -61,6 +61,9 @@ pub async fn init(app: &App, options: Init) -> anyhow::Result<()> {
         .transpose()?
         .unwrap_or_else(|| keys::authority_file(&app.contexts, &fleet.id));
     let device_file = keys::device_file(&app.contexts, &fleet.id);
+    if client.roster().await?.node(&fleet.node).is_none() {
+        bail!("the fleet has removed this node; with a new invite it can join again");
+    }
     if fleet.claimed && !(authority_file.exists() && device_file.exists()) {
         bail!(
             "somebody already is the administrator of this fleet; ask them for \

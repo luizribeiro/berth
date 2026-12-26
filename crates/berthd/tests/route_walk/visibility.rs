@@ -4,6 +4,7 @@ use std::collections::BTreeSet;
 
 use berth_api::{List, Method, OPS, OpScope, Operation, Verdict, Vm, VmCreated, ops};
 use berth_auth::{DenyCode, PolicyKind, PolicySpec, Principal, Privilege, RoleSpec};
+use berth_fleet_core::RosterOp;
 use berth_service::FleetService as _;
 use berth_types::VmId;
 use http::StatusCode;
@@ -119,6 +120,25 @@ async fn a_foreign_object_looks_like_none() {
             not.body
         );
     }
+}
+
+/// Its VMs still run, and its administrator still looks after them.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_node_that_was_removed_tells_how_its_operations_end() {
+    let world = World::new().await;
+    let web = world.vm("web").await;
+    world.fleet.move_home(world.attic);
+    let node = world.me();
+    world.fleet.apply(RosterOp::RemoveNode { node });
+    let path = format!("/v1/vms/{}", web.metadata.id);
+    let stop = request("POST", &format!("{path}/stop?force=true"), &Value::Null);
+    let stop = world.send(root(), stop).await;
+    assert_eq!(stop.status, StatusCode::ACCEPTED, "{}", stop.body);
+    let id = stop.body["id"].as_str().unwrap();
+    let path = format!("/v1/operations/{id}?node={node}");
+    let asked = world.send(root(), request("GET", &path, &Value::Null));
+    let asked = asked.await;
+    assert_eq!(asked.status, StatusCode::OK, "{}", asked.body);
 }
 
 #[tokio::test(flavor = "multi_thread")]

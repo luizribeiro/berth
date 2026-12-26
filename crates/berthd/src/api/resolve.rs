@@ -295,6 +295,8 @@ impl Call {
     async fn operation_node(&self, node: &NodeRef, id: OperationId) -> Result<NodeId, Problem> {
         let nodes = self.deps().late.fleet()?.node_facts();
         let found = match node {
+            // It is in no roster after the fleet has removed it, and goes on with what it has.
+            NodeRef::Id(id) if *id == self.me() => return Ok(*id),
             NodeRef::Id(id) => nodes.get(id),
             NodeRef::Name(name) => (nodes.values())
                 .find(|facts| facts.name == *name)

@@ -6,7 +6,8 @@ use berth_api::{
 };
 use berth_auth::NodeRef;
 use berth_caps::{Cap, CommonCpu, CpuLabel, Limits};
-use berth_types::{Arch, GiB, MiB, Name};
+use berth_client::Client;
+use berth_types::{Arch, GiB, MiB, Name, NodeId};
 
 use crate::{
     app::App,
@@ -328,7 +329,38 @@ pub async fn run(app: &App, command: Command) -> anyhow::Result<()> {
         } => system::update(app, node, &system, &authority, !no_wait).await,
         Command::Rollback { node, no_wait } => system::rollback(app, node, !no_wait).await,
         Command::Remove { node, options } => {
-            NODES.delete(app, NodePath { node }, None, &options).await
+            let stays = what_stays(&app.client().await?, &node).await;
+            (NODES.delete(app, NodePath { node }, None, &options)).await?;
+            stays.into_iter().for_each(output::warn);
+            Ok(())
         }
     }
+}
+
+/// The VMs of a node that is removed go on there, and nobody else in the fleet can reach them.
+async fn what_stays(client: &Client, node: &NodeRef) -> Option<String> {
+    let is_there = |id: &NodeId, name: &Name| match node {
+        NodeRef::Id(node) => node == id,
+        NodeRef::Name(node) => node == name,
+    };
+    let list = client.call(&ops::VM_LIST, NoPath {}, ListQuery::default(), NoBody);
+    let list = match list.await {
+        Ok(list) => list,
+        Err(error) => return Some(format!("cannot tell which VMs {node} has: {error}")),
+    };
+    let mut silent = list.unreachable.iter();
+    if let Some(silent) = silent.find(|silent| is_there(&silent.id, &silent.name)) {
+        let why = &silent.reason;
+        return Some(format!("cannot tell which VMs {node} has: {why}"));
+    }
+    let vms = list.items.iter().filter(|vm| {
+        let on = &vm.status.node;
+        is_there(&on.id, &on.name)
+    });
+    let vms = output::joined(vms.map(|vm| &vm.metadata.name));
+    (!vms.is_empty()).then(|| {
+        format!(
+            "these VMs stay on {node}, and nobody else reaches them until it joins again: {vms}"
+        )
+    })
 }

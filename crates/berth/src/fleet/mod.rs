@@ -142,10 +142,11 @@ async fn status(app: &App) -> anyhow::Result<()> {
     if let Some(context) = client.context() {
         app.refresh(&client, &context.name).await?;
     }
-    print(app, &fleet)
+    let is_member = client.roster().await?.node(&fleet.node).is_some();
+    print(app, &fleet, is_member)
 }
 
-fn print(app: &App, fleet: &Fleet) -> anyhow::Result<()> {
+fn print(app: &App, fleet: &Fleet, is_member: bool) -> anyhow::Result<()> {
     if app.is_json() {
         return output::json(fleet);
     }
@@ -160,6 +161,10 @@ fn print(app: &App, fleet: &Fleet) -> anyhow::Result<()> {
         ("home", home),
         ("changes", format!("{} in epoch {}", fleet.seq, fleet.epoch)),
     ];
+    if !is_member {
+        let gone = "no, the fleet removed this node; with a new invite it can join again";
+        lines.push(("member", gone.into()));
+    }
     if !fleet.claimed {
         lines.push(("owner", "nobody yet; run `berth fleet init`".into()));
     }
@@ -198,7 +203,7 @@ async fn join(app: &App, invite: &str, name: Option<Name>) -> anyhow::Result<()>
     let client = app.client().await?;
     let body = JoinFleet { invite, name };
     let fleet = client.call(&ops::FLEET_JOIN, NoPath {}, NoQuery {}, body);
-    print(app, &fleet.await?)
+    print(app, &fleet.await?, true)
 }
 
 async fn relay(app: &App, command: RelayCommand) -> anyhow::Result<()> {

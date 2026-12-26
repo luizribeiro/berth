@@ -776,6 +776,24 @@ async fn a_machine_joins_with_an_invite() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_node_that_was_removed_says_so() {
+    let home = Home::new(None);
+    let node = Node::start(move |seen| match seen.op.id {
+        "fleet.get" => ok(&Fleet {
+            node: node_id(9),
+            ..home.fleet()
+        }),
+        _ => home.answer(seen),
+    });
+    let fleet = node.ok(&["fleet", "status"]).await;
+    let error = node.fails(INIT, 1).await;
+    for said in [fleet, error] {
+        assert!(said.contains("removed this node"), "{said}");
+    }
+    assert!(node.seen().iter().all(|seen| seen.op.id != "fleet.claim"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_context_is_chosen_by_its_name() {
     let node = Home::new(None).start();
     node.ok(INIT).await;
