@@ -8,7 +8,9 @@ use berth_auth::{
     RoleSpec, TokenSpec, UserSpec,
 };
 use berth_spec::{FieldError, Issues, VmSpec, code, validate_defaults, validate_limits};
-use berth_types::{GiB, Labels, MAX_SHUTDOWN_SECONDS, Name, OnExpire, StopDefaults, VmDefaults};
+use berth_types::{
+    AgentDefaults, GiB, Labels, MAX_SHUTDOWN_SECONDS, Name, OnExpire, StopDefaults, VmDefaults,
+};
 
 use crate::{
     CloneVm, CreateVm, ImageSpec, Manifest, ManifestImageSource, NodeSettings, NodeSpec, PatchVm,
@@ -168,7 +170,10 @@ validate! {
         }
         // What decides about rights, or about which node takes a VM, is settled before the VM has a
         // node. The pattern names every field, so that nobody adds such a one here by accident.
-        let VmDefaults { stop: StopDefaults { graceful_timeout_seconds: _ } } = &settings.defaults;
+        let VmDefaults {
+            agent: AgentDefaults { install: _ },
+            stop: StopDefaults { graceful_timeout_seconds: _ },
+        } = &settings.defaults;
         prefixed(issues, "defaults", validate_defaults(&settings.defaults));
     }
 

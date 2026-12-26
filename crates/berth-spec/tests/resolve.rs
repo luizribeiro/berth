@@ -70,7 +70,8 @@ fn a_vm_of_which_nobody_says_anything_gets_the_documented_values() {
         ((OnExpire::Stop, None), None)
     );
     assert!(vm.spec.protected() && !vm.spec.nested());
-    assert_eq!(vm.origins.len(), 11);
+    assert!(vm.spec.installs_agent());
+    assert_eq!(vm.origins.len(), 12);
 }
 
 #[test]
@@ -230,6 +231,41 @@ fn limits_leave_room_for_a_vm() {
         paths,
         ["vm.vcpus", "vm.memoryMib", "vm.diskGib", "vm.ttlSeconds"]
     );
+}
+
+#[test]
+fn a_project_and_a_vm_can_say_no_to_the_agent() {
+    let agent = |install: &str| json!({ "agent": { "install": install } });
+    let never: VmDefaults = serde_json::from_value(agent("off")).unwrap();
+    let installs = |spec: Value, levels: &[Level<'_>]| {
+        let vm = resolve(&parse(spec), levels).unwrap();
+        (vm.spec.installs_agent(), from(&vm, "agent.install"))
+    };
+    let of_project = Some(SettingOrigin::Project);
+    assert_eq!(installs(json!({}), &project(&never)), (false, of_project));
+    assert_eq!(installs(agent("on"), &project(&never)), (true, None));
+    assert_eq!(installs(agent("off"), &[]), (false, None));
+}
+
+/// It counts only when a VM is made, so whoever leaves it out later does not ask for another one.
+#[test]
+fn a_choice_about_the_agent_stays_until_somebody_says_otherwise() {
+    let agent = |install: &str| json!({ "agent": { "install": install } });
+    let vm = resolve(&parse(agent("off")), &[]).unwrap();
+    let changes = json!({ "memory": { "mib": 512 } });
+    let declared = parse(changes.clone());
+    let back = json!({ "agent": { "install": null }, "memory": { "mib": 512 } });
+    for after in [
+        put(&vm, changes.clone(), &[]),
+        rewrite(&vm, SpecChange::Declared(&declared), &[]).unwrap(),
+        patch(&vm, &changes, &[]),
+        patch(&vm, &back, &[]),
+    ] {
+        assert!(!after.spec.installs_agent());
+        assert_eq!(from(&after, "agent.install"), None);
+        assert_eq!(after.spec.memory(), MiB(512));
+    }
+    assert!(put(&vm, agent("on"), &[]).spec.installs_agent());
 }
 
 #[test]
@@ -756,11 +792,13 @@ fn asked() -> impl Strategy<Value = Value> {
         Just(json!({ "lan": { "reach": "lan" } })),
     ];
     let strategy = prop::sample::select(vec!["always", "rerunOnFailure", "manual", "halted"]);
+    let install = prop::sample::select(vec!["on", "off"]);
     let fields = (
         some((1..=8u16).prop_map(Value::from).boxed()),
         some((128..=4096u32).prop_map(Value::from).boxed()),
         some(nics.boxed()),
         some(strategy.prop_map(Value::from).boxed()),
+        some(install.prop_map(Value::from).boxed()),
         some((0..=3600u32).prop_map(Value::from).boxed()),
         some(prop_oneof![Just(json!("stop")), Just(json!("delete"))].boxed()),
         // The default is not a rare one.
@@ -772,13 +810,14 @@ fn asked() -> impl Strategy<Value = Value> {
         some(any::<bool>().prop_map(Value::from).boxed()),
     );
     let specs = fields.prop_map(
-        |(vcpus, mib, nics, strategy, graceful, on_expire, ttl, protected)| {
-            let mut spec = json!({ "cpu": {}, "memory": {}, "stop": {} });
+        |(vcpus, mib, nics, strategy, install, graceful, on_expire, ttl, protected)| {
+            let mut spec = json!({ "cpu": {}, "memory": {}, "agent": {}, "stop": {} });
             let fields = [
                 ("/cpu", "vcpus", vcpus),
                 ("/memory", "mib", mib),
                 ("", "nics", nics),
                 ("", "runStrategy", strategy),
+                ("/agent", "install", install),
                 ("/stop", "gracefulTimeoutSeconds", graceful),
                 ("", "onExpire", on_expire),
                 ("", "ttlSeconds", ttl),

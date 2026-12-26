@@ -65,7 +65,10 @@ pub fn in_force(levels: &[Level<'_>]) -> Vec<InForce> {
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
-    use berth_types::{CutBy, GiB, MiB, SettingLimits, StopDefaults, VmDefaults, VmLimits};
+    use berth_types::{
+        AgentDefaults, AgentInstall, CutBy, GiB, MiB, SettingLimits, StopDefaults, VmDefaults,
+        VmLimits,
+    };
     use serde_json::json;
 
     use super::*;
@@ -79,6 +82,9 @@ mod tests {
 
     /// Neither has `..`, so whoever adds a field comes by here.
     const DEFAULTS: VmDefaults = VmDefaults {
+        agent: AgentDefaults {
+            install: Some(AgentInstall::Off),
+        },
         stop: StopDefaults {
             graceful_timeout_seconds: Some(600),
         },
@@ -143,6 +149,11 @@ mod tests {
             ),
             ("memory.mib", Some((json!(2048), built_in)), most(4096)),
             ("autostart.enabled", Some((json!(false), built_in)), None),
+            (
+                "agent.install",
+                Some((json!("off"), SettingOrigin::Fleet.into())),
+                None,
+            ),
             // A VM that nobody deletes has no end, and here it has to say one.
             ("ttlSeconds", None, most(3600)),
             ("disks", None, most(100)),

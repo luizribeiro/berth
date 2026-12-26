@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use berth_api::{Problem, ProblemCode};
-use berth_caps::{Granted, Rejections};
+use berth_caps::{Cap, Granted, Rejections};
 use berth_fleet_core::ImageFacts;
 use berth_node_core::{HostPort, LedgerError};
 use berth_ops::{Define, OwnVolume, Rendered, VmOp};
@@ -15,14 +15,14 @@ use berth_spec::{
 };
 use berth_store::Expect;
 use berth_types::{
-    Arch, DeviceSlot, Generation, GiB, GuestMetadata, ImageFormat, Millis, Name, Sha256, VmId,
-    VolumeId,
+    Arch, DeviceSlot, Generation, GiB, GuestMetadata, ImageFormat, Millis, Name, Origins, Sha256,
+    VmId, VolumeId,
 };
 
 use crate::{
     Node, internal,
     operations::no_vm,
-    records::{Base, Definition, DiskRow, Made, RunningAs, VmRow, addresses, needs},
+    records::{AgentSetup, Base, Definition, DiskRow, Made, RunningAs, VmRow, addresses, needs},
 };
 
 /// A volume that exists already and that a spec names.
@@ -124,8 +124,9 @@ impl Definition {
                     secure_boot: _,
                 },
             disks,
-            // Is in the seed.
+            // Are in the seed.
             cloud_init: _,
+            agent: _,
             // The hints for whoever stops the VM.
             stop: _,
             // The host's service manager has it.
@@ -339,18 +340,27 @@ impl Node {
             needs.wishes.retain(|cap, _| !old.contains_key(cap));
         }
         let identity = before.map(|before| &before.identity);
+        let has = Granted {
+            caps: self.platform.offer.grant(&needs),
+            unknown: needs.unknown.into_keys().collect(),
+        };
+        let agent = before.map_or_else(
+            || self.agent_for(&spec, &origins, &has),
+            |before| before.agent,
+        );
         let seed = before.and_then(|before| before.seed);
+        // Without either there is no seed, because a system that has run elsewhere may take one for a
+        // reason to set itself up anew.
+        let is_set_up = spec.cloud_init.is_some() || agent == AgentSetup::OnSeed;
         Ok(Definition {
             generation: before.map_or(Generation(1), |before| before.generation),
             launch: before.map_or(Generation(1), |before| before.launch),
             identity: mint(identity, &spec, &mut rand::rng()),
-            has: Granted {
-                caps: self.platform.offer.grant(&needs),
-                unknown: needs.unknown.into_keys().collect(),
-            },
+            has,
             nvram: before.map_or_else(|| self.new_volume(), |before| before.nvram),
             nvram_from: before.and_then(|before| before.nvram_from),
-            seed: (spec.cloud_init.as_ref()).map(|_| seed.unwrap_or_else(|| self.new_volume())),
+            seed: is_set_up.then(|| seed.unwrap_or_else(|| self.new_volume())),
+            agent,
             disks,
             forwards: before.map_or_else(Vec::new, |before| before.forwards.clone()),
             pins,
@@ -361,6 +371,25 @@ impl Node {
             spec,
             origins,
         })
+    }
+
+    /// What this node does about the guest agent of a new VM.
+    fn agent_for(&self, spec: &CompleteSpec, origins: &Origins, has: &Granted) -> AgentSetup {
+        let is_default = origins.contains_key("agent.install");
+        if !spec.installs_agent() {
+            AgentSetup::Off
+        } else if spec.cloud_init.is_none() && !spec.has_system() {
+            AgentSetup::NoSystem
+        } else if !has.caps.contains(&Cap::VsockChannel) {
+            AgentSetup::NoChannel
+        } else if self.platform.guest_agent.is_none() {
+            AgentSetup::NoPackages
+        } else if spec.cloud_init.is_none() && spec.has_old_system() && is_default {
+            // cloud-init would give it new host keys, and write over its settings of the network.
+            AgentSetup::OldSystem
+        } else {
+            AgentSetup::OnSeed
+        }
     }
 
     /// What the VM needs and this host does not have.
@@ -423,12 +452,15 @@ impl Node {
     }
 
     async fn seed(&self, row: &VmRow) -> Result<Option<VolumeOp>, Problem> {
-        let (Some(id), Some(cloud_init)) = (row.definition.seed, &row.spec().cloud_init) else {
+        let Some(id) = row.definition.seed else {
             return Ok(None);
         };
+        let cloud_init = row.spec().cloud_init.clone().unwrap_or_default();
+        let agent = self.platform.guest_agent.as_deref();
+        let agent = agent.filter(|_| row.definition.agent == AgentSetup::OnSeed);
         let storage = self.deps.late.storage()?;
         let iso = storage
-            .build_seed(&metadata(row, row.spec()), cloud_init, None)
+            .build_seed(&metadata(row, row.spec()), &cloud_init, agent)
             .await?;
         Ok(Some(VolumeOp::WriteSeed {
             id,

@@ -31,6 +31,7 @@ pub use resolved::{
 pub use validate::{FieldError, Issues, MAX_TTL_SECONDS, code, spec_hash, validate};
 use validate::{MIN_MEMORY, canonical_json};
 pub use vm::{
-    AutostartSpec, CloudInitSpec, CpuSpec, DiskSource, DiskSpec, FirmwareKind, FirmwareSpec,
-    ImageRef, MemorySpec, NicSpec, PortForward, RunStrategy, StopSpec, VmPhase, VmSpec,
+    AgentSpec, AutostartSpec, CloudInitSpec, CpuSpec, DiskSource, DiskSpec, FirmwareKind,
+    FirmwareSpec, ImageRef, MemorySpec, NicSpec, PortForward, RunStrategy, StopSpec, VmPhase,
+    VmSpec,
 };

@@ -102,6 +102,7 @@ pub struct Definition {
     /// The volume that the NVRAM of a clone was copied from.
     pub nvram_from: Option<VolumeId>,
     pub seed: Option<VolumeId>,
+    pub agent: AgentSetup,
     pub disks: BTreeMap<Name, DiskRow>,
     /// Where the forwards of the spec listen, in its order.
     pub forwards: Vec<SocketAddrV4>,
@@ -115,6 +116,25 @@ pub struct Definition {
     pub runtime: RuntimeId,
     /// Whether the host has it for sure.
     pub applied: bool,
+}
+
+/// What was done about the guest agent when the VM was made. That is never made up for, because
+/// cloud-init sets a guest up again that finds its disk later.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum AgentSetup {
+    /// It is on the seed, and the guest installs it from there.
+    OnSeed,
+    /// Nobody wanted it.
+    Off,
+    /// There may be only an installer to boot from, and that gets no seed that nobody asked for.
+    NoSystem,
+    /// The system may have run before, and nobody asked for it to be set up as a new one.
+    OldSystem,
+    /// The backend has no way to talk to it.
+    NoChannel,
+    /// This node had none to give.
+    NoPackages,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -231,7 +251,7 @@ impl Definition {
 impl Record for VmRow {
     const KIND: &'static str = "vm";
     // A new capability does not raise it: an earlier release keeps what it does not know.
-    const SCHEMA: u16 = 7;
+    const SCHEMA: u16 = 8;
 
     fn key(&self) -> String {
         self.id.to_string()
@@ -484,7 +504,7 @@ pub struct OperationRow {
 impl Record for OperationRow {
     const KIND: &'static str = "operation";
     // It goes up with the one of a VM whenever a definition has another form.
-    const SCHEMA: u16 = 6;
+    const SCHEMA: u16 = 7;
 
     fn key(&self) -> String {
         self.operation.id.to_string()

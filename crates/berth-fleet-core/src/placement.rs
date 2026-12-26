@@ -776,7 +776,7 @@ mod tests {
         let wishless = without(&[Cap::VmGenId]);
         assert_eq!(decide(vec![poor.clone()]).chosen, []);
         let decision = decide(vec![poorer.clone(), wishless.clone(), poor.clone()]);
-        assert_eq!(decision.chosen[0].wishes, 666);
+        assert_eq!(decision.chosen[0].wishes, 750);
         let decision = decide(vec![wishless, testing::offer()]);
         assert_eq!(decision.chosen[0].wishes, 1000);
         // One that cannot run any VM says nothing about this one.
@@ -844,9 +844,9 @@ mod tests {
         // Half of the vCPUs and of the memory are left, and 80 of 100 GiB of disk.
         assert_eq!((balanced.headroom, balanced.cached), (500, 0));
         assert_eq!((balanced.near, balanced.history), (750, 500));
-        // Two of three.
-        assert_eq!(balanced.wishes, 666);
-        let total = 40 * 500 + 20 * 750 + 10 * 500 + 10 * 666;
+        // Three of four.
+        assert_eq!(balanced.wishes, 750);
+        let total = 40 * 500 + 20 * 750 + 10 * 500 + 10 * 750;
         assert_eq!(balanced.total, total / 110);
         attic.facts.as_mut().unwrap().free = capacity(8, 6144, 90);
         let spec = placement(json!({ "prefer": { "strategy": "pack" } }));

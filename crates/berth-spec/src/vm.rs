@@ -2,7 +2,8 @@ use std::{collections::BTreeMap, fmt, net::Ipv4Addr, str::FromStr};
 
 use berth_auth::DelegateSpec;
 use berth_types::{
-    Arch, GiB, Mac, MiB, Name, NetworkName, OnExpire, ParseError, Protocol, Reach, Sha256,
+    AgentInstall, Arch, GiB, Mac, MiB, Name, NetworkName, OnExpire, ParseError, Protocol, Reach,
+    Sha256,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -26,6 +27,7 @@ pub struct VmSpec {
     pub nics: Option<BTreeMap<Name, NicSpec>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cloud_init: Option<CloudInitSpec>,
+    pub agent: AgentSpec,
     /// `rerunOnFailure` when absent.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub run_strategy: Option<RunStrategy>,
@@ -90,6 +92,37 @@ impl VmSpec {
             DiskSource::Image(ImageRef::Name(name)) => Some(name),
             _ => None,
         })
+    }
+
+    /// Whether the VM boots from a system that is there, and not from an installer. Some installers
+    /// begin by themselves when they find data for cloud-init, and nobody has said that yet.
+    pub fn has_system(&self) -> bool {
+        self.system().is_some()
+    }
+
+    /// Whether that system may have run before the VM was made.
+    pub fn has_old_system(&self) -> bool {
+        matches!(self.system(), Some(DiskSource::Volume(_)))
+    }
+
+    fn system(&self) -> Option<&DiskSource> {
+        let has_order = self.disks.values().any(|disk| disk.boot_order.is_some());
+        let mut boots: Vec<_> = (self.disks.iter())
+            .filter(|(_, disk)| disk.boot_order.is_some() == has_order)
+            .collect();
+        boots.sort_by_key(|(name, disk)| (disk.boot_order, **name != Name::root_disk()));
+        let ((_, first), rest) = boots.split_first()?;
+        let mut others = rest.iter().map(|(_, disk)| &disk.source);
+        let is_image = |source: &DiskSource| matches!(source, DiskSource::Image(_));
+        let is_there = match first.source {
+            _ if first.read_only => false,
+            DiskSource::Blank => false,
+            // Whoever wants to boot from another disk after that one is about to fill it.
+            DiskSource::Image(_) => !has_order || others.all(is_image),
+            // Nobody knows whether the volume is empty, and then the image is next.
+            DiskSource::Volume(_) => !others.any(is_image),
+        };
+        is_there.then_some(&first.source)
     }
 
     /// Every port forward of every network interface.
@@ -285,6 +318,18 @@ pub struct CloudInitSpec {
     pub user_data: Option<String>,
 }
 
+/// The program that runs commands in the guest for the host, and shuts it down in order.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields, default)]
+pub struct AgentSpec {
+    /// Whether berth installs it when the guest boots first. A guest that cannot take it works
+    /// without. Counts only for a new VM. `on` when absent, except for a VM that boots from a volume
+    /// and has no `cloudInit`: that system may have run before, and is set up as a new one only if
+    /// this says `on`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub install: Option<AgentInstall>,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum RunStrategy {
@@ -383,6 +428,57 @@ mod tests {
         let cloud_init = clone.cloud_init.unwrap();
         assert_eq!(cloud_init.hostname, None);
         assert_eq!(cloud_init.user, spec.cloud_init.unwrap().user);
+    }
+
+    #[test]
+    fn an_installer_is_told_from_a_system() {
+        let blank = json!({ "source": "blank" });
+        let image = json!({ "source": { "image": "debian13" } });
+        let volume = json!({ "source": { "volume": "old" } });
+        let cd = json!({ "source": { "image": "installer" }, "readOnly": true });
+        let order = |disk: &serde_json::Value, order: u8| {
+            let mut disk = disk.clone();
+            disk["bootOrder"] = order.into();
+            disk
+        };
+        for (disks, expected) in [
+            (json!({}), false),
+            (json!({ "root": blank }), false),
+            (json!({ "root": blank, "cd": cd }), false),
+            (json!({ "root": blank, "cd": image }), false),
+            (json!({ "root": volume, "cd": image }), false),
+            (
+                json!({ "root": order(&blank, 2), "cd": order(&image, 1) }),
+                false,
+            ),
+            (
+                json!({ "root": order(&blank, 1), "cd": order(&image, 2) }),
+                false,
+            ),
+            (
+                json!({ "root": order(&volume, 2), "cd": order(&image, 1) }),
+                false,
+            ),
+            (json!({ "root": blank, "cd": order(&cd, 1) }), false),
+            (json!({ "root": image }), true),
+            (json!({ "root": volume }), true),
+            (json!({ "a": image, "root": image, "z": blank }), true),
+            (json!({ "root": volume, "data": volume }), true),
+            (json!({ "root": blank, "system": order(&volume, 1) }), true),
+            (json!({ "root": order(&image, 1), "data": blank }), true),
+            (
+                json!({ "root": order(&image, 1), "old": order(&image, 2) }),
+                true,
+            ),
+        ] {
+            let spec = json!({ "disks": disks });
+            let spec: VmSpec = serde_json::from_value(spec.clone()).unwrap();
+            assert_eq!(spec.has_system(), expected, "{disks}");
+            let is_volume = ["root", "system"]
+                .iter()
+                .any(|name| disks[name]["source"].get("volume").is_some());
+            assert_eq!(spec.has_old_system(), expected && is_volume, "{disks}");
+        }
     }
 
     #[test]

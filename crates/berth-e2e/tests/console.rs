@@ -223,6 +223,8 @@ impl Guest {
             // Without a network the guest waits minutes for one.
             "nics": { "lan": {} },
             "cloudInit": { "userData": user_data() },
+            // Its ports are for the program in the user data.
+            "agent": { "install": "off" },
             "protected": false,
         }))
         .unwrap();

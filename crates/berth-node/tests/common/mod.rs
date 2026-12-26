@@ -109,6 +109,7 @@ pub struct TestHost {
     /// Which VMs start with the host, for a host on which they can: the units of a user, which it
     /// has otherwise, do not survive a reboot.
     autostarts: Mutex<Option<BTreeMap<VmId, Autostart>>>,
+    guest_agent: Mutex<Option<String>>,
     /// Guests do not shut down when they are asked.
     pub deaf: AtomicBool,
 }
@@ -185,6 +186,11 @@ impl TestHost {
                 None => autostarts.remove(&vm),
             };
         }
+    }
+
+    /// The next berthd has the guest agent and can install it.
+    pub fn has_guest_agent(&self) {
+        *self.guest_agent.lock().unwrap() = Some("/agent".into());
     }
 
     /// The next berthd belongs to another version of berth.
@@ -291,6 +297,7 @@ impl HostEffects for TestHost {
         let mut reply = self.fake.call(request).await?;
         if let HostReply::Facts(facts) = &mut reply {
             facts.runtime = self.update.lock().unwrap().unwrap_or(facts.runtime);
+            facts.guest_agent = self.guest_agent.lock().unwrap().clone();
             for cap in self.lacks.lock().unwrap().iter() {
                 facts.kernel.push_str(&format!(" without={cap}"));
             }
@@ -349,6 +356,7 @@ impl World {
             update: Mutex::default(),
             lacks: Mutex::default(),
             autostarts: Mutex::default(),
+            guest_agent: Mutex::default(),
             deaf: AtomicBool::new(false),
         });
         let key = Arc::new(SoftwareKey::generate(&mut rand::rng()));
@@ -804,7 +812,7 @@ struct RawVm(Value);
 
 impl Record for RawVm {
     const KIND: &'static str = "vm";
-    const SCHEMA: u16 = 7;
+    const SCHEMA: u16 = 8;
 
     fn key(&self) -> String {
         self.0["id"].as_str().unwrap().to_owned()
@@ -817,7 +825,7 @@ struct RawOperation(Value);
 
 impl Record for RawOperation {
     const KIND: &'static str = "operation";
-    const SCHEMA: u16 = 6;
+    const SCHEMA: u16 = 7;
 
     fn key(&self) -> String {
         self.0["operation"]["id"].as_str().unwrap().to_owned()
@@ -1090,9 +1098,9 @@ impl StorageService for Storage {
         &self,
         metadata: &GuestMetadata,
         _cloud_init: &CloudInitSpec,
-        _agent: Option<&Path>,
+        agent: Option<&Path>,
     ) -> Result<Vec<u8>, Problem> {
-        Ok(serde_json::to_vec(metadata).unwrap())
+        Ok(serde_json::to_vec(&json!({ "metadata": metadata, "agent": agent })).unwrap())
     }
 }
 

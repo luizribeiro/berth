@@ -6,9 +6,9 @@ use berth_caps::{Cap, Needs, Rejection};
 use berth_types::{Arch, DeviceSlot, MiB, Name, Reach};
 
 use crate::{
-    CompleteSpec, CpuModel, CpuSpec, DiskSource, DiskSpec, FieldError, FirmwareKind, FirmwareSpec,
-    MemorySpec, NicSpec, PlacementPrefer, PlacementRequire, PlacementSpec, ResolvedDisk,
-    ResolvedNic, ResolvedVmSpec, RunStrategy, StopSpec, VmSpec,
+    AgentSpec, CompleteSpec, CpuModel, CpuSpec, DiskSource, DiskSpec, FieldError, FirmwareKind,
+    FirmwareSpec, MemorySpec, NicSpec, PlacementPrefer, PlacementRequire, PlacementSpec,
+    ResolvedDisk, ResolvedNic, ResolvedVmSpec, RunStrategy, StopSpec, VmSpec,
 };
 
 /// Every pattern here names all fields, so that a new one does not compile before somebody has
@@ -35,6 +35,7 @@ impl CompleteSpec {
             nics: _,
             // A disk like any other to the backend.
             cloud_init: _,
+            agent: AgentSpec { install: _ },
             run_strategy: _,
             // Without a power button, whoever stops the VM is asked to force it.
             stop: StopSpec {
@@ -118,6 +119,10 @@ impl CompleteSpec {
         }
         if delegate.is_some() {
             needs.ask(Cap::VsockChannel, "delegate");
+        }
+        if self.installs_agent() {
+            // Without it nobody hears the agent, and the VM works as one that has none.
+            needs.wish(Cap::VsockChannel, "agent.install");
         }
         for key in capabilities {
             needs.ask_key(key, "placement.require.capabilities");
@@ -395,6 +400,15 @@ mod tests {
             let needs = needs(spec);
             assert_eq!(needs.caps[&asked], "cpu.nested");
             assert!(!needs.caps.contains_key(&other) && !needs.wishes.contains_key(&other));
+        }
+    }
+
+    #[test]
+    fn only_a_vm_that_is_to_get_the_agent_wishes_for_a_way_to_it() {
+        for (install, is_wished) in [("on", true), ("off", false)] {
+            let needs = needs(json!({ "agent": { "install": install } }));
+            assert_eq!(needs.wishes.contains_key(&Cap::VsockChannel), is_wished);
+            assert!(!needs.caps.contains_key(&Cap::VsockChannel));
         }
     }
 

@@ -7,22 +7,22 @@ use std::{
 };
 
 use berth_types::{
-    Autostart, CutBy, FieldOrigin, GiB, MiB, Name, OnExpire, Origins, Reach, SettingLimits,
-    SettingOrigin, StopDefaults, VmDefaults, VmLimits,
+    AgentDefaults, AgentInstall, Autostart, CutBy, FieldOrigin, GiB, MiB, Name, OnExpire, Origins,
+    Reach, SettingLimits, SettingOrigin, StopDefaults, VmDefaults, VmLimits,
 };
 use serde::{Deserialize, Deserializer, Serialize, de::Error as _};
 use serde_json::Value;
 
 use crate::{
-    AutostartSpec, CpuModel, CpuSpec, FieldError, MemorySpec, NicSpec, PlacementSpec, RunStrategy,
-    StopSpec, VmSize, VmSpec, code, grown_over_limit, merge, strictest, validate,
+    AgentSpec, AutostartSpec, CpuModel, CpuSpec, FieldError, MemorySpec, NicSpec, PlacementSpec,
+    RunStrategy, StopSpec, VmSize, VmSpec, code, grown_over_limit, merge, strictest, validate,
 };
 
 /// What a VM gets if nobody says anything.
 pub mod built_in {
     use std::collections::BTreeMap;
 
-    use berth_types::{MiB, Name, OnExpire, Reach};
+    use berth_types::{AgentInstall, MiB, Name, OnExpire, Reach};
 
     use super::Asker;
     use crate::{CpuModel, NicSpec, RunStrategy};
@@ -31,6 +31,7 @@ pub mod built_in {
     pub const CPU_MODEL: CpuModel = CpuModel::Host;
     pub const NESTED: bool = false;
     pub const MEMORY: MiB = MiB(2048);
+    pub const AGENT_INSTALL: AgentInstall = AgentInstall::On;
     pub const RUN_STRATEGY: RunStrategy = RunStrategy::RerunOnFailure;
     pub const GRACEFUL_TIMEOUT_SECONDS: u32 = 90;
     pub const AUTOSTART: bool = false;
@@ -182,6 +183,11 @@ impl CompleteSpec {
         self.0.nics.as_ref().unwrap_or(NONE)
     }
 
+    /// Whether berth puts its agent into the guest, if the guest can take it.
+    pub fn installs_agent(&self) -> bool {
+        self.0.agent.install.unwrap_or(built_in::AGENT_INSTALL) == AgentInstall::On
+    }
+
     pub fn run_strategy(&self) -> RunStrategy {
         self.0.run_strategy.unwrap_or(built_in::RUN_STRATEGY)
     }
@@ -259,6 +265,7 @@ impl<'a> Level<'a> {
         },
     };
     const NO_DEFAULTS: &'static VmDefaults = &VmDefaults {
+        agent: AgentDefaults { install: None },
         stop: StopDefaults {
             graceful_timeout_seconds: None,
         },
@@ -331,7 +338,8 @@ fn within_limits(
 ///
 /// What the VM has from a default stays as it is until somebody chooses another value, even if the
 /// default has changed: a change says nothing about what it leaves out or repeats. A choice that is
-/// taken back, because the new spec lacks it or a patch has `null` for it, gives today's default.
+/// taken back, because the new spec lacks it or a patch has `null` for it, gives today's default. What
+/// counts only when a VM is made stays as it is then as well.
 ///
 /// Nothing may grow beyond a limit. What the VM has already is no reason to refuse a change. Its
 /// disks are not compared here, because only its node knows how large they are.
@@ -525,6 +533,7 @@ pub(crate) fn each_field<E: EachField>(each: &mut E) -> ControlFlow<E::Break> {
     each.field(path::NESTED, |spec| &mut spec.cpu.nested)?;
     each.field(path::MEMORY, |spec| &mut spec.memory.mib)?;
     each.field(path::NICS, |spec| &mut spec.nics)?;
+    each.field(path::AGENT_INSTALL, |spec| &mut spec.agent.install)?;
     each.field(path::RUN_STRATEGY, |spec| &mut spec.run_strategy)?;
     each.field(path::GRACEFUL, |spec| {
         &mut spec.stop.graceful_timeout_seconds
@@ -547,6 +556,7 @@ pub mod path {
     pub const NESTED: &str = "cpu.nested";
     pub const MEMORY: &str = "memory.mib";
     pub const NICS: &str = "nics";
+    pub const AGENT_INSTALL: &str = "agent.install";
     pub const RUN_STRATEGY: &str = "runStrategy";
     pub const GRACEFUL: &str = "stop.gracefulTimeoutSeconds";
     pub const AUTOSTART: &str = "autostart.enabled";
@@ -599,10 +609,14 @@ impl Keep<'_> {
     /// Puts back the value that the VM has, unless the change says another one.
     fn keep<T: Clone + PartialEq>(&mut self, path: &str, pick: Pick<T>) {
         if self.is_left_alone(path, pick) {
-            pick(&mut self.asked).clone_from(pick(&mut self.stored));
-            let origin = self.origins.get(path);
-            (self.kept).extend(origin.map(|origin| (path.to_owned(), *origin)));
+            self.put_back(path, pick);
         }
+    }
+
+    fn put_back<T: Clone>(&mut self, path: &str, pick: Pick<T>) {
+        pick(&mut self.asked).clone_from(pick(&mut self.stored));
+        let origin = self.origins.get(path);
+        (self.kept).extend(origin.map(|origin| (path.to_owned(), *origin)));
     }
 
     /// Whether the change says nothing about the field.
@@ -661,7 +675,10 @@ impl EachField for Keep<'_> {
         path: &'static str,
         pick: Pick<T>,
     ) -> ControlFlow<std::convert::Infallible> {
-        if self.origins.contains_key(path) {
+        // Counts only when a VM is made, so today's default says nothing about this one.
+        if path == path::AGENT_INSTALL && pick(&mut self.asked).is_none() {
+            self.put_back(path, pick);
+        } else if self.origins.contains_key(path) {
             self.keep(path, pick);
         }
         ControlFlow::Continue(())
@@ -776,6 +793,7 @@ pub(crate) fn fill(
         },
         memory: MemorySpec { mib },
         nics,
+        agent: AgentSpec { install },
         run_strategy,
         stop: StopSpec {
             graceful_timeout_seconds: graceful,
@@ -803,6 +821,9 @@ pub(crate) fn fill(
     fill.field(path::NESTED, nested, |_| None, built_in::NESTED);
     fill.limited(path::MEMORY, mib, built_in::MEMORY, |most| most.memory_mib);
     fill.field(path::NICS, nics, |_| None, built_in::nics());
+    let of_level = |defaults: &VmDefaults| defaults.agent.install;
+    let agent = built_in::AGENT_INSTALL;
+    fill.field(path::AGENT_INSTALL, install, of_level, agent);
     let strategy = built_in::RUN_STRATEGY;
     fill.field(path::RUN_STRATEGY, run_strategy, |_| None, strategy);
     fill.field(

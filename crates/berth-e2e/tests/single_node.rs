@@ -272,6 +272,8 @@ async fn boot(node: &Instance, image: &str, extra: Value) -> VmId {
         "disks": { "root": { "source": { "image": image }, "size": 10, "bootOrder": 1 } },
         "nics": { "lan": {} },
         "cloudInit": { "hostname": "web" },
+        // What works without one is tested here, and with the one that the guest image brings.
+        "agent": { "install": "off" },
         "runStrategy": "always",
         "protected": false,
     });

@@ -259,7 +259,7 @@ fn a_default_that_nobody_knows_is_ignored_and_a_limit_is_not() {
         &mut world,
         PolicyKind::Project,
         "lab",
-        &json!({ "defaults": { "agent": "off" } }),
+        &json!({ "defaults": { "weather": "rain" } }),
     );
     assert_eq!(allowed(&world), could);
 
@@ -330,7 +330,7 @@ fn what_is_unknown_about_a_project_names_no_other_one() {
     let mut world = world();
     let limits = json!({ "vm": { "gpus": 1 } });
     let settings = json!({
-        "defaults": { "agent": "off" },
+        "defaults": { "disk": "fast" },
         "projectLimits": { "lab": limits, "web": limits },
     });
     put(&mut world, PolicyKind::Settings, "fleet", &settings);
@@ -344,7 +344,7 @@ fn what_is_unknown_about_a_project_names_no_other_one() {
         about,
         [
             (PolicyKind::Project, "lab"),
-            (PolicyKind::Settings, "defaults.agent"),
+            (PolicyKind::Settings, "defaults.disk"),
             (PolicyKind::Settings, "projectLimits.lab.vm.gpus"),
         ]
     );
@@ -373,7 +373,7 @@ fn an_unknown_limit_of_the_fleet_stops_only_what_it_may_be_about() {
     let lab = |limits: Value| json!({ "projectLimits": { "lab": limits } });
     for (spec, expected) in [
         (
-            json!({ "defaults": { "agent": "off" } }),
+            json!({ "defaults": { "disk": "fast" } }),
             (&nothing, &nothing),
         ),
         (

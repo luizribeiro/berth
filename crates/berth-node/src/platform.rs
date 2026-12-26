@@ -1,5 +1,6 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
+    path::PathBuf,
     process::Stdio,
     time::Duration,
 };
@@ -38,6 +39,8 @@ pub struct Platform {
     /// What VMs can have here. [`Node::check_hardware`] and placement ask it.
     pub offer: Offer,
     pub runtime: RuntimeId,
+    /// The directory with what installs the guest agent, if this runtime has it.
+    pub guest_agent: Option<PathBuf>,
     /// When the host was asked for all this.
     pub since: UnixMillis,
     backend: Box<dyn Launches>,
@@ -220,6 +223,7 @@ impl Platform {
             },
             offer,
             runtime: raw.runtime,
+            guest_agent: raw.guest_agent.map(PathBuf::from),
             since: deps.clock.now(),
             backend,
         })

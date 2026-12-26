@@ -66,6 +66,8 @@ fn hardware(spec: &VmSpec) -> [(&'static str, Value); 7] {
         disks,
         nics,
         cloud_init,
+        // Counts only when the VM is made.
+        agent: _,
         // `berth-vmctl` reads it when the VM stops.
         stop: _,
         // berthd acts on these by itself, whatever the VM was started with.
@@ -168,6 +170,12 @@ fn check_fixed(from: &Definition, to: &CompleteSpec) -> Result<(), Problem> {
     let never = "cannot change after the VM was made";
     fixed("arch".into(), old.arch == to.arch, never);
     fixed("delegate".into(), old.delegate == to.delegate, never);
+    fixed(
+        "agent.install".into(),
+        old.installs_agent() == to.installs_agent(),
+        "counts only when the VM is made; install the package berth-agent in the guest, or remove \
+         it there",
+    );
     for (name, disk) in &to.disks {
         let Some(before) = old.disks.get(name) else {
             continue;
@@ -664,6 +672,7 @@ impl Node {
             nvram: self.new_volume(),
             nvram_from: Some(original.nvram),
             seed: original.seed.map(|_| self.new_volume()),
+            agent: original.agent,
             disks,
             forwards: Vec::new(),
             pins: original.pins.clone(),

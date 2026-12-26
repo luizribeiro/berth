@@ -76,8 +76,24 @@ pub type Origins = BTreeMap<String, FieldOrigin>;
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields, default)]
 pub struct VmDefaults {
+    #[serde(skip_serializing_if = "AgentDefaults::is_empty")]
+    pub agent: AgentDefaults,
     #[serde(skip_serializing_if = "StopDefaults::is_empty")]
     pub stop: StopDefaults,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase", deny_unknown_fields, default)]
+pub struct AgentDefaults {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub install: Option<AgentInstall>,
+}
+
+impl AgentDefaults {
+    fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -139,6 +155,16 @@ impl VmLimits {
 }
 
 crate::keyed_enum!(
+    /// Whether berth puts its agent into a new guest.
+    AgentInstall {
+        /// It does nothing about it. An image may have the agent all the same.
+        Off => "off",
+        /// When the guest boots first, if the guest can take it.
+        On => "on",
+    }
+);
+
+crate::keyed_enum!(
     /// What happens to a VM when its lifetime is over.
     OnExpire {
         /// It stops and keeps its disks.
@@ -190,9 +216,10 @@ mod tests {
     #[test]
     fn a_setting_that_nobody_made_is_not_sent() {
         assert_eq!(serde_json::to_string(&VmDefaults::default()).unwrap(), "{}");
-        let text = r#"{"stop":{"gracefulTimeoutSeconds":600}}"#;
+        let text = r#"{"agent":{"install":"off"},"stop":{"gracefulTimeoutSeconds":600}}"#;
         let set: VmDefaults = serde_json::from_str(text).unwrap();
         assert_eq!(set.stop.graceful_timeout_seconds, Some(600));
+        assert_eq!(set.agent.install, Some(AgentInstall::Off));
         assert_eq!(serde_json::to_string(&set).unwrap(), text);
 
         assert_eq!(
@@ -207,7 +234,8 @@ mod tests {
     #[test]
     fn a_caller_cannot_invent_a_setting() {
         assert!(serde_json::from_str::<VmDefaults>(r#"{"stop":{"cause":"x"}}"#).is_err());
-        assert!(serde_json::from_str::<VmDefaults>(r#"{"agent":{}}"#).is_err());
+        assert!(serde_json::from_str::<VmDefaults>(r#"{"agent":{"user":"x"}}"#).is_err());
+        assert!(serde_json::from_str::<VmDefaults>(r#"{"screen":{}}"#).is_err());
         assert!(serde_json::from_str::<OnExpire>(r#""archive""#).is_err());
         assert!(serde_json::from_str::<SettingLimits>(r#"{"vm":{"gpus":1}}"#).is_err());
     }
