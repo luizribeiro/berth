@@ -15,7 +15,7 @@ use std::{
 
 use berth_api::{NoBody, NoPath, NoQuery, Vm, ops::WHOAMI_GET};
 use berth_client::{Client, ConnectOptions, ContextStore, RequestSigner};
-use berth_e2e::{ClientEnv, Instance, InstanceOptions, bin, fixture};
+use berth_e2e::{ClientEnv, Instance, InstanceOptions, bin, fixture, run};
 use berth_fleet_core::NodeAddr;
 use berth_spec::VmPhase;
 use berth_transport::{BoxIo, Connection, DialError, Dialer, PathInfo, PeerIdentity};
@@ -49,7 +49,7 @@ impl Laptop {
     }
 
     async fn run(&self, args: &[&str]) -> Output {
-        let run = self.command(args).stdin(Stdio::null()).output();
+        let run = run(self.command(&[]), args);
         timeout(Duration::from_secs(300), run)
             .await
             .unwrap()

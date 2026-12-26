@@ -187,7 +187,7 @@ listen.iroh = "192.0.2.10:7845"
 
 Then become the administrator of a new fleet there, and let another node and a
 laptop in. An invite works once, and whoever has it can use it, so treat it like a
-password. `-` reads it from the terminal: paste it and press Ctrl-D.
+password. With `-` in its place, the command asks for it.
 
 ```sh
 berth fleet init            # on the first node

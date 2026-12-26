@@ -746,24 +746,32 @@ async fn a_machine_joins_with_an_invite() {
     node.ok(INIT).await;
     let invite = node.ok(&["fleet", "invite", "node"]).await;
     let invite = invite.trim();
-    let joined = node
-        .json(&["fleet", "join", invite, "--name", "barn"])
-        .await;
+    let join = async |more: &[&str], stdin: &str| {
+        let args = [&["--output", "json", "fleet", "join", "-"], more].concat();
+        node.berth_with(&args, stdin.as_bytes()).await
+    };
+    let output = join(&["--name", "barn"], invite).await;
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(output.status.success(), "{stderr}");
+    let joined: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(joined["id"], home.fleet().id.to_string());
     let sent = json!({ "invite": invite, "name": "barn" });
     assert_eq!(node.last("fleet.join").json(), sent);
-
-    // An invite is a secret, so it does not have to be an argument.
-    let output = node.berth_with(&["fleet", "join", "-"], invite.as_bytes());
-    let output = output.await;
-    let stderr = String::from_utf8(output.stderr).unwrap();
-    assert!(output.status.success(), "{stderr}");
+    assert!(join(&[], invite).await.status.success());
     let sent = json!({ "invite": invite, "name": null });
     assert_eq!(node.last("fleet.join").json(), sent);
 
     let before = node.seen().len();
-    let damaged = ["fleet", "join", "berth-invite-damaged"];
-    node.fails(&damaged, 2).await;
+    let damaged = join(&[], "berth-invite-damaged").await;
+    assert_eq!(damaged.status.code(), Some(2));
+    // Every user of the machine can read the arguments of a process.
+    for command in [&["fleet", "join", invite][..], &["login", invite]] {
+        let refused = node.fails(command, 2).await;
+        assert!(
+            refused.contains("`-`") && !refused.contains(invite),
+            "{refused}"
+        );
+    }
     assert_eq!(node.seen().len(), before);
 }
 

@@ -23,7 +23,7 @@ use crate::{
 
 #[derive(Debug, clap::Args)]
 pub struct Login {
-    /// The invite, or `-` to read it from standard input.
+    /// `-`, which reads an invite from standard input, where nobody else sees it.
     #[arg(conflicts_with = "at")]
     invite: Option<String>,
     /// Log in without an invite, with a key that the fleet has already. This is what

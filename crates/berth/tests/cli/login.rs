@@ -65,7 +65,7 @@ pub async fn listening() -> (Arc<Home>, Node, u16) {
 }
 
 /// A device without a socket of any node.
-fn away() -> Node {
+pub fn away() -> Node {
     Node::start(|_| panic!("a context goes before the socket of this machine"))
 }
 

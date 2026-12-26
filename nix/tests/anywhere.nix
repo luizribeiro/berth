@@ -112,12 +112,12 @@ in
 
     with subtest("another node joins"):
         token = berth(home, "fleet invite node")["token"]
-        worker.succeed(f"berth fleet join {token} --name worker")
+        worker.succeed(f"echo {token} | berth fleet join - --name worker")
         home.wait_until_succeeds("berth --output json node show worker | grep '\"online\": *true'")
 
     with subtest("the laptop logs in without being told what its network is like"):
         token = berth(home, "fleet invite device --user alice")["token"]
-        laptop.succeed(f"berth login {token} --device laptop")
+        laptop.succeed(f"echo {token} | berth login - --device laptop")
         assert "alice" in laptop.succeed("berth whoami")
         # It did try, and nothing got through.
         dropped = laptop.succeed("nft list chain inet only-https out")

@@ -118,7 +118,7 @@ in
           home.succeed("berth image import guest ${import ./lib/guest.nix { inherit pkgs; }}")
           token = berth(home, "fleet", "invite", "device", "--user", "alice")["token"]
           laptop.wait_for_unit("multi-user.target")
-          laptop.succeed(f"berth --relay-only login {token} --device laptop")
+          laptop.succeed(f"echo {token} | berth --relay-only login - --device laptop")
 
       with subtest("each appliance joins with the invite in its seed"):
           for name, machine in appliances.items():

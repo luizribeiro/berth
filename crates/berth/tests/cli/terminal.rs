@@ -17,7 +17,11 @@ use rustix::{
     termios::{LocalModes, Termios, Winsize, tcgetattr, tcsetwinsize},
 };
 
-use crate::server::{Answer, Node, isolated, stream};
+use crate::{
+    fleet::INIT,
+    login::{away, listening},
+    server::{Answer, Node, isolated, stream},
+};
 
 const PATIENCE: Duration = Duration::from_secs(10);
 
@@ -317,4 +321,20 @@ async fn a_command_in_a_terminal_hears_of_its_size() {
     terminal.signal(Signal::WINCH);
     assert_eq!(terminal.wait(), Some(90));
     assert!(terminal.is_as_before());
+}
+
+/// Whoever pastes a line expects it to be taken with Enter, and to be told what the program waits for.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_invite_is_one_line_at_a_terminal() {
+    let (_home, node, _) = listening().await;
+    node.ok(INIT).await;
+    let invite = ["fleet", "invite", "device", "--user", "ana"];
+    let token = node.ok(&invite).await;
+    let tablet = away();
+    let mut terminal = Terminal::start(&tablet, &["login", "-", "--device", "tablet"]);
+    terminal.expect("Paste the invite and press Enter: ");
+    terminal.type_in(token.trim().as_bytes());
+    terminal.type_in(b"\n");
+    assert_eq!(terminal.wait(), Some(0));
+    tablet.ok(&["--context", "home", "fleet", "status"]).await;
 }

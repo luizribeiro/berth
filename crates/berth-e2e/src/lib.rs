@@ -7,7 +7,7 @@ mod fleet;
 mod guests;
 mod instance;
 
-pub use client_env::ClientEnv;
+pub use client_env::{ClientEnv, run};
 pub use env::{bin, bundle, fixture};
 pub use fleet::Member;
 pub use guests::BOOT_ID;

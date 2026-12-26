@@ -7,6 +7,8 @@ mod init;
 mod invite;
 mod revoke;
 
+use std::io::{self, BufRead as _, IsTerminal as _, Read as _};
+
 use berth_api::{
     AppendChange, Fleet, JoinFleet, ListQuery, NamePath, NoBody, NoPath, NoQuery, NoStatus,
     ProblemCode, PutRequest, Relay, RelaySpec, RosterHead, UnreachableNode, ops,
@@ -41,7 +43,7 @@ pub enum Command {
     Invite(invite::Command),
     /// Move this node into the fleet that made the invite.
     Join {
-        /// The invite, or `-` to read it from standard input.
+        /// `-`, which reads the invite from standard input, where nobody else sees it.
         invite: String,
         /// The name of the node in the fleet.
         #[arg(long)]
@@ -169,16 +171,24 @@ fn print(app: &App, fleet: &Fleet) -> anyhow::Result<()> {
     output::fields(&lines)
 }
 
-/// Reads an invite without showing it to whoever lists processes.
-pub fn read_invite(text: &str) -> anyhow::Result<InviteToken> {
+/// Reads an invite from standard input. Every user of the machine can read an argument.
+pub fn read_invite(argument: &str) -> anyhow::Result<InviteToken> {
     const MAX: u64 = 64 << 10;
-    let read;
-    let text = if text == "-" {
-        read = zeroize::Zeroizing::new(parse::read("-".as_ref(), MAX)?);
-        &read
+    if argument != "-" {
+        return Err(usage(
+            "whoever lists the processes of this machine can read an argument, so give `-` in place \
+             of the invite, and paste it when the command waits for it",
+        ));
+    }
+    let stdin = io::stdin();
+    let text = zeroize::Zeroizing::new(if stdin.is_terminal() {
+        eprint!("Paste the invite and press Enter: ");
+        let mut line = String::new();
+        stdin.lock().take(MAX).read_line(&mut line)?;
+        line
     } else {
-        text
-    };
+        parse::read("-".as_ref(), MAX)?
+    });
     text.parse()
         .map_err(|error| usage(format!("the invite cannot be read: {error}")))
 }

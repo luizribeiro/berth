@@ -1,7 +1,11 @@
-use std::{path::Path, process::Output};
+use std::{
+    path::Path,
+    process::{Output, Stdio},
+};
 
+use berth_fleet_core::InviteToken;
 use tempfile::TempDir;
-use tokio::process::Command;
+use tokio::{io::AsyncWriteExt as _, process::Command};
 
 use crate::bin;
 
@@ -33,12 +37,32 @@ pub(crate) async fn berth(
     env: &[(&str, &std::ffi::OsStr)],
     args: &[&str],
 ) -> std::io::Result<Output> {
-    Command::new(bin("berth"))
-        .args(args)
+    let mut command = Command::new(bin("berth"));
+    command
         .env_clear()
         .env("HOME", home)
         .envs(env.iter().copied())
-        .kill_on_drop(true)
-        .output()
-        .await
+        .kill_on_drop(true);
+    run(command, args).await
+}
+
+/// Runs `berth` with these arguments. It takes an invite only on its standard input, so one among
+/// them goes there.
+pub async fn run(mut command: Command, args: &[&str]) -> std::io::Result<Output> {
+    let is_invite = |arg: &&str| arg.starts_with(InviteToken::PREFIX);
+    let invite = args.iter().copied().find(is_invite).unwrap_or_default();
+    let args = args
+        .iter()
+        .map(|arg| if is_invite(arg) { "-" } else { *arg });
+    let mut child = command
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    if let Some(mut stdin) = child.stdin.take() {
+        // A program that ends early does not read it.
+        let _ = stdin.write_all(invite.as_bytes()).await;
+    }
+    child.wait_with_output().await
 }
