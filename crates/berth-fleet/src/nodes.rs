@@ -1,6 +1,6 @@
 //! Nodes, their settings and the relays, as objects of the API.
 
-use std::{collections::BTreeSet, path::Path, sync::Arc};
+use std::{collections::BTreeSet, sync::Arc};
 
 use berth_api::{
     Applied, Isolation, Kind, Metadata, NoStatus, Node, NodeSettings, NodeSettingsObject, NodeSpec,
@@ -14,11 +14,9 @@ use berth_service::{About, WriteOptions};
 use berth_store::Expect;
 use berth_transport::PathInfo;
 use berth_types::{Generation, Labels, Name, NodeId, Reach};
-use tokio::task::spawn_blocking;
 
 use crate::{
     FleetNode,
-    appliance::{STATUS_FILE, read_status},
     errors::internal,
     genesis::host_facts,
     history::Written,
@@ -163,13 +161,9 @@ impl FleetNode {
         let me = self.deps.node.id;
         let host = host_facts(&self.deps).await?;
         let facts = self.own_facts().await?;
-        let (isolation, os) = match self.deps.host.mode() {
-            HostMode::System => {
-                let os = spawn_blocking(|| read_status(Path::new(STATUS_FILE)));
-                let os = os.await.map_err(|error| internal(error.to_string()))?;
-                (Isolation::PerVmUid, os)
-            }
-            HostMode::User => (Isolation::User, None),
+        let isolation = match self.deps.host.mode() {
+            HostMode::System => Isolation::PerVmUid,
+            HostMode::User => Isolation::User,
         };
         Ok(NodeStatus {
             id: me,
@@ -187,7 +181,7 @@ impl FleetNode {
             isolation,
             outdated: live.outdated,
             host_config: Some(self.deps.config.view()),
-            os,
+            os: self.system_status().await?,
             problem: None,
             path: Some("local".to_owned()),
             last_seen: Some(self.deps.clock.now()),
@@ -415,7 +409,7 @@ impl FleetNode {
         }
     }
 
-    fn check_is_me(&self, permit: &Permit) -> Result<(), Problem> {
+    pub(crate) fn check_is_me(&self, permit: &Permit) -> Result<(), Problem> {
         let node = permit.node_id()?;
         if node != self.deps.node.id {
             let detail = "a node keeps its settings itself";

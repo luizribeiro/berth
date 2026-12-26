@@ -1,6 +1,6 @@
 use berth_api::{
     Applied, DeleteQuery, List, ListQuery, NoBody, NoPath, NoQuery, Node, NodePath, NodeSettings,
-    NodeSettingsObject, NodeSpec, Problem, ProjectQuery, PutQuery, PutRequest, ops,
+    NodeSettingsObject, NodeSpec, Problem, ProjectQuery, PutQuery, PutRequest, SystemAction, ops,
 };
 use berth_auth::Target;
 use berth_privd_proto::HostMode;
@@ -18,6 +18,7 @@ pub fn add(routes: &mut Routes) {
     routes.add(&ops::NODE_DELETE, delete);
     routes.add(&ops::NODE_SETTINGS_GET, settings);
     routes.add(&ops::NODE_SETTINGS_PUT, put_settings);
+    routes.add(&ops::NODE_SYSTEM, system);
 }
 
 async fn list(call: Call, _: NoPath, query: ListQuery, _: NoBody) -> Result<List<Node>, Problem> {
@@ -113,4 +114,16 @@ async fn put_settings(
     let options = call.put_options(&query)?;
     let fleet = call.deps().late.fleet()?;
     fleet.put_settings(&permit, settings, options).await
+}
+
+async fn system(
+    call: Call,
+    _: NodePath,
+    _: NoQuery,
+    action: SystemAction,
+) -> Result<NoBody, Problem> {
+    let permit = call.permit_found().await?;
+    let fleet = call.deps().late.fleet()?;
+    fleet.change_system(&permit, action).await?;
+    Ok(NoBody)
 }

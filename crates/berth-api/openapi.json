@@ -3730,7 +3730,32 @@
           "imageVersion": {
             "type": "string"
           },
+          "lastChange": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SystemChange"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "What became of the last update or rollback."
+          },
+          "otherVersion": {
+            "default": null,
+            "description": "What a rollback would start.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "rootReadOnly": {
+            "type": "boolean"
+          },
+          "trial": {
+            "default": false,
+            "description": "Started for the first time. Unless it gets well, the other version runs again.",
             "type": "boolean"
           },
           "verity": {
@@ -6008,6 +6033,79 @@
             "type": "object"
           }
         ]
+      },
+      "SystemAction": {
+        "description": "Restarts the node, and with it every VM that runs there.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "Installs a system beside the one that runs, and starts it.",
+            "properties": {
+              "update": {
+                "additionalProperties": false,
+                "properties": {
+                  "image": {
+                    "$ref": "#/components/schemas/Name",
+                    "description": "An image that this node or another one has."
+                  },
+                  "release": {
+                    "description": "What an authority of the fleet signed about it. The node checks that itself, whoever\nasks.",
+                    "type": "string"
+                  },
+                  "sha256": {
+                    "$ref": "#/components/schemas/Sha256"
+                  }
+                },
+                "required": [
+                  "image",
+                  "sha256",
+                  "release"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "update"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Starts the system that ran before.",
+            "properties": {
+              "rollback": {
+                "additionalProperties": false,
+                "type": "object"
+              }
+            },
+            "required": [
+              "rollback"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "SystemChange": {
+        "properties": {
+          "at": {
+            "$ref": "#/components/schemas/UnixMillis"
+          },
+          "message": {
+            "type": "string"
+          },
+          "succeeded": {
+            "description": "Whether the node runs what was asked for. Absent as long as that is open.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "at",
+          "message"
+        ],
+        "type": "object"
       },
       "SystemTask": {
         "oneOf": [
@@ -11599,6 +11697,56 @@
         "x-berth-uses": [
           "node.read"
         ]
+      }
+    },
+    "/v1/nodes/{node}/system": {
+      "post": {
+        "operationId": "node.system",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "node",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/NodeRef"
+            }
+          },
+          {
+            "description": "Whoever manages the object, such as `nix`",
+            "in": "header",
+            "name": "berth-manager",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SystemAction"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Done"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "summary": "Begin to update or roll back the system of a node that runs berth's own",
+        "tags": [
+          "node"
+        ],
+        "x-berth-auth": "principal",
+        "x-berth-guest": "never",
+        "x-berth-privilege": "node.modify",
+        "x-berth-runs-on": "host",
+        "x-berth-target": "node"
       }
     },
     "/v1/openapi.json": {

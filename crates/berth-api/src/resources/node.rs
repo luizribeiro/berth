@@ -6,7 +6,7 @@ use std::{
 use berth_auth::lenient;
 use berth_caps::{CpuLabel, Offer};
 use berth_fleet_core::Capacity;
-use berth_types::{Arch, GiB, MiB, Name, NodeId, Reach, UnixMillis};
+use berth_types::{Arch, GiB, MiB, Name, NodeId, Reach, Sha256, UnixMillis};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -94,6 +94,45 @@ pub struct OsStatus {
     pub boot_id: String,
     pub verity: Verity,
     pub root_read_only: bool,
+    /// Started for the first time. Unless it gets well, the other version runs again.
+    #[serde(default)]
+    pub trial: bool,
+    /// What a rollback would start.
+    #[serde(default)]
+    pub other_version: Option<String>,
+    /// What became of the last update or rollback.
+    #[serde(default)]
+    pub last_change: Option<SystemChange>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SystemChange {
+    pub at: UnixMillis,
+    /// Whether the node runs what was asked for. Absent as long as that is open.
+    pub succeeded: Option<bool>,
+    pub message: String,
+}
+
+/// Restarts the node, and with it every VM that runs there.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub enum SystemAction {
+    /// Installs a system beside the one that runs, and starts it.
+    Update {
+        /// An image that this node or another one has.
+        image: Name,
+        sha256: Sha256,
+        /// What an authority of the fleet signed about it. The node checks that itself, whoever
+        /// asks.
+        release: String,
+    },
+    /// Starts the system that ran before.
+    Rollback {},
 }
 
 berth_types::keyed_enum!(
@@ -191,4 +230,4 @@ pub struct Version {
     pub api: String,
 }
 
-json_payload!(Version);
+json_payload!(SystemAction, Version);

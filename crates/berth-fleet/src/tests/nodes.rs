@@ -410,3 +410,24 @@ async fn force_takes_an_object_from_the_manager_that_the_permit_names() {
     assert!(drop("tofu", true).await.is_err());
     drop("hand", true).await.unwrap();
 }
+
+/// berthd can end while it copies a system, and nobody else would remove so large a file.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_copy_of_a_system_that_root_never_saw_is_gone_after_a_restart() {
+    let mut world = World::new(&["berth-1"]).await;
+    let directory = world.nodes[0].deps.host.paths().daemon().join("system");
+    std::fs::create_dir_all(&directory).unwrap();
+    let write = |file: &str| std::fs::write(directory.join(file), "x").unwrap();
+    let left = || std::fs::read_dir(&directory).unwrap().count();
+    write("release");
+    write("image");
+    world.restart(0).await.unwrap();
+    assert_eq!(left(), 0);
+
+    // Root is at work on this one.
+    for file in ["release", "image", "request"] {
+        write(file);
+    }
+    world.restart(0).await.unwrap();
+    assert_eq!(left(), 3);
+}

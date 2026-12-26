@@ -5,7 +5,7 @@ use berth_api::{
     AcceptInvite, AppendChange, Applied, AskProject, ClaimFleet, CreateInvite, CreateVm, Fleet,
     Invite, JoinFleet, Node, NodeSettings, NodeSettingsObject, NodeSpec, PlanReply, PlanRequest,
     Problem, ProjectContents, PutRequest, Relay, RelaySpec, RosterHead, RosterPage, RosterQuery,
-    RosterSync, VmCreated,
+    RosterSync, SystemAction, VmCreated,
 };
 use berth_auth::{NodeRef, Nodes, Permit, Principal, Signed, Target};
 use berth_fleet_core::{
@@ -179,6 +179,11 @@ impl FleetService for Handle {
         permit.require("node.settings.put")?;
         let options = options.permitted_by(permit);
         self.write_settings(permit, settings, options).await
+    }
+
+    async fn change_system(&self, permit: &Permit, action: SystemAction) -> Result<(), Problem> {
+        permit.require("node.system")?;
+        self.begin_change(permit, action).await
     }
 
     async fn relay_target(&self, relay: &Name) -> Result<Target, Problem> {

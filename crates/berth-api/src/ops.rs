@@ -323,6 +323,11 @@ ops! {
         [NodeModify, Node, Never, Host]
         "Replace the settings of a node";
 
+    NODE_SYSTEM: "node.system" Post "/v1/nodes/{node}/system"
+        (NodePath, NoQuery, SystemAction) -> NoBody
+        [NodeModify, Node, Never, Host] { success: 204 }
+        "Begin to update or roll back the system of a node that runs berth's own";
+
     PROJECT_LIST: "project.list" Get "/v1/access/projects"
         (NoPath, ListQuery, NoBody) -> List<Project>
         [ProjectRead, Project, Never, Local]

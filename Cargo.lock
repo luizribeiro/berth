@@ -582,6 +582,7 @@ dependencies = [
  "hyper",
  "proptest",
  "rand",
+ "rustix",
  "serde",
  "serde_json",
  "tempfile",

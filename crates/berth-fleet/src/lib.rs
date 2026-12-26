@@ -77,9 +77,11 @@ async fn open(
         requests: AtomicU64::new(1),
         gates: Mutex::default(),
         writing: tokio::sync::Mutex::default(),
+        system: appliance::Changes::default(),
         sweep_soon: Arc::default(),
         deps,
     });
+    node.forget_unfinished_change().await;
     let admins = &node.deps.config.fleet.admins;
     let owners: Vec<_> = (admins.iter())
         .map(|(user, keys)| Owner::from_config(user, keys))
@@ -119,6 +121,7 @@ struct FleetNode {
     gates: Mutex<BTreeMap<String, Arc<tokio::sync::Mutex<()>>>>,
     /// Held from the look at who manages an object until the object is written.
     writing: tokio::sync::Mutex<()>,
+    system: appliance::Changes,
     sweep_soon: Arc<Notify>,
 }
 

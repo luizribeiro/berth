@@ -46,6 +46,10 @@ const NOT_DECLARED: &[(&str, &[&str])] = &[
         &["node.delete"],
     ),
     (
+        "A person signs each system of a node, and says when the node restarts.",
+        &["node.system"],
+    ),
+    (
         "It happens once, from fleet.admins or fleet.joinTokenFile in the node's own settings.",
         &["fleet.claim", "fleet.join"],
     ),

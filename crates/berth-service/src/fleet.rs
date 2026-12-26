@@ -5,7 +5,7 @@ use berth_api::{
     AcceptInvite, AppendChange, Applied, AskProject, ClaimFleet, CreateInvite, Fleet, Invite,
     JoinFleet, Method, Node, NodeSettings, NodeSettingsObject, NodeSpec, Problem, ProblemCode,
     ProjectContents, PutRequest, Relay, RelaySpec, RosterHead, RosterPage, RosterQuery, RosterSync,
-    VmCreated,
+    SystemAction, VmCreated,
 };
 use berth_auth::{
     ChannelPrincipal, KeyDirectory, NodeRef, Nodes, Permit, Principal, RequestProof, Signed,
@@ -123,6 +123,11 @@ pub trait FleetService: Send + Sync {
         settings: PutRequest<NodeSettings>,
         options: WriteOptions,
     ) -> Result<Applied<NodeSettingsObject>, Problem>;
+
+    /// Returns once the change has begun. `NodeStatus::os` says what becomes of it.
+    async fn change_system(&self, _permit: &Permit, _action: SystemAction) -> Result<(), Problem> {
+        Err(Problem::not_implemented("changing the system of a node"))
+    }
 
     async fn relay_target(&self, relay: &Name) -> Result<Target, Problem>;
     async fn relays(&self, principal: &Principal) -> Result<Vec<Relay>, Problem>;

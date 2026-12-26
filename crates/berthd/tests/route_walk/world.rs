@@ -650,6 +650,7 @@ impl World {
             "volume.put" => spec_of(json!({ "size": 1 })),
             "storage.put" => spec_of(json!({ "path": "/srv/berth" })),
             "node.put" | "node.settings.put" => spec_of(json!({})),
+            "node.system" => json!({ "rollback": {} }),
             "project.put" | "user.put" | "group.put" => spec_of(json!({})),
             "role.put" => spec_of(json!({ "privileges": ["vm.read"] })),
             "acl.put" => spec_of(json!({

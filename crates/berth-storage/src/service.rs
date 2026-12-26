@@ -273,7 +273,8 @@ impl StorageService for Handle {
         digest: &Sha256,
         name: Option<&Name>,
     ) -> Result<ImageContent, Problem> {
-        permit.require("image.content")?;
+        // A node reads its next system from an image too.
+        (permit.require("node.system")).or_else(|_| permit.require("image.content"))?;
         self.0.open_content(digest, name).await
     }
 
