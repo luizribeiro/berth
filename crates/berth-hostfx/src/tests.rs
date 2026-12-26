@@ -24,8 +24,8 @@ use tempfile::TempDir;
 use crate::{
     Bundle, Executor, MemoryUnits, Paths, Programs, StartRecord, UnitKind, UnitManager, accounts,
     accounts::{Chown, Owner, Ownership},
-    limit_stops, memory, read_launch, read_stop_request, render_tmpfiles, render_units, runtime,
-    stop_of_run, storage_roots, write_exit, write_start,
+    finish_run, limit_stops, memory, read_launch, read_stop_request, render_tmpfiles, render_units,
+    runtime, stop_of_run, storage_roots, write_exit, write_start,
 };
 
 const IMAGE: &[u8] = b"pretend this is a disk image";
@@ -1997,6 +1997,13 @@ fn the_last_exit_can_be_asked_for() {
         stop: None,
     };
     write_exit(host.paths(), &vm(1), &record).unwrap();
+    assert_eq!(host.ok(ask.clone()), HostReply::Exit(Some(record.clone())));
+
+    // What nobody can read does not stay for ever.
+    let file = host.paths().vm_record(&vm(1)).join("exit.bin");
+    std::fs::write(&file, [0]).unwrap();
+    assert_eq!(host.refused(ask.clone()), RefusalKind::Invalid);
+    finish_run(host.paths(), &vm(1), &record).unwrap();
     assert_eq!(host.ok(ask), HostReply::Exit(Some(record)));
 }
 

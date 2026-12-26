@@ -48,8 +48,8 @@ pub fn read_start(paths: &Paths, vm: &VmId) -> Result<Option<StartRecord>, HostE
 }
 
 pub fn write_exit(paths: &Paths, vm: &VmId, record: &ExitRecord) -> Result<(), HostError> {
-    let bytes = postcard::to_stdvec(record)
-        .map_err(|error| HostError::Invalid(format!("exit record: {error}")))?;
+    let bytes =
+        (record.to_bytes()).map_err(|error| HostError::Invalid(format!("exit record: {error}")))?;
     files::write_atomic(&paths.vm_record(vm).join("exit.bin"), &bytes, MODE)
 }
 
@@ -57,7 +57,8 @@ pub fn write_exit(paths: &Paths, vm: &VmId, record: &ExitRecord) -> Result<(), H
 /// run of its own.
 pub fn finish_run(paths: &Paths, vm: &VmId, record: &ExitRecord) -> Result<(), HostError> {
     write_stop_request(paths, vm, None)?;
-    let last = read_exit(paths, vm)?;
+    // One that nobody can read tells nothing about any run, and must not keep the next one out.
+    let last = read_exit(paths, vm).ok().flatten();
     if last.is_some_and(|last| last.incarnation == record.incarnation) {
         return Ok(());
     }
@@ -67,8 +68,11 @@ pub fn finish_run(paths: &Paths, vm: &VmId, record: &ExitRecord) -> Result<(), H
 pub fn read_exit(paths: &Paths, vm: &VmId) -> Result<Option<ExitRecord>, HostError> {
     files::read(&paths.vm_record(vm).join("exit.bin"))?
         .map(|bytes| {
-            postcard::from_bytes(&bytes)
-                .map_err(|_| HostError::Invalid(format!("the exit record of VM {vm} is damaged")))
+            ExitRecord::from_bytes(&bytes).map_err(|error| {
+                HostError::Invalid(format!(
+                    "the exit record of VM {vm} cannot be read: {error}"
+                ))
+            })
         })
         .transpose()
 }

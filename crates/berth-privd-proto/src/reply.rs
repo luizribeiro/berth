@@ -88,8 +88,13 @@ pub struct UnitState {
     pub damage: Option<String>,
 }
 
+pub const EXIT_VERSION: u16 = 1;
+
 /// Written by `berth-vmctl cleanup` when a VMM exits, with or without berthd, and only from what
 /// systemd says.
+///
+/// A VM keeps the proxy that it was started with, so one of an earlier version may have to read what
+/// a later `berth-vmctl` wrote. A new version may therefore only add fields after the last one.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ExitRecord {
     pub incarnation: Incarnation,
@@ -99,6 +104,35 @@ pub struct ExitRecord {
     pub at: UnixMillis,
     /// Absent if the VMM ended before anybody asked for it, or if nobody could write it down.
     pub stop: Option<StopStep>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum ExitError {
+    #[error("it is damaged")]
+    Damaged,
+    #[error("it has version {0}, and this berth knows version {EXIT_VERSION}")]
+    Version(u16),
+}
+
+impl ExitRecord {
+    pub fn to_bytes(&self) -> Result<Vec<u8>, postcard::Error> {
+        postcard::to_stdvec(&(EXIT_VERSION, self))
+    }
+
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, ExitError> {
+        let (version, record) =
+            postcard::take_from_bytes::<u16>(bytes).map_err(|_| ExitError::Damaged)?;
+        let unreadable = match version {
+            EXIT_VERSION => ExitError::Damaged,
+            _ => ExitError::Version(version),
+        };
+        let read = postcard::take_from_bytes::<Self>(record).ok();
+        let known = read.filter(|(_, rest)| match version {
+            EXIT_VERSION => rest.is_empty(),
+            _ => version > EXIT_VERSION,
+        });
+        known.map(|(record, _)| record).ok_or(unreadable)
+    }
 }
 
 /// The last thing that `berth-vmctl stop` did. The VMM ends the same way after each of them.

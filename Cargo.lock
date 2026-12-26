@@ -775,6 +775,7 @@ name = "berth-privd-proto"
 version = "0.1.0"
 dependencies = [
  "berth-types",
+ "insta",
  "postcard",
  "proptest",
  "serde",
