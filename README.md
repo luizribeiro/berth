@@ -72,6 +72,7 @@ inside the guest. None of that needs a network or a forwarded port:
 berth vm exec web -- uname -a
 berth vm ssh web
 berth vm connect web 8080
+scp -o ProxyCommand='berth vm connect --stdio web 22' notes.txt debian@web:
 ```
 
 The agent comes from a disk that berth gives the VM, so the guest downloads
@@ -176,8 +177,8 @@ run berth, and that `berth` updates and rolls back. Try it in QEMU with
 
 ## More than one machine
 
-Nodes form a fleet, and `berth` reaches all of it from any of them, or from a
-laptop that runs no VMs. Begin on one node, and tell it where others reach it: a
+Nodes form a fleet, and whoever is logged in to it reaches all of it from anywhere, also
+from a laptop that runs no VMs. Begin on one node, and tell it where others reach it: a
 free UDP port in `~/.local/state/berth/default/node.toml`, or
 `services.berth.node.listen.iroh` on NixOS. `berthd user up` makes it read that file again.
 
@@ -204,7 +205,9 @@ the others: such a node gets only the VMs that name it. What you do with other n
 through it, unless you name it with `--via`. Then it sees what you send, and says what the names
 of images mean.
 
-From then on it does not matter where you are:
+On the laptop it does not matter from now on where a VM is. The other node still knows
+nobody but its own administrator, who sees the VMs of that node alone, until somebody there
+runs `berth login -` too.
 
 ```sh
 berth node list
@@ -237,9 +240,26 @@ you make invites, because they carry the address:
 berth fleet relay set main --url https://relay.example.org:8443 --node <node>
 ```
 
-`berth fleet revoke` shuts a lost laptop or a stolen node out of all nodes at once.
-Whoever has a laptop can approve more devices with it. The command names those, and
-`--with-approved` shuts them out too.
+While the relay is off, those who need it reach nobody, so a second one on another node is
+worth having. A fleet uses all that it knows.
+
+### When a machine is gone
+
+- After a reboot, a node that you run yourself is off until `berthd user up`. The VMs that ran
+  before then start again.
+- `berth fleet revoke` shuts a lost laptop or a stolen node out of all nodes at once.
+  Whoever has a laptop can approve more devices with it. The command names those, and
+  `--with-approved` shuts them out too.
+- `berth node remove` takes a dead node out of the fleet. Its VMs were on its own disks, and
+  berth has no copies.
+- The first node is the home node, which writes down every change of the fleet: who may do
+  what, and who belongs to it. Without it all VMs go on, and nobody can change those things.
+  If it never comes back, run this on another node, with the authority key that you have put
+  away, and then remove the old one:
+
+  ```sh
+  berth fleet home set <node> --authority-key authority.pem
+  ```
 
 ## More than one person
 

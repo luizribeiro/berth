@@ -138,7 +138,8 @@ impl VmSpec {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields, default)]
 pub struct AutostartSpec {
-    /// Whether the VM starts when its host boots. It does not when absent.
+    /// Whether the host starts the VM when it boots, without berthd. When absent, berthd starts a
+    /// VM that was running before, as `runStrategy` says.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub enabled: Option<bool>,
     /// Lower numbers start first.
