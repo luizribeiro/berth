@@ -183,8 +183,8 @@ impl<T: Translate> Endpoint<T> {
         if let Some(hint) = failed {
             self.notify(session, VmmEvent::Hint(hint), out);
         }
-        if let Some(agent) = &self.agent {
-            self.notify(session, VmmEvent::Agent(agent.clone()), out);
+        for event in self.agent.clone() {
+            self.notify(session, VmmEvent::Agent(event), out);
         }
     }
 

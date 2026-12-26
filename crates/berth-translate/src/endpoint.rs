@@ -154,8 +154,8 @@ pub struct Endpoint<T: Translate> {
 
     streams: BTreeMap<StreamId, Stream>,
     hints: VecDeque<Hint>,
-    /// The last `Ready` or `Lost`, for clients that attach later.
-    agent: Option<AgentEvent>,
+    /// What a new session hears about the agent: its state, and what it reported in it.
+    agent: Vec<AgentEvent>,
     policy: Option<GuestPolicy>,
     next_guest: u64,
     refusals: BTreeMap<GuestRefusal, Refusals>,
@@ -243,7 +243,7 @@ impl<T: Translate> Endpoint<T> {
             changing: BTreeMap::new(),
             streams: BTreeMap::new(),
             hints: hints.into_iter().collect(),
-            agent: None,
+            agent: Vec::new(),
             policy: None,
             next_guest: 0,
             refusals: BTreeMap::new(),
@@ -419,11 +419,15 @@ impl<T: Translate> Endpoint<T> {
         if self.exit.is_some() || !self.caps.contains(&Cap::VsockChannel) {
             return;
         }
-        if matches!(
-            event,
-            AgentEvent::Connected { .. } | AgentEvent::Ready { .. } | AgentEvent::Lost { .. }
-        ) {
-            self.agent = Some(event.clone());
+        match &event {
+            AgentEvent::Connected { .. } | AgentEvent::Ready { .. } | AgentEvent::Lost { .. } => {
+                self.agent = vec![event.clone()];
+            }
+            AgentEvent::Report(_) => {
+                self.agent.truncate(1);
+                self.agent.push(event.clone());
+            }
+            _ => {}
         }
         self.broadcast(&VmmEvent::Agent(event), out);
     }
@@ -433,7 +437,7 @@ impl<T: Translate> Endpoint<T> {
             return;
         }
         self.exit = Some(exit);
-        self.agent = None;
+        self.agent.clear();
         self.timers.clear();
         self.changing.clear();
         if self.policy.take().is_some() {

@@ -8,13 +8,15 @@ use std::collections::BTreeSet;
 
 use berth_backend_fake::{FakeEndpoint, FakeIn, FakeMachine, FakeOut, Mood};
 use berth_translate::{EndpointIn, EndpointOut, FdToken, SessionId};
-use berth_types::{Incarnation, Millis, UnixMillis, VmId};
+use berth_types::{GuestReport, Incarnation, Millis, UnixMillis, VmId};
 use berth_vmm_proto::{
     Ack, AgentCommand, AgentEvent, BackendError, ClientRole, CloseReason, CmdId, ErrorKind,
     ExitInfo, FromBackend, GuestBudget, GuestPolicy, GuestRefusal, GuestRefused, Hint, MAX_PENDING,
     PROTO, Phase, ProtoVersion, Retry, RunClass, StopCause, StopCauseKind, StopMode, StreamId,
     StreamKind, ToBackend, VmmCommand, VmmEvent,
 };
+
+use serde_json::json;
 
 type Output = EndpointOut<FakeOut>;
 
@@ -428,6 +430,16 @@ fn a_stream_that_ends_is_reported_once() {
     assert_eq!(replies(&rig.command(close)), [Ok(Ack::NoChange)]);
 }
 
+fn agent_report() -> GuestReport {
+    let hello = json!({ "proto": 1, "version": "0.1.0", "boot_id": "boot" });
+    let report = json!({
+        "agent": hello, "arch": "x86_64", "kernel": "", "hostname": "web", "machine_id": "",
+        "uptime_ms": 1, "cpus": 1, "memory": 512, "nics": [], "disk_serials": [],
+        "smbios_uuid": null,
+    });
+    serde_json::from_value(report).unwrap()
+}
+
 #[test]
 fn the_agent_answers_through_the_shell() {
     let mut rig = Rig::running();
@@ -443,7 +455,23 @@ fn the_agent_answers_through_the_shell() {
     let ready = AgentEvent::ready("0.1.0", "boot");
     rig.put(EndpointIn::Agent(ready.clone()));
     let late = rig.attach(VMCTL, ClientRole::Vmctl);
-    assert_eq!(events(&late).last(), Some(&VmmEvent::Agent(ready)));
+    assert_eq!(events(&late).last(), Some(&VmmEvent::Agent(ready.clone())));
+
+    // Berthd would wait for the next report otherwise, and the guest gives one only now and then.
+    let mut hears = |agent: AgentEvent| {
+        rig.put(EndpointIn::Agent(agent));
+        rig.put(EndpointIn::Detached(VMCTL));
+        let mut events = events(&rig.attach(VMCTL, ClientRole::Vmctl));
+        events.retain(|event| matches!(event, VmmEvent::Agent(_)));
+        events
+    };
+    let report = AgentEvent::report(agent_report());
+    let both = [ready, report.clone()].map(VmmEvent::Agent);
+    for _ in 0..2 {
+        assert_eq!(hears(report.clone()), both);
+    }
+    let lost = AgentEvent::lost("it hung up");
+    assert_eq!(hears(lost.clone()), [VmmEvent::Agent(lost)]);
 }
 
 #[test]
