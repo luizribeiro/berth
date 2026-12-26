@@ -29,14 +29,11 @@ impl FleetNode {
                 ..bound.clone()
             })
             .await?;
+            // An earlier request of the same manager made it, maybe for another user.
+            placing.ask.vm = bound.vm;
+            placing.quote.vm = bound.vm;
             placing.reserve.vm = bound.vm;
-            if node == self.deps.node.id {
-                // An earlier request of the same manager made it, maybe for another user.
-                let vms = self.deps.late.vms()?;
-                let target = vms.target(&VmRef::Id(bound.vm), &project).await?;
-                self.may_see(placing.caller, &target)?;
-            }
-            return self.created_at(node, &placing.reserve).await;
+            return self.created_at(node, &placing).await;
         }
         let mut binding = ManagedBinding {
             manager,

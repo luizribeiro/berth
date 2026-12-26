@@ -660,9 +660,16 @@ impl World {
             late: Late::default(),
             ..old.deps.clone()
         };
-        let vms = old.fake.state().vms.clone();
+        let (vms, deleted, failed) = {
+            let state = old.fake.state();
+            let (deleted, failed) = (state.deleted.clone(), state.failed.clone());
+            (state.vms.clone(), deleted, failed)
+        };
         let node = self.start(deps, old.host.clone(), old.dir.clone()).await?;
-        node.fake.state().vms = vms;
+        {
+            let mut state = node.fake.state();
+            (state.vms, state.deleted, state.failed) = (vms, deleted, failed);
+        }
         self.nodes[at] = node;
         Ok(())
     }

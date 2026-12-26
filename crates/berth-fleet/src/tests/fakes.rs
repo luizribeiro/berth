@@ -38,6 +38,11 @@ fn in_project(roster: &Roster, project: &Name) -> UniqueName {
     found.unwrap()
 }
 
+fn target(record: &VmRecord) -> Target {
+    let (project, chain) = (record.project.clone(), record.chain.clone());
+    Target::vm(record.vm, record.node, project, chain)
+}
+
 fn complete(create: &CreateVm) -> CompleteSpec {
     CompleteSpec::built_in(create.spec.clone())
 }
@@ -79,6 +84,8 @@ pub struct State {
     pub vms: BTreeMap<VmId, Guest>,
     pub held: BTreeMap<VmId, (ReservationId, Guest)>,
     pub deleted: BTreeSet<VmId>,
+    /// The creates that failed and took their VM with them.
+    pub failed: Vec<(Operation, Target)>,
     pub released: Vec<ReservationId>,
     pub images: Vec<(Name, ImageFacts)>,
     pub audit: Vec<AuditRecord>,
@@ -117,6 +124,7 @@ impl Fake {
                 vms: BTreeMap::new(),
                 held: BTreeMap::new(),
                 deleted: BTreeSet::new(),
+                failed: Vec::new(),
                 released: Vec::new(),
                 images: Vec::new(),
                 audit: Vec::new(),
@@ -149,6 +157,35 @@ impl Fake {
             Some((_, code)) => Err(Problem::new(code, format!("no {kind}"))),
             None => Ok(()),
         }
+    }
+
+    fn create_of(&self, vm: VmId) -> Operation {
+        let now = self.deps.clock.now();
+        Operation {
+            id: OperationId::new(now, rand::random()),
+            node: self.deps.node.id,
+            vm: Some(vm),
+            kind: OpKind::Create,
+            state: OpState::Running,
+            error: None,
+            steps: Vec::new(),
+            created_at: now,
+            finished_at: None,
+        }
+    }
+
+    /// The create of the VM fails after all, and the VM goes with it.
+    pub fn fail_create(&self, vm: VmId, why: Problem) {
+        let create = Operation {
+            state: OpState::Failed,
+            error: Some(why),
+            ..self.create_of(vm)
+        };
+        let mut state = self.state();
+        let guest = state.vms.remove(&vm).unwrap();
+        let of_vm = target(&guest.signed.peek_unverified().unwrap());
+        state.failed.push((create, of_vm));
+        state.deleted.insert(vm);
     }
 
     fn sign<T: berth_auth::SignedPayload>(&self, payload: &T) -> Signed<T> {
@@ -406,23 +443,24 @@ impl Admission for Fake {
     }
 
     async fn created(&self, vm: VmId) -> Result<VmCreated, Problem> {
-        let guest = self.state().vms.get(&vm).cloned();
-        let guest =
-            guest.ok_or_else(|| Problem::new(ProblemCode::NotFound, "there is no such VM"))?;
-        let now = self.deps.clock.now();
+        let state = self.state();
+        let Some(guest) = state.vms.get(&vm).cloned() else {
+            let mut failed = state
+                .failed
+                .iter()
+                .filter(|(create, _)| create.vm == Some(vm));
+            let why = failed.next().and_then(|(create, _)| create.error.clone());
+            return Err(why.unwrap_or_else(|| {
+                if state.deleted.contains(&vm) {
+                    return Problem::new(ProblemCode::AlreadyExists, "it is gone");
+                }
+                Problem::new(ProblemCode::NotFound, "there is no such VM")
+            }));
+        };
+        drop(state);
         Ok(VmCreated {
             vm: self.view(vm, &guest),
-            operation: Operation {
-                id: OperationId::new(now, rand::random()),
-                node: self.deps.node.id,
-                vm: Some(vm),
-                kind: OpKind::Create,
-                state: OpState::Running,
-                error: None,
-                steps: Vec::new(),
-                created_at: now,
-                finished_at: None,
-            },
+            operation: self.create_of(vm),
         })
     }
 }
@@ -452,13 +490,7 @@ impl VmService for Fake {
         let guest = self.state().vms.get(id).cloned();
         let guest =
             guest.ok_or_else(|| Problem::new(ProblemCode::NotFound, "there is no such VM"))?;
-        let record = guest.signed.peek_unverified()?;
-        Ok(Target::vm(
-            record.vm,
-            record.node,
-            record.project,
-            record.chain,
-        ))
+        Ok(target(&guest.signed.peek_unverified()?))
     }
 
     async fn targets(&self) -> Result<BTreeMap<VmId, Target>, Problem> {
@@ -517,11 +549,19 @@ impl VmService for Fake {
     }
 
     async fn operations(&self, _principal: &Principal) -> Result<Vec<Operation>, Problem> {
-        unused()
+        let state = self.state();
+        Ok((state.failed.iter())
+            .map(|(create, _)| create.clone())
+            .collect())
     }
 
-    async fn operation_target(&self, _operation: OperationId) -> Result<Target, Problem> {
-        unused()
+    async fn operation_target(&self, operation: OperationId) -> Result<Target, Problem> {
+        let state = self.state();
+        let mut failed = state
+            .failed
+            .iter()
+            .filter(|(create, _)| create.id == operation);
+        Ok(failed.next().unwrap().1.clone())
     }
 
     async fn operation(&self, _permit: &Permit) -> Result<Operation, Problem> {

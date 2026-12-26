@@ -596,6 +596,115 @@ async fn a_node_that_dies_of_a_commit_and_comes_back_leaves_no_riddle() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_create_that_failed_says_why_although_its_vm_is_gone() {
+    let world = World::fleet(&["berth-1", "berth-2"]).await;
+    with_memory(&world, &[256, 8192]);
+    let node = &world.nodes[1];
+    // With the last two, a node also refuses to talk of a VM at all.
+    for (called, code) in [
+        ("web", ProblemCode::Conflict),
+        ("ftp", ProblemCode::NotFound),
+        ("irc", ProblemCode::Forbidden),
+    ] {
+        node.die_at("/v1/node/commit", Dies::After);
+        let mut create = vm(called, 1024);
+        let comes_back = async {
+            eventually("the node dies", async || node.is_off()).await;
+            let why = Problem::new(code, "the image does not fit").with_hint("take a small one");
+            node.fake.fail_create(create.id.unwrap(), why);
+            node.power_on();
+        };
+        let (told, ()) = tokio::join!(world.create(0, &create), comes_back);
+        let again = world.create(0, &create).await;
+        for told in [told, again] {
+            let told = told.unwrap_err();
+            assert_eq!(
+                (told.code, told.detail.as_str()),
+                (code, "the image does not fit")
+            );
+            let hint = told.hint.unwrap();
+            assert!(hint.starts_with("take a small one; "), "{hint}");
+            assert!(hint.contains("used up"), "{hint}");
+        }
+
+        // Another request with the same id has not failed, and learns nothing of that.
+        create.name = "db".parse().unwrap();
+        let gone = world.create(0, &create).await.unwrap_err();
+        assert_eq!(gone.code, ProblemCode::AlreadyExists, "{gone:?}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn whoever_is_not_told_why_a_create_failed_hears_how_to_find_out() {
+    let mut world = World::fleet(&["berth-1", "berth-2"]).await;
+    with_memory(&world, &[256, 8192]);
+    let create = vm("web", 1024);
+    world.create(0, &create).await.unwrap();
+    let nodes = world.nodes.iter().map(|node| node.id()).collect();
+    let (body, evidence) = world.evidence(0, &create, nodes, None);
+    let why = Problem::new(ProblemCode::Conflict, "the image does not fit");
+    (world.nodes[1].fake).fail_create(create.id.unwrap(), why);
+    // From then on the node takes no signature that is older, and they have the time in milliseconds.
+    sleep(Duration::from_millis(10)).await;
+    world.restart(1).await.unwrap();
+    sleep(Duration::from_millis(10)).await;
+
+    let gone = world.place(0, &create, body, evidence, None).await;
+    let gone = gone.unwrap_err();
+    assert_eq!(gone.code, ProblemCode::AlreadyExists, "{gone:?}");
+    let hint = gone.hint.unwrap();
+    assert!(hint.contains("sent again says why"), "{hint}");
+    let told = world.create(0, &create).await.unwrap_err();
+    assert_eq!(told.detail, "the image does not fit");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn whoever_may_only_create_hears_why_that_failed() {
+    let world = World::fleet(&["berth-1", "berth-2"]).await;
+    let bob = maker(&world).await;
+    let (home, other) = (&world.nodes[0], &world.nodes[1]);
+    let why = || Problem::new(ProblemCode::Conflict, "the image does not fit");
+
+    with_memory(&world, &[8192, 256]);
+    let create = vm("web", 1024);
+    let by_bob = async |create: &CreateVm| {
+        let nodes = vec![home.id()];
+        let (body, evidence) = world.evidence(0, create, nodes, None);
+        let target = Target::new_vm(create.project.clone(), home.id());
+        let permit = home.permit("vm.create", &bob, &target).unwrap();
+        let create = create.clone();
+        (home.fleet.placement)
+            .create(&permit, create, body, evidence, None)
+            .await
+    };
+    by_bob(&create).await.unwrap();
+    home.fake.fail_create(create.id.unwrap(), why());
+    let told = by_bob(&create).await.unwrap_err();
+    assert_eq!(told.detail, "the image does not fit");
+
+    // Nor does anybody else hear more than that the id was used.
+    let create = vm("ftp", 1024);
+    world.create(1, &create).await.unwrap();
+    home.fake.fail_create(create.id.unwrap(), why());
+    let gone = by_bob(&create).await.unwrap_err();
+    assert_eq!(gone.code, ProblemCode::AlreadyExists, "{gone:?}");
+    let told = world.create(1, &create).await.unwrap_err();
+    assert_eq!(told.detail, "the image does not fit");
+
+    // A guest chose neither the id nor the node, so there is nothing for it to do about them.
+    with_memory(&world, &[256, 65536]);
+    let guest = parent(&world).await;
+    let create = vm("child", 1024);
+    create_by(&world, &guest, &create).await.unwrap();
+    other.fake.fail_create(create.id.unwrap(), why());
+    let told = create_by(&world, &guest, &create).await.unwrap_err();
+    assert_eq!(
+        (told.detail.as_str(), told.hint),
+        ("the image does not fit", None)
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_slow_look_at_an_old_commit_does_not_undo_a_new_one() {
     let world = World::fleet(&["berth-1", "berth-2", "berth-3"]).await;
     with_memory(&world, &[256, 1100, 65536]);
@@ -834,12 +943,9 @@ async fn a_plan_says_why_a_node_was_not_chosen() {
     assert_eq!(rejected, ["berth-1", "berth-3"].into());
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn a_vm_is_near_another_only_for_whoever_may_see_that() {
-    let world = World::fleet(&["berth-1", "berth-2"]).await;
-    with_memory(&world, &[8192, 8192]);
+/// Bob, who may create VMs and look at none, at the first node.
+async fn maker(world: &World) -> Principal {
     let home = &world.nodes[0];
-    world.nodes[1].fake.run(&vm("db", 1), &World::alice());
     let put = |called: &str, spec: PolicySpec| {
         let object = PolicyObject::new(name(called), Labels::default(), None, &spec).unwrap();
         submit(home, RosterOp::PutPolicy(Box::new(object)))
@@ -862,6 +968,22 @@ async fn a_vm_is_near_another_only_for_whoever_may_see_that() {
     };
     put("bob-makes", PolicySpec::Acl(acl)).await.unwrap();
     world.agree().await;
+    Principal::User {
+        user: name("bob"),
+        via: UserVia::LocalSocket {
+            node: home.id(),
+            uid: 1000,
+        },
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_vm_is_near_another_only_for_whoever_may_see_that() {
+    let world = World::fleet(&["berth-1", "berth-2"]).await;
+    with_memory(&world, &[8192, 8192]);
+    let home = &world.nodes[0];
+    world.nodes[1].fake.run(&vm("db", 1), &World::alice());
+    let bob = maker(&world).await;
 
     let near = async |who: &Principal, other: &str| {
         let target = Target::new_vm(name("default"), home.id());
@@ -885,13 +1007,6 @@ async fn a_vm_is_near_another_only_for_whoever_may_see_that() {
             .near
     };
     let alice = World::alice();
-    let bob = Principal::User {
-        user: name("bob"),
-        via: UserVia::LocalSocket {
-            node: home.id(),
-            uid: 1000,
-        },
-    };
     let nobody = near(&alice, "nobody").await;
     assert_eq!(near(&alice, "db").await, 0, "the other node is near");
     assert_eq!(near(&bob, "db").await, nobody);

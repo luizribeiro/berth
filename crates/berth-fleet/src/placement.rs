@@ -416,21 +416,22 @@ impl FleetNode {
         // A caller that got no answer in time repeats the request while the first one still runs.
         let _one_at_a_time = self.gate_of(vm).lock_owned().await;
         if let Some(before) = self.commit_of(vm).await? {
+            let is_same = (&before.caller, before.create) == (placing.caller, placing.ask.create);
             match self.fate(&before).await {
-                Fate::Placed(_)
-                    if (&before.caller, before.create) != (placing.caller, placing.ask.create) =>
-                {
-                    return Err(conflict());
-                }
+                Fate::Placed(_) if !is_same => return Err(conflict()),
                 Fate::Placed(record) => return self.finish(&placing, record).await,
                 // A request creates only one VM.
+                Fate::Deleted if is_same => {
+                    return Err(self.gone(before.node, &placing).await);
+                }
                 Fate::Deleted => return Err(deleted(vm)),
                 Fate::Gone => self.forget_commit(vm).await?,
                 Fate::Unknown(why) => return Err(unknown(&self.called(before.node), vm, &why)),
             }
         }
         self.look_elsewhere(&mut placing).await?;
-        let record = self.placed(vm, self.place(&placing).await?)?;
+        let outcome = self.place(&placing).await?;
+        let record = self.placed(&placing, outcome).await?;
         self.finish(&placing, record).await
     }
 
@@ -458,7 +459,12 @@ impl FleetNode {
         Ok(())
     }
 
-    fn placed(&self, vm: VmId, outcome: PlacementOutcome) -> Result<Signed<VmRecord>, Problem> {
+    async fn placed(
+        &self,
+        placing: &Placing<'_>,
+        outcome: PlacementOutcome,
+    ) -> Result<Signed<VmRecord>, Problem> {
+        let vm = placing.ask.vm;
         let (code, detail) = match outcome {
             PlacementOutcome::Placed(record, _) => return Ok(record),
             PlacementOutcome::NoCandidate(decision) => {
@@ -475,7 +481,9 @@ impl FleetNode {
                 (code, refusal.reason)
             }
             PlacementOutcome::Conflict(_) => return Err(conflict()),
-            PlacementOutcome::Deleted(_) => return Err(deleted(vm)),
+            PlacementOutcome::Deleted(node) => {
+                return Err(self.gone(node, placing).await);
+            }
             PlacementOutcome::OutcomeUnknown(node) => {
                 return Err(unknown(&self.called(node), vm, "the answer was lost"));
             }
@@ -500,24 +508,47 @@ impl FleetNode {
         let now = self.deps.clock.now();
         self.note_commit(placing.commit(node, state, now)).await?;
         failpoint!("place.after_commit");
-        self.created_at(node, &placing.reserve).await
+        self.created_at(node, placing).await
     }
 
-    async fn created_at(
-        &self,
-        node: NodeId,
-        request: &ReserveRequest,
-    ) -> Result<VmCreated, Problem> {
+    async fn created_at(&self, node: NodeId, placing: &Placing<'_>) -> Result<VmCreated, Problem> {
         if node == self.deps.node.id {
-            return self.deps.late.admission()?.created(request.vm).await;
+            let same = placing.quote.clone();
+            return (self.tell_created(placing.caller, same, &placing.project)).await;
         }
+        let request = &placing.reserve;
         let record = self.peers.node(&node)?;
         let reply = (self.peers).call(&record, &NODERPC_CREATED, &NoPath {}, request, CREATED);
         reply.await.map_err(|error| match error {
             // The VM is there, only the signature is too old to ask for it.
             CallError::Refused(problem) if problem.status != 401 => *problem,
-            error => unknown(record.name.as_str(), request.vm, &error.to_string()),
+            error => unknown(record.name.as_str(), placing.ask.vm, &error.to_string()),
         })
+    }
+
+    /// Why there is no VM although `node` made it for this very request. If its create failed, the
+    /// VM went with it, and the caller has to hear of that and not of a deletion.
+    async fn gone(&self, node: NodeId, placing: &Placing<'_>) -> Problem {
+        let vm = placing.ask.vm;
+        if self.own_or_peer(node).is_none() {
+            return deleted(vm);
+        }
+        let Err(problem) = self.created_at(node, placing).await else {
+            return deleted(vm);
+        };
+        match problem.code {
+            ProblemCode::AlreadyExists => problem,
+            // It takes no signature from before its start.
+            ProblemCode::OutcomeUnknown => {
+                let hint = "if its create failed, the same request sent again says why";
+                hinted(placing.caller, deleted(vm), hint.to_owned())
+            }
+            _ => {
+                let used = format!("the id {vm} is used up, so create the VM again without it");
+                let hints: Vec<_> = problem.hint.clone().into_iter().chain([used]).collect();
+                hinted(placing.caller, problem, hints.join("; "))
+            }
+        }
     }
 
     /// Gives back what the home node set aside for a VM that was not created.
@@ -906,7 +937,15 @@ fn is_due(commit: &CommitRecord, now: UnixMillis) -> bool {
     commit.at.after(kept) < now
 }
 
-fn deleted(vm: VmId) -> Problem {
+/// A guest chooses neither the id nor the node.
+fn hinted(caller: &Principal, problem: Problem, hint: String) -> Problem {
+    match caller {
+        Principal::Workload(_) => problem,
+        _ => problem.with_hint(hint),
+    }
+}
+
+pub(crate) fn deleted(vm: VmId) -> Problem {
     let detail = format!("the VM {vm} was created before, and is gone since");
     Problem::new(ProblemCode::AlreadyExists, detail)
 }

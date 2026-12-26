@@ -371,10 +371,7 @@ impl Node {
             IdState::Known(row) => Ok(Some(CommitReply::Committed(self.signed(&row)?))),
             // `Expired` or a refusal would say that nothing was made, and then another node could be
             // asked.
-            IdState::Buried => {
-                let detail = format!("the VM {vm} was created before, and is gone since");
-                Err(Problem::new(ProblemCode::AlreadyExists, detail))
-            }
+            IdState::Buried => Err(gone(vm)),
             IdState::New => Ok(None),
         }
     }
@@ -820,19 +817,29 @@ impl Admission for Handle {
 
 impl Node {
     pub async fn created(&self, vm: VmId) -> Result<VmCreated, Problem> {
+        // In this order, because a create that fails takes the VM with it.
+        let stored = self.row(vm).await;
         let operations = self.readable::<OperationRow>().await?;
-        let create =
-            (operations.into_iter()).find(|row| row.record.op.vm() == vm && row.record.makes_vm());
-        let operation = create.ok_or_else(|| internal("the VM has no create operation"))?;
-        let operation = operation.record.operation;
-        let stored = match self.row(vm).await {
-            Ok(stored) => stored,
-            // It failed already and took the VM with it.
-            Err(problem) => return Err(self.failure(operation.id).await?.unwrap_or(problem)),
+        let mut creates = operations.into_iter().map(|row| row.record);
+        let create = creates.find(|row| row.op.vm() == vm && row.makes_vm());
+        let stored = match (stored, &create) {
+            (Ok(stored), _) => stored,
+            (Err(problem), Some(create)) if problem.code == ProblemCode::NotFound => {
+                let failed = create.leaves_no_vm();
+                let why = create.operation.error.clone().filter(|_| failed);
+                return Err(why.unwrap_or_else(|| gone(vm)));
+            }
+            (Err(problem), _) => return Err(problem),
         };
+        let create = create.ok_or_else(|| internal("the VM has no create operation"))?;
         Ok(VmCreated {
             vm: self.view(stored, &self.units().await?).await?,
-            operation,
+            operation: create.operation,
         })
     }
+}
+
+fn gone(vm: VmId) -> Problem {
+    let detail = format!("the VM {vm} was created before, and is gone since");
+    Problem::new(ProblemCode::AlreadyExists, detail)
 }

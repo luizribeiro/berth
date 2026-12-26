@@ -18,7 +18,9 @@ use berth_fleet_core::{
     CommitReply, OutcomeReply, RESERVATION_TTL, Refusal, RefusalClass, Reservation, ReserveReply,
     ReserveRequest, RosterOp,
 };
-use berth_privd_proto::{CoreRequest, HostRequest, StorageRequest, VolumeOp};
+use berth_privd_proto::{
+    CoreRequest, HostRefusal, HostRequest, RefusalKind, StorageRequest, UnitVerb, VolumeOp,
+};
 use berth_service::{
     Ask, DeleteOptions, FleetService, Needs, PowerVerb, WriteOptions,
     projects::{CLOSED_FOR, ProjectsAfterJoin, check_project, close_project, project_named},
@@ -1137,6 +1139,50 @@ async fn a_repeated_commit_does_not_bring_a_deleted_vm_back() {
 
     let gone = node.admission.commit(reservation).await.unwrap_err();
     assert_eq!(gone.code, ProblemCode::AlreadyExists);
+}
+
+#[tokio::test]
+async fn a_create_that_failed_is_told_apart_from_one_that_nobody_knows() {
+    let world = World::new();
+    let node = world.boot().await;
+    let digest = world.storage.add_image("debian", 3).to_string();
+    let body = json!({
+        "name": "web",
+        "pins": { "debian": digest },
+        "spec": { "disks": { "root": { "source": { "image": "debian" }, "size": 1 } } },
+    });
+    let vm = node.new_id();
+    let ReserveReply::Reserved(reservation) = node.reserve(vm, &body).await.unwrap() else {
+        panic!("no room");
+    };
+    node.admission.commit(reservation).await.unwrap();
+    node.eventually("the create has failed", async || {
+        let why = node.admission.created(vm).await.err()?;
+        why.detail.contains("needs 3 GiB").then_some(())
+    })
+    .await;
+
+    let unknown = node.admission.created(node.new_id()).await.unwrap_err();
+    assert_eq!(unknown.code, ProblemCode::NotFound);
+
+    // One that fails late leaves a VM, and is not why that is gone when somebody deletes it.
+    world.host.fake.refuse_next(
+        |request| {
+            matches!(request, HostRequest::Core(CoreRequest::Unit { verb, .. }) if *verb == UnitVerb::Start)
+        },
+        HostRefusal::new(RefusalKind::Io, "systemd does not answer"),
+    );
+    let vm = node.new_id();
+    let reservation = reserved(&node, vm, "db").await;
+    node.admission.commit(reservation).await.unwrap();
+    let created = node.admission.created(vm).await.unwrap();
+    assert!(node.finished(&created.operation).await.error.is_some());
+    assert!(node.admission.created(vm).await.is_ok());
+    let permit = node.on("vm.delete", vm).await;
+    let deleted = node.vms.delete(&permit, DeleteOptions::default()).await;
+    node.finished(&deleted.unwrap()).await;
+    let gone = node.admission.created(vm).await.unwrap_err();
+    assert_eq!(gone.code, ProblemCode::AlreadyExists, "{gone:?}");
 }
 
 #[tokio::test]

@@ -7,11 +7,12 @@ use std::{
 };
 
 use berth_api::{
-    AuditRecord, CreateVm, PeerKind, Problem, ProblemCode, Validate as _, Verdict, VmCreated,
+    AuditRecord, CreateVm, OpKind, PeerKind, Problem, ProblemCode, Validate as _, Verdict,
+    VmCreated,
 };
 use berth_auth::{
-    AccessRequest, Denied, GuestExposure, Permit, Principal, Privilege, Target, Use, VerifyContext,
-    VerifyError, authorize,
+    AccessRequest, Denied, GuestExposure, OwnerChain, Permit, Principal, Privilege, Target, Use,
+    VerifyContext, VerifyError, authorize,
 };
 use berth_fleet_core::{
     CallerEvidence, EvidenceUse, ImageFacts, QuoteReply, QuoteRequest, Refusal, RefusalClass,
@@ -20,9 +21,9 @@ use berth_fleet_core::{
 use berth_service::{Ask, Needs, failpoint, settings};
 use berth_spec::{DiskSource, ImageRef, VmSpec};
 use berth_store::Expect;
-use berth_types::{Blake3, GiB, Name, NodeId, Sha256, VmRef, VolumeRef};
+use berth_types::{Blake3, GiB, Name, NodeId, Sha256, VmId, VmRef, VolumeRef};
 
-use crate::{FleetNode, peers::asking, records::FloorRecord};
+use crate::{FleetNode, peers::asking, placement::deleted, records::FloorRecord};
 
 /// Why a request of another node got no VM.
 enum Rejected {
@@ -377,19 +378,71 @@ impl FleetNode {
         let caller = self.note_forged(from, "noderpc.created", &request.evidence, checked);
         let caller = caller.await?;
         let create = parse_create(&request.create.0)?;
-        let admission = self.deps.late.admission()?;
         let same = QuoteRequest {
             vm: request.vm,
             create: body,
             evidence: request.evidence,
         };
-        let reply = admission.quote(caller.principal(), same).await?;
-        if !matches!(reply, QuoteReply::Existing(_)) {
-            let vm = VmRef::Id(request.vm);
-            let target = self.deps.late.vms()?.target(&vm, &create.project).await?;
-            self.may_see(caller.principal(), &target)?;
+        self.tell_created(caller.principal(), same, &create.project)
+            .await
+    }
+
+    /// What this node made of a request, for whoever sent it. Others have to be allowed to look at
+    /// the VM. If it is gone, the error says why.
+    pub(crate) async fn tell_created(
+        &self,
+        caller: &Principal,
+        same: QuoteRequest,
+        project: &Name,
+    ) -> Result<VmCreated, Problem> {
+        let (vm, admission) = (same.vm, self.deps.late.admission()?);
+        let reply = admission.quote(caller, same).await?;
+        if matches!(reply, QuoteReply::Existing(_)) {
+            return admission.created(vm).await;
         }
-        admission.created(request.vm).await
+        let vms = self.deps.late.vms()?;
+        match vms.target(&VmRef::Id(vm), project).await {
+            Err(no_vm) if no_vm.code == ProblemCode::NotFound => {
+                // Nobody asks this before a commit, so there was a VM even if it is forgotten.
+                let Some(of_vm) = self.target_of_create(caller, vm).await? else {
+                    return Err(deleted(vm));
+                };
+                if !self.is_creator(caller, &of_vm) && self.may_see(caller, &of_vm).is_err() {
+                    return Err(deleted(vm));
+                }
+            }
+            target => self.may_see(caller, &target?)?,
+        }
+        admission.created(vm).await
+    }
+
+    fn is_creator(&self, caller: &Principal, of_vm: &Target) -> bool {
+        let Some(chain) = &of_vm.chain else {
+            return false;
+        };
+        let own = chain.this().clone();
+        let expected = match caller {
+            Principal::Workload(parent) => parent.chain.child(own).ok(),
+            caller => (caller.creator(self.replica.roster().policy()))
+                .map(|creator| OwnerChain::new(creator, own.vm, own.node)),
+        };
+        expected.as_ref() == Some(chain)
+    }
+
+    /// Whom the VM belonged to when it was made. It may be gone.
+    async fn target_of_create(
+        &self,
+        caller: &Principal,
+        vm: VmId,
+    ) -> Result<Option<Target>, Problem> {
+        let vms = self.deps.late.vms()?;
+        let operations = vms.operations(caller).await?;
+        let mut creates = (operations.iter())
+            .filter(|op| op.vm == Some(vm) && matches!(op.kind, OpKind::Create | OpKind::Clone));
+        match creates.next() {
+            Some(create) => vms.operation_target(create.id).await.map(Some),
+            None => Ok(None),
+        }
     }
 
     /// For what an answer says about a VM that the caller has not made with this request.
