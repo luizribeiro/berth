@@ -12,5 +12,6 @@ mod replies;
 mod server;
 mod stolen;
 mod streams;
+mod system;
 mod terminal;
 mod usage;

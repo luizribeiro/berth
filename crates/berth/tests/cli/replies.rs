@@ -97,9 +97,17 @@ pub fn node() -> Value {
                 "cpuModels": ["EPYC-v4", "Haswell-v2"], "blocked": [],
             }],
             "isolation": "user", "guestReach": ["internet", "lan", "all"], "outdated": false,
-            "hostConfig": null, "os": null, "path": "direct", "lastSeen": null,
+            "hostConfig": null, "os": os(), "path": "direct", "lastSeen": null,
         }),
     )
+}
+
+/// What a node says that runs berth's appliance.
+fn os() -> Value {
+    json!({
+        "imageVersion": "0.1.0", "bootId": "first", "verity": "ok", "rootReadOnly": true,
+        "trial": false, "otherVersion": "0.0.9", "lastChange": null,
+    })
 }
 
 fn settings() -> Value {

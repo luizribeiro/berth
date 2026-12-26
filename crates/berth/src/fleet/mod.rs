@@ -247,7 +247,7 @@ fn next_change(
 }
 
 /// The roster by the word of every node, because the one that answers first can be the stolen one.
-async fn survey(client: &Client) -> anyhow::Result<Survey> {
+pub async fn survey(client: &Client) -> anyhow::Result<Survey> {
     let survey = client.survey().await.map_err(|error| {
         let disputed = matches!(error, ClientError::Disputed(..));
         let error = anyhow::Error::from(error);

@@ -11,9 +11,10 @@ use berth_types::{Arch, GiB, MiB, Name};
 use crate::{
     app::App,
     exit::not_found,
+    keys::AuthorityOption,
     object::{self, DeleteOptions, Kind, SpecFile, Write},
     output::{self, Format, Row},
-    parse,
+    parse, system,
 };
 
 type Nodes = Kind<NodePath, ProjectQuery, NodeSpec, NodeStatus, PutRequest<NodeSpec>>;
@@ -78,6 +79,27 @@ pub enum Command {
         file: Option<PathBuf>,
         #[command(flatten)]
         write: Write,
+    },
+    /// Give an appliance another version of its system. It restarts, and with it all of its VMs. If
+    /// the new version does not work there, the old one comes back by itself.
+    Update {
+        node: NodeRef,
+        /// What `nix build .#appliance-update` made.
+        #[arg(value_name = "DIRECTORY")]
+        system: PathBuf,
+        #[command(flatten)]
+        authority: AuthorityOption,
+        /// Return as soon as the node has begun.
+        #[arg(long)]
+        no_wait: bool,
+    },
+    /// Let an appliance run the version of its system from before the last update. It restarts, and
+    /// with it all of its VMs.
+    Rollback {
+        node: NodeRef,
+        /// Return as soon as the node has begun.
+        #[arg(long)]
+        no_wait: bool,
     },
     /// Remove a node from the fleet. If the home node is gone, use `berth fleet revoke`.
     Remove {
@@ -300,6 +322,13 @@ pub async fn run(app: &App, command: Command) -> anyhow::Result<()> {
             let applied = applied.await?;
             object::report(app, kind, &node, Some(&current), &applied, &write)
         }
+        Command::Update {
+            node,
+            system,
+            authority,
+            no_wait,
+        } => system::update(app, node, &system, &authority, !no_wait).await,
+        Command::Rollback { node, no_wait } => system::rollback(app, node, !no_wait).await,
         Command::Remove { node, options } => {
             NODES.delete(app, NodePath { node }, None, &options).await
         }

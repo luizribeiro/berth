@@ -63,6 +63,7 @@ fn commands(node: &Node) -> Vec<(Vec<String>, &'static str)> {
             "node settings attic --shutdown-timeout 5m",
             "node.settings.put",
         ),
+        ("node rollback attic --no-wait", "node.system"),
         ("node remove cellar", "node.delete"),
         ("fleet invite list", "invite.list"),
         (
