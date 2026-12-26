@@ -43,7 +43,7 @@ fn laptop() -> SignerId {
     SignerId::Device(DeviceId::from_digest(&key(DEVICE).public().digest()))
 }
 
-fn knows(node: &TestNode, user: &str) -> bool {
+pub fn knows(node: &TestNode, user: &str) -> bool {
     node.roster().policy().users.contains_key(&name(user))
 }
 

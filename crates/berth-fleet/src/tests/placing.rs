@@ -53,7 +53,7 @@ async fn make_project(world: &World, called: &str) {
     world.agree().await;
 }
 
-fn place_of(created: &VmCreated) -> NodeId {
+pub fn place_of(created: &VmCreated) -> NodeId {
     created.vm.status.node.id
 }
 

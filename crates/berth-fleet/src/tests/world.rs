@@ -45,6 +45,7 @@ use http::{HeaderValue, Method, Request, Response, header::UPGRADE};
 use http_body_util::{BodyExt as _, Full};
 use hyper::{body::Incoming, service::service_fn};
 use serde::{Serialize, de::DeserializeOwned};
+use serde_json::{Value, json};
 use tempfile::TempDir;
 use tokio::{
     io::{AsyncReadExt as _, AsyncWriteExt as _, copy, split},
@@ -107,6 +108,8 @@ pub struct TestNode {
     pub silent_at: Mutex<Option<&'static str>>,
     /// A change that comes after those in the chain, for a node of a later version.
     pub newer: Mutex<Option<Signed<Change>>>,
+    /// Its answers say more than this version knows.
+    pub is_newer: AtomicBool,
     server: Mutex<Option<AbortHandle>>,
     stopped: OnceCell<()>,
     has_power: Arc<AtomicBool>,
@@ -365,7 +368,16 @@ impl TestNode {
         if self.dies(&path, Dies::After) {
             std::future::pending::<()>().await;
         }
-        reply
+        if !self.is_newer.load(Ordering::SeqCst) {
+            return reply;
+        }
+        let (parts, body) = reply.into_parts();
+        let body = body.collect().await.unwrap().to_bytes();
+        let body = match serde_json::from_slice(&body) {
+            Ok(value) => serde_json::to_vec(&say_more(value)).unwrap().into(),
+            Err(_) => body,
+        };
+        Response::from_parts(parts, Full::new(body))
     }
 
     /// What berthd does with a request of another node.
@@ -514,13 +526,32 @@ impl TestNode {
                 Ok(reply)
             }
             // Everything else only says who asked.
-            _ => json(serde_json::json!({
+            _ => json(json!({
                 "node": self.id(),
                 "principal": principal,
                 "method": parts.method.as_str(),
                 "localOnly": verified.local_only(),
             })),
         }
+    }
+}
+
+/// Adds a field that this version does not know to every object with more than one. The others can
+/// be a variant with its content or a map, where it would be something else.
+fn say_more(value: Value) -> Value {
+    match value {
+        Value::Object(fields) => {
+            let fields = fields.into_iter();
+            let mut fields: serde_json::Map<_, _> = fields
+                .map(|(name, value)| (name, say_more(value)))
+                .collect();
+            if fields.len() > 1 {
+                fields.insert("later".to_owned(), json!({ "only": "sundays" }));
+            }
+            fields.into()
+        }
+        Value::Array(values) => values.into_iter().map(say_more).collect(),
+        value => value,
     }
 }
 
@@ -638,6 +669,7 @@ impl World {
             fault: Mutex::default(),
             silent_at: Mutex::default(),
             newer: Mutex::default(),
+            is_newer: AtomicBool::default(),
             server: Mutex::default(),
             stopped: OnceCell::default(),
             has_power,
