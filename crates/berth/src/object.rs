@@ -221,9 +221,33 @@ where
         Applied<Resource<S, T>>: Payload + DeserializeOwned,
         E: FnOnce(Option<S>) -> anyhow::Result<S>,
     {
+        let nothing = async |_: &Client, _: Option<&S>, _: &S| {};
+        (self.change_and_explain(app, path, project, write, edit, nothing)).await
+    }
+
+    /// Like [`Self::change`]. `explain` gets the spec before and after the change, and can say
+    /// something about it before anything is written.
+    pub async fn change_and_explain<E>(
+        &self,
+        app: &App,
+        path: P,
+        project: Option<Name>,
+        write: &Write,
+        edit: E,
+        explain: impl AsyncFnOnce(&Client, Option<&S>, &S),
+    ) -> anyhow::Result<()>
+    where
+        P: Clone,
+        S: Clone,
+        B: Body<S> + Payload + Serialize,
+        Applied<Resource<S, T>>: Payload + DeserializeOwned,
+        E: FnOnce(Option<S>) -> anyhow::Result<S>,
+    {
         let client = app.client().await?;
         let current = optional(self.get(&client, path.clone(), project.clone()).await)?;
-        let spec = edit(current.as_ref().map(|current| current.spec.clone()))?;
+        let before = current.as_ref().map(|current| &current.spec);
+        let spec = edit(before.cloned())?;
+        explain(&client, before, &spec).await;
         let (which, body) = (
             identity(&path),
             B::of(write.relabel(current.as_ref()), spec),

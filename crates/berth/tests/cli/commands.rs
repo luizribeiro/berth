@@ -832,6 +832,60 @@ async fn whoever_changes_how_far_a_guest_gets_names_no_interface() {
     assert!(refused.contains("reaches nothing"), "{refused}");
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn whoever_gives_a_right_by_a_name_sees_what_it_stands_for() {
+    let said = async |refuses: &'static str, args: &str| {
+        let node = Node::start(move |seen| match everything(seen) {
+            _ if seen.op.id == refuses => problem(ProblemCode::Forbidden),
+            // What was there before is for one person at a project.
+            Answer::Reply(status, body) if seen.op.id == "acl.list" => {
+                let mut list: Value = serde_json::from_slice(&body).unwrap();
+                list["items"][0]["spec"]["subject"] = json!({ "group": "ops" });
+                Answer::Reply(status, list.to_string().into())
+            }
+            answer => answer,
+        });
+        let args: Vec<_> = args.split(' ').collect();
+        let output = node.berth(&[&["access"], &args[..]].concat()).await;
+        assert!(output.status.success());
+        let write = node.seen().last().unwrap().op.id;
+        assert!(write.ends_with(".put"), "{write} came after it");
+        String::from_utf8(output.stderr).unwrap()
+    };
+    let nothing = "";
+    for (args, text) in [
+        (
+            "acl set ana-lab --group ops",
+            "in the group ops now: ana, eva\n",
+        ),
+        (
+            "acl set ana-lab --path /pools/fast --dry-run",
+            "in the pool fast now, as far as you can see: attic; no answer from cellar\n",
+        ),
+        (
+            "acl set ana-lab --path /pools/slow",
+            "you see no node in the pool slow now; the entry is for all in it, now and later; no \
+             answer from cellar\n",
+        ),
+        (
+            "role set starter --allow vm.console",
+            "who has the role starter now gets vm.console, as far as you can see: group ops (ana, \
+             eva) at /projects/lab\n",
+        ),
+        ("acl set ana-lab --role viewer", nothing),
+        ("role set starter --allow vm.read", nothing),
+        ("role set starter --remove vm.read", nothing),
+    ] {
+        assert_eq!(said(nothing, args).await, text, "{args}");
+    }
+    // It is only said, and whoever may not know it can write all the same.
+    let text = said("group.list", "acl set ana-lab --group ops").await;
+    assert!(
+        text.contains("cannot tell who is in the group ops"),
+        "{text}"
+    );
+}
+
 /// Nobody has said a word about the network then.
 #[tokio::test(flavor = "multi_thread")]
 async fn another_end_says_what_it_means_for_the_network() {

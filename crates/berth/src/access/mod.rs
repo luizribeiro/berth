@@ -1,6 +1,7 @@
 //! Projects, users, groups, roles, ACL entries, API tokens and devices.
 
 mod credential;
+mod meaning;
 
 use berth_api::{
     AclEntry, EffectiveQuery, Group, ListQuery, NamePath, NoBody, NoPath, NoQuery, NoStatus,
@@ -9,6 +10,7 @@ use berth_api::{
 use berth_auth::{
     AclSpec, GroupSpec, Privilege, ProjectSpec, RoleSpec, ScopePath, Subject, UserSpec,
 };
+use berth_client::Client;
 use berth_types::Name;
 use serde::{Serialize, de::DeserializeOwned};
 
@@ -87,6 +89,9 @@ pub enum Objects<O: clap::Args> {
 /// Options that say something about an object.
 trait Change<S> {
     fn change(self, current: Option<S>) -> anyhow::Result<S>;
+
+    /// Shows what the change means at the moment, before it is made.
+    async fn explain(_: &Client, _: &Name, _: Option<&S>, _: &S) {}
 }
 
 type Named<S, T, B> = Kind<NamePath, NoQuery, S, T, B>;
@@ -183,7 +188,11 @@ where
         } => {
             let file = file.read()?;
             let edit = |current: Option<S>| options.change(file.or(current));
-            (kind.change(app, NamePath { name }, None, &write, edit)).await
+            let explain = async |client: &Client, before: Option<&S>, after: &S| {
+                O::explain(client, &name, before, after).await;
+            };
+            let path = NamePath { name: name.clone() };
+            (kind.change_and_explain(app, path, None, &write, edit, explain)).await
         }
         Objects::Delete { name, options } => {
             kind.delete(app, NamePath { name }, None, &options).await
@@ -312,6 +321,13 @@ impl Change<RoleSpec> for RoleOptions {
         (spec.privileges).retain(|privilege| !self.remove.contains(privilege));
         Ok(spec)
     }
+
+    async fn explain(client: &Client, name: &Name, before: Option<&RoleSpec>, after: &RoleSpec) {
+        // Nobody can have a role that does not exist.
+        if let Some(before) = before {
+            meaning::of_role(client, name, before, after).await;
+        }
+    }
 }
 
 impl Row for Role {
@@ -383,6 +399,12 @@ impl Change<AclSpec> for AclOptions {
         spec.role = self.role.unwrap_or(spec.role);
         spec.propagate = self.propagate.unwrap_or(spec.propagate);
         Ok(spec)
+    }
+
+    async fn explain(client: &Client, _: &Name, before: Option<&AclSpec>, after: &AclSpec) {
+        if before != Some(after) {
+            meaning::of_entry(client, after).await;
+        }
     }
 }
 
