@@ -59,7 +59,8 @@ name = "cellar"
 ```
 
 `node` takes the same settings as `/etc/berth/node.toml` on any other host, except for `storageRoots`,
-`manifest` and `fleet.joinTokenFile`, because nobody can put files and directories into the appliance.
+`backupRoots`, `manifest` and `fleet.joinTokenFile`, because nobody can put files and directories into
+the appliance, or mount another disk there.
 Without `listen.iroh` the node only dials out, and is reached through the fleet's relay. With `0.0.0.0`
 it listens on every address, but tells nobody which ones it has. A node that others join, or that they
 have to find without a relay, therefore needs its real address there, such as `192.0.2.10:7845`. Let

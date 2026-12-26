@@ -60,7 +60,7 @@ The module does not open the firewall for the ports of VMs. A port that others s
 ## What can be declared
 
 `projects`, `users`, `groups`, `roles`, `acl`, `tokens`, `devices`, `relays`,
-`nodes`, `grants`, `storagePools`, `images`, `volumes` and `vms`, each by name;
+`backupKeys`, `nodes`, `grants`, `storagePools`, `images`, `volumes` and `vms`, each by name;
 `nodeSettings` for the node itself; `revokedKeys`; and `fleet.signedChanges`.
 All of them are options of `services.berth`. Next to `spec`, every entry can
 have `labels`. `volumes` and `vms` are in the project `default` unless they have
@@ -72,7 +72,7 @@ applied.
 
 What bounds the API cannot be changed through it, so it is only in Nix and in
 the node's own file: `services.berth.node`, with the address to listen on, the
-directories that may hold storage, the local administrators and the first
+directories that may hold storage or [backups](backups.md), the local administrators and the first
 administrators of the fleet. The last ones count only until the node is in a
 fleet, and who administers that later is up to the fleet. `berth node show`
 displays all of it.
@@ -162,7 +162,7 @@ berth vm delete old --override-manager
 
 Policy belongs to the whole fleet, and only its home node can change it. Declare
 `projects`, `users`, `groups`, `roles`, `acl`, `tokens`, `devices`, `relays`,
-`nodes`, `grants` and `revokedKeys` on the home node. Every node can declare its
+`backupKeys`, `nodes`, `grants` and `revokedKeys` on the home node. Every node can declare its
 own `storagePools`, `images`, `volumes` and `nodeSettings`.
 
 Declare each VM on one node only. If a second node declares one of the same name,

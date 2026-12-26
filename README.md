@@ -237,6 +237,30 @@ berth fleet settings --project lab --node-vms 10
 VMs that are off count as well. `berth settings show --project lab` lists every limit and who
 set it.
 
+## Backups
+
+A disk that breaks takes the VMs on it along. `berth vm backup` puts an encrypted copy of a VM into a
+directory of its node, such as an external disk. Name the directory in
+`~/.local/state/berth/default/node.toml`, and restart berthd:
+
+```toml
+backupRoots.usb.path = "/mnt/usb/berth"
+```
+
+Then make the recovery key once, best on a machine that is not a node, and put it on paper or into a
+password manager. **Without this key nobody can open the backups, you included.**
+
+```sh
+berth backup init
+berth vm backup web --stop            # shuts it down while the disks are read, and starts it again
+berth backup list
+berth vm restore web --as web-old     # beside it, or --over to put the disks back into it
+```
+
+**berth makes no backups by itself yet**: there is one for each time that somebody typed this. A VM is
+down while it is backed up. The backups can be restored on another node, and also without berth: see
+[Backups](docs/backups.md).
+
 ## On NixOS
 
 The module runs berth as a service of the system, in which each VM has an account
@@ -435,8 +459,10 @@ ana` shows what she may do there, and `berth access role list` which roles there
 These do not exist yet: networks between VMs, so a VM reaches another one of the
 same machine only with `--reach all`, and through a port that is forwarded on an
 address of the machine's network, such as `--forward 192.0.2.10:8080:80`, where
-everybody in that network reaches it; guests without UEFI; snapshots, backups and migration; graphical consoles; passing devices through;
-backends other than QEMU; and the web UI.
+everybody in that network reaches it; guests without UEFI;
+automatic backups, and those of a VM that runs; snapshots and migration;
+graphical consoles; passing devices through; backends other than QEMU; and the web
+UI.
 
 ## Planned platforms
 
@@ -508,7 +534,7 @@ xtask/              dependency rules and generated files
 nix/                flake-parts modules; flake.nix imports every file
   module/, guest/   NixOS modules for nodes and guests
   checks/, tests/   flake checks and VM tests, found by file name
-docs/               the guest agent; adr/ has architecture decisions
+docs/               backups, the guest agent; adr/ has architecture decisions
 flake.nix           flake entry point
 rust-toolchain.toml pinned Rust toolchain, the single source of truth
 Cargo.toml          virtual workspace, shared metadata and lints
