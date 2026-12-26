@@ -556,6 +556,7 @@ async fn a_node_says_what_it_can_do_and_why_not_more() {
     let shown = node.ok(&["node", "show", "attic"]).await;
     assert_eq!(line(&shown, "cpu "), "AMD Ryzen 9 9950X, x86-64-v3");
     assert_eq!(line(&shown, "VMs inside "), "possible");
+    assert_eq!(line(&shown, "last seen "), "2023-11-14T22:13:20Z");
     assert_eq!(line(&shown, "cpu types "), "EPYC-v4, Haswell-v2");
     let limits =
         "qemu, for each VM at most 8 vCPUs, 16384 MiB of memory, 16 disks and 1 network interface";

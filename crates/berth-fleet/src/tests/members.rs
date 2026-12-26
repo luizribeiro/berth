@@ -57,6 +57,21 @@ async fn an_invite_works_once() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_name_that_is_taken_does_not_waste_the_invite() {
+    let world = World::new(&["berth-1", "berth-1"]).await;
+    world.claim(0).await.unwrap();
+    let (grant, token) = world.node_invite();
+    world.announce(grant).await.unwrap();
+    let taken = world.join_with(1, &token).await.unwrap_err();
+    assert_eq!(taken.code, ProblemCode::AlreadyExists, "{taken:?}");
+    assert!(taken.hint.unwrap().contains("`--name`"));
+    world
+        .join_as(1, &token, Some(name("berth-2")))
+        .await
+        .unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_node_that_was_removed_while_it_was_off_can_join_again() {
     let world = World::fleet(&["berth-1", "berth-2", "berth-3"]).await;
     world.nodes[2].power_off();

@@ -696,12 +696,21 @@ impl World {
     }
 
     pub async fn join_with(&self, at: usize, token: &InviteToken) -> Result<Fleet, Problem> {
+        self.join_as(at, token, None).await
+    }
+
+    pub async fn join_as(
+        &self,
+        at: usize,
+        token: &InviteToken,
+        name: Option<Name>,
+    ) -> Result<Fleet, Problem> {
         let node = &self.nodes[at];
         let me = NodeRef::Id(node.id());
         let permit = node.as_root("fleet.join", &node.fleet.fleet.node_target(&me).await?);
         let join = JoinFleet {
             invite: token.to_text().to_string(),
-            name: None,
+            name,
         };
         node.fleet.fleet.join(&permit, join).await
     }

@@ -165,10 +165,18 @@ fn show(app: &App, node: &Node) -> anyhow::Result<()> {
         return output::json(node);
     }
     let mut lines = output::everything(node)?;
-    let described = ["status.cpu.", "status.virtualMachine", "status.offers."];
+    let described = [
+        "status.cpu.",
+        "status.virtualMachine",
+        "status.offers.",
+        "status.lastSeen",
+    ];
     lines.retain(|(name, _)| !described.iter().any(|field| name.starts_with(field)));
     let mut add = |name: &str, value: String| lines.push((name.to_owned(), value));
     let status = &node.status;
+    if let Some(seen) = status.last_seen {
+        add("last seen", output::time(seen));
+    }
     if let Some(cpu) = &status.cpu {
         add("cpu", describe(cpu));
     }

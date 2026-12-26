@@ -97,7 +97,7 @@ pub fn node() -> Value {
                 "cpuModels": ["EPYC-v4", "Haswell-v2"], "blocked": [],
             }],
             "isolation": "user", "guestReach": ["internet", "lan", "all"], "outdated": false,
-            "hostConfig": null, "os": os(), "path": "direct", "lastSeen": null,
+            "hostConfig": null, "os": os(), "path": "direct", "lastSeen": 1_700_000_000_000_u64,
         }),
     )
 }

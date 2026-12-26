@@ -482,9 +482,19 @@ impl FleetNode {
                     Err(roster_problem(RosterError::InviteSpent))
                 };
             }
+            let option = match grant.kind {
+                InviteKind::Node { .. } => "--name",
+                InviteKind::Device { .. } => "--device",
+            };
             let evidence = KeyEvidence::Invite { invite, accept };
             let op = welcome(grant.kind, accepted, evidence, addrs, now)?;
-            node.sign_change(&mut draft.chain, op, Origin::Authority)?;
+            let added = node.sign_change(&mut draft.chain, op, Origin::Authority);
+            added.map_err(|problem| match problem.code {
+                ProblemCode::AlreadyExists => problem.with_hint(format!(
+                    "use the same invite with `{option}` and another name"
+                )),
+                _ => problem,
+            })?;
             Ok(everything(&draft.chain))
         });
         admitted.await
