@@ -71,8 +71,8 @@ impl Spender {
             Self::Guest(_) => limits(20, 40, 8),
             Self::User(_) | Self::Token(_) => limits(100, 200, 64),
             Self::Node(_) => limits(500, 1000, 256),
-            // Only what goes wrong costs anything here, and only requests that still arrive count as
-            // running.
+            // Only what goes wrong and what nobody signs costs anything here, and only requests that
+            // still arrive count as running.
             Self::Account(_) | Self::Endpoint(_) | Self::Visitor(_) | Self::Memory => {
                 limits(20, 100, 256)
             }

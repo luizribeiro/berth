@@ -21,7 +21,7 @@ async fn version(_: Call, _: NoPath, _: NoQuery, _: NoBody) -> Result<Version, P
 }
 
 async fn document(_: Call, _: NoPath, _: NoQuery, _: NoBody) -> Result<Value, Problem> {
-    Ok(openapi())
+    Ok(openapi().clone())
 }
 
 async fn whoami(call: Call, _: NoPath, _: NoQuery, _: NoBody) -> Result<WhoAmI, Problem> {

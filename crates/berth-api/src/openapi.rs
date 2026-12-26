@@ -1,3 +1,5 @@
+use std::sync::LazyLock;
+
 use berth_auth::GuestExposure;
 use schemars::{Schema, SchemaGenerator, generate::SchemaSettings};
 use serde_json::{Map, Value, json};
@@ -7,9 +9,17 @@ use crate::{
     payload::json_schema,
 };
 
+static DOCUMENT: LazyLock<Value> = LazyLock::new(assemble);
+
 /// The OpenAPI 3.1 document, assembled from [`OPS`]. What an operation requires is in extensions
 /// that start with `x-berth-`.
-pub fn openapi() -> Value {
+///
+/// Assembling it takes milliseconds, and berthd answers with it to whoever asks.
+pub fn openapi() -> &'static Value {
+    &DOCUMENT
+}
+
+fn assemble() -> Value {
     let mut settings = SchemaSettings::draft2020_12();
     settings.definitions_path = "/components/schemas".into();
     let mut generator = settings.into_generator();

@@ -138,9 +138,8 @@ impl Api {
             _ => (Some(read(body).await?), None),
         };
         let (caller, slot) = match spec.auth {
-            AuthKind::Public => (None, arriving),
-            // Signatures are checked for whoever asks, so asking costs something.
-            AuthKind::Invite | AuthKind::Authority => {
+            // Nobody has shown who asks, so whoever is at the other end pays.
+            AuthKind::Public | AuthKind::Invite | AuthKind::Authority => {
                 self.budget.charge(&spender, now);
                 (None, arriving)
             }

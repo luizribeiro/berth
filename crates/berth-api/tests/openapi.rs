@@ -44,7 +44,7 @@ fn every_operation_is_in_the_document() {
 fn every_reference_resolves_and_every_schema_is_used() {
     let document = openapi();
     let mut found = BTreeSet::new();
-    references(&document, &mut found);
+    references(document, &mut found);
     for reference in &found {
         let pointer = reference.strip_prefix('#').unwrap();
         assert!(document.pointer(pointer).is_some(), "{reference}");

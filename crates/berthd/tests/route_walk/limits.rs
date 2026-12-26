@@ -1,12 +1,16 @@
 use std::time::{Duration, Instant};
 
-use berth_api::{AuthKind, List, MANAGER_HEADER, Method, OPS, ProblemCode, Verdict, Vm, ops};
+use berth_api::{
+    AuthKind, List, MANAGER_HEADER, Method, OPS, OpSpec, ProblemCode, Verdict, Vm, ops,
+};
 use berth_auth::{PolicySpec, Privilege, RoleSpec, Use};
+use berth_fleet_core::Admitted;
 use berth_privd_proto::{CoreRequest, HostRefusal, HostRequest, RefusalKind};
 use berth_service::WriteOptions;
-use berth_transport::send;
+use berth_transport::{PeerIdentity, send};
 use berth_types::{UnixMillis, VmRef};
-use http::{StatusCode, header::IF_MATCH};
+use futures_util::future::join_all;
+use http::{Response, StatusCode, header::IF_MATCH};
 use http_body_util::{BodyExt, Full};
 use serde_json::{Value, json};
 use tokio::time::timeout;
@@ -88,7 +92,7 @@ async fn the_document_describes_the_operations() {
     let request = request("GET", "/v1/openapi.json", &Value::Null);
     let answer = world.send(root(), request).await;
     assert_eq!(answer.status, StatusCode::OK);
-    assert_eq!(answer.body, berth_api::openapi());
+    assert_eq!(answer.body, *berth_api::openapi());
 }
 
 /// Between two writers, the second one notices that it looked at something old.
@@ -359,6 +363,31 @@ async fn a_peer_that_fails_to_sign_is_slowed_down() {
     assert!(statuses.contains(&StatusCode::TOO_MANY_REQUESTS));
     let records = world.audit().await;
     assert!(records.len() < 10, "{}", records.len());
+}
+
+/// Whoever holds an invite can ask some of these, and on a node of the system every account can.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_nobody_signs_is_not_free() {
+    let world = World::new().await;
+    let web = world.vm("web").await;
+    let is_signed = |spec: &OpSpec| matches!(spec.auth, AuthKind::LocalAdmin | AuthKind::Principal);
+    let unsigned = OPS.iter().filter(|spec| !is_signed(spec));
+    for (n, spec) in (0..).zip(unsigned) {
+        let peer = PeerIdentity::Endpoint {
+            key: [n; 32],
+            admitted: Admitted::Node(world.attic),
+        };
+        // Together, because the budget grows while this waits for the answers.
+        let answers = join_all((0..200).map(|_| {
+            let request = world.call(spec, &web).map(Full::new);
+            send(world.connect(peer), request)
+        }));
+        let is_slowed = |answer: Result<Response<_>, _>| {
+            answer.is_ok_and(|answer| answer.status() == StatusCode::TOO_MANY_REQUESTS)
+        };
+        let slowed = answers.await.into_iter().any(is_slowed);
+        assert!(slowed, "{} costs nothing", spec.id);
+    }
 }
 
 async fn read(world: &World, path: &str) -> Value {
