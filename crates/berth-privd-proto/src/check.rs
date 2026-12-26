@@ -18,9 +18,11 @@ const MAX_ARGS: usize = 1024;
 const MAX_LITERAL: usize = 4096;
 const MAX_RESOURCES: usize = 64;
 const MAX_FORWARDS: usize = 64;
-const MAX_WAIT: Millis = Millis(24 * 60 * 60 * 1000);
+const MAX_BRINGUP: Millis = Millis(24 * 60 * 60 * 1000);
 /// Of a stop, whether the VM's own definition or somebody who stops it says how long it takes.
 pub const MAX_GRACEFUL: Millis = Millis(MAX_GRACEFUL_SECONDS as u64 * 1000);
+/// It comes on top of the time that the host gives its VMs when it shuts down.
+const MAX_QUIT_GRACE: Millis = Millis(60_000);
 /// The only absolute paths a literal may hold: they name descriptors, not files.
 const DESCRIPTOR_PATHS: [&str; 2] = ["/dev/fdset/", "/dev/fd/"];
 
@@ -124,9 +126,14 @@ impl RenderedLaunch {
                     .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-'),
             "the backend's name must be 1 to 32 characters from a-z, 0-9 and '-'",
         )?;
-        for wait in [self.bringup_timeout, self.stop.quit_grace] {
-            ensure(wait <= MAX_WAIT, "a timeout is longer than a day")?;
-        }
+        ensure(
+            self.bringup_timeout <= MAX_BRINGUP,
+            "a VM gets more than a day to start",
+        )?;
+        ensure(
+            self.stop.quit_grace <= MAX_QUIT_GRACE,
+            "the VMM gets more than a minute to end",
+        )?;
         ensure(
             self.stop.graceful <= MAX_GRACEFUL,
             "the guest gets more than an hour to shut down",

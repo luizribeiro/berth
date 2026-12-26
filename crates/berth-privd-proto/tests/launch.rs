@@ -208,6 +208,7 @@ fn every_rule_refuses_its_violation() {
         ("backend", refusal(|l| l.backend = "../x".into())),
         ("day", refusal(|l| l.bringup_timeout = Millis(u64::MAX))),
         ("hour", refusal(|l| l.stop.graceful = Millis(3_600_001))),
+        ("minute", refusal(|l| l.stop.quit_grace = Millis(60_001))),
         ("memory", refusal(|l| l.limits.memory_max = MiB(u64::MAX))),
         ("task", refusal(|l| l.limits.tasks_max = 0)),
         ("descriptor limit", refusal(|l| l.limits.nofile = 3)),
