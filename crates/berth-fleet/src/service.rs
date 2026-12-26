@@ -16,7 +16,7 @@ use berth_service::{
     About as _, FanoutCaller, FanoutReply, FleetService, ForwardReply, ForwardRequest,
     ImageContent, PlacementService, WriteOptions,
 };
-use berth_types::{InviteId, Name, NodeId, Sha256, VmId, VmRef};
+use berth_types::{InviteId, Manager, Name, NodeId, Sha256, VmId, VmRef};
 use tokio::sync::watch;
 
 use crate::{
@@ -161,7 +161,7 @@ impl FleetService for Handle {
         self.replica.settings()
     }
 
-    async fn settings_manager(&self) -> Result<Option<Name>, Problem> {
+    async fn settings_manager(&self) -> Result<Option<Manager>, Problem> {
         self.manager_of_settings().await
     }
 
@@ -311,7 +311,7 @@ impl PlacementService for Handle {
         request: CreateVm,
         body: Vec<u8>,
         evidence: CallerEvidence,
-        manager: Option<Name>,
+        manager: Option<Manager>,
     ) -> Result<VmCreated, Problem> {
         self.create_vm(permit, request, body, evidence, manager)
             .await
@@ -323,7 +323,7 @@ impl PlacementService for Handle {
 
     async fn managed(
         &self,
-        manager: &Name,
+        manager: &Manager,
         project: &Name,
         name: &Name,
     ) -> Result<NodeId, Problem> {

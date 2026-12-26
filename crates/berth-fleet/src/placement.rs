@@ -29,7 +29,9 @@ use berth_fleet_core::{
 use berth_service::{failpoint, settings};
 use berth_spec::{Completed, ImageRef, PlacementSpec, VmSpec};
 use berth_store::Expect;
-use berth_types::{Blake3, Bytes64, Millis, Name, NodeId, ReservationId, UnixMillis, VmId, VmRef};
+use berth_types::{
+    Blake3, Bytes64, Manager, Millis, Name, NodeId, ReservationId, UnixMillis, VmId, VmRef,
+};
 use futures_util::{
     StreamExt as _,
     future::{join_all, try_join_all},
@@ -333,7 +335,7 @@ impl FleetNode {
         request: CreateVm,
         body: Vec<u8>,
         evidence: CallerEvidence,
-        manager: Option<Name>,
+        manager: Option<Manager>,
     ) -> Result<VmCreated, Problem> {
         let vm = request
             .id
@@ -356,7 +358,7 @@ impl FleetNode {
         request: CreateVm,
         body: Vec<u8>,
         evidence: CallerEvidence,
-        manager: Option<Name>,
+        manager: Option<Manager>,
     ) -> Result<VmCreated, Problem> {
         let caller = permit.principal();
         let caller = caller.ok_or_else(|| internal("nobody asks for this VM"))?;

@@ -1,4 +1,4 @@
-use berth_types::{CutBy, Name, SettingOrigin};
+use berth_types::{CutBy, Manager, Name, SettingOrigin};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -38,7 +38,7 @@ pub struct SettingInForce {
     pub cut_by: Option<CutBy>,
     /// Who looks after the object that the value is from.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub managed_by: Option<Name>,
+    pub managed_by: Option<Manager>,
     /// The most that any VM may have, in the unit of the field. For `disks`, it is the size of all
     /// of them together in GiB.
     #[serde(default, skip_serializing_if = "Option::is_none")]

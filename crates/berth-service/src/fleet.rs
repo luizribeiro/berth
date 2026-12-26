@@ -15,7 +15,7 @@ use berth_fleet_core::{
     Origin, QuoteReply, QuoteRequest, ReserveReply, ReserveRequest, Roster, RosterOp, VmRecord,
 };
 use berth_transport::BoxIo;
-use berth_types::{InviteId, Name, NodeId, Sha256, VmRef};
+use berth_types::{InviteId, Manager, Name, NodeId, Sha256, VmRef};
 use bytes::Bytes;
 use tokio::sync::watch;
 
@@ -114,7 +114,7 @@ pub trait FleetService: Send + Sync {
     async fn remove_node(&self, permit: &Permit, options: WriteOptions) -> Result<(), Problem>;
     fn own_settings(&self) -> Arc<NodeSettings>;
     /// Who manages them, which may be somebody else than the manager of the node itself.
-    async fn settings_manager(&self) -> Result<Option<Name>, Problem>;
+    async fn settings_manager(&self) -> Result<Option<Manager>, Problem>;
     /// Settings of this node.
     async fn settings(&self, permit: &Permit) -> Result<NodeSettingsObject, Problem>;
     async fn put_settings(

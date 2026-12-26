@@ -1,14 +1,14 @@
 use std::collections::BTreeMap;
 
 use berth_fleet_core::{ChainStore, RosterOp};
-use berth_types::{Epoch, Generation, Name, NodeId, UnixMillis};
+use berth_types::{Epoch, Generation, Manager, Name, NodeId, UnixMillis};
 
 /// When a node or a relay was written, and by which manager. The roster has nothing of that.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Written {
     pub created: UnixMillis,
     pub times: u64,
-    pub managed_by: Option<Name>,
+    pub managed_by: Option<Manager>,
     epoch: Epoch,
     seq: u64,
 }

@@ -1,18 +1,18 @@
 use std::sync::{Arc, Mutex, PoisonError};
 
 use berth_api::{
-    AuditRecord, AuthKind, MANAGER_HEADER, OpSpec, PeerKind, Problem, ProblemCode, PutQuery,
-    Validate, Verdict,
+    AuditRecord, AuthKind, MANAGER_HEADER, Method, OpScope, OpSpec, PeerKind, Problem, ProblemCode,
+    PutQuery, Validate, Verdict,
     ops::{NODERPC_LEASE, WHOAMI_GET},
 };
 use berth_auth::{
     AccessRequest, AllowReason, AuthContext, Denied, DenyCode, GuestExposure, ObjectRef, Permit,
     Principal, Privilege, PrivilegeSet, ScopePath, Target, TargetKind, Use, WorkloadId, authorize,
-    authorize_lease, authorize_open, effective, effective_on,
+    authorize_lease, authorize_open, effective, effective_on, manager_meant,
 };
 use berth_fleet_core::Roster;
 use berth_service::{Deps, Needs, WriteOptions};
-use berth_types::{Name, NodeId};
+use berth_types::{Manager, Name, NodeId};
 use bytes::Bytes;
 use http::{header::IF_MATCH, request::Parts};
 use hyper::body::Incoming;
@@ -152,11 +152,18 @@ impl Call {
             .transpose()
     }
 
-    pub fn manager(&self) -> Result<Option<Name>, Problem> {
-        let manager = self.header(MANAGER_HEADER)?;
-        manager
-            .map(|manager| manager.parse().map_err(invalid))
-            .transpose()
+    pub fn manager(&self) -> Result<Option<Manager>, Problem> {
+        let Some(named) = self.header(MANAGER_HEADER)? else {
+            return Ok(None);
+        };
+        let named = named.parse().map_err(invalid)?;
+        let meant = manager_meant(named, self.principal()?, self.is_shared());
+        meant.map(Some).map_err(invalid)
+    }
+
+    /// Whether the operation changes something of the whole fleet and not of one node.
+    pub(super) fn is_shared(&self) -> bool {
+        self.spec.scope == OpScope::Home
     }
 
     /// Nobody may believe that a version was compared when it was not.
@@ -313,7 +320,11 @@ impl Call {
             .chain(spec.reads().map(|privilege| (privilege, target)))
             .map(|(privilege, target)| Use { privilege, target })
             .collect();
-        let manager = self.manager()?;
+        let manager = match spec.method {
+            // It decides nothing about reading, and a list would leave out what gives an error.
+            Method::Get => self.manager().unwrap_or(None),
+            _ => self.manager()?,
+        };
         let request = AccessRequest {
             op: spec.id,
             privilege,

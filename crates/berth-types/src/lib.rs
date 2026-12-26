@@ -6,6 +6,7 @@ mod exec;
 mod guest;
 mod ids;
 mod keyed;
+mod manager;
 mod names;
 mod net;
 mod overcommit;
@@ -22,6 +23,7 @@ pub use ids::{
     DeviceId, FleetId, Incarnation, InviteId, LeaseId, NodeId, ObjectId, OperationId,
     ReservationId, TokenId, UniqueName, VmId, VmRef, VolumeId, VolumeRef,
 };
+pub use manager::Manager;
 pub use names::{
     DEFAULT_PROJECT, InstanceName, LabelKey, LabelValue, Labels, LoginName, Name, NetworkName,
 };

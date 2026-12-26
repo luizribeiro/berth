@@ -8,7 +8,7 @@ use berth_fleet_core::{ChainStore, Change, Genesis, InviteGrant, Tombstone};
 use berth_service::ManagedBinding;
 use berth_store::{Expect, Record, StoreError, Tx};
 use berth_types::{
-    Blake3, Epoch, FleetId, Generation, InviteId, Name, NodeId, ReservationId, UnixMillis, VmId,
+    Blake3, Epoch, FleetId, Generation, InviteId, Manager, NodeId, ReservationId, UnixMillis, VmId,
 };
 use serde::{Deserialize, Serialize};
 
@@ -133,7 +133,7 @@ record!(UsedInvite, "usedInvite", |record| record.id.to_string());
 pub struct SettingsRecord {
     pub settings: NodeSettings,
     pub generation: Generation,
-    pub managed_by: Option<Name>,
+    pub managed_by: Option<Manager>,
     pub created_at: UnixMillis,
 }
 

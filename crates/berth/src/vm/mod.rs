@@ -489,7 +489,11 @@ fn lines(vm: &Vm) -> Vec<(&'static str, String)> {
     add("project", metadata.project.as_ref().map(Name::to_string));
     let labels = output::pairs(&metadata.labels.0);
     add("labels", Some(labels).filter(|labels| !labels.is_empty()));
-    add("manager", metadata.managed_by.as_ref().map(Name::to_string));
+    let manager = (metadata.managed_by.as_ref()).map(|manager| match manager.node {
+        Some(node) if node == status.node.id => format!("{} on {}", manager.name, status.node.name),
+        _ => manager.to_string(),
+    });
+    add("manager", manager);
     let creator = metadata.owner.as_ref();
     add(
         "created by",

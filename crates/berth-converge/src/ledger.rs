@@ -6,7 +6,7 @@ use std::{
 };
 
 use berth_api::{Manifest, Metadata, OnRemove};
-use berth_types::Name;
+use berth_types::{Manager, Name};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, thiserror::Error)]
@@ -48,7 +48,7 @@ struct Known {
     volumes: BTreeMap<String, Declared>,
 }
 
-/// The VMs and volumes that this converger has declared so far. Another node's converger may use the
+/// The VMs and volumes that this converger has declared so far. Two files may be applied with the
 /// same manager, so the tag of a VM does not say whose manifest it is missing from. It also keeps
 /// what an entry said about its removal, because the entry is gone by then.
 #[derive(Debug, Default)]
@@ -58,7 +58,7 @@ pub struct Ledger {
 }
 
 impl Ledger {
-    pub fn open(directory: Option<&Path>, manager: &Name) -> Result<Self, LedgerError> {
+    pub fn open(directory: Option<&Path>, manager: &Manager) -> Result<Self, LedgerError> {
         let Some(directory) = directory else {
             return Ok(Self::default());
         };

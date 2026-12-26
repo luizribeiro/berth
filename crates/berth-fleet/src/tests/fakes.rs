@@ -23,8 +23,8 @@ use berth_spec::{CompleteSpec, GuestIdentity, ImageRef, VmPhase, spec_hash};
 use berth_store::{StoreError, Tx};
 use berth_transport::BoxIo;
 use berth_types::{
-    Blake3, Epoch, Generation, GiB, Incarnation, Labels, Millis, Name, OperationId, Origins,
-    ReservationId, Sha256, UniqueName, VmId, VmRef, VolumeId, VolumeRef,
+    Blake3, Epoch, Generation, GiB, Incarnation, Labels, Manager, Millis, Name, OperationId,
+    Origins, ReservationId, Sha256, UniqueName, VmId, VmRef, VolumeId, VolumeRef,
 };
 use tokio::sync::mpsc;
 
@@ -52,7 +52,7 @@ pub struct Guest {
     pub create: CreateVm,
     pub body: Blake3,
     pub by: Principal,
-    pub manager: Option<Name>,
+    pub manager: Option<Manager>,
     pub signed: Signed<VmRecord>,
 }
 

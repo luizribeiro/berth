@@ -17,7 +17,7 @@ use berth_transport::{
     ApiStream, BoxIo, DialError, Dialer, PathInfo, UnixDialer, UpgradeReply, request_upgrade, send,
 };
 use berth_transport_iroh::{IrohConfig, IrohTransport, PathPolicy};
-use berth_types::{Epoch, Name, NodeId, VmRef};
+use berth_types::{Epoch, Manager, Name, NodeId, VmRef};
 use bytes::Bytes;
 use futures_util::{StreamExt, stream::FuturesUnordered};
 use http::{HeaderValue, Response};
@@ -51,7 +51,7 @@ pub struct ConnectOptions {
     /// Ask this node instead of the first one that answers.
     pub node: Option<NodeId>,
     /// Tags what this client creates, and lets it change what has that tag.
-    pub manager: Option<Name>,
+    pub manager: Option<Manager>,
     /// For a whole call, or until a stream opens. Uploads have no limit.
     pub timeout: Option<Duration>,
 }
@@ -259,7 +259,7 @@ impl Client {
 
     /// Everything that the returned client creates belongs to this manager.
     #[must_use]
-    pub fn managed_by(&self, manager: Name) -> Self {
+    pub fn managed_by(&self, manager: Manager) -> Self {
         let mut client = self.clone();
         client.extras.manager = Some(manager.clone());
         Arc::make_mut(&mut client.options).manager = Some(manager);

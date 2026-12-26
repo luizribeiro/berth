@@ -160,10 +160,16 @@ fn parameters(op: &OpSpec, generator: &mut SchemaGenerator) -> Vec<Value> {
             "schema": { "type": "string" },
         }));
     };
-    if op.guards_manager() {
+    let nix = "`nix` is the configuration of the node on whose socket the request comes, and \
+               `nix@<id>` that of another one.";
+    if op.guards_manager() && op.scope == OpScope::Home {
         header(MANAGER_HEADER, "Whoever manages the object, such as `nix`");
+    } else if op.guards_manager() {
+        let text = format!("Whoever manages the object, such as `tofu`. {nix}");
+        header(MANAGER_HEADER, &text);
     } else if op.scope == OpScope::Place {
-        header(MANAGER_HEADER, "Whoever will manage the VM, such as `nix`");
+        let text = format!("Whoever will manage the VM, such as `tofu`. {nix}");
+        header(MANAGER_HEADER, &text);
     }
     if op.takes_version() {
         header("if-match", "Refuse if the object has another version");

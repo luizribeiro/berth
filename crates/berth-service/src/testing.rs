@@ -27,7 +27,7 @@ use berth_fleet_core::{
     ScoredNode, VmRecord, unsuitable, verify_evidence,
 };
 use berth_types::{
-    Arch, Blake3, Bytes64, Generation, InviteId, Labels, Name, NodeId, Sha256, UniqueName,
+    Arch, Blake3, Bytes64, Generation, InviteId, Labels, Manager, Name, NodeId, Sha256, UniqueName,
     UnixMillis, VmId, VmRef,
 };
 use tokio::sync::watch;
@@ -51,7 +51,7 @@ pub struct TestFleet {
     roster: watch::Sender<Arc<Roster>>,
     settings: Mutex<Arc<NodeSettings>>,
     /// What [`FleetService::settings_manager`] answers.
-    pub settings_manager: Mutex<Option<Name>>,
+    pub settings_manager: Mutex<Option<Manager>>,
     /// The keys of the nodes that joined, as numbers for [`key`].
     joined: Mutex<BTreeMap<NodeId, u8>>,
     /// What [`FleetService::locate`] finds. For [`FleetService::check_alone`], other nodes have it.
@@ -160,8 +160,9 @@ impl TestFleet {
     }
 
     pub fn put_managed(&self, name: &str, manager: Option<&str>, spec: &PolicySpec) {
-        let named = |name: &str| name.parse().expect("a valid name");
-        let object = PolicyObject::new(named(name), Labels::default(), manager.map(named), spec);
+        let name = name.parse().expect("a valid name");
+        let manager = manager.map(|manager| manager.parse().expect("a valid manager"));
+        let object = PolicyObject::new(name, Labels::default(), manager, spec);
         let object = object.expect("the object can be written");
         self.apply(RosterOp::PutPolicy(Box::new(object)));
     }
@@ -406,7 +407,7 @@ impl FleetService for TestFleet {
         lock(&self.settings).clone()
     }
 
-    async fn settings_manager(&self) -> Result<Option<Name>, Problem> {
+    async fn settings_manager(&self) -> Result<Option<Manager>, Problem> {
         Ok(lock(&self.settings_manager).clone())
     }
 
@@ -646,7 +647,7 @@ impl PlacementService for TestPlacement {
         request: CreateVm,
         body: Vec<u8>,
         evidence: CallerEvidence,
-        manager: Option<Name>,
+        manager: Option<Manager>,
     ) -> Result<VmCreated, Problem> {
         let me = self.0.node.id;
         let roster = self.0.late.fleet()?.roster();
@@ -691,7 +692,7 @@ impl PlacementService for TestPlacement {
 
     async fn managed(
         &self,
-        _manager: &Name,
+        _manager: &Manager,
         project: &Name,
         name: &Name,
     ) -> Result<NodeId, Problem> {

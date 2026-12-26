@@ -1,6 +1,6 @@
 use std::fmt;
 
-use berth_types::{FleetId, Name, NodeId, Reach, UniqueName, UnixMillis, VmId};
+use berth_types::{FleetId, Manager, Name, NodeId, Reach, UniqueName, UnixMillis, VmId};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -52,7 +52,7 @@ pub struct AccessRequest<'a> {
     /// The grant under which a guest creates. It may be left out when there is only one.
     pub grant: Option<&'a Name>,
     /// Who the caller says it manages objects for.
-    pub manager: Option<&'a Name>,
+    pub manager: Option<&'a Manager>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -284,20 +284,32 @@ fn check_manager(
 ) -> Result<(), Denied> {
     let changes = guards_manager(req.op, req.privilege) && *reason != AllowReason::Owner;
     let creates = req.privilege == Privilege::VmCreate;
-    let claimed = req.manager.filter(|name| {
-        (changes || creates) && is_service(name) && req.principal.service() != Some(name)
-    });
+    let is_own = |manager: &Manager| {
+        req.principal.service().is_some_and(|(name, node)| {
+            *name == manager.name && manager.node.is_none_or(|its| its == node)
+        })
+    };
+    let claimed = req
+        .manager
+        .filter(|manager| (changes || creates) && is_service(&manager.name) && !is_own(manager));
     let managed_by = req.target.managed_by.as_ref();
     let is_of_another = managed_by.is_some() && managed_by != req.manager;
     let denied = match claimed {
-        Some(name) => {
-            let detail = format!("only the service {name} manages objects as {name}");
+        Some(manager) => {
+            let detail = format!(
+                "only the service {} manages objects as {manager}",
+                manager.name
+            );
             Denied::new(DenyCode::NoRole, detail)
         }
-        None if changes && is_of_another => Denied::new(
-            DenyCode::ManagedByOther,
-            "another manager looks after this object",
-        ),
+        None if changes && is_of_another => {
+            let of = managed_by.and_then(|manager| cx.nodes.get(&manager.node?));
+            let detail = match of {
+                Some(node) => format!("the configuration of {} declares this object", node.name),
+                None => "another manager looks after this object".to_owned(),
+            };
+            Denied::new(DenyCode::ManagedByOther, detail)
+        }
         None => return Ok(()),
     };
     let rights = Rights::of(cx, req.principal)?.on(cx, req.target);
@@ -755,7 +767,7 @@ mod tests {
 
     use super::*;
     use crate::{
-        Ceilings, DelegateSpec, NodeCeiling, PolicySpec, SignerId, Subject,
+        CONVERGER, Ceilings, DelegateSpec, NodeCeiling, PolicySpec, SignerId, Subject,
         testing::{
             NOW, World, chain, creator, demand, device_id, grant, guest, incarnation, link, name,
             node, on_device, project, root_on, token_id, user, vm,
@@ -781,7 +793,7 @@ mod tests {
         uses: Vec<(Privilege, Target)>,
         demand: Option<Demand>,
         grant: Option<Name>,
-        manager: Option<Name>,
+        manager: Option<Manager>,
     }
 
     impl Ask {
@@ -1602,8 +1614,8 @@ mod tests {
                 with(
                     Ask::new(on_device("bob"), Privilege::VmConfigure, lab()),
                     &|ask| {
-                        ask.target.managed_by = Some(name("nix"));
-                        ask.manager = Some(name("terraform"));
+                        ask.target.managed_by = Some(name("nix").into());
+                        ask.manager = Some(name("terraform").into());
                     },
                 ),
                 DenyCode::ManagedByOther,
@@ -1860,7 +1872,7 @@ mod tests {
         let revoke = |whose: &str| {
             let mut ask = Ask::new(on_device("eve"), Privilege::KeyManage, key(whose));
             ask.op = "device.delete";
-            ask.target.managed_by = Some(name("nix"));
+            ask.target.managed_by = Some(name("nix").into());
             ask
         };
         let permit = revoke("eve").decide(&world).unwrap();
@@ -1886,8 +1898,8 @@ mod tests {
         let world = World::new();
         let ask = |who: Principal, privilege, manager: Option<&str>| {
             let mut ask = Ask::new(who, privilege, vm_in("lab", 7, 1));
-            ask.target.managed_by = Some(name("terraform"));
-            ask.manager = manager.map(name);
+            ask.target.managed_by = Some(name("terraform").into());
+            ask.manager = manager.map(|manager| name(manager).into());
             ask.decide(&world)
         };
         assert!(ask(on_device("bob"), Privilege::VmConfigure, Some("terraform")).is_ok());
@@ -1906,7 +1918,7 @@ mod tests {
         let new = Target::new_vm(name("lab"), node(1));
         let mut create = Ask::new(operator(), Privilege::VmCreate, new);
         assert!(create.decide(&world).is_ok());
-        create.manager = Some(name("nix"));
+        create.manager = Some(name("nix").into());
         assert_eq!(create.decide(&world), Err(DenyCode::NoRole));
 
         let by_root = |manifest: Option<&str>| Principal::LocalAdmin {
@@ -1917,8 +1929,8 @@ mod tests {
         for managed_by in [None, Some("nix"), Some("terraform")] {
             let as_nix = |who, privilege| {
                 let mut ask = Ask::new(who, privilege, vm_in("lab", 7, 1));
-                ask.target.managed_by = managed_by.map(name);
-                ask.manager = Some(name("nix"));
+                ask.target.managed_by = managed_by.map(|manager| name(manager).into());
+                ask.manager = Some(name("nix").into());
                 ask.decide(&world).map(drop)
             };
             for privilege in [Privilege::VmConfigure, Privilege::VmDelete] {
@@ -1934,13 +1946,51 @@ mod tests {
     }
 
     #[test]
+    fn the_service_of_one_node_does_not_manage_what_that_of_another_does() {
+        let mut world = World::new();
+        let on = |n| Manager::on(name(CONVERGER), node(n));
+        let service = |n| Principal::Service {
+            name: name(CONVERGER),
+            node: node(n),
+        };
+        let to = Subject::Service {
+            name: name(CONVERGER),
+            node: world.nodes[&node(2)].name.clone(),
+        };
+        world.role("keeper", &[Privilege::VmConfigure, Privilege::VmDelete]);
+        world.allow("keeper", "/", to, "keeper");
+        let ask = |managed_by, who, manager| {
+            let mut ask = Ask::new(who, Privilege::VmConfigure, vm_in("lab", 7, 1));
+            ask.target.managed_by = Some(managed_by);
+            ask.manager = Some(manager);
+            ask.decide(&world).map(drop)
+        };
+        assert_eq!(ask(on(2), service(2), on(2)), Ok(()));
+        assert_eq!(
+            ask(on(1), service(2), on(2)),
+            Err(DenyCode::ManagedByOther),
+            "the VM of the other node's configuration"
+        );
+        assert_eq!(
+            ask(on(1), service(2), on(1)),
+            Err(DenyCode::NoRole),
+            "in the name of the other node"
+        );
+        assert_eq!(
+            ask(on(1), service(2), name(CONVERGER).into()),
+            Err(DenyCode::ManagedByOther),
+            "without saying of which node"
+        );
+    }
+
+    #[test]
     fn revoking_a_key_does_not_wait_for_its_manager() {
         let mut world = World::new();
         world.role("guard", &[Privilege::KeyManage]);
         world.allow("guard", "/", user("eve"), "guard");
         let key = ObjectRef::Key(SignerId::Device(device_id("bob")));
         let mut ask = Ask::new(on_device("eve"), Privilege::KeyManage, Target::key(key));
-        ask.target.managed_by = Some(name("nix"));
+        ask.target.managed_by = Some(name("nix").into());
         for (op, expected) in [
             ("device.delete", Err(DenyCode::ManagedByOther)),
             ("key.revoke", Ok(())),

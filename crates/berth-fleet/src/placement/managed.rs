@@ -3,7 +3,7 @@
 use berth_api::{Problem, ProblemCode, VmCreated};
 use berth_service::ManagedBinding;
 use berth_store::Expect;
-use berth_types::{Name, NodeId, VmRef};
+use berth_types::{Manager, Name, NodeId, VmRef};
 
 use super::{Fate, Placing};
 use crate::{FleetNode, records::BindingRecord};
@@ -13,7 +13,7 @@ impl FleetNode {
     pub(super) async fn create_managed(
         &self,
         mut placing: Placing<'_>,
-        manager: Name,
+        manager: Manager,
         project: Name,
         name: Name,
     ) -> Result<VmCreated, Problem> {
@@ -97,7 +97,7 @@ impl FleetNode {
 
     pub(crate) async fn find_managed(
         &self,
-        manager: &Name,
+        manager: &Manager,
         project: &Name,
         name: &Name,
     ) -> Result<NodeId, Problem> {

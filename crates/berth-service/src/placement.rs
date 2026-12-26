@@ -5,7 +5,7 @@ use berth_fleet_core::{
     CallerEvidence, CommitReply, NodeAdvert, OutcomeReply, QuoteReply, QuoteRequest, Reservation,
     ReserveReply, ReserveRequest,
 };
-use berth_types::{Blake3, Name, NodeId, ReservationId, VmId};
+use berth_types::{Blake3, Manager, Name, NodeId, ReservationId, VmId};
 use serde::{Deserialize, Serialize};
 
 /// How a node takes VMs in. berth-node implements it for this node and berth-fleet for its peers,
@@ -40,15 +40,19 @@ pub trait PlacementService: Send + Sync {
         request: CreateVm,
         body: Vec<u8>,
         evidence: CallerEvidence,
-        manager: Option<Name>,
+        manager: Option<Manager>,
     ) -> Result<VmCreated, Problem>;
     /// Whether an earlier request with this id has made its VM, as far as anybody can say.
     async fn may_have_made(&self, vm: VmId, project: &Name) -> Result<bool, Problem>;
     /// The node that runs the VM which `manager` calls by this name. When no such VM is known,
     /// every node is asked: `ExistsUnmanaged` if one has a VM with this name, `Unreachable` if one
     /// does not answer, and only then `NotFound`.
-    async fn managed(&self, manager: &Name, project: &Name, name: &Name)
-    -> Result<NodeId, Problem>;
+    async fn managed(
+        &self,
+        manager: &Manager,
+        project: &Name,
+        name: &Name,
+    ) -> Result<NodeId, Problem>;
 }
 
 /// Which VM a declared name stands for. Stored before anything is reserved, so a create that is
@@ -56,7 +60,7 @@ pub trait PlacementService: Send + Sync {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ManagedBinding {
-    pub manager: Name,
+    pub manager: Manager,
     pub project: Name,
     pub name: Name,
     pub vm: VmId,
@@ -68,7 +72,7 @@ pub struct ManagedBinding {
 
 impl ManagedBinding {
     /// No name contains a slash, so different bindings have different keys.
-    pub fn key(manager: &Name, project: &Name, name: &Name) -> String {
+    pub fn key(manager: &Manager, project: &Name, name: &Name) -> String {
         format!("{manager}/{project}/{name}")
     }
 }

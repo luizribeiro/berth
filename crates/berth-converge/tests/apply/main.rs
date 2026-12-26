@@ -8,11 +8,12 @@ use std::{path::Path, time::Duration};
 
 use berth_api::{Manifest, Problem, ProblemCode};
 use berth_auth::{Signed, Signer, SoftwareKey};
+use berth_client::Client;
 use berth_converge::{ApplyError, ApplyOptions, Outcome, Report, run};
 use berth_fleet_core::{Assurance, KeyBinding, KeyGrant, KeyOwner, Removed, Tombstone};
 use berth_spec::{Asker, resolve};
-use berth_types::{DeviceId, FleetId, ObjectId, Sha256, UniqueName, UnixMillis, VmId};
-use node::{Node, failed, id};
+use berth_types::{DeviceId, FleetId, Manager, ObjectId, Sha256, UniqueName, UnixMillis, VmId};
+use node::{Node, failed, id, name};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
@@ -152,7 +153,8 @@ async fn everything_is_created_in_an_order_that_works() {
         };
         assert_eq!(*outcome, expected, "{entry}");
     }
-    assert_eq!(bench.node.manager("/v1/vms/web"), "nix");
+    let nix = Manager::on(name("nix"), id(1));
+    assert_eq!(bench.node.manager("/v1/vms/web"), json!(nix));
 }
 
 #[tokio::test]
@@ -290,6 +292,10 @@ async fn pruning_takes_only_what_this_manager_made() {
     let node = &bench.node;
     node.insert("/v1/access/users/by-hand", None, json!({}));
     node.insert("/v1/access/users/other", Some("terraform"), json!({}));
+    // The service of another node has the same name.
+    let nix = Manager::on(name("nix"), id(2)).to_string();
+    node.insert("/v1/vms/elsewhere", Some(&nix), json!({}));
+    node.insert("/v1/volumes/elsewhere", Some(&nix), json!({ "size": 1 }));
     bench.apply(&everything()).await;
     node.writes();
 
@@ -325,6 +331,7 @@ async fn pruning_takes_only_what_this_manager_made() {
     // The disk of the VM is a volume now, and belongs to nobody.
     assert!(node.has("/v1/volumes/web-root"));
     assert!(node.has("/v1/access/users/by-hand") && node.has("/v1/access/users/other"));
+    assert!(node.has("/v1/vms/elsewhere") && node.has("/v1/volumes/elsewhere"));
     assert_eq!(node.manager("/v1/nodes/attic"), Value::Null);
     assert_eq!(node.manager("/v1/access/devices/laptop"), Value::Null);
     // The limits hold until somebody lifts them.
@@ -592,6 +599,24 @@ async fn the_policy_of_the_fleet_is_pruned_only_on_its_home() {
         "storagePools.fast",
     ];
     assert_eq!(entries, local);
+}
+
+/// The services of all nodes have the same tag on it.
+#[tokio::test]
+async fn whoever_acts_for_another_node_leaves_the_policy_of_the_fleet_alone() {
+    let bench = Bench::new();
+    bench.apply(&everything()).await;
+    bench.node.writes();
+    let manifest = serde_json::from_value(json!({})).unwrap();
+    for (node, takes) in [(id(2), false), (id(1), true)] {
+        let manager = Manager::on(name("nix"), node).to_string();
+        let laptop = bench.node.fleet_client(&manager, None);
+        let report = run(&laptop, &manifest, &bench.options()).await.unwrap();
+        assert!(!report.failed(), "{report}");
+        let writes = bench.node.writes();
+        let has_policy = bench.node.has("/v1/access/users/ana");
+        assert_eq!(has_policy, !takes, "{node}: {writes:?}");
+    }
 }
 
 #[tokio::test]
@@ -974,6 +999,63 @@ async fn a_vm_that_could_not_be_made_leaves_that_of_another_machine_alone() {
     assert!(bench.node.has(path));
 }
 
+/// A service sees no VM on another node that is not its own, and would fail there for good.
+#[tokio::test]
+async fn an_entry_whose_name_another_node_has_can_be_taken_out() {
+    let vm = json!({ "vms": { "web": { "spec": {} } } });
+    for had_its_own in [false, true] {
+        let bench = Bench::new();
+        if had_its_own {
+            bench.apply(&vm).await;
+            bench.node.state().objects.remove("/v1/vms/web");
+        }
+        let problem = |code| Problem::new(code, "it is on another node");
+        (bench.node.state().refuse).extend([
+            (
+                "PUT /v1/vms/web".to_owned(),
+                problem(ProblemCode::ExistsUnmanaged),
+            ),
+            (
+                "GET /v1/vms/web".to_owned(),
+                problem(ProblemCode::Forbidden),
+            ),
+        ]);
+        let report = bench.apply(&vm).await;
+        assert_eq!(
+            failures(&report),
+            [("vms.web", ProblemCode::ExistsUnmanaged)]
+        );
+        for _ in 0..2 {
+            let report = bench.apply(&json!({})).await;
+            assert!(!report.failed() && !report.changed(), "{report}");
+        }
+    }
+}
+
+/// It was made through a node that is not the one which answers now.
+#[tokio::test]
+async fn a_node_that_knows_no_manager_of_a_vm_makes_nobody_forget_it() {
+    let bench = Bench::new();
+    let apply = async |client: Client, manifest: &Value| {
+        let manifest = serde_json::from_value(manifest.clone()).unwrap();
+        run(&client, &manifest, &bench.options()).await.unwrap()
+    };
+    let laptop = || bench.node.fleet_client("cli", None);
+    let vm = json!({ "vms": { "web": { "spec": {}, "onRemove": "deleteData" } } });
+    let report = apply(bench.node.client("cli"), &vm).await;
+    assert!(!report.failed(), "{report}");
+    let refusal = Problem::new(ProblemCode::ExistsUnmanaged, "nobody asked here for it");
+    (bench.node.state().refuse).insert("PUT /v1/vms/web".to_owned(), refusal);
+    let report = apply(laptop(), &vm).await;
+    assert_eq!(
+        failures(&report),
+        [("vms.web", ProblemCode::ExistsUnmanaged)]
+    );
+    bench.node.state().refuse.clear();
+    let report = apply(laptop(), &json!({})).await;
+    assert_eq!(changes(&report), [("vms.web", &Outcome::Deleted)]);
+}
+
 #[tokio::test]
 async fn only_the_vm_that_was_looked_at_is_removed() {
     let path = "/v1/vms/web";
@@ -998,7 +1080,7 @@ async fn only_the_vm_that_was_looked_at_is_removed() {
             let report = bench.apply(&json!({})).await;
             assert!(!report.failed(), "{report}");
             assert_eq!(report.changed(), !is_another, "{on_remove}: {report}");
-            let is_ours = bench.node.has(path) && bench.node.manager(path) == "nix";
+            let is_ours = bench.node.has(path) && bench.node.manager(path) != Value::Null;
             assert_eq!(is_ours, is_another, "{on_remove}");
         }
     }
@@ -1261,7 +1343,7 @@ async fn from_afar_a_host_that_does_not_answer_is_one_failure_of_many() {
     bench.node.state().refuse.insert(request, elsewhere);
     let manifest: Manifest = serde_json::from_value(everything()).unwrap();
 
-    let client = bench.node.fleet_client("nix", Some(id(1)));
+    let client = bench.node.fleet_client("tofu", Some(id(1)));
     let report = run(&client, &manifest, &bench.options()).await.unwrap();
     let expected = [
         ("vms.web", ProblemCode::Unreachable),
@@ -1277,7 +1359,7 @@ async fn from_afar_what_belongs_to_one_node_needs_to_know_which() {
     manifest["vms"] = json!({});
     manifest["grants"] = json!({});
     let manifest: Manifest = serde_json::from_value(manifest).unwrap();
-    let client = bench.node.fleet_client("nix", None);
+    let client = bench.node.fleet_client("tofu", None);
     let report = run(&client, &manifest, &bench.options()).await.unwrap();
     let expected = [
         ("nodeSettings", ProblemCode::Unprocessable),

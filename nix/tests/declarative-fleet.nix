@@ -33,6 +33,11 @@ let
       };
     };
 
+  guestImage = {
+    source.file = "${import ./lib/guest.nix { inherit pkgs; }}";
+    format = "qcow2";
+  };
+
   web = {
     cpu.vcpus = 1;
     memory.mib = 128;
@@ -77,10 +82,7 @@ in
     home = {
       imports = [ node ];
       services.berth = {
-        images.guest = {
-          source.file = "${import ./lib/guest.nix { inherit pkgs; }}";
-          format = "qcow2";
-        };
+        images.guest = guestImage;
         users.ana.spec = { };
         acl.ana.spec = {
           path = "/projects/default";
@@ -92,7 +94,15 @@ in
         configuration.services.berth = objects;
       }) configurations;
     };
-    worker = node;
+    worker = {
+      imports = [ node ];
+      specialisation.rival.configuration.services.berth = {
+        images.guest = guestImage;
+        vms.web.spec = removeAttrs web [ "placement" ] // {
+          cloudInit.userData = "password: of-worker";
+        };
+      };
+    };
   };
 
   testScript = ''
@@ -187,5 +197,25 @@ in
         # Taking the line out does not bring it back.
         switch(home, base, "removed")
         t.assertNotEqual(laptop("whoami"), 0)
+
+    with subtest("a VM of one name that two nodes declare stays with the first"):
+        rival = worker.succeed("readlink --canonicalize /run/current-system").strip()
+        t.assertEqual(switch(worker, rival, "rival")["vms.web"], "created")
+        web = berth("vm show web", worker)
+        node = web["status"]["node"]
+        t.assertEqual(node["name"], "worker")
+        t.assertEqual(web["metadata"]["managedBy"], f"nix@{node['id']}")
+        # Root of the home node may do everything in the fleet, and its service acts as root.
+        t.assertRegex(switch(home, base, "declared", works=False)["vms.web"], "^failed")
+        seen = home.succeed(
+            "runuser --user berth-converge -- curl --silent --fail"
+            " --unix-socket /run/berth/api.sock http://berth/v1/vms/web"
+        )
+        t.assertEqual(json.loads(seen)["metadata"]["id"], web["metadata"]["id"])
+        t.assertNotIn("of-worker", seen)
+        after = berth("vm show web", worker)
+        t.assertEqual(after["spec"], web["spec"])
+        switch(home, base, "removed")
+        t.assertEqual(berth("vm show web", worker)["metadata"]["id"], web["metadata"]["id"])
   '';
 }

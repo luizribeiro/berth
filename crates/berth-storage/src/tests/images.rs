@@ -921,7 +921,7 @@ async fn writes_keep_to_their_conditions() {
     let node = Fixture::new().await;
     let content = qcow2(1);
     let as_nix = WriteOptions {
-        manager: Some(name("nix")),
+        manager: Some(name("nix").into()),
         ..WriteOptions::default()
     };
     let dry = WriteOptions {
@@ -951,7 +951,7 @@ async fn writes_keep_to_their_conditions() {
     let before = node.image_permit(0, "image.delete", "debian").await;
     let (changed, adopted) = put(&adopt).await.unwrap();
     assert!(changed);
-    assert_eq!(adopted.metadata.managed_by, Some(name("nix")));
+    assert_eq!(adopted.metadata.managed_by, Some(name("nix").into()));
     assert_eq!(adopted.metadata.generation, first.metadata.generation);
     assert!(!put(&as_nix).await.unwrap().0);
 

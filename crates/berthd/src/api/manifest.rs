@@ -22,7 +22,7 @@ use berth_service::Deps;
 use berth_spec::ImageRef;
 use berth_store::{Expect, Record, Store, StoreError, Tx};
 use berth_transport::PeerIdentity;
-use berth_types::{Name, Sha256, VmRef, VolumeRef};
+use berth_types::{Manager, Name, Sha256, VmRef, VolumeRef};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sha2::Digest;
 
@@ -344,13 +344,17 @@ impl Call {
         let PeerIdentity::Unix { uid, .. } = caller.peer else {
             return Ok(());
         };
-        let (service, node) = (name.clone(), *node);
+        let (name, node) = (name.clone(), *node);
         if node != self.me() {
             return Ok(());
         }
         // Also for a read, which may be all that follows from an entry that keeps its data now.
         let Some(manifest) = self.api.manifest.read(&self.deps().store).await else {
             return Ok(());
+        };
+        let service = match self.is_shared() {
+            true => Manager::from(name.clone()),
+            false => Manager::on(name.clone(), node),
         };
         let is_declared = match self.spec.method {
             Method::Get => self.is_about_declared(&manifest, &service).await?,
@@ -360,7 +364,7 @@ impl Call {
             caller.principal = Principal::LocalAdmin {
                 node,
                 uid,
-                manifest: Some(service),
+                manifest: Some(name),
             };
         }
         Ok(())
@@ -371,7 +375,7 @@ impl Call {
     async fn is_about_declared(
         &self,
         manifest: &Manifest,
-        service: &Name,
+        service: &Manager,
     ) -> Result<bool, Problem> {
         if self.spec.id == ops::OPERATION_GET.spec.id {
             return Ok(true);
@@ -387,7 +391,7 @@ impl Call {
         Ok(is_named || self.is_managed(&object, service).await?)
     }
 
-    async fn is_declared(&self, manifest: &Manifest, service: &Name) -> Result<bool, Problem> {
+    async fn is_declared(&self, manifest: &Manifest, service: &Manager) -> Result<bool, Problem> {
         let is = |op: &OpSpec| op.id == self.spec.id;
         if is(ops::PLACEMENT_PLAN.spec) {
             let plan: PlanRequest = parse(&self.body)?;
@@ -420,7 +424,7 @@ impl Call {
     async fn is_declared_restart(
         &self,
         manifest: &Manifest,
-        service: &Name,
+        service: &Manager,
     ) -> Result<bool, Problem> {
         let query: PowerQuery = self.query()?;
         let object = self.object(Kind::Vm)?;
@@ -436,7 +440,7 @@ impl Call {
         &self,
         manifest: &Manifest,
         kind: Kind,
-        service: &Name,
+        service: &Manager,
     ) -> Result<bool, Problem> {
         let query: PutQuery = self.query()?;
         let object = self.object(kind)?;
@@ -456,7 +460,7 @@ impl Call {
         &self,
         manifest: &Manifest,
         kind: Kind,
-        service: &Name,
+        service: &Manager,
     ) -> Result<bool, Problem> {
         let object = self.object(kind)?;
         let is_allowed = match kind {
@@ -622,7 +626,7 @@ impl Call {
         &self,
         manifest: &Manifest,
         object: &Option<Object>,
-        service: &Name,
+        service: &Manager,
     ) -> Result<bool, Problem> {
         let Some(named) = object else {
             return Ok(false);
@@ -631,7 +635,11 @@ impl Call {
         Ok(!declared && self.is_managed(object, service).await?)
     }
 
-    async fn is_managed(&self, object: &Option<Object>, service: &Name) -> Result<bool, Problem> {
+    async fn is_managed(
+        &self,
+        object: &Option<Object>,
+        service: &Manager,
+    ) -> Result<bool, Problem> {
         let Some(Object {
             kind,
             name,

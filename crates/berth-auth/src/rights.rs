@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use berth_types::{Name, NodeId, TokenId, UniqueName, UnixMillis};
+use berth_types::{Manager, Name, NodeId, ParseError, TokenId, UniqueName, UnixMillis};
 
 use crate::{
     AllowReason, AuthContext, BuiltinRole, Creator, Denied, DenyCode, Policy, PolicyEntry,
@@ -14,6 +14,32 @@ pub const CONVERGER: &str = "nix";
 /// Whether a manager of this name is a program that berth knows, and not only a tag.
 pub(crate) fn is_service(name: &Name) -> bool {
     name.as_str() == CONVERGER
+}
+
+/// Which manager the caller of a request means by the one that it names.
+///
+/// Every node has its own configuration, and those of two nodes may declare objects of the same
+/// name. So whatever is on one node belongs to the service of a node. What the whole fleet shares
+/// belongs to that of the home node, whichever node that is by now.
+pub fn manager_meant(
+    named: Manager,
+    caller: &Principal,
+    is_shared: bool,
+) -> Result<Manager, ParseError> {
+    let refuse = |reason| Err(ParseError::new("Manager", reason));
+    if !is_service(&named.name) {
+        return match named.node {
+            Some(_) => refuse("only the service nix belongs to a node"),
+            None => Ok(named),
+        };
+    }
+    if is_shared {
+        return Ok(named.name.into());
+    }
+    match named.node.or(caller.node()) {
+        Some(node) => Ok(Manager::on(named.name, node)),
+        None => refuse("must say of which node it is, like nix@<id of the node>"),
+    }
 }
 
 /// Privileges that one ACL entry, or one role of a token, gives at a path.
@@ -343,5 +369,50 @@ fn of_service(cx: &AuthContext<'_>, name: &Name, node: &NodeId) -> Rights {
     Rights::Held {
         layers: vec![held],
         ceiling: None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use berth_types::DeviceId;
+
+    use super::*;
+
+    #[test]
+    fn a_service_manages_for_its_node_what_is_on_one() {
+        let (attic, cellar) = (NodeId::new([1; 16]), NodeId::new([2; 16]));
+        let nix = || CONVERGER.parse::<Name>().unwrap();
+        let service = Principal::Service {
+            name: nix(),
+            node: attic,
+        };
+        let root = Principal::LocalAdmin {
+            node: attic,
+            uid: 0,
+            manifest: None,
+        };
+        let away = Principal::User {
+            user: "ana".parse().unwrap(),
+            via: UserVia::Device(DeviceId::new([3; 16])),
+        };
+        let meant = |text: &str, caller: &Principal, is_shared| {
+            manager_meant(text.parse().unwrap(), caller, is_shared).ok()
+        };
+        let (here, there) = (Manager::on(nix(), attic), Manager::on(nix(), cellar));
+        for caller in [&service, &root] {
+            assert_eq!(meant("nix", caller, false).as_ref(), Some(&here));
+        }
+        for caller in [&service, &root, &away] {
+            let named = meant(&there.to_string(), caller, false);
+            assert_eq!(named.as_ref(), Some(&there));
+            // Whichever node becomes the home goes on with what the fleet shares.
+            for text in ["nix".to_owned(), there.to_string()] {
+                assert_eq!(meant(&text, caller, true), Some(nix().into()));
+            }
+            let tofu = meant("tofu", caller, false).unwrap();
+            assert_eq!(tofu.to_string(), "tofu");
+            assert_eq!(meant(&format!("tofu@{attic}"), caller, false), None);
+        }
+        assert_eq!(meant("nix", &away, false), None);
     }
 }

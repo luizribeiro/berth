@@ -205,7 +205,8 @@ in
         made = {"vms.web", "volumes.data", "storagePools.fast", "roles.starter", "acl.ana-starts-web", "grants.runner"}
         t.assertEqual({entry for entry, outcome in outcomes.items() if outcome == "created"}, made)
         web = berth("vm show web")
-        t.assertEqual(web["metadata"]["managedBy"], "nix")
+        node = web["status"]["node"]["id"]
+        t.assertEqual(web["metadata"]["managedBy"], f"nix@{node}")
         t.assertEqual(web["status"]["phase"], "running")
         # Through the port that the entry forwards.
         first = boot_id()

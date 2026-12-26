@@ -344,7 +344,7 @@ async fn a_relay_belongs_to_the_fleet_and_to_its_manager() {
         })
     };
     let by = |manager: Option<&str>| WriteOptions {
-        manager: manager.map(name),
+        manager: manager.map(|manager| name(manager).into()),
         ..WriteOptions::default()
     };
     let (put, fleet) = (permit("relay.put"), &home.fleet.fleet);
@@ -355,7 +355,7 @@ async fn a_relay_belongs_to_the_fleet_and_to_its_manager() {
         .put_relay(&put, relay(url, "berth-2"), by(Some("nix")))
         .await;
     let done = done.unwrap().object;
-    assert_eq!(done.metadata.managed_by, Some(name("nix")));
+    assert_eq!(done.metadata.managed_by, Some(name("nix").into()));
     assert_eq!(done.spec, relay(url, "berth-2").spec);
     world.agree().await;
     let elsewhere = world.nodes[1]
@@ -364,7 +364,7 @@ async fn a_relay_belongs_to_the_fleet_and_to_its_manager() {
         .relays(&World::alice())
         .await
         .unwrap();
-    assert_eq!(elsewhere[0].metadata.managed_by, Some(name("nix")));
+    assert_eq!(elsewhere[0].metadata.managed_by, Some(name("nix").into()));
 
     let other = relay("https://other.example.net", "berth-2");
     let refused = fleet.put_relay(&put, other.clone(), by(Some("tofu"))).await;
@@ -389,7 +389,7 @@ async fn every_node_knows_who_manages_another_one() {
     let world = World::fleet(&["berth-1", "berth-2"]).await;
     let [home, away] = [0, 1].map(|at| &world.nodes[at]);
     let by_nix = || WriteOptions {
-        manager: Some(name("nix")),
+        manager: Some(name("nix").into()),
         adopt: true,
         ..WriteOptions::default()
     };
@@ -410,7 +410,7 @@ async fn every_node_knows_who_manages_another_one() {
         let node = away.fleet.fleet.node(&look.unwrap()).await.unwrap();
         node.metadata.managed_by
     };
-    assert_eq!(manager().await, Some(name("nix")));
+    assert_eq!(manager().await, Some(name("nix").into()));
 
     let release = WriteOptions {
         release: true,
@@ -437,13 +437,13 @@ async fn force_takes_an_object_from_the_manager_that_the_permit_names() {
     let relay = fleet.relay_target(&name("main")).await.unwrap();
     let permit = |op, target: &berth_auth::Target, manager: &str| {
         let target = berth_auth::Target {
-            managed_by: Some(name(manager)),
+            managed_by: Some(name(manager).into()),
             ..target.clone()
         };
         home.permit(op, &World::alice(), &target).unwrap()
     };
     let by = |manager: &str, force| WriteOptions {
-        manager: Some(name(manager)),
+        manager: Some(name(manager).into()),
         adopt: true,
         force,
         ..WriteOptions::default()
@@ -477,7 +477,7 @@ async fn force_takes_an_object_from_the_manager_that_the_permit_names() {
         ("relay.put", &relay),
     ] {
         let first = write(op, permit(op, target, "tofu"), by("tofu", false)).await;
-        assert_eq!(first.unwrap(), Some(name("tofu")), "{op}");
+        assert_eq!(first.unwrap(), Some(name("tofu").into()), "{op}");
         for (named, force) in [("tofu", false), ("nix", true)] {
             let refused: Result<_, berth_api::Problem> =
                 write(op, permit(op, target, named), by("hand", force)).await;
@@ -488,9 +488,12 @@ async fn force_takes_an_object_from_the_manager_that_the_permit_names() {
             );
         }
         let taken = write(op, permit(op, target, "tofu"), by("hand", true)).await;
-        assert_eq!(taken.unwrap(), Some(name("hand")), "{op}");
+        assert_eq!(taken.unwrap(), Some(name("hand").into()), "{op}");
     }
-    assert_eq!(fleet.settings_manager().await.unwrap(), Some(name("hand")));
+    assert_eq!(
+        fleet.settings_manager().await.unwrap(),
+        Some(name("hand").into())
+    );
 
     let drop = async |named, force| {
         let permit = permit("relay.delete", &relay, named);

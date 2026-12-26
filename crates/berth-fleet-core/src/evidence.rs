@@ -1,8 +1,9 @@
 use berth_auth::{
     BodyDigest, Lease, NonceUse, Principal, ReplayCache, RequestProof, RequestTarget, Signed,
-    SignerId, VerifyContext, VerifyError, headers_digest, is_placed, principal_of, verify_proof,
+    SignerId, VerifyContext, VerifyError, headers_digest, is_placed, manager_meant, principal_of,
+    verify_proof,
 };
-use berth_types::{Blake3, Name, NodeId, VmId};
+use berth_types::{Blake3, Manager, NodeId, VmId};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -37,7 +38,7 @@ pub enum EvidenceUse<'a> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct VerifiedCaller {
     principal: Principal,
-    manager: Option<Name>,
+    manager: Option<Manager>,
     lease: Option<Lease>,
 }
 
@@ -47,7 +48,7 @@ impl VerifiedCaller {
     }
 
     /// Who the caller says will manage the VM.
-    pub fn manager(&self) -> Option<&Name> {
+    pub fn manager(&self) -> Option<&Manager> {
         self.manager.as_ref()
     }
 
@@ -87,7 +88,6 @@ pub fn verify_evidence(
     if proof.headers != headers_digest(&headers) {
         return Err(VerifyError::Mismatch("headers"));
     }
-    let manager = manager(&evidence.headers)?;
     // A node may vouch for a caller on its own channels, and only at its own door.
     if let SignerId::Node(node) = proof.signer
         && (node != *via || proof.on_behalf.is_none())
@@ -95,6 +95,7 @@ pub fn verify_evidence(
         return Err(VerifyError::NotItsChannel);
     }
     let principal = principal_of(&proof, cx)?;
+    let manager = manager(&evidence.headers, &principal)?;
     let lease = match (&principal, &evidence.lease) {
         (Principal::Workload(who), Some(lease)) => {
             let home = SignerId::Node(cx.keys.home());
@@ -130,15 +131,19 @@ pub fn verify_evidence(
     })
 }
 
-fn manager(headers: &[(String, String)]) -> Result<Option<Name>, VerifyError> {
+fn manager(
+    headers: &[(String, String)],
+    caller: &Principal,
+) -> Result<Option<Manager>, VerifyError> {
     let mut managers = headers
         .iter()
         .filter(|(name, _)| name.eq_ignore_ascii_case("berth-manager"));
     let manager = managers.next().map(|(_, value)| value.parse());
-    match (manager.transpose(), managers.next()) {
-        (Ok(manager), None) => Ok(manager),
-        _ => Err(VerifyError::Mismatch("headers")),
-    }
+    let (Ok(named), None) = (manager.transpose(), managers.next()) else {
+        return Err(VerifyError::Mismatch("headers"));
+    };
+    let meant = named.map(|named| manager_meant(named, caller, false));
+    (meant.transpose()).map_err(|_| VerifyError::Mismatch("headers"))
 }
 
 #[cfg(test)]
@@ -487,7 +492,7 @@ mod tests {
     fn the_headers_are_those_that_the_caller_signed() {
         let lab = Lab::new();
         let sent = [
-            ("Berth-Manager", &b"nix"[..]),
+            ("Berth-Manager", &b"tofu"[..]),
             ("content-type", b"application/json"),
             ("user-agent", b"berth"),
         ];
@@ -504,11 +509,12 @@ mod tests {
         let mismatch = Err(VerifyError::Mismatch("headers"));
         let covered = berth_auth::covered_headers(&sent);
         assert_eq!(covered.len(), 2);
-        assert_eq!(ask(&sent, covered.clone()), Ok(Some(name("nix"))));
+        assert_eq!(ask(&sent, covered.clone()), Ok(Some(name("tofu").into())));
         assert_eq!(ask(&[], Vec::new()), Ok(None));
         assert_eq!(ask(&sent, Vec::new()), mismatch);
         assert_eq!(ask(&[], covered), mismatch);
-        for managers in [&[&b"Not a name"[..]][..], &[b"nix", b"nix"]] {
+        // Alice is on no node, so she has to say of which one nix is.
+        for managers in [&[&b"Not a name"[..]][..], &[b"tofu", b"tofu"], &[b"nix"]] {
             let sent: Vec<_> = (managers.iter())
                 .map(|value| ("berth-manager", *value))
                 .collect();

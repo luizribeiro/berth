@@ -10,10 +10,10 @@ use berth_api::{
     CreateVm, Method, NodeSpec, PlanRequest, Problem, ProblemCode, PutRequest, VmCreated,
 };
 use berth_auth::{
-    AccessRequest, AclSpec, Ceilings, ChannelPrincipal, GrantResolved, GrantSpec, GuestExposure,
-    Lease, NodeCeiling, NodeRef, OwnerChain, PolicyKind, PolicyObject, PolicySpec, Principal,
-    Privilege, RequestTarget, RoleSpec, ScopePath, Signed, Subject, Target, Use, UserSpec, UserVia,
-    WorkloadId, authorize,
+    AccessRequest, AclSpec, CONVERGER, Ceilings, ChannelPrincipal, GrantResolved, GrantSpec,
+    GuestExposure, Lease, NodeCeiling, NodeRef, OwnerChain, PolicyKind, PolicyObject, PolicySpec,
+    Principal, Privilege, RequestTarget, RoleSpec, ScopePath, Signed, Subject, Target, Use,
+    UserSpec, UserVia, WorkloadId, authorize,
 };
 use berth_fleet_core::{
     CallerEvidence, ImageFacts, QUOTE_DEADLINE, REPLY_DEADLINE, RESERVATION_TTL, RejectedNode,
@@ -22,8 +22,8 @@ use berth_fleet_core::{
 use berth_service::{Ask, Clock as _, Needs, SystemClock, WriteOptions, settings};
 use berth_spec::PlacementTarget;
 use berth_types::{
-    GiB, ImageFormat, Incarnation, Labels, LeaseId, MiB, Millis, Name, NodeId, ReservationId,
-    Sha256, UnixMillis, VmId, VmRef,
+    GiB, ImageFormat, Incarnation, Labels, LeaseId, Manager, MiB, Millis, Name, NodeId,
+    ReservationId, Sha256, UnixMillis, VmId, VmRef,
 };
 use serde_json::json;
 use tokio::time::sleep;
@@ -831,23 +831,50 @@ async fn two_nodes_that_want_the_last_slot_do_not_both_get_it() {
 async fn a_manager_gets_its_vm_again_and_nobody_elses() {
     let world = World::fleet(&["berth-1", "berth-2"]).await;
     with_memory(&world, &[1024, 65536]);
-    let first = world.create_managed(0, &vm("web", 1024), Some("nix")).await;
+    let first = world
+        .create_managed(0, &vm("web", 1024), Some("tofu"))
+        .await;
     let first = first.unwrap();
-    assert_eq!(first.vm.metadata.managed_by, Some(name("nix")));
-    let again = world.create_managed(0, &vm("web", 1024), Some("nix")).await;
+    assert_eq!(first.vm.metadata.managed_by, Some(name("tofu").into()));
+    let again = world
+        .create_managed(0, &vm("web", 1024), Some("tofu"))
+        .await;
     assert_eq!(again.unwrap().vm.metadata.id, first.vm.metadata.id);
     let placement = &world.nodes[0].fleet.placement;
     let (project, web) = (name("default"), name("web"));
-    let found = placement.managed(&name("nix"), &project, &web).await;
+    let found = placement
+        .managed(&name("tofu").into(), &project, &web)
+        .await;
     assert_eq!(found, Ok(place_of(&first)));
-    let other = placement.managed(&name("other"), &project, &web).await;
+    let other = placement
+        .managed(&name("other").into(), &project, &web)
+        .await;
     assert_eq!(other.unwrap_err().code, ProblemCode::ExistsUnmanaged);
-    let none = placement.managed(&name("nix"), &project, &name("db")).await;
+    let none = placement
+        .managed(&name("tofu").into(), &project, &name("db"))
+        .await;
     assert_eq!(none.unwrap_err().code, ProblemCode::NotFound);
     let two = world
         .create_managed(0, &vm("web", 1024), Some("other"))
         .await;
     assert_eq!(two.unwrap_err().code, ProblemCode::AlreadyExists);
+}
+
+/// Both have a service that is called nix.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_name_that_two_nodes_declare_belongs_to_the_first() {
+    let world = World::fleet(&["berth-1", "berth-2"]).await;
+    let nix = |at: usize| Manager::on(name(CONVERGER), world.nodes[at].id());
+    let create = async |by: &Manager| {
+        let manager = by.to_string();
+        (world.create_managed(0, &vm("web", 1024), Some(&manager))).await
+    };
+    let first = create(&nix(0)).await.unwrap();
+    assert_eq!(first.vm.metadata.managed_by, Some(nix(0)));
+    let second = create(&nix(1)).await.unwrap_err();
+    assert_eq!(second.code, ProblemCode::AlreadyExists, "{second}");
+    let again = create(&nix(0)).await.unwrap();
+    assert_eq!(again.vm.metadata.id, first.vm.metadata.id);
 }
 
 /// A VM can outlive its project on a node that was removed for a while.
@@ -860,7 +887,7 @@ async fn a_manager_gets_a_new_vm_in_the_next_project_of_that_name() {
     };
     make_project(&world, "lab").await;
     with_memory(&world, &[256, 65536]);
-    let left = world.create_managed(0, &declared(), Some("nix")).await;
+    let left = world.create_managed(0, &declared(), Some("tofu")).await;
     let delete = RosterOp::DeletePolicy {
         kind: PolicyKind::Project,
         name: name("lab"),
@@ -868,10 +895,10 @@ async fn a_manager_gets_a_new_vm_in_the_next_project_of_that_name() {
     submit(&world.nodes[0], delete).await.unwrap();
     make_project(&world, "lab").await;
     with_memory(&world, &[65536, 256]);
-    let next = world.create_managed(0, &declared(), Some("nix")).await;
+    let next = world.create_managed(0, &declared(), Some("tofu")).await;
     let (left, next) = (left.unwrap(), next.unwrap());
     assert_ne!(next.vm.metadata.id, left.vm.metadata.id);
-    let again = world.create_managed(0, &declared(), Some("nix")).await;
+    let again = world.create_managed(0, &declared(), Some("tofu")).await;
     assert_eq!(again.unwrap().vm.metadata.id, next.vm.metadata.id);
 }
 
@@ -879,10 +906,14 @@ async fn a_manager_gets_a_new_vm_in_the_next_project_of_that_name() {
 async fn a_managed_vm_is_not_made_twice_when_its_node_is_away() {
     let world = World::fleet(&["berth-1", "berth-2"]).await;
     with_memory(&world, &[1100, 65536]);
-    let first = world.create_managed(0, &vm("web", 1024), Some("nix")).await;
+    let first = world
+        .create_managed(0, &vm("web", 1024), Some("tofu"))
+        .await;
     assert_eq!(place_of(&first.unwrap()), world.nodes[1].id());
     world.nodes[1].power_off();
-    let away = world.create_managed(0, &vm("web", 1024), Some("nix")).await;
+    let away = world
+        .create_managed(0, &vm("web", 1024), Some("tofu"))
+        .await;
     let code = away.unwrap_err().code;
     assert!(
         matches!(code, ProblemCode::OutcomeUnknown | ProblemCode::Unreachable),

@@ -5,7 +5,7 @@ use std::{fs, os::unix::fs::PermissionsExt, path::Path};
 use berth_api::{MANAGER_HEADER, OPS, OpSpec, Verdict, VmCreated, ops};
 use berth_auth::{ChannelPrincipal, PolicySpec, Principal, Privilege, RoleSpec};
 use berth_service::{NodeConfig, testing::key};
-use berth_types::{OperationId, VmId};
+use berth_types::{Manager, OperationId, VmId};
 use http::StatusCode;
 use serde_json::{Value, json};
 
@@ -358,7 +358,8 @@ async fn data_goes_only_with_an_entry_that_said_so() {
         assert_eq!(made.status, StatusCode::ACCEPTED, "{}", made.body);
         let made: VmCreated = serde_json::from_value(made.body).unwrap();
         let vm = made.vm.metadata.id.parse().unwrap();
-        (nix.world.managers.lock().unwrap()).insert(vm, "nix".parse().unwrap());
+        let manager = Manager::on(crate::world::name("nix"), nix.world.me());
+        nix.world.managers.lock().unwrap().insert(vm, manager);
         nix.world.idle(&made.vm).await;
     }
     let delete = async |name: &str, keeps: bool| {
@@ -416,11 +417,81 @@ async fn data_goes_only_with_an_entry_that_said_so() {
 impl Converger {
     /// Somebody else says that he is the converger.
     async fn pretend(&self, caller: Caller, spec: &OpSpec, path: &str, body: &Value) -> Answer {
+        let manager = Manager::on(name("nix"), self.world.me()).to_string();
+        self.pretend_as(&manager, caller, spec, path, body).await
+    }
+
+    async fn pretend_as(
+        &self,
+        manager: &str,
+        caller: Caller,
+        spec: &OpSpec,
+        path: &str,
+        body: &Value,
+    ) -> Answer {
         let mut request = request(spec.method.key(), path, body);
         let headers = request.headers_mut();
-        headers.insert(MANAGER_HEADER, "nix".parse().unwrap());
+        headers.insert(MANAGER_HEADER, manager.parse().unwrap());
         self.world.ask(caller, spec, request).await
     }
+}
+
+/// Each NixOS node has a service that is called nix, and both may have a VM of the same name.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_vm_that_another_node_declares_is_neither_shown_nor_changed() {
+    let spec = |of: &str| {
+        let user_data = format!("password: of-{of}");
+        json!({ "memory": { "mib": 128 }, "cloudInit": { "userData": user_data } })
+    };
+    let here = json!({ "project": "lab", "spec": spec("home"), "onRemove": "deleteData" });
+    let nix = Converger::new(&json!({ "version": 1, "vms": { "web": here } })).await;
+    let world = &nix.world;
+    let id = VmId::new(world.deps.clock.now(), rand::random());
+    let create = json!({ "id": id, "name": "web", "project": "lab", "spec": spec("attic") });
+    let make = async |manager: &str| {
+        let op = ops::VM_CREATE.spec;
+        (nix.pretend_as(manager, Caller::Admin, op, "/v1/vms", &create)).await
+    };
+    // Whoever is on no node cannot mean the service of his own.
+    let unclear = make("nix").await;
+    assert_eq!(unclear.status, StatusCode::BAD_REQUEST, "{}", unclear.body);
+    let of_attic = Manager::on(name("nix"), world.attic).to_string();
+    let made = make(&of_attic).await;
+    assert_eq!(made.status, StatusCode::ACCEPTED, "{}", made.body);
+    let made: VmCreated = serde_json::from_value(made.body).unwrap();
+    let made = world.idle(&made.vm).await;
+    let manager = made.metadata.managed_by.as_ref().map(Manager::to_string);
+    assert_eq!(manager, Some(of_attic));
+    // Reading is the same for everybody, and an empty list would be a wrong answer.
+    let list = nix.pretend_as(
+        "nix",
+        Caller::Admin,
+        ops::VM_LIST.spec,
+        "/v1/vms",
+        &Value::Null,
+    );
+    let list = list.await;
+    assert_eq!(list.status, StatusCode::OK, "{}", list.body);
+    assert_eq!(
+        list.body["items"][0]["metadata"]["name"], "web",
+        "{}",
+        list.body
+    );
+
+    let web = "/v1/vms/web?project=lab";
+    let seen = nix.ask("GET", web, &Value::Null).await;
+    assert_eq!(seen.status, StatusCode::OK, "{}", seen.body);
+    assert!(!seen.body.to_string().contains("of-attic"), "{}", seen.body);
+    let put = json!({ "spec": spec("home") });
+    for path in [web, "/v1/vms/web?project=lab&dryRun=true"] {
+        let put = nix.ask("PUT", path, &put).await;
+        assert_eq!(put.status, StatusCode::CONFLICT, "{}", put.body);
+        assert_eq!(put.body["code"], "managed_by_other", "{}", put.body);
+    }
+    declare(&nix.file, &json!({ "version": 1 }));
+    let delete = nix.ask("DELETE", web, &Value::Null).await;
+    assert_eq!(delete.status, StatusCode::FORBIDDEN, "{}", delete.body);
+    assert_eq!(world.idle(&made).await.spec, made.spec);
 }
 
 /// Root's file is applied to whatever the converger manages, so nobody else may put his VM there.

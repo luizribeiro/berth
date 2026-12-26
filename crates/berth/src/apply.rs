@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use berth_api::Manifest;
 use berth_client::ClientError;
 use berth_converge::{ApplyError, ApplyOptions, ObjectReport, Outcome};
-use berth_types::Name;
+use berth_types::Manager;
 
 use crate::{
     app::{App, directory},
@@ -38,7 +38,7 @@ struct Source {
     file: PathBuf,
     /// Whose objects these are. Objects of another manager are left alone.
     #[arg(long, default_value = "cli")]
-    manager: Name,
+    manager: Manager,
     /// Delete objects of this manager that the file does not name, but no volume unless its last
     /// entry said `"onRemove": "deleteData"`.
     #[arg(long)]

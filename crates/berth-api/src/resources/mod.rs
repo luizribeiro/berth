@@ -10,7 +10,7 @@ mod workload;
 use berth_auth::{OwnerChain, Signed};
 use berth_fleet_core::KeyBinding;
 use berth_spec::VmSpec;
-use berth_types::{Generation, Labels, Name, NodeId, ObjectId, UnixMillis, VmId};
+use berth_types::{Generation, Labels, Manager, Name, NodeId, ObjectId, UnixMillis, VmId};
 use schemars::JsonSchema;
 use serde::{
     Deserialize, Deserializer, Serialize,
@@ -108,7 +108,7 @@ pub struct Metadata {
     pub generation: Generation,
     /// The ETag. Changes with every write.
     pub resource_version: String,
-    pub managed_by: Option<Name>,
+    pub managed_by: Option<Manager>,
     pub created_at: UnixMillis,
     pub owner: Option<OwnerInfo>,
     /// Whether the spec has parts that whoever shows it here is too old to know. They would be lost

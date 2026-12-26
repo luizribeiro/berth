@@ -157,7 +157,7 @@ async fn a_change_of_policy_finds_the_home_node_and_remembers_it() {
     fleet.start(1, |_| misdirected(node(2)));
     fleet.start(2, |_| problem(ProblemCode::Forbidden));
     let options = ConnectOptions {
-        manager: Some(name("nix")),
+        manager: Some(name("nix").into()),
         ..ConnectOptions::default()
     };
     let client = fleet.client_with([1, 2], options).if_match("v7").unwrap();
@@ -216,11 +216,11 @@ async fn the_manager_can_be_chosen_after_connecting() {
     let fleet = Fleet::default();
     fleet.start(1, |_| problem(ProblemCode::Forbidden));
     let options = ConnectOptions {
-        manager: Some(name("nix")),
+        manager: Some(name("nix").into()),
         ..ConnectOptions::default()
     };
     let nix = fleet.client_with([1], options);
-    let cli = nix.managed_by(name("cli"));
+    let cli = nix.managed_by(name("cli").into());
     for (client, manager) in [(&nix, "nix"), (&cli, "cli")] {
         let path = berth_api::NamePath { name: name("ana") };
         let put = client.call(&USER_PUT, path, PutQuery::default(), a_user());

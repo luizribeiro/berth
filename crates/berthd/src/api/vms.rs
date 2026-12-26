@@ -50,13 +50,8 @@ pub fn add(routes: &mut Routes) {
 /// Whether the service that applies the manifest asks about a VM that somebody else made. It acts as
 /// root for a name in the manifest, and the VM that has the name need not be the one that root meant.
 fn is_of_others(call: &Call, target: &Target) -> bool {
-    match call.principal() {
-        Ok(Principal::LocalAdmin {
-            manifest: Some(service),
-            ..
-        }) => target.managed_by.as_ref() != Some(service),
-        _ => false,
-    }
+    let manifest = call.principal().ok().and_then(Principal::manifest);
+    manifest.is_some() && manifest != target.managed_by
 }
 
 /// User data often holds passwords, so whoever sees it can log in.

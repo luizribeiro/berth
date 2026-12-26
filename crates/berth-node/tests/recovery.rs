@@ -358,7 +358,7 @@ async fn a_vm_ends_when_its_time_is_up() {
     let other = id(&node.create("other", json!({ "ttlSeconds": 7200 })).await);
     // A manager does not keep it from ending.
     let adopt = WriteOptions {
-        manager: Some(name("nix")),
+        manager: Some(name("nix").into()),
         adopt: true,
         ..WriteOptions::default()
     };

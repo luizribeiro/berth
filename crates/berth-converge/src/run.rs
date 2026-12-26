@@ -4,8 +4,9 @@ use berth_api::{
     DeleteQuery, Fleet, Manifest, Metadata, NoBody, NoPath, NoQuery, OnRemove, Problem,
     ProblemCode, PutQuery, Validate, ops::FLEET_GET,
 };
+use berth_auth::CONVERGER;
 use berth_client::{Client, ClientError};
-use berth_types::{Name, NodeId};
+use berth_types::{Manager, Name, NodeId};
 use tokio::time::sleep;
 
 use crate::{
@@ -33,7 +34,10 @@ pub struct ApplyOptions {
 pub(crate) struct Run<'a> {
     pub client: &'a Client,
     pub options: &'a ApplyOptions,
+    /// As the client says it, and on the objects of the whole fleet.
     pub manager: Name,
+    /// On the objects of one node, where the same service of another node has objects too.
+    pub manager_here: Manager,
     /// The node that the parts for one node are meant for. `None` if nobody chose one.
     pub node: Option<NodeId>,
     /// Whether what this manager tagged in the fleet's policy came from this manifest.
@@ -69,12 +73,22 @@ pub async fn run(
 
     let fleet = fleet(client).await?;
     let on_one_node = client.context().is_none();
+    let manager_here = match manager.node {
+        None if manager.name.as_str() == CONVERGER => Manager::on(manager.name.clone(), fleet.node),
+        _ => manager.clone(),
+    };
+    // The services of all nodes have the same tag there, and only the one of the home node writes it.
+    let owns_policy = match manager_here.node {
+        Some(node) => node == fleet.home,
+        None => !on_one_node || fleet.node == fleet.home,
+    };
     let mut run = Run {
         client,
         options,
-        manager,
+        manager: manager.name,
+        manager_here,
         node: (on_one_node || client.options().node.is_some()).then_some(fleet.node),
-        owns_policy: !on_one_node || fleet.node == fleet.home,
+        owns_policy,
         ledger: None,
         lacks: false,
         report: Report {
@@ -190,6 +204,16 @@ pub(crate) fn is_code(error: &ClientError, code: ProblemCode) -> bool {
 }
 
 impl Run<'_> {
+    pub(crate) fn is_mine(&self, reach: Reach, object: &Metadata) -> bool {
+        object
+            .managed_by
+            .as_ref()
+            .is_some_and(|manager| match reach {
+                Reach::Fleet => *manager == Manager::from(self.manager.clone()),
+                Reach::Node => *manager == self.manager_here,
+            })
+    }
+
     pub(crate) fn record(
         &mut self,
         entry: String,
@@ -326,7 +350,7 @@ impl Run<'_> {
         // Nobody may change it between the comparison and the write.
         let client = self.client.if_match(&current.metadata.resource_version)?;
         let before = document(&current.metadata.labels, &current.spec);
-        let mine = current.metadata.managed_by.as_ref() == Some(&self.manager);
+        let mine = self.is_mine(K::REACH, &current.metadata);
         let after = match put(&client, true).await {
             Ok(dry) if !dry.changed && mine => {
                 return Ok((Outcome::Unchanged, Some(current.metadata.clone())));
@@ -362,8 +386,7 @@ impl Run<'_> {
         let wanted = K::wanted(manifest);
         for object in existing {
             let metadata = &object.metadata;
-            let mine = metadata.managed_by.as_ref() == Some(&self.manager);
-            if !mine || object.deleted {
+            if !self.is_mine(K::REACH, metadata) || object.deleted {
                 continue;
             }
             let entry = format!("{}.{}", K::FIELD, metadata.name);

@@ -188,8 +188,12 @@ impl Call {
         if problem.code != ProblemCode::NotFound || passed_on || self.asks_no_others()? {
             return Err(self.hide(problem, &self.missing_vm(vm, &project)).await);
         }
-        let elsewhere = match (vm, self.manager()?) {
-            (VmRef::Name(name), Some(manager)) if self.spec.id == VM_PUT.spec.id => {
+        let manager = match self.spec.id == VM_PUT.spec.id {
+            true => self.manager()?,
+            false => None,
+        };
+        let elsewhere = match (vm, manager) {
+            (VmRef::Name(name), Some(manager)) => {
                 let placement = self.deps().late.placement()?;
                 match placement.managed(&manager, &project, name).await {
                     Ok(node) if node == self.me() => Err(problem),

@@ -96,9 +96,10 @@ $ journalctl -u berth-converge     # what it did
 ```
 
 - **What you made in another way is left alone.** An object that Nix made says
-  `managedBy: nix`. If an object of that name exists already, the service
-  reports it. Set `adopt = true` on the entry to take it over. VMs cannot be
-  adopted.
+  `managedBy: nix`. A VM, a volume, an image, a pool and the settings of a node
+  also say whose configuration it was, as `nix@` and the id of that node. If an
+  object of that name exists already, the service reports it. Set
+  `adopt = true` on the entry to take it over. VMs cannot be adopted.
 - **Changing a declared object by hand** needs `--force`, and lasts until the
   service runs again.
 - **Power is not declared.** `berth vm stop web` works, and the VM stays stopped
@@ -146,8 +147,8 @@ removed every entry that is newer. Once you are back at the newer generation:
   needs a new key.
 
 What an entry of a VM or a volume said last is kept in `/var/lib/berth-converge`.
-If that directory is lost, volumes and VMs without an entry stay, because another
-node of the fleet may have declared the VM. The service names them at every run.
+If that directory is lost, volumes and VMs without an entry stay, because nobody
+knows any more what the entry said. The service names them at every run.
 This deletes such a VM:
 
 ```sh
@@ -164,7 +165,9 @@ Policy belongs to the whole fleet, and only its home node can change it. Declare
 `nodes`, `grants` and `revokedKeys` on the home node. Every node can declare its
 own `storagePools`, `images`, `volumes` and `nodeSettings`.
 
-Declare each VM on one node only. The home node can put it on any other; a VM
+Declare each VM on one node only. If a second node declares one of the same name,
+its service reports that the name is taken, and neither changes the VM nor sees
+its user data. The home node can put a VM on any other; a VM
 that another node declares can only run on that one. `spec.placement` says where
 it runs:
 

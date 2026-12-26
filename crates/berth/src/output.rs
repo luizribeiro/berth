@@ -8,7 +8,7 @@ use std::{
 };
 
 use berth_api::{List, Resource, UnreachableNode};
-use berth_types::{Name, UnixMillis};
+use berth_types::{Manager, Name, UnixMillis};
 use clap::ValueEnum;
 use jiff::Timestamp;
 use serde::Serialize;
@@ -229,7 +229,10 @@ pub fn everything<S: Serialize, T: Serialize>(
     add("project", metadata.project.as_ref().map(Name::to_string));
     let labels = pairs(&metadata.labels.0);
     add("labels", Some(labels).filter(|labels| !labels.is_empty()));
-    add("manager", metadata.managed_by.as_ref().map(Name::to_string));
+    add(
+        "manager",
+        metadata.managed_by.as_ref().map(Manager::to_string),
+    );
     // Settings can be shown before anybody has written them.
     let is_written = metadata.created_at > UnixMillis(0);
     add("created", is_written.then(|| time(metadata.created_at)));

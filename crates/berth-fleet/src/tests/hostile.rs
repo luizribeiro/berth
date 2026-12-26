@@ -257,7 +257,7 @@ async fn it_cannot_create_vms_with_the_requests_of_others() {
         401,
     );
     let managed = ReserveRequest {
-        manager: Some(name("nix")),
+        manager: Some(name("nix").into()),
         ..reserve(id, body.clone(), evidence.clone())
     };
     assert_refused(

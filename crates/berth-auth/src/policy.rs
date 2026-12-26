@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use berth_types::{
-    DeviceId, Generation, Labels, Name, NodeId, ObjectId, SettingLimits, Sha256, TokenId,
+    DeviceId, Generation, Labels, Manager, Name, NodeId, ObjectId, SettingLimits, Sha256, TokenId,
     UniqueName, UnixMillis, VmDefaults, VmId, VmRef,
 };
 use schemars::JsonSchema;
@@ -167,7 +167,7 @@ pub struct GrantResolved {
 pub struct PolicyEntry<S> {
     pub spec: S,
     pub labels: Labels,
-    pub managed_by: Option<Name>,
+    pub managed_by: Option<Manager>,
     pub generation: Generation,
     pub created_at: UnixMillis,
     pub updated_at: UnixMillis,
@@ -253,7 +253,7 @@ pub struct PolicyObject {
     pub kind: PolicyKind,
     pub name: Name,
     pub labels: Labels,
-    pub managed_by: Option<Name>,
+    pub managed_by: Option<Manager>,
     pub spec_json: Vec<u8>,
     /// A [`GrantResolved`] for a grant, and empty for every other kind.
     pub resolved_json: Vec<u8>,
@@ -321,7 +321,7 @@ impl PolicyObject {
     pub fn new(
         name: Name,
         labels: Labels,
-        managed_by: Option<Name>,
+        managed_by: Option<Manager>,
         spec: &PolicySpec,
     ) -> Result<Self, PolicyError> {
         fn json(kind: PolicyKind, value: &impl Serialize) -> Result<Vec<u8>, PolicyError> {

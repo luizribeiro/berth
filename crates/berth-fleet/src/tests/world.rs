@@ -910,7 +910,7 @@ impl World {
         let node = &self.nodes[at];
         let target = Target::new_vm(create.project.clone(), node.id());
         let permit = node.permit("vm.create", &Self::alice(), &target)?;
-        let manager = manager.map(name);
+        let manager = manager.map(|manager| manager.parse().unwrap());
         let placement = &node.fleet.placement;
         placement
             .create(&permit, create.clone(), body, evidence, manager)

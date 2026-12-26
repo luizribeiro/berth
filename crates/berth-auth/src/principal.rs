@@ -1,6 +1,8 @@
 use std::collections::BTreeSet;
 
-use berth_types::{DeviceId, Incarnation, Name, NodeId, ParseError, TokenId, UniqueName, VmId};
+use berth_types::{
+    DeviceId, Incarnation, Manager, Name, NodeId, ParseError, TokenId, UniqueName, VmId,
+};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -63,12 +65,33 @@ impl Principal {
         }
     }
 
-    /// The service that asks, also when it acts as root for what the manifest says.
-    pub(crate) fn service(&self) -> Option<&Name> {
+    /// The service that asks and its node, also when it acts as root for what the manifest says.
+    pub(crate) fn service(&self) -> Option<(&Name, NodeId)> {
         match self {
-            Self::Service { name, .. } => Some(name),
-            Self::LocalAdmin { manifest, .. } => manifest.as_ref(),
+            Self::Service { name, node } => Some((name, *node)),
+            Self::LocalAdmin { manifest, node, .. } => Some((manifest.as_ref()?, *node)),
             _ => None,
+        }
+    }
+
+    /// Root of a node, as far as it acts for what the node's manifest says.
+    pub fn manifest(&self) -> Option<Manager> {
+        match self {
+            Self::LocalAdmin { manifest, node, .. } => Some(Manager::on(manifest.clone()?, *node)),
+            _ => None,
+        }
+    }
+
+    /// The node on whose own socket somebody asks.
+    pub(crate) fn node(&self) -> Option<NodeId> {
+        match self {
+            Self::Service { node, .. }
+            | Self::LocalAdmin { node, .. }
+            | Self::User {
+                via: UserVia::LocalSocket { node, .. },
+                ..
+            } => Some(*node),
+            Self::User { .. } | Self::Token { .. } | Self::Workload(_) | Self::Node { .. } => None,
         }
     }
 }

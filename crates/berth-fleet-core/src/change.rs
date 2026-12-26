@@ -2,7 +2,7 @@ use std::{collections::BTreeSet, fmt};
 
 use berth_auth::{PolicyKind, PolicyObject, Principal, PublicKey, Signed, SignedPayload, SignerId};
 use berth_types::{
-    Blake3, DeviceId, Epoch, FleetId, InviteId, Labels, Name, NodeId, TokenId, UniqueName,
+    Blake3, DeviceId, Epoch, FleetId, InviteId, Labels, Manager, Name, NodeId, TokenId, UniqueName,
     UnixMillis,
 };
 use schemars::JsonSchema;
@@ -122,11 +122,11 @@ pub enum RosterOp {
         labels: Labels,
         pools: BTreeSet<Name>,
         explicit_only: bool,
-        managed_by: Option<Name>,
+        managed_by: Option<Manager>,
     },
     SetRelay {
         relay: RelayRecord,
-        managed_by: Option<Name>,
+        managed_by: Option<Manager>,
     },
     DropRelay {
         name: Name,
@@ -151,7 +151,7 @@ pub struct PassiveObject {
     pub kind: Name,
     pub name: Name,
     pub labels: Labels,
-    pub managed_by: Option<Name>,
+    pub managed_by: Option<Manager>,
     /// Exact JSON bytes, for the same reason as in [`PolicyObject`].
     pub spec_json: Vec<u8>,
 }

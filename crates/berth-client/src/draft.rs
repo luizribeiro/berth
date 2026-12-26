@@ -3,7 +3,7 @@ use std::io;
 use berth_api::{MANAGER_HEADER, Method, Op, OpSpec, PathParams, Payload, ops::PLACEMENT_PLAN};
 use berth_auth::{BodyDigest, NodeRef};
 use berth_transport::UPGRADE_HEADER;
-use berth_types::{Blake3, Name, NodeId, OperationId, VmId, VmRef};
+use berth_types::{Blake3, Manager, Name, NodeId, OperationId, VmId, VmRef};
 use bytes::Bytes;
 use http::{
     HeaderName, HeaderValue, Request,
@@ -79,7 +79,7 @@ impl Content {
 /// Headers that a client sends with every request.
 #[derive(Clone, Default)]
 pub(crate) struct Extras {
-    pub(crate) manager: Option<Name>,
+    pub(crate) manager: Option<Manager>,
     pub(crate) if_match: Option<HeaderValue>,
 }
 
@@ -165,7 +165,7 @@ impl Draft {
             headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
         }
         if let Some(manager) = &extras.manager {
-            let value = HeaderValue::from_str(manager.as_str()).map_err(invalid_request)?;
+            let value = HeaderValue::from_str(&manager.to_string()).map_err(invalid_request)?;
             headers.insert(HeaderName::from_static(MANAGER_HEADER), value);
         }
         if let Some(version) = extras.if_match.as_ref().filter(|_| !self.is_read()) {

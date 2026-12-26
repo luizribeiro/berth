@@ -23,7 +23,7 @@ use tokio::{
 
 use crate::{
     Outcome,
-    kinds::{Declarable, Entry, Existing, Images},
+    kinds::{Declarable, Entry, Existing, Images, Reach},
     report::{differences, document},
     run::{Run, no_node, patiently},
 };
@@ -119,7 +119,7 @@ impl Run<'_> {
         let put = async |client: &Client, query, body| {
             client.call(&NODE_SETTINGS_PUT, path(), query, body).await
         };
-        if let Some(outcome) = self.settle(settings, true, get, put).await {
+        if let Some(outcome) = self.settle(settings, true, Reach::Node, get, put).await {
             self.record(entry.into(), None, outcome);
         }
     }
@@ -135,7 +135,8 @@ impl Run<'_> {
             let put = client.call(&FLEET_SETTINGS_PUT, NoPath {}, query, body);
             put.await
         };
-        let settled = self.settle(settings, self.owns_policy, get, put).await;
+        let settled = self.settle(settings, self.owns_policy, Reach::Fleet, get, put);
+        let settled = settled.await;
         if let Some(outcome) = settled {
             self.record("fleetSettings".into(), None, outcome);
         }
@@ -147,6 +148,7 @@ impl Run<'_> {
         &self,
         declared: Option<&S>,
         may_release: bool,
+        reach: Reach,
         get: impl AsyncFnMut() -> Result<Resource<S, NoStatus>, ClientError>,
         put: impl PutSettings<S>,
     ) -> Option<Result<Outcome, ClientError>> {
@@ -154,9 +156,11 @@ impl Run<'_> {
             return None;
         }
         match (patiently(get).await, declared) {
-            (Ok(before), Some(settings)) => Some(self.put_settings(before, settings, put).await),
+            (Ok(before), Some(settings)) => {
+                Some(self.put_settings(before, settings, reach, put).await)
+            }
             (Ok(before), None) => {
-                let is_own = before.metadata.managed_by.as_ref() == Some(&self.manager);
+                let is_own = self.is_mine(reach, &before.metadata);
                 if !is_own {
                     return None;
                 }
@@ -183,6 +187,7 @@ impl Run<'_> {
         &self,
         before: Resource<S, NoStatus>,
         settings: &S,
+        reach: Reach,
         put: impl PutSettings<S>,
     ) -> Result<Outcome, ClientError> {
         let client = self.client.if_match(&before.metadata.resource_version)?;
@@ -210,7 +215,7 @@ impl Run<'_> {
             &document(&none, &before.spec),
             &document(&none, &dry.object.spec),
         );
-        if before.metadata.managed_by.as_ref() != Some(&self.manager) {
+        if !self.is_mine(reach, &before.metadata) {
             fields.insert(0, "managedBy".into());
         }
         Ok(Outcome::Updated { fields })

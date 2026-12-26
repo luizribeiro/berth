@@ -26,8 +26,8 @@ use berth_spec::{CloudInitSpec, GuestIdentity, ImageRef};
 use berth_store::{StoreError, Tx};
 use berth_transport::BoxIo;
 use berth_types::{
-    Generation, GuestMetadata, ImageFormat, Incarnation, Labels, Name, NodeId, OperationId, Sha256,
-    UnixMillis, VmId, VmRef, VolumeId, VolumeRef,
+    Generation, GuestMetadata, ImageFormat, Incarnation, Labels, Manager, Name, NodeId,
+    OperationId, Sha256, UnixMillis, VmId, VmRef, VolumeId, VolumeRef,
 };
 use tokio::sync::{mpsc, watch};
 
@@ -126,7 +126,7 @@ pub struct Echo {
 }
 
 /// Who manages which VM, for a test that decides about it.
-pub type Managers = Arc<Mutex<BTreeMap<VmId, Name>>>;
+pub type Managers = Arc<Mutex<BTreeMap<VmId, Manager>>>;
 
 /// What somebody else changes after the next patch was allowed and before it is stored.
 pub type Rival = Arc<Mutex<Option<PatchVm>>>;

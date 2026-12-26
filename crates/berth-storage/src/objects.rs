@@ -3,7 +3,7 @@
 use berth_api::{Applied, EventAction, Kind, Metadata, Problem, ProblemCode, Resource};
 use berth_service::WriteOptions;
 use berth_store::{Expect, NewEvent, Record, Store, StoreError, Tx, Version, Versioned};
-use berth_types::{Generation, Labels, Name, UniqueName, UnixMillis};
+use berth_types::{Generation, Labels, Manager, Name, UniqueName, UnixMillis};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 pub struct Meta {
     pub labels: Labels,
     pub generation: Generation,
-    pub managed_by: Option<Name>,
+    pub managed_by: Option<Manager>,
     pub created_at: UnixMillis,
 }
 

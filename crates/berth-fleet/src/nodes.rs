@@ -13,7 +13,7 @@ use berth_privd_proto::HostMode;
 use berth_service::{About, WriteOptions};
 use berth_store::Expect;
 use berth_transport::PathInfo;
-use berth_types::{Generation, Labels, Name, NodeId, Reach};
+use berth_types::{Generation, Labels, Manager, Name, NodeId, Reach};
 
 use crate::{
     FleetNode,
@@ -331,7 +331,7 @@ impl FleetNode {
         })
     }
 
-    pub(crate) async fn manager_of_settings(&self) -> Result<Option<Name>, Problem> {
+    pub(crate) async fn manager_of_settings(&self) -> Result<Option<Manager>, Problem> {
         Ok(self.stored_settings().await?.1.managed_by)
     }
 
@@ -528,7 +528,7 @@ impl FleetNode {
     }
 }
 
-fn set_node(record: &NodeRecord, managed_by: Option<Name>) -> RosterOp {
+fn set_node(record: &NodeRecord, managed_by: Option<Manager>) -> RosterOp {
     RosterOp::SetNode {
         node: record.id,
         name: record.name.clone(),

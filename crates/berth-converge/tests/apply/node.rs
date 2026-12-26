@@ -17,13 +17,15 @@ use berth_api::{
 use berth_auth::{
     AclSpec, Creator, DeviceSpec, FleetSettings, GrantResolved, GrantSpec, GroupSpec, NodeFacts,
     Policy, PolicyKind, PolicyObject, PolicySpec, Principal, ProjectSpec, RoleSpec, SignerId,
-    SoftwareKey, TokenSpec, UserSpec,
+    SoftwareKey, TokenSpec, UserSpec, manager_meant,
 };
 use berth_client::{Client, ConnectOptions, Context, KeyKind, KeyRef, RequestSigner};
 use berth_fleet_core::NodeAddr;
 use berth_spec::VmSpec;
 use berth_transport::{MemoryTransport, ServerLimits, serve};
-use berth_types::{FleetId, Labels, Name, NodeId, ObjectId, Sha256, UnixMillis, VmId, VolumeId};
+use berth_types::{
+    FleetId, Labels, Manager, Name, NodeId, ObjectId, Sha256, UnixMillis, VmId, VolumeId,
+};
 use bytes::Bytes;
 use http::{Method, Request, Response, StatusCode};
 use http_body_util::{BodyExt, Full};
@@ -51,9 +53,25 @@ fn address(n: u8) -> NodeAddr {
 
 fn options(manager: &str) -> ConnectOptions {
     ConnectOptions {
-        manager: Some(name(manager)),
+        manager: Some(manager.parse().unwrap()),
         ..ConnectOptions::default()
     }
+}
+
+/// The manager that a request to node 1 means, asked there by root.
+fn meant(manager: &str, path: &str) -> Manager {
+    let path = path.strip_suffix("/content").unwrap_or(path);
+    let (collection, own) = split(path);
+    let of_node = ["/v1/vms", "/v1/images", "/v1/volumes", "/v1/storage-pools"];
+    let is_shared = !of_node.contains(&path)
+        && !of_node.contains(&collection)
+        && (collection == "/v1/fleet" || own != "settings");
+    let root = Principal::LocalAdmin {
+        node: id(1),
+        uid: 0,
+        manifest: None,
+    };
+    manager_meant(manager.parse().unwrap(), &root, is_shared).unwrap()
 }
 
 type Reply = Result<(u16, Value), Problem>;
@@ -174,7 +192,8 @@ impl Node {
     pub fn insert(&self, path: &str, manager: Option<&str>, spec: Value) {
         let mut state = self.state();
         let body = json!({ "spec": spec });
-        let object = state.object(path, &body, manager.map(name));
+        let manager = manager.map(|manager| meant(manager, path));
+        let object = state.object(path, &body, manager);
         state.objects.insert(path.to_owned(), object);
     }
 
@@ -200,7 +219,7 @@ struct Call {
     method: Method,
     path: String,
     query: String,
-    manager: Option<Name>,
+    manager: Option<Manager>,
     if_match: Option<String>,
     body: Bytes,
 }
@@ -228,7 +247,7 @@ async fn handle(
     let call = Call {
         path: head.uri.path().to_owned(),
         query: head.uri.query().unwrap_or_default().to_owned(),
-        manager: header("berth-manager").map(|manager| name(&manager)),
+        manager: header("berth-manager").map(|manager| meant(&manager, head.uri.path())),
         if_match: header("if-match"),
         body: body.collect().await.unwrap().to_bytes(),
         method: head.method,
@@ -303,7 +322,7 @@ impl State {
             ("GET", "/v1/fleet") => Ok((200, self.fleet())),
             ("GET", "/v1/whoami") => {
                 let service = Principal::Service {
-                    name: call.manager.clone().unwrap(),
+                    name: call.manager.clone().unwrap().name,
                     node: id(1),
                 };
                 let person = Principal::LocalAdmin {
@@ -426,7 +445,7 @@ impl State {
             }
             match old["metadata"]["managedBy"].as_str() {
                 None if !adopt => return Err(refuse(ProblemCode::ExistsUnmanaged, path)),
-                Some(manager) if Some(name(manager)) != call.manager => {
+                Some(manager) if manager.parse().ok() != call.manager => {
                     return Err(refuse(ProblemCode::ManagedByOther, manager));
                 }
                 _ => {}
@@ -558,7 +577,7 @@ impl State {
     }
 
     /// What a request makes of an object, stored or not.
-    fn object(&mut self, path: &str, body: &Value, manager: Option<Name>) -> Value {
+    fn object(&mut self, path: &str, body: &Value, manager: Option<Manager>) -> Value {
         self.writes += 1;
         let (collection, own) = split(path);
         let kind = COLLECTIONS.iter().find(|(prefix, _)| *prefix == collection);

@@ -16,9 +16,9 @@ use berth_spec::{
 };
 use berth_store::{Record, Tx};
 use berth_types::{
-    Autostart, Blake3, Generation, GiB, ImageFormat, Incarnation, Labels, LoginName, MiB, Millis,
-    Name, NodeId, OnExpire, OperationId, Origins, RuntimeId, Sha256, UniqueName, UnixMillis, VmId,
-    VolumeId,
+    Autostart, Blake3, Generation, GiB, ImageFormat, Incarnation, Labels, LoginName, Manager, MiB,
+    Millis, Name, NodeId, OnExpire, OperationId, Origins, RuntimeId, Sha256, UniqueName,
+    UnixMillis, VmId, VolumeId,
 };
 use serde::{Deserialize, Serialize};
 
@@ -39,7 +39,7 @@ pub struct VmRow {
     pub project: UniqueName,
     pub labels: Labels,
     /// Who may change the VM without being asked twice, such as `nix`.
-    pub manager: Option<Name>,
+    pub manager: Option<Manager>,
     pub definition: Definition,
     /// The highest number that a launch file of the VM may have, also one that failed half-way.
     #[serde(default)]

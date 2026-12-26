@@ -41,7 +41,7 @@ pub use workload::{GuestRefusals, WorkloadService};
 
 use berth_api::{Problem, ProblemCode};
 use berth_auth::{Permit, RequestProof, Signed};
-use berth_types::Name;
+use berth_types::Manager;
 
 // `--force` of `berth vm delete` cuts the power of the VM and says nothing about its manager.
 pub const HOW_TO_OVERRIDE: &str =
@@ -56,14 +56,14 @@ pub struct WriteOptions {
     /// Take the object over from another manager. Has no effect without [`Self::permitted_by`].
     pub force: bool,
     /// The manager that the caller was allowed to override.
-    pub permitted: Option<Name>,
+    pub permitted: Option<Manager>,
     /// Take the object over if it has no manager.
     pub adopt: bool,
     /// Only remove the manager.
     pub release: bool,
     /// The `If-Match` header: refuse if the object has another version.
     pub if_match: Option<String>,
-    pub manager: Option<Name>,
+    pub manager: Option<Manager>,
     /// The caller's own signature. A change of the roster keeps it, so that every node can see who
     /// asked for the change.
     pub proof: Option<Signed<RequestProof>>,
@@ -92,13 +92,16 @@ impl WriteOptions {
     }
 
     /// Whether the caller takes an object from this manager.
-    pub fn overrides(&self, manager: &Name) -> bool {
+    pub fn overrides(&self, manager: &Manager) -> bool {
         self.force && self.permitted.as_ref() == Some(manager)
     }
 
     /// Who manages an object after the write. `current` is absent for a new object, and holds the
     /// manager of one that exists.
-    pub fn manager_after(&self, current: Option<Option<&Name>>) -> Result<Option<Name>, Problem> {
+    pub fn manager_after(
+        &self,
+        current: Option<Option<&Manager>>,
+    ) -> Result<Option<Manager>, Problem> {
         let Some(current) = current else {
             return if self.release {
                 Err(Problem::new(
@@ -133,12 +136,12 @@ mod tests {
 
     #[test]
     fn an_object_changes_its_manager_only_when_somebody_says_so() {
-        let name = |name: &str| name.parse::<Name>().unwrap();
-        let (nix, tofu) = (name("nix"), name("tofu"));
-        let by = |manager: Option<&Name>, flags: &str| WriteOptions {
+        let manager = |text: &str| text.parse::<Manager>().unwrap();
+        let (nix, tofu) = (manager("nix"), manager("tofu"));
+        let by = |manager: Option<&Manager>, flags: &str| WriteOptions {
             manager: manager.cloned(),
             force: flags.contains("force"),
-            permitted: flags.contains("force").then(|| name("nix")),
+            permitted: flags.contains("force").then(|| nix.clone()),
             adopt: flags.contains("adopt"),
             release: flags.contains("release"),
             ..WriteOptions::default()
@@ -189,7 +192,7 @@ mod tests {
             });
             assert_eq!(
                 result,
-                expected.map(|name| name.cloned()),
+                expected.map(|manager| manager.cloned()),
                 "{current:?} {options:?}"
             );
         }

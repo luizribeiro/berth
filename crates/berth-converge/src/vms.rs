@@ -13,6 +13,7 @@ use berth_types::{Name, VmRef};
 
 use crate::{
     Outcome, failpoint,
+    kinds::Reach,
     ledger::{Declared, Made},
     report::{differences, document, problem},
     run::{Run, is_code, left_behind, patiently},
@@ -101,7 +102,16 @@ impl Run<'_> {
                     started.extend(begun.map(|begun| (self.report.objects.len(), begun)));
                     Ok(outcome)
                 }
-                Err(error) => Err(error),
+                Err(error) => {
+                    // The node that was asked for the VM of this entry only says so once that VM is
+                    // gone or somebody else's. Over a socket it is always that node. Another one
+                    // says it because it knows nothing of the request.
+                    let is_certain = self.client.context().is_none();
+                    if is_certain && is_code(&error, ProblemCode::ExistsUnmanaged) {
+                        self.note(|ledger| ledger.identify_vm(&entry.project, name, Made::No));
+                    }
+                    Err(error)
+                }
             };
             self.record_object(format!("vms.{name}"), Some(entry.project.clone()), outcome);
         }
@@ -300,6 +310,10 @@ impl Run<'_> {
 
     /// `None` if there is nothing of ours to remove.
     async fn prune_vm(&self, vm: &Declared) -> Option<Result<Outcome, ClientError>> {
+        // A VM of this name is another node's, and may be one that this service cannot see.
+        if vm.made == Made::No {
+            return None;
+        }
         let mut looks = 0;
         loop {
             looks += 1;
@@ -308,7 +322,7 @@ impl Run<'_> {
                 Err(error) if is_code(&error, ProblemCode::NotFound) => return None,
                 Err(error) => return Some(Err(error)),
             };
-            let is_managed = found.metadata.managed_by.as_ref() == Some(&self.manager);
+            let is_managed = self.is_mine(Reach::Node, &found.metadata);
             // Or somebody took it over, or made another one.
             if !is_managed || !vm.can_be(&found.metadata) {
                 return None;
@@ -326,8 +340,8 @@ impl Run<'_> {
     }
 
     /// Names the VMs that have the tag of this manager, but were not declared here as far as the
-    /// ledger knows. Whether another node declares them or the ledger was lost cannot be told, so
-    /// a person has to decide.
+    /// ledger knows. It may have been lost, and then nothing tells what the last entry wanted, so a
+    /// person has to decide.
     async fn unknown_vms(&mut self, manifest: &Manifest) {
         let list = async || {
             let query = ListQuery::default();
@@ -342,7 +356,7 @@ impl Run<'_> {
             let Some(project) = &metadata.project else {
                 continue;
             };
-            if metadata.managed_by.as_ref() != Some(&self.manager) {
+            if !self.is_mine(Reach::Node, metadata) {
                 continue;
             }
             let command = format!("berth vm delete {id} --override-manager");
@@ -356,8 +370,7 @@ impl Run<'_> {
                         continue;
                     }
                     let detail = "it was not declared here, as far as this machine remembers";
-                    let hint =
-                        format!("unless another node declares it, remove it with `{command}`");
+                    let hint = format!("remove it with `{command}` if nobody needs it");
                     let problem = Problem::new(ProblemCode::Conflict, detail);
                     Ok(Outcome::Kept(problem.with_hint(hint)))
                 }

@@ -7,7 +7,7 @@ use berth_api::{
 use berth_auth::{Permit, Policy, PolicyKind, Target};
 use berth_service::settings::{Here, levels};
 use berth_spec::{InForce, in_force};
-use berth_types::{Name, SettingOrigin};
+use berth_types::{Manager, Name, SettingOrigin};
 
 use super::{
     call::{Also, Call},
@@ -71,7 +71,7 @@ async fn show(
     })
 }
 
-fn view(setting: InForce, managed_by: Option<Name>) -> SettingInForce {
+fn view(setting: InForce, managed_by: Option<Manager>) -> SettingInForce {
     let (value, origin) = setting.default.unzip();
     let (limit, limit_from) = setting.limit.unzip();
     SettingInForce {

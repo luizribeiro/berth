@@ -1,6 +1,6 @@
 use berth_types::{
-    Incarnation, InviteId, Name, NodeId, ObjectId, OperationId, UniqueName, VmId, VolumeId,
-    VolumeRef,
+    Incarnation, InviteId, Manager, Name, NodeId, ObjectId, OperationId, UniqueName, VmId,
+    VolumeId, VolumeRef,
 };
 
 use crate::{
@@ -60,7 +60,7 @@ pub struct Target {
     /// The VM is deleted at its end.
     pub temporary: bool,
     pub chain: Option<OwnerChain>,
-    pub managed_by: Option<Name>,
+    pub managed_by: Option<Manager>,
 }
 
 impl Target {

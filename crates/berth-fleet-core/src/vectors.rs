@@ -84,7 +84,13 @@ fn fleet_settings() -> PolicyObject {
         "projectLimits": { "web": { "vm": { "vcpus": 4 } } },
     });
     let spec = PolicySpec::Settings(serde_json::from_value(settings).unwrap());
-    PolicyObject::new(Name::fleet_settings(), labels(), Some(name("nix")), &spec).unwrap()
+    PolicyObject::new(
+        Name::fleet_settings(),
+        labels(),
+        Some(name("nix").into()),
+        &spec,
+    )
+    .unwrap()
 }
 
 fn change(op: RosterOp, origin: Origin) -> Change {
@@ -175,11 +181,11 @@ fn changes() {
             labels: labels(),
             pools: [name("rack")].into(),
             explicit_only: true,
-            managed_by: Some(name("rack")),
+            managed_by: Some(name("rack").into()),
         },
         RosterOp::SetRelay {
             relay: relay(&["192.0.2.1", "2001:db8::1"], Some(ATTIC)),
-            managed_by: Some(name("rack")),
+            managed_by: Some(name("rack").into()),
         },
         RosterOp::SetRelay {
             relay: relay(&[], None),
@@ -197,7 +203,7 @@ fn changes() {
             kind: name("template"),
             name: name("web"),
             labels: labels(),
-            managed_by: Some(name("nix")),
+            managed_by: Some(name("nix").into()),
             spec_json: b"{}".to_vec(),
         })),
         RosterOp::DropPassive {

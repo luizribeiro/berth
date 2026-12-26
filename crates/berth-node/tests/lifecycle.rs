@@ -26,7 +26,7 @@ use berth_service::{
     WriteOptions,
 };
 use berth_spec::{CompleteSpec, VmPhase, VmSpec, merge, spec_hash};
-use berth_types::{Blake3, DeviceSlot, GiB, Labels, MiB, Millis, VmId, VmRef};
+use berth_types::{Blake3, DeviceSlot, GiB, Labels, Manager, MiB, Millis, NodeId, VmId, VmRef};
 use serde_json::{Value, json};
 
 use common::{Node, World, berthd, create, id, is_look, name};
@@ -292,24 +292,26 @@ async fn to_remove_the_entry_of_a_vm_is_the_decision_unless_the_entry_protects_i
     let world = World::new();
     let node = world.boot().await;
     let vm = id(&node.create("web", json!({ "protected": null })).await);
-    let nix = || WriteOptions {
+    let nix = |of| WriteOptions {
         adopt: true,
-        manager: Some(name("nix")),
+        force: true,
+        manager: Some(Manager::on(name("nix"), of)),
         ..WriteOptions::default()
     };
     // The converger writes the whole entry, and berth would have protected the VM anyway.
-    let entry = async |spec| {
+    let entry_of = async |of, spec| {
         let entry = PutVm {
             labels: Labels::default(),
             spec: serde_json::from_value(spec).unwrap(),
         };
         let permit = node.on("vm.put", vm).await;
-        node.vms.put(&permit, entry, nix()).await.unwrap()
+        node.vms.put(&permit, entry, nix(of)).await.unwrap()
     };
+    let entry = async |spec| entry_of(node.me(), spec).await;
     entry(json!({})).await;
     assert!(entry(json!({ "protected": true })).await.changed);
     assert!(!entry(json!({ "protected": true })).await.changed);
-    let delete = async |manifest: Option<&str>| {
+    let delete_from = async |of: NodeId, manifest: Option<&str>| {
         let by = Principal::LocalAdmin {
             node: node.me(),
             uid: 0,
@@ -321,11 +323,12 @@ async fn to_remove_the_entry_of_a_vm_is_the_decision_unless_the_entry_protects_i
         let target = target.unwrap();
         let permit = node.permit_for(&context, &by, "vm.delete", &target, &[], None);
         let options = DeleteOptions {
-            write: nix(),
+            write: nix(of),
             ..DeleteOptions::default()
         };
         node.vms.delete(&permit, options).await
     };
+    let delete = async |manifest| delete_from(node.me(), manifest).await;
     let code = |result: Result<_, Problem>| result.map(drop).unwrap_err().code;
     assert_eq!(code(delete(Some("nix")).await), ProblemCode::Conflict);
 
@@ -334,6 +337,11 @@ async fn to_remove_the_entry_of_a_vm_is_the_decision_unless_the_entry_protects_i
     for by in [None, Some("other")] {
         assert_eq!(code(delete(by).await), ProblemCode::Conflict);
     }
+    let elsewhere = NodeId::new([9; 16]);
+    entry_of(elsewhere, json!({})).await;
+    let refused = delete_from(elsewhere, Some("nix")).await;
+    assert_eq!(code(refused), ProblemCode::Conflict);
+    entry(json!({})).await;
     delete(Some("nix")).await.unwrap();
 }
 
@@ -603,7 +611,7 @@ async fn a_write_respects_versions_managers_and_dry_runs() {
     assert_eq!(node.vm(vm).await, before);
 
     let by = |manager: Option<&str>| WriteOptions {
-        manager: manager.map(name),
+        manager: manager.map(|manager| name(manager).into()),
         ..WriteOptions::default()
     };
     let result = node.patch(vm, change.clone(), by(Some("nix"))).await;
@@ -617,7 +625,7 @@ async fn a_write_respects_versions_managers_and_dry_runs() {
         node.on("vm.delete", vm).await,
     ];
     let adopted = node.patch(vm, change.clone(), adopt).await.unwrap().object;
-    assert_eq!(adopted.metadata.managed_by, Some(name("nix")));
+    assert_eq!(adopted.metadata.managed_by, Some(name("nix").into()));
 
     let other = json!({ "ttlSeconds": 90 });
     for manager in [None, Some("terraform")] {

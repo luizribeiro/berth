@@ -13,7 +13,7 @@ use berth_fleet_core::{
     Assurance, KeyBinding, KeyEvidence, KeyGrant, KeyOwner, Origin, Roster, RosterOp,
 };
 use berth_service::{About as _, NamedPolicy, PolicyVerb, WriteOptions, policy_op};
-use berth_types::{Generation, Labels, Name, ObjectId, UnixMillis, VmId};
+use berth_types::{Generation, Labels, Manager, Name, ObjectId, UnixMillis, VmId};
 use tokio::sync::MutexGuard;
 
 use crate::{Access, grants::Meaning, internal, invalid, projects::Cleared};
@@ -178,7 +178,7 @@ struct Start<'a> {
 struct Wanted {
     name: Name,
     labels: Labels,
-    managed_by: Option<Name>,
+    managed_by: Option<Manager>,
     spec: PolicySpec,
     /// The projects of the VMs that a grant binds.
     projects: BTreeMap<VmId, Name>,
@@ -817,7 +817,7 @@ mod tests {
         let setup = setup().await;
         let root = setup.root();
         let by = |manager: &str, force| WriteOptions {
-            manager: Some(name(manager)),
+            manager: Some(name(manager).into()),
             force,
             ..options()
         };
@@ -825,7 +825,7 @@ mod tests {
         let before = setup.permit(&root, PolicyVerb::Put, PolicyKind::Project, "lab");
         let before = before.await.unwrap();
         let applied = put("a", by("nix", false)).await.unwrap();
-        assert_eq!(applied.object.entry.managed_by, Some(name("nix")));
+        assert_eq!(applied.object.entry.managed_by, Some(name("nix").into()));
         for refused in [options(), by("tofu", false)] {
             let refused = put("b", refused).await;
             assert_eq!(code(refused), ProblemCode::ManagedByOther);
@@ -837,7 +837,7 @@ mod tests {
         let late = setup.access.put(&before, labels, project("b"), None, late);
         assert_eq!(code(late.await), ProblemCode::ManagedByOther);
         let applied = put("b", by("tofu", true)).await.unwrap();
-        assert_eq!(applied.object.entry.managed_by, Some(name("tofu")));
+        assert_eq!(applied.object.entry.managed_by, Some(name("tofu").into()));
         // A release leaves everything else as it is.
         let release = WriteOptions {
             release: true,

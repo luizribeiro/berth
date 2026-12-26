@@ -16,12 +16,13 @@ use serde_json::Value;
 
 use crate::{report::document, run::is_code};
 
-/// Who else could have made an object with this manager's tag.
+/// Whose the objects of a kind are, which decides what the tag of this manager looks like.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Reach {
-    /// Nobody: only the home node's converger may write these.
+    /// Only the home node's converger may write these, so its tag names no node.
     Fleet,
-    /// Nobody, because the list is that of one node.
+    /// The converger of every node may have some, so its tag names the node. That of any other
+    /// manager does not, and another machine can have made what carries it.
     Node,
 }
 

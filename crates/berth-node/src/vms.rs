@@ -201,11 +201,8 @@ impl Node {
 /// Nobody gets around it with force. Only for the manifest of the node there is no second command:
 /// to remove the entry of a VM is the decision, unless the entry itself asked for the protection.
 fn check_protection(row: &VmRow, by: Option<&Principal>) -> Result<(), Problem> {
-    let is_removed_entry = matches!(
-        by,
-        Some(Principal::LocalAdmin { manifest: Some(service), .. })
-            if row.manager.as_ref() == Some(service)
-    );
+    let manifest = by.and_then(Principal::manifest);
+    let is_removed_entry = manifest.is_some() && manifest == row.manager;
     let is_chosen = row.definition.completed().is_protected_by_choice();
     if !row.spec().protected() || (is_removed_entry && !is_chosen) {
         return Ok(());
