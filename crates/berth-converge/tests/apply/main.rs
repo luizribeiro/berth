@@ -1056,6 +1056,40 @@ async fn a_dry_run_says_that_a_protected_vm_stays() {
     }
 }
 
+/// The service of a node may delete a VM only if the manifest of the node does not name it.
+#[tokio::test]
+async fn a_dry_run_of_another_manifest_says_that_the_node_keeps_its_vm() {
+    let mut without_vms = everything();
+    without_vms["vms"] = json!({});
+    without_vms["grants"] = json!({});
+    for (is_person, outcome) in [
+        (false, Err(ProblemCode::Forbidden)),
+        (true, Ok(Outcome::Deleted)),
+    ] {
+        let bench = Bench::new();
+        bench.node.state().is_person = is_person;
+        bench.apply(&everything()).await;
+        if !is_person {
+            for method in ["PUT", "DELETE"] {
+                let request = format!("{method} /v1/vms/web");
+                let problem = Problem::new(ProblemCode::Forbidden, "not declared");
+                bench.node.state().refuse.insert(request, problem);
+            }
+        }
+        for report in [
+            bench.dry_run(&without_vms).await,
+            bench.apply(&without_vms).await,
+        ] {
+            let mut vms = report.objects.iter().filter(|o| o.entry == "vms.web");
+            let found = &vms.next().unwrap().outcome;
+            match &outcome {
+                Ok(outcome) => assert_eq!(found, outcome),
+                Err(refusal) => assert_eq!(code(found), *refusal),
+            }
+        }
+    }
+}
+
 #[tokio::test]
 async fn a_vm_that_somebody_deletes_meanwhile_is_gone_all_the_same() {
     let bench = Bench::new();

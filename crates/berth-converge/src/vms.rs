@@ -388,9 +388,8 @@ impl Run<'_> {
         }
     }
 
-    /// Whether the node takes the manifest for its own. Then to remove the entry of a VM is enough
-    /// to delete it, unless somebody asked for its protection.
-    async fn is_own_manifest(&self) -> Result<bool, ClientError> {
+    /// Whether the node knows the caller as the service that applies the node's own manifest.
+    async fn is_service(&self) -> Result<bool, ClientError> {
         let ask = async || (self.client.call(&WHOAMI_GET, NoPath {}, NoQuery {}, NoBody)).await;
         let WhoAmI { principal, node } = patiently(ask).await?;
         let service = Principal::Service {
@@ -402,37 +401,14 @@ impl Run<'_> {
 
     /// Only this very VM as it was found: by now the name can mean another one.
     async fn remove_vm(&self, vm: &Declared, found: Vm) -> Result<Outcome, ClientError> {
-        let project = Some(vm.project.clone());
         if vm.on_remove == OnRemove::Release {
-            let query = PutQuery {
-                project,
-                dry_run: self.options.dry_run,
-                release: true,
-                ..PutQuery::default()
-            };
-            let client = self.client.replacing(&found.metadata)?;
-            let body = PutVm {
-                labels: found.metadata.labels,
-                spec: found.spec,
-            };
-            let release =
-                async || (client.call(&VM_PUT, path(&vm.name), query.clone(), body.clone())).await;
-            return patiently(release).await.map(|_| Outcome::Released);
+            return self.release(vm, &found).await.map(|()| Outcome::Released);
         }
         if self.options.dry_run {
-            let vm = completed(&found).filter(|vm| vm.spec.protected());
-            if let Some(vm) = vm
-                && (vm.is_protected_by_choice() || !self.is_own_manifest().await?)
-            {
-                let detail = "the VM is protected from being deleted";
-                let problem = Problem::new(ProblemCode::Conflict, detail);
-                let hint = "apply its entry with protected = false first, and remove it then";
-                return Ok(Outcome::Failed(problem.with_hint(hint)));
-            }
-            return Ok(Outcome::Deleted);
+            return self.would_delete(vm, &found).await;
         }
         let query = DeleteVmQuery {
-            project,
+            project: Some(vm.project.clone()),
             keep_volumes: vm.on_remove == OnRemove::KeepData,
             ..DeleteVmQuery::default()
         };
@@ -444,6 +420,42 @@ impl Run<'_> {
             Some(problem) => Outcome::Failed(problem),
             None => Outcome::Deleted,
         })
+    }
+
+    async fn release(&self, vm: &Declared, found: &Vm) -> Result<(), ClientError> {
+        let query = PutQuery {
+            project: Some(vm.project.clone()),
+            dry_run: self.options.dry_run,
+            release: true,
+            ..PutQuery::default()
+        };
+        let client = self.client.replacing(&found.metadata)?;
+        let body = PutVm {
+            labels: found.metadata.labels.clone(),
+            spec: found.spec.clone(),
+        };
+        let release =
+            async || (client.call(&VM_PUT, path(&vm.name), query.clone(), body.clone())).await;
+        patiently(release).await.map(drop)
+    }
+
+    /// For the node's own manifest, to remove the entry of a VM is enough to delete it, unless
+    /// somebody asked for its protection.
+    async fn would_delete(&self, vm: &Declared, found: &Vm) -> Result<Outcome, ClientError> {
+        let is_service = self.is_service().await?;
+        if is_service {
+            // This may be another manifest. The node lets its service release and delete what the
+            // manifest of the node does not name, and of the two only this one has a dry run.
+            self.release(vm, found).await?;
+        }
+        let protected = completed(found).filter(|vm| vm.spec.protected());
+        if protected.is_some_and(|vm| vm.is_protected_by_choice() || !is_service) {
+            let detail = "the VM is protected from being deleted";
+            let problem = Problem::new(ProblemCode::Conflict, detail);
+            let hint = "apply its entry with protected = false first, and remove it then";
+            return Ok(Outcome::Failed(problem.with_hint(hint)));
+        }
+        Ok(Outcome::Deleted)
     }
 }
 

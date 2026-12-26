@@ -369,11 +369,17 @@ async fn data_goes_only_with_an_entry_that_said_so() {
         assert!(is_allowed || answer.status == StatusCode::FORBIDDEN);
         is_allowed
     };
+    // How a dry run of the converger finds out whether a VM may go.
+    let may_go = async |name: &str| {
+        let path = format!("/v1/vms/{name}?project=lab&release=true&dryRun=true");
+        let answer = nix.ask("PUT", &path, &json!({ "spec": spec })).await;
+        answer.status != StatusCode::FORBIDDEN
+    };
     let delete_volume = async |name: &str| {
         let path = format!("/v1/volumes/{name}?project=lab");
         nix.ask("DELETE", &path, &Value::Null).await.status
     };
-    assert!(!delete("spare", false).await);
+    assert!(!delete("spare", false).await && !may_go("spare").await);
     assert_eq!(delete_volume("spare").await, StatusCode::FORBIDDEN);
     declare(
         &nix.file,
@@ -395,6 +401,7 @@ async fn data_goes_only_with_an_entry_that_said_so() {
         ("dear", true, true),
         ("changed", true, true),
     ] {
+        assert!(may_go(name).await, "{name}");
         assert_eq!(delete(name, keeps).await, expected, "{name} {keeps}");
     }
     for (name, expected) in [
