@@ -573,7 +573,11 @@ impl Client {
         let Some(to) = self.reroute(&to, draft, &error).await? else {
             return Err(error);
         };
-        let reply = self.exchange(&to, draft).await?;
+        let reply = self.exchange(&to, draft).await;
+        let reply = reply.map_err(|again| match draft.spec.scope {
+            OpScope::Home => without_home(error, again),
+            _ => again,
+        })?;
         Ok((to.node.node, reply))
     }
 
@@ -880,6 +884,27 @@ fn nowhere() -> NodeAddr {
         transport_key: [0; 32],
         direct: Vec::new(),
         relays: Vec::new(),
+    }
+}
+
+/// Why something failed that only the home node does, after two nodes were asked. If one of them
+/// named the home and the home did not answer, the caller has to hear that: all else still works.
+fn without_home(first: ClientError, second: ClientError) -> ClientError {
+    let (away, other) = match (first, second) {
+        (ClientError::Dial(away), ClientError::Api(other))
+        | (ClientError::Api(other), ClientError::Dial(away)) => (away, other),
+        (_, second) => return second,
+    };
+    if other.code != ProblemCode::Misdirected {
+        return ClientError::Api(other);
+    }
+    match away {
+        DialError::Config(_) | DialError::NotAdmitted(_) => ClientError::Dial(away),
+        _ => {
+            let detail = format!("only the home node can do this: {away}");
+            let hint = "if it never comes back, `berth fleet home set` on another node replaces it";
+            (Problem::new(ProblemCode::HomeUnreachable, detail).with_hint(hint)).into()
+        }
     }
 }
 

@@ -193,6 +193,25 @@ async fn a_change_of_policy_finds_the_home_node_and_remembers_it() {
 }
 
 #[tokio::test]
+async fn a_change_says_that_the_home_node_is_away() {
+    let fleet = Fleet::default();
+    fleet.start(1, |_| misdirected(node(2)));
+    fleet.start(2, |_| problem(ProblemCode::Forbidden));
+    let client = fleet.client([1, 2]);
+    let change = async || {
+        let path = berth_api::NamePath { name: name("ana") };
+        let change = client.call(&USER_PUT, path, PutQuery::default(), a_user());
+        change.await.unwrap_err()
+    };
+    assert_eq!(code(&change().await), Some(ProblemCode::Forbidden));
+    fleet.transport.disconnect(&node(2));
+    // The client goes to the home that it knows, and after that has to ask again who it is.
+    for _ in 0..2 {
+        assert_eq!(code(&change().await), Some(ProblemCode::HomeUnreachable));
+    }
+}
+
+#[tokio::test]
 async fn the_manager_can_be_chosen_after_connecting() {
     let fleet = Fleet::default();
     fleet.start(1, |_| problem(ProblemCode::Forbidden));
