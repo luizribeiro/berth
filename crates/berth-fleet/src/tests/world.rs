@@ -48,7 +48,7 @@ use serde::{Serialize, de::DeserializeOwned};
 use tempfile::TempDir;
 use tokio::{
     io::{AsyncReadExt as _, AsyncWriteExt as _, copy, split},
-    sync::watch,
+    sync::{OnceCell, watch},
     task::AbortHandle,
     time::Instant,
 };
@@ -108,6 +108,7 @@ pub struct TestNode {
     /// A change that comes after those in the chain, for a node of a later version.
     pub newer: Mutex<Option<Signed<Change>>>,
     server: Mutex<Option<AbortHandle>>,
+    stopped: OnceCell<()>,
     has_power: Arc<AtomicBool>,
     restarts: Restarts,
     dialer: Arc<dyn Dialer>,
@@ -638,6 +639,7 @@ impl World {
             silent_at: Mutex::default(),
             newer: Mutex::default(),
             server: Mutex::default(),
+            stopped: OnceCell::default(),
             has_power,
             restarts: self.restarts.clone(),
             dialer,
@@ -656,6 +658,9 @@ impl World {
     pub async fn restart(&mut self, at: usize) -> Result<(), Problem> {
         let old = self.nodes[at].clone();
         old.power_off();
+        // Its tasks go on, and would change what its successor has read already.
+        let stop = || old.fleet.replica.stop();
+        old.stopped.get_or_init(stop).await;
         let deps = Deps {
             late: Late::default(),
             ..old.deps.clone()

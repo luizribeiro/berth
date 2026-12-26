@@ -41,6 +41,8 @@ use replica::Replica;
 pub struct FleetServices {
     pub fleet: Arc<dyn FleetService>,
     pub placement: Arc<dyn PlacementService>,
+    #[cfg(test)]
+    replica: Arc<Replica>,
 }
 
 /// Loads the fleet. A node that is in none starts one of its own, which the configuration may give
@@ -101,6 +103,8 @@ async fn open(
     let node = Arc::new(Handle(node));
     Ok(FleetServices {
         fleet: node.clone(),
+        #[cfg(test)]
+        replica: node.replica.clone(),
         placement: node,
     })
 }

@@ -202,6 +202,12 @@ impl Replica {
             .map_err(|_| internal("the move to another fleet panicked"))?
     }
 
+    /// What the end of berthd does: nothing is written after it.
+    #[cfg(test)]
+    pub async fn stop(&self) {
+        std::mem::forget(self.writing.lock().await);
+    }
+
     async fn publish(&self, chain: ChainStore, outdated: bool) {
         // The chain itself is stored, so this only weakens the check at the next start.
         let noted = write_high(&self.high, &HighWater::of(&chain));
