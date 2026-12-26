@@ -1527,6 +1527,7 @@
           },
           {
             "additionalProperties": false,
+            "description": "The node on which it asked. It stays, wherever the VM goes.",
             "properties": {
               "service": {
                 "additionalProperties": false,
@@ -1552,6 +1553,7 @@
           },
           {
             "additionalProperties": false,
+            "description": "The same: the node on which somebody was root.",
             "properties": {
               "localAdmin": {
                 "additionalProperties": false,
@@ -3317,6 +3319,10 @@
         "pattern": "^[a-z0-9._-]{1,64}$",
         "type": "string"
       },
+      "Manager": {
+        "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(@n_[a-z2-7]{26})?$",
+        "type": "string"
+      },
       "MemorySpec": {
         "additionalProperties": false,
         "properties": {
@@ -3358,7 +3364,7 @@
           "managedBy": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/Name"
+                "$ref": "#/components/schemas/Manager"
               },
               {
                 "type": "null"
@@ -4255,7 +4261,8 @@
             "description": "The policy grant that allowed the creation. None for the root VM."
           },
           "node": {
-            "$ref": "#/components/schemas/NodeId"
+            "$ref": "#/components/schemas/NodeId",
+            "description": "The node that has the VM when the chain is signed. A node that takes a VM over puts itself\nhere."
           },
           "privileges": {
             "description": "What the parent may do with this VM while the grant lives. Empty for the root VM.",
@@ -5834,7 +5841,7 @@
           "manager": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/Name"
+                "$ref": "#/components/schemas/Manager"
               },
               {
                 "type": "null"
@@ -6214,7 +6221,7 @@
           "managedBy": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/Name"
+                "$ref": "#/components/schemas/Manager"
               },
               {
                 "type": "null"
@@ -9025,6 +9032,15 @@
               "default": false,
               "type": "boolean"
             }
+          },
+          {
+            "description": "Also a key that the fleet never had. That takes back an approval that nobody has used\nyet. Without this, such an id is an error, because it may be a wrong one.",
+            "in": "query",
+            "name": "unused",
+            "schema": {
+              "default": false,
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -10430,7 +10446,7 @@
         "operationId": "fleet.claim",
         "parameters": [
           {
-            "description": "Whoever manages the object, such as `nix`",
+            "description": "Whoever manages the object, such as `tofu`. `nix` is the configuration of the node on whose socket the request comes, and `nix@<id>` that of another one.",
             "in": "header",
             "name": "berth-manager",
             "schema": {
@@ -10608,7 +10624,7 @@
         "operationId": "fleet.join",
         "parameters": [
           {
-            "description": "Whoever manages the object, such as `nix`",
+            "description": "Whoever manages the object, such as `tofu`. `nix` is the configuration of the node on whose socket the request comes, and `nix@<id>` that of another one.",
             "in": "header",
             "name": "berth-manager",
             "schema": {
@@ -11304,7 +11320,7 @@
             }
           },
           {
-            "description": "Whoever manages the object, such as `nix`",
+            "description": "Whoever manages the object, such as `tofu`. `nix` is the configuration of the node on whose socket the request comes, and `nix@<id>` that of another one.",
             "in": "header",
             "name": "berth-manager",
             "schema": {
@@ -11447,7 +11463,7 @@
             }
           },
           {
-            "description": "Whoever manages the object, such as `nix`",
+            "description": "Whoever manages the object, such as `tofu`. `nix` is the configuration of the node on whose socket the request comes, and `nix@<id>` that of another one.",
             "in": "header",
             "name": "berth-manager",
             "schema": {
@@ -11591,7 +11607,7 @@
             }
           },
           {
-            "description": "Whoever manages the object, such as `nix`",
+            "description": "Whoever manages the object, such as `tofu`. `nix` is the configuration of the node on whose socket the request comes, and `nix@<id>` that of another one.",
             "in": "header",
             "name": "berth-manager",
             "schema": {
@@ -12522,7 +12538,7 @@
             }
           },
           {
-            "description": "Whoever manages the object, such as `nix`",
+            "description": "Whoever manages the object, such as `tofu`. `nix` is the configuration of the node on whose socket the request comes, and `nix@<id>` that of another one.",
             "in": "header",
             "name": "berth-manager",
             "schema": {
@@ -12590,7 +12606,7 @@
             }
           },
           {
-            "description": "Whoever manages the object, such as `nix`",
+            "description": "Whoever manages the object, such as `tofu`. `nix` is the configuration of the node on whose socket the request comes, and `nix@<id>` that of another one.",
             "in": "header",
             "name": "berth-manager",
             "schema": {
@@ -13042,7 +13058,7 @@
             }
           },
           {
-            "description": "Whoever manages the object, such as `nix`",
+            "description": "Whoever manages the object, such as `tofu`. `nix` is the configuration of the node on whose socket the request comes, and `nix@<id>` that of another one.",
             "in": "header",
             "name": "berth-manager",
             "schema": {
@@ -13185,7 +13201,7 @@
             }
           },
           {
-            "description": "Whoever manages the object, such as `nix`",
+            "description": "Whoever manages the object, such as `tofu`. `nix` is the configuration of the node on whose socket the request comes, and `nix@<id>` that of another one.",
             "in": "header",
             "name": "berth-manager",
             "schema": {
@@ -13326,7 +13342,7 @@
         "operationId": "vm.create",
         "parameters": [
           {
-            "description": "Whoever will manage the VM, such as `nix`",
+            "description": "Whoever will manage the VM, such as `tofu`. `nix` is the configuration of the node on whose socket the request comes, and `nix@<id>` that of another one.",
             "in": "header",
             "name": "berth-manager",
             "schema": {
@@ -13431,7 +13447,7 @@
             }
           },
           {
-            "description": "Whoever manages the object, such as `nix`",
+            "description": "Whoever manages the object, such as `tofu`. `nix` is the configuration of the node on whose socket the request comes, and `nix@<id>` that of another one.",
             "in": "header",
             "name": "berth-manager",
             "schema": {
@@ -13581,7 +13597,7 @@
             }
           },
           {
-            "description": "Whoever manages the object, such as `nix`",
+            "description": "Whoever manages the object, such as `tofu`. `nix` is the configuration of the node on whose socket the request comes, and `nix@<id>` that of another one.",
             "in": "header",
             "name": "berth-manager",
             "schema": {
@@ -13703,7 +13719,7 @@
             }
           },
           {
-            "description": "Whoever manages the object, such as `nix`",
+            "description": "Whoever manages the object, such as `tofu`. `nix` is the configuration of the node on whose socket the request comes, and `nix@<id>` that of another one.",
             "in": "header",
             "name": "berth-manager",
             "schema": {
@@ -14497,7 +14513,7 @@
             }
           },
           {
-            "description": "Whoever manages the object, such as `nix`",
+            "description": "Whoever manages the object, such as `tofu`. `nix` is the configuration of the node on whose socket the request comes, and `nix@<id>` that of another one.",
             "in": "header",
             "name": "berth-manager",
             "schema": {
@@ -14640,7 +14656,7 @@
             }
           },
           {
-            "description": "Whoever manages the object, such as `nix`",
+            "description": "Whoever manages the object, such as `tofu`. `nix` is the configuration of the node on whose socket the request comes, and `nix@<id>` that of another one.",
             "in": "header",
             "name": "berth-manager",
             "schema": {
