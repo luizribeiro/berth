@@ -79,6 +79,7 @@ async fn open(
         writing: tokio::sync::Mutex::default(),
         system: appliance::Changes::default(),
         sweep_soon: Arc::default(),
+        relay_problem: Mutex::default(),
         deps,
     });
     node.forget_unfinished_change().await;
@@ -123,6 +124,7 @@ struct FleetNode {
     writing: tokio::sync::Mutex<()>,
     system: appliance::Changes,
     sweep_soon: Arc<Notify>,
+    relay_problem: Mutex<Option<String>>,
 }
 
 /// What the services hold. The tasks in the background end when the last one is dropped.

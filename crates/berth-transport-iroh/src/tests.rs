@@ -21,6 +21,7 @@ use tokio::{
 
 use crate::{
     IrohConfig, IrohTransport, PathPolicy, endpoint_key, greeting,
+    link::relay_trouble,
     listen::{Door, Host, STRANGERS, Source, Strangers},
 };
 
@@ -544,6 +545,19 @@ async fn callers_of_a_node_that_is_gone_do_not_wait_in_line() {
     let (wrong, right) = tokio::join!(dial(&laptop, &to), dial(&laptop, &attic.addr));
     assert!(wrong.is_ok() || matches!(wrong, Err(DialError::Timeout)));
     echo(&*right.unwrap()).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_relay_that_is_off_is_named() {
+    let off = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", off.local_addr().unwrap());
+    drop(off);
+    let relays = [url.parse().unwrap()];
+    let laptop = client(NoHello).await;
+    let link = laptop.links.ready(&relays).await;
+    sleep(Duration::from_secs(1)).await;
+    let trouble = relay_trouble(&link, &relays).unwrap();
+    assert!(trouble.contains(&url), "{trouble}");
 }
 
 #[tokio::test]

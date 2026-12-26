@@ -1,6 +1,6 @@
 //! Nodes, their settings and the relays, as objects of the API.
 
-use std::time::Duration;
+use std::{net::SocketAddr, time::Duration};
 
 use berth_api::{
     CapacityOverride, NodeSettings, NodeSpec, NodeStatus, ProblemCode, PutRequest, RelayServerSpec,
@@ -192,8 +192,12 @@ fn with_labels<S>(spec: S) -> PutRequest<S> {
 }
 
 fn relay_server() -> Option<RelayServerSpec> {
+    relay_at("127.0.0.1:9".parse().unwrap())
+}
+
+fn relay_at(bind: SocketAddr) -> Option<RelayServerSpec> {
     Some(RelayServerSpec {
-        bind: "127.0.0.1:9".parse().unwrap(),
+        bind,
         url: "http://127.0.0.1:9".into(),
         tls: RelayTls::None,
         limits: Default::default(),
@@ -238,6 +242,42 @@ async fn a_relay_starts_again_when_its_node_joins_another_fleet() {
         RelayConfig::read(&config).unwrap().fleet,
         world.nodes[0].roster().fleet_id()
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_node_says_that_its_relay_does_not_work() {
+    let world = World::new(&["berth-1"]).await;
+    let node = &world.nodes[0];
+    let fleet = &node.fleet.fleet;
+    let set = async |relay| {
+        let settings = with_labels(NodeSettings {
+            relay,
+            ..NodeSettings::default()
+        });
+        let permit = node.as_root("node.settings.put", &node.node_target(node.id()));
+        let put = fleet.put_settings(&permit, settings, WriteOptions::default());
+        put.await.unwrap();
+    };
+    let problem = async || {
+        let permit = node.as_root("node.get", &node.node_target(node.id()));
+        fleet.node(&permit).await.unwrap().status.relay_problem
+    };
+    let socket = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = socket.local_addr().unwrap();
+    drop(socket);
+    set(relay_at(address)).await;
+    eventually("the node says it", async || {
+        problem()
+            .await
+            .is_some_and(|why| why.contains(&address.to_string()))
+    })
+    .await;
+
+    let _relay = std::net::TcpListener::bind(address).unwrap();
+    set(relay_at(address)).await;
+    set(None).await;
+    set(relay_at(address)).await;
+    eventually("all is well", async || problem().await.is_none()).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -340,7 +340,8 @@ async fn connect(links: &Links, to: &NodeAddr) -> Result<Peer, DialError> {
     let link = links.ready(&relays).await;
     let only_relays = direct.is_empty();
     let addresses = relays
-        .into_iter()
+        .iter()
+        .cloned()
         .map(TransportAddr::Relay)
         .chain(direct.into_iter().map(TransportAddr::Ip));
     let address = EndpointAddr::from_parts(key, addresses);
@@ -352,7 +353,7 @@ async fn connect(links: &Links, to: &NodeAddr) -> Result<Peer, DialError> {
         }
         () = sleep(DIAL_TIMEOUT) => Err(DialError::Timeout),
     };
-    let connection = dialed.map_err(|error| match (error, relay_trouble(&link)) {
+    let connection = dialed.map_err(|error| match (error, relay_trouble(&link, &relays)) {
         (DialError::Timeout, Some(trouble)) => DialError::Unreachable(trouble),
         (error, _) => error,
     })?;

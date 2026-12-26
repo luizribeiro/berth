@@ -183,6 +183,7 @@ impl FleetNode {
             host_config: Some(self.deps.config.view()),
             os: self.system_status().await?,
             problem: None,
+            relay_problem: self.relay_problem().clone(),
             path: Some("local".to_owned()),
             last_seen: Some(self.deps.clock.now()),
         })
@@ -209,6 +210,7 @@ impl FleetNode {
             host_config: None,
             os: None,
             problem: None,
+            relay_problem: None,
             path: seen.path.map(|path| match path {
                 PathInfo::Local => "local".to_owned(),
                 PathInfo::Direct => "direct".to_owned(),

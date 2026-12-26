@@ -303,14 +303,22 @@ fn refusal(relay: &RelayStatus) -> Option<String> {
     foreign.then(|| format!("the relay {} runs another version of berth", relay.url()))
 }
 
-/// What the home relays say is wrong, for errors that would be just a timeout.
-pub(crate) fn relay_trouble(link: &Link) -> Option<String> {
-    let relays = link.home_relays().get();
-    if relays.iter().any(RelayStatus::is_connected) {
+/// What is wrong with the relays of a node, for errors that would be just a timeout.
+pub(crate) fn relay_trouble(link: &Link, relays: &[RelayUrl]) -> Option<String> {
+    let home = link.home_relays().get();
+    if home.iter().any(RelayStatus::is_connected) {
         return None;
     }
-    relays.iter().find_map(|relay| {
+    let said = home.iter().find_map(|relay| {
         let error = relay.last_error()?;
         Some(format!("the relay {}: {error:#}", relay.url()))
+    });
+    // iroh makes none of them the home relay as long as none answers it, and gives no reason.
+    said.or_else(|| {
+        let relay = relays.first()?;
+        Some(format!(
+            "it did not answer, and neither did the relay {relay}, which is off or has no \
+             certificate of a public authority"
+        ))
     })
 }

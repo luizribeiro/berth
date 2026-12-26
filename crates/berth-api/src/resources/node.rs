@@ -58,6 +58,9 @@ pub struct NodeStatus {
     /// Why the rest may be old or missing, such as that the node did not answer, or that the answering
     /// one cannot read what it says or offers.
     pub problem: Option<String>,
+    /// Why the relay of this node does not work, if its settings ask for one. Only from the node
+    /// itself.
+    pub relay_problem: Option<String>,
     /// How the answering node reaches this one, such as `direct` or `relay`.
     pub path: Option<String>,
     pub last_seen: Option<UnixMillis>,

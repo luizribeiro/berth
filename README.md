@@ -229,8 +229,9 @@ address that all of them reach. Give the node its settings with
 }
 ```
 
-and tell the fleet about it, best before you make invites, because they carry the
-address:
+The certificate has to come from a public authority, such as Let's Encrypt. If the relay
+does not work, `berth node show <node>` on that node says so. Then tell the fleet about it, best before
+you make invites, because they carry the address:
 
 ```sh
 berth fleet relay set main --url https://relay.example.org:8443 --node <node>

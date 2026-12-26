@@ -3,9 +3,10 @@
 use std::{
     fs::{DirBuilder, File},
     io::{self, Read, Seek, SeekFrom},
+    net::SocketAddr,
     os::unix::fs::DirBuilderExt as _,
     path::Path,
-    sync::{Arc, Weak},
+    sync::{Arc, MutexGuard, PoisonError, Weak},
     time::Duration,
 };
 
@@ -15,7 +16,11 @@ use berth_store::Expect;
 use berth_transport::{RelayConfig, refusals_log, write_relay_files};
 use berth_types::UnixMillis;
 use serde::Deserialize;
-use tokio::{task::spawn_blocking, time::timeout};
+use tokio::{
+    net::TcpStream,
+    task::spawn_blocking,
+    time::{sleep, timeout},
+};
 
 use crate::{
     FleetNode,
@@ -25,6 +30,8 @@ use crate::{
 };
 
 const INTERVAL: Duration = Duration::from_secs(30);
+const START_LIMIT: Duration = Duration::from_secs(5);
+const START_PAUSE: Duration = Duration::from_millis(250);
 /// The relay writes this file, and whoever is refused decides part of what is in it.
 const MAX_READ: u64 = 64 << 10;
 const MAX_TEXT: usize = 256;
@@ -68,6 +75,11 @@ fn read_refusals(path: &Path, offset: u64) -> io::Result<(Vec<Refusal>, u64)> {
 }
 
 impl FleetNode {
+    /// Why the relay that the settings ask for does not work.
+    pub(crate) fn relay_problem(&self) -> MutexGuard<'_, Option<String>> {
+        (self.relay_problem.lock()).unwrap_or_else(PoisonError::into_inner)
+    }
+
     async fn run_relay(&self, run: bool) -> Result<(), Problem> {
         let request = CoreRequest::Relay { run }.into();
         let done = self.deps.host.call(request).await;
@@ -139,6 +151,20 @@ impl FleetNode {
     }
 }
 
+/// The host says that it starts the relay, and not how that ended.
+async fn until_it_listens(address: SocketAddr) -> Result<(), Problem> {
+    let mut tries = START_LIMIT.as_millis() / START_PAUSE.as_millis();
+    while let Err(error) = TcpStream::connect(address).await {
+        if tries == 0 {
+            let why = format!("nothing listens on {address}: {error}. Its log says why");
+            return Err(internal(why));
+        }
+        tries -= 1;
+        sleep(START_PAUSE).await;
+    }
+    Ok(())
+}
+
 /// Keeps the relay as the settings of this node say, and tells it who is in the fleet.
 pub async fn run(node: Weak<FleetNode>) {
     let Some((mut rosters, mut settings)) = node
@@ -154,7 +180,7 @@ pub async fn run(node: Weak<FleetNode>) {
         let relay = settings.borrow_and_update().relay.clone();
         let wanted = relay.is_some();
         let done = async {
-            if let Some(server) = relay {
+            if let Some(server) = relay.clone() {
                 let live = node.replica.now();
                 // Before the new description, so that a crash in between cannot hide the need.
                 if node.relay_serves_another_fleet(&live).await? {
@@ -166,18 +192,20 @@ pub async fn run(node: Weak<FleetNode>) {
             if running != Some(wanted) {
                 node.run_relay(wanted).await?;
             }
-            if wanted {
+            running = Some(wanted);
+            if let Some(server) = relay {
                 node.audit_refusals().await?;
+                until_it_listens(server.bind).await?;
             }
             Ok::<_, Problem>(())
         };
-        match done.await {
-            Ok(()) => running = Some(wanted),
-            Err(problem) if wanted => {
-                tracing::warn!(detail = %problem.detail, "the relay is not as it should be");
-            }
-            Err(problem) => tracing::debug!(detail = %problem.detail, "cannot stop the relay"),
+        let problem = done.await.err().map(|problem| problem.detail);
+        match &problem {
+            Some(detail) if wanted => tracing::warn!(%detail, "the relay is not as it should be"),
+            Some(detail) => tracing::debug!(%detail, "cannot stop the relay"),
+            None => {}
         }
+        *node.relay_problem() = problem.filter(|_| wanted);
         drop(node);
         let change = async {
             tokio::select! {
