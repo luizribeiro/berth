@@ -177,6 +177,7 @@ impl Lower for FakeLower {
     fn declared(facts: &PlatformFacts<FakeFacts>) -> CapReport {
         let mut report = CapReport::new(caps(), facts.limits);
         report.cpu_models = CPU_MODELS.map(str::to_owned).into();
+        report.nested_cpu_models.clone_from(&report.cpu_models);
         for &cap in &facts.native.without {
             let why = Unavailability::KernelLacks(format!("{cap}, or so the test says"));
             report.unavailable.insert(cap, why);

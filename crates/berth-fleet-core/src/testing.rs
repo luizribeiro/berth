@@ -86,6 +86,7 @@ pub fn offer() -> Offer {
             max_nics: 1,
         },
         cpu_models: ["EPYC-v4".to_owned()].into(),
+        nested_cpu_models: [].into(),
         blocked: Vec::new(),
     }
 }

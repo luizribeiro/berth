@@ -139,6 +139,7 @@ mod tests {
     fn report(caps: CapSet) -> CapReport {
         let mut report = CapReport::new(caps, facts().limits);
         report.cpu_models.insert(props::NAMED_CPU.to_owned());
+        report.nested_cpu_models.clone_from(&report.cpu_models);
         report
     }
 

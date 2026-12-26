@@ -168,7 +168,11 @@ impl Lower for QemuLower {
                 let lacks = Unavailability::VmmLacks(what);
                 report.unavailable.insert(Cap::CpuModels, lacks);
             }
-            Some(models) => report.cpu_models.clone_from(models),
+            Some(models) => {
+                report.cpu_models.clone_from(models);
+                let nested = &facts.native.nested_cpu_models;
+                report.nested_cpu_models.clone_from(nested);
+            }
             None => {
                 let why = "it may not use KVM itself on this host".to_owned();
                 let unknown = Unavailability::NotKnown(why);
@@ -239,7 +243,7 @@ fn memory_max(spec: &ResolvedVmSpec) -> MiB {
     MiB(spec.memory.0 + page_tables + MEMORY_OVERHEAD.0 + vcpus)
 }
 
-fn nesting(host: &HostFacts) -> &'static str {
+pub(crate) fn nesting(host: &HostFacts) -> &'static str {
     let [amd, intel] = NESTING;
     match host.cpu.vendor.as_str() {
         "AuthenticAMD" | "HygonGenuine" => amd,

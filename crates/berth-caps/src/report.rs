@@ -20,6 +20,8 @@ pub struct CapReport {
     pub relaxations: BTreeSet<Relaxation>,
     /// The CPU models that a guest can have here. Empty without [`Cap::CpuModels`].
     pub cpu_models: BTreeSet<String>,
+    /// Those of them that a guest with VMs of its own can have.
+    pub nested_cpu_models: BTreeSet<String>,
     /// Why this host cannot run any VM with the backend.
     pub blocked: Vec<Unavailability>,
 }
@@ -34,6 +36,7 @@ impl CapReport {
             limits,
             relaxations: BTreeSet::new(),
             cpu_models: BTreeSet::new(),
+            nested_cpu_models: BTreeSet::new(),
             blocked: Vec::new(),
         }
     }
@@ -53,6 +56,7 @@ impl CapReport {
             conflicts: self.conflicts.clone(),
             limits: self.limits,
             cpu_models: self.cpu_models.clone(),
+            nested_cpu_models: self.nested_cpu_models.clone(),
             blocked: self.blocked.iter().map(ToString::to_string).collect(),
         }
     }

@@ -6,7 +6,10 @@ use berth_types::{MachineType, SemVer};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 
-use crate::QemuLower;
+use crate::{
+    QemuLower,
+    lower::{NESTING, nesting},
+};
 
 pub const PROBE: Probe = Probe {
     program: BundleProgram::Qemu,
@@ -57,9 +60,11 @@ const MAX_DISKS: u16 = 16;
 #[serde(deny_unknown_fields)]
 pub struct QemuFacts {
     pub machines: Vec<QemuMachine>,
-    /// The CPU models that are the same on every host, and that this one has every feature of. `None`
-    /// when QEMU could not use KVM and so could not tell.
+    /// The CPU models that are the same on every host, and that this one has every feature of but
+    /// those for VMs in the guest. `None` when QEMU could not use KVM and so could not tell.
     pub cpu_models: Option<BTreeSet<String>>,
+    /// Those of them that a guest with VMs of its own can have.
+    pub nested_cpu_models: BTreeSet<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -103,13 +108,35 @@ struct Cpu {
 }
 
 impl Cpu {
-    fn is_usable(&self) -> bool {
-        let complete = self
-            .unavailable_features
-            .as_ref()
-            .is_some_and(Vec::is_empty);
-        complete && self.migration_safe == Some(true)
+    fn lacks_only(&self, may_lack: fn(&str) -> bool) -> bool {
+        let lacks = self.unavailable_features.as_ref();
+        lacks.is_some_and(|lacks| lacks.iter().all(|feature| may_lack(feature)))
     }
+}
+
+/// What AMD's CPUs have for VMs besides `svm`. QEMU gives it to no guest without that.
+const OF_SVM: [&str; 16] = [
+    "avic",
+    "decodeassists",
+    "flushbyasid",
+    "gmet",
+    "lbrv",
+    "npt",
+    "nrip-save",
+    "pause-filter",
+    "pfthreshold",
+    "svm-lock",
+    "svme-addr-chk",
+    "tsc-scale",
+    "v-vmsave-vmload",
+    "vgif",
+    "vmcb-clean",
+    "vnmi",
+];
+
+/// Whether only a guest with VMs of its own has the feature.
+fn is_for_vms(feature: &str) -> bool {
+    matches!(feature, "svm" | "vmx") || feature.starts_with("vmx-") || OF_SVM.contains(&feature)
 }
 
 pub(crate) fn interpret(
@@ -126,7 +153,18 @@ pub(crate) fn interpret(
     let machines: Vec<Machine> = answer(&answers, "machines")?;
     let kvm: Kvm = answer(&answers, "kvm")?;
     let cpus: Vec<Cpu> = answer(&answers, "cpus")?;
-    let usable = cpus.into_iter().filter(Cpu::is_usable).map(|cpu| cpu.name);
+    let names = |may_lack: fn(&str) -> bool| {
+        let cpus = cpus.iter();
+        let known = cpus.filter(|cpu| cpu.migration_safe == Some(true) && cpu.lacks_only(may_lack));
+        known.map(|cpu| cpu.name.clone()).collect::<BTreeSet<_>>()
+    };
+    // QEMU's models of Intel's CPUs lack `vmx`, and then it does not say what else the host lacks for
+    // VMs in the guest. With `vmx`, which such a guest needs, it would refuse to start.
+    let [amd, _] = NESTING;
+    let nested = match kvm.enabled && nesting(host) == amd {
+        true => names(|_| false),
+        false => BTreeSet::new(),
+    };
     Ok(PlatformFacts {
         backend: QemuLower::ID
             .parse()
@@ -149,7 +187,8 @@ pub(crate) fn interpret(
                     })
                 })
                 .collect(),
-            cpu_models: kvm.enabled.then(|| usable.collect()),
+            cpu_models: kvm.enabled.then(|| names(is_for_vms)),
+            nested_cpu_models: nested,
         },
     })
 }
@@ -213,5 +252,31 @@ mod tests {
         let cut = &PROBE[..PROBE.len() / 2];
         QemuLower::interpret(&host, cut).unwrap_err();
         QemuLower::interpret(&host, b"").unwrap_err();
+    }
+
+    #[test]
+    fn a_guest_without_vms_needs_nothing_of_the_host_for_them() {
+        let mut host = props::host(Arch::X86_64);
+        let probe = String::from_utf8(PROBE.to_vec()).unwrap();
+        let known = |host: &HostFacts, lacks: &str| {
+            let complete = r#""name": "EPYC-v4", "typename": "EPYC-v4-x86_64-cpu", "unavailable-features": []"#;
+            assert!(probe.contains(complete));
+            let probe = probe.replace(complete, &complete.replace("[]", lacks));
+            let facts = QemuLower::interpret(host, probe.as_bytes()).unwrap().native;
+            [facts.cpu_models.unwrap(), facts.nested_cpu_models]
+                .map(|cpus| cpus.contains("EPYC-v4"))
+        };
+        assert_eq!(known(&host, "[]"), [true, true]);
+        // KVM without `nested`, and an older CPU with it.
+        assert_eq!(
+            known(&host, r#"["svm", "npt", "nrip-save"]"#),
+            [true, false]
+        );
+        assert_eq!(known(&host, r#"["vnmi"]"#), [true, false]);
+        assert_eq!(known(&host, r#"["npt", "avx2"]"#), [false, false]);
+
+        // Such a CPU may lack what QEMU does not name.
+        host.cpu.vendor = "GenuineIntel".into();
+        assert_eq!(known(&host, "[]"), [true, false]);
     }
 }

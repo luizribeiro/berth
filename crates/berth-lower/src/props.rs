@@ -46,7 +46,7 @@ pub fn host(arch: Arch) -> HostFacts {
         nesting: true,
         weighs_cpus: true,
         cpu: CpuFacts {
-            vendor: "GenuineIntel".into(),
+            vendor: "AuthenticAMD".into(),
             name: "Test".into(),
             features: BTreeSet::new(),
             threads: 64,

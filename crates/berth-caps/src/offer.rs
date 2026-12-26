@@ -24,6 +24,9 @@ pub struct Offer {
     pub conflicts: Vec<(Cap, Cap)>,
     pub limits: Limits,
     pub cpu_models: BTreeSet<String>,
+    /// Those of them that a guest with VMs of its own can have.
+    #[serde(default)]
+    pub nested_cpu_models: BTreeSet<String>,
     /// Why no VM can run here at all.
     pub blocked: Vec<String>,
 }
@@ -111,15 +114,26 @@ impl Offer {
         }
         if let Some(model) = cpu_model
             && (self.caps.contains(&Cap::CpuModels) || !self.blocked.is_empty())
-            && !self.cpu_models.contains(model)
+            && let Some(hint) = self.lacks_cpu(model, caps.contains_key(&Cap::Nested))
         {
-            let hint = format!(
-                "this host cannot provide every feature of a {model} CPU; name another model, or \
-                 leave out cpu.model"
-            );
             rejections.push("cpu.model", Need::CpuModel(model.clone()), hint);
         }
         rejections
+    }
+
+    fn lacks_cpu(&self, model: &str, nested: bool) -> Option<String> {
+        if !self.cpu_models.contains(model) {
+            return Some(format!(
+                "this host cannot provide every feature of a {model} CPU; name another model, or \
+                 leave out cpu.model"
+            ));
+        }
+        (nested && !self.nested_cpu_models.contains(model)).then(|| {
+            format!(
+                "this host cannot promise all that the CPU {model} has for VMs in the guest; leave out \
+                 cpu.model or cpu.nested"
+            )
+        })
     }
 
     /// What a VM with these needs gets here: all of them, and each wish that goes with the rest.
@@ -245,7 +259,7 @@ mod tests {
     fn each_need_is_refused_by_the_field_that_asks_for_it() {
         assert_eq!(refusals(&report(), &needs()), []);
         type Bend = fn(&mut CapReport, &mut Needs);
-        let table: [(Bend, &str, &str); 9] = [
+        let table: [(Bend, &str, &str); 10] = [
             (|_, n| n.vcpus = 9, "cpu.vcpus", "at most 8 vCPUs"),
             (|_, n| n.memory.0 += 1, "memory.mib", "at most 4096 MiB"),
             (|_, n| n.disks = 3, "disks", "at most 2 disks"),
@@ -259,6 +273,11 @@ mod tests {
                 |_, n| n.cpu_model = Some("Skylake-v5".into()),
                 "cpu.model",
                 "every feature of a Skylake-v5 CPU",
+            ),
+            (
+                |_, n| n.ask(Cap::Nested, "cpu.nested"),
+                "cpu.model",
+                "all that the CPU EPYC-v4 has for VMs in the guest",
             ),
             (
                 |r, _| {

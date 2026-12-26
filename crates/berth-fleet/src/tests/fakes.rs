@@ -65,6 +65,7 @@ fn offer() -> Offer {
             max_nics: 1,
         },
         cpu_models: [].into(),
+        nested_cpu_models: [].into(),
         blocked: Vec::new(),
     }
 }

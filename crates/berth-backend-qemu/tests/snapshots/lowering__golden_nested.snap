@@ -11,7 +11,7 @@ expression: "render(& lower(& ResolvedVmSpec { nested: true, ..bare() }))"
 -add-fd fd=<kvm>,set=<kvm>
 -accel kvm,device=/dev/fdset/<kvm>
 -machine pc-q35-11.1,memory-backend=ram,pflash0=firmware,pflash1=nvram,smm=off,hpet=off,vmport=off,dump-guest-core=off
--cpu host,vmx=on,enforce=on
+-cpu host,svm=on,enforce=on
 -smp cpus=2,sockets=1,cores=2,threads=1
 -m size=2048M
 -object {"id":"ram","qom-type":"memory-backend-memfd","share":true,"size":2147483648}
