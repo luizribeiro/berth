@@ -4,6 +4,10 @@
   "description": "What somebody wants a VM to be. Every field may be left out, so `{}` is valid JSON for it.\n[`crate::resolve`] makes a [`crate::CompleteSpec`] of it before anybody decides about it.",
   "type": "object",
   "properties": {
+    "agent": {
+      "$ref": "#/$defs/AgentSpec",
+      "default": {}
+    },
     "arch": {
       "description": "Taken from the root image, or else from the node, when absent.",
       "anyOf": [
@@ -139,6 +143,31 @@
   },
   "additionalProperties": false,
   "$defs": {
+    "AgentInstall": {
+      "type": "string",
+      "enum": [
+        "off",
+        "on"
+      ]
+    },
+    "AgentSpec": {
+      "description": "The program that runs commands in the guest for the host, and shuts it down in order.",
+      "type": "object",
+      "properties": {
+        "install": {
+          "description": "Whether berth installs it when the guest boots first. A guest that cannot take it works\nwithout. Counts only for a new VM. `on` when absent, except for a VM that boots from a volume\nand has no `cloudInit`: that system may have run before, and is set up as a new one only if\nthis says `on`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AgentInstall"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
     "Arch": {
       "type": "string",
       "enum": [

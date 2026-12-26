@@ -26,10 +26,54 @@
   },
   "additionalProperties": false,
   "$defs": {
+    "AgentDefaults": {
+      "type": "object",
+      "properties": {
+        "install": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AgentInstall"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "AgentInstall": {
+      "type": "string",
+      "enum": [
+        "off",
+        "on"
+      ]
+    },
+    "AgentLimits": {
+      "description": "What new VMs may have about the guest agent.",
+      "type": "object",
+      "properties": {
+        "install": {
+          "description": "The values of `agent.install` that are allowed. A VM that exists keeps its agent.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/AgentInstall"
+          },
+          "uniqueItems": true
+        }
+      },
+      "additionalProperties": false
+    },
     "SettingLimits": {
       "description": "What nobody may go beyond, administrators included. What is absent has no limit.",
       "type": "object",
       "properties": {
+        "agent": {
+          "$ref": "#/$defs/AgentLimits"
+        },
         "vm": {
           "$ref": "#/$defs/VmLimits"
         }
@@ -54,6 +98,9 @@
       "description": "What new VMs get when they do not say it themselves.",
       "type": "object",
       "properties": {
+        "agent": {
+          "$ref": "#/$defs/AgentDefaults"
+        },
         "stop": {
           "$ref": "#/$defs/StopDefaults"
         }

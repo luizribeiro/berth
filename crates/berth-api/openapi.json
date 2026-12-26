@@ -147,11 +147,71 @@
         ],
         "type": "object"
       },
+      "AgentDefaults": {
+        "additionalProperties": false,
+        "properties": {
+          "install": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AgentInstall"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "AgentInstall": {
+        "enum": [
+          "off",
+          "on"
+        ],
+        "type": "string"
+      },
+      "AgentLimits": {
+        "additionalProperties": false,
+        "description": "What new VMs may have about the guest agent.",
+        "properties": {
+          "install": {
+            "description": "The values of `agent.install` that are allowed. A VM that exists keeps its agent.",
+            "items": {
+              "$ref": "#/components/schemas/AgentInstall"
+            },
+            "type": [
+              "array",
+              "null"
+            ],
+            "uniqueItems": true
+          }
+        },
+        "type": "object"
+      },
+      "AgentSpec": {
+        "additionalProperties": false,
+        "description": "The program that runs commands in the guest for the host, and shuts it down in order.",
+        "properties": {
+          "install": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AgentInstall"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whether berth installs it when the guest boots first. A guest that cannot take it works\nwithout. Counts only for a new VM. `on` when absent, except for a VM that boots from a volume\nand has no `cloudInit`: that system may have run before, and is set up as a new one only if\nthis says `on`."
+          }
+        },
+        "type": "object"
+      },
       "AgentState": {
         "anyOf": [
           {
             "enum": [
               "absent",
+              "starting",
               "connected",
               "ready",
               "lost",
@@ -175,7 +235,7 @@
           },
           "reason": {
             "default": null,
-            "description": "Why it is lost.",
+            "description": "Why it is not there.",
             "type": [
               "string",
               "null"
@@ -195,6 +255,18 @@
           },
           "state": {
             "$ref": "#/components/schemas/AgentState"
+          },
+          "user": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LoginName"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Who logs in to the guest if its spec names no user, as its agent said last. Absent before the\nguest was ready once."
           },
           "version": {
             "type": [
@@ -3073,6 +3145,10 @@
         ],
         "type": "object"
       },
+      "LoginName": {
+        "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]{0,31}$",
+        "type": "string"
+      },
       "Mac": {
         "pattern": "^([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$",
         "type": "string"
@@ -4499,6 +4575,7 @@
               "home_unreachable",
               "no_capacity",
               "unavailable",
+              "guest_starting",
               "agent_unavailable",
               "timeout",
               "unknown"
@@ -5857,6 +5934,9 @@
         "additionalProperties": false,
         "description": "What nobody may go beyond, administrators included. What is absent has no limit.",
         "properties": {
+          "agent": {
+            "$ref": "#/components/schemas/AgentLimits"
+          },
           "vm": {
             "$ref": "#/components/schemas/VmLimits"
           }
@@ -6815,6 +6895,9 @@
         "additionalProperties": false,
         "description": "What new VMs get when they do not say it themselves.",
         "properties": {
+          "agent": {
+            "$ref": "#/components/schemas/AgentDefaults"
+          },
           "stop": {
             "$ref": "#/components/schemas/StopDefaults"
           }
@@ -6895,6 +6978,10 @@
         "additionalProperties": false,
         "description": "What somebody wants a VM to be. Every field may be left out, so `{}` is valid JSON for it.\n[`crate::resolve`] makes a [`crate::CompleteSpec`] of it before anybody decides about it.",
         "properties": {
+          "agent": {
+            "$ref": "#/components/schemas/AgentSpec",
+            "default": {}
+          },
           "arch": {
             "anyOf": [
               {

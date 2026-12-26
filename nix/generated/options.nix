@@ -60,6 +60,36 @@ let
         };
       };
     };
+    AgentDefaults = submodule {
+      options = {
+        install = mkOption {
+          type = nullOr types.AgentInstall;
+          default = null;
+        };
+      };
+    };
+    AgentInstall = enum [
+      "off"
+      "on"
+    ];
+    AgentLimits = submodule {
+      options = {
+        install = mkOption {
+          type = nullOr (listOf types.AgentInstall);
+          default = null;
+          description = "The values of `agent.install` that are allowed. A VM that exists keeps its agent.";
+        };
+      };
+    };
+    AgentSpec = submodule {
+      options = {
+        install = mkOption {
+          type = nullOr types.AgentInstall;
+          default = null;
+          description = "Whether berth installs it when the guest boots first. A guest that cannot take it works\nwithout. Counts only for a new VM. `on` when absent, except for a VM that boots from a volume\nand has no `cloudInit`: that system may have run before, and is set up as a new one only if\nthis says `on`.";
+        };
+      };
+    };
     AppendChange = attrTag {
       change = mkOption {
         type = types.SignedToken;
@@ -1014,6 +1044,11 @@ let
     ScopePath = strMatching "^/(|images|access|fleet|(projects|pools|storage|nodes|vms|images|volumes)/[a-z0-9_-]+)$";
     SettingLimits = submodule {
       options = {
+        agent = mkOption {
+          type = types.AgentLimits;
+          default = { };
+          description = "What new VMs may have about the guest agent.";
+        };
         vm = mkOption {
           type = types.VmLimits;
           default = { };
@@ -1134,6 +1169,10 @@ let
     };
     VmDefaults = submodule {
       options = {
+        agent = mkOption {
+          type = types.AgentDefaults;
+          default = { };
+        };
         stop = mkOption {
           type = types.StopDefaults;
           default = { };
@@ -1194,6 +1233,11 @@ let
     VmRef = strMatching "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$";
     VmSpec = submodule {
       options = {
+        agent = mkOption {
+          type = types.AgentSpec;
+          default = { };
+          description = "The program that runs commands in the guest for the host, and shuts it down in order.";
+        };
         arch = mkOption {
           type = nullOr types.Arch;
           default = null;

@@ -46,6 +46,29 @@
   },
   "additionalProperties": false,
   "$defs": {
+    "AgentDefaults": {
+      "type": "object",
+      "properties": {
+        "install": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AgentInstall"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "AgentInstall": {
+      "type": "string",
+      "enum": [
+        "off",
+        "on"
+      ]
+    },
     "CapacityOverride": {
       "description": "Offers less than the machine has. Absent fields are detected.",
       "type": "object",
@@ -185,6 +208,9 @@
       "description": "What new VMs get when they do not say it themselves.",
       "type": "object",
       "properties": {
+        "agent": {
+          "$ref": "#/$defs/AgentDefaults"
+        },
         "stop": {
           "$ref": "#/$defs/StopDefaults"
         }

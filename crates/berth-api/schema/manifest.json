@@ -220,6 +220,65 @@
         "role"
       ]
     },
+    "AgentDefaults": {
+      "type": "object",
+      "properties": {
+        "install": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AgentInstall"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "AgentInstall": {
+      "type": "string",
+      "enum": [
+        "off",
+        "on"
+      ]
+    },
+    "AgentLimits": {
+      "description": "What new VMs may have about the guest agent.",
+      "type": "object",
+      "properties": {
+        "install": {
+          "description": "The values of `agent.install` that are allowed. A VM that exists keeps its agent.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/AgentInstall"
+          },
+          "uniqueItems": true
+        }
+      },
+      "additionalProperties": false
+    },
+    "AgentSpec": {
+      "description": "The program that runs commands in the guest for the host, and shuts it down in order.",
+      "type": "object",
+      "properties": {
+        "install": {
+          "description": "Whether berth installs it when the guest boots first. A guest that cannot take it works\nwithout. Counts only for a new VM. `on` when absent, except for a VM that boots from a volume\nand has no `cloudInit`: that system may have run before, and is set up as a new one only if\nthis says `on`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AgentInstall"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
     "AppendChange": {
       "description": "Something an authority signed, for the fleet to take in.",
       "oneOf": [
@@ -1842,6 +1901,9 @@
       "description": "What nobody may go beyond, administrators included. What is absent has no limit.",
       "type": "object",
       "properties": {
+        "agent": {
+          "$ref": "#/$defs/AgentLimits"
+        },
         "vm": {
           "$ref": "#/$defs/VmLimits"
         }
@@ -2069,6 +2131,9 @@
       "description": "What new VMs get when they do not say it themselves.",
       "type": "object",
       "properties": {
+        "agent": {
+          "$ref": "#/$defs/AgentDefaults"
+        },
         "stop": {
           "$ref": "#/$defs/StopDefaults"
         }
@@ -2159,6 +2224,10 @@
       "description": "What somebody wants a VM to be. Every field may be left out, so `{}` is valid JSON for it.\n[`crate::resolve`] makes a [`crate::CompleteSpec`] of it before anybody decides about it.",
       "type": "object",
       "properties": {
+        "agent": {
+          "$ref": "#/$defs/AgentSpec",
+          "default": {}
+        },
         "arch": {
           "description": "Taken from the root image, or else from the node, when absent.",
           "anyOf": [
