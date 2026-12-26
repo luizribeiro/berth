@@ -27,7 +27,7 @@ use http::{
 use http_body_util::{BodyExt, Full, Limited};
 use hyper::body::Incoming;
 use serde::{Serialize, de::DeserializeOwned};
-use tokio::time::{Instant, timeout_at};
+use tokio::time::{Instant, sleep, timeout_at};
 
 use crate::{errors::internal, replica::Replica};
 
@@ -35,6 +35,8 @@ use crate::{errors::internal, replica::Replica};
 const MAX_REPLY: usize = 64 << 20;
 /// How long a failure counts against a node when it is compared with others.
 const FAILURE_MEMORY: u64 = 10 * 60 * 1000;
+/// How long to wait before a request is signed again that was signed before the start of its node.
+const TOO_EARLY: Duration = Duration::from_millis(200);
 
 #[derive(Debug, thiserror::Error)]
 pub enum CallError {
@@ -334,8 +336,8 @@ impl Peers {
                 .map_err(|error| refused(internal(error.to_string())))?
                 .into(),
         };
-        // Each has a proof of its own. A node takes none twice, and none from before its start.
-        let ask = async |io| {
+        // Each has a proof of its own, since a node takes none twice.
+        let ask = async |mut io| loop {
             let mut request =
                 request(op.spec.method, &op.path(path), body.clone()).map_err(refused)?;
             // An authority has signed the request itself, and needs nobody to vouch for it.
@@ -344,7 +346,15 @@ impl Peers {
                 self.sign(&mut request, target, BodyDigest::of(&body), None)
                     .map_err(refused)?;
             }
-            read(reply_to(request, io, until).await?, until).await
+            let (status, body) = read(reply_to(request, io, until).await?, until).await?;
+            // The clock of a node that was just restarted may be ahead of this one. It has not even
+            // looked at the request.
+            let is_early = status == 401 && refusal(status, &body).code == ProblemCode::ProofStale;
+            if !is_early || Instant::now() + TOO_EARLY >= until {
+                return Ok((status, body));
+            }
+            sleep(TOO_EARLY).await;
+            io = self.connect(node, until).await?.0;
         };
         let answer = async {
             let (io, connection) = self.connect(node, until).await?;

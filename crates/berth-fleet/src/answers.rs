@@ -73,7 +73,16 @@ impl FleetNode {
             started: self.started,
         };
         let caller = verify_evidence(evidence, create, from, &context, used_for);
-        caller.map_err(Problem::from)
+        caller.map_err(|error| {
+            let problem = Problem::from(error);
+            match problem.code {
+                // The other node would sign its request again, and this is the proof of its caller.
+                ProblemCode::ProofStale => {
+                    Problem::new(ProblemCode::Unauthenticated, problem.detail)
+                }
+                _ => problem,
+            }
+        })
     }
 
     /// Has it in the audit log if a node came with evidence that is not good for what it asked. The

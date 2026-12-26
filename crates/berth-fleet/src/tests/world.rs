@@ -100,6 +100,8 @@ pub struct TestNode {
     pub host: Arc<FakeEffects>,
     transport: MemoryTransport,
     replay: Mutex<ReplayCache>,
+    /// See [`VerifyContext::started`].
+    pub started: Mutex<UnixMillis>,
     fault: Mutex<Option<(String, Dies)>>,
     /// Requests for this path get no answer.
     pub silent_at: Mutex<Option<&'static str>>,
@@ -410,7 +412,7 @@ impl TestNode {
             me: self.id(),
             keys: &*roster,
             now: SystemClock::default().now(),
-            started: UnixMillis(0),
+            started: *self.started.lock().unwrap(),
         };
         let verified = {
             let mut replay = self.replay.lock().unwrap_or_else(PoisonError::into_inner);
@@ -627,6 +629,7 @@ impl World {
             host,
             transport: self.transport.clone(),
             replay: Mutex::default(),
+            started: Mutex::default(),
             fault: Mutex::default(),
             silent_at: Mutex::default(),
             newer: Mutex::default(),

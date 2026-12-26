@@ -19,7 +19,7 @@ use berth_fleet_core::{
     CallerEvidence, ImageFacts, QUOTE_DEADLINE, REPLY_DEADLINE, RESERVATION_TTL, RejectedNode,
     RosterOp,
 };
-use berth_service::{Ask, Clock as _, Needs, WriteOptions, settings};
+use berth_service::{Ask, Clock as _, Needs, SystemClock, WriteOptions, settings};
 use berth_spec::PlacementTarget;
 use berth_types::{
     GiB, ImageFormat, Incarnation, Labels, LeaseId, MiB, Millis, Name, NodeId, ReservationId,
@@ -489,6 +489,37 @@ async fn a_node_that_comes_back_is_asked_again_what_it_did_not_hear() {
     *killed.silent_at.lock().unwrap() = Some("/v1/node/locate");
     let (chosen, ()) = tokio::join!(world.plan(0, &create), comes_back());
     assert_eq!(chosen.unwrap(), [2, 1]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_node_whose_clock_is_ahead_is_waited_for_after_its_start() {
+    let mut world = World::fleet(&["berth-1", "berth-2"]).await;
+    with_memory(&world, &[256, 65536]);
+    let ahead = SystemClock::default().now().after(Millis(1_000));
+    *world.nodes[1].started.lock().unwrap() = ahead;
+    let created = world.create(0, &vm("web", 1024)).await.unwrap();
+    assert_eq!(place_of(&created), world.nodes[1].id());
+
+    // Nobody but the caller could sign this again.
+    let create = vm("db", 1024);
+    let nodes = vec![world.nodes[1].id()];
+    let (body, evidence) = world.evidence(0, &create, nodes, None);
+    sleep(Duration::from_millis(5)).await;
+    world.restart(1).await.unwrap();
+    with_memory(&world, &[256, 65536]);
+    let refused = world.place(0, &create, body, evidence, None).await;
+    assert_eq!(refused.unwrap_err().code, ProblemCode::NoCapacity);
+    let quotes = world.nodes[1]
+        .seen
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|proof| {
+            let proof = proof.peek_unverified().unwrap();
+            proof.path_and_query == "/v1/node/quote"
+        })
+        .count();
+    assert_eq!(quotes, 1);
 }
 
 #[tokio::test(flavor = "multi_thread")]
