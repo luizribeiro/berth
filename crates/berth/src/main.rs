@@ -29,12 +29,18 @@ use anyhow::Context as _;
 use berth_auth::NodeRef;
 use berth_types::{InstanceName, Name};
 use clap::{
-    CommandFactory, FromArgMatches as _, Parser, Subcommand, error::ErrorKind, parser::ValueSource,
+    CommandFactory, FromArgMatches as _, Parser, Subcommand,
+    builder::Resettable,
+    error::{ContextKind, ContextValue, ErrorKind},
+    parser::ValueSource,
 };
 use clap_complete::Shell;
 
 use app::App;
 use output::Format;
+
+/// The options that say which node or fleet is meant, and their variables.
+const PLACES: [(&str, &str); 2] = [("context", "BERTH_CONTEXT"), ("instance", "BERTH_INSTANCE")];
 
 #[derive(Parser)]
 #[command(
@@ -145,7 +151,15 @@ impl Cli {
         args: impl IntoIterator<Item = impl Into<OsString> + Clone>,
     ) -> Result<Self, clap::Error> {
         let mut command = Self::command();
-        let matches = command.try_get_matches_from_mut(args)?;
+        for (option, variable) in PLACES {
+            // As in most programs, an empty variable is none.
+            if std::env::var_os(variable).is_some_and(|value| value.is_empty()) {
+                command = command.mut_arg(option, |arg| arg.env(Resettable::Reset));
+            }
+        }
+        let matches = command
+            .try_get_matches_from_mut(args)
+            .map_err(name_variable)?;
         let mut cli = Self::from_arg_matches(&matches)?;
         let is_typed = |name| matches.value_source(name) == Some(ValueSource::CommandLine);
         let global = &mut cli.global;
@@ -161,6 +175,19 @@ impl Cli {
         }
         Ok(cli)
     }
+}
+
+/// What clap says about the value of a variable names only the option.
+fn name_variable(mut error: clap::Error) -> clap::Error {
+    let Some(ContextValue::String(refused)) = error.get(ContextKind::InvalidValue) else {
+        return error;
+    };
+    let is_refused = |variable| std::env::var(variable).is_ok_and(|value| value == *refused);
+    if let Some((_, variable)) = PLACES.iter().find(|(_, variable)| is_refused(variable)) {
+        let tip = format!("the value may come from the variable {variable}").into();
+        error.insert(ContextKind::Suggested, ContextValue::StyledStrs(vec![tip]));
+    }
+    error
 }
 
 fn main() -> ExitCode {

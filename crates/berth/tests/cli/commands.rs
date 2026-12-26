@@ -929,6 +929,27 @@ async fn another_end_says_what_it_means_for_the_network() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_variable_that_names_no_place_is_named_itself() {
+    let node = Node::start(everything);
+    let list = async |variable: &str, value: &str| {
+        let mut command = node.command(&["vm", "list"]);
+        let output = command.env(variable, value).output().await.unwrap();
+        let said = String::from_utf8(output.stderr).unwrap();
+        (output.status.success(), said)
+    };
+    for variable in ["BERTH_INSTANCE", "BERTH_CONTEXT"] {
+        let (works, said) = list(variable, "Not/A/Name").await;
+        assert!(!works);
+        assert!(said.contains(variable), "{said}");
+    }
+    let (works, said) = list("BERTH_CONTEXT", "").await;
+    assert!(works, "{said}");
+    // Without an instance, this looks for a berthd of the system or a saved context.
+    let (_, said) = list("BERTH_INSTANCE", "").await;
+    assert!(!said.contains("--instance <NAME>"), "{said}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_newer_server_is_understood() {
     let node = Node::start(|_| {
         let mut vm = vm();
