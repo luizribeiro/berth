@@ -7,6 +7,64 @@ talks to the host over vsock, so it needs no network and opens no port on one.
 
 A machine without it works, but the host can then only press its power button.
 
+## How a new machine gets it
+
+A new VM gets a disk with cloud-init's data for it, and on that disk are the
+packages below. At the first boot cloud-init installs the one that fits. Nothing is
+downloaded. On the console a line that begins with `berth:` says how it went.
+
+| `berth vm show` says of the agent | That is because |
+| --- | --- |
+| `not there yet` | the guest is still starting. `berth vm exec`, `ssh` and `connect --stdio` wait for it, unless they get `--no-wait` |
+| `ready` | it is there, and the guest has booted |
+| `none: the guest has not taken it` | the image has no cloud-init, there is no package for its distribution, or the installation failed |
+| `none: agent.install is off` | somebody said so for this VM or for its project |
+| `none: the node had none to install` | the berth on that node came without the packages |
+| `none: the VM may start an installer` | the first disk to boot from is blank or read-only, or a blank one comes after it. The data for cloud-init could answer an installer's questions. The VM gets it all the same if you name a user, a key or other data for cloud-init |
+| `none: the disk was there before the VM` | the VM boots from a volume, whose system may have run before. See below |
+
+None of these is a fault, and nothing else of the VM waits for the agent. An image
+that has the agent keeps its own.
+
+It takes as long as the image takes to boot, some ten seconds for most. The images of
+Debian and Ubuntu wait two minutes for a network card if the VM has none
+(`--network none`), and the agent comes after that.
+
+A VM that you make from a volume that is there already, such as the disk of a deleted
+VM, boots its system as it is, with the agent if it has one. To install it at the first
+boot, make the VM with `--agent on`. cloud-init then takes the system for a new
+machine: it makes new SSH host keys and the user of the image, sets the host name, and
+writes its settings of the network anew, over changes that somebody made in its files.
+Naming a user, a key or other data for cloud-init does the same. To keep the system as
+it is, install the package by hand.
+
+Two things follow if the system stays as it is. Images such as Debian's tie their network
+settings to the network card of the VM that they first booted in, so the new VM has no
+network until somebody corrects them, or gives the card in its spec the `mac` that they
+name. And a copy of such a VM is not set up anew either, so both have the same host keys.
+
+To make a VM without it, say `berth vm create --agent off`, or in its spec:
+
+```json
+{ "agent": { "install": "off" } }
+```
+
+In the `defaults` of a project's spec the same counts for each new VM of the project
+that does not say `on` itself. It counts only when a VM is made: a VM that exists keeps
+what it has, and a copy has what its original has.
+
+User data of your own can say no as well, whatever the settings are. cloud-init then
+takes nothing but your data from the disk:
+
+```yaml
+#cloud-config
+vendor_data: { enabled: false }
+```
+
+`berth vm ssh` logs in as the user that the VM was made with. If it was made with keys
+only, that is the user of the image, such as `debian`, `ubuntu` or `ec2-user`, and
+`root` in a guest that has no such user.
+
 ## What it changes for the security of a machine
 
 Whoever administers the host can read and change a guest's disk and memory
@@ -14,10 +72,12 @@ anyway. The agent gives them nothing new, but it makes it easy, and it does so
 for more people: everybody who may use `vm.exec` on a machine is root in it.
 
 The administrator of the guest can limit that in `/etc/berth/agent.toml`, or
-remove the package. The file names every limit; without it the host may do
-everything above. It keeps out users of berth, not whoever has the host's disks,
-and it counts for what comes through the agent: a port that berth forwards to
-the machine's network is open to them as before.
+remove the package, which does not come back at the next boot. The file names every
+limit; without it the host may do everything above. User data can write it with
+`write_files`: at the first boot the agent answers nobody before cloud-init has done
+that, unless the entry says `defer`. It keeps out users of berth, not
+whoever has the host's disks, and it counts for what comes through the agent: a port
+that berth forwards to the machine's network is open to them as before.
 
 Inside the guest nobody gains anything: the agent answers to nobody but the
 host. The socket in `/run/berth` is for members of the group `berth`, which has

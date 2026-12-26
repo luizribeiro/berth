@@ -22,22 +22,22 @@ The variable makes `berth` talk to this berthd. Without it, `berth` looks for on
 serves the whole system.
 
 Create a VM from a cloud image of Debian. `--user` and `--ssh-key` say who may
-log in, and `--forward` makes port 22 of the VM port 2222 of your machine. If
-you have no SSH key yet, `ssh-keygen -t ed25519` makes one.
+log in. If you have no SSH key yet, `ssh-keygen -t ed25519` makes one.
 
 ```sh
 berth image pull debian-13 \
   https://cloud.debian.org/images/cloud/trixie/20261217-2695/debian-13-genericcloud-amd64-20261217-2695.qcow2 \
   --sha256 439392024a2d372cd83d32f115196f3eec70436ae98a5d3adbf3f9232b1b4369
 berth vm create web --image debian-13 --cpus 2 --memory 2G --disk 10G \
-  --user me --ssh-key ~/.ssh/id_ed25519.pub --forward 2222:22
+  --user me --ssh-key ~/.ssh/id_ed25519.pub
 ```
 
-It takes some seconds until the VM has booted. Then log in, or watch its console,
-which you leave with Ctrl-] and a dot:
+Then log in, run a command in it, or watch its console, which you leave with
+Ctrl-] and a dot. The first two wait for some seconds, until the VM has booted:
 
 ```sh
-ssh -p 2222 me@127.0.0.1
+berth vm ssh web
+berth vm exec web -- uname -a
 berth vm console web
 ```
 
@@ -64,8 +64,30 @@ berthd user down --stop-vms --purge
 
 ## Guests with berth's agent
 
-A guest that runs berth's agent can be reached without a network and without a
-forwarded port. The image of a small NixOS has it:
+A new VM gets berth's agent when it boots for the first time. Through it you run
+commands in the guest, log in, and reach its ports, also those that listen only
+inside the guest. None of that needs a network or a forwarded port:
+
+```sh
+berth vm exec web -- uname -a
+berth vm ssh web
+berth vm connect web 8080
+```
+
+The agent comes from a disk that berth gives the VM, so the guest downloads
+nothing. That works in every image with cloud-init of Debian, Ubuntu, Fedora,
+AlmaLinux, Amazon Linux, openSUSE, Arch and Alpine. `berth vm show web` tells how
+the agent is, and if there is none, why not and what to do. A VM without it runs as
+well, but berth cannot run commands in it, and `berth vm ssh` and `berth vm connect`
+reach only the ports that are forwarded, such as with `--forward 2222:22`.
+
+`berth vm create --agent off` makes a VM without the agent, and a project, a node or
+the fleet can say that for all of their new VMs. A VM that you make from a volume
+which exists already boots its system as it is, and gets the agent only with
+`--agent on`. [More about the agent](docs/guest-agent.md) also tells what it means for
+the security of a guest, and has packages for guests that exist already.
+
+The image of a small NixOS has the agent built in:
 
 ```sh
 nix build github:luizribeiro/berth#guest-image --out-link nixos.qcow2
@@ -74,23 +96,11 @@ berth vm create box --image nixos --cpus 1 --memory 1G --disk 8G \
   --ssh-key ~/.ssh/id_ed25519.pub
 ```
 
-When `berth vm show box` says `agent ready`, you can run commands in it, log in, and
-reach its ports, also those that listen only inside the guest:
+A NixOS guest of your own gets it from the module `berth-guest`, with
+`services.berth-guest.enable = true`.
 
-```sh
-berth vm exec box -- uname -a
-berth vm ssh box
-berth vm connect box 8080
-```
-
-A NixOS guest of your own gets the agent from the module `berth-guest`, with
-`services.berth-guest.enable = true`. For other distributions there are
-[packages](docs/guest-agent.md). In a guest without the agent, such as the Debian above,
-berth cannot run commands, and `berth vm ssh` and `berth vm connect` reach only the
-ports that are forwarded, like port 22 there.
-
-Inside such a guest `berth` asks the guest's own host, which gives it the rights of
-the VM. Only root and the members of the guest's group `berth` can use it.
+Inside a guest with the agent `berth` asks the guest's own host, which gives it the
+rights of the VM. Only root and the members of the guest's group `berth` can use it.
 
 ## What a VM reaches
 
