@@ -1,6 +1,7 @@
-use std::{env, io, os::unix::process::CommandExt, process, process::Command};
+use std::{env, io, os::unix::process::CommandExt, pin::pin, process, process::Command};
 
 use tokio::{
+    select,
     signal::unix::{SignalKind, signal},
     sync::watch,
 };
@@ -37,21 +38,26 @@ impl Drop for Task {
 
 /// On SIGHUP, runs the program that is installed now in the place of this one, as soon as the host
 /// has nothing open: the package manager that updates or removes the agent may itself be running
-/// through it, and would be killed in the middle. `asked` runs at once.
-pub async fn run(streams: &Work, asked: impl FnOnce()) -> io::Error {
+/// through it, and would be killed in the middle. `asked` runs at once, and at each further SIGHUP
+/// until then.
+pub async fn run(streams: &Work, asked: impl Fn()) -> io::Error {
     match renew(streams, asked, replace_program).await {
         Ok(error) | Err(error) => error,
     }
 }
 
-async fn renew<T>(
-    streams: &Work,
-    asked: impl FnOnce(),
-    replace: impl FnOnce() -> T,
-) -> io::Result<T> {
-    signal(SignalKind::hangup())?.recv().await;
+async fn renew<T>(streams: &Work, asked: impl Fn(), replace: impl FnOnce() -> T) -> io::Result<T> {
+    let mut hangup = signal(SignalKind::hangup())?;
+    hangup.recv().await;
     asked();
-    streams.done().await;
+    let mut done = pin!(streams.done());
+    // Whoever forbids something while the host has a stream open must not wait for its end.
+    while select! {
+        () = &mut done => false,
+        _ = hangup.recv() => true,
+    } {
+        asked();
+    }
     // Nothing may wait from here on, or the host could open something new.
     Ok(replace())
 }
@@ -79,18 +85,21 @@ mod tests {
     #[tokio::test(flavor = "current_thread")]
     async fn a_new_program_waits_until_the_host_has_nothing_open() {
         let streams = Work::new();
-        let asked = Cell::new(false);
-        let mut renewed = pin!(renew(&streams, || asked.set(true), || "renewed"));
+        let asked = Cell::new(0);
+        let ask = || asked.set(asked.get() + 1);
+        let mut renewed = pin!(renew(&streams, ask, || "renewed"));
         let mut is_renewed = async || timeout(Duration::from_millis(100), renewed.as_mut()).await;
         assert!(is_renewed().await.is_err());
-        assert!(!asked.get());
+        assert_eq!(asked.get(), 0);
 
         let (first, second) = (streams.begin(), streams.begin());
         kill_process(getpid(), Signal::HUP).unwrap();
         assert!(is_renewed().await.is_err());
-        assert!(asked.get());
+        assert_eq!(asked.get(), 1);
         drop(first);
+        kill_process(getpid(), Signal::HUP).unwrap();
         assert!(is_renewed().await.is_err());
+        assert_eq!(asked.get(), 2);
         drop(second);
         assert_eq!(is_renewed().await.unwrap().unwrap(), "renewed");
     }
