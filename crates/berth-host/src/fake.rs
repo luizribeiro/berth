@@ -1,7 +1,7 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     io,
-    sync::{Mutex, MutexGuard, PoisonError},
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -11,11 +11,12 @@ use berth_hostfx::{
     prepare_runtime, prepare_user, read_start, write_exit, write_start,
 };
 use berth_privd_proto::{
-    ActiveState, CoreRequest, ExitRecord, HostRefusal, HostReply, HostRequest, HostResult,
-    StopStep, UnitVerb,
+    ActiveState, ArchiveKind, CoreRequest, ExitRecord, HostRefusal, HostReply, HostRequest,
+    HostResult, StopStep, UnitVerb,
 };
 use berth_types::{Incarnation, MiB, Millis, UnixMillis, VmId};
 use tokio::{net::UnixStream, sync::mpsc};
+use zeroize::Zeroizing;
 
 use crate::{HostEffects, local::Local};
 
@@ -40,6 +41,21 @@ struct State {
     refusals: Vec<(Matcher, HostRefusal)>,
     starts: BTreeMap<VmId, u64>,
     deaf: BTreeSet<VmId>,
+    archiver: Option<Arc<dyn Archiver>>,
+    archives: BTreeMap<VmId, ArchiveKind>,
+}
+
+/// Plays berth-archive.
+pub trait Archiver: Send + Sync {
+    /// Reads or writes the disks of a VM, on a thread of its own.
+    fn serve(
+        &self,
+        paths: &Paths,
+        vm: VmId,
+        kind: ArchiveKind,
+        stream: std::os::unix::net::UnixStream,
+    );
+    fn encrypt(&self, args: &[&str], input: &[u8]) -> io::Result<Zeroizing<Vec<u8>>>;
 }
 
 type Matcher = Box<dyn Fn(&HostRequest) -> bool + Send>;
@@ -90,6 +106,11 @@ impl FakeEffects {
     /// The other end of each [`HostEffects::connect_ctl`], for whoever plays the VM's proxy.
     pub async fn accept_ctl(&self) -> Option<(VmId, UnixStream)> {
         self.accepted.lock().await.recv().await
+    }
+
+    /// Who reads and writes disks. Without somebody there are no backups.
+    pub fn play_archive(&self, archiver: impl Archiver + 'static) {
+        self.state().archiver = Some(Arc::new(archiver));
     }
 
     /// The guest of this VM does not shut down when it is asked to.
@@ -202,6 +223,9 @@ impl HostEffects for FakeEffects {
         ) {
             return Ok(HostReply::Done);
         }
+        if let HostRequest::Core(CoreRequest::Archive { vm, job }) = &request {
+            self.state().archives.insert(*vm, job.kind);
+        }
         let HostRequest::Core(CoreRequest::Unit { vm, verb }) = request else {
             let mut reply = self.local.call(request).await?;
             if let HostReply::Facts(facts) = &mut reply {
@@ -225,6 +249,35 @@ impl HostEffects for FakeEffects {
             .send((vm, server))
             .map_err(|_| io::Error::from(io::ErrorKind::ConnectionRefused))?;
         Ok(client)
+    }
+
+    async fn connect_archive(&self, vm: VmId) -> io::Result<UnixStream> {
+        let (archiver, kind) = {
+            let state = self.state();
+            let kind = state.archives.get(&vm).copied();
+            (state.archiver.clone(), kind)
+        };
+        let (Some(archiver), Some(kind)) = (archiver, kind) else {
+            return Err(io::ErrorKind::ConnectionRefused.into());
+        };
+        let (client, server) = std::os::unix::net::UnixStream::pair()?;
+        client.set_nonblocking(true)?;
+        let (paths, units) = (self.paths().clone(), self.executor().units().clone());
+        std::thread::spawn(move || {
+            archiver.serve(&paths, vm, kind, server);
+            let unit = match kind {
+                ArchiveKind::Read => UnitKind::Backup,
+                ArchiveKind::Write => UnitKind::Restore,
+            };
+            units.set(&unit.name(&paths, &vm), ActiveState::Inactive);
+        });
+        UnixStream::from_std(client)
+    }
+
+    async fn encrypt(&self, args: &[&str], input: &[u8]) -> io::Result<Zeroizing<Vec<u8>>> {
+        let archiver = self.state().archiver.clone();
+        let archiver = archiver.ok_or(io::ErrorKind::Unsupported)?;
+        archiver.encrypt(args, input)
     }
 
     fn paths(&self) -> &Paths {

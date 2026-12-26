@@ -6,11 +6,11 @@
 use std::{collections::BTreeSet, fmt::Debug, fmt::Write as _};
 
 use berth_privd_proto::{
-    ActiveState, AdmitImage, Arg, BundleProgram, ConsoleLog, CoreRequest, ExitRecord, HostFactsRaw,
-    HostMode, HostRefusal, HostReply, HostRequest, HostResult, LAUNCH_VERSION, LaunchLimits,
-    LaunchProcess, LaunchResource, LaunchResourceKind, LaunchStop, PROTO, PoolId, ProcessRole,
-    RefusalKind, RenderedLaunch, SidecarRole, SocketFile, StopStep, StorageRequest, UnitState,
-    UnitVerb, VolumeFormat, VolumeOp, VolumeReply, encode,
+    ActiveState, AdmitImage, ArchiveJob, ArchiveKind, Arg, BundleProgram, ConsoleLog, CoreRequest,
+    ExitRecord, HostFactsRaw, HostMode, HostRefusal, HostReply, HostRequest, HostResult,
+    LAUNCH_VERSION, LaunchLimits, LaunchProcess, LaunchResource, LaunchResourceKind, LaunchStop,
+    PROTO, PoolId, ProcessRole, RefusalKind, RenderedLaunch, SidecarRole, SocketFile, StopStep,
+    StorageRequest, UnitState, UnitVerb, VolumeFormat, VolumeOp, VolumeReply, encode,
 };
 use berth_types::{
     Arch, Autostart, Blake3, Generation, GiB, ImageFormat, Incarnation, MiB, Millis, Protocol,
@@ -100,6 +100,7 @@ fn name(request: &HostRequest) -> &'static str {
             CoreRequest::SetShutdownLimit { .. } => "set shutdown limit",
             CoreRequest::SetMemoryLimit { .. } => "set memory limit",
             CoreRequest::ConsoleLog { .. } => "console log",
+            CoreRequest::Archive { .. } => "archive",
         },
         HostRequest::Storage(request) => match request {
             StorageRequest::Hello { .. } => "hello of the storage",
@@ -124,7 +125,7 @@ fn name(request: &HostRequest) -> &'static str {
     }
 }
 
-const REQUESTS: usize = 33;
+const REQUESTS: usize = 34;
 
 fn requests() -> Vec<HostRequest> {
     let (vm, id, size) = (vm(), volume(2), GiB(9));
@@ -159,6 +160,13 @@ fn requests() -> Vec<HostRequest> {
             limit: Some(MiB(4096)),
         },
         CoreRequest::ConsoleLog { vm, before: true },
+        CoreRequest::Archive {
+            vm,
+            job: ArchiveJob {
+                kind: ArchiveKind::Read,
+                volumes: vec![volume(1)],
+            },
+        },
     ];
     let storage = [
         StorageRequest::Hello { proto: PROTO },
@@ -393,6 +401,11 @@ fn words(out: &mut String) {
     write(out, "resources", &resources);
     write(out, "architectures", &[Arch::X86_64, Arch::Aarch64]);
     write(out, "formats", &[ImageFormat::Qcow2, ImageFormat::Raw]);
+    write(
+        out,
+        "archive actions",
+        &[ArchiveKind::Read, ArchiveKind::Write],
+    );
     write(out, "protocols", &[Protocol::Tcp, Protocol::Udp]);
     write(out, "reaches", &Reach::ALL);
 }

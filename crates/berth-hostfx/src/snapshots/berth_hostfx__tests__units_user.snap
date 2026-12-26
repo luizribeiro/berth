@@ -77,6 +77,56 @@ RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
 MemoryMax=512M
 TasksMax=16
 
+### berth-default-backup@.service
+[Unit]
+Description=Read the disks of berth VM %i for a backup
+StartLimitIntervalSec=0
+
+[Service]
+Type=notify
+ExecStart=/opt/berth/bin/berth-launch --role backup %i
+Restart=no
+TimeoutStartSec=60
+# The VMs that run come first.
+CPUWeight=20
+IOWeight=20
+Slice=berth-vms.slice
+Environment="BERTH_MODE=user"
+Environment="BERTH_INSTANCE=default"
+Environment="XDG_STATE_HOME=/home/me/.local/state"
+Environment="XDG_RUNTIME_DIR=/run/user/1000"
+NoNewPrivileges=yes
+LimitCORE=0
+UMask=0077
+RestrictAddressFamilies=AF_UNIX
+MemoryMax=1G
+TasksMax=64
+
+### berth-default-restore@.service
+[Unit]
+Description=Write the disks of berth VM %i from a backup
+StartLimitIntervalSec=0
+
+[Service]
+Type=notify
+ExecStart=/opt/berth/bin/berth-launch --role restore %i
+Restart=no
+TimeoutStartSec=60
+# The VMs that run come first.
+CPUWeight=20
+IOWeight=20
+Slice=berth-vms.slice
+Environment="BERTH_MODE=user"
+Environment="BERTH_INSTANCE=default"
+Environment="XDG_STATE_HOME=/home/me/.local/state"
+Environment="XDG_RUNTIME_DIR=/run/user/1000"
+NoNewPrivileges=yes
+LimitCORE=0
+UMask=0077
+RestrictAddressFamilies=AF_UNIX
+MemoryMax=1G
+TasksMax=64
+
 ### berth-default-relay.service
 [Unit]
 Description=berth relay

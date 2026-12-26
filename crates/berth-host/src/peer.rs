@@ -18,8 +18,16 @@ pub async fn connect(path: &Path, uid: u32) -> io::Result<UnixStream> {
 }
 
 pub async fn connect_ctl(paths: &Paths, vm: &VmId) -> io::Result<UnixStream> {
+    connect_vm(paths, vm, &paths.control_socket(vm)).await
+}
+
+pub async fn connect_archive(paths: &Paths, vm: &VmId) -> io::Result<UnixStream> {
+    connect_vm(paths, vm, &paths.archive_socket(vm)).await
+}
+
+async fn connect_vm(paths: &Paths, vm: &VmId, socket: &Path) -> io::Result<UnixStream> {
     let uid = vm_uid(paths, vm)
         .map_err(io::Error::other)?
         .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, format!("no VM {vm}")))?;
-    connect(&paths.control_socket(vm), uid).await
+    connect(socket, uid).await
 }

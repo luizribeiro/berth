@@ -1,9 +1,9 @@
 #![allow(clippy::unwrap_used)]
 
 use berth_privd_proto::{
-    AdmitImage, CoreRequest, FrameBuffer, FrameError, HostMode, HostRefusal, HostReply,
-    HostRequest, HostResult, MAX_FRAME, MAX_SEED, PoolId, RefusalKind, StorageRequest, UnitVerb,
-    VolumeOp, encode,
+    AdmitImage, ArchiveJob, ArchiveKind, CoreRequest, FrameBuffer, FrameError, HostMode,
+    HostRefusal, HostReply, HostRequest, HostResult, MAX_FRAME, MAX_SEED, PoolId, RefusalKind,
+    StorageRequest, UnitVerb, VolumeOp, encode,
 };
 use berth_types::{GiB, ImageFormat, MiB, Millis, Sha256, UnixMillis, VmId, VolumeId};
 use proptest::prelude::*;
@@ -28,6 +28,14 @@ fn requests() -> Vec<HostRequest> {
         CoreRequest::SetShutdownLimit { limit: Millis(6) }.into(),
         CoreRequest::SetMemoryLimit {
             limit: Some(MiB(7)),
+        }
+        .into(),
+        CoreRequest::Archive {
+            vm,
+            job: ArchiveJob {
+                kind: ArchiveKind::Read,
+                volumes: vec![VolumeId::new(UnixMillis(3), [4; 10])],
+            },
         }
         .into(),
         StorageRequest::PutPool {

@@ -2,6 +2,7 @@
 //! system mode inside berth-privd. Synchronous, so the privileged process needs no async runtime.
 
 mod accounts;
+mod archive;
 mod bundle;
 mod config;
 mod console;
@@ -23,6 +24,7 @@ mod tests;
 mod units;
 
 pub use accounts::{daemon_uid, lock_vm, prepare_runtime, prepare_user, vm_uid};
+pub use archive::{Archive, ArchiveDisk, check_not_held_down, hold_down, read_archive};
 pub use bundle::Bundle;
 pub use config::storage_roots;
 pub use console::Ring;

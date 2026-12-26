@@ -1,15 +1,15 @@
 use std::{collections::BTreeMap, io::ErrorKind, path::PathBuf, sync::Mutex, time::Duration};
 
 use berth_privd_proto::{
-    ActiveState, CoreRequest, HostMode, HostRefusal, HostReply, HostRequest, HostResult,
-    MAX_GRACEFUL, PROTO, RefusalKind, RenderedLaunch, UnitState, UnitVerb,
+    ActiveState, ArchiveJob, ArchiveKind, CoreRequest, HostMode, HostRefusal, HostReply,
+    HostRequest, HostResult, MAX_GRACEFUL, PROTO, RefusalKind, RenderedLaunch, UnitState, UnitVerb,
 };
 use berth_types::{Autostart, Generation, MiB, Millis, VmId};
 
 use crate::{
     Bundle, Env, HostError, Paths, Systemctl, UnitKind, UnitManager,
     accounts::{self, Ownership, me},
-    console, facts, files, memory, records,
+    archive, console, facts, files, memory, records,
     render::{drop_ins, loosen, relay_unit, remove_vm_units, vms_slice},
     runtimes,
     shutdown::{self, MAX_SHUTDOWN},
@@ -145,6 +145,7 @@ impl<U: UnitManager> Executor<U> {
                 &vm,
                 before,
             )?)),
+            CoreRequest::Archive { vm, job } => self.archive(&vm, &job),
         }
     }
 
@@ -441,9 +442,39 @@ impl<U: UnitManager> Executor<U> {
         // Until systemd knows of the start, the VM is down and its volumes may change hands.
         let _lock = accounts::lock_vm(&self.paths, vm)?;
         accounts::check_alone(&self.paths, vm)?;
+        self.check_not_archived(vm)?;
         let unit = self.prepare_start(vm)?;
         self.units.start(&unit)?;
         Ok(unit)
+    }
+
+    /// Nothing may read or write the disks of a VM that runs.
+    fn check_not_archived(&self, vm: &VmId) -> Result<(), HostRefusal> {
+        for kind in [UnitKind::Backup, UnitKind::Restore] {
+            if !self.is_unit_down(vm, kind)? {
+                let message = format!("a backup of VM {vm} is being made or restored");
+                return Err(refuse(RefusalKind::Busy, message));
+            }
+        }
+        Ok(())
+    }
+
+    fn archive(&self, vm: &VmId, job: &ArchiveJob) -> HostResult {
+        let (kind, other) = match job.kind {
+            ArchiveKind::Read => (UnitKind::Backup, UnitKind::Restore),
+            ArchiveKind::Write => (UnitKind::Restore, UnitKind::Backup),
+        };
+        // The launcher of a VMM waits for this lock, and then finds what the program holds.
+        let _lock = accounts::lock_vm(&self.paths, vm)?;
+        accounts::check_alone(&self.paths, vm)?;
+        if !self.is_down(vm)? || !self.is_unit_down(vm, other)? {
+            return Err(refuse(RefusalKind::Busy, format!("VM {vm} is in use")));
+        }
+        runtimes::pin(&self.paths, &self.bundle)?;
+        archive::write(&self.paths, vm, self.bundle.id(), job)?;
+        // One that is left from a berthd that ended has nobody to talk to any more.
+        self.units.restart_and_wait(&kind.name(&self.paths, vm))?;
+        Ok(HostReply::Done)
     }
 
     fn wait_until_up(&self, unit: &str) -> Result<(), HostError> {
@@ -533,6 +564,9 @@ impl<U: UnitManager> Executor<U> {
             let Some((kind, vm)) = UnitKind::parse(&self.paths, &raw.name) else {
                 continue;
             };
+            if matches!(kind, UnitKind::Backup | UnitKind::Restore) {
+                continue;
+            }
             let state = vms.entry(vm).or_insert_with(|| UnitState {
                 vm,
                 vmm: ActiveState::Inactive,
@@ -546,6 +580,7 @@ impl<U: UnitManager> Executor<U> {
                 UnitKind::Vmm => state.vmm = raw.active,
                 UnitKind::Proxy => state.proxy = raw.active,
                 UnitKind::Net => state.net = raw.active,
+                UnitKind::Backup | UnitKind::Restore => {}
             }
         }
         for state in vms.values_mut() {

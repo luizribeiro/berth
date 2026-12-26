@@ -73,6 +73,27 @@ pub enum CoreRequest {
         vm: VmId,
         before: bool,
     },
+    /// Starts the program that reads or writes disks of a VM that is down, as the VM's account.
+    /// Returns once berthd can connect to it. It ends with that connection.
+    Archive {
+        vm: VmId,
+        job: ArchiveJob,
+    },
+}
+
+/// Which disks of a VM a program gets. It sees them in this order.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ArchiveJob {
+    pub kind: ArchiveKind,
+    pub volumes: Vec<VolumeId>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ArchiveKind {
+    /// Reads them as the guest sees them.
+    Read,
+    /// Replaces their content. They must be raw.
+    Write,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

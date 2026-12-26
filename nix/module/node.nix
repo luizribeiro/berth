@@ -278,13 +278,13 @@ in
           serviceConfig.ReadWritePaths = optionalRoots;
         };
       }
-      // lib.optionalAttrs (roots != [ ]) {
-        "berth-vm@" = {
+      // lib.optionalAttrs (roots != [ ]) (
+        lib.genAttrs [ "berth-vm@" "berth-backup@" "berth-restore@" ] (_: {
           restartIfChanged = false;
           unitConfig = waitForRoots;
           serviceConfig.BindPaths = optionalRoots;
-        };
-      };
+        })
+      );
     };
   };
 }

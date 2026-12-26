@@ -10,7 +10,9 @@ use std::{
 };
 
 use anyhow::{Context, anyhow, bail};
-use berth_hostfx::{Purpose, StartRecord, find_image, find_volume, lock_vm, write_start};
+use berth_hostfx::{
+    Purpose, StartRecord, check_not_held_down, find_image, find_volume, lock_vm, write_start,
+};
 use berth_privd_proto::{LaunchProcess, LaunchResourceKind, SocketFile, VolumeFormat};
 use berth_types::{ImageFormat, Incarnation, Sha256, UnixMillis, VolumeId};
 use rustix::{
@@ -54,6 +56,7 @@ pub fn run(launcher: &Launcher) -> anyhow::Result<()> {
     };
     // Whoever gives a volume of this VM away has seen the unit, or this sees that it is gone.
     let lock = lock_vm(&launcher.paths, &launcher.vm)?;
+    check_not_held_down(&launcher.paths, &launcher.vm)?;
     write_start(&launcher.paths, &launcher.vm, &start)?;
     let resources = &launcher.launch.resources;
     let opened = resources

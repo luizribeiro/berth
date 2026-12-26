@@ -14,14 +14,14 @@ use std::{
 };
 
 use berth_hostfx::{
-    Bundle, Executor, MemoryUnits, Paths, StartRecord, find_volume, lock_vm, prepare_user,
-    read_start,
+    Bundle, Executor, MemoryUnits, Paths, StartRecord, find_volume, hold_down, lock_vm,
+    prepare_user, read_start,
 };
 use berth_privd_proto::{
-    Arg, BundleProgram, CoreRequest, HostForward, HostMode, HostRequest, LAUNCH_VERSION,
-    LaunchLimits, LaunchProcess, LaunchResource, LaunchResourceKind, LaunchStop, NetProcess,
-    PoolId, ProcessRole, RenderedLaunch, SidecarRole, SlotName, SocketFile, StorageRequest,
-    VolumeFormat, VolumeOp,
+    ArchiveJob, ArchiveKind, Arg, BundleProgram, CoreRequest, HostForward, HostMode, HostRequest,
+    LAUNCH_VERSION, LaunchLimits, LaunchProcess, LaunchResource, LaunchResourceKind, LaunchStop,
+    NetProcess, PoolId, ProcessRole, RenderedLaunch, SidecarRole, SlotName, SocketFile,
+    StorageRequest, VolumeFormat, VolumeOp,
 };
 use berth_types::{
     Blake3, Generation, GiB, Mac, MiB, Millis, Name, Protocol, Reach, UnixMillis, VmId, VolumeId,
@@ -511,6 +511,86 @@ fn the_proxy_learns_the_vm_and_where_berth_is() {
         .map(|(name, value)| format!("{}={}", name, value))
         .collect();
     assert_eq!(env, expected);
+}
+
+/// Runs in a directory of its own, because the launcher takes the program that is beside it.
+fn archive(host: &Host, role: &str) -> Output {
+    let launcher = host.dir.path().join("berth-launch");
+    if !launcher.exists() {
+        fs::copy(env!("CARGO_BIN_EXE_berth-launch"), &launcher).unwrap();
+        stub(&host.dir.path().join("berth-archive"));
+    }
+    let mut command = Command::new(launcher);
+    command
+        .args(["--role", role, &VM.to_string()])
+        .env_clear()
+        .envs(host.paths().environment().iter().cloned())
+        .env("NOTIFY_SOCKET", "/run/notify")
+        .env("SECRET", "of the service manager");
+    command.output().unwrap()
+}
+
+fn job(kind: ArchiveKind, volumes: &[VolumeId]) -> CoreRequest {
+    CoreRequest::Archive {
+        vm: *VM,
+        job: ArchiveJob {
+            kind,
+            volumes: volumes.to_vec(),
+        },
+    }
+}
+
+#[test]
+fn a_backup_gets_the_disks_and_nothing_else() {
+    let host = Host::new();
+    host.ask(job(ArchiveKind::Read, &[*DISK, *NVRAM]));
+    let output = archive(&host, "backup");
+    assert!(output.status.success(), "{output:?}");
+    let seen = host.seen("berth-archive");
+    let private = host.paths().vm_private(&VM).display().to_string();
+    let qemu = host.dir.path().join("qemu").display().to_string();
+    assert_eq!(seen.all("arg "), ["read", &private, &qemu, "raw", "raw"]);
+    assert_eq!(seen.all("env "), ["NOTIFY_SOCKET=/run/notify"]);
+    assert_eq!(seen.status("NoNewPrivs"), "1");
+    let descriptors = seen.descriptors();
+    let volume = |id| find_volume(host.paths(), id).unwrap().unwrap().0;
+    assert!(descriptors[&3].starts_with("socket:"));
+    assert_eq!(Path::new(descriptors[&4]), volume(&DISK));
+    assert_eq!(Path::new(descriptors[&5]), volume(&NVRAM));
+    let hold = host.paths().archive_file(&VM);
+    assert_eq!(Path::new(descriptors[&6]), hold);
+    let socket = host.paths().archive_socket(&VM).metadata().unwrap();
+    assert_eq!(socket.mode() & 0o777, 0o660);
+
+    // What was allowed to be read may not be written for that reason.
+    let output = archive(&host, "restore");
+    assert_eq!(output.status.code(), REFUSED, "{output:?}");
+}
+
+/// A disk may have changed hands since berthd asked, and the launcher runs as root.
+#[test]
+fn a_backup_never_reads_the_disk_of_another_vm() {
+    let host = Host::new();
+    host.ask(job(ArchiveKind::Read, &[*DISK]));
+    let (disk, _) = find_volume(host.paths(), &DISK).unwrap().unwrap();
+    let record = disk.with_extension("toml");
+    let text = fs::read_to_string(&record).unwrap();
+    let stranger = VmId::new(UnixMillis(1), [9; 10]).to_string();
+    fs::write(&record, text.replace(&VM.to_string(), &stranger)).unwrap();
+    let output = archive(&host, "backup");
+    assert_eq!(output.status.code(), REFUSED, "{output:?}");
+    assert!(!host.seen_file("berth-archive").exists());
+}
+
+#[test]
+fn a_vm_does_not_start_while_its_disks_are_read() {
+    let host = Host::new();
+    host.apply();
+    host.ask(job(ArchiveKind::Read, &[*DISK]));
+    let hold = hold_down(host.paths(), &VM).unwrap();
+    host.fails("vmm", FAILED, "in use");
+    drop(hold);
+    host.succeeds("vmm");
 }
 
 impl Host {

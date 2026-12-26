@@ -10,10 +10,11 @@ use std::{
 };
 
 use berth_privd_proto::{
-    ActiveState, AdmitImage, Arg, BundleProgram, ConsoleLog, CoreRequest, ExitRecord, HostMode,
-    HostReply, HostRequest, HostResult, LAUNCH_VERSION, LaunchLimits, LaunchProcess,
-    LaunchResource, LaunchResourceKind, LaunchStop, PROTO, PoolId, ProcessRole, RefusalKind,
-    RenderedLaunch, StorageRequest, UnitState, UnitVerb, VolumeFormat, VolumeOp, VolumeReply,
+    ActiveState, AdmitImage, ArchiveJob, ArchiveKind, Arg, BundleProgram, ConsoleLog, CoreRequest,
+    ExitRecord, HostMode, HostReply, HostRequest, HostResult, LAUNCH_VERSION, LaunchLimits,
+    LaunchProcess, LaunchResource, LaunchResourceKind, LaunchStop, PROTO, PoolId, ProcessRole,
+    RefusalKind, RenderedLaunch, StorageRequest, UnitState, UnitVerb, VolumeFormat, VolumeOp,
+    VolumeReply,
 };
 use berth_types::{
     Autostart, Blake3, DeviceSlot, Generation, GiB, ImageFormat, Incarnation, MiB, Millis, Name,
@@ -1894,6 +1895,53 @@ fn units_are_reloaded_only_when_a_limit_changes() {
     );
 }
 
+#[test]
+fn disks_are_read_only_while_nothing_else_uses_them() {
+    let host = Host::new(HostMode::User);
+    host.define(1);
+    host.ok(host.apply(host.launch(1, 1)));
+    let archive = |kind, volumes: &[u8]| CoreRequest::Archive {
+        vm: vm(1),
+        job: ArchiveJob {
+            kind,
+            volumes: volumes.iter().map(|n| id(*n)).collect(),
+        },
+    };
+    let read = archive(ArchiveKind::Read, &[1, 101]);
+    let write = archive(ArchiveKind::Write, &[101]);
+    host.ok(host.unit(1, UnitVerb::Start));
+    assert_eq!(host.refused(read.clone()), RefusalKind::Busy);
+    host.ok(host.unit(1, UnitVerb::Kill));
+    // Twice, as if berthd had ended in the middle.
+    host.ok(read.clone());
+    assert_eq!(host.refused(write.clone()), RefusalKind::Busy);
+    let start = host.unit(1, UnitVerb::Start);
+    assert_eq!(host.refused(start.clone()), RefusalKind::Busy);
+    let remove = VolumeOp::Remove { id: id(1) };
+    assert_eq!(host.refused(remove), RefusalKind::Busy);
+    // It says nothing about whether the VM runs.
+    assert!(host.states().iter().all(|state| state.vmm.is_down()));
+    let unit = UnitKind::Backup.name(host.paths(), &vm(1));
+    host.executor.units().set(&unit, ActiveState::Inactive);
+
+    host.define(2);
+    let refused = [
+        archive(ArchiveKind::Read, &[1, 2]),
+        // What is not a disk, and what is not raw.
+        archive(ArchiveKind::Read, &[201]),
+        archive(ArchiveKind::Write, &[1]),
+    ];
+    for request in refused {
+        assert_eq!(host.refused(request), RefusalKind::Invalid);
+    }
+    let missing = archive(ArchiveKind::Read, &[77]);
+    assert_eq!(host.refused(missing), RefusalKind::Missing);
+    host.ok(write);
+    let unit = UnitKind::Restore.name(host.paths(), &vm(1));
+    host.executor.units().set(&unit, ActiveState::Failed);
+    host.ok(start);
+}
+
 /// A reload gives a unit its new limits at once, and the guest that runs has all of its memory.
 #[test]
 fn a_new_generation_takes_nothing_from_the_vm_that_runs() {
@@ -1917,7 +1965,9 @@ fn a_new_generation_takes_nothing_from_the_vm_that_runs() {
         };
         has(UnitKind::Vmm, format!("MemoryMax={memory}"))
             && has(UnitKind::Vmm, format!("TimeoutStopSec={stop}"))
-            && UnitKind::ALL.map(|kind| has(kind, format!("CPUWeight={weight}"))) == [true; 3]
+            && [UnitKind::Vmm, UnitKind::Proxy, UnitKind::Net]
+                .into_iter()
+                .all(|kind| has(kind, format!("CPUWeight={weight}")))
     };
     host.ok(launch(1, 4096, 5_000));
     host.ok(host.unit(1, UnitVerb::Start));

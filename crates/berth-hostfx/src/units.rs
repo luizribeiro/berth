@@ -2,7 +2,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
     process::Command,
-    sync::{Mutex, MutexGuard, PoisonError},
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 
 use berth_privd_proto::ActiveState;
@@ -16,16 +16,28 @@ pub enum UnitKind {
     Vmm,
     Proxy,
     Net,
+    /// Reads the disks of a VM that is down.
+    Backup,
+    /// Writes them.
+    Restore,
 }
 
 impl UnitKind {
-    pub const ALL: [Self; 3] = [Self::Vmm, Self::Proxy, Self::Net];
+    pub const ALL: [Self; 5] = [
+        Self::Vmm,
+        Self::Proxy,
+        Self::Net,
+        Self::Backup,
+        Self::Restore,
+    ];
 
     const fn stem(self) -> &'static str {
         match self {
             Self::Vmm => "vm",
             Self::Proxy => "vmm-proxy",
             Self::Net => "net",
+            Self::Backup => "backup",
+            Self::Restore => "restore",
         }
     }
 
@@ -234,9 +246,9 @@ fn parse_lists(units: &str, jobs: &str) -> Vec<RawUnit> {
 }
 
 /// Remembers units instead of running them. For tests and for hosts that run no guests.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct MemoryUnits {
-    inner: Mutex<Memory>,
+    inner: Arc<Mutex<Memory>>,
 }
 
 #[derive(Debug, Default)]

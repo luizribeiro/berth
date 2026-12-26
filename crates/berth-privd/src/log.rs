@@ -3,7 +3,9 @@
 
 use std::fmt;
 
-use berth_privd_proto::{CoreRequest, HostRequest, HostResult, StorageRequest, UnitVerb, VolumeOp};
+use berth_privd_proto::{
+    ArchiveKind, CoreRequest, HostRequest, HostResult, StorageRequest, UnitVerb, VolumeOp,
+};
 
 /// How the journal ranks a line, from the prefix that systemd understands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -96,6 +98,13 @@ fn describe_core(request: &CoreRequest) -> String {
         CoreRequest::SetMemoryLimit { limit } => {
             let limit = limit.map_or_else(|| "none".into(), |limit| limit.to_string());
             format!("set-memory-limit mib={limit}")
+        }
+        CoreRequest::Archive { vm, job } => {
+            let what = match job.kind {
+                ArchiveKind::Read => "read",
+                ArchiveKind::Write => "write",
+            };
+            format!("archive vm={vm} {what} volumes={}", job.volumes.len())
         }
     }
 }

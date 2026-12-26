@@ -1,6 +1,8 @@
 //! The only program of berth that changes its account. It reads what berth applied for a VM, opens
-//! what the VM may use, gives up every privilege, and becomes the VMM, the network or the proxy.
+//! what the VM may use, gives up every privilege, and becomes the VMM, the network, the proxy, or
+//! the program that reads and writes the disks for backups.
 
+mod archive;
 mod descriptors;
 mod files;
 mod net;
@@ -19,8 +21,10 @@ use anyhow::{Context, anyhow, bail};
 use berth_hostfx::{
     Bundle, HostError, Paths, ProcessEnv, current_launch, prepare_runtime, runtime,
 };
-use berth_privd_proto::{BundleProgram, LaunchError, RenderedLaunch};
+use berth_privd_proto::{ArchiveKind, BundleProgram, LaunchError, RenderedLaunch};
 use berth_types::VmId;
+
+const USAGE: &str = "usage: berth-launch --role vmm|net|proxy|backup|restore <vm>";
 
 /// `EX_CONFIG`: starting again would not help.
 const REFUSED: u8 = 78;
@@ -47,6 +51,7 @@ enum Role {
     Vmm,
     Net,
     Proxy,
+    Archive(ArchiveKind),
 }
 
 struct Launcher {
@@ -80,6 +85,8 @@ fn parse(args: &[OsString]) -> Option<(Role, VmId)> {
         "vmm" => Role::Vmm,
         "net" => Role::Net,
         "proxy" => Role::Proxy,
+        "backup" => Role::Archive(ArchiveKind::Read),
+        "restore" => Role::Archive(ArchiveKind::Write),
         _ => return None,
     };
     (flag == "--role").then_some((role, vm.to_str()?.parse().ok()?))
@@ -87,16 +94,19 @@ fn parse(args: &[OsString]) -> Option<(Role, VmId)> {
 
 /// Returns only without a program to become.
 fn run(args: &[OsString]) -> anyhow::Result<()> {
-    let (role, vm) =
-        parse(args).ok_or_else(|| anyhow!("usage: berth-launch --role vmm|net|proxy <vm>"))?;
+    let (role, vm) = parse(args).ok_or_else(|| anyhow!(USAGE))?;
     descriptors::close_inherited_on_exec()?;
     let paths = Paths::from_env(&ProcessEnv)?;
+    // Before anything of a launch file: a VM that is being restored may not have one yet.
+    if let Role::Archive(kind) = role {
+        return archive::run(&paths, &vm, kind);
+    }
     let launcher = Launcher::load(paths, vm)?;
     prepare_runtime(&launcher.paths, &launcher.vm)?;
     match role {
         Role::Vmm => vmm::run(&launcher),
         Role::Net => net::run(&launcher),
-        Role::Proxy => launcher.proxy(),
+        Role::Proxy | Role::Archive(_) => launcher.proxy(),
     }
 }
 
@@ -168,6 +178,8 @@ mod tests {
             ("vmm", Role::Vmm),
             ("net", Role::Net),
             ("proxy", Role::Proxy),
+            ("backup", Role::Archive(ArchiveKind::Read)),
+            ("restore", Role::Archive(ArchiveKind::Write)),
         ] {
             let parsed = parse(&args(&["--role", name, vm]));
             assert_eq!(parsed, Some((role, vm.parse().unwrap())));

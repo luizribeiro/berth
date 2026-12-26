@@ -23,6 +23,7 @@ berth-access = { path = "crates/berth-access" }
 berth-age = { path = "crates/berth-age" }
 berth-agent-proto = { path = "crates/berth-agent-proto" }
 berth-api = { path = "crates/berth-api" }
+berth-archive = { path = "crates/berth-archive" }
 berth-auth = { path = "crates/berth-auth" }
 berth-backend-ch = { path = "crates/berth-backend-ch" }
 berth-backend-fake = { path = "crates/berth-backend-fake" }
@@ -145,6 +146,7 @@ tracing = "0.1.45"
 tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
 uuid = { version = "1.30.0", default-features = false, features = ["serde"] }
 zeroize = { version = "1.9.2", features = ["derive"] }
+zstd = { version = "0.14.6", default-features = false }
 
 [profile.dev]
 debug = "line-tables-only"
@@ -167,4 +169,23 @@ opt-level = 1
 opt-level = 1
 
 [profile.dev.package.sha2]
+opt-level = 1
+
+# Everything in a backup goes through these.
+[profile.dev.package.age]
+opt-level = 1
+
+[profile.dev.package.age-core]
+opt-level = 1
+
+[profile.dev.package.chacha20poly1305]
+opt-level = 1
+
+[profile.dev.package.chacha20]
+opt-level = 1
+
+[profile.dev.package.poly1305]
+opt-level = 1
+
+[profile.dev.package.zstd-sys]
 opt-level = 1

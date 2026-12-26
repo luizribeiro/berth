@@ -13,6 +13,7 @@
         berth-node = berthBuild {
           crates = [
             "berthd"
+            "berth-archive"
             "berth-vmctl"
             "berth-launch"
             "berth-privd"

@@ -1,0 +1,38 @@
+[package]
+name = "berth-archive"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Reads the disks of a VM for a backup and writes them back, as the VM's account"
+
+[features]
+# To play it for a pretended host.
+testing = [
+  "dep:berth-host",
+  "dep:berth-hostfx",
+  "dep:berth-privd-proto",
+  "dep:tempfile",
+]
+
+[dependencies]
+anyhow.workspace = true
+berth-age.workspace = true
+berth-backup-core.workspace = true
+berth-host = { workspace = true, optional = true }
+berth-hostfx = { workspace = true, optional = true }
+berth-privd-proto = { workspace = true, optional = true }
+berth-types.workspace = true
+rustix = { workspace = true, features = ["event", "fs"] }
+sd-notify.workspace = true
+serde_json.workspace = true
+tempfile = { workspace = true, optional = true }
+zeroize.workspace = true
+zstd.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

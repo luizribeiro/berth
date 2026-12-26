@@ -230,6 +230,14 @@ impl Render<'_> {
             (UnitKind::Vmm.template(self.paths), self.vmm()?),
             (UnitKind::Proxy.template(self.paths), self.proxy()?),
             (UnitKind::Net.template(self.paths), self.net()?),
+            (
+                UnitKind::Backup.template(self.paths),
+                self.archive("backup", "Read the disks of berth VM %i for a backup")?,
+            ),
+            (
+                UnitKind::Restore.template(self.paths),
+                self.archive("restore", "Write the disks of berth VM %i from a backup")?,
+            ),
             (relay_unit(self.paths), self.relay()?),
             (daemon_unit(self.paths), self.daemon()?),
         ];
@@ -377,6 +385,42 @@ impl Render<'_> {
                  # passt locks itself into namespaces and an empty root directory.\n\
                  RestrictNamespaces=user mnt ipc uts pid\n\
                  SystemCallFilter=@system-service @mount\n"
+            );
+        }
+        Ok(text)
+    }
+
+    fn archive(&self, role: &str, about: &str) -> Result<String, HostError> {
+        let mut text = format!(
+            "[Unit]\n\
+             Description={about}\n\
+             StartLimitIntervalSec=0\n\
+             \n\
+             [Service]\n\
+             Type=notify\n\
+             ExecStart={}\n\
+             Restart=no\n\
+             TimeoutStartSec=60\n\
+             # The VMs that run come first.\n\
+             CPUWeight=20\n\
+             IOWeight=20\n",
+            self.exec("berth-launch", &format!("--role {role} %i"))?,
+        );
+        text += &self.vm_common("AF_UNIX")?;
+        text += "MemoryMax=1G\nTasksMax=64\n";
+        if self.system {
+            let pools = value(self.paths.pools().to_str())?;
+            let _ = write!(
+                text,
+                "BindReadOnlyPaths=/run/systemd/notify\n\
+                 # As for the VMM: the launcher opens the disks, and nobody else may enter.\n\
+                 BindPaths={pools}\n\
+                 {HIDDEN_ETC}\
+                 PrivateNetwork=yes\n\
+                 PrivateIPC=yes\n\
+                 PrivateDevices=yes\n\
+                 RestrictNamespaces=yes\n\
+                 SystemCallFilter=@system-service\n"
             );
         }
         Ok(text)

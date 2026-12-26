@@ -1,6 +1,7 @@
 //! The only two ways to change the host. Nothing above this crate knows which one is in use.
 
 pub mod ctl;
+mod encrypt;
 mod fake;
 mod local;
 mod looks;
@@ -16,8 +17,9 @@ use berth_hostfx::Paths;
 use berth_privd_proto::{HostMode, HostRefusal, HostRequest, HostResult};
 use berth_types::VmId;
 use tokio::net::UnixStream;
+pub use zeroize::Zeroizing;
 
-pub use fake::FakeEffects;
+pub use fake::{Archiver, FakeEffects};
 pub use privd_client::PrivdClient;
 pub use user::UserEffects;
 
@@ -26,6 +28,18 @@ pub trait HostEffects: Send + Sync {
     async fn call(&self, request: HostRequest) -> HostResult;
     /// Connects to the VM's proxy and checks that it runs as the VM's account.
     async fn connect_ctl(&self, vm: VmId) -> io::Result<UnixStream>;
+    /// Connects to the program that [`CoreRequest::Archive`] started, and checks the same.
+    ///
+    /// [`CoreRequest::Archive`]: berth_privd_proto::CoreRequest::Archive
+    async fn connect_archive(&self, vm: VmId) -> io::Result<UnixStream> {
+        let _ = vm;
+        Err(io::ErrorKind::Unsupported.into())
+    }
+    /// Runs berth-archive as berthd itself, for keys and for what berthd must not be able to read
+    /// again. Returns what it prints.
+    async fn encrypt(&self, args: &[&str], input: &[u8]) -> io::Result<Zeroizing<Vec<u8>>> {
+        encrypt::run(args, input).await
+    }
     fn paths(&self) -> &Paths;
 
     /// berthd ends. Undoes what only it needed.

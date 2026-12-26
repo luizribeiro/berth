@@ -28,6 +28,7 @@ name = "platform"
 peers = true
 crates = [
   "berth-age",
+  "berth-archive",
   "berth-backend-ch",
   "berth-backend-fake",
   "berth-backend-qemu",

@@ -18,11 +18,12 @@ pub use reply::{
     HostRefusal, HostReply, HostResult, RefusalKind, StopStep, UnitState, VolumeReply,
 };
 pub use request::{
-    AdmitImage, CoreRequest, HostRequest, MAX_SEED, PoolId, StorageRequest, UnitVerb, VolumeOp,
+    AdmitImage, ArchiveJob, ArchiveKind, CoreRequest, HostRequest, MAX_SEED, PoolId,
+    StorageRequest, UnitVerb, VolumeOp,
 };
 
 /// Of the requests and the answers. Nothing in them says what it is, so any change needs a new
 /// number, and berthd and berth-privd work together only if they have the same one. The hello, its
 /// answer and a refusal keep their form for ever: two versions could not even say what is wrong
 /// without them.
-pub const PROTO: u16 = 2;
+pub const PROTO: u16 = 3;

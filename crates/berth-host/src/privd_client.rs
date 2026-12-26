@@ -72,6 +72,10 @@ impl HostEffects for PrivdClient {
         peer::connect_ctl(&self.paths, &vm).await
     }
 
+    async fn connect_archive(&self, vm: VmId) -> io::Result<UnixStream> {
+        peer::connect_archive(&self.paths, &vm).await
+    }
+
     fn paths(&self) -> &Paths {
         &self.paths
     }

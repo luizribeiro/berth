@@ -190,6 +190,126 @@ MemoryDenyWriteExecute=yes
 RestrictNamespaces=user mnt ipc uts pid
 SystemCallFilter=@system-service @mount
 
+### berth-backup@.service
+[Unit]
+Description=Read the disks of berth VM %i for a backup
+StartLimitIntervalSec=0
+
+[Service]
+Type=notify
+ExecStart=/opt/berth/bin/berth-launch --role backup %i
+Restart=no
+TimeoutStartSec=60
+# The VMs that run come first.
+CPUWeight=20
+IOWeight=20
+Slice=berth-vms.slice
+Environment="BERTH_MODE=system"
+NoNewPrivileges=yes
+LimitCORE=0
+UMask=0077
+RestrictAddressFamilies=AF_UNIX
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ProtectProc=invisible
+ProtectClock=yes
+ProtectControlGroups=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+RestrictRealtime=yes
+LockPersonality=yes
+KeyringMode=private
+SystemCallArchitectures=native
+SystemCallErrorNumber=EPERM
+# An upgrade of the host never touches a running VM.
+X-RestartIfChanged=false
+# Of berth and of the running system, a VM sees its own directories.
+RuntimeDirectory=berth/vm/%i
+RuntimeDirectoryPreserve=yes
+# PrivateDevices leaves the /dev/shm of the host in place, where files stay.
+TemporaryFileSystem=/run:ro /var:ro /dev/shm:ro
+BindPaths=/run/berth/vm/%i
+BindReadOnlyPaths=/var/lib/berth/vm/%i /var/lib/berth/runtimes /var/lib/berth/account:/var/lib/berth/daemon
+# Whoever reaches the Nix daemon can make it run things.
+InaccessiblePaths=-/nix/var -/boot -/sys/bus -/sys/firmware -/sys/kernel
+# The launcher uses these up before it becomes the VM's account. It also creates a
+# directory with the setgid bit, so RestrictSUIDSGID cannot be set.
+CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE CAP_FOWNER CAP_FSETID CAP_SETGID CAP_SETUID CAP_SETPCAP
+MemoryMax=1G
+TasksMax=64
+BindReadOnlyPaths=/run/systemd/notify
+# As for the VMM: the launcher opens the disks, and nobody else may enter.
+BindPaths=/var/lib/berth/pools
+TemporaryFileSystem=/etc:ro
+PrivateNetwork=yes
+PrivateIPC=yes
+PrivateDevices=yes
+RestrictNamespaces=yes
+SystemCallFilter=@system-service
+
+### berth-restore@.service
+[Unit]
+Description=Write the disks of berth VM %i from a backup
+StartLimitIntervalSec=0
+
+[Service]
+Type=notify
+ExecStart=/opt/berth/bin/berth-launch --role restore %i
+Restart=no
+TimeoutStartSec=60
+# The VMs that run come first.
+CPUWeight=20
+IOWeight=20
+Slice=berth-vms.slice
+Environment="BERTH_MODE=system"
+NoNewPrivileges=yes
+LimitCORE=0
+UMask=0077
+RestrictAddressFamilies=AF_UNIX
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ProtectProc=invisible
+ProtectClock=yes
+ProtectControlGroups=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+RestrictRealtime=yes
+LockPersonality=yes
+KeyringMode=private
+SystemCallArchitectures=native
+SystemCallErrorNumber=EPERM
+# An upgrade of the host never touches a running VM.
+X-RestartIfChanged=false
+# Of berth and of the running system, a VM sees its own directories.
+RuntimeDirectory=berth/vm/%i
+RuntimeDirectoryPreserve=yes
+# PrivateDevices leaves the /dev/shm of the host in place, where files stay.
+TemporaryFileSystem=/run:ro /var:ro /dev/shm:ro
+BindPaths=/run/berth/vm/%i
+BindReadOnlyPaths=/var/lib/berth/vm/%i /var/lib/berth/runtimes /var/lib/berth/account:/var/lib/berth/daemon
+# Whoever reaches the Nix daemon can make it run things.
+InaccessiblePaths=-/nix/var -/boot -/sys/bus -/sys/firmware -/sys/kernel
+# The launcher uses these up before it becomes the VM's account. It also creates a
+# directory with the setgid bit, so RestrictSUIDSGID cannot be set.
+CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE CAP_FOWNER CAP_FSETID CAP_SETGID CAP_SETUID CAP_SETPCAP
+MemoryMax=1G
+TasksMax=64
+BindReadOnlyPaths=/run/systemd/notify
+# As for the VMM: the launcher opens the disks, and nobody else may enter.
+BindPaths=/var/lib/berth/pools
+TemporaryFileSystem=/etc:ro
+PrivateNetwork=yes
+PrivateIPC=yes
+PrivateDevices=yes
+RestrictNamespaces=yes
+SystemCallFilter=@system-service
+
 ### berth-relay.service
 [Unit]
 Description=berth relay

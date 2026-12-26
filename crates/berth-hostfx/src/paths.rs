@@ -336,6 +336,11 @@ impl Paths {
         self.generation(vm, generation).join("launch.bin")
     }
 
+    /// Which disks the program for backups gets.
+    pub fn archive_file(&self, vm: &VmId) -> PathBuf {
+        self.vm_state(vm).join("archive.bin")
+    }
+
     pub(crate) fn pools(&self) -> PathBuf {
         self.state.join("pools")
     }
@@ -401,6 +406,11 @@ impl Paths {
 
     pub fn control_socket(&self, vm: &VmId) -> PathBuf {
         self.vm_shared(vm).join("ctl.sock")
+    }
+
+    /// Of the program that reads or writes the disks for a backup.
+    pub fn archive_socket(&self, vm: &VmId) -> PathBuf {
+        self.vm_shared(vm).join("archive.sock")
     }
 }
 

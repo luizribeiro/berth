@@ -25,9 +25,13 @@ const USUAL_STOP: LaunchStop = LaunchStop {
 
 /// The bundle that `launch` runs with, whichever berth is installed now.
 pub fn runtime(paths: &Paths, launch: &RenderedLaunch) -> Result<Bundle, HostError> {
-    let path = paths.runtime_file(&launch.runtime);
+    pinned(paths, &launch.runtime)
+}
+
+pub(crate) fn pinned(paths: &Paths, runtime: &RuntimeId) -> Result<Bundle, HostError> {
+    let path = paths.runtime_file(runtime);
     let bundle = Bundle::load(&path)?;
-    if bundle.id() != launch.runtime {
+    if bundle.id() != *runtime {
         return Err(HostError::Invalid(format!("{} is damaged", path.display())));
     }
     Ok(bundle)
