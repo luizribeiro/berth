@@ -84,7 +84,9 @@ fn refuse(kind: RefusalKind, message: impl Into<String>) -> HostRefusal {
 }
 
 pub(crate) fn pools(paths: &Paths) -> Result<Vec<PoolId>, HostError> {
-    let names = files::entries::<Name>(&paths.pools())?;
+    let mut names = files::entries::<Name>(&paths.pools())?;
+    // Or which one a broken disk hides would depend on the file system.
+    names.sort();
     Ok(names.into_iter().map(PoolId).collect())
 }
 
@@ -92,7 +94,7 @@ pub(crate) fn pools(paths: &Paths) -> Result<Vec<PoolId>, HostError> {
 fn check_there(paths: &Paths, pool: &PoolId) -> Result<(), HostError> {
     let (place, id) = (paths.pool(pool), paths.pool_id(pool));
     let is_link = place.is_symlink();
-    if !is_link && !place.exists() {
+    if !is_link && !place.try_exists().context("reading", place.display())? {
         return Ok(());
     }
     let is_there = match files::read_text(&id)? {
@@ -166,40 +168,50 @@ fn write_record<T: Record>(object: &Path, record: &T) -> Result<(), HostError> {
     files::write_atomic(&record_path(object), text.as_bytes(), 0o644)
 }
 
+/// What the first pool has that has it. A disk that cannot be read, such as a broken one, does not
+/// keep the other pools from being used. What is on it is only unknown if they do not have it.
+fn search<T>(
+    paths: &Paths,
+    look: impl Fn(&PoolId) -> Result<Option<T>, HostError>,
+) -> Result<Option<T>, HostError> {
+    let mut unreadable = None;
+    for pool in pools(paths)? {
+        match look(&pool) {
+            Ok(None) => {}
+            Ok(found) => return Ok(found),
+            Err(error) => unreadable = unreadable.or(Some(error)),
+        }
+    }
+    unreadable.map_or(Ok(None), Err)
+}
+
 type Found = (PathBuf, Option<VolumeRecord>);
 
 /// Where a volume is, in whichever pool. Its record is absent if a crash cut its creation short, or
 /// if something removed it. Fails when the volume may be on a disk that is not there.
 pub fn find_volume(paths: &Paths, id: &VolumeId) -> Result<Option<Found>, HostError> {
-    let found = find_volume_now(paths, id)?;
+    let found = search(paths, |pool| volume_in(paths, pool, id))?;
     if found.is_none() {
         check_all_there(paths)?;
     }
     Ok(found)
 }
 
-fn find_volume_now(paths: &Paths, id: &VolumeId) -> Result<Option<Found>, HostError> {
-    for pool in pools(paths)? {
-        let path = paths.volume(&pool, id);
-        let record = read_record(&path)?;
-        if record.is_some() || path.symlink_metadata().is_ok() {
-            return Ok(Some((path, record)));
-        }
-    }
-    Ok(None)
+fn volume_in(paths: &Paths, pool: &PoolId, id: &VolumeId) -> Result<Option<Found>, HostError> {
+    let path = paths.volume(pool, id);
+    let record = read_record(&path)?;
+    let is_there = record.is_some() || path.symlink_metadata().is_ok();
+    Ok(is_there.then_some((path, record)))
 }
 
 pub fn find_image(
     paths: &Paths,
     digest: &Sha256,
 ) -> Result<Option<(PathBuf, ImageRecord)>, HostError> {
-    for pool in pools(paths)? {
-        let path = paths.image(&pool, digest);
-        if let Some(record) = read_record(&path)? {
-            return Ok(Some((path, record)));
-        }
-    }
-    Ok(None)
+    search(paths, |pool| {
+        let path = paths.image(pool, digest);
+        Ok(read_record(&path)?.map(|record| (path, record)))
+    })
 }
 
 struct Recorded {
@@ -208,18 +220,15 @@ struct Recorded {
     record: Result<VolumeRecord, HostError>,
 }
 
-/// Every volume that has a record, of the disks that are there. One that cannot be read says nothing
-/// about the others.
-fn volume_records(paths: &Paths) -> Result<Vec<Recorded>, HostError> {
-    let mut found = Vec::new();
-    for pool in pools(paths)? {
-        for id in files::entries::<VolumeId>(&paths.volumes(&pool))? {
-            let path = paths.volume(&pool, &id);
-            let record = read_record::<VolumeRecord>(&path).transpose();
-            found.extend(record.map(|record| Recorded { id, path, record }));
-        }
-    }
-    Ok(found)
+/// Every volume of the pool that has a record. One that cannot be read says nothing about the others.
+fn volumes_in(paths: &Paths, pool: &PoolId) -> Result<Vec<Recorded>, HostError> {
+    let ids = files::entries::<VolumeId>(&paths.volumes(pool))?.into_iter();
+    let volumes = ids.filter_map(|id| {
+        let path = paths.volume(pool, &id);
+        let record = read_record::<VolumeRecord>(&path).transpose()?;
+        Some(Recorded { id, path, record })
+    });
+    Ok(volumes.collect())
 }
 
 /// Every volume and image that a launch names must exist, belong to that VM, and be what the
@@ -602,8 +611,12 @@ impl<U: UnitManager> Executor<U> {
             None => me(),
         };
         let path = self.paths().volume(pool, id);
-        // One disk that is not there does not keep the other pools from being used.
-        match find_volume_now(self.paths(), id)? {
+        let mut existing = volume_in(self.paths(), pool, id)?;
+        if existing.is_none() {
+            // One disk that is not there or is broken does not keep the other pools from being used.
+            existing = find_volume(self.paths(), id).unwrap_or_default();
+        }
+        match existing {
             Some((_, Some(existing))) if existing != record => {
                 return Err(refuse(
                     RefusalKind::Exists,
@@ -691,9 +704,8 @@ impl<U: UnitManager> Executor<U> {
     fn copy(&self, from: &VolumeId, id: &VolumeId, vm: VmId, pool: &PoolId) -> HostResult {
         // Whoever repeats the request does not know that it was done. Since then the source may have
         // been used again, or removed.
-        if let Some((path, Some(done))) = find_volume_now(self.paths(), id)?
+        if let Some((path, Some(done))) = volume_in(self.paths(), pool, id)?
             && done.vm == Some(vm)
-            && path == self.paths().volume(pool, id)
         {
             return created(&path);
         }
@@ -814,12 +826,16 @@ impl<U: UnitManager> Executor<U> {
                 && (owner.zip(metadata.ok()))
                     .is_some_and(|(owner, metadata)| self.ownership.is_owner(owner, &metadata))
         };
-        let volumes = volume_records(self.paths())?;
-        let volume = volumes.iter().find(|volume| match &volume.record {
+        let is_its = |volume: &Recorded| match &volume.record {
             Ok(record) => record.vm == Some(*vm),
             Err(_) => is_owner(&volume.path),
-        });
-        Ok(volume.map(|volume| volume.id))
+        };
+        // No other VM gets this account before all disks can be read again.
+        let mut volumes = pools(self.paths())?
+            .into_iter()
+            .filter_map(|pool| volumes_in(self.paths(), &pool).ok())
+            .flatten();
+        Ok(volumes.find(is_its).map(|volume| volume.id))
     }
 
     fn admit_image(&self, image: &AdmitImage) -> HostResult {
@@ -889,16 +905,19 @@ impl<U: UnitManager> Executor<U> {
             return Err(refuse(RefusalKind::Missing, format!("no image {digest}")));
         }
         check_all_there(paths)?;
-        for Recorded { id, record, .. } in volume_records(paths)? {
-            let record = record.map_err(|error| {
-                let reason = format!("nobody knows whether volume {id} needs the image: {error}");
-                refuse(RefusalKind::Busy, reason)
-            })?;
-            if matches!(record.format, VolumeFormat::Overlay { base, .. } if base == *digest) {
-                return Err(refuse(
-                    RefusalKind::Busy,
-                    format!("volume {id} is based on image {digest}"),
-                ));
+        for pool in pools(paths)? {
+            for Recorded { id, record, .. } in volumes_in(paths, &pool)? {
+                let record = record.map_err(|error| {
+                    let reason =
+                        format!("nobody knows whether volume {id} needs the image: {error}");
+                    refuse(RefusalKind::Busy, reason)
+                })?;
+                if matches!(record.format, VolumeFormat::Overlay { base, .. } if base == *digest) {
+                    return Err(refuse(
+                        RefusalKind::Busy,
+                        format!("volume {id} is based on image {digest}"),
+                    ));
+                }
             }
         }
         files::remove_file(&record_path(&path))?;

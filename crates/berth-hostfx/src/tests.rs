@@ -1225,6 +1225,70 @@ fn a_pool_whose_disk_is_not_mounted_is_not_empty() {
     assert_eq!(host.ok(allocate), HostReply::Uid(900_001));
 }
 
+/// A disk may also answer with errors, and so may the server of a network file system.
+#[test]
+fn a_broken_disk_keeps_no_other_pool_from_being_used() {
+    // All of it, or only some of its blocks.
+    for part in ["", "volumes"] {
+        without_a_part_of_two_disks(part);
+    }
+}
+
+fn without_a_part_of_two_disks(part: &str) {
+    let mut host = Host::new(HostMode::System);
+    host.executor.ownership.vm_uids = 900_000..=900_003;
+    let srv = host.root.path().join("srv");
+    std::fs::create_dir(&srv).unwrap();
+    std::fs::set_permissions(&srv, std::fs::Permissions::from_mode(0o755)).unwrap();
+    // One is searched before the pool "default", and one after it.
+    let broken = ["attic", "shed"].map(|name| PoolId(name.parse().unwrap()));
+    for pool in &broken {
+        host.ok(StorageRequest::PutPool {
+            pool: pool.clone(),
+            path: Some(srv.join(pool.0.as_str()).display().to_string()),
+        });
+    }
+    host.define(1);
+    let blank = |n, owner, pool: &PoolId| VolumeOp::CreateBlank {
+        id: id(n),
+        vm: Some(vm(owner)),
+        pool: pool.clone(),
+        size: GiB(1),
+    };
+    host.ok(blank(40, 1, &broken[0]));
+
+    for pool in &broken {
+        let place = srv.join(pool.0.as_str()).join(part);
+        let place = place.components().as_path();
+        std::fs::remove_dir_all(place).unwrap();
+        // Every access fails, as it does with an I/O error.
+        symlink(place, place).unwrap();
+    }
+    host.ok(host.apply(host.launch(1, 1)));
+    host.ok(host.unit(1, UnitVerb::Start));
+    // What the launcher does at each start.
+    assert!(crate::find_volume(host.paths(), &id(1)).unwrap().is_some());
+    assert!(crate::find_image(host.paths(), &base()).unwrap().is_some());
+    host.ok(CoreRequest::AllocateUid { vm: vm(2) });
+    host.ok(blank(41, 2, &pool()));
+    host.call(VolumeOp::Remove { id: id(41) }).unwrap();
+    host.ok(CoreRequest::Forget { vm: vm(2) });
+
+    // What may be on it is not gone.
+    let remove = HostRequest::from(VolumeOp::Remove { id: id(40) });
+    assert_eq!(host.refused(remove.clone()), RefusalKind::Io);
+    let image = StorageRequest::RemoveImage {
+        pool: pool(),
+        digest: base(),
+    };
+    assert_eq!(host.refused(image), RefusalKind::Io);
+    for n in 3..5 {
+        host.ok(CoreRequest::AllocateUid { vm: vm(n) });
+    }
+    let used_before = CoreRequest::AllocateUid { vm: vm(5) };
+    assert_eq!(host.refused(used_before), RefusalKind::Io);
+}
+
 /// It cannot be given another path, so an administrator mounts a disk in its place.
 #[test]
 fn the_default_pool_does_not_begin_anew_without_its_disk() {

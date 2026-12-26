@@ -13,7 +13,7 @@ use std::{
     sync::Arc,
 };
 
-use berth_privd_proto::{HostMode, HostRefusal, RefusalKind};
+use berth_privd_proto::{HostMode, HostRefusal, PoolId, RefusalKind};
 use berth_types::{VmId, VolumeId};
 use rustix::{
     fs::{CWD, Gid, Uid},
@@ -282,22 +282,15 @@ pub(crate) fn allocate(
 
 /// A number is taken while a VM or any volume carries it, so a new VM never finds itself the owner
 /// of an old one's disk. None is given a second time before all were used, because a volume may be on
-/// a disk that is not there now.
+/// a disk that is not there now or is broken.
 fn free_uid(paths: &Paths, ownership: &Ownership) -> Result<Option<u32>, HostError> {
     let mut taken = BTreeSet::new();
     for vm in files::entries::<VmId>(&paths.vms())? {
         taken.extend(vm_uid(paths, &vm)?);
     }
+    let mut is_known = Ok(());
     for pool in storage::pools(paths)? {
-        for volume in files::entries::<VolumeId>(&paths.volumes(&pool))? {
-            let path = paths.volume(&pool, &volume);
-            match path.symlink_metadata() {
-                Ok(metadata) => drop(taken.insert(ownership.owners.get(&metadata).uid)),
-                // The other half of berth-privd may have removed it just now.
-                Err(error) if error.kind() == ErrorKind::NotFound => {}
-                Err(error) => return Err(error).context("reading", path.display()),
-            }
-        }
+        is_known = is_known.and(add_owners(paths, ownership, &pool, &mut taken));
     }
     let used = used_ids(paths)?;
     let is_free =
@@ -308,7 +301,26 @@ fn free_uid(paths: &Paths, ownership: &Ownership) -> Result<Option<u32>, HostErr
         return Ok(Some(uid));
     }
     storage::check_all_there(paths)?;
+    is_known?;
     Ok(uids.find(is_free))
+}
+
+fn add_owners(
+    paths: &Paths,
+    ownership: &Ownership,
+    pool: &PoolId,
+    taken: &mut BTreeSet<u32>,
+) -> Result<(), HostError> {
+    for volume in files::entries::<VolumeId>(&paths.volumes(pool))? {
+        let path = paths.volume(pool, &volume);
+        match path.symlink_metadata() {
+            Ok(metadata) => drop(taken.insert(ownership.owners.get(&metadata).uid)),
+            // The other half of berth-privd may have removed it just now.
+            Err(error) if error.kind() == ErrorKind::NotFound => {}
+            Err(error) => return Err(error).context("reading", path.display()),
+        }
+    }
+    Ok(())
 }
 
 /// Fails when somebody else could be the account of a VM. The host may have got a user since the VM
