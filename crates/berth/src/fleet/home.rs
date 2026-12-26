@@ -335,7 +335,7 @@ fn describe(op: &RosterOp) -> String {
         RosterOp::RevokeKey { id } => format!("revoke {id}"),
         RosterOp::RevokeInvite { id } => format!("revoke the invite {id}"),
         RosterOp::SetNode { name, .. } => format!("change the node {name}"),
-        RosterOp::SetRelay(relay) => format!("set the relay {}", relay.name),
+        RosterOp::SetRelay { relay, .. } => format!("set the relay {}", relay.name),
         RosterOp::DropRelay { name } => format!("remove the relay {name}"),
         RosterOp::PutPolicy(object) => format!("set the {} {}", object.kind, object.name),
         RosterOp::DeletePolicy { kind, name } => format!("delete the {kind} {name}"),

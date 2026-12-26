@@ -20,40 +20,21 @@ use crate::{
     errors::internal,
     genesis::host_facts,
     history::Written,
-    membership::{Draft, origin},
+    membership::origin,
     peers::Seen,
-    records::{ManagerRecord, ONLY, SettingsRecord, forget},
+    records::{ONLY, SettingsRecord},
     replica::Live,
     routing::FANOUT,
 };
 
-fn node_key(node: &NodeId) -> String {
-    format!("node/{node}")
-}
-
-fn relay_key(relay: &Name) -> String {
-    format!("relay/{relay}")
-}
-
 fn missing(what: &str, name: &dyn std::fmt::Display) -> Problem {
     Problem::new(ProblemCode::NotFound, format!("there is no {what} {name}"))
-}
-
-/// What is written next to a change of an object that the chain has no manager for.
-fn keep_manager(draft: &mut Draft, object: String, manager: Option<Name>) {
-    draft.also = Some(Box::new(move |tx| match manager {
-        Some(manager) => tx
-            .put(&ManagerRecord { object, manager }, Expect::Any)
-            .map(drop),
-        None => forget::<ManagerRecord>(tx, &object),
-    }));
 }
 
 struct Identity {
     id: String,
     name: Name,
     labels: Labels,
-    managed_by: Option<Name>,
 }
 
 fn metadata(identity: Identity, written: Option<&Written>) -> Metadata {
@@ -65,24 +46,18 @@ fn metadata(identity: Identity, written: Option<&Written>) -> Metadata {
         labels: identity.labels,
         generation: written.map(Written::generation).unwrap_or_default(),
         resource_version: written.map(Written::version).unwrap_or_default(),
-        managed_by: identity.managed_by,
+        managed_by: written.and_then(|written| written.managed_by.clone()),
         created_at: written.map(|written| written.created).unwrap_or_default(),
         owner: None,
         partial: false,
     }
 }
 
-fn node_object(
-    record: &NodeRecord,
-    written: Option<&Written>,
-    managed_by: Option<Name>,
-    status: NodeStatus,
-) -> Node {
+fn node_object(record: &NodeRecord, written: Option<&Written>, status: NodeStatus) -> Node {
     let identity = Identity {
         id: record.id.to_string(),
         name: record.name.clone(),
         labels: record.labels.clone(),
-        managed_by,
     };
     Resource {
         kind: Kind::Node,
@@ -95,17 +70,11 @@ fn node_object(
     }
 }
 
-fn relay_object(
-    roster: &Roster,
-    record: &RelayRecord,
-    written: Option<&Written>,
-    managed_by: Option<Name>,
-) -> Relay {
+fn relay_object(roster: &Roster, record: &RelayRecord, written: Option<&Written>) -> Relay {
     let identity = Identity {
         id: record.name.to_string(),
         name: record.name.clone(),
         labels: Labels::default(),
-        managed_by,
     };
     let node = record.node.and_then(|node| roster.node(&node));
     Resource {
@@ -147,14 +116,6 @@ impl FleetNode {
         known
             .map(|known| known.id)
             .ok_or_else(|| missing("node", node))
-    }
-
-    async fn manager(&self, key: String) -> Result<Option<Name>, Problem> {
-        let row = self
-            .deps
-            .store
-            .read(move |tx| tx.get::<ManagerRecord>(&key));
-        Ok(row.await?.map(|row| row.record.manager))
     }
 
     async fn own_status(&self, live: &Live) -> Result<NodeStatus, Problem> {
@@ -235,9 +196,8 @@ impl FleetNode {
         record: &NodeRecord,
         status: NodeStatus,
     ) -> Result<Node, Problem> {
-        let manager = self.manager(node_key(&record.id)).await?;
         let written = live.history().nodes.get(&record.id);
-        Ok(node_object(record, written, manager, status))
+        Ok(node_object(record, written, status))
     }
 
     pub(crate) async fn list_nodes(&self, local: bool) -> Result<Vec<Node>, Problem> {
@@ -292,17 +252,16 @@ impl FleetNode {
         options: WriteOptions,
     ) -> Result<Applied<Node>, Problem> {
         let node = permit.node_id()?;
-        let _writing = self.writing.lock().await;
-        let managed_by = self.manager(node_key(&node)).await?;
         let origin = origin(self.deps.node.id, permit, options.proof.as_ref())?;
         let asker = permit.principal().cloned();
         let dry_run = options.dry_run;
-        let written = self.at_home(move |this, live, draft| {
+        let written = self.at_home(move |this, live, chain| {
             let before = live.roster.node(&node);
             let before = before.ok_or_else(|| missing("node", &node))?.clone();
-            let version = live.history().nodes.get(&node).map(Written::version);
-            options.check_version(version.as_deref())?;
-            let manager = options.manager_after(Some(managed_by.as_ref()))?;
+            let written = live.history().nodes.get(&node);
+            options.check_version(written.map(Written::version).as_deref())?;
+            let managed_by = written.and_then(|written| written.managed_by.as_ref());
+            let manager = options.manager_after(Some(managed_by))?;
             let mut after = before.clone();
             if !options.release {
                 after.labels = put.labels;
@@ -314,20 +273,13 @@ impl FleetNode {
                 let auth = live.roster.auth(this.deps.node.id, now);
                 let asker = asker.ok_or_else(|| internal("nobody asks for this change"))?;
                 check_node_change(&auth, &asker, &before.facts(), &after.facts())?;
-                let op = RosterOp::SetNode {
-                    node,
-                    name: after.name.clone(),
-                    labels: after.labels.clone(),
-                    pools: after.pools.clone(),
-                    explicit_only: after.explicit_only,
-                };
-                this.sign_change(&mut draft.chain, op, origin)?;
             }
-            let changed = after != before || manager != managed_by;
+            let changed = after != before || manager.as_ref() != managed_by;
+            if changed {
+                this.sign_change(chain, set_node(&after, manager.clone()), origin)?;
+            }
             if dry_run {
-                draft.chain = live.chain.clone();
-            } else if manager != managed_by {
-                keep_manager(draft, node_key(&node), manager.clone());
+                *chain = live.chain.clone();
             }
             Ok((changed, after, manager))
         });
@@ -349,23 +301,20 @@ impl FleetNode {
         options: WriteOptions,
     ) -> Result<(), Problem> {
         let node = permit.node_id()?;
-        let _writing = self.writing.lock().await;
-        let managed_by = self.manager(node_key(&node)).await?;
         let origin = origin(self.deps.node.id, permit, options.proof.as_ref())?;
-        let removed = self.at_home(move |this, live, draft| {
-            if live.roster.node(&node).is_none() {
-                return Err(missing("node", &node));
-            }
-            let version = live.history().nodes.get(&node).map(Written::version);
-            options.check_version(version.as_deref())?;
-            let manager = options.manager_after(Some(managed_by.as_ref()))?;
-            if !options.release {
-                this.sign_change(&mut draft.chain, RosterOp::RemoveNode { node }, origin)?;
-            }
+        let removed = self.at_home(move |this, live, chain| {
+            let record = live.roster.node(&node);
+            let record = record.ok_or_else(|| missing("node", &node))?;
+            let written = live.history().nodes.get(&node);
+            options.check_version(written.map(Written::version).as_deref())?;
+            let managed_by = written.map(|written| written.managed_by.as_ref());
+            let op = match options.manager_after(managed_by)? {
+                _ if !options.release => RosterOp::RemoveNode { node },
+                manager => set_node(record, manager),
+            };
+            this.sign_change(chain, op, origin)?;
             if options.dry_run {
-                draft.chain = live.chain.clone();
-            } else {
-                keep_manager(draft, node_key(&node), manager.filter(|_| options.release));
+                *chain = live.chain.clone();
             }
             Ok(())
         });
@@ -472,9 +421,8 @@ impl FleetNode {
     }
 
     async fn view_relay(&self, live: &Live, record: &RelayRecord) -> Result<Relay, Problem> {
-        let manager = self.manager(relay_key(&record.name)).await?;
         let written = live.history().relays.get(&record.name);
-        Ok(relay_object(&live.roster, record, written, manager))
+        Ok(relay_object(&live.roster, record, written))
     }
 
     pub(crate) async fn list_relays(&self) -> Result<Vec<Relay>, Problem> {
@@ -503,14 +451,13 @@ impl FleetNode {
             return Err(Problem::new(ProblemCode::Unprocessable, detail));
         }
         let name = permit.relay_name()?.clone();
-        let _writing = self.writing.lock().await;
-        let managed_by = self.manager(relay_key(&name)).await?;
         let origin = origin(self.deps.node.id, permit, options.proof.as_ref())?;
-        let written = self.at_home(move |this, live, draft| {
+        let written = self.at_home(move |this, live, chain| {
             let before = relay_named(&live.roster, &name);
             let history = live.history().relays.get(&name);
             options.check_version(history.map(Written::version).as_deref())?;
-            let manager = options.manager_after(before.map(|_| managed_by.as_ref()))?;
+            let managed_by = history.and_then(|written| written.managed_by.as_ref());
+            let manager = options.manager_after(before.map(|_| managed_by))?;
             let spec = put.spec;
             let node = match &spec.node {
                 Some(node) => {
@@ -529,20 +476,20 @@ impl FleetNode {
                     disabled: spec.disabled,
                 },
             };
-            let is_new = before != Some(&after);
-            if is_new {
-                this.sign_change(&mut draft.chain, RosterOp::SetRelay(after.clone()), origin)?;
+            let changed = before != Some(&after) || manager.as_ref() != managed_by;
+            let mut planned = relay_object(&live.roster, &after, history);
+            planned.metadata.managed_by.clone_from(&manager);
+            if changed {
+                let op = RosterOp::SetRelay {
+                    relay: after,
+                    managed_by: manager,
+                };
+                this.sign_change(chain, op, origin)?;
             }
-            let changed = is_new || manager != managed_by;
             if options.dry_run {
-                draft.chain = live.chain.clone();
-            } else if manager != managed_by {
-                keep_manager(draft, relay_key(&name), manager.clone());
+                *chain = live.chain.clone();
             }
-            Ok((
-                changed,
-                relay_object(&live.roster, &after, history, manager),
-            ))
+            Ok((changed, planned))
         });
         let (changed, planned) = written.await?;
         let object = match self.show_relay(&planned.metadata.name).await {
@@ -558,28 +505,35 @@ impl FleetNode {
         options: WriteOptions,
     ) -> Result<(), Problem> {
         let name = permit.relay_name()?.clone();
-        let _writing = self.writing.lock().await;
-        let managed_by = self.manager(relay_key(&name)).await?;
         let origin = origin(self.deps.node.id, permit, options.proof.as_ref())?;
-        let dropped = self.at_home(move |this, live, draft| {
-            if relay_named(&live.roster, &name).is_none() {
-                return Err(missing("relay", &name));
-            }
-            let version = live.history().relays.get(&name).map(Written::version);
-            options.check_version(version.as_deref())?;
-            let manager = options.manager_after(Some(managed_by.as_ref()))?;
-            if !options.release {
-                let op = RosterOp::DropRelay { name: name.clone() };
-                this.sign_change(&mut draft.chain, op, origin)?;
-            }
+        let dropped = self.at_home(move |this, live, chain| {
+            let relay = relay_named(&live.roster, &name);
+            let relay = relay.ok_or_else(|| missing("relay", &name))?.clone();
+            let written = live.history().relays.get(&name);
+            options.check_version(written.map(Written::version).as_deref())?;
+            let managed_by = written.map(|written| written.managed_by.as_ref());
+            let op = match options.manager_after(managed_by)? {
+                _ if !options.release => RosterOp::DropRelay { name },
+                managed_by => RosterOp::SetRelay { relay, managed_by },
+            };
+            this.sign_change(chain, op, origin)?;
             if options.dry_run {
-                draft.chain = live.chain.clone();
-            } else {
-                keep_manager(draft, relay_key(&name), manager.filter(|_| options.release));
+                *chain = live.chain.clone();
             }
             Ok(())
         });
         dropped.await
+    }
+}
+
+fn set_node(record: &NodeRecord, managed_by: Option<Name>) -> RosterOp {
+    RosterOp::SetNode {
+        node: record.id,
+        name: record.name.clone(),
+        labels: record.labels.clone(),
+        pools: record.pools.clone(),
+        explicit_only: record.explicit_only,
+        managed_by,
     }
 }
 

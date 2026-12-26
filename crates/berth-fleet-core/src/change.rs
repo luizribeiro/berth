@@ -48,7 +48,7 @@ pub struct Change {
 }
 
 impl SignedPayload for Change {
-    const DOMAIN: &'static str = "berth/change/v2";
+    const DOMAIN: &'static str = "berth/change/v3";
     const MAX_LEN: usize = 256 << 10;
 }
 
@@ -122,8 +122,12 @@ pub enum RosterOp {
         labels: Labels,
         pools: BTreeSet<Name>,
         explicit_only: bool,
+        managed_by: Option<Name>,
     },
-    SetRelay(RelayRecord),
+    SetRelay {
+        relay: RelayRecord,
+        managed_by: Option<Name>,
+    },
     DropRelay {
         name: Name,
     },

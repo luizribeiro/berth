@@ -147,17 +147,6 @@ pub struct RelayLogRecord {
 
 record!(RelayLogRecord, "relayLog", |_record| ONLY.to_owned());
 
-/// Who manages a node or a relay. The chain has no place for it, so only the home node knows it.
-#[derive(Serialize, Deserialize)]
-pub struct ManagerRecord {
-    pub object: String,
-    pub manager: Name,
-}
-
-record!(ManagerRecord, "rosterManager", |record| record
-    .object
-    .clone());
-
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BindingRecord(pub ManagedBinding);
 

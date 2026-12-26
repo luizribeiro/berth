@@ -185,7 +185,6 @@ impl FleetNode {
             Ok(Next {
                 chain,
                 outdated,
-                also: None,
                 reply: refused,
             })
         };

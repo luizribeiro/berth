@@ -1010,6 +1010,7 @@ async fn a_hostile_member_gets_nothing_that_is_not_its_own() {
             labels: Labels::default(),
             pools: [name("trusted")].into(),
             explicit_only: false,
+            managed_by: None,
         },
         RosterOp::TransferHome { node: hostile.id },
         RosterOp::RemoveNode { node: victim },

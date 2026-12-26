@@ -74,6 +74,7 @@ async fn it_is_not_the_home() {
             labels: Default::default(),
             pools: [name("trusted")].into(),
             explicit_only: false,
+            managed_by: None,
         },
         RosterOp::TransferHome { node: hostile.id() },
         RosterOp::RemoveNode {

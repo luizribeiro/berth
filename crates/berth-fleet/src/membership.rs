@@ -28,19 +28,13 @@ use crate::{
     FleetNode,
     errors::{internal, roster_problem},
     records::InviteRecord,
-    replica::{Also, Live, Next},
+    replica::{Live, Next},
     sync::{head, is_outdated, page, report},
 };
 
 const HOME_REPLY: Duration = Duration::from_secs(10);
 /// More addresses than this only make a node slower to reach.
 const MAX_ADDRESSES: usize = 8;
-
-/// A change that is not stored yet.
-pub(crate) struct Draft {
-    pub chain: ChainStore,
-    pub also: Option<Also>,
-}
 
 /// The first administrator of a fleet.
 #[derive(Clone)]
@@ -174,21 +168,17 @@ impl FleetNode {
     /// Changes the chain as its home node. Nothing is stored if `change` fails.
     pub(crate) async fn at_home<T: Send + 'static>(
         self: &Arc<Self>,
-        change: impl FnOnce(&Self, &Live, &mut Draft) -> Result<T, Problem> + Send + 'static,
+        change: impl FnOnce(&Self, &Live, &mut ChainStore) -> Result<T, Problem> + Send + 'static,
     ) -> Result<T, Problem> {
         let this = self.clone();
         let next = move |live: &Live| {
             this.check_home(live)?;
-            let mut draft = Draft {
-                chain: live.chain.clone(),
-                also: None,
-            };
-            this.record_removals(&mut draft.chain)?;
-            let reply = change(&this, live, &mut draft)?;
+            let mut chain = live.chain.clone();
+            this.record_removals(&mut chain)?;
+            let reply = change(&this, live, &mut chain)?;
             Ok(Next {
-                chain: draft.chain,
+                chain,
                 outdated: live.outdated,
-                also: draft.also,
                 reply,
             })
         };
@@ -233,22 +223,22 @@ impl FleetNode {
         }
         check_devices(&owners)?;
         let (this, wanted) = (self.clone(), owners.clone());
-        let claimed = self.at_home(move |node, live, draft| {
+        let claimed = self.at_home(move |node, live, chain| {
             if node.is_claimed(&live.roster) {
                 return this.check_owners(&wanted);
             }
             for owner in wanted {
-                for op in owner.ops(draft.chain.roster())? {
-                    node.sign_change(&mut draft.chain, op, origin.clone())?;
+                for op in owner.ops(chain.roster())? {
+                    node.sign_change(chain, op, origin.clone())?;
                 }
-                for op in owner.keys(draft.chain.roster())? {
-                    node.sign_change(&mut draft.chain, op, origin.clone())?;
+                for op in owner.keys(chain.roster())? {
+                    node.sign_change(chain, op, origin.clone())?;
                 }
             }
             let own = RosterOp::RemoveAuthority {
                 key: node.deps.node.signer.public(),
             };
-            node.sign_change(&mut draft.chain, own, origin)
+            node.sign_change(chain, own, origin)
         });
         claimed.await
     }
@@ -279,7 +269,6 @@ impl FleetNode {
                     Ok(Next {
                         chain,
                         outdated: live.outdated,
-                        also: None,
                         reply,
                     })
                 };
@@ -338,7 +327,6 @@ impl FleetNode {
             Ok(Next {
                 chain,
                 outdated,
-                also: None,
                 reply,
             })
         };
@@ -447,11 +435,11 @@ impl FleetNode {
         id: InviteId,
         origin: Origin,
     ) -> Result<(), Problem> {
-        let revoked = self.at_home(move |node, live, draft| {
+        let revoked = self.at_home(move |node, live, chain| {
             if live.roster.invite_is_spent(&id) && live.roster.joined_with(&id).is_none() {
                 return Ok(());
             }
-            node.sign_change(&mut draft.chain, RosterOp::RevokeInvite { id }, origin)
+            node.sign_change(chain, RosterOp::RevokeInvite { id }, origin)
         });
         revoked.await.map_err(|problem| match problem.code {
             ProblemCode::Forbidden => Problem::new(ProblemCode::Conflict, problem.detail)
@@ -470,7 +458,7 @@ impl FleetNode {
             accept,
             addrs,
         } = request;
-        let admitted = self.at_home(move |node, live, draft| {
+        let admitted = self.at_home(move |node, live, chain| {
             let now = node.deps.clock.now();
             let usable = live.roster.usable_invite(&invite, now);
             let (grant, joined) = usable.map_err(roster_problem)?;
@@ -488,14 +476,14 @@ impl FleetNode {
             };
             let evidence = KeyEvidence::Invite { invite, accept };
             let op = welcome(grant.kind, accepted, evidence, addrs, now)?;
-            let added = node.sign_change(&mut draft.chain, op, Origin::Authority);
+            let added = node.sign_change(chain, op, Origin::Authority);
             added.map_err(|problem| match problem.code {
                 ProblemCode::AlreadyExists => problem.with_hint(format!(
                     "use the same invite with `{option}` and another name"
                 )),
                 _ => problem,
             })?;
-            Ok(everything(&draft.chain))
+            Ok(everything(chain))
         });
         admitted.await
     }

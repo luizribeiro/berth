@@ -51,7 +51,11 @@ fn page(relays: u8) -> RosterPage {
                 node: None,
                 disabled: false,
             };
-            let change = roster.next(RosterOp::SetRelay(relay), UnixMillis(0), Origin::Authority);
+            let op = RosterOp::SetRelay {
+                relay,
+                managed_by: None,
+            };
+            let change = roster.next(op, UnixMillis(0), Origin::Authority);
             let change = Signed::sign(&change, &key).unwrap();
             roster.apply(&change).unwrap();
             change

@@ -175,9 +175,16 @@ fn changes() {
             labels: labels(),
             pools: [name("rack")].into(),
             explicit_only: true,
+            managed_by: Some(name("rack")),
         },
-        RosterOp::SetRelay(relay(&["192.0.2.1", "2001:db8::1"], Some(ATTIC))),
-        RosterOp::SetRelay(relay(&[], None)),
+        RosterOp::SetRelay {
+            relay: relay(&["192.0.2.1", "2001:db8::1"], Some(ATTIC)),
+            managed_by: Some(name("rack")),
+        },
+        RosterOp::SetRelay {
+            relay: relay(&[], None),
+            managed_by: None,
+        },
         RosterOp::DropRelay {
             name: name("relay"),
         },

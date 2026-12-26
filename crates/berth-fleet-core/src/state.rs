@@ -229,7 +229,7 @@ impl State {
             RosterOp::AddNode { .. }
             | RosterOp::AddKey { .. }
             | RosterOp::SetNode { .. }
-            | RosterOp::SetRelay(_)
+            | RosterOp::SetRelay { .. }
             | RosterOp::DropRelay { .. }
             | RosterOp::PutPolicy(_)
             | RosterOp::DeletePolicy { .. }
@@ -299,6 +299,7 @@ impl State {
                 labels,
                 pools,
                 explicit_only,
+                managed_by: _,
             } => {
                 let taken = self
                     .nodes
@@ -317,7 +318,7 @@ impl State {
                 }
                 self.facts.insert(node, record.facts());
             }
-            RosterOp::SetRelay(relay) => {
+            RosterOp::SetRelay { relay, .. } => {
                 if let Some(node) = relay.node.filter(|node| !self.nodes.contains_key(node)) {
                     return Err(unknown(&node));
                 }
@@ -851,6 +852,13 @@ mod tests {
         },
     };
 
+    fn set_relay(relay: RelayRecord) -> RosterOp {
+        RosterOp::SetRelay {
+            relay,
+            managed_by: None,
+        }
+    }
+
     fn device_id(n: u8) -> SignerId {
         SignerId::Device(DeviceId::from_digest(&public(n).digest()))
     }
@@ -1055,11 +1063,12 @@ mod tests {
                     labels: Labels::default(),
                     pools: BTreeSet::new(),
                     explicit_only: true,
+                    managed_by: None,
                 },
                 false,
                 true,
             ),
-            (RosterOp::SetRelay(relay), false, true),
+            (set_relay(relay), false, true),
             (
                 RosterOp::DropRelay {
                     name: name("relay"),
@@ -1211,6 +1220,7 @@ mod tests {
             labels: Labels::default(),
             pools: BTreeSet::new(),
             explicit_only: false,
+            managed_by: None,
         };
         let result = lab.clone().try_push(HOME, rename);
         assert_eq!(result, Err(RosterError::Exists("cellar".into())));
@@ -1699,7 +1709,7 @@ mod tests {
             RosterOp::DropRelay {
                 name: name("relay"),
             },
-            RosterOp::SetRelay(RelayRecord {
+            set_relay(RelayRecord {
                 name: name("relay"),
                 url: "https://relay.example".into(),
                 host_hints: Vec::new(),
@@ -1759,6 +1769,7 @@ mod tests {
             labels: Labels::default(),
             pools: BTreeSet::new(),
             explicit_only: true,
+            managed_by: None,
         };
         lab.push(HOME, rename);
         let relay = RelayRecord {
@@ -1768,7 +1779,7 @@ mod tests {
             node: Some(node(ATTIC)),
             disabled: false,
         };
-        lab.push(HOME, RosterOp::SetRelay(relay));
+        lab.push(HOME, set_relay(relay));
         let roster = lab.roster();
         let facts = &roster.facts()[&node(ATTIC)];
         assert_eq!((facts.name.as_str(), facts.explicit_only), ("loft", true));
@@ -1908,6 +1919,7 @@ mod tests {
             labels: Labels::default(),
             pools: BTreeSet::new(),
             explicit_only: false,
+            managed_by: None,
         };
         let binding = lab.binding(ROOT, &device);
         for gives in [a_role(), set_node, add_key(&device, binding)] {

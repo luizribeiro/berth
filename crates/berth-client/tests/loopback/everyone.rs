@@ -45,13 +45,16 @@ fn change(chain: &ChainStore, op: RosterOp, by: &SoftwareKey) -> Signed<Change> 
 }
 
 fn relay(text: &str) -> RosterOp {
-    RosterOp::SetRelay(RelayRecord {
-        name: name(text),
-        url: format!("https://{text}.example"),
-        host_hints: Vec::new(),
-        node: None,
-        disabled: false,
-    })
+    RosterOp::SetRelay {
+        relay: RelayRecord {
+            name: name(text),
+            url: format!("https://{text}.example"),
+            host_hints: Vec::new(),
+            node: None,
+            disabled: false,
+        },
+        managed_by: None,
+    }
 }
 
 fn authority(n: u8, text: &str) -> RosterOp {

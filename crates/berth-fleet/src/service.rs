@@ -78,9 +78,9 @@ impl FleetService for Handle {
         if permit.principal().is_none() {
             return Err(internal("nobody asks for this change"));
         }
-        let changed = self.at_home(move |node, _, draft| {
-            node.sign_change(&mut draft.chain, op, origin)?;
-            Ok(head(&draft.chain))
+        let changed = self.at_home(move |node, _, chain| {
+            node.sign_change(chain, op, origin)?;
+            Ok(head(chain))
         });
         changed.await
     }

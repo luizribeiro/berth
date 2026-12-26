@@ -475,6 +475,7 @@ mod tests {
                 labels: serde_json::from_value(json!({ "disk": "ssd" })).unwrap(),
                 pools: [name("ssd")].into(),
                 explicit_only,
+                managed_by: None,
             };
             lab.push(HOME, op);
         }

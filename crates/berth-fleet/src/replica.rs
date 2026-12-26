@@ -51,14 +51,10 @@ impl Live {
     }
 }
 
-/// Stored in the same step as a change of the chain.
-pub type Also = Box<dyn FnOnce(&mut Tx<'_>) -> Result<(), StoreError> + Send>;
-
 /// What a change makes of the chain, and what its author gets to know.
 pub struct Next<T> {
     pub chain: ChainStore,
     pub outdated: bool,
-    pub also: Option<Also>,
     pub reply: T,
 }
 
@@ -166,16 +162,11 @@ impl Replica {
             let same = next.chain.roster() == &*before.roster
                 && count(&next.chain) == count(&before.chain)
                 && next.outdated == before.outdated;
-            if !same || next.also.is_some() {
-                let (old, new, also) = (before.clone(), next.chain.clone(), next.also);
-                this.store
-                    .write(move |tx| {
-                        store_chain(tx, &old.chain, &new)?;
-                        also.map_or(Ok(()), |also| also(tx))
-                    })
-                    .await?;
-            }
             if !same {
+                let (old, new) = (before.clone(), next.chain.clone());
+                this.store
+                    .write(move |tx| store_chain(tx, &old.chain, &new))
+                    .await?;
                 this.publish(next.chain, next.outdated).await;
             }
             Ok(next.reply)

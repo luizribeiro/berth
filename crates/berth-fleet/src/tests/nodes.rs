@@ -358,7 +358,13 @@ async fn a_relay_belongs_to_the_fleet_and_to_its_manager() {
     assert_eq!(done.metadata.managed_by, Some(name("nix")));
     assert_eq!(done.spec, relay(url, "berth-2").spec);
     world.agree().await;
-    assert_eq!(world.nodes[1].roster().relays().count(), 1);
+    let elsewhere = world.nodes[1]
+        .fleet
+        .fleet
+        .relays(&World::alice())
+        .await
+        .unwrap();
+    assert_eq!(elsewhere[0].metadata.managed_by, Some(name("nix")));
 
     let other = relay("https://other.example.net", "berth-2");
     let refused = fleet.put_relay(&put, other.clone(), by(Some("tofu"))).await;
@@ -374,6 +380,49 @@ async fn a_relay_belongs_to_the_fleet_and_to_its_manager() {
     assert_eq!(gone.unwrap_err().code, ProblemCode::NotFound);
     world.agree().await;
     assert_eq!(world.nodes[1].roster().relays().count(), 0);
+}
+
+/// Whoever applies a manifest may ask any node what is his, and the home node may be another one
+/// the next time.
+#[tokio::test(flavor = "multi_thread")]
+async fn every_node_knows_who_manages_another_one() {
+    let world = World::fleet(&["berth-1", "berth-2"]).await;
+    let [home, away] = [0, 1].map(|at| &world.nodes[at]);
+    let by_nix = || WriteOptions {
+        manager: Some(name("nix")),
+        adopt: true,
+        ..WriteOptions::default()
+    };
+    let permit = node_permit(home, "node.put", &World::alice(), "berth-2").await;
+    let permit = permit.unwrap();
+    let write = async || {
+        let written = home
+            .fleet
+            .fleet
+            .put_node(&permit, put("lab", "db"), by_nix());
+        written.await.unwrap().changed
+    };
+    assert!(write().await);
+    assert!(!write().await);
+    let manager = async || {
+        world.agree().await;
+        let look = node_permit(away, "node.get", &World::alice(), "berth-2").await;
+        let node = away.fleet.fleet.node(&look.unwrap()).await.unwrap();
+        node.metadata.managed_by
+    };
+    assert_eq!(manager().await, Some(name("nix")));
+
+    let release = WriteOptions {
+        release: true,
+        ..by_nix()
+    };
+    let target = NodeRef::Name(name("berth-2"));
+    let target = home.fleet.fleet.node_target(&target).await.unwrap();
+    let permit = home.as_root("node.delete", &target);
+    (home.fleet.fleet.remove_node(&permit, release))
+        .await
+        .unwrap();
+    assert_eq!(manager().await, None);
 }
 
 /// What a node, its settings and a relay have in common: `force` counts against the manager that

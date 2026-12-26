@@ -809,7 +809,10 @@ async fn a_context_is_chosen_by_its_name() {
         node: None,
         disabled: false,
     };
-    home.push(RosterOp::SetRelay(record));
+    home.push(RosterOp::SetRelay {
+        relay: record,
+        managed_by: None,
+    });
     let used = node.json(&["context", "use", "home"]).await;
     assert_eq!(
         (&used["name"], &used["current"]),
