@@ -1,3 +1,6 @@
+[test-groups]
+one-lab = { max-threads = 1 }
+
 # A run on GitHub takes long enough that it should show everything that is wrong.
 [profile.ci]
 fail-fast = false
@@ -7,3 +10,9 @@ fail-fast = false
 retries = 0
 slow-timeout = { period = "60s", terminate-after = 10 }
 test-threads = 2
+
+# Each of these runs three VMs and more. A test that waited for its turn by itself would be ended
+# for taking too long.
+[[profile.e2e.overrides]]
+filter = "binary(guest_isolation)"
+test-group = "one-lab"
