@@ -13,12 +13,12 @@ mod stream;
 #[cfg(test)]
 mod tests;
 
-use std::{net::SocketAddr, sync::Arc};
+use std::{net::SocketAddr, sync::Arc, time::Duration};
 
 use berth_fleet_core::RelayRecord;
 use berth_transport::{DialError, Dialer, HelloSource, Listener, PeerAdmission};
 use iroh::{SecretKey, endpoint::VarInt};
-use tokio::task::JoinSet;
+use tokio::{task::JoinSet, time::timeout};
 
 use crate::{
     dial::Pool,
@@ -30,6 +30,9 @@ use crate::{
 /// Application error codes of a closed connection.
 const DONE: VarInt = VarInt::from_u32(0);
 const REFUSED: VarInt = VarInt::from_u32(1);
+
+/// How long the end of all connections may take.
+const GOODBYE: Duration = Duration::from_millis(300);
 
 pub struct IrohConfig {
     pub key: SecretKey,
@@ -130,6 +133,8 @@ impl IrohTransport {
 
     pub async fn close(&self) {
         self.pool.close();
-        self.links.current().await.endpoint().close().await;
+        let link = self.links.current().await;
+        // Whoever is there has heard it by then. For all others this would wait for seconds.
+        let _ = timeout(GOODBYE, link.endpoint().close()).await;
     }
 }

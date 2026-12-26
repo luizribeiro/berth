@@ -305,6 +305,26 @@ async fn the_listener_says_who_opened_a_stream() {
     assert!(listener.accept().await.is_none());
 }
 
+/// A command of a person ends with this, also while one of the nodes is off.
+#[tokio::test]
+async fn a_peer_that_does_not_answer_holds_up_no_end() {
+    let fleet = new_fleet();
+    let home = start(&fleet, HOME).await;
+    let off = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    let mut attic = addr(ATTIC, transport_key(ATTIC), &[]);
+    attic.direct = vec![off.local_addr().unwrap()];
+    let laptop = client(fleet.device(LAPTOP)).await;
+    dial(&laptop, &home.addr).await.unwrap();
+    let dialer = laptop.dialer();
+    let dialing = tokio::spawn(async move { dialer.dial(&attic).await.map(drop) });
+    sleep(Duration::from_millis(200)).await;
+    assert!(!dialing.is_finished());
+    let began = Instant::now();
+    laptop.close().await;
+    let took = began.elapsed();
+    assert!(took < Duration::from_secs(1), "{took:?}");
+}
+
 #[tokio::test]
 async fn strangers_are_told_why_they_may_not_enter() {
     let fleet = new_fleet();
