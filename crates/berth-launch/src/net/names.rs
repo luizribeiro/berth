@@ -3,6 +3,7 @@
 
 use std::{
     net::{IpAddr, Ipv4Addr, Ipv6Addr},
+    os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
@@ -54,7 +55,7 @@ impl Names {
         let is_due = |looked| now.duration_since(looked) >= Self::EVERY;
         if self.looked.is_none_or(is_due) {
             self.looked = Some(now);
-            if self.is_outdated(at, &servers(&self.file)) {
+            if self.is_replaced() || self.is_outdated(at, &servers(&self.file)) {
                 return Question::NeedsNewStart;
             }
         }
@@ -62,6 +63,15 @@ impl Names {
             Some(_) => Question::IsAnswered,
             None => Question::IsLost,
         }
+    }
+
+    /// A system service has a mount of the file that was there when it started. That one never changes
+    /// again once the host has another one in its place. Nobody can tell what is in that. The old
+    /// resolver may even answer still, and know nothing of the VPN that the host has joined. But a host
+    /// that asks itself, as with systemd-resolved, goes on doing so.
+    fn is_replaced(&self) -> bool {
+        (self.file.metadata()).is_ok_and(|metadata| metadata.nlink() == 0)
+            && !self.known.iter().any(|known| known.host.is_loopback())
     }
 
     fn asks(&self, at: IpAddr) -> Option<IpAddr> {
@@ -111,6 +121,8 @@ fn known(servers: &[IpAddr]) -> Vec<Resolver> {
 
 #[cfg(test)]
 mod tests {
+    use std::os::fd::AsRawFd;
+
     use super::*;
 
     const LINES: &str =
@@ -203,6 +215,29 @@ mod tests {
             );
             // Whoever starts again and again never gets to work.
             assert!(!Bench::new(after).after(after).contains(&New), "{after:?}");
+        }
+    }
+
+    #[test]
+    fn a_file_that_the_host_has_replaced_says_nothing_about_it() {
+        let itself = "nameserver 127.0.0.53";
+        for (text, expected) in [
+            (LINES, Question::NeedsNewStart),
+            // systemd-resolved writes a new file for every other change, too.
+            (itself, Question::IsAnswered),
+        ] {
+            let mut bench = Bench::new(text);
+            let mounted = std::fs::File::open(&bench.names.file).unwrap();
+            let host = std::mem::replace(
+                &mut bench.names.file,
+                format!("/proc/self/fd/{}", mounted.as_raw_fd()).into(),
+            );
+            assert_eq!(bench.after(text)[0], Question::IsAnswered);
+            std::fs::rename(&host, host.with_extension("old")).unwrap();
+            assert_eq!(bench.after(text)[0], Question::IsAnswered);
+            std::fs::remove_file(host.with_extension("old")).unwrap();
+            let after = bench.names.ask(RESOLVERS[0], bench.now + Names::EVERY);
+            assert_eq!(after, expected, "{text}");
         }
     }
 

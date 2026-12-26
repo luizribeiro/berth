@@ -258,7 +258,8 @@ in
 
     with subtest("names are found after the host got another resolver"):
         router.succeed("ip address add 192.168.1.3/24 dev eth1")
-        host.succeed("echo nameserver 192.168.1.3 > /etc/resolv.conf")
+        # Many programs replace the file.
+        host.succeed("echo nameserver 192.168.1.3 > /etc/new && mv /etc/new /etc/resolv.conf")
         # This one gets no answer, and its own connection ends.
         host.execute(stays.ssh("nslookup internet.test"), timeout=60)
         host.wait_until_succeeds("journalctl -u 'berth-net@*' | grep 'has other resolvers now'")
