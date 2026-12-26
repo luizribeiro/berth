@@ -1,7 +1,8 @@
 # What the host of this virtual machine may do through berth-agent. Whatever is
 # absent is allowed, and a change counts at once. If berth-agent cannot use this
-# file, because of a mistake or because others than root may write it, it allows
-# nothing.
+# file, because of a mistake, because it is empty or because others than root may
+# write it, it allows nothing. If you delete the file, nothing is allowed until
+# you reload the service berth-agent, and then everything.
 #
 # This does not protect the machine from whoever administers the host, who can
 # read and change its disks and memory.

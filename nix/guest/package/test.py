@@ -247,7 +247,18 @@ def test() -> None:
         wait_until("the guest has started again", lambda: boot_id() != before)
 
     with subtest("a removal through the agent reaches its end, and then the agent ends"):
-        run(f"{config['remove']} && sync")
+        # The agent may be there before sshd.
+        wait_until("ssh answers", lambda: ssh("root", "own_key", "true").returncode == 0)
+        with Stream(1001) as open_port:
+            open_port.send({"t": "connect", "c": {"port": 22}})
+            assert open_port.message()["t"] == "open"
+            run(f"{config['remove']} && sync")
+            # The agent goes on for the stream that is open, and does nothing else any more.
+            with Stream(1001) as refused:
+                command = {"argv": ["true"], "env": {}, "cwd": None, "user": None, "pty": None}
+                refused.send({"t": "exec", "c": command})
+                answer = refused.message()
+                assert "was removed" in answer["c"]["message"], answer
         wait_until("nobody answers", lambda: not answers(), 30)
         wait_until("the key opens nothing", lambda: "denied" in ssh(USER, "host_key", "true").stderr, 30)
         assert not has_sshd_file()

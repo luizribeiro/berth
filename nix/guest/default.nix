@@ -37,7 +37,11 @@ in
   config = lib.mkIf cfg.enable {
     environment = {
       systemPackages = [ cfg.clientPackage ];
-      etc."berth/agent.toml".source = toml.generate "agent.toml" cfg.accept;
+      # The agent takes an empty file for one that somebody is still writing, and allows nothing.
+      etc."berth/agent.toml".source = pkgs.concatText "agent.toml" [
+        (pkgs.writeText "agent-head.toml" "# Made from services.berth-guest.accept.\n")
+        (toml.generate "agent-rules.toml" cfg.accept)
+      ];
     };
 
     # Members may use the host's API with the rights of this VM.

@@ -99,9 +99,9 @@ for more people: everybody who may use `vm.exec` on a machine is root in it.
 
 The administrator of the guest can limit that in `/etc/berth/agent.toml`, or
 remove the package, which does not come back at the next boot. The file names every
-limit; without it the host may do everything above. User data can write it with
-`write_files`: at the first boot the agent answers nobody before cloud-init has done
-that, unless the entry says `defer`. It keeps out users of berth, not
+limit; if the agent starts without it, the host may do everything above. User data can
+write it with `write_files`: at the first boot the agent answers nobody before cloud-init
+has done that, unless the entry says `defer`. It keeps out users of berth, not
 whoever has the host's disks, and it counts for what comes through the agent: a port
 that berth forwards to the machine's network is open to them as before.
 

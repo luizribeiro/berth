@@ -37,6 +37,8 @@ fn main() -> anyhow::Result<()> {
 }
 
 async fn run() -> anyhow::Result<()> {
+    // First of all, because its own path cannot be learned any more once an update has replaced it.
+    let rules = Rc::new(Rules::system());
     system::wait_for_files().await;
     let sockets = Sockets::open().context("opening the agent's sockets")?;
     let (booted, boot) = watch::channel(false);
@@ -46,7 +48,6 @@ async fn run() -> anyhow::Result<()> {
     });
     let metadata = Rc::new(Metadata::system());
     let (key, keys) = watch::channel(None);
-    let rules = Rc::new(Rules::system());
     let withdraw_refused_keys = || {
         if rules.ssh_keys().is_err() {
             metadata.withdraw_ssh_keys();
