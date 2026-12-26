@@ -90,6 +90,9 @@ pub struct AdvertFacts {
     /// Some of the images that are there, which saves a download. Others may be there, too.
     #[serde(deserialize_with = "lenient::items", serialize_with = "some_images")]
     pub images: BTreeSet<Sha256>,
+    /// What some of them are called there. On another node the same name can mean something else.
+    #[serde(deserialize_with = "lenient::entries", serialize_with = "some_names")]
+    pub image_names: BTreeMap<Name, Sha256>,
     #[serde(deserialize_with = "lenient::or_none")]
     pub cpu: Option<CpuLabel>,
     /// Whether the node is itself a virtual machine, if its processor says it.
@@ -112,12 +115,20 @@ pub struct PoolFacts {
     pub free: GiB,
 }
 
-/// A node with thousands of images could not sign its advert if it named all of them. These take less
-/// than a third of the longest one.
+/// A node with thousands of images could not sign its advert if it named all of them. These and their
+/// names take less than two thirds of the longest one.
 const MAX_IMAGES: usize = 1000;
+const MAX_NAMES: usize = 600;
 
 fn some_images<S: Serializer>(images: &BTreeSet<Sha256>, serializer: S) -> Result<S::Ok, S::Error> {
     serializer.collect_seq(images.iter().take(MAX_IMAGES))
+}
+
+fn some_names<S: Serializer>(
+    names: &BTreeMap<Name, Sha256>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    serializer.collect_map(names.iter().take(MAX_NAMES))
 }
 
 impl AdvertFacts {
@@ -314,15 +325,18 @@ mod tests {
     #[test]
     fn a_node_with_more_images_than_it_names_can_still_speak() {
         let image = |n: usize| Sha256::of(&n.to_be_bytes());
+        let name = |n: usize| format!("{n:063}").parse().unwrap();
         let facts = AdvertFacts {
             images: (0..5 * MAX_IMAGES).map(image).collect(),
+            image_names: (0..5 * MAX_IMAGES).map(|n| (name(n), image(n))).collect(),
             ..facts()
         };
         let signed = testing::sign(ATTIC, &advert(ATTIC, &facts));
-        assert!(signed.payload_bytes().len() < NodeAdvert::MAX_LEN / 3);
+        assert!(signed.payload_bytes().len() < NodeAdvert::MAX_LEN / 3 * 2);
         let heard = signed.verify(&testing::public(ATTIC)).unwrap().facts();
-        let heard = heard.unwrap().images;
-        assert!(heard.len() == MAX_IMAGES && heard.is_subset(&facts.images));
+        let heard = heard.unwrap();
+        assert!(heard.images.len() == MAX_IMAGES && heard.images.is_subset(&facts.images));
+        assert_eq!(heard.image_names.len(), MAX_NAMES);
     }
 
     #[test]

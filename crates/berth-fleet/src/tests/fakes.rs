@@ -276,6 +276,9 @@ impl Admission for Fake {
             free,
             storage: [(Name::default_storage(), pool)].into(),
             images: state.images.iter().map(|(_, facts)| facts.digest).collect(),
+            image_names: (state.images.iter())
+                .map(|(name, facts)| (name.clone(), facts.digest))
+                .collect(),
             offers: vec![offer()],
             ..AdvertFacts::default()
         };

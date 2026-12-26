@@ -1,5 +1,6 @@
 //! Finds a node for a new VM, and creates it there exactly once.
 
+mod images;
 mod managed;
 
 use std::{
@@ -108,15 +109,7 @@ impl FleetNode {
         let spec = &request.spec;
         let caller = permit.principal();
         let caller = caller.ok_or_else(|| internal("nobody asks for this plan"))?;
-        let names = spec
-            .image_names()
-            .cloned()
-            .collect::<std::collections::BTreeSet<_>>();
-        let pins = if names.is_empty() {
-            BTreeMap::new()
-        } else {
-            self.deps.late.storage()?.pin_images(&names).await?
-        };
+        let mut pins = self.own_pins(spec).await?;
         let images = self.image_facts(spec, &pins, caller).await?;
         let holder = match request.id {
             Some(vm) => self.holder_of(vm, &request.project).await?,
@@ -147,7 +140,7 @@ impl FleetNode {
         let ids = [self.deps.node.id]
             .into_iter()
             .chain(others.iter().map(|node| node.id));
-        let candidates: Vec<_> = ids
+        let mut candidates: Vec<_> = ids
             .zip([own].into_iter().chain(facts))
             .map(|(node, (facts, rtt))| Candidate {
                 node,
@@ -157,6 +150,13 @@ impl FleetNode {
             })
             .collect();
         let roster = self.replica.roster();
+        let unknown = images::unknown(spec, &pins, &images);
+        pins.extend(images::elsewhere(
+            &unknown,
+            placement,
+            &mut candidates,
+            &roster,
+        )?);
         let decision = decide(&requirements, placement, &candidates, &roster);
         let decision = match holder {
             Some(holder) => decision.held_by(&holder.node),

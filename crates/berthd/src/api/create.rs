@@ -161,19 +161,34 @@ impl Call {
         let target = Target::new_vm(create.project.clone(), self.me());
         let spec = ops::PLACEMENT_PLAN.spec;
         let permit = (self.permit_for(spec, &target, Also::needs(&needs))).await?;
-        let request = PlanRequest {
+        let mut request = PlanRequest {
             id: create.id,
             project: create.project.clone(),
             spec: create.spec.clone(),
         };
-        let mut plan = self.deps().late.placement()?.plan(&permit, request).await?;
-        if self.guest()?.is_some() {
-            // Placement knows nothing of grants.
-            let eligible = self.eligible(&create.spec)?;
-            let Decision { chosen, rejected } = &mut plan.decision;
-            chosen.retain(|node| eligible.contains(&node.node));
-            rejected.retain(|node| eligible.contains(&node.node));
+        let placement = self.deps().late.placement()?;
+        if self.guest()?.is_none() {
+            return placement.plan(&permit, request).await;
         }
+        // Placement knows nothing of grants, and what it says must not tell a guest of other nodes.
+        let eligible = self.eligible(&create.spec)?;
+        if eligible.is_empty() {
+            return Ok(PlanReply {
+                decision: Decision::default(),
+                pins: BTreeMap::new(),
+            });
+        }
+        let roster = self.roster()?;
+        let others = roster.nodes().filter(|node| !eligible.contains(&node.id));
+        let not_on = &mut request.spec.placement.require.not_on;
+        not_on.extend(others.map(|node| node.name.clone()));
+        let plan = placement.plan(&permit, request).await;
+        let mut plan = plan.map_err(|problem| Problem {
+            hint: None,
+            ..problem
+        })?;
+        let rejected = &mut plan.decision.rejected;
+        rejected.retain(|node| eligible.contains(&node.node));
         Ok(plan)
     }
 

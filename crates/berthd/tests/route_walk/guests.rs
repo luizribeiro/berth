@@ -133,6 +133,7 @@ async fn a_guest_gets_vms_where_its_grant_lets_it() {
         .map(|node| node.node)
         .collect();
     assert_eq!(chosen, [world.me()]);
+    assert!(planned.decision.rejected.is_empty());
 
     let mut fussy = child("fussy");
     fussy["spec"]["placement"] = json!({ "require": { "nodeLabels": { "disk": "tape" } } });

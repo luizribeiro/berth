@@ -16,12 +16,14 @@ use berth_auth::{
     WorkloadId, authorize,
 };
 use berth_fleet_core::{
-    CallerEvidence, QUOTE_DEADLINE, REPLY_DEADLINE, RESERVATION_TTL, RejectedNode, RosterOp,
+    CallerEvidence, ImageFacts, QUOTE_DEADLINE, REPLY_DEADLINE, RESERVATION_TTL, RejectedNode,
+    RosterOp,
 };
 use berth_service::{Ask, Clock as _, Needs, WriteOptions, settings};
 use berth_spec::PlacementTarget;
 use berth_types::{
-    GiB, Incarnation, Labels, LeaseId, MiB, Millis, NodeId, ReservationId, UnixMillis, VmId, VmRef,
+    GiB, ImageFormat, Incarnation, Labels, LeaseId, MiB, Millis, Name, NodeId, ReservationId,
+    Sha256, UnixMillis, VmId, VmRef,
 };
 use serde_json::json;
 use tokio::time::sleep;
@@ -128,6 +130,98 @@ async fn constraints_come_before_free_memory() {
     let refused = world.create(0, &create).await.unwrap_err();
     assert_eq!(refused.code, ProblemCode::NoCapacity);
     assert!(refused.detail.contains("berth-2"), "{refused:?}");
+}
+
+fn has_image(node: &TestNode, called: &str, content: &[u8]) -> Sha256 {
+    let digest = Sha256::of(content);
+    let facts = ImageFacts {
+        digest,
+        format: ImageFormat::Raw,
+        arch: None,
+        size: 7,
+        virtual_size: 1 << 30,
+    };
+    node.fake.state().images.push((name(called), facts));
+    digest
+}
+
+fn from_image(image: &str) -> CreateVm {
+    let mut create = vm("web", 1024);
+    let root = json!({ "source": { "image": image }, "size": 4 });
+    let root = serde_json::from_value(root).unwrap();
+    create.spec.disks.insert(Name::root_disk(), root);
+    create
+}
+
+/// Whoever is asked, an image is where it was pulled to.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_vm_goes_to_a_node_that_knows_the_name_of_its_image() {
+    let world = World::fleet(&["berth-1", "berth-2", "berth-3"]).await;
+    with_memory(&world, &[65536, 4096, 65536]);
+    let [first, second, third] = [0, 1, 2].map(|at| &world.nodes[at]);
+    let debian = has_image(second, "debian", b"trixie");
+    let mut create = from_image("debian");
+    let plan = world.explain(0, &create).await.unwrap();
+    let chosen: Vec<_> = plan.decision.chosen.iter().map(|node| node.node).collect();
+    assert_eq!(chosen, [second.id()]);
+    assert_eq!(plan.pins, [(name("debian"), debian)].into());
+    let why: Vec<_> = (plan.decision.rejected.iter())
+        .flat_map(|node| node.reasons.clone())
+        .collect();
+    assert_eq!(why, ["does not have the image debian"; 2]);
+    create.pins = plan.pins;
+    let created = world.create_on(0, &create, &[1]).await.unwrap();
+    assert_eq!(place_of(&created), second.id());
+    // The content of a digest is the same everywhere, and still only one node has it.
+    let by_digest = from_image(&format!("sha256:{debian}"));
+    assert_eq!(world.plan(0, &by_digest).await.unwrap(), [1]);
+    // This node can give it to the others.
+    assert_eq!(world.plan(1, &from_image("debian")).await.unwrap().len(), 3);
+
+    let mut elsewhere = from_image("debian");
+    elsewhere.spec.placement.target = PlacementTarget::Node(name("berth-3"));
+    let refused = world.plan(0, &elsewhere).await.unwrap_err();
+    assert_eq!(refused.code, ProblemCode::NotFound);
+    let hint = refused.hint.unwrap();
+    assert!(hint.contains("--via berth-2"), "{hint}");
+    // Nobody trusts that node with what runs on others.
+    shape(&world, 1, "lab", None, true).await;
+    world.agree().await;
+    let refused = world.plan(0, &elsewhere).await.unwrap_err();
+    let hint = refused.hint.unwrap();
+    assert!(!hint.contains("berth-2"), "{hint}");
+    shape(&world, 1, "lab", None, false).await;
+    world.agree().await;
+
+    has_image(third, "debian", b"trixie");
+    let either = world.plan(0, &from_image("debian")).await.unwrap();
+    assert_eq!(either.len(), 2, "{either:?}");
+    has_image(first, "debian", b"bookworm");
+    let own = world.explain(0, &from_image("debian")).await.unwrap();
+    assert_eq!(own.pins[&name("debian")], Sha256::of(b"bookworm"));
+}
+
+/// Otherwise one node of the fleet could choose what runs on all others.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_a_node_calls_an_image_counts_on_that_node_alone() {
+    let world = World::fleet(&["berth-1", "berth-2", "berth-3"]).await;
+    let [_, good, hostile] = [0, 1, 2].map(|at| &world.nodes[at]);
+    has_image(hostile, "debian", b"evil");
+    assert_eq!(world.plan(0, &from_image("debian")).await.unwrap(), [2]);
+    has_image(good, "debian", b"trixie");
+    let refused = world.plan(0, &from_image("debian")).await.unwrap_err();
+    assert_eq!(refused.code, ProblemCode::Conflict);
+    for node in ["berth-2", "berth-3"] {
+        assert!(refused.detail.contains(node), "{refused:?}");
+    }
+
+    shape(&world, 2, "lab", None, true).await;
+    world.agree().await;
+    let plan = world.explain(0, &from_image("debian")).await.unwrap();
+    assert_eq!(plan.pins[&name("debian")], Sha256::of(b"trixie"));
+    good.fake.state().images.clear();
+    let refused = world.plan(0, &from_image("debian")).await.unwrap_err();
+    assert_eq!(refused.code, ProblemCode::NotFound, "{refused:?}");
 }
 
 #[tokio::test(flavor = "multi_thread")]

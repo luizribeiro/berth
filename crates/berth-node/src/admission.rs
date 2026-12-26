@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use async_trait::async_trait;
 use berth_api::{
@@ -558,7 +558,7 @@ impl Node {
     }
 
     /// What this node knows about its images, for others that look for one.
-    async fn local_images(&self) -> BTreeSet<Sha256> {
+    async fn local_images(&self) -> BTreeMap<Name, Sha256> {
         let images = match self.deps.late.storage() {
             Ok(storage) => storage.images(&self.itself()).await.unwrap_or_default(),
             Err(_) => Vec::new(),
@@ -566,7 +566,9 @@ impl Node {
         let ready = images
             .into_iter()
             .filter(|image| image.status.state == ImageState::Ready);
-        ready.map(|image| image.spec.sha256).collect()
+        ready
+            .map(|image| (image.metadata.name, image.spec.sha256))
+            .collect()
     }
 }
 
@@ -606,7 +608,7 @@ pub fn store_new(
 impl Admission for Handle {
     async fn advert(&self) -> Result<Signed<NodeAdvert>, Problem> {
         let mut storage = self.storage().await?;
-        let images = self.local_images().await;
+        let image_names = self.local_images().await;
         let fleet = self.fleet()?;
         let now = self.deps.clock.now();
         let advert = {
@@ -626,7 +628,8 @@ impl Admission for Handle {
                 storage: pools
                     .map(|(name, free)| (name, PoolFacts { free }))
                     .collect(),
-                images,
+                images: image_names.values().copied().collect(),
+                image_names,
                 cpu: Some(self.platform.cpu.clone()),
                 virtual_machine: self.platform.virtual_machine,
                 offers: vec![self.platform.offer.clone()],

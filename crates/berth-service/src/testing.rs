@@ -23,8 +23,8 @@ use berth_auth::{
 use berth_fleet_core::{
     Assurance, CallerEvidence, ChainStore, CommitReply, Decision, EvidenceUse, Genesis,
     InviteAccept, InviteGrant, InviteKind, KeyBinding, KeyEvidence, KeyGrant, KeyOwner, NodeRecord,
-    Origin, QuoteReply, QuoteRequest, ReserveReply, ReserveRequest, Roster, RosterOp, ScoredNode,
-    VmRecord, verify_evidence,
+    Origin, QuoteReply, QuoteRequest, RejectedNode, ReserveReply, ReserveRequest, Roster, RosterOp,
+    ScoredNode, VmRecord, unsuitable, verify_evidence,
 };
 use berth_types::{
     Arch, Blake3, Bytes64, Generation, InviteId, Labels, Name, NodeId, Sha256, UniqueName,
@@ -602,7 +602,7 @@ impl FleetService for TestFleet {
     }
 }
 
-/// Says that a VM fits on every node with the labels that it needs, and puts it on this one after it
+/// Says that a VM fits on every node that its spec allows, and puts it on this one after it
 /// has checked the evidence like another node would.
 pub struct TestPlacement(pub Deps);
 
@@ -611,11 +611,9 @@ impl PlacementService for TestPlacement {
     async fn plan(&self, permit: &Permit, request: PlanRequest) -> Result<PlanReply, Problem> {
         permit.require("placement.plan")?;
         let roster = self.0.late.fleet()?.roster();
-        let labels = &request.spec.placement.require.node_labels;
-        let has_labels = |node: &&NodeRecord| {
-            let mut labels = labels.0.iter();
-            labels.all(|(name, value)| node.labels.0.get(name) == Some(value))
-        };
+        let reasons = |node: &NodeRecord| unsuitable(&request.spec.placement, node);
+        let (fitting, others): (Vec<_>, Vec<_>) =
+            (roster.nodes()).partition(|node| reasons(node).is_empty());
         let fits = |node: &NodeRecord| ScoredNode {
             node: node.id,
             name: node.name.clone(),
@@ -626,10 +624,17 @@ impl PlacementService for TestPlacement {
             history: 0,
             wishes: 0,
         };
+        let rejected = |node: &NodeRecord| RejectedNode {
+            node: node.id,
+            name: node.name.clone(),
+            reasons: reasons(node),
+            unsupported: Vec::new(),
+            excluded: true,
+        };
         Ok(PlanReply {
             decision: Decision {
-                chosen: roster.nodes().filter(has_labels).map(fits).collect(),
-                rejected: Vec::new(),
+                chosen: fitting.into_iter().map(fits).collect(),
+                rejected: others.into_iter().map(rejected).collect(),
             },
             pins: [].into(),
         })

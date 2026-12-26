@@ -13,7 +13,8 @@ use std::{
 use async_trait::async_trait;
 use berth_api::{
     AcceptInvite, ClaimFleet, CreateInvite, CreateVm, Fleet, IMAGE_FACTS_HEADER, JoinFleet, NewKey,
-    PROOF_HEADER, Payload, PlanRequest, Problem, ProblemCode, RosterPage, VmCreated, find,
+    PROOF_HEADER, Payload, PlanReply, PlanRequest, Problem, ProblemCode, RosterPage, VmCreated,
+    find,
 };
 use berth_auth::{
     AccessRequest, BodyDigest, ChannelPrincipal, Creator, NodeRef, ObservedBody, Permit,
@@ -748,6 +749,13 @@ impl World {
 
     /// Where the VM of a request can go. The indexes are those of the nodes.
     pub async fn plan(&self, at: usize, create: &CreateVm) -> Result<Vec<usize>, Problem> {
+        let plan = self.explain(at, create).await?;
+        let place = |id| self.nodes.iter().position(|node| node.id() == id).unwrap();
+        let chosen = plan.decision.chosen.into_iter();
+        Ok(chosen.map(|scored| place(scored.node)).collect())
+    }
+
+    pub async fn explain(&self, at: usize, create: &CreateVm) -> Result<PlanReply, Problem> {
         let node = &self.nodes[at];
         let target = Target::new_vm(create.project.clone(), node.id());
         let permit = node.permit("placement.plan", &Self::alice(), &target)?;
@@ -756,10 +764,7 @@ impl World {
             project: create.project.clone(),
             spec: create.spec.clone(),
         };
-        let plan = node.fleet.placement.plan(&permit, request).await?;
-        let place = |id| self.nodes.iter().position(|node| node.id() == id).unwrap();
-        let chosen = plan.decision.chosen.into_iter();
-        Ok(chosen.map(|scored| place(scored.node)).collect())
+        node.fleet.placement.plan(&permit, request).await
     }
 
     pub async fn create_managed(
