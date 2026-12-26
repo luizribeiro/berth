@@ -59,6 +59,7 @@ async fn gets_the_agent(image: &str, network: &str) {
     assert_eq!(ok(&node, &id).await, "root\n");
     let missing = fails(&node, &["vm", "exec", "web", "no-such-program"], 127).await;
     assert!(missing.contains("cannot run no-such-program"), "{missing}");
+    copies_files(&node).await;
     let identity = format!("--ssh-arg=-i{key}");
     let ssh = [
         "vm",
@@ -83,6 +84,37 @@ async fn gets_the_agent(image: &str, network: &str) {
 
     ok(&node, &["vm", "delete", "web", "--force"]).await;
     leaves_nothing(node).await;
+}
+
+/// The `tar` of each guest is another one, and does other things to what is there already.
+async fn copies_files(node: &Instance) {
+    let sh = async |script: &str| ok(node, &["vm", "exec", "web", "sh", "-c", script]).await;
+    let here = node.state_dir().join("copies");
+    let path = |name: &str| here.join(name).to_str().unwrap().to_owned();
+    std::fs::create_dir_all(here.join("tools/empty")).unwrap();
+    std::fs::write(here.join("tools/hello"), "hello\n").unwrap();
+
+    // As /bin leads to /usr/bin in many systems.
+    sh("mkdir -p /srv/usr/tools && chmod 1777 /srv/usr/tools && ln -s usr/tools /srv/tools").await;
+    ok(node, &["vm", "cp", &path("tools"), "web:/srv"]).await;
+    let there = sh("cd /srv && readlink tools && stat -c %a usr/tools && cat usr/tools/hello");
+    assert_eq!(there.await, "usr/tools\n1777\nhello\n");
+    sh("rm /srv/tools && echo a file >/srv/tools").await;
+    let refused = fails(node, &["vm", "cp", &path("tools"), "web:/srv"], 1).await;
+    assert!(refused.contains("is no directory"), "{refused}");
+
+    ok(node, &["vm", "cp", "web:/srv/usr/tools", &path("back")]).await;
+    assert!(here.join("back/empty").is_dir());
+    let hello = std::fs::read_to_string(here.join("back/hello"));
+    assert_eq!(hello.unwrap(), "hello\n");
+    // A link in most systems, and a file here.
+    ok(node, &["vm", "cp", "web:/etc/os-release", &path("")]).await;
+    let release = std::fs::read_to_string(here.join("os-release")).unwrap();
+    assert!(release.contains("PRETTY_NAME"), "{release}");
+    let missing = fails(node, &["vm", "cp", "web:/srv/nothing", &path("")], 4).await;
+    assert!(missing.contains("there is no /srv/nothing"), "{missing}");
+    let system = fails(node, &["vm", "cp", "web:/proc/version", &path("")], 2).await;
+    assert!(system.contains("vm exec web -- cat"), "{system}");
 }
 
 async fn shown(node: &Instance) -> Vm {

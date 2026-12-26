@@ -1,5 +1,7 @@
+mod archive;
 mod connect;
 mod console;
+mod copy;
 mod create;
 mod exec;
 mod parts;
@@ -118,6 +120,16 @@ pub enum Command {
     ///
     /// As in a shell, that is 127 if the guest has no such command, and 126 if it does not allow it.
     Exec(exec::Exec),
+    /// Copy files or directories into a VM or out of it.
+    ///
+    /// One side is VM:PATH, as in `berth vm cp site web:/srv`. A relative path starts in the home
+    /// directory of the user in the guest, which is root unless you choose another. A directory is
+    /// copied with everything in it, and files that are there already are replaced.
+    ///
+    /// This goes through berth's agent and takes the `tar` of the guest. What comes out of a guest is
+    /// only files and directories. Links are left out, because a guest could point them at your own
+    /// files.
+    Cp(copy::Copy),
     /// Connect to a port in a VM, whether or not it has a network.
     Connect(connect::Connect),
 }
@@ -249,6 +261,7 @@ pub async fn run(app: &App, command: Command) -> anyhow::Result<()> {
         Command::Console(options) => console::console(app, options).await,
         Command::Ssh(options) => ssh::ssh(app, options).await,
         Command::Exec(options) => exec::exec(app, options).await,
+        Command::Cp(options) => copy::copy(app, options).await,
         Command::Connect(options) => connect::connect(app, options).await,
     }
 }

@@ -25,6 +25,7 @@ berth-converge.workspace = true
 berth-fleet-core.workspace = true
 berth-spec.workspace = true
 berth-types.workspace = true
+bytes.workspace = true
 clap.workspace = true
 clap_complete.workspace = true
 data-encoding.workspace = true
@@ -34,6 +35,8 @@ rustix = { workspace = true, features = ["stdio", "system", "termios"] }
 serde.workspace = true
 serde_json.workspace = true
 similar.workspace = true
+tar.workspace = true
+tempfile.workspace = true
 tokio = { workspace = true, features = [
   "io-std",
   "fs",
@@ -51,14 +54,12 @@ zeroize.workspace = true
 async-trait.workspace = true
 berth-transport.workspace = true
 berth-transport-iroh.workspace = true
-bytes.workspace = true
 http.workspace = true
 http-body-util.workspace = true
 hyper.workspace = true
 iroh.workspace = true
 rustix = { workspace = true, features = ["fs", "process", "pty"] }
 serde_urlencoded.workspace = true
-tempfile.workspace = true
 tokio = { workspace = true, features = ["process"] }
 
 [lints]

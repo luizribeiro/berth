@@ -96,22 +96,24 @@ and, for ext4, `resize2fs /dev/vda1`.
 ## Guests with berth's agent
 
 A new VM gets berth's agent when it boots for the first time. Through it you run
-commands in the guest, log in, and reach its ports, also those that listen only
-inside the guest. None of that needs a network or a forwarded port:
+commands in the guest, log in, copy files in and out, and reach its ports, also those
+that listen only inside the guest. None of that needs a network or a forwarded port:
 
 ```sh
 berth vm exec web -- uname -a
 berth vm ssh web
+berth vm cp site web:/srv
+berth vm cp web:/etc/hosts .
 berth vm connect web 8080
-scp -o ProxyCommand='berth vm connect --stdio web 22' notes.txt debian@web:
 ```
 
 The agent comes from a disk that berth gives the VM, so the guest downloads
 nothing. That works in every image with cloud-init of Debian, Ubuntu, Fedora,
 AlmaLinux, Amazon Linux, openSUSE, Arch and Alpine. `berth vm show web` tells how
 the agent is, and if there is none, why not and what to do. A VM without it runs as
-well, but berth cannot run commands in it, and `berth vm ssh` and `berth vm connect`
-reach only the ports that are forwarded, such as with `--forward 2222:22`.
+well, but berth cannot run commands in it or copy files, and `berth vm ssh` and
+`berth vm connect` reach only the ports that are forwarded, such as with
+`--forward 2222:22`.
 
 `berth vm create --agent off` makes a VM without the agent, and a project, a node or
 the fleet can say that for all of their new VMs. A VM that you make from a volume

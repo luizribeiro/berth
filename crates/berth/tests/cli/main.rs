@@ -4,6 +4,7 @@
 
 mod apply;
 mod commands;
+mod copy;
 mod failures;
 mod fleet;
 mod images;
