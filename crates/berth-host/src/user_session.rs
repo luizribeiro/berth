@@ -2,8 +2,9 @@
 
 use std::{
     fmt::Write as _,
+    fs::Metadata,
     io::{ErrorKind, Read as _, Write},
-    os::unix::net::UnixStream,
+    os::unix::{fs::MetadataExt as _, net::UnixStream},
     time::{Duration, Instant},
 };
 
@@ -107,7 +108,7 @@ impl<U: UnitManager> Session<U> {
         }
         let changed = install(&self.executor, programs, |_| true)?;
         let unit = daemon_unit(paths);
-        let started = if changed {
+        let started = if changed || self.has_new_config() {
             self.units().restart_and_wait(&unit)
         } else {
             self.units().start_and_wait(&unit)
@@ -128,6 +129,22 @@ impl<U: UnitManager> Session<U> {
              is on. `berthd user down` stops berthd and leaves them running.\n",
             paths.state().display()
         ))
+    }
+
+    /// berthd reads its file once, and then makes its socket.
+    ///
+    /// The file can be a link to one that is older than berthd, and copies keep the time of the
+    /// original. The time of the last change of an inode is what nobody sets.
+    fn has_new_config(&self) -> bool {
+        let changed = |file: Metadata| (file.ctime(), file.ctime_nsec());
+        let paths = self.paths();
+        let config = paths.node_config();
+        let link = config.symlink_metadata().map(changed);
+        let config = config.metadata().map(changed);
+        match (config, link, paths.api_socket().metadata().map(changed)) {
+            (Ok(config), Ok(link), Ok(socket)) => config.max(link) > socket,
+            _ => false,
+        }
     }
 
     fn vms(&self) -> anyhow::Result<Vec<UnitState>> {
@@ -310,7 +327,13 @@ fn wait_until(patience: Duration, done: impl Fn() -> anyhow::Result<bool>) -> an
 
 #[cfg(test)]
 mod tests {
-    use std::{collections::BTreeMap, os::unix::net::UnixListener, path::Path};
+    use std::{
+        collections::BTreeMap,
+        fs,
+        os::unix::{fs::symlink, net::UnixListener},
+        path::Path,
+        thread::sleep,
+    };
 
     use berth_hostfx::{Bundle, MemoryUnits, UnitKind};
     use berth_types::{Millis, UnixMillis, VmId};
@@ -400,6 +423,30 @@ mod tests {
         assert_eq!(session.units().calls(), ["reload", stop, start]);
         session.up(&programs).unwrap();
         assert_eq!(session.units().calls(), ["reload", stop, start, start]);
+
+        let config = session.paths().node_config();
+        fs::create_dir_all(config.parent().unwrap()).unwrap();
+        fs::write(&config, "").unwrap();
+        let old = root.path().join("old.toml");
+        fs::write(&old, "").unwrap();
+        // The clock of a file system can be this coarse.
+        sleep(POLL);
+        let socket = listen(&session);
+        session.up(&programs).unwrap();
+        assert_eq!(session.units().calls()[4..], [start]);
+        sleep(POLL);
+        fs::remove_file(&config).unwrap();
+        symlink(&old, &config).unwrap();
+        session.up(&programs).unwrap();
+        assert_eq!(session.units().calls()[5..], [stop, start]);
+
+        drop(socket);
+        fs::remove_file(session.paths().api_socket()).unwrap();
+        let _socket = listen(&session);
+        sleep(POLL);
+        fs::write(&old, "changed").unwrap();
+        session.up(&programs).unwrap();
+        assert_eq!(session.units().calls()[7..], [stop, start]);
     }
 
     /// Without a name, `berth` would talk to the daemon of the whole system.

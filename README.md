@@ -178,8 +178,8 @@ run berth, and that `berth` updates and rolls back. Try it in QEMU with
 
 Nodes form a fleet, and `berth` reaches all of it from any of them, or from a
 laptop that runs no VMs. Begin on one node, and tell it where others reach it: a
-free UDP port in `~/.local/state/berth/default/node.toml`, which `berthd` reads
-when it starts, or `services.berth.node.listen.iroh` on NixOS.
+free UDP port in `~/.local/state/berth/default/node.toml`, or
+`services.berth.node.listen.iroh` on NixOS. `berthd user up` makes it read that file again.
 
 ```toml
 listen.iroh = "192.0.2.10:7845"
