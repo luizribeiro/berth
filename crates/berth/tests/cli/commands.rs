@@ -526,9 +526,15 @@ async fn every_event_is_one_line() {
         .collect();
     assert_eq!(seqs, [1, 2]);
     assert_eq!(node.last("event.watch").query("project"), Some("lab"));
-    let text = node.ok(&["events"]).await;
+    let output = node.berth(&["events"]).await;
+    let text = String::from_utf8(output.stdout).unwrap();
     assert_eq!(text.lines().count(), 2, "{text}");
     assert!(text.contains(r"two\nlines"), "{text}");
+    let end = String::from_utf8(output.stderr).unwrap();
+    assert_eq!(
+        end,
+        "the node has ended the list; `--since 2` goes on from here\n"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

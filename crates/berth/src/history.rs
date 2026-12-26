@@ -151,14 +151,21 @@ pub async fn events(app: &App, options: Events) -> anyhow::Result<()> {
         since: options.since,
     };
     let client = app.client().await?;
+    let mut last = options.since;
     let mut events = client.watch(&ops::EVENT_WATCH, NoPath {}, query).await?;
     while let Some(event) = events.next().await? {
+        last = Some(event.seq);
         if app.is_json() {
             output::json_line(&event)?;
         } else {
             output::line(describe(&event))?;
         }
     }
+    let more = last.map(|last| format!("; `--since {last}` goes on from here"));
+    output::note(format!(
+        "the node has ended the list{}",
+        more.unwrap_or_default()
+    ));
     Ok(())
 }
 

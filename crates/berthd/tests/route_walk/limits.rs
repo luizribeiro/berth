@@ -486,6 +486,18 @@ async fn events_can_be_followed_while_the_host_does_not_answer() {
     assert_eq!(event["name"], "web");
 }
 
+/// berthd waits for the answers that it has begun before it ends.
+#[tokio::test(flavor = "multi_thread")]
+async fn nobody_who_follows_events_keeps_berthd_from_ending() {
+    let world = World::new().await;
+    let watch = request("GET", "/v1/events", &Value::Null).map(Full::new);
+    let reply = send(world.connect(root()), watch).await.unwrap();
+    assert_eq!(reply.status(), StatusCode::OK);
+    world.deps.late.leave();
+    let rest = timeout(Duration::from_secs(4), reply.into_body().collect()).await;
+    assert_eq!(rest.unwrap().unwrap().to_bytes(), "");
+}
+
 /// A client that asks for a version and gets a change anyway would overwrite what it never saw.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_version_is_compared_or_refused() {

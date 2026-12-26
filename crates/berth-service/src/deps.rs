@@ -1,8 +1,5 @@
 use std::{
-    sync::{
-        Arc, OnceLock,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::{Arc, OnceLock},
     time::{Instant, SystemTime, UNIX_EPOCH},
 };
 
@@ -12,6 +9,7 @@ use berth_host::HostEffects;
 use berth_store::Store;
 use berth_transport::Dialer;
 use berth_types::{Millis, Name, NodeId, UnixMillis};
+use tokio::sync::watch;
 
 use crate::{
     AccessService, Admission, FleetService, NodeConfig, PlacementService, StorageService,
@@ -86,7 +84,7 @@ macro_rules! late {
         #[derive(Default)]
         struct Slots {
             $($field: OnceLock<Arc<$service>>,)*
-            leaving: AtomicBool,
+            leaving: watch::Sender<bool>,
         }
 
         /// The other services. They refer to each other, so each is filled in once it exists.
@@ -117,11 +115,17 @@ macro_rules! late {
         impl Late {
             /// berthd was told to end, as it is when the host goes down.
             pub fn leave(&self) {
-                self.0.leaving.store(true, Ordering::Relaxed);
+                self.0.leaving.send_replace(true);
             }
 
             pub fn is_leaving(&self) -> bool {
-                self.0.leaving.load(Ordering::Relaxed)
+                *self.0.leaving.borrow()
+            }
+
+            /// Resolves once berthd was told to end.
+            pub async fn left(&self) {
+                // This is the sender, so the channel is open.
+                let _ = self.0.leaving.subscribe().wait_for(|leaving| *leaving).await;
             }
 
             /// Only the first call has an effect.

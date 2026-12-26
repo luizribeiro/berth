@@ -21,6 +21,7 @@ use sha2::Digest as _;
 use tokio::{
     io::{AsyncRead, AsyncWrite, ReadBuf},
     task::JoinSet,
+    time::timeout,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -119,6 +120,9 @@ pub struct ServerLimits {
     pub head_timeout: Duration,
     /// More connections than this wait in the listener. Streams that were upgraded do not count.
     pub connections: usize,
+    /// How long the requests that still run go on once the server is told to end. Their clients
+    /// decide how long some of them take.
+    pub last_requests: Duration,
 }
 
 impl Default for ServerLimits {
@@ -126,12 +130,13 @@ impl Default for ServerLimits {
         Self {
             head_timeout: Duration::from_secs(10),
             connections: 1024,
+            last_requests: Duration::from_secs(10),
         }
     }
 }
 
-/// Serves what the listener accepts until it closes or `shutdown` resolves, then waits for the
-/// requests that are still running. Dropping the future drops them.
+/// Serves what the listener accepts until it closes or `shutdown` resolves, then waits a while for
+/// the requests that are still running. Dropping the future drops them.
 ///
 /// Every request has the [`PeerIdentity`](crate::PeerIdentity) of its stream as an extension.
 pub async fn serve<S, B>(
@@ -164,7 +169,10 @@ pub async fn serve<S, B>(
         }
     }
     stop.cancel();
-    while connections.join_next().await.is_some() {}
+    let ended = async { while connections.join_next().await.is_some() {} };
+    if timeout(limits.last_requests, ended).await.is_err() {
+        tracing::debug!("cutting off the requests that still run");
+    }
 }
 
 /// Serves one stream. After `shutdown` it finishes the running request and takes no other.
@@ -275,12 +283,12 @@ where
 mod tests {
     use std::{convert::Infallible, sync::Arc};
 
+    use futures_util::{StreamExt, stream};
     use http_body_util::{BodyExt, Empty, Full, StreamBody};
     use tokio::{
         io::{AsyncReadExt, AsyncWriteExt, duplex, join},
         sync::{Notify, oneshot},
         task::yield_now,
-        time::timeout,
     };
 
     use super::*;
@@ -363,6 +371,7 @@ mod tests {
         let limits = ServerLimits {
             head_timeout: Duration::from_millis(50),
             connections: 1,
+            ..ServerLimits::default()
         };
         let _stop = start(&transport, limits);
         let mut slow = open(&transport).await;
@@ -422,6 +431,32 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn shutdown_does_not_wait_for_an_answer_without_an_end() {
+        let transport = MemoryTransport::default();
+        let listener = transport.listen(node(1));
+        let service = service_fn(async |_| {
+            let first = async { Ok::<_, Infallible>(Frame::data(Bytes::from("first"))) };
+            let endless = stream::once(first).chain(stream::pending());
+            Ok::<_, Infallible>(Response::new(StreamBody::new(Box::pin(endless))))
+        });
+        let limits = ServerLimits {
+            last_requests: Duration::from_millis(50),
+            ..ServerLimits::default()
+        };
+        let (stop, stopped) = oneshot::channel::<()>();
+        let server = tokio::spawn(async move {
+            let shutdown = async { drop(stopped.await) };
+            serve(&*listener, service, limits, shutdown).await;
+        });
+        let reply = send(open(&transport).await, post("")).await.unwrap();
+        let mut body = reply.into_body();
+        assert!(body.frame().await.unwrap().is_ok());
+        stop.send(()).unwrap();
+        timeout(SOON, server).await.unwrap().unwrap();
+        assert!(body.frame().await.unwrap().is_err());
+    }
+
+    #[tokio::test]
     async fn giving_up_on_a_reply_ends_the_stream() {
         let transport = MemoryTransport::default();
         let listener = transport.listen(node(1));
@@ -437,13 +472,12 @@ mod tests {
 
     fn chunks(
         parts: &[&'static str],
-    ) -> StreamBody<impl futures_util::Stream<Item = Result<Frame<Bytes>, Infallible>> + use<>>
-    {
+    ) -> StreamBody<impl stream::Stream<Item = Result<Frame<Bytes>, Infallible>> + use<>> {
         let parts: Vec<_> = parts
             .iter()
             .map(|part| Ok(Frame::data(Bytes::from_static(part.as_bytes()))))
             .collect();
-        StreamBody::new(futures_util::stream::iter(parts))
+        StreamBody::new(stream::iter(parts))
     }
 
     #[tokio::test]

@@ -1,4 +1,4 @@
-use std::{collections::BTreeMap, time::Duration};
+use std::{collections::BTreeMap, pin::pin, time::Duration};
 
 use berth_api::{Event, EventAction, EventQuery, Kind, NoPath, Problem, ops};
 use berth_auth::{ObjectRef, PolicyKind, Privilege, Target};
@@ -53,8 +53,11 @@ async fn watch(call: Call, _: NoPath, query: EventQuery) -> Result<Reply, Proble
 
 impl Watch {
     async fn next(&mut self) -> Option<Bytes> {
+        let late = self.call.deps().late.clone();
+        let mut left = pin!(late.left());
         loop {
             tokio::select! {
+                () = &mut left => return None,
                 event = self.events.recv() => {
                     let event = event?;
                     if !self.shows(&event).await {
