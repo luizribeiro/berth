@@ -133,9 +133,10 @@ impl Node {
         options: DeleteOptions,
     ) -> Result<Operation, Problem> {
         // The permit names the VM, so a guest that may delete itself reaches no other one.
-        permit
-            .require("vm.delete")
-            .or_else(|_| permit.require("self.delete"))?;
+        let is_itself = permit.require("vm.delete").is_err();
+        if is_itself {
+            permit.require("self.delete")?;
+        }
         let DeleteOptions {
             power_off,
             keep_volumes,
@@ -168,6 +169,7 @@ impl Node {
         check_manager(&stored.record, &write)?;
         let principal = permit.principal().cloned();
         check_protection(&stored.record, principal.as_ref())?;
+        check_temporary(&stored.record, is_itself)?;
         if expected.is_none_or(|expected| expected == stored.version) {
             let wanted = deletion(&stored.record, graceful(&stored.record));
             match self.meet(&stored, &wanted, power_off).await? {
@@ -184,6 +186,7 @@ impl Node {
             .begin(vm, expected, move |row| {
                 check_manager(row, &write)?;
                 check_protection(row, principal.as_ref())?;
+                check_temporary(row, is_itself)?;
                 let graceful = graceful(row);
                 if let Some(unit) = unit.filter(|_| !is_system) {
                     node.check_graceful(&unit, graceful)?;
@@ -208,6 +211,16 @@ fn check_protection(row: &VmRow, by: Option<&Principal>) -> Result<(), Problem> 
         return Ok(());
     }
     let detail = "the VM is protected from being deleted; set protected to false first";
+    Err(Problem::new(ProblemCode::Conflict, detail))
+}
+
+/// The guest was allowed to delete its VM because the VM ends anyway, and whoever owns it may have
+/// decided to keep it since then.
+fn check_temporary(row: &VmRow, is_itself: bool) -> Result<(), Problem> {
+    if !is_itself || row.spec().deleted_after().is_some() {
+        return Ok(());
+    }
+    let detail = "the VM is no longer deleted at its end, so it may not delete itself";
     Err(Problem::new(ProblemCode::Conflict, detail))
 }
 

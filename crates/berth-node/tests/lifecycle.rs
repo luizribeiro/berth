@@ -13,7 +13,7 @@ use berth_api::{
     Applied, CloneVm, DesiredPower, DiskStatus, EventAction, EventQuery, LocateRequest,
     NodeSettings, OpKind, OpState, Operation, PatchVm, Problem, ProblemCode, PutVm, StopReason, Vm,
 };
-use berth_auth::{Principal, Privilege, Target, WorkloadId};
+use berth_auth::{Permit, Principal, Privilege, Target, WorkloadId};
 use berth_fleet_core::ReserveReply;
 use berth_host::HostEffects as _;
 use berth_hostfx::{UnitKind, UnitManager as _};
@@ -1665,12 +1665,66 @@ async fn a_node_tells_others_which_vms_it_has() {
 async fn a_permit_reaches_only_its_own_vm_and_operation() {
     let world = World::new();
     let node = world.boot().await;
-    let vm = id(&node.create("web", json!({})).await);
-    let other = id(&node.create("other", json!({})).await);
+    let vm = id(&node.create("web", temporary()).await);
+    let other = id(&node.create("other", temporary()).await);
     let read = node.on("vm.get", vm).await;
     let refused = node.vms.delete(&read, DeleteOptions::default()).await;
     assert_eq!(refused.unwrap_err().code, ProblemCode::Forbidden);
 
+    let permit = by_itself(&node, vm).await;
+    let operation = node
+        .vms
+        .delete(&permit, DeleteOptions::default())
+        .await
+        .unwrap();
+    assert_eq!(operation.vm, Some(vm));
+    node.finished(&operation).await;
+    assert_eq!(node.vm(other).await.status.phase, VmPhase::Running);
+}
+
+#[tokio::test]
+async fn a_guest_cannot_delete_a_vm_that_its_owner_has_just_kept() {
+    let world = World::new();
+    let node = world.boot().await;
+    let vm = id(&node.create("web", temporary()).await);
+    let permit = by_itself(&node, vm).await;
+    let kept = json!({ "onExpire": "stop", "ttlSeconds": null });
+    node.patch(vm, kept, WriteOptions::default()).await.unwrap();
+    let refused = node.vms.delete(&permit, DeleteOptions::default()).await;
+    assert_eq!(refused.unwrap_err().code, ProblemCode::Conflict);
+    assert_eq!(node.vm(vm).await.status.phase, VmPhase::Running);
+}
+
+#[tokio::test]
+async fn a_vm_is_kept_although_its_guest_is_deleting_it() {
+    let world = World::new();
+    let node = world.boot().await;
+    let vm = id(&node.create("web", temporary()).await);
+    let permit = by_itself(&node, vm).await;
+    // The node looks at its VMs by itself too, so its own look is held first.
+    let own = world.host.hold_a_look().await;
+    let look = world.host.hold_next(common::is_look);
+    let deletion = tokio::spawn({
+        let vms = node.vms.clone();
+        async move { vms.delete(&permit, DeleteOptions::default()).await }
+    });
+    look.reached.notified().await;
+    let kept = json!({ "onExpire": "stop", "ttlSeconds": null });
+    node.patch(vm, kept, WriteOptions::default()).await.unwrap();
+    look.open.notify_one();
+    own.open.notify_one();
+    let refused = deletion.await.unwrap();
+    assert_eq!(refused.unwrap_err().code, ProblemCode::Conflict);
+    assert_eq!(node.vm(vm).await.status.phase, VmPhase::Running);
+}
+
+/// Of a VM that is deleted at its end.
+fn temporary() -> Value {
+    json!({ "onExpire": "delete", "ttlSeconds": 3600, "protected": false })
+}
+
+/// What a guest gets that asks for the deletion of its own VM.
+async fn by_itself(node: &Node, vm: VmId) -> Permit {
     let target = node.vms.target(&VmRef::Id(vm), &name("default")).await;
     let target = target.unwrap();
     let guest = Principal::Workload(WorkloadId {
@@ -1680,18 +1734,10 @@ async fn a_permit_reaches_only_its_own_vm_and_operation() {
         project: node.project("default"),
         chain: target.chain.unwrap(),
     });
-    let itself = Target::workload(vm, node.me(), target.incarnation, true);
+    let itself = Target::workload(vm, node.me(), target.incarnation, target.temporary);
     let roster = node.deps.late.fleet().unwrap().roster();
     let context = roster.auth(node.me(), node.deps.clock.now());
-    let permit = node.permit_for(&context, &guest, "self.delete", &itself, &[], None);
-    let operation = node
-        .vms
-        .delete(&permit, DeleteOptions::default())
-        .await
-        .unwrap();
-    assert_eq!(operation.vm, Some(vm));
-    node.finished(&operation).await;
-    assert_eq!(node.vm(other).await.status.phase, VmPhase::Running);
+    node.permit_for(&context, &guest, "self.delete", &itself, &[], None)
 }
 
 #[tokio::test]
