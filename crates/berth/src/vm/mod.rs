@@ -236,8 +236,14 @@ pub async fn run(app: &App, command: Command) -> anyhow::Result<()> {
                 project: which.project.clone(),
             };
             let client = app.client().await?;
+            let before = which.get(&client).await;
+            let was_free = before.is_ok_and(|vm| vm.status.lock.is_none());
             let vm = client.call(&ops::VM_UNLOCK, which.path(), query, NoBody);
-            print(app, &vm.await?)
+            let vm = vm.await?;
+            if was_free {
+                output::note("nothing had locked it");
+            }
+            print(app, &vm)
         }
         Command::Console(options) => console::console(app, options).await,
         Command::Ssh(options) => ssh::ssh(app, options).await,

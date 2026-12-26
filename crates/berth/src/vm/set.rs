@@ -284,18 +284,23 @@ fn unsaid_reach(before: &Vm, after: &Vm) -> Option<&'static str> {
     if before.spec.on_expire == after.spec.on_expire {
         return None;
     }
+    let is_deleted = after.spec.on_expire == Some(OnExpire::Delete);
+    let had_less = |name: &Name| {
+        let nic = before.spec.nics.as_ref().and_then(|nics| nics.get(name));
+        nic.is_some_and(|nic| nic.reach == Some(Reach::Internet))
+    };
     let mut nics = after.spec.nics.iter().flatten();
     let is_unsaid = nics.any(|(name, nic)| {
         let origin = after.status.origins.get(&format!("nics.{name}.reach"));
         nic.reach == Some(Reach::Internet)
             && origin.is_some_and(|origin| origin.from == SettingOrigin::BuiltIn)
+            && !(is_deleted && had_less(name))
     });
-    let note = match after.spec.on_expire {
-        Some(OnExpire::Delete) => {
-            "from its next start on it reaches only the internet; --reach lan keeps the local \
-             network open"
-        }
-        _ => "it still reaches only the internet; --reach lan opens the local network",
+    let note = if is_deleted {
+        "from its next start on it reaches only the internet; --reach lan keeps the local network \
+         open"
+    } else {
+        "it still reaches only the internet; --reach lan opens the local network"
     };
     is_unsaid.then_some(note)
 }

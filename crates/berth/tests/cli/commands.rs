@@ -923,9 +923,30 @@ async fn another_end_says_what_it_means_for_the_network() {
     assert!(text.contains("from its next start on"), "{text}");
     let text = said(ends, with("stop", "internet", false), &["--keep"]).await;
     assert!(text.contains("still reaches only the internet"), "{text}");
+    let less = with("stop", "internet", false);
+    let text = said(less, with("delete", "internet", false), &delete).await;
+    assert_eq!(text, "");
     let chosen = with("stop", "internet", true);
     let text = said(chosen, with("delete", "internet", true), &delete).await;
     assert_eq!(text, "");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn whoever_unlocks_a_vm_hears_if_nothing_had_locked_it() {
+    let said = async |lock: Value| {
+        let node = Node::start(move |_| {
+            let mut vm = vm();
+            vm["status"]["lock"] = lock.clone();
+            ok(&vm)
+        });
+        let output = node.berth(&["vm", "unlock", "web"]).await;
+        assert!(output.status.success());
+        assert_eq!(node.last("vm.unlock").path, "/v1/vms/web/unlock");
+        String::from_utf8(output.stderr).unwrap()
+    };
+    assert_eq!(said(Value::Null).await, "nothing had locked it\n");
+    let lock = json!({ "operation": OPERATION, "since": 0, "reason": "vm.stop" });
+    assert_eq!(said(lock).await, "");
 }
 
 #[tokio::test(flavor = "multi_thread")]
