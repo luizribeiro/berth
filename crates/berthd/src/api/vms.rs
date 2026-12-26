@@ -3,12 +3,12 @@ use std::future::Future;
 use berth_api::{
     Applied, CloneVm, CreateVm, DeleteVmQuery, List, ListQuery, LogQuery, NoBody, NoPath,
     Operation, OperationPath, OperationQuery, PatchVm, PowerQuery, Problem, ProblemCode,
-    ProjectQuery, PutQuery, PutVm, Vm, VmCreated, VmLog, VmPath, ops,
+    ProjectQuery, PutQuery, PutVm, RenameVm, Vm, VmCreated, VmLog, VmPath, ops,
 };
 use berth_auth::{Denied, DenyCode, Permit, Principal, Privilege, Signed, Target};
 use berth_fleet_core::VmRecord;
 use berth_service::{
-    DeleteOptions, PowerOptions, PowerVerb, UNKNOWN_IMAGE, WriteOptions, settings,
+    About as _, DeleteOptions, PowerOptions, PowerVerb, UNKNOWN_IMAGE, WriteOptions, settings,
 };
 use berth_spec::{CompleteSpec, FieldError, SpecChange, VmSpec, code};
 use berth_types::{Labels, MAX_GRACEFUL_SECONDS, Millis, Name, Reach, VmId};
@@ -43,6 +43,7 @@ pub fn add(routes: &mut Routes) {
         power(call, query, PowerVerb::Reset)
     });
     routes.add(&ops::VM_UNLOCK, unlock);
+    routes.add(&ops::VM_RENAME, rename);
     routes.add(&ops::VM_CLONE, clone);
     routes.add(&ops::OPERATION_LIST, operations);
     routes.add(&ops::OPERATION_GET, operation);
@@ -328,6 +329,21 @@ async fn patch(
     let nothing = json!({});
     let change = SpecChange::Patch(patch.spec.as_ref().unwrap_or(&nothing));
     call.change(options, change, apply).await
+}
+
+async fn rename(call: Call, _: VmPath, _: ProjectQuery, new: RenameVm) -> Result<Vm, Problem> {
+    let found = call.found()?;
+    let project = found.project.clone().unwrap_or_else(Name::default_project);
+    let uses = [(
+        Privilege::VmCreate,
+        Target::new_vm(project.clone(), call.me()),
+    )];
+    let permit = call.permit(found, Also::uses(&uses)).await?;
+    let (vm, caller) = (permit.vm_id()?, call.principal()?);
+    let fleet = call.deps().late.fleet()?;
+    (fleet.check_free(&new.name, &project, vm, caller)).await?;
+    let vm = call.deps().late.vms()?.rename(&permit, new.name).await?;
+    Ok(redacted(&call, vm, permit.target()))
 }
 
 async fn clone(

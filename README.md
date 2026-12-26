@@ -96,6 +96,10 @@ The guest still has to make its partition and file system larger. Most cloud ima
 that whenever they boot. In one that shall not boot now, it takes `growpart /dev/vda 1`
 and, for ext4, `resize2fs /dev/vda1`.
 
+`berth vm rename web shop` gives a VM another name. It stays the same VM with the same
+rights and keys. A guest that has its host name from cloud-init takes the new one when it
+boots the next time.
+
 ## Guests with berth's agent
 
 A new VM gets berth's agent when it boots for the first time. Through it you run

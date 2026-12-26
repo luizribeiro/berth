@@ -207,10 +207,12 @@ impl Node {
             if let Some(lock) = &row.lock {
                 return Err(locked(lock, node.deps.clock.now()).into());
             }
+            let name = row.name.clone();
             let change = change(&mut row)?;
             if matches!(change.op, VmOp::Stop { .. } | VmOp::Delete { .. }) {
                 tx.use_reserve();
             }
+            node.take_name(tx, &name, &row)?;
             node.keep_volumes(tx, &change.kept)?;
             let (operation, claim) = node.operation(&mut row, change)?;
             tx.put(&row, Expect::Version(stored.version))?;

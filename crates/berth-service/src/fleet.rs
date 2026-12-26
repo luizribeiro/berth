@@ -15,7 +15,7 @@ use berth_fleet_core::{
     Origin, QuoteReply, QuoteRequest, ReserveReply, ReserveRequest, Roster, RosterOp, VmRecord,
 };
 use berth_transport::BoxIo;
-use berth_types::{InviteId, Manager, Name, NodeId, Sha256, VmRef};
+use berth_types::{InviteId, Manager, Name, NodeId, Sha256, VmId, VmRef};
 use bytes::Bytes;
 use tokio::sync::watch;
 
@@ -149,6 +149,15 @@ pub trait FleetService: Send + Sync {
         &self,
         vm: &VmRef,
         project: &Name,
+        caller: &Principal,
+    ) -> Result<(), Problem>;
+    /// Fails if a VM other than this one has the name, here or on a node that answers. Names that one
+    /// only to a caller that may see it.
+    async fn check_free(
+        &self,
+        name: &Name,
+        project: &Name,
+        vm: VmId,
         caller: &Principal,
     ) -> Result<(), Problem>;
     async fn forward(&self, request: ForwardRequest) -> Result<ForwardReply, Problem>;

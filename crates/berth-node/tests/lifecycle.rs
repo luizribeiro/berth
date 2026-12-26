@@ -3056,6 +3056,120 @@ async fn every_call_needs_the_permit_for_it() {
 }
 
 #[tokio::test]
+async fn a_vm_gets_another_name_and_stays_the_same_vm() {
+    let world = World::new();
+    let node = world.boot().await;
+    let rename = async |vm: VmId, to: &str| {
+        let permit = node.on("vm.rename", vm).await;
+        node.vms.rename(&permit, name(to)).await
+    };
+    let named = async |called: &str| {
+        let vm = VmRef::Name(name(called));
+        let target = node.vms.target(&vm, &name("default")).await;
+        target.map(|target| target.vm.unwrap())
+    };
+    let before = node.create("web", json!({ "cloudInit": {} })).await;
+    let vm = id(&before);
+    let renamed = rename(vm, "shop").await.unwrap();
+    assert_eq!(renamed.metadata.name, name("shop"));
+    assert_eq!(renamed.status.phase, VmPhase::Running);
+    assert_eq!(renamed.status.incarnation, before.status.incarnation);
+    assert_eq!(renamed.status.pending_restart, Vec::<String>::new());
+    assert_eq!(renamed.spec, before.spec);
+    assert_eq!(named("shop").await, Ok(vm));
+    assert_eq!(named("web").await.unwrap_err().code, ProblemCode::NotFound);
+    let records = node.vms.records().await.unwrap();
+    let record = records[0].verify(records[0].claimed_key()).unwrap();
+    assert_eq!((record.vm, &record.name), (vm, &name("shop")));
+    assert_eq!(world.host.name_in_seed(vm), name("shop"));
+    // Whoever got no answer asks again.
+    let again = rename(vm, "shop").await.unwrap();
+    assert_eq!(again.metadata, renamed.metadata);
+    let restarted = node.power(vm, PowerVerb::Restart).await;
+    assert_ne!(restarted.status.incarnation, before.status.incarnation);
+    assert_eq!(
+        node.create("web", json!({})).await.metadata.name,
+        name("web")
+    );
+
+    let code = |result: Result<Vm, Problem>| result.unwrap_err().code;
+    assert_eq!(code(rename(vm, "web").await), ProblemCode::AlreadyExists);
+    let nix = WriteOptions {
+        adopt: true,
+        manager: Some(Manager::on(name("nix"), before.status.node.id)),
+        ..WriteOptions::default()
+    };
+    (node.patch(vm, json!({ "ttlSeconds": 90 }), nix).await).unwrap();
+    assert_eq!(code(rename(vm, "db").await), ProblemCode::ManagedByOther);
+    assert_eq!(named("shop").await, Ok(vm));
+}
+
+#[tokio::test]
+async fn a_new_name_that_the_host_did_not_get_reaches_the_guest_later() {
+    let world = World::new();
+    let node = world.boot().await;
+    let spec = json!({ "cloudInit": {}, "runStrategy": "manual" });
+    let vm = id(&node.create("web", spec).await);
+    let rename = async |to: &str| {
+        let permit = node.on("vm.rename", vm).await;
+        node.vms.rename(&permit, name(to)).await
+    };
+    let is_seed = |request: &HostRequest| {
+        let HostRequest::Storage(StorageRequest::Volume(op)) = request else {
+            return false;
+        };
+        matches!(op, VolumeOp::WriteSeed { .. })
+    };
+    for (n, repeats) in [("one", true), ("two", false)] {
+        let full = HostRefusal::new(RefusalKind::NoSpace, "the disk is full");
+        world.host.fake.refuse_next(is_seed, full);
+        let refused = rename(n).await.unwrap_err();
+        assert_eq!(refused.detail, "the disk is full");
+        assert!(refused.hint.unwrap().contains("has the new name"));
+        let vm_now = node.vm(vm).await;
+        assert_eq!(vm_now.metadata.name, name(n));
+        assert_ne!(world.host.name_in_seed(vm), name(n));
+        if repeats {
+            rename(n).await.unwrap();
+        } else {
+            node.power(vm, PowerVerb::Start).await;
+        }
+        assert_eq!(world.host.name_in_seed(vm), name(n));
+        let records = node.vms.records().await.unwrap();
+        let record = records[0].verify(records[0].claimed_key()).unwrap();
+        assert_eq!(record.name, name(n));
+    }
+}
+
+#[tokio::test]
+async fn a_new_name_waits_for_no_restart_and_leaves_an_operation_alone() {
+    let world = World::new();
+    let node = world.boot().await;
+    let rename = async |vm: VmId, to: &str| {
+        let permit = node.on("vm.rename", vm).await;
+        node.vms.rename(&permit, name(to)).await
+    };
+    // This one has a host name of its own, so there is nothing to tell the guest.
+    let spec = json!({ "cloudInit": { "hostname": "db.example.org" } });
+    let vm = id(&node.create("db", spec).await);
+    let asked = world.host.fake.requests().len();
+    rename(vm, "store").await.unwrap();
+    let changes = world.host.fake.requests().split_off(asked);
+    let changes = changes.iter().filter(|request| {
+        !matches!(
+            request,
+            HostRequest::Core(CoreRequest::UnitStates | CoreRequest::ExitRecord { .. })
+        )
+    });
+    assert_eq!(changes.count(), 0);
+
+    let (vm, stop) = waiting(&world, &node, PowerVerb::Stop).await;
+    let refused = rename(vm, "shop").await.unwrap_err();
+    assert_eq!(refused.code, ProblemCode::Locked);
+    assert_eq!(node.now(&stop).await.state, OpState::Running);
+}
+
+#[tokio::test]
 async fn the_console_of_a_vm_that_is_down_can_be_read() {
     let world = World::new();
     let node = world.boot().await;

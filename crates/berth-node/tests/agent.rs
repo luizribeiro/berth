@@ -299,6 +299,21 @@ async fn the_agent_is_decided_when_the_vm_is_made() {
     assert_eq!(seeds[1]["agent"], "/agent");
 }
 
+/// Such a guest has its host name from there as well.
+#[tokio::test]
+async fn a_new_name_reaches_a_guest_whose_disk_is_there_only_for_the_agent() {
+    let world = World::new();
+    world.host.has_guest_agent();
+    let node = world.boot().await;
+    let vm = id(&with_system(&world, &node, "web", json!({})).await);
+    let permit = node.on("vm.rename", vm).await;
+    node.vms.rename(&permit, name("shop")).await.unwrap();
+    let seeds = seeds(&world, vm);
+    assert_eq!(seeds.len(), 2);
+    assert_eq!(seeds[1]["metadata"]["name"], "shop");
+    assert_eq!(seeds[1]["agent"], "/agent");
+}
+
 /// cloud-init sets a guest up again that finds data for it later.
 #[tokio::test]
 async fn a_vm_that_was_made_without_a_seed_gets_none_by_itself() {

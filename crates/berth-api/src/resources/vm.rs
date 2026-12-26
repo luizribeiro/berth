@@ -313,6 +313,14 @@ pub struct CloneVm {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RenameVm {
+    /// Also the host name of the guest from its next start on, if it has cloud-init and
+    /// `cloudInit.hostname` says nothing else.
+    pub name: Name,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PlanRequest {
     /// The id for the VM if an earlier request may have made it. Then only the node that has it is
     /// chosen, and there is no plan while one that could have it does not answer.
@@ -338,6 +346,7 @@ json_payload!(
     PatchVm,
     PlanReply,
     PlanRequest,
+    RenameVm,
     VmCreated,
     VmLog,
 );

@@ -115,6 +115,9 @@ const CLONE_USES: &[Privilege] = &[
     Privilege::VmNest,
 ];
 
+/// A name can be what others already call a VM, so taking one is like making a VM.
+const RENAME_USES: &[Privilege] = &[Privilege::VmCreate];
+
 /// Whoever may manage a user's keys may also invite a device of that user.
 const DEVICE_INVITE: Option<(TargetKind, Privilege)> =
     Some((TargetKind::Key, Privilege::KeyManage));
@@ -194,6 +197,11 @@ ops! {
         (VmPath, ProjectQuery, NoBody) -> Vm
         [VmUnlock, Vm, Never, Host]
         "Release the lock of an operation that is stuck";
+
+    VM_RENAME: "vm.rename" Post "/v1/vms/{vm}/rename"
+        (VmPath, ProjectQuery, RenameVm) -> Vm
+        [VmConfigure, Vm, Never, Host] { uses: RENAME_USES }
+        "Give a VM another name";
 
     VM_CLONE: "vm.clone" Post "/v1/vms/{vm}/clone"
         (VmPath, ProjectQuery, CloneVm) -> VmCreated

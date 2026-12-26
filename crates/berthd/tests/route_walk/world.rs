@@ -643,6 +643,7 @@ impl World {
             "vm.put" => spec_of(json!({})),
             "vm.patch" => spec_of(json!({ "cloudInit": { "userData": "password: other" } })),
             "vm.clone" => json!({ "name": "copy" }),
+            "vm.rename" => json!({ "name": "renamed" }),
             "placement.plan" => json!({ "project": "lab", "spec": {} }),
             "image.put" => spec_of(json!({
                 "url": "https://example.net/x.img", "sha256": digest, "format": "raw",

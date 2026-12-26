@@ -487,6 +487,18 @@ impl FleetService for TestFleet {
         Ok(())
     }
 
+    async fn check_free(
+        &self,
+        name: &Name,
+        project: &Name,
+        _vm: VmId,
+        caller: &Principal,
+    ) -> Result<(), Problem> {
+        let name = VmRef::Name(name.clone());
+        let taken = |_| Problem::new(ProblemCode::AlreadyExists, "another node has the name");
+        (self.check_alone(&name, project, caller).await).map_err(taken)
+    }
+
     async fn locate(&self, vm: &VmRef, project: &Name) -> Result<Signed<VmRecord>, Problem> {
         let mut silent = self.silent.subscribe();
         let _ = silent.wait_for(|silent| !silent).await;

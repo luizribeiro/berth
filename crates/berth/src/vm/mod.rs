@@ -16,7 +16,7 @@ use std::{collections::BTreeMap, time::Duration};
 
 use berth_api::{
     AgentState, AgentStatus, CloneVm, DeleteVmQuery, ListQuery, NicStatus, NoBody, NoPath, Op,
-    Operation, PowerQuery, ProblemCode, ProjectQuery, Vm, VmPath, ops,
+    Operation, PowerQuery, ProblemCode, ProjectQuery, RenameVm, Vm, VmPath, ops,
 };
 use berth_client::{Client, ClientError};
 use berth_spec::{CpuModel, RunStrategy, VmSpec};
@@ -86,6 +86,16 @@ pub enum Command {
         /// Return at once.
         #[arg(long)]
         no_wait: bool,
+    },
+    /// Give a VM another name.
+    ///
+    /// Everything that refers to its id stays: rights, grants, volumes and the keys of its ssh server.
+    /// A guest that has its host name from cloud-init gets the new one the next time that it boots.
+    Rename {
+        #[command(flatten)]
+        which: Which,
+        /// The new name.
+        name: Name,
     },
     /// Copy a stopped VM under a new identity.
     ///
@@ -250,6 +260,14 @@ pub async fn run(app: &App, command: Command) -> anyhow::Result<()> {
             let client = app.client().await?;
             let created = client.call(&ops::VM_CLONE, which.path(), query, body);
             created_vm(app, &client, created.await?, !no_wait).await
+        }
+        Command::Rename { which, name } => {
+            let query = ProjectQuery {
+                project: which.project.clone(),
+            };
+            let client = app.client().await?;
+            let vm = client.call(&ops::VM_RENAME, which.path(), query, RenameVm { name });
+            print(app, &vm.await?)
         }
         Command::Unlock(which) => {
             let query = ProjectQuery {

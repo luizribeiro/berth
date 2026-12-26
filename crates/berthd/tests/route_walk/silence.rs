@@ -3,7 +3,9 @@
 use std::time::Duration;
 
 use berth_api::{AuditRecord, Grant, List, MANAGER_HEADER, OPS, PeerKind, ProblemCode, Verdict};
-use berth_auth::{Creator, GrantResolved, PolicyKind, PolicySpec, Principal, Privilege, RoleSpec};
+use berth_auth::{
+    BuiltinRole, Creator, GrantResolved, PolicyKind, PolicySpec, Principal, Privilege, RoleSpec,
+};
 use berth_service::{FanoutReply, testing::key};
 use berth_types::{NodeId, UnixMillis, VmId};
 use http::{Request, StatusCode};
@@ -166,6 +168,40 @@ async fn the_node_with_a_vm_decides_about_its_manager() {
         assert_eq!(code, Some(ProblemCode::ExistsUnmanaged), "{placement}");
         assert!(hint.contains("is attic"), "{hint}");
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_name_must_be_free_and_takes_the_right_to_create() {
+    let world = World::new().await;
+    let web = world.vm("web").await;
+    let elsewhere = VmId::new(UnixMillis(1), [1; 10]);
+    let record = world.record(elsewhere, name("db"), &key(ATTIC));
+    world.fleet.records.lock().unwrap().push(record);
+    let op = berth_api::ops::VM_RENAME.spec;
+    let path = format!("/v1/vms/{}/rename", web.metadata.id);
+    let rename = async |caller, to: &str| {
+        let request = request("POST", &path, &json!({ "name": to }));
+        world.ask(caller, op, request).await
+    };
+    let taken = rename(Caller::Root, "db").await;
+    assert_eq!(code(&taken.body), Some(ProblemCode::AlreadyExists));
+
+    let mut keeper = RoleSpec {
+        privileges: BuiltinRole::Operator.privileges(),
+        ..RoleSpec::default()
+    };
+    keeper.privileges.remove(&Privilege::VmCreate);
+    world.fleet.put("keeper", &PolicySpec::Role(keeper));
+    let entry = acl("/projects/lab", user("oscar"), "keeper");
+    world.fleet.put("oscar-lab", &entry);
+    let refused = rename(Caller::ForeignOperator, "shop").await;
+    assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.body);
+
+    let entry = acl("/projects/lab", user("oscar"), "operator");
+    world.fleet.put("oscar-lab", &entry);
+    let renamed = rename(Caller::ForeignOperator, "shop").await;
+    assert_eq!(renamed.status, StatusCode::OK, "{}", renamed.body);
+    assert_eq!(renamed.body["metadata"]["name"], "shop");
 }
 
 /// The nodes of its VMs may take seconds to answer, or never do.

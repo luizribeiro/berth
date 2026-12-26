@@ -317,7 +317,7 @@ impl Node {
 
     /// Writes down what became of a VM, and lets the host and the VMM have it. There is no `part` if
     /// the VM gets nothing that counts for its project.
-    async fn carry_out(
+    pub async fn carry_out(
         self: &Arc<Self>,
         stored: Versioned<VmRow>,
         mut row: VmRow,
@@ -365,10 +365,15 @@ impl Node {
             is_new.then_some(VmOp::Autostart { vm, autostart })
         };
         let (version, now) = (stored.version, self.deps.clock.now());
+        let (name, has_new_name) = (old.name.clone(), row.name != old.name);
         let begun = if let Some(mut op) = op {
-            let mut before = self.before(old, &row.definition)?;
+            // Others may know the VM by its new name already, so that stays whatever the host says.
+            let before = (!has_new_name).then(|| self.before(old, &row.definition));
+            let mut before = before.transpose()?;
             let ids: Vec<_> = kept.iter().map(|volume| volume.id).collect();
-            before.definition.hand_over(&ids);
+            if let Some(before) = &mut before {
+                before.definition.hand_over(&ids);
+            }
             let node = self.clone();
             let begun = self.begin(vm, Some(version), move |stored| {
                 node.hold_more(&mut node.state().ledger, &mut row, part.as_ref())?;
@@ -376,7 +381,6 @@ impl Node {
                     op.forget_autostart();
                 }
                 *stored = row;
-                let before = Some(before);
                 Ok(Change { op, before, kept })
             });
             Some(begun.await?)
@@ -390,9 +394,12 @@ impl Node {
                     tx.use_reserve();
                 }
                 node.keep_volumes(tx, &kept)?;
+                if !node.take_name(tx, &name, &row)? {
+                    tx.append_event(event(&row, now, EventAction::Updated, "updated"))?;
+                }
                 tx.put(&row, Expect::Version(version))?;
                 node.hold_as_in(tx, &row);
-                tx.append_event(event(&row, now, EventAction::Updated, "updated"))
+                Ok(())
             });
             if let Err(error) = write.await {
                 self.hold_as_recorded(vm).await;
@@ -408,7 +415,12 @@ impl Node {
                 let now = self.row(vm).await.ok();
                 let kept = now.map(|now| kept_fields(old.spec(), now.record.spec()));
                 let kept = kept.unwrap_or_default();
-                if !kept.is_empty() {
+                if has_new_name {
+                    problem = problem.with_hint(
+                        "the VM has the new name; its guest gets it when berth starts the VM the \
+                         next time, or if you repeat this",
+                    );
+                } else if !kept.is_empty() {
                     let kept = format!("the VM has this of the change: {}", kept.join(", "));
                     let hint = problem.hint.into_iter().chain([kept]);
                     problem.hint = Some(hint.collect::<Vec<_>>().join("; "));
@@ -509,11 +521,7 @@ impl Node {
         let mut old = row.definition.clone();
         let spec = &completed.spec;
         check_fixed(&old, spec)?;
-        let running = unit.and_then(|unit| {
-            let earlier = row.running.take();
-            let earlier = earlier.filter(|earlier| earlier.launch == unit.generation);
-            earlier.or_else(|| (unit.generation == old.launch).then(|| RunningAs::of(&old)))
-        });
+        let running = unit.and_then(|unit| row.running_as(unit));
         let mut returning = Vec::new();
         for (name, disk) in &spec.disks {
             if old.disks.contains_key(name) {
@@ -702,13 +710,17 @@ impl Node {
         self.carry_out(stored, row, kept, Some(part), unit).await
     }
 
-    fn signed_with(&self, row: &VmRow, spec: &CompleteSpec) -> Result<Signed<VmRecord>, Problem> {
+    pub fn signed_with(
+        &self,
+        row: &VmRow,
+        spec: &CompleteSpec,
+    ) -> Result<Signed<VmRecord>, Problem> {
         let record = row.signed.peek_unverified()?;
-        let spec_hash = recorded_hash(&row.digest_key, spec);
         sign(
             self,
             &VmRecord {
-                spec_hash,
+                name: row.name.clone(),
+                spec_hash: recorded_hash(&row.digest_key, spec),
                 ..record
             },
         )

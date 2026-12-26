@@ -469,6 +469,14 @@ impl VmRow {
         (&self.project, &self.name) == (project, name)
     }
 
+    /// What the guest was started with, if this node knows.
+    pub fn running_as(&self, unit: &UnitState) -> Option<RunningAs> {
+        let earlier = self.running.as_ref();
+        let earlier = earlier.filter(|earlier| earlier.launch == unit.generation);
+        let is_this = self.definition.launch == unit.generation;
+        (earlier.cloned()).or_else(|| is_this.then(|| RunningAs::of(&self.definition)))
+    }
+
     /// Notes which run of the VM is up. What an earlier definition needed is over with its run.
     pub fn follow(&mut self, up: Option<&UnitState>) {
         let earlier = self.running.take();

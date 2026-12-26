@@ -398,6 +398,12 @@ impl VmService for Handle {
         self.view(row, &self.units().await?).await
     }
 
+    async fn rename(&self, permit: &Permit, name: Name) -> Result<Vm, Problem> {
+        permit.require("vm.rename")?;
+        let row = self.0.rename(permit, name).await?;
+        self.view(row, &self.units().await?).await
+    }
+
     async fn clone_vm(
         &self,
         permit: &Permit,

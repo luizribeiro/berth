@@ -10,7 +10,7 @@ use berth_auth::{
 };
 use berth_fleet_core::{ImageFacts, Origin, RosterOp};
 use berth_service::{FanoutCaller, ForwardReply, ForwardRequest};
-use berth_types::{Arch, ImageFormat, Labels, Sha256, UnixMillis, VmRef};
+use berth_types::{Arch, ImageFormat, Labels, Sha256, UnixMillis, VmId, VmRef};
 use serde_json::Value;
 use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader};
 
@@ -83,8 +83,23 @@ async fn a_name_that_two_nodes_have_says_nothing() {
         "{said}"
     );
 
+    let free = async |called: &str, vm: VmId, caller| {
+        let called = name(called);
+        let free = own.check_free(&called, &project, vm, caller).await;
+        free.map_err(|taken| (taken.code, taken.detail))
+    };
+    let (one, other) = (one.id.unwrap(), other.id.unwrap());
+    let (code, said) = free("web", one, &alice).await.unwrap_err();
+    assert_eq!(code, ProblemCode::AlreadyExists);
+    assert!(said.contains(&other.to_string()), "{said}");
+    let (code, said) = free("web", one, &nobody).await.unwrap_err();
+    assert_eq!(code, ProblemCode::AlreadyExists);
+    assert!(!said.contains(&other.to_string()), "{said}");
+    free("shop", one, &alice).await.unwrap();
+
     // What one node has can still be used while another one is away.
     world.nodes[2].power_off();
+    free("web", one, &alice).await.unwrap();
     own.check_alone(&web, &project, &alice).await.unwrap();
 }
 

@@ -11,6 +11,7 @@ mod platform;
 mod reconcile;
 mod reconfigure;
 mod records;
+mod rename;
 mod stream;
 mod view;
 mod vms;

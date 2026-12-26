@@ -32,6 +32,7 @@ fn commands(node: &Node) -> Vec<(Vec<String>, &'static str)> {
         ("vm restart web --force", "vm.restart"),
         ("vm reset web --no-wait", "vm.reset"),
         ("vm delete web --keep-volumes", "vm.delete"),
+        ("vm rename web shop", "vm.rename"),
         ("vm clone web copy", "vm.clone"),
         ("vm unlock web", "vm.unlock"),
         ("vm log web --previous", "vm.log"),

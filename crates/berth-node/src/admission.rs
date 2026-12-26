@@ -632,6 +632,15 @@ pub fn store_new(
     Ok(())
 }
 
+impl Node {
+    /// Whether a VM that is about to be made here will have the name.
+    pub fn is_promised(&self, project: &UniqueName, name: &Name) -> bool {
+        let state = self.state();
+        let mut pending = state.pending.values();
+        pending.any(|pending| pending.row.is_named(project, name))
+    }
+}
+
 #[async_trait]
 impl Admission for Handle {
     async fn advert(&self) -> Result<Signed<NodeAdvert>, Problem> {

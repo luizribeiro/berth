@@ -214,6 +214,10 @@ impl VmService for Echo {
         self.vms.unlock(permit).await
     }
 
+    async fn rename(&self, permit: &Permit, name: Name) -> Result<Vm, Problem> {
+        self.vms.rename(permit, name).await
+    }
+
     async fn clone_vm(
         &self,
         permit: &Permit,

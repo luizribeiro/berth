@@ -542,6 +542,10 @@ impl VmService for Fake {
         unused()
     }
 
+    async fn rename(&self, _: &Permit, _: Name) -> Result<Vm, Problem> {
+        unused()
+    }
+
     async fn clone_vm(&self, _: &Permit, _: CloneVm, _: &str) -> Result<VmCreated, Problem> {
         unused()
     }

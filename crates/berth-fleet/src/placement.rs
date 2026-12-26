@@ -257,6 +257,23 @@ impl FleetNode {
         Problem::new(ProblemCode::AlreadyExists, detail)
     }
 
+    /// Like a new VM, one that gets another name does not wait for a node that does not answer.
+    pub(crate) async fn check_new_name(
+        &self,
+        name: &Name,
+        project: &Name,
+        vm: VmId,
+        caller: &Principal,
+    ) -> Result<(), Problem> {
+        let name = VmRef::Name(name.clone());
+        let mut claims = self.own_claims(&name, project).await?;
+        claims.extend(self.elsewhere(&[name], project).await);
+        match claims.iter().find(|claim| claim.record.vm != vm) {
+            Some(other) => Err(self.taken(caller, other)),
+            None => Ok(()),
+        }
+    }
+
     /// Every node fills in a spec by itself, so this comes to what the chosen one will make of it.
     async fn completed(
         &self,

@@ -82,16 +82,21 @@ async fn begin_power(node: &Node, vm: VmId, verb: PowerVerb) -> Operation {
 }
 
 async fn begin_change(node: &Node, vm: VmId, spec: Value) -> Operation {
-    let known = node.vms.operations(&node.admin()).await.unwrap();
     let patch = PatchVm {
         labels: None,
         spec: Some(spec),
     };
     let (vms, permit) = (node.vms.clone(), node.on("vm.patch", vm).await);
-    // It waits for its operation, which may never end.
-    tokio::spawn(async move {
+    let change = async move {
         let _ = vms.patch(&permit, patch, WriteOptions::default()).await;
-    });
+    };
+    begun_by(node, change).await
+}
+
+/// The operation of a call that waits for it, which may never end.
+async fn begun_by(node: &Node, call: impl Future<Output = ()> + Send + 'static) -> Operation {
+    let known = node.vms.operations(&node.admin()).await.unwrap();
+    tokio::spawn(call);
     node.eventually("the change begins", async || {
         let all = node.vms.operations(&node.admin()).await.unwrap();
         let is_new = |new: &Operation| known.iter().all(|known| known.id != new.id);
@@ -227,6 +232,31 @@ fn the_growth_of_a_volume_survives_a_crash_at_any_point() {
             let volumes = world.storage.volumes(&node.admin()).await.unwrap();
             let sizes: Vec<_> = volumes.iter().map(|volume| volume.spec.size).collect();
             assert_eq!(sizes, [GiB(3)]);
+        },
+    );
+    assert!(kills > 1, "{kills}");
+}
+
+/// The guest reads its host name from a disk that the host writes.
+#[test]
+fn a_new_name_survives_a_crash_at_any_point() {
+    let kills = killed_everywhere(
+        async |_, node| {
+            let vm = node.create("web", json!({ "cloudInit": {} })).await;
+            id(&vm)
+        },
+        async |node, vm| {
+            let (vms, permit) = (node.vms.clone(), node.on("vm.rename", vm).await);
+            let rename = async move {
+                let _ = vms.rename(&permit, name("shop")).await;
+            };
+            begun_by(node, rename).await
+        },
+        async |world, node, vm| {
+            let renamed = node.settled(vm, VmPhase::Running).await;
+            assert_eq!(renamed.metadata.name, name("shop"));
+            assert_eq!(world.host.name_in_seed(vm), name("shop"));
+            all_is_well(world, node, vm).await;
         },
     );
     assert!(kills > 1, "{kills}");

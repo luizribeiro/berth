@@ -133,6 +133,23 @@ pub struct Cut {
 }
 
 impl TestHost {
+    /// The name of the VM that its guest finds when it boots. What was asked for last may have failed.
+    pub fn name_in_seed(&self, of: VmId) -> Name {
+        let requests = self.fake.requests().into_iter().rev();
+        let mut seeds = requests.filter_map(|request| match request {
+            HostRequest::Storage(StorageRequest::Volume(VolumeOp::WriteSeed {
+                id,
+                vm,
+                pool,
+                ..
+            })) => (vm == of).then(|| self.fake.paths().volume(&pool, &id)),
+            _ => None,
+        });
+        let seed = std::fs::read(seeds.next().unwrap()).unwrap();
+        let seed: Value = serde_json::from_slice(&seed).unwrap();
+        serde_json::from_value(seed["metadata"]["name"].clone()).unwrap()
+    }
+
     /// Holds the next call that matches, before it has an effect.
     pub fn hold_next(&self, matches: impl Fn(&HostRequest) -> bool + Send + 'static) -> Arc<Gate> {
         let gate = Arc::new(Gate::default());

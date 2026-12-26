@@ -229,6 +229,16 @@ impl FleetService for Handle {
         self.check_own_name(vm, project, caller).await
     }
 
+    async fn check_free(
+        &self,
+        name: &Name,
+        project: &Name,
+        vm: VmId,
+        caller: &Principal,
+    ) -> Result<(), Problem> {
+        self.check_new_name(name, project, vm, caller).await
+    }
+
     async fn forward(&self, request: ForwardRequest) -> Result<ForwardReply, Problem> {
         self.pass_on(request).await
     }

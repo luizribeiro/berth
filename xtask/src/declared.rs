@@ -41,6 +41,10 @@ const NOT_DECLARED: &[(&str, &[&str])] = &[
             "vm.clone",
         ],
     ),
+    (
+        "A manifest knows a VM by its name, so another name in it is another VM.",
+        &["vm.rename"],
+    ),
     ("It changes nothing.", &["placement.plan"]),
     (
         "A node leaves the fleet for good, so a line missing from a file must not do it.",

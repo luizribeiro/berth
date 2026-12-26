@@ -127,6 +127,9 @@ pub trait VmService: Send + Sync {
         options: PowerOptions,
     ) -> Result<Operation, Problem>;
     async fn unlock(&self, permit: &Permit) -> Result<Vm, Problem>;
+    /// Fails if another VM of this node has the name. The caller has asked the other nodes, and whether
+    /// somebody may take a new name in that project.
+    async fn rename(&self, permit: &Permit, name: Name) -> Result<Vm, Problem>;
     /// `clone` has an id. `seen` is the version of the VM that the permit was given for: what the copy
     /// may have was decided by it.
     async fn clone_vm(

@@ -205,6 +205,7 @@ fn a_change_that_shows_an_object_takes_the_right_to_read_it() {
             "vm.put vm.read",
             "vm.patch vm.read",
             "vm.unlock vm.read",
+            "vm.rename vm.read",
             "image.put image.read",
             "image.import image.read",
             "volume.put volume.read",

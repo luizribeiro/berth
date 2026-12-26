@@ -231,7 +231,7 @@ fn other(op: &str) -> Value {
         "vm.create" | "vm.clone" => {
             json!({ "vm": vm(), "operation": operation("succeeded") })
         }
-        "vm.unlock" => vm(),
+        "vm.unlock" | "vm.rename" => vm(),
         "vm.log" => json!({ "incarnation": VM, "text": "\x1b[1mlogin:\x1b[0m " }),
         "image.import" => image(),
         "placement.plan" => plan(),
