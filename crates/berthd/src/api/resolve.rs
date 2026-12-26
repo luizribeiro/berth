@@ -108,6 +108,9 @@ impl Call {
                 let target = self.node_with_settings(&node).await?;
                 Ok(at(target.node.unwrap_or(me), Some(target)))
             }
+            OpScope::Host if self.params.contains_key("backup") => {
+                Ok(at(self.backup_node().await?, None))
+            }
             OpScope::Host if self.params.contains_key("vm") => {
                 let path: VmPath = self.path()?;
                 let target = self.vm_anywhere(&path.vm, self.project()?).await?;

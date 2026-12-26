@@ -13,6 +13,7 @@ async-trait.workspace = true
 berth-access.workspace = true
 berth-api.workspace = true
 berth-auth.workspace = true
+berth-backup.workspace = true
 berth-fleet.workspace = true
 berth-fleet-core.workspace = true
 berth-host.workspace = true

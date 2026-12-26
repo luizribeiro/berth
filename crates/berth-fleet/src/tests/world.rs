@@ -656,6 +656,7 @@ impl World {
             access: Some(fake.clone()),
             fleet: Some(fleet.fleet.clone()),
             workload: Some(fake.clone()),
+            backups: None,
             dialer: None,
         });
         let node = Arc::new(TestNode {

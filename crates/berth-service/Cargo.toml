@@ -11,6 +11,7 @@ description = "The traits berthd's services implement, and what they are built f
 async-trait.workspace = true
 berth-api.workspace = true
 berth-auth.workspace = true
+berth-backup-core.workspace = true
 berth-fleet-core.workspace = true
 berth-host.workspace = true
 berth-spec.workspace = true

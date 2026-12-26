@@ -43,6 +43,7 @@ rustix = { workspace = true, features = ["net"] }
 
 [dev-dependencies]
 berth-access.workspace = true
+berth-backup.workspace = true
 berth-fleet.workspace = true
 berth-forms.workspace = true
 berth-hostfx.workspace = true

@@ -48,6 +48,7 @@ name = "services"
 peers = false
 crates = [
   "berth-access",
+  "berth-backup",
   "berth-fleet",
   "berth-node",
   "berth-relay",

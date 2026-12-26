@@ -1,0 +1,41 @@
+[package]
+name = "berth-backup"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Keeps the backups of a node: writes them, checks them, lists them and gives them back"
+
+[dependencies]
+async-trait.workspace = true
+berth-api.workspace = true
+berth-auth.workspace = true
+berth-backup-core.workspace = true
+berth-fleet-core.workspace = true
+berth-host.workspace = true
+berth-hostfx.workspace = true
+berth-privd-proto.workspace = true
+berth-service.workspace = true
+berth-store.workspace = true
+berth-types.workspace = true
+postcard.workspace = true
+rand.workspace = true
+rustix = { workspace = true, features = ["fs"] }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["net", "rt", "sync", "time"] }
+tracing.workspace = true
+
+[dev-dependencies]
+berth-age.workspace = true
+berth-archive = { workspace = true, features = ["testing"] }
+berth-caps.workspace = true
+berth-service = { workspace = true, features = ["testing"] }
+berth-spec.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+
+[lints]
+workspace = true

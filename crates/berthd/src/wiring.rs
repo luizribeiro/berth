@@ -30,6 +30,7 @@ pub async fn services(
         placement: fleet.placement,
         storage: berth_storage::new(deps.clone()),
         access: berth_access::new(deps.clone()),
+        backups: berth_backup::new(deps.clone()),
         fleet: fleet.fleet,
         workload,
         dialer,

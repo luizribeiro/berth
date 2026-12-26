@@ -12,7 +12,7 @@ use std::{
 use berth_api::HostConfigView;
 use berth_auth::PublicKey;
 use berth_spec::validate_limits;
-use berth_types::{LogLevel, Name, SettingLimits};
+use berth_types::{BackupRoot, GiB, LogLevel, Name, SettingLimits};
 use serde::{Deserialize, de::DeserializeOwned};
 
 /// In bytes. Longer files are refused before they are parsed.
@@ -27,6 +27,8 @@ pub struct NodeConfig {
     pub listen: ListenConfig,
     /// Storage pools may only be in these directories.
     pub storage_roots: Vec<PathBuf>,
+    /// Where this node may keep backups, by the name that commands use.
+    pub backup_roots: BTreeMap<Name, BackupRoot>,
     /// Unix user ids that may do everything on this node.
     pub local_admins: BTreeSet<u32>,
     /// Objects that this file declares may be written by the converger.
@@ -133,6 +135,7 @@ impl NodeConfig {
             name: self.name.clone(),
             listen: self.listen.iroh,
             storage_roots: self.storage_roots.iter().map(text).collect(),
+            backup_roots: self.backup_roots.clone(),
             local_admins: self.local_admins.clone(),
             manifest: self.manifest.as_ref().map(text),
             limits: self.limits.clone(),
@@ -146,6 +149,15 @@ impl NodeConfig {
     fn check(&self) -> Result<(), ConfigError> {
         if !self.storage_roots.iter().all(|root| is_plain(root)) {
             return Err(invalid("storageRoots", PLAIN));
+        }
+        for (name, root) in &self.backup_roots {
+            if !is_plain(Path::new(&root.path)) {
+                return Err(invalid(&format!("backupRoots.{name}.path"), PLAIN));
+            }
+            if root.per_vm == 0 || root.size_gib == Some(GiB(0)) {
+                let message = "no backup would fit into it";
+                return Err(invalid(&format!("backupRoots.{name}"), message));
+            }
         }
         if !self.manifest.iter().all(|path| is_plain(path)) {
             return Err(invalid("manifest", PLAIN));
@@ -256,6 +268,15 @@ mod tests {
             log = "debug"
             listen.iroh = "0.0.0.0:7845"
 
+            [backupRoots.usb]
+            path = "/mnt/usb/berth"
+
+            [backupRoots.vault]
+            path = "/mnt/vault"
+            sizeGib = 2000
+            perVm = 5
+            minAgeDays = 30
+
             [limits.agent]
             install = ["off"]
 
@@ -295,6 +316,12 @@ mod tests {
                 "name": "attic",
                 "listen": "0.0.0.0:7845",
                 "storageRoots": ["/srv/vms"],
+                "backupRoots": {
+                    "usb": { "path": "/mnt/usb/berth", "perVm": 3, "minAgeDays": 14 },
+                    "vault": {
+                        "path": "/mnt/vault", "sizeGib": 2000, "perVm": 5, "minAgeDays": 30,
+                    },
+                },
                 "localAdmins": [1000],
                 "manifest": "/etc/berth/manifest.json",
                 "log": "debug",
@@ -350,6 +377,8 @@ mod tests {
             assert!(error(root).starts_with("storageRoots: "), "{bad}");
             let manifest = NodeConfig::parse(&format!("manifest = \"{bad}\""));
             assert!(error(manifest).starts_with("manifest: "), "{bad}");
+            let root = NodeConfig::parse(&format!("backupRoots.usb.path = \"{bad}\""));
+            assert!(error(root).starts_with("backupRoots.usb.path: "), "{bad}");
         }
         assert!(NodeConfig::parse("storageRoots = [\"/\", \"/srv/vms\"]").is_ok());
     }

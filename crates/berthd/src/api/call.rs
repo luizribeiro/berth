@@ -107,6 +107,7 @@ pub fn describe(target: &Target) -> String {
         Some(ObjectRef::Relay(name)) => format!("{own} relay {name}"),
         Some(ObjectRef::Invite(invite)) => format!("{own} {invite}"),
         Some(ObjectRef::Operation(operation)) => format!("{own} {operation}"),
+        Some(ObjectRef::Backup(backup)) => format!("{own} {backup}"),
         None => own.to_string(),
     }
 }

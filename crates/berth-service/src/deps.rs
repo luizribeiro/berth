@@ -12,8 +12,8 @@ use berth_types::{Millis, Name, NodeId, UnixMillis};
 use tokio::sync::watch;
 
 use crate::{
-    AccessService, Admission, FleetService, NodeConfig, PlacementService, StorageService,
-    VmService, WorkloadService,
+    AccessService, Admission, BackupService, FleetService, NodeConfig, PlacementService,
+    StorageService, VmService, WorkloadService,
 };
 
 /// Everything a service is built from. The same for all of them, so wiring never changes.
@@ -153,6 +153,7 @@ late! {
     fleet: dyn FleetService,
     workload: dyn WorkloadService,
     dialer: dyn Dialer,
+    backups: dyn BackupService,
 }
 
 #[cfg(test)]

@@ -59,6 +59,7 @@ let
     "node.listen.iroh"
     "node.log"
     "node.storageRoots"
+    "node.backupRoots"
     "node.localAdmins"
     "node.manifest"
     "node.fleet.admins"

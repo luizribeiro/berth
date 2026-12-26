@@ -591,6 +591,21 @@ ops! {
         [Any, Fleet, Never, Home] { auth: AuthKind::Invite }
         "Join the fleet with an invite";
 
+    BACKUP_LIST: "backup.list" Get "/v1/backups"
+        (NoPath, BackupQuery, NoBody) -> List<Backup>
+        [BackupRead, Backup, Never, Fanout]
+        "List backups";
+
+    BACKUP_OPEN: "backup.open" Post "/v1/nodes/{node}/backups/{backup}/open"
+        (BackupPath, NoQuery, NoBody) -> OpenedBackup
+        [BackupRestore, Backup, Never, Host]
+        "Get what a recovery key opens, and where to send the key of the backup";
+
+    BACKUP_DELETE: "backup.delete" Delete "/v1/nodes/{node}/backups/{backup}"
+        (BackupPath, NoQuery, NoBody) -> NoBody
+        [BackupDelete, Backup, Never, Host] { success: 204 }
+        "Delete a backup that is old enough";
+
     BACKUP_KEY_LIST: "backup.key.list" Get "/v1/backup-keys"
         (NoPath, ListQuery, NoBody) -> List<BackupKey>
         [FleetRead, Fleet, Never, Local]

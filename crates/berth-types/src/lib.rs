@@ -31,7 +31,7 @@ pub use net::{Mac, PciAddr, Protocol};
 pub use overcommit::Overcommit;
 pub use platform::{Arch, Autostart, DeviceSlot, ImageFormat, MachineType, SemVer};
 pub use settings::{
-    AgentDefaults, AgentInstall, AgentLimits, CutBy, FieldOrigin, HowTaken, LogLevel,
+    AgentDefaults, AgentInstall, AgentLimits, BackupRoot, CutBy, FieldOrigin, HowTaken, LogLevel,
     MAX_GRACEFUL_SECONDS, MAX_SHUTDOWN_SECONDS, OnExpire, Origins, PerNodeLimits, Reach,
     SHUTDOWN_SECONDS, SettingLimits, SettingOrigin, StopDefaults, USUAL_CPU_WEIGHT, VmDefaults,
     VmLimits,

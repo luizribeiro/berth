@@ -10,30 +10,110 @@ use std::{
 
 use async_trait::async_trait;
 use berth_api::{
-    Applied, CloneVm, Event, EventQuery, Image, ImageSpec, ImageState, ImageStatus, Kind,
-    LeaseReply, LeaseRequest, LocateReply, LocateRequest, Metadata, Operation, PatchVm, Problem,
-    ProblemCode, PutRequest, PutVm, Quota, SelfInfo, SelfMetadata, SettleRequest, StoragePool,
-    StoragePoolSpec, UnleaseRequest, Vm, VmCreated, VmLog, Volume, VolumeSpec,
+    Applied, Backup, BackupAccess, CloneVm, Event, EventQuery, Image, ImageSpec, ImageState,
+    ImageStatus, Kind, LeaseReply, LeaseRequest, LocateReply, LocateRequest, Metadata,
+    OpenedBackup, Operation, PatchVm, Problem, ProblemCode, PutRequest, PutVm, Quota, SelfInfo,
+    SelfMetadata, SettleRequest, StoragePool, StoragePoolSpec, UnleaseRequest, Vm, VmCreated,
+    VmLog, Volume, VolumeSpec,
 };
 use berth_auth::{Demand, Lease, Permit, Principal, Signed, Target, WorkloadId};
 use berth_fleet_core::{ImageFacts, VmRecord};
 use berth_service::{
-    BoxRead, DeleteOptions, Growth, GuestRefusals, ImageContent, ImageSource, ImportImage,
-    PowerOptions, PowerVerb, StorageService, StreamRequest, VmService, VmStream, WorkloadService,
-    WriteOptions, projects::ProjectsAfterJoin,
+    About, BackupService, BoxRead, DeleteOptions, FillVolumes, Growth, GuestRefusals, ImageContent,
+    ImageSource, ImportImage, PowerOptions, PowerVerb, StorageService, StreamRequest, TakeBackup,
+    VmService, VmStream, WantedBackup, WorkloadService, WriteOptions, projects::ProjectsAfterJoin,
 };
 use berth_spec::{CloudInitSpec, GuestIdentity, ImageRef};
 use berth_store::{StoreError, Tx};
 use berth_transport::BoxIo;
 use berth_types::{
-    Generation, GuestMetadata, ImageFormat, Incarnation, Labels, Manager, Name, NodeId,
-    OperationId, Sha256, UnixMillis, VmId, VmRef, VolumeId, VolumeRef,
+    BackupId, Generation, GuestMetadata, ImageFormat, Incarnation, Labels, Manager, Name, NodeId,
+    OperationId, Sha256, UniqueName, UnixMillis, VmId, VmRef, VolumeId, VolumeRef,
 };
 use tokio::sync::{mpsc, watch};
 
 /// Knows one guest.
 #[derive(Default)]
 pub struct OneGuest(pub Mutex<Option<WorkloadId>>);
+
+/// With the project that each is in.
+pub type BackedUp = Arc<Mutex<Vec<(Backup, Option<UniqueName>)>>>;
+
+/// Backups that nobody can read, so that only the decision about them counts.
+#[derive(Default)]
+pub struct SomeBackups(pub BackedUp);
+
+impl SomeBackups {
+    fn find(&self, id: BackupId) -> Result<(Backup, Option<UniqueName>), Problem> {
+        let all = self.0.lock().unwrap();
+        let found = all.iter().find(|(backup, _)| backup.id == id);
+        found
+            .cloned()
+            .ok_or_else(|| Problem::new(ProblemCode::NotFound, "there is no such backup"))
+    }
+}
+
+#[async_trait]
+impl BackupService for SomeBackups {
+    async fn choose_root(&self, _wanted: WantedBackup<'_>) -> Result<Name, Problem> {
+        unsupported()
+    }
+
+    async fn take(&self, _backup: TakeBackup) -> Result<(), Problem> {
+        unsupported()
+    }
+
+    async fn finish(&self, _root: &Name, _vm: VmId, _backup: BackupId) -> Result<(), Problem> {
+        unsupported()
+    }
+
+    async fn give_up(&self, _root: &Name, _vm: VmId, _backup: BackupId) {}
+
+    async fn list(&self) -> Result<(Vec<Backup>, Vec<String>), Problem> {
+        let all = self.0.lock().unwrap();
+        let backups = all.iter().map(|(backup, _)| backup.clone());
+        Ok((backups.collect(), vec!["a disk is not there".to_owned()]))
+    }
+
+    async fn target(&self, backup: BackupId) -> Result<Target, Problem> {
+        let (backup, project) = self.find(backup)?;
+        Ok(Target::backup(backup.id, backup.vm, backup.node, project))
+    }
+
+    async fn backup(&self, permit: &Permit) -> Result<Backup, Problem> {
+        Ok(self.find(permit.backup_id()?)?.0)
+    }
+
+    async fn open(&self, permit: &Permit) -> Result<OpenedBackup, Problem> {
+        permit.require("backup.open")?;
+        unsupported()
+    }
+
+    async fn delete(&self, permit: &Permit) -> Result<(), Problem> {
+        permit.require("backup.delete")?;
+        let id = permit.backup_id()?;
+        self.0.lock().unwrap().retain(|(backup, _)| backup.id != id);
+        Ok(())
+    }
+
+    async fn check_access(
+        &self,
+        permit: &Permit,
+        _access: &BackupAccess,
+    ) -> Result<Backup, Problem> {
+        Ok(self.find(permit.backup_id()?)?.0)
+    }
+
+    async fn accept_key(&self, permit: &Permit, _access: BackupAccess) -> Result<Backup, Problem> {
+        Ok(self.find(permit.backup_id()?)?.0)
+    }
+
+    fn forget_key(&self, _door: &str) {}
+
+    async fn fill(&self, _volumes: FillVolumes) -> Result<(), Problem> {
+        unsupported()
+    }
+}
 
 fn unsupported<T>() -> Result<T, Problem> {
     Err(Problem::not_implemented("this fake"))

@@ -46,6 +46,10 @@ const NOT_DECLARED: &[(&str, &[&str])] = &[
         "A manifest knows a VM by its name, so another name in it is another VM.",
         &["vm.rename"],
     ),
+    (
+        "A backup is of a moment that is over, and only a person with the recovery key restores one.",
+        &["backup.open", "backup.delete"],
+    ),
     ("It changes nothing.", &["placement.plan"]),
     (
         "A node leaves the fleet for good, so a line missing from a file must not do it.",

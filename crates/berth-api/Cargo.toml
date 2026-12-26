@@ -13,6 +13,7 @@ schema = []
 
 [dependencies]
 berth-auth.workspace = true
+berth-backup-core.workspace = true
 berth-caps = { workspace = true, features = ["schema"] }
 berth-fleet-core.workspace = true
 berth-spec.workspace = true

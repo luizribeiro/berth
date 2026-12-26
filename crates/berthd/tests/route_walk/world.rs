@@ -27,8 +27,8 @@ use berth_service::{
 use berth_store::Store;
 use berth_transport::{Incoming, MemoryTransport, PeerIdentity, ServerLimits, send, serve_stream};
 use berth_types::{
-    Blake3, DeviceId, Epoch, InviteId, Name, NodeId, ReservationId, Sha256, TokenId, UnixMillis,
-    VmId, VmRef,
+    BackupId, Blake3, DeviceId, Epoch, InviteId, Name, NodeId, ReservationId, Sha256, TokenId,
+    UnixMillis, VmId, VmRef,
 };
 use berthd::{api::Api, wiring::services};
 use bytes::Bytes;
@@ -39,7 +39,7 @@ use serde_json::{Value, json};
 use tempfile::TempDir;
 use tokio::sync::watch;
 
-use crate::fakes::{Echo, Managers, Meanwhile, OneGuest, Rival};
+use crate::fakes::{BackedUp, Echo, Managers, Meanwhile, OneGuest, Rival, SomeBackups};
 
 pub const ATTIC: u8 = 2;
 const ALICE: u8 = 20;
@@ -52,6 +52,9 @@ const CI: u8 = 24;
 const LOST: u8 = 25;
 const KAY: u8 = 26;
 pub const NOBODY: u8 = 99;
+
+/// A backup of a VM in the project `lab`.
+pub const BACKUP: &str = "01900000-0000-7000-8000-000000000001";
 
 /// In the user data of every VM.
 pub const SECRET: &str = "password: secret";
@@ -72,6 +75,7 @@ pub struct World {
     pub managers: Managers,
     pub rival: Rival,
     pub meanwhile: Meanwhile,
+    backed_up: BackedUp,
 }
 
 pub fn name(name: &str) -> Name {
@@ -310,6 +314,9 @@ impl World {
             services.workload = guest.clone();
         }
         services.storage = storage.unwrap_or(services.storage);
+        let backups = SomeBackups::default();
+        let backed_up = backups.0.clone();
+        services.backups = Arc::new(backups);
         deps.late.fill(services);
         let api = Arc::new(Api::new(deps.clone()).await.unwrap());
         let attic = fleet.add_node("attic", ATTIC);
@@ -325,8 +332,10 @@ impl World {
             managers,
             rival,
             meanwhile,
+            backed_up,
         };
         world.populate();
+        world.back_up(BACKUP.parse().unwrap(), Some("lab"));
         world
     }
 
@@ -383,6 +392,30 @@ impl World {
         fleet.apply(berth_fleet_core::RosterOp::RevokeKey { id });
     }
 
+    /// Now the node has this backup of a VM that nobody has any more.
+    pub fn back_up(&self, id: BackupId, project: Option<&str>) {
+        let project = project.map(|project| self.fleet.unique(PolicyKind::Project, project));
+        let backup = json!({
+            "id": id,
+            "node": self.me(),
+            "root": "usb",
+            "vm": VmId::new(UnixMillis(5), [5; 10]),
+            "project": project.as_ref().map(|project| &project.name),
+            "madeBy": self.me(),
+            "origin": "former",
+            "fleet": self.fleet.roster().fleet_id(),
+            "takenAt": 5,
+            "how": "stopped",
+            "disks": { "root": 1 << 30 },
+            "leftOut": [],
+            "number": 1,
+            "bytes": 1,
+            "staysUntil": 5,
+        });
+        let backup = serde_json::from_value(backup).unwrap();
+        self.backed_up.lock().unwrap().push((backup, project));
+    }
+
     pub fn me(&self) -> NodeId {
         self.deps.node.id
     }
@@ -411,6 +444,12 @@ impl World {
         assert_eq!(answer.status, StatusCode::ACCEPTED, "{}", answer.body);
         let created: VmCreated = serde_json::from_value(answer.body).unwrap();
         self.idle(&created.vm).await
+    }
+
+    pub async fn vm_named(&self, called: &str) -> Vm {
+        let path = format!("/v1/vms/{called}?project=lab");
+        let answer = self.send(root(), request("GET", &path, &Value::Null)).await;
+        serde_json::from_value(answer.body).unwrap()
     }
 
     /// A small VM in the project `lab`, with this part of a spec.
@@ -601,6 +640,7 @@ impl World {
             let value = match *name {
                 "sha256" => &digest,
                 "operation" => operation,
+                "backup" => BACKUP,
                 "invite" => &invite,
                 "node" => "home",
                 "key" => &revoked,

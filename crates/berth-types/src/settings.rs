@@ -128,6 +128,45 @@ crate::keyed_enum!(
     } else Unknown
 );
 
+/// A directory of a node in which it keeps backups. Whoever owns the machine says how much of it they
+/// may take, and for how long nobody deletes one.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct BackupRoot {
+    pub path: String,
+    /// How much all backups in it may take together. When it is full, there are no new ones, and
+    /// nothing is deleted for them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size_gib: Option<GiB>,
+    /// How much the backups of one VM may take: this many times the size of its disks. So no guest
+    /// takes the room of the others.
+    #[serde(default = "BackupRoot::per_vm")]
+    pub per_vm: u32,
+    /// Nobody can delete a younger backup over the API.
+    #[serde(default = "BackupRoot::min_age_days")]
+    pub min_age_days: u32,
+}
+
+impl BackupRoot {
+    pub fn new(path: String) -> Self {
+        Self {
+            path,
+            size_gib: None,
+            per_vm: Self::per_vm(),
+            min_age_days: Self::min_age_days(),
+        }
+    }
+
+    const fn per_vm() -> u32 {
+        3
+    }
+
+    const fn min_age_days() -> u32 {
+        14
+    }
+}
+
 /// What nobody may go beyond, administrators included. What is absent has no limit.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]

@@ -1,6 +1,6 @@
 use berth_api::{Problem, ProblemCode};
 use berth_auth::{ObjectRef, Permit, PolicyKind, ScopePath, SignerId};
-use berth_types::{InviteId, Name, NodeId, OperationId, VmId, VolumeRef};
+use berth_types::{BackupId, InviteId, Name, NodeId, OperationId, VmId, VolumeRef};
 
 /// What a permit is about. Each getter fails when the permit is about another kind of object, which
 /// is a mistake in berthd and not in the request.
@@ -17,6 +17,7 @@ pub trait About {
     fn relay_name(&self) -> Result<&Name, Problem>;
     fn invite_id(&self) -> Result<InviteId, Problem>;
     fn operation_id(&self) -> Result<OperationId, Problem>;
+    fn backup_id(&self) -> Result<BackupId, Problem>;
 }
 
 fn found<T>(permit: &Permit, object: Option<T>, what: &str) -> Result<T, Problem> {
@@ -93,6 +94,14 @@ impl About for Permit {
             _ => None,
         };
         found(self, invite, "invite")
+    }
+
+    fn backup_id(&self) -> Result<BackupId, Problem> {
+        let backup = match &self.target().object {
+            Some(ObjectRef::Backup(backup)) => Some(*backup),
+            _ => None,
+        };
+        found(self, backup, "backup")
     }
 
     fn operation_id(&self) -> Result<OperationId, Problem> {

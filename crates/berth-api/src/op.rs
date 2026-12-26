@@ -88,7 +88,7 @@ impl OpSpec {
     pub fn takes_version(&self) -> bool {
         match self.method {
             Method::Put | Method::Patch | Method::Delete => {
-                !matches!(self.id, "invite.delete" | "self.delete")
+                !matches!(self.id, "invite.delete" | "self.delete" | "backup.delete")
             }
             // An upload replaces the image of that name.
             Method::Post => self.id == "image.import",

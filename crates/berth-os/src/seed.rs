@@ -40,6 +40,9 @@ fn check_place(seed: &Seed) -> anyhow::Result<()> {
     if !node.storage_roots.is_empty() {
         bail!("node.storageRoots: the appliance keeps everything on its own disk");
     }
+    if !node.backup_roots.is_empty() {
+        bail!("node.backupRoots: the appliance cannot mount another disk for them yet");
+    }
     if node.manifest.is_some() {
         bail!("node.manifest: there is no such file in the appliance");
     }
@@ -151,6 +154,7 @@ mod tests {
         };
         for (setting, value) in [
             ("node.storageRoots", "[\"/srv/vms\"]"),
+            ("node.backupRoots", "{ usb.path = \"/mnt/usb\" }"),
             ("node.manifest", "\"/etc/berth/manifest.json\""),
             ("node.fleet.joinTokenFile", "\"/run/secrets/invite\""),
         ] {

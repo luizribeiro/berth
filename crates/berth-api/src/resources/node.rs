@@ -9,8 +9,8 @@ use berth_auth::lenient;
 use berth_caps::{CpuLabel, Offer};
 use berth_fleet_core::{Capacity, Machine};
 use berth_types::{
-    Arch, GiB, LogLevel, MiB, Millis, Name, NodeId, Overcommit, Reach, SettingLimits, Sha256,
-    UnixMillis, VmDefaults,
+    Arch, BackupRoot, GiB, LogLevel, MiB, Millis, Name, NodeId, Overcommit, Reach, SettingLimits,
+    Sha256, UnixMillis, VmDefaults,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -90,6 +90,9 @@ pub struct HostConfigView {
     #[schemars(with = "Option<String>")]
     pub listen: Option<SocketAddr>,
     pub storage_roots: Vec<String>,
+    /// Where the node keeps backups.
+    #[serde(default, deserialize_with = "berth_auth::lenient::entries")]
+    pub backup_roots: BTreeMap<Name, BackupRoot>,
     /// Unix user ids.
     pub local_admins: BTreeSet<u32>,
     pub manifest: Option<String>,

@@ -490,6 +490,7 @@ impl World {
             placement,
             storage: self.storage.clone(),
             access: berth_access::new(deps.clone()),
+            backups: berth_backup::new(deps.clone()),
             fleet,
             workload: self.workload.clone(),
             dialer: Arc::new(MemoryTransport::default()),

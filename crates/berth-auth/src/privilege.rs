@@ -19,6 +19,11 @@ berth_types::keyed_enum!(Privilege {
     VmConnect => "vm.connect",
     VmDelete => "vm.delete",
     VmUnlock => "vm.unlock",
+    BackupRead => "backup.read",
+    BackupCreate => "backup.create",
+    /// Get back what was on the disks of a VM. Takes a recovery key besides, which no node has.
+    BackupRestore => "backup.restore",
+    BackupDelete => "backup.delete",
     VolumeRead => "volume.read",
     VolumeCreate => "volume.create",
     VolumeUse => "volume.use",
@@ -119,6 +124,7 @@ pub fn guards_manager(op: &str, privilege: Privilege) -> bool {
         privilege,
         P::VmConfigure
             | P::VmDelete
+            | P::BackupDelete
             | P::VolumeCreate
             | P::VolumeDelete
             | P::ImageImport
@@ -155,6 +161,7 @@ impl BuiltinRole {
             Self::Viewer | Self::Converger => matches!(
                 privilege,
                 P::VmRead
+                    | P::BackupRead
                     | P::VolumeRead
                     | P::ImageRead
                     | P::StorageRead
@@ -183,6 +190,8 @@ impl BuiltinRole {
                             | P::VmExec
                             | P::VmConnect
                             | P::VmDelete
+                            | P::BackupCreate
+                            | P::BackupRestore
                             | P::VolumeCreate
                             | P::VolumeUse
                             | P::VolumeDelete
@@ -222,6 +231,7 @@ mod tests {
             [
                 "vm.nest",
                 "vm.unlock",
+                "backup.delete",
                 "storage.modify",
                 "network.expose",
                 "node.modify",
@@ -243,7 +253,7 @@ mod tests {
         for role in [BuiltinRole::Viewer, BuiltinRole::Converger] {
             assert!(role.privileges().iter().all(|p| p.key().ends_with(".read")));
             assert!(!role.privileges().contains(&Privilege::AuditRead));
-            assert_eq!(role.privileges().len(), 12);
+            assert_eq!(role.privileges().len(), 13);
         }
         let tenant = BuiltinRole::Tenant.privileges();
         assert_eq!(

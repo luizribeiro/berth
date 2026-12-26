@@ -67,6 +67,13 @@ let
       };
       "a limit under which there is no VM".node.limits.vm.memoryMib = 64;
       "a limit that allows nothing".node.limits.agent.install = [ ];
+      "a directory for backups that berth does not see" = {
+        node.backupRoots.usb.path = "/home/ana/backups";
+      };
+      "no room for any backup".node.backupRoots.usb = {
+        path = "/mnt/usb/berth";
+        perVm = 0;
+      };
       "a private key".tokens.bot.spec = {
         owner = "ana";
         publicKey = "-----BEGIN PRIVATE KEY-----";
@@ -95,7 +102,10 @@ let
         limits.vm.vcpus = 8;
         projectLimits.lab.vm.ttlSeconds = 3600;
       };
-      "somebody who can open backups".backupKeys.owner.spec.recipient = "age1pq1example";
+      "backups on another disk and somebody who can open them" = {
+        node.backupRoots.usb.path = "/mnt/usb/berth";
+        backupKeys.owner.spec.recipient = "age1pq1example";
+      };
       "objects of its own on a node that joins a fleet" = {
         node.fleet.joinTokenFile = "/run/secrets/invite";
         volumes.data.spec.size = 8;

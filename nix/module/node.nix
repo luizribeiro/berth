@@ -9,6 +9,10 @@ let
   inherit (lib) mkOption types;
   cfg = config.services.berth;
   roots = cfg.node.storageRoots;
+  backupPaths = map (root: root.path) (lib.attrValues cfg.node.backupRoots);
+
+  # Without `..`, which berth refuses, and characters that mean something to systemd.
+  plainPath = types.strMatching "(/[.]?[A-Za-z0-9_+@-][A-Za-z0-9._+@-]*)+";
 
   nodeConfig = (pkgs.formats.toml { }).generate "node.toml" (
     lib.filterAttrsRecursive (_: value: value != null) cfg.node
@@ -18,8 +22,8 @@ let
   '';
 
   # A disk that is missing holds up neither berthd nor the VMs that are elsewhere.
-  optionalRoots = map (root: "-${root}") roots;
-  waitForRoots = lib.optionalAttrs (roots != [ ]) { WantsMountsFor = roots; };
+  optional = map (root: "-${root}");
+  waitFor = paths: lib.optionalAttrs (paths != [ ]) { WantsMountsFor = paths; };
 
   # ProtectHome also hides what ReadWritePaths names in there.
   hiddenRoots = [
@@ -88,13 +92,58 @@ in
         '';
       };
       storageRoots = mkOption {
-        # Without `..`, which berth refuses, and characters that mean something to systemd.
-        type = types.listOf (types.strMatching "(/[.]?[A-Za-z0-9_+@-][A-Za-z0-9._+@-]*)+");
+        type = types.listOf plainPath;
         default = [ ];
         example = [ "/mnt/disks" ];
         description = ''
           Directories that may hold storage pools besides the default pool. They and all directories
           above them have to belong to root, and nobody else may write to them.
+        '';
+      };
+      backupRoots = mkOption {
+        type = types.attrsOf (
+          types.submodule {
+            options = {
+              path = mkOption {
+                type = plainPath;
+                example = "/mnt/usb/berth";
+                description = ''
+                  The directory. Make it once its disk is mounted, and give it to the user `berth`:
+                  `install -d -o berth -g berth -m 700 /mnt/usb/berth`. berth does not make it, because
+                  without the disk it would then be on the disk of the host.
+                '';
+              };
+              sizeGib = mkOption {
+                type = types.nullOr types.ints.positive;
+                default = null;
+                description = ''
+                  How much all backups in it may take together, in GiB. When it is full, there are no
+                  new ones, and nothing is deleted for them. No limit by default.
+                '';
+              };
+              perVm = mkOption {
+                type = types.ints.positive;
+                default = 3;
+                description = ''
+                  How much the backups of one VM may take: this many times the size of its disks.
+                '';
+              };
+              minAgeDays = mkOption {
+                type = types.ints.unsigned;
+                default = 14;
+                description = ''
+                  For how many days nobody can delete a backup over the API, administrators of the
+                  fleet included. It counts for backups that are made from now on.
+                '';
+              };
+            };
+          }
+        );
+        default = { };
+        example.usb.path = "/mnt/usb/berth";
+        description = ''
+          Directories for the backups that people make of the VMs on this node, by a name of your own.
+          Choose another disk than that of the VMs. There are no automatic backups yet.
         '';
       };
       localAdmins = mkOption {
@@ -195,8 +244,9 @@ in
   config = lib.mkIf cfg.enable {
     assertions = [
       {
-        assertion = !lib.any (root: lib.any (home: lib.hasPrefix home "${root}/") hiddenRoots) roots;
-        message = "services.berth.node.storageRoots cannot be in ${lib.concatStringsSep " or " hiddenRoots}, which the units of berth do not see.";
+        assertion =
+          !lib.any (root: lib.any (home: lib.hasPrefix home "${root}/") hiddenRoots) (roots ++ backupPaths);
+        message = "services.berth.node.storageRoots and backupRoots cannot be in ${lib.concatStringsSep " or " hiddenRoots}, which the units of berth do not see.";
       }
       {
         assertion = cfg.openFirewall -> cfg.node.listen.iroh != null;
@@ -256,8 +306,8 @@ in
         berthd = {
           wantedBy = [ "multi-user.target" ];
           restartTriggers = [ nodeConfig ];
-          unitConfig = waitForRoots;
-          serviceConfig.ReadWritePaths = optionalRoots;
+          unitConfig = waitFor (roots ++ backupPaths);
+          serviceConfig.ReadWritePaths = optional (roots ++ backupPaths);
         };
         berth-autostart = {
           wantedBy = [ "multi-user.target" ];
@@ -274,15 +324,15 @@ in
         berth-privd-storage = {
           stopIfChanged = false;
           restartTriggers = roots;
-          unitConfig = waitForRoots;
-          serviceConfig.ReadWritePaths = optionalRoots;
+          unitConfig = waitFor roots;
+          serviceConfig.ReadWritePaths = optional roots;
         };
       }
       // lib.optionalAttrs (roots != [ ]) (
         lib.genAttrs [ "berth-vm@" "berth-backup@" "berth-restore@" ] (_: {
           restartIfChanged = false;
-          unitConfig = waitForRoots;
-          serviceConfig.BindPaths = optionalRoots;
+          unitConfig = waitFor roots;
+          serviceConfig.BindPaths = optional roots;
         })
       );
     };

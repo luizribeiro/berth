@@ -1,6 +1,6 @@
 use berth_types::{
-    Incarnation, InviteId, Manager, Name, NodeId, ObjectId, OperationId, UniqueName, VmId,
-    VolumeId, VolumeRef,
+    BackupId, Incarnation, InviteId, Manager, Name, NodeId, ObjectId, OperationId, UniqueName,
+    VmId, VolumeId, VolumeRef,
 };
 
 use crate::{
@@ -11,6 +11,7 @@ use crate::{
 berth_types::keyed_enum!(TargetKind {
     Vm => "vm",
     Image => "image",
+    Backup => "backup",
     Volume => "volume",
     Storage => "storage",
     Node => "node",
@@ -35,6 +36,7 @@ pub enum ObjectRef {
     Relay(Name),
     Invite(InviteId),
     Operation(OperationId),
+    Backup(BackupId),
 }
 
 /// What a request is about, resolved by the server before authorization.
@@ -128,6 +130,22 @@ impl Target {
             object: Some(ObjectRef::Operation(id)),
             ..vm
         }
+    }
+
+    /// A backup is covered like the VM that it was made of, also when that is gone.
+    /// Without a project that this fleet knows, only rights on everything cover it: any node can
+    /// write a backup and claim that it is of some VM.
+    pub fn backup(id: BackupId, vm: VmId, node: NodeId, project: Option<UniqueName>) -> Self {
+        let (project, project_id) = project.map(|project| (project.name, project.id)).unzip();
+        Self {
+            object: Some(ObjectRef::Backup(id)),
+            node: Some(node),
+            vm: project.is_some().then_some(vm),
+            project,
+            project_id,
+            ..Self::new(TargetKind::Backup, ScopePath::Vm(vm))
+        }
+        .covered(&Nodes::new())
     }
 
     /// For what exists already, or has existed.
@@ -359,7 +377,7 @@ impl Target {
         let project = || self.project.clone().map(ScopePath::Project);
         let node = || self.node.as_ref().and_then(|id| nodes.get(id));
         let mut paths: Vec<ScopePath> = match self.kind {
-            TargetKind::Vm | TargetKind::Operation => {
+            TargetKind::Vm | TargetKind::Operation | TargetKind::Backup => {
                 let vm = self.vm.map(ScopePath::Vm);
                 vm.into_iter().chain(project()).collect()
             }
@@ -399,8 +417,10 @@ impl Target {
     fn is_at(&self, path: &ScopePath, nodes: &Nodes) -> bool {
         let names_itself = matches!(
             (self.kind, &self.own),
-            (TargetKind::Vm | TargetKind::Operation, ScopePath::Vm(_))
-                | (TargetKind::Volume, ScopePath::Volume(_))
+            (
+                TargetKind::Vm | TargetKind::Operation | TargetKind::Backup,
+                ScopePath::Vm(_)
+            ) | (TargetKind::Volume, ScopePath::Volume(_))
                 | (TargetKind::Image, ScopePath::Image(_) | ScopePath::Images)
                 | (TargetKind::Storage, ScopePath::Storage(_))
                 | (TargetKind::Node, ScopePath::Node(_) | ScopePath::Pool(_))

@@ -1,5 +1,7 @@
 use berth_auth::{ScopePath, SignerId, Subject};
-use berth_types::{Epoch, InviteId, Name, OperationId, Sha256, UnixMillis, VmRef, VolumeRef};
+use berth_types::{
+    BackupId, Epoch, InviteId, Name, OperationId, Sha256, UnixMillis, VmId, VmRef, VolumeRef,
+};
 use schemars::{JsonSchema, Schema, SchemaGenerator};
 use serde::{Deserialize, Serialize};
 
@@ -45,6 +47,7 @@ path_params! {
     InvitePath { invite: InviteId }
     KeyPath { key: SignerId }
     OperationPath { operation: OperationId }
+    BackupPath { node: NodeRef, backup: BackupId }
 }
 
 macro_rules! query {
@@ -144,6 +147,13 @@ query! {
     ContentQuery {
         /// Only if this node also knows the content by this name.
         image: Option<Name>,
+    }
+    BackupQuery {
+        project: Option<Name>,
+        /// Only those of this VM.
+        vm: Option<VmId>,
+        /// Answer for this node only, without asking the others.
+        local: bool,
     }
     OperationQuery {
         /// The node that runs the operation. The answering node when absent.
