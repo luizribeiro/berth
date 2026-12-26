@@ -91,6 +91,8 @@ enum Fate {
     Placed(Signed<VmRecord>),
     /// The node does not have the VM and will not get it.
     Gone,
+    /// The node had the VM, and somebody has deleted it since.
+    Deleted,
     Unknown(String),
 }
 
@@ -421,8 +423,8 @@ impl FleetNode {
                     return Err(conflict());
                 }
                 Fate::Placed(record) => return self.finish(&placing, record).await,
-                // Somebody has deleted it since, and a request creates only one VM.
-                Fate::Gone if before.state == CommitState::Placed => {
+                // A request creates only one VM.
+                Fate::Deleted => {
                     let detail = format!("the VM {vm} was created before, and is gone since");
                     return Err(Problem::new(ProblemCode::AlreadyExists, detail));
                 }
@@ -557,6 +559,10 @@ impl FleetNode {
 
     /// What became of a commit. The node that got it is the only one that can know.
     async fn fate(&self, commit: &CommitRecord) -> Fate {
+        let gone = || match commit.state {
+            CommitState::Placed => Fate::Deleted,
+            CommitState::Sent => Fate::Gone,
+        };
         // An answer is as old as the question, and the commit may have arrived since.
         let is_settled = commit.at.after(SETTLED) < self.deps.clock.now();
         match self.ask_outcome(commit.node, commit.vm).await {
@@ -571,10 +577,13 @@ impl FleetNode {
             },
             // A commit takes as long as it takes to copy an image.
             Ok(OutcomeReply::Reserved) => Fate::Unknown("it is not finished".to_owned()),
-            Ok(_) if is_settled || commit.state == CommitState::Placed => Fate::Gone,
-            Ok(_) => Fate::Unknown("the request may still arrive".to_owned()),
+            Ok(OutcomeReply::Released) => Fate::Deleted,
+            Ok(OutcomeReply::Unknown) if is_settled || commit.state == CommitState::Placed => {
+                gone()
+            }
+            Ok(OutcomeReply::Unknown) => Fate::Unknown("the request may still arrive".to_owned()),
             // It took its VMs along, or they went with it.
-            Err(_) if self.own_or_peer(commit.node).is_none() => Fate::Gone,
+            Err(_) if self.own_or_peer(commit.node).is_none() => gone(),
             Err(Lost(why)) => Fate::Unknown(why),
         }
     }
@@ -861,11 +870,19 @@ impl FleetNode {
                 })
                 .await
             }
-            Fate::Gone => {
+            fate @ (Fate::Gone | Fate::Deleted) => {
                 if commit.leased {
                     self.deps.late.workload()?.release(commit.vm).await?;
                 }
-                self.forget_commit(commit.vm).await
+                if matches!(fate, Fate::Gone) {
+                    return self.forget_commit(commit.vm).await;
+                }
+                self.note_commit(CommitRecord {
+                    at: now,
+                    state: CommitState::Placed,
+                    ..commit
+                })
+                .await
             }
             Fate::Unknown(_) => Ok(()),
         }

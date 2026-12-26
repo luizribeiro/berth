@@ -78,6 +78,7 @@ pub struct State {
     pub capacity: Capacity,
     pub vms: BTreeMap<VmId, Guest>,
     pub held: BTreeMap<VmId, (ReservationId, Guest)>,
+    pub deleted: BTreeSet<VmId>,
     pub released: Vec<ReservationId>,
     pub images: Vec<(Name, ImageFacts)>,
     pub audit: Vec<AuditRecord>,
@@ -115,6 +116,7 @@ impl Fake {
                 },
                 vms: BTreeMap::new(),
                 held: BTreeMap::new(),
+                deleted: BTreeSet::new(),
                 released: Vec::new(),
                 images: Vec::new(),
                 audit: Vec::new(),
@@ -391,6 +393,7 @@ impl Admission for Fake {
         let state = self.state();
         Ok(match (state.vms.get(&vm), state.held.get(&vm)) {
             (Some(guest), _) => OutcomeReply::Committed(guest.signed.clone()),
+            _ if state.deleted.contains(&vm) => OutcomeReply::Released,
             (None, Some(_)) => OutcomeReply::Reserved,
             (None, None) => OutcomeReply::Unknown,
         })

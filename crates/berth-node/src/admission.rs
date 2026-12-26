@@ -729,8 +729,15 @@ impl Admission for Handle {
             return Err(VerifyError::WrongFleet.into());
         }
         let vm = reservation.vm;
-        if let IdState::Known(row) = self.id_state(vm).await? {
-            return Ok(CommitReply::Committed(self.signed(&row)?));
+        match self.id_state(vm).await? {
+            IdState::Known(row) => return Ok(CommitReply::Committed(self.signed(&row)?)),
+            // This is the commit of its reservation once more. `Expired` or a refusal would say that
+            // nothing was made, and then another node could be asked.
+            IdState::Buried => {
+                let detail = format!("the VM {vm} was created before, and is gone since");
+                return Err(Problem::new(ProblemCode::AlreadyExists, detail));
+            }
+            IdState::New => {}
         }
         let pending = {
             let mut state = self.state();
@@ -785,8 +792,10 @@ impl Admission for Handle {
     }
 
     async fn outcome(&self, vm: VmId) -> Result<OutcomeReply, Problem> {
-        if let IdState::Known(row) = self.id_state(vm).await? {
-            return Ok(OutcomeReply::Committed(self.signed(&row)?));
+        match self.id_state(vm).await? {
+            IdState::Known(row) => return Ok(OutcomeReply::Committed(self.signed(&row)?)),
+            IdState::Buried => return Ok(OutcomeReply::Released),
+            IdState::New => {}
         }
         let state = self.state();
         Ok(match state.ledger.state(&vm) {

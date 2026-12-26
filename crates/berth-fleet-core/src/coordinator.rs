@@ -102,6 +102,7 @@ pub enum OutcomeReply {
     Unknown,
     Reserved,
     Committed(Signed<VmRecord>),
+    /// The node had the VM, and it is gone.
     Released,
 }
 

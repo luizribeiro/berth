@@ -158,7 +158,7 @@ async fn an_id_is_new_or_belongs_to_the_same_request() {
     let reply = node.reserve(vm, &body).await.unwrap();
     assert!(matches!(reply, ReserveReply::Conflict), "{reply:?}");
     let outcome = node.admission.outcome(vm).await.unwrap();
-    assert!(matches!(outcome, OutcomeReply::Unknown), "{outcome:?}");
+    assert!(matches!(outcome, OutcomeReply::Released), "{outcome:?}");
 }
 
 #[tokio::test]
@@ -1114,6 +1114,26 @@ async fn a_reservation_that_lapsed_gives_its_name_back() {
     let reply = node.admission.commit(kept).await.unwrap();
     assert!(matches!(reply, CommitReply::Committed(_)), "{reply:?}");
     reserved(&node, node.new_id(), "web").await;
+}
+
+#[tokio::test]
+async fn a_repeated_commit_does_not_bring_a_deleted_vm_back() {
+    let world = World::new();
+    let node = world.boot().await;
+    let vm = node.new_id();
+    let reservation = reserved(&node, vm, "web").await;
+    for _ in 0..2 {
+        let reply = node.admission.commit(reservation.clone()).await.unwrap();
+        assert!(matches!(reply, CommitReply::Committed(_)), "{reply:?}");
+    }
+    let created = node.admission.created(vm).await.unwrap();
+    node.finished(&created.operation).await;
+    let permit = node.on("vm.delete", vm).await;
+    let deleted = node.vms.delete(&permit, DeleteOptions::default()).await;
+    node.finished(&deleted.unwrap()).await;
+
+    let gone = node.admission.commit(reservation).await.unwrap_err();
+    assert_eq!(gone.code, ProblemCode::AlreadyExists);
 }
 
 #[tokio::test]

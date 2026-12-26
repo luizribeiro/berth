@@ -32,7 +32,10 @@ use super::{
     rosters::submit,
     world::{Dies, TestNode, World, eventually, name, vm},
 };
-use crate::{peers::request, records::AbortRecord};
+use crate::{
+    peers::request,
+    records::{AbortRecord, CommitRecord, CommitState},
+};
 
 /// A debug build takes so long for a signature that a node looks far away, so the numbers in these
 /// tests are far apart.
@@ -410,6 +413,33 @@ async fn a_deleted_vm_does_not_come_back_with_a_repeated_create() {
     let gone = world.create(0, &create).await.unwrap_err();
     assert_eq!(gone.code, ProblemCode::AlreadyExists);
     assert_eq!(holders(&world, create.id.unwrap()), []);
+
+    // Whoever asked for it never heard that it was there.
+    let create = vm("db", 1024);
+    let node = &world.nodes[1];
+    node.die_at("/v1/node/commit", Dies::After);
+    let unknown = world.create(0, &create).await.unwrap_err();
+    assert_eq!(unknown.code, ProblemCode::OutcomeUnknown);
+    {
+        let mut state = node.fake.state();
+        let (vm, _) = state.vms.pop_first().unwrap();
+        state.deleted.insert(vm);
+    }
+    node.power_on();
+    let still_gone = async || {
+        let gone = world.create(0, &create).await.unwrap_err();
+        assert_eq!(gone.code, ProblemCode::AlreadyExists, "{gone:?}");
+    };
+    still_gone().await;
+    world.clock.skip(Millis(5 * RESERVATION_TTL.0));
+    still_gone().await;
+    eventually("the sweep looks at the commit", async || {
+        let store = &world.nodes[0].deps.store;
+        let commits = store.read(|tx| tx.list::<CommitRecord>()).await.unwrap();
+        (commits.iter()).all(|row| row.record.state == CommitState::Placed)
+    })
+    .await;
+    still_gone().await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

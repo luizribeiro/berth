@@ -77,7 +77,7 @@ impl FleetNode {
         if let Some(commit) = self.commit_of(bound.vm).await? {
             match self.fate(&commit).await {
                 Fate::Placed(record) => placed = Some(record),
-                Fate::Gone => {}
+                Fate::Gone | Fate::Deleted => {}
                 Fate::Unknown(why) => {
                     return Err(unknown(&self.called(commit.node), bound.vm, &why));
                 }
