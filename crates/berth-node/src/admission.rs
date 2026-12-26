@@ -422,6 +422,7 @@ impl Node {
         }
         let volumes = self.existing_volumes(&create.spec, &project, None).await?;
         let mut definition = self.define(completed, None, None, create.pins, &volumes)?;
+        self.keep_cards(None, &mut definition).await?;
         let over = self.over_limit(None, &definition, &levels).await?;
         if !over.is_empty() {
             return Err(Problem::unsupported(over));

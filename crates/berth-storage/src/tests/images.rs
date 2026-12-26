@@ -477,6 +477,7 @@ async fn a_disk_can_outlive_its_vm_and_still_needs_its_image() {
         format: ImageFormat::Qcow2,
     };
     let chain = OwnerChain::new(Creator::LocalAdmin { node: ME, uid: 0 }, vm, ME);
+    let knows = identity();
     let keep = async |id| {
         let volume = KeptVolume {
             id,
@@ -487,6 +488,7 @@ async fn a_disk_can_outlive_its_vm_and_still_needs_its_image() {
             size: GiB(10),
             base: Some(base),
             chain: chain.clone(),
+            identity: Some(knows.clone()),
         };
         let storage = node.service.0.clone();
         let kept = node.store.write(move |tx| storage.keep_volume(tx, volume));
@@ -505,6 +507,8 @@ async fn a_disk_can_outlive_its_vm_and_still_needs_its_image() {
         .collect();
     assert_eq!(names, [other.as_str(), "web-root"]);
     assert_eq!(node.service.volume_base(first).await, Ok(Some(base)));
+    let remembered = node.service.remembered(first).await;
+    assert_eq!(remembered, Ok(Some(knows)));
     let target = "web-root".parse().unwrap();
     let target = node.service.volume_target(&target, &name("lab")).await;
     assert_eq!(target.unwrap().chain, Some(chain));

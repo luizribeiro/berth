@@ -26,6 +26,7 @@ use berth_service::{
     Backend, Clock, Deps, ImageContent, Late, NodeConfig, NodeIdentity, StorageService,
     WriteOptions, projects::project_named,
 };
+use berth_spec::{Asker, GuestIdentity, VmSpec, mint, resolve};
 use berth_store::Store;
 use berth_types::{
     FleetId, Labels, Millis, Name, NodeId, ObjectId, Sha256, UniqueName, UnixMillis, VmId,
@@ -46,6 +47,11 @@ use server::Server;
 
 const NOW: u64 = 1_700_000_000_000;
 const ME: NodeId = NodeId::new([1; 16]);
+
+fn identity() -> GuestIdentity {
+    let spec = resolve(&VmSpec::default(), Asker::Person, &[]);
+    mint(None, &spec.unwrap().spec, &mut rand::rng())
+}
 
 struct TestClock(AtomicU64);
 

@@ -22,12 +22,12 @@ use berth_service::{
     PowerVerb, StorageService, StreamRequest, VmService, VmStream, WorkloadService, WriteOptions,
     projects::ProjectsAfterJoin,
 };
-use berth_spec::{CloudInitSpec, ImageRef};
+use berth_spec::{CloudInitSpec, GuestIdentity, ImageRef};
 use berth_store::{StoreError, Tx};
 use berth_transport::BoxIo;
 use berth_types::{
     Generation, GuestMetadata, ImageFormat, Incarnation, Labels, Name, NodeId, OperationId, Sha256,
-    UnixMillis, VmId, VmRef, VolumeRef,
+    UnixMillis, VmId, VmRef, VolumeId, VolumeRef,
 };
 use tokio::sync::{mpsc, watch};
 
@@ -419,6 +419,14 @@ impl StorageService for Pictures {
     }
 
     async fn delete_volume(&self, _permit: &Permit, _options: WriteOptions) -> Result<(), Problem> {
+        unsupported()
+    }
+
+    fn remember(&self, _: &mut Tx<'_>, _: VolumeId, _: GuestIdentity) -> Result<(), StoreError> {
+        Ok(unsupported()?)
+    }
+
+    async fn remembered(&self, _volume: VolumeId) -> Result<Option<GuestIdentity>, Problem> {
         unsupported()
     }
 

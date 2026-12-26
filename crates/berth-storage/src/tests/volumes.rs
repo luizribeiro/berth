@@ -2,7 +2,8 @@ use std::collections::BTreeMap;
 
 use berth_api::{AskProject, ProjectStep, StoragePool, StoragePoolSpec, Volume, VolumeSpec};
 use berth_service::projects::{ProjectsAfterJoin, close_project};
-use berth_types::{GiB, VolumeRef};
+use berth_store::{Expect, Record, Tx};
+use berth_types::{GiB, VolumeId, VolumeRef};
 
 use super::*;
 
@@ -94,6 +95,46 @@ async fn a_volume_stays_as_it_was_made() {
     assert_eq!(node.files("volumes"), 0);
     let missing = node.delete_volume("data").await.unwrap_err();
     assert_eq!(missing.code, ProblemCode::NotFound);
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Damaged;
+
+impl Record for Damaged {
+    const KIND: &'static str = "volume";
+    const SCHEMA: u16 = 2;
+
+    fn key(&self) -> String {
+        "damaged".into()
+    }
+}
+
+#[tokio::test]
+async fn a_volume_remembers_what_its_system_knows() {
+    let node = Fixture::new().await;
+    let volume = node.put_volume("system", 5).await.unwrap();
+    let id = volume.status.id;
+    let damage = node.store.write(|tx| tx.put(&Damaged, Expect::Absent));
+    damage.await.unwrap();
+    assert_eq!(node.service.remembered(id).await, Ok(None));
+    for vm in [identity(), identity()] {
+        // It may be gone before anybody notes it.
+        for volume in [id, VolumeId::new(UnixMillis(NOW), rand::random())] {
+            let (service, vm) = (Handle(node.service.0.clone()), vm.clone());
+            let write = move |tx: &mut Tx<'_>| service.remember(tx, volume, vm);
+            node.store.write(write).await.unwrap();
+        }
+        assert_eq!(node.service.remembered(id).await, Ok(Some(vm)));
+    }
+
+    let mend = node
+        .store
+        .write(|tx| tx.delete::<Damaged>("damaged", Expect::Any));
+    mend.await.unwrap();
+    // Whoever changes the volume knows nothing about that.
+    let known = node.service.remembered(id).await;
+    node.put_volume("system", 5).await.unwrap();
+    assert_eq!(node.service.remembered(id).await, known);
 }
 
 #[tokio::test]

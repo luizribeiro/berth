@@ -7,15 +7,15 @@ use berth_fleet_core::{Capacity, ImageFacts};
 use berth_ops::{Effect, OwnVolume, Saga, SagaIn, StepRecord, StepState, VmOp, VmSaga};
 use berth_privd_proto::{ActiveState, CoreRequest, HostRequest, UnitState, UnitVerb};
 use berth_service::{ImageSource, KeptVolume, failpoint};
-use berth_spec::{DiskSource, ImageRef};
+use berth_spec::{DiskSource, ImageRef, mint_with_cards};
 use berth_store::{Expect, NewEvent, Record, StoreError, Tx, Version, Versioned};
-use berth_types::{Millis, OperationId, UnixMillis, VmId};
+use berth_types::{Millis, OperationId, UnixMillis, VmId, VolumeId};
 use tokio::task::JoinHandle;
 
 use crate::{
     Node, internal,
     platform::is_up,
-    records::{Before, DiskRow, Made, OperationRow, Tombstone, VmRow, holding_of},
+    records::{Before, Definition, DiskRow, Made, OperationRow, Ran, Tombstone, VmRow, holding_of},
 };
 
 /// How long an operation may take to notice that another one takes its place.
@@ -508,6 +508,7 @@ impl Node {
             .filter(|volume| volume.keep)
             .map(|volume| volume.id)
             .collect();
+        let ran = row.has_run();
         let becomes_volume =
             |disk: &DiskRow| disk.made != Made::Attached && kept.contains(&disk.volume);
         let disks = row.definition.disks.iter();
@@ -517,6 +518,69 @@ impl Node {
                 Problem::new(ProblemCode::Conflict, detail)
             })?;
             self.hand_over(vm, volume).await?;
+        }
+        if let Some(ran) = &ran
+            && let Some(system) = ran.system.filter(|system| kept.contains(system))
+        {
+            self.remember(system, ran, true).await?;
+        }
+        Ok(())
+    }
+
+    /// Lets the next VM that boots from the volume have the network cards that the system on it knows.
+    pub async fn remember(
+        &self,
+        volume: VolumeId,
+        ran: &Ran,
+        for_deletion: bool,
+    ) -> Result<(), Problem> {
+        let (storage, identity) = (self.deps.late.storage()?, ran.identity.clone());
+        if !ran.knows_cards && storage.remembered(volume).await?.is_some() {
+            return Ok(());
+        }
+        let written = self.deps.store.write(move |tx| {
+            if for_deletion {
+                tx.use_reserve();
+            }
+            storage.remember(tx, volume, identity)
+        });
+        Ok(written.await?)
+    }
+
+    /// Gives the VM the network cards that its system knows from another one. `row` is the VM as it
+    /// was, if there was one.
+    pub async fn keep_cards(
+        &self,
+        row: Option<&VmRow>,
+        new: &mut Definition,
+    ) -> Result<(), Problem> {
+        let Some(system) = new.system() else {
+            return Ok(());
+        };
+        let has_cards = row.is_some_and(|row| !row.definition.identity.macs.is_empty());
+        let before = row.and_then(|row| row.definition.system());
+        let ran = row.and_then(VmRow::has_run);
+        // Nobody else remembers what the system on a disk of its own knows, and the VM may boot from
+        // that again. One that the VM had lost comes back as a volume, which remembers it.
+        let stayed = |own: &VolumeId| {
+            new.has_volume(own) && row.is_some_and(|row| row.definition.has_volume(own))
+        };
+        let own = (ran.iter().flat_map(|ran| &ran.own_systems))
+            .filter(|(own, _)| stayed(own))
+            .max_by_key(|(own, _)| **own == system.volume);
+        let former = if system.made != Made::Attached || own.is_some() {
+            own.filter(|_| !has_cards).map(|(_, known)| known.clone())
+        } else {
+            let is_stranger = (ran.as_ref())
+                .is_some_and(|ran| ran.system == Some(system.volume) && !ran.knows_cards);
+            let is_same = before.is_some_and(|before| before.volume == system.volume);
+            if has_cards && is_same && !is_stranger {
+                return Ok(());
+            }
+            self.deps.late.storage()?.remembered(system.volume).await?
+        };
+        if let Some(former) = former {
+            new.identity = mint_with_cards(&former, &new.identity, &new.spec, &mut rand::rng());
         }
         Ok(())
     }

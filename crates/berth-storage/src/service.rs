@@ -18,7 +18,7 @@ use berth_service::{
     BoxRead, Deps, ImageContent, ImageSource, ImportImage, KeptVolume, StorageService, VolumeBase,
     WriteOptions, projects::ProjectsAfterJoin,
 };
-use berth_spec::{CloudInitSpec, ImageRef};
+use berth_spec::{CloudInitSpec, GuestIdentity, ImageRef};
 use berth_store::{Expect, Record as _, StoreError, Tx, Versioned};
 use berth_types::{GuestMetadata, Name, NodeId, Sha256, UnixMillis, VolumeId, VolumeRef};
 use reqwest::Certificate;
@@ -318,6 +318,19 @@ impl StorageService for Handle {
 
     async fn volume_base(&self, volume: VolumeId) -> Result<Option<VolumeBase>, Problem> {
         self.0.volume_base(volume).await
+    }
+
+    fn remember(
+        &self,
+        tx: &mut Tx<'_>,
+        volume: VolumeId,
+        identity: GuestIdentity,
+    ) -> Result<(), StoreError> {
+        Storage::remember(tx, volume, identity)
+    }
+
+    async fn remembered(&self, volume: VolumeId) -> Result<Option<GuestIdentity>, Problem> {
+        self.0.remembered(volume).await
     }
 
     async fn pool_target(&self, pool: &Name) -> Result<Target, Problem> {

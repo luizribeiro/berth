@@ -861,6 +861,16 @@ async fn a_clone_has_its_devices_where_the_original_has_them() {
     assert_eq!(places(copy), places(original));
 }
 
+/// How a guest finds the network card of the VM: the model, the port and the address.
+fn card(world: &World, vm: VmId) -> String {
+    let launches = launches(world);
+    let launch = launches.iter().rfind(|launch| launch.vm == vm).unwrap();
+    let args = format!("{:?}", launch.vmm.argv);
+    let (_, card) = args.split_once("device=nic-").unwrap();
+    let (_, card) = card.split('"').next().unwrap().split_once(',').unwrap();
+    card.to_owned()
+}
+
 fn launches(world: &World) -> Vec<RenderedLaunch> {
     let requests = world.host.fake.requests().into_iter();
     let launches = requests.filter_map(|request| match request {
@@ -1949,6 +1959,514 @@ async fn disks_can_outlive_their_vm() {
     assert!(resources.contains(&image.to_string()), "{resources}");
     node.delete(rescue).await;
     assert_eq!(world.leftovers().len(), 4, "{:?}", world.leftovers());
+}
+
+/// The settings of a system may name its network card by the address, or by the place that it has.
+#[tokio::test]
+async fn a_system_finds_its_network_card_in_the_next_vm() {
+    let world = World::new();
+    let node = world.boot().await;
+    let blank = json!({ "source": "blank", "size": 1 });
+    // The card sits between the disks, because the second one came later.
+    let vm = id(&node
+        .create("web", json!({ "disks": { "root": blank } }))
+        .await);
+    let more = json!({ "disks": { "data": blank } });
+    node.patch(vm, more, WriteOptions::default()).await.unwrap();
+    node.power(vm, PowerVerb::Restart).await;
+    let known = card(&world, vm);
+    keep_disks(&node, vm).await;
+
+    let volume = |name: &str| json!({ "source": { "volume": name } });
+    let disks = json!({ "root": volume("web-root"), "data": volume("web-data") });
+    // Nobody has to know what the card was called.
+    let spec = json!({ "disks": disks, "nics": { "eth0": {} } });
+    let next = node.create("next", spec).await;
+    assert_eq!(card(&world, id(&next)), known);
+    assert!(known.ends_with(&next.status.nics[0].mac.to_string()));
+
+    // The volumes outlive this one too, and what it was given stays with them.
+    node.delete(id(&next)).await;
+    let nics = json!({ "lan": { "mac": CHOSEN } });
+    let spec = json!({ "disks": { "root": volume("web-root") }, "nics": nics });
+    let chosen = id(&node.create("chosen", spec).await);
+    node.delete(chosen).await;
+    let spec = json!({ "disks": { "root": volume("web-root") } });
+    let last = id(&node.create("last", spec).await);
+    assert!(card(&world, last).ends_with(CHOSEN));
+    node.delete(last).await;
+
+    // It learns nothing from a run without one, and finds it when there is one again.
+    let spec = json!({ "disks": { "root": volume("web-root") }, "nics": {} });
+    for called in ["alone", "joined"] {
+        let vm = id(&node.create(called, spec.clone()).await);
+        if called == "joined" {
+            let change = json!({ "nics": { "lan": {} } });
+            let options = WriteOptions::default();
+            node.patch(vm, change, options).await.unwrap();
+            node.power(vm, PowerVerb::Restart).await;
+            assert!(card(&world, vm).ends_with(CHOSEN));
+        }
+        node.delete(vm).await;
+    }
+}
+
+const CHOSEN: &str = "52:54:00:12:34:56";
+
+/// Each of them is alone in its network, so both can have the address.
+#[tokio::test]
+async fn a_system_finds_its_network_card_also_if_its_former_vm_is_still_there() {
+    let world = World::new();
+    let node = world.boot().await;
+    let blank = json!({ "source": "blank", "size": 1 });
+    let from = |name: &str| json!({ "source": { "volume": name } });
+    let mut known = Vec::new();
+    for system in ["a", "b"] {
+        node.add_volume(system, 1).await;
+        let spec = json!({ "disks": { "root": from(system) } });
+        let vm = id(&node.create(system, spec).await);
+        known.push(card(&world, vm));
+        // It goes on with another system.
+        let other = json!({ "disks": { "root": null, "new": blank } });
+        node.patch(vm, other, WriteOptions::default())
+            .await
+            .unwrap();
+        node.power(vm, PowerVerb::Restart).await;
+        assert_eq!(card(&world, vm), known[known.len() - 1]);
+    }
+    let vm = id(&node
+        .create("next", json!({ "disks": { "root": from("a") } }))
+        .await);
+    assert_eq!(card(&world, vm), known[0]);
+
+    // The VM finds the card of each system that it boots, there and back.
+    for (disks, card_of) in [
+        (json!({ "root": null, "other": from("b") }), 1),
+        (json!({ "other": null, "third": from("a") }), 0),
+        (
+            json!({ "rescue": { "source": { "volume": "b" }, "bootOrder": 1 } }),
+            1,
+        ),
+        (json!({ "rescue": null }), 0),
+    ] {
+        let change = json!({ "disks": disks });
+        let options = WriteOptions::default();
+        node.patch(vm, change, options).await.unwrap();
+        // Until then the guest goes on with the one that it has.
+        let shown = node.vm(vm).await.status.nics[0].mac.to_string();
+        assert!(known[1 - card_of].ends_with(&shown), "{disks}");
+        node.power(vm, PowerVerb::Restart).await;
+        assert_eq!(card(&world, vm), known[card_of], "{disks}");
+        let shown = node.vm(vm).await.status.nics[0].mac.to_string();
+        assert!(known[card_of].ends_with(&shown), "{disks}");
+    }
+}
+
+/// It would not find the card any more when it boots again.
+#[tokio::test]
+async fn a_vm_keeps_its_network_card_while_it_keeps_its_own_system() {
+    let world = World::new();
+    let node = world.boot().await;
+    let blank = json!({ "source": "blank", "size": 1 });
+    let vm = async |name| {
+        let spec = json!({ "disks": { "root": blank } });
+        id(&node.create(name, spec).await)
+    };
+    let (old, vm) = (vm("old").await, vm("web").await);
+    let old_known = card(&world, old);
+    keep_disks(&node, old).await;
+    let known = card(&world, vm);
+    let rescue = json!({ "source": { "volume": "old-root" }, "bootOrder": 1 });
+    let rescue = json!({ "disks": { "rescue": rescue } });
+    let options = WriteOptions::default();
+    node.patch(vm, rescue, options).await.unwrap();
+    node.power(vm, PowerVerb::Restart).await;
+    assert_eq!(card(&world, vm), known);
+    // And each system still knows its own.
+    keep_disks(&node, vm).await;
+    let next_card = async |name: &str, volume: &str| {
+        let root = json!({ "source": { "volume": volume } });
+        let spec = json!({ "disks": { "root": root } });
+        let next = id(&node.create(name, spec).await);
+        let known = card(&world, next);
+        node.delete(next).await;
+        known
+    };
+    assert_eq!(next_card("web-2", "web-root").await, known);
+    assert_eq!(next_card("old-2", "old-root").await, old_known);
+
+    // Unless cloud-init tells it about the card, or it knows none yet.
+    node.add_volume("fresh", 1).await;
+    for (called, volume, cloud_init) in [
+        ("told", "old-root", json!({})),
+        ("installed", "fresh", json!(null)),
+    ] {
+        let spec = json!({ "disks": { "root": blank }, "cloudInit": cloud_init });
+        let vm = id(&node.create(called, spec).await);
+        let other = json!({ "source": { "volume": volume }, "bootOrder": 1 });
+        let change = json!({ "disks": { "other": other } });
+        let options = WriteOptions::default();
+        node.patch(vm, change, options).await.unwrap();
+        node.power(vm, PowerVerb::Restart).await;
+        let known = card(&world, vm);
+        node.delete(vm).await;
+        assert_eq!(next_card("next", volume).await, known, "{called}");
+    }
+}
+
+#[tokio::test]
+async fn only_the_vm_that_a_system_ran_in_gives_it_a_network_card() {
+    let world = World::new();
+    let node = world.boot().await;
+    let blank = json!({ "source": "blank", "size": 1 });
+    let vm = id(&node
+        .create("web", json!({ "disks": { "root": blank } }))
+        .await);
+    let known = card(&world, vm);
+    // The guest never sees this one.
+    let change = json!({ "nics": { "lan": { "mac": CHOSEN } } });
+    let options = WriteOptions::default();
+    node.patch(vm, change, options).await.unwrap();
+    keep_disks(&node, vm).await;
+
+    let old = json!({ "source": { "volume": "web-root" } });
+    let chosen = json!({ "lan": { "mac": CHOSEN } });
+    // Somebody repairs it from another system.
+    let disks = json!({ "root": blank, "old": old });
+    let rescue = json!({ "disks": disks, "nics": chosen });
+    // Nobody starts this one.
+    let halted = json!({ "disks": { "root": old }, "nics": chosen, "runStrategy": "halted" });
+    for (called, spec) in [("rescue", rescue), ("halted", halted)] {
+        let vm = id(&node.create(called, spec).await);
+        node.delete(vm).await;
+    }
+    // This one gets the system after its last start.
+    let vm = id(&node.create("late", json!({ "nics": chosen })).await);
+    node.power(vm, PowerVerb::Stop).await;
+    let change = json!({ "disks": { "root": old } });
+    let options = WriteOptions::default();
+    node.patch(vm, change, options).await.unwrap();
+    node.delete(vm).await;
+
+    let next = node
+        .create("next", json!({ "disks": { "root": old } }))
+        .await;
+    assert_eq!(card(&world, id(&next)), known);
+}
+
+/// Neither a volume beside the system nor two systems of others in a row take the card away.
+#[tokio::test]
+async fn a_vm_changes_its_network_card_only_with_its_system() {
+    let world = World::new();
+    let node = world.boot().await;
+    let blank = json!({ "source": "blank", "size": 1 });
+    let from = |name: &str| json!({ "source": { "volume": name } });
+    for called in ["a", "b"] {
+        let vm = node.create(called, json!({ "disks": { "root": blank } }));
+        keep_disks(&node, id(&vm.await)).await;
+    }
+    let changes = async |vm, disks: Value| {
+        let change = json!({ "disks": disks });
+        let options = WriteOptions::default();
+        node.patch(vm, change, options).await.unwrap();
+        node.power(vm, PowerVerb::Restart).await;
+        card(&world, vm)
+    };
+
+    // The machine tries the disks in the order in which they came, and not by their names.
+    node.add_volume("os", 1).await;
+    let spec = json!({ "disks": { "os": from("os") } });
+    let vm = id(&node.create("named", spec).await);
+    let known = card(&world, vm);
+    assert_eq!(changes(vm, json!({ "data": from("a-root") })).await, known);
+    node.delete(vm).await;
+
+    let spec = json!({ "disks": { "root": blank } });
+    let vm = id(&node.create("web", spec).await);
+    let known = card(&world, vm);
+    let rescue = |name: &str| json!({ "source": { "volume": name }, "bootOrder": 1 });
+    for disks in [
+        json!({ "first": rescue("a-root") }),
+        json!({ "first": null, "second": rescue("b-root") }),
+        json!({ "second": null }),
+    ] {
+        assert_eq!(changes(vm, disks.clone()).await, known, "{disks}");
+    }
+}
+
+/// The system has seen another VM since.
+#[tokio::test]
+async fn a_former_vm_says_nothing_more_about_a_system() {
+    let world = World::new();
+    let node = world.boot().await;
+    node.add_volume("system", 1).await;
+    let disks = json!({ "root": { "source": { "volume": "system" } } });
+    let spec = json!({ "disks": disks });
+    let former = id(&node.create("former", spec.clone()).await);
+    node.power(former, PowerVerb::Stop).await;
+    let other = json!({ "disks": { "root": null, "new": { "source": "blank", "size": 1 } } });
+    let patch = async |change| {
+        let options = WriteOptions::default();
+        node.patch(former, change, options).await.unwrap();
+    };
+    patch(other).await;
+    let nics = json!({ "lan": { "mac": CHOSEN } });
+    let chosen = json!({ "disks": disks, "nics": nics });
+    node.delete(id(&node.create("chosen", chosen).await)).await;
+    patch(json!({ "memory": { "mib": 256 } })).await;
+    // Not even if it gets the system back, as long as it does not run it.
+    patch(json!({ "disks": { "new": null, "system": disks["root"] } })).await;
+    node.delete(former).await;
+    let next = id(&node.create("next", spec).await);
+    assert!(card(&world, next).ends_with(CHOSEN));
+}
+
+/// What was given to it for another system goes when that one does, although neither has started.
+#[tokio::test]
+async fn a_vm_that_gets_its_own_system_back_has_the_network_card_of_that() {
+    let world = World::new();
+    let node = world.boot().await;
+    let blank = json!({ "source": "blank", "size": 1 });
+    let from = |name: &str| json!({ "source": { "volume": name } });
+    let spec = json!({ "disks": { "root": blank } });
+    keep_disks(&node, id(&node.create("old", spec.clone()).await)).await;
+    // As the disk that the guest still has, and as the volume that it is by now.
+    for (called, is_off, back) in [("web", false, blank.clone()), ("db", true, from("db-root"))] {
+        let vm = id(&node.create(called, spec.clone()).await);
+        let known = card(&world, vm);
+        if is_off {
+            node.power(vm, PowerVerb::Stop).await;
+        }
+        for disks in [
+            json!({ "root": null, "sys": from("old-root") }),
+            json!({ "root": back, "sys": null }),
+        ] {
+            let change = json!({ "disks": disks });
+            let options = WriteOptions::default();
+            node.patch(vm, change, options).await.unwrap();
+        }
+        let shown = node.vm(vm).await.status.nics[0].mac.to_string();
+        assert!(known.ends_with(&shown), "{called}");
+        let verb = if is_off {
+            PowerVerb::Start
+        } else {
+            PowerVerb::Restart
+        };
+        node.power(vm, verb).await;
+        assert_eq!(card(&world, vm), known, "{called}");
+    }
+}
+
+/// The next VM that boots from the volume has the network card that the system on it knows.
+async fn next_card(world: &World, node: &Node, called: &str, volume: &str) -> String {
+    let root = json!({ "source": { "volume": volume } });
+    let next = json!({ "disks": { "root": root } });
+    let next = id(&node.create(called, next).await);
+    let card = card(world, next);
+    node.delete(next).await;
+    card
+}
+
+/// The cards belonged to the system that is gone, and the other one never heard of them.
+#[tokio::test]
+async fn a_vm_that_loses_its_own_system_has_the_network_card_of_the_one_that_stays() {
+    let world = World::new();
+    let node = world.boot().await;
+    let blank = json!({ "source": "blank", "size": 1 });
+    let old = id(&node
+        .create("old", json!({ "disks": { "root": blank } }))
+        .await);
+    let known = card(&world, old);
+    keep_disks(&node, old).await;
+    for (called, nic) in [("web", json!({})), ("db", json!({ "mac": CHOSEN }))] {
+        let spec = json!({ "disks": { "root": blank }, "nics": { "lan": nic } });
+        let vm = id(&node.create(called, spec).await);
+        let own = card(&world, vm);
+        let rescue = json!({ "source": { "volume": "old-root" }, "bootOrder": 1 });
+        for (disks, is_known) in [
+            (json!({ "rescue": rescue }), false),
+            (json!({ "root": null }), called == "web"),
+        ] {
+            let change = json!({ "disks": disks });
+            let options = WriteOptions::default();
+            node.patch(vm, change, options).await.unwrap();
+            node.power(vm, PowerVerb::Restart).await;
+            let expected = if is_known { &known } else { &own };
+            assert_eq!(card(&world, vm), *expected, "{called}: {disks}");
+        }
+        node.delete(vm).await;
+        assert_eq!(
+            next_card(&world, &node, "next", "old-root").await,
+            known,
+            "{called}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_system_keeps_its_network_card_through_a_run_without_one() {
+    let world = World::new();
+    let node = world.boot().await;
+    let blank = json!({ "source": "blank", "size": 1 });
+    let vm = id(&node
+        .create("web", json!({ "disks": { "root": blank } }))
+        .await);
+    let known = card(&world, vm);
+    let restart_with = async |nic: Value| {
+        let change = json!({ "nics": { "lan": nic } });
+        let options = WriteOptions::default();
+        node.patch(vm, change, options).await.unwrap();
+        node.power(vm, PowerVerb::Restart).await;
+    };
+    restart_with(json!(null)).await;
+    assert_eq!(node.vm(vm).await.status.nics, []);
+    restart_with(json!({})).await;
+    assert_eq!(card(&world, vm), known);
+    restart_with(json!(null)).await;
+    keep_disks(&node, vm).await;
+    assert_eq!(next_card(&world, &node, "next", "web-root").await, known);
+}
+
+#[tokio::test]
+async fn a_system_does_not_answer_for_the_network_card_of_another_one() {
+    let world = World::new();
+    let node = world.boot().await;
+    let blank = json!({ "source": "blank", "size": 1 });
+    let vm = id(&node
+        .create("web", json!({ "disks": { "root": blank } }))
+        .await);
+    let known = card(&world, vm);
+    node.add_volume("os", 1).await;
+    let rescue = json!({ "source": { "volume": "os" }, "bootOrder": 1 });
+    let change = json!({ "disks": { "rescue": rescue }, "nics": { "lan": { "mac": CHOSEN } } });
+    let options = WriteOptions::default();
+    node.patch(vm, change, options).await.unwrap();
+    node.power(vm, PowerVerb::Restart).await;
+    assert_ne!(card(&world, vm), known);
+    keep_disks(&node, vm).await;
+    assert_eq!(next_card(&world, &node, "next", "web-root").await, known);
+}
+
+#[tokio::test]
+async fn a_system_keeps_the_network_card_of_a_run_that_an_earlier_berthd_did_not_note() {
+    let world = World::new();
+    let node = world.boot().await;
+    let blank = json!({ "source": "blank", "size": 1 });
+    let spec = json!({ "disks": { "root": blank } });
+    let vm = id(&node.create("web", spec).await);
+    let known = card(&world, vm);
+    node.power(vm, PowerVerb::Stop).await;
+    node.rewrite(vm, |row| row["ran"] = json!(null)).await;
+    // The guest never sees this one.
+    let change = json!({ "nics": { "lan": { "mac": CHOSEN } } });
+    let options = WriteOptions::default();
+    node.patch(vm, change, options).await.unwrap();
+    keep_disks(&node, vm).await;
+    let root = json!({ "source": { "volume": "web-root" } });
+    let next = json!({ "disks": { "root": root } });
+    let next = id(&node.create("next", next).await);
+    assert_eq!(card(&world, next), known);
+}
+
+/// The host can start a VM while there is no berthd, and an earlier berthd noted less.
+#[test]
+fn a_system_finds_the_network_card_of_a_run_that_nobody_saw() {
+    let world = World::new();
+    let blank = json!({ "source": "blank", "size": 1 });
+    let spec = json!({ "disks": { "root": blank } });
+    let (running, down, noted_less, first_run) = berthd(async {
+        let node = world.boot().await;
+        let running = id(&node.create("web", spec.clone()).await);
+        let known = card(&world, running);
+        let down = id(&node.create("db", spec.clone()).await);
+        node.power(down, PowerVerb::Stop).await;
+        let before = record(&node, down).await;
+        let first_run = before["lastRun"].clone();
+        let change = json!({ "nics": { "lan": { "mac": CHOSEN } } });
+        let options = WriteOptions::default();
+        node.patch(down, change, options).await.unwrap();
+        node.power(down, PowerVerb::Start).await;
+        node.power(down, PowerVerb::Stop).await;
+        let noted_less = id(&node.create("mail", spec.clone()).await);
+        let of_mail = card(&world, noted_less);
+        node.power(noted_less, PowerVerb::Stop).await;
+        for vm in [running, noted_less] {
+            node.rewrite(vm, |row| row["ran"] = json!(null)).await;
+        }
+        node.rewrite(down, move |row| {
+            for field in ["lastRun", "lastStop", "ran"] {
+                row[field] = before[field].clone();
+            }
+        })
+        .await;
+        ((running, known), down, (noted_less, of_mail), first_run)
+    });
+
+    berthd(async {
+        let node = world.boot().await;
+        node.eventually("the node has looked at both", async || {
+            let seen = record(&node, down).await["lastRun"] != first_run;
+            let ran = &record(&node, running.0).await["ran"];
+            (seen && !ran.is_null()).then_some(())
+        })
+        .await;
+        for (vm, name, expected) in [
+            (running.0, "web", &*running.1),
+            (down, "db", CHOSEN),
+            (noted_less.0, "mail", &*noted_less.1),
+        ] {
+            keep_disks(&node, vm).await;
+            let (next, volume) = (format!("{name}-2"), format!("{name}-root"));
+            let next = next_card(&world, &node, &next, &volume).await;
+            assert!(next.ends_with(expected), "{name}");
+        }
+    });
+}
+
+/// Its disk is a volume since, but no other VM had it.
+#[tokio::test]
+async fn a_vm_whose_deletion_failed_still_tells_which_network_card_it_has() {
+    let world = World::new();
+    let node = world.boot().await;
+    let blank = json!({ "source": "blank", "size": 1 });
+    let disks = json!({ "root": blank, "scratch": blank });
+    let vm = id(&node.create("web", json!({ "disks": disks })).await);
+    *world.storage.unkeepable.lock().unwrap() = Some(name("web-scratch"));
+    let permit = node.on("vm.delete", vm).await;
+    let options = DeleteOptions {
+        keep_volumes: true,
+        ..DeleteOptions::default()
+    };
+    let operation = node.vms.delete(&permit, options).await.unwrap();
+    assert!(node.finished(&operation).await.error.is_some());
+
+    let change = json!({ "nics": { "lan": { "mac": CHOSEN } } });
+    let options = WriteOptions::default();
+    node.patch(vm, change, options).await.unwrap();
+    node.power(vm, PowerVerb::Restart).await;
+    node.delete(vm).await;
+    let root = json!({ "source": { "volume": "web-root" } });
+    let next = json!({ "disks": { "root": root } });
+    let next = id(&node.create("next", next).await);
+    assert!(card(&world, next).ends_with(CHOSEN));
+}
+
+/// What the node wrote down about the VM.
+async fn record(node: &Node, vm: VmId) -> Value {
+    let (tell, row) = tokio::sync::oneshot::channel();
+    node.rewrite(vm, |row| tell.send(row.clone()).unwrap())
+        .await;
+    row.await.unwrap()
+}
+
+async fn keep_disks(node: &Node, vm: VmId) {
+    let permit = node.on("vm.delete", vm).await;
+    let options = DeleteOptions {
+        keep_volumes: true,
+        ..DeleteOptions::default()
+    };
+    let operation = node.vms.delete(&permit, options).await.unwrap();
+    assert_eq!(node.finished(&operation).await.error, None);
 }
 
 #[tokio::test]

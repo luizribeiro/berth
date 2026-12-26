@@ -19,12 +19,12 @@ use berth_fleet_core::{
     ReserveReply, ReserveRequest, Roster, VmRecord,
 };
 use berth_service::{projects::ProjectsAfterJoin, *};
-use berth_spec::{CompleteSpec, ImageRef, VmPhase, spec_hash};
+use berth_spec::{CompleteSpec, GuestIdentity, ImageRef, VmPhase, spec_hash};
 use berth_store::{StoreError, Tx};
 use berth_transport::BoxIo;
 use berth_types::{
     Blake3, Epoch, Generation, GiB, Incarnation, Labels, Millis, Name, OperationId, Origins,
-    ReservationId, Sha256, UniqueName, VmId, VmRef, VolumeRef,
+    ReservationId, Sha256, UniqueName, VmId, VmRef, VolumeId, VolumeRef,
 };
 use tokio::sync::mpsc;
 
@@ -755,6 +755,14 @@ impl StorageService for Fake {
     }
 
     async fn delete_volume(&self, _permit: &Permit, _options: WriteOptions) -> Result<(), Problem> {
+        unused()
+    }
+
+    fn remember(&self, _: &mut Tx<'_>, _: VolumeId, _: GuestIdentity) -> Result<(), StoreError> {
+        Ok(unused()?)
+    }
+
+    async fn remembered(&self, _volume: VolumeId) -> Result<Option<GuestIdentity>, Problem> {
         unused()
     }
 

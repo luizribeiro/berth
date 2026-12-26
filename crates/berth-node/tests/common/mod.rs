@@ -47,7 +47,7 @@ use berth_service::{
     projects::ProjectsAfterJoin,
     testing::{TestFleet, TestPlacement},
 };
-use berth_spec::{CloudInitSpec, ImageRef, VmPhase};
+use berth_spec::{CloudInitSpec, GuestIdentity, ImageRef, VmPhase};
 use berth_store::{Expect, Record, Store, StoreError, Tx};
 use berth_transport::{BoxIo, MemoryTransport};
 use berth_types::{
@@ -413,6 +413,7 @@ impl World {
                 images: Mutex::default(),
                 volumes: Mutex::default(),
                 bases: Mutex::default(),
+                identities: Mutex::default(),
                 unkeepable: Mutex::default(),
                 pools: Mutex::default(),
                 slow: Mutex::default(),
@@ -886,6 +887,7 @@ pub struct Storage {
     images: Mutex<BTreeMap<Name, ImageFacts>>,
     volumes: Mutex<Vec<Volume>>,
     bases: Mutex<BTreeMap<VolumeId, VolumeBase>>,
+    identities: Mutex<BTreeMap<VolumeId, GuestIdentity>>,
     /// A volume that cannot be recorded.
     pub unkeepable: Mutex<Option<Name>>,
     pools: Mutex<Vec<StoragePool>>,
@@ -1118,6 +1120,7 @@ impl StorageService for Storage {
             storage,
             size,
             base,
+            identity,
             ..
         } = volume;
         if self.unkeepable.lock().unwrap().as_ref() == Some(&name) {
@@ -1131,6 +1134,8 @@ impl StorageService for Storage {
                 .lock()
                 .unwrap()
                 .extend(base.map(|base| (id, base)));
+            let mut identities = self.identities.lock().unwrap();
+            identities.extend(identity.map(|identity| (id, identity)));
         }
         Ok(())
     }
@@ -1145,6 +1150,20 @@ impl StorageService for Storage {
 
     async fn volume_base(&self, volume: VolumeId) -> Result<Option<VolumeBase>, Problem> {
         Ok(self.bases.lock().unwrap().get(&volume).copied())
+    }
+
+    fn remember(
+        &self,
+        _: &mut Tx<'_>,
+        volume: VolumeId,
+        identity: GuestIdentity,
+    ) -> Result<(), StoreError> {
+        self.identities.lock().unwrap().insert(volume, identity);
+        Ok(())
+    }
+
+    async fn remembered(&self, volume: VolumeId) -> Result<Option<GuestIdentity>, Problem> {
+        Ok(self.identities.lock().unwrap().get(&volume).cloned())
     }
 
     async fn volumes(&self, _principal: &Principal) -> Result<Vec<Volume>, Problem> {

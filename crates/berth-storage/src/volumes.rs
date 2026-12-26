@@ -11,7 +11,7 @@ use berth_service::{
     About, KeptVolume, VolumeBase, WriteOptions,
     projects::{check_project, project_named},
 };
-use berth_spec::{DiskSource, code};
+use berth_spec::{DiskSource, GuestIdentity, code};
 use berth_store::{Expect, Record, StoreError, Tx, Versioned};
 use berth_types::{
     Generation, ImageFormat, Labels, Name, Sha256, UniqueName, VmId, VolumeId, VolumeRef,
@@ -35,6 +35,9 @@ pub struct VolumeRow {
     /// False between the record and the file, so a crash there can be made good.
     pub made: bool,
     kept: Option<Kept>,
+    /// Of the VM that ran the system on the volume last.
+    #[serde(default)]
+    identity: Option<GuestIdentity>,
 }
 
 /// What a disk brings along from the VM that it was made with.
@@ -214,6 +217,7 @@ impl Storage {
                 id: current.map_or(new, |current| current.id),
                 made: current.is_some_and(|current| current.made),
                 kept: current.and_then(|current| current.kept.clone()),
+                identity: current.and_then(|current| current.identity.clone()),
                 meta: Meta::next(meta, put.labels, same, &write, now),
                 project,
                 name,
@@ -309,6 +313,7 @@ impl Storage {
                 base: volume.base.map(|base| (base.digest, base.format)),
                 chain: volume.chain,
             }),
+            identity: volume.identity,
         };
         tx.put(&row, Expect::Absent)?;
         tx.append_event(objects::event(&row, EventAction::Created, now))?;
@@ -330,6 +335,37 @@ impl Storage {
             tx.put(&record, Expect::Version(version))?;
         }
         Ok(())
+    }
+
+    pub fn remember(
+        tx: &mut Tx<'_>,
+        volume: VolumeId,
+        identity: GuestIdentity,
+    ) -> Result<(), StoreError> {
+        // A deletion waits for this, and the damaged record of another volume must not stop it.
+        let (rows, _) = tx.list_readable::<VolumeRow>()?;
+        let Some(stored) = rows.into_iter().find(|row| row.record.id == volume) else {
+            return Ok(());
+        };
+        let identity = Some(identity);
+        if stored.record.identity != identity {
+            let row = VolumeRow {
+                identity,
+                ..stored.record
+            };
+            tx.put(&row, Expect::Version(stored.version))?;
+        }
+        Ok(())
+    }
+
+    pub async fn remembered(&self, volume: VolumeId) -> Result<Option<GuestIdentity>, Problem> {
+        let (rows, _) = (self.deps.store)
+            .read(|tx| tx.list_readable::<VolumeRow>())
+            .await?;
+        let mut rows = rows.into_iter().map(|row| row.record);
+        Ok(rows
+            .find(|row| row.id == volume)
+            .and_then(|row| row.identity))
     }
 
     /// The disks that need this content although no VM may use them.

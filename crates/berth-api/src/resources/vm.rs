@@ -204,7 +204,8 @@ pub struct DiskStatus {
 #[serde(rename_all = "camelCase")]
 pub struct NicStatus {
     pub name: Name,
-    /// The guest sees it too. It changes only with the `mac` in the spec.
+    /// The guest sees it too. It stays the same unless the spec gets another `mac`, or the VM another
+    /// system that knows its network card from an earlier VM.
     pub mac: Mac,
     /// What the guest says that the addresses of the card are. Absent as long as nobody knows, and
     /// empty if the guest has booted and the card has none.

@@ -28,7 +28,7 @@ pub use resolve::{
 };
 pub use resolved::{
     GuestIdentity, ResolvedDisk, ResolvedForward, ResolvedNic, ResolvedVmSpec, SEED_SERIAL, mint,
-    mint_copy,
+    mint_copy, mint_with_cards,
 };
 pub use validate::{FieldError, Issues, MAX_TTL_SECONDS, code, spec_hash, validate};
 use validate::{MIN_MEMORY, canonical_json};

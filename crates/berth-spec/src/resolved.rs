@@ -10,7 +10,7 @@ use rand_core::CryptoRng;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::{CompleteSpec, CpuModel, FirmwareKind};
+use crate::{CompleteSpec, CpuModel, DiskSource, DiskSpec, FirmwareKind, VmSpec};
 
 /// The serial number of the seed, and of no other disk. A guest runs programs from the seed as root.
 /// It cannot find it by the label, which anybody who can write to a disk may put on that one.
@@ -58,11 +58,7 @@ impl ResolvedVmSpec {
     /// takes the place of the system, whatever is on it.
     pub fn boot_sequence(&self) -> Vec<&ResolvedDisk> {
         let mut disks: Vec<_> = self.disks.iter().collect();
-        disks.sort_by_key(|disk| {
-            let order = disk.boot_order.map_or(u16::MAX, u16::from);
-            let port = self.identity.ports.get(&disk.slot);
-            (order, !disk.slot.is_root(), port.copied())
-        });
+        disks.sort_by_key(|disk| self.identity.turn(&disk.slot, disk.boot_order));
         disks
     }
 }
@@ -98,8 +94,8 @@ pub struct ResolvedForward {
     pub guest_port: u16,
 }
 
-/// What makes this guest itself. Minted once and kept for life. A copy of the VM shares
-/// only the ports.
+/// What makes this guest itself. Minted once and kept for life, except for the network cards of a VM
+/// that gets another system ([`mint_with_cards`]). A copy of the VM shares only the ports.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GuestIdentity {
@@ -128,6 +124,30 @@ impl GuestIdentity {
         let port = port.filter(|port| !self.ports.values().any(|taken| taken == port));
         self.ports.extend(port.map(|port| (device(), port)));
     }
+
+    /// When the VM tries to boot from the disk, for [`ResolvedVmSpec::boot_sequence`].
+    fn turn(&self, disk: &DeviceSlot, boot_order: Option<u8>) -> impl Ord + use<> {
+        let order = boot_order.map_or(u16::MAX, u16::from);
+        (order, !disk.is_root(), self.ports.get(disk).copied())
+    }
+
+    /// The disk with the system that the VM boots, or that an installer writes.
+    pub fn system_disk<'a>(&self, spec: &'a VmSpec) -> Option<&'a Name> {
+        let mut disks: Vec<_> = spec.disks.iter().collect();
+        disks.sort_by_key(|(name, disk)| self.turn(&DeviceSlot::disk(name), disk.boot_order));
+        let is_image = |disk: &DiskSpec| matches!(disk.source, DiskSource::Image(_));
+        // Whoever gives another disk a later turn than an image is about to fill that one from it.
+        let is_filled = |disk: &DiskSpec| disk.boot_order.is_some() && !is_image(disk);
+        let is_installer = |at: usize, disk: &DiskSpec| {
+            let later = &disks[at + 1..];
+            disk.boot_order.is_some()
+                && is_image(disk)
+                && later.iter().any(|(_, disk)| is_filled(disk))
+        };
+        let mut disks = disks.iter().enumerate();
+        let system = disks.find(|(at, (_, disk))| !disk.read_only && !is_installer(*at, disk));
+        system.map(|(_, (name, _))| *name)
+    }
 }
 
 /// Fills only what `existing` lacks, and forgets devices that are not in the spec. For a new VM that
@@ -149,6 +169,65 @@ pub fn mint_copy(
     rng: &mut impl CryptoRng,
 ) -> GuestIdentity {
     mint_in_place(None, Some(original), spec, rng)
+}
+
+/// Gives a VM the network cards of the `former` one that its system ran in. The settings of a system
+/// may name a card by its address, as those that cloud-init writes do, or by its place.
+///
+/// The former VM may still be there, and then both have the same address. A network in which they
+/// could meet has to see to it that they do not. In the network `user` every VM is alone.
+pub fn mint_with_cards(
+    former: &GuestIdentity,
+    own: &GuestIdentity,
+    spec: &CompleteSpec,
+    rng: &mut impl CryptoRng,
+) -> GuestIdentity {
+    let mut known = own.clone();
+    known
+        .macs
+        .retain(|_, mac| former.macs.values().all(|other| other != mac));
+    let nics = spec.nics();
+    let declared: Vec<_> = nics.values().filter_map(|nic| nic.mac).collect();
+    let (chosen, open): (Vec<_>, Vec<_>) = nics.iter().partition(|(_, nic)| nic.mac.is_some());
+    let slots = open.into_iter().chain(chosen);
+    let slots: Vec<_> = slots.map(|(name, _)| DeviceSlot::nic(name)).collect();
+    // Whoever made the VM may have given the card another name, which the system never sees.
+    let mut renamed: Vec<_> = (former.macs.keys())
+        .filter(|slot| !slots.contains(slot))
+        .collect();
+    renamed.sort_by_key(|slot| former.ports.get(slot));
+    let mut renamed = renamed.into_iter();
+    for slot in slots {
+        let is_there = former.macs.contains_key(&slot);
+        let Some(old) = is_there.then_some(&slot).or_else(|| renamed.next()) else {
+            continue;
+        };
+        if let Some(mac) = former.macs.get(old).filter(|mac| !declared.contains(mac)) {
+            known.macs.insert(slot.clone(), *mac);
+        }
+        if let Some(port) = former.ports.get(old) {
+            let disks = spec.disks.keys().map(DeviceSlot::disk);
+            let mut disks: Vec<_> = disks
+                .filter_map(|disk| Some((*known.ports.get(&disk)?, disk)))
+                .collect();
+            disks.sort();
+            let is_taken = disks.iter().any(|(taken, _)| taken == port);
+            known.ports.retain(|_, taken| taken != port);
+            known.ports.insert(slot, *port);
+            if is_taken {
+                // The guest numbers them in this order, and the VM may boot by it.
+                for (_, disk) in &disks {
+                    known.ports.remove(disk);
+                }
+                for (_, disk) in disks {
+                    let free =
+                        (0..PORTS).find(|port| known.ports.values().all(|used| used != port));
+                    known.ports.extend(free.map(|port| (disk, port)));
+                }
+            }
+        }
+    }
+    mint(Some(&known), spec, rng)
 }
 
 /// The devices that `places` has stay where they are there.
@@ -358,6 +437,93 @@ mod tests {
     }
 
     #[test]
+    fn a_system_finds_its_network_cards_in_another_vm() {
+        let slot = |name: &str| -> DeviceSlot { name.parse().unwrap() };
+        let former = mint(None, &spec(&["root"], &["lan", "wan"]), &mut rng(1));
+        let now = |seed: u64, disks: &[&str], nics: &[&str]| {
+            let spec = spec(disks, nics);
+            let own = mint(None, &spec, &mut rng(seed));
+            let now = mint_with_cards(&former, &own, &spec, &mut rng(seed + 100));
+            assert_eq!(now.smbios_uuid, own.smbios_uuid);
+            assert_eq!(now.vmgenid, own.vmgenid);
+            assert_eq!(now.disk_serials, own.disk_serials);
+            let macs: BTreeSet<_> = now.macs.values().collect();
+            let ports: BTreeSet<_> = now.ports.values().collect();
+            assert_eq!(macs.len(), nics.len());
+            assert_eq!(ports.len(), nics.len() + disks.len());
+            now
+        };
+        // The names of the cards are for people, and the system knows only their addresses.
+        let more = now(2, &["a", "b", "root"], &["eth0", "eth1", "wan"]);
+        for (new, old) in [("nic-eth0", "nic-lan"), ("nic-wan", "nic-wan")] {
+            assert_eq!(more.macs[&slot(new)], former.macs[&slot(old)]);
+            assert_eq!(more.ports[&slot(new)], former.ports[&slot(old)]);
+        }
+        let less = now(3, &["root"], &["wan"]);
+        assert_eq!(less.macs[&slot("nic-wan")], former.macs[&slot("nic-wan")]);
+        assert_eq!(now(4, &["root"], &[]).macs, BTreeMap::new());
+    }
+
+    #[test]
+    fn a_network_card_leaves_the_disks_in_their_order() {
+        let former = mint(None, &spec(&["root"], &["lan"]), &mut rng(1));
+        let spec = spec(&["a", "b", "root"], &["lan"]);
+        let own = mint(None, &spec, &mut rng(2));
+        let now = mint_with_cards(&former, &own, &spec, &mut rng(3));
+        let mut places: Vec<_> = now.ports.iter().collect();
+        places.sort_by_key(|(_, port)| **port);
+        let order: Vec<_> = places.iter().map(|(slot, _)| slot.as_str()).collect();
+        assert_eq!(order, ["disk-root", "nic-lan", "disk-a", "disk-b"]);
+    }
+
+    #[test]
+    fn a_vm_boots_from_the_disk_with_its_system() {
+        let blank = json!({ "source": "blank" });
+        let image = json!({ "source": { "image": "debian13" } });
+        let volume = json!({ "source": { "volume": "old" } });
+        let cd = json!({ "source": { "image": "installer" }, "readOnly": true });
+        let order = |disk: &serde_json::Value, order: u8| {
+            let mut disk = disk.clone();
+            disk["bootOrder"] = order.into();
+            disk
+        };
+        for (disks, system) in [
+            (json!({}), None),
+            (json!({ "cd": cd }), None),
+            (json!({ "root": image, "a": volume }), "root".into()),
+            (json!({ "root": blank, "cd": order(&cd, 1) }), "root".into()),
+            (
+                json!({ "root": order(&blank, 2), "cd": order(&image, 1) }),
+                "root".into(),
+            ),
+            (
+                json!({ "root": order(&image, 1), "data": blank }),
+                "root".into(),
+            ),
+            (
+                json!({ "root": order(&image, 1), "old": order(&image, 2) }),
+                "root".into(),
+            ),
+            (
+                json!({ "root": blank, "system": order(&volume, 1) }),
+                "system".into(),
+            ),
+        ] {
+            let spec = json!({ "disks": disks });
+            let spec = CompleteSpec::built_in(serde_json::from_value(spec).unwrap());
+            let identity = mint(None, &spec, &mut rng(1));
+            let found: Option<&str> = identity.system_disk(&spec).map(Name::as_str);
+            assert_eq!(found, system, "{disks}");
+        }
+
+        // One that came later is behind the others, whatever its name is.
+        let first = mint(None, &spec(&["os"], &[]), &mut rng(1));
+        let both = spec(&["data", "os"], &[]);
+        let identity = mint(Some(&first), &both, &mut rng(2));
+        assert_eq!(identity.system_disk(&both).map(Name::as_str), Some("os"));
+    }
+
+    #[test]
     fn a_declared_mac_wins_over_a_generated_one() {
         let first = mint(None, &spec(&[], &["lan"]), &mut rng(1));
         let mac = "52:54:00:12:34:56".parse().unwrap();
@@ -365,6 +531,30 @@ mod tests {
         let spec = CompleteSpec::built_in(serde_json::from_value(spec).unwrap());
         let second = mint(Some(&first), &spec, &mut rng(1));
         assert_eq!(second.macs.values().collect::<Vec<_>>(), [&mac]);
+
+        // Also over that of a former VM, and no other card has it then.
+        let nics = json!({ "a": {}, "lan": { "mac": mac } });
+        let spec = CompleteSpec::built_in(serde_json::from_value(json!({ "nics": nics })).unwrap());
+        for former in [&first, &second] {
+            let own = mint(None, &spec, &mut rng(2));
+            let now = mint_with_cards(former, &own, &spec, &mut rng(3));
+            assert_eq!(now.macs[&"nic-lan".parse().unwrap()], mac);
+            assert_ne!(now.macs[&"nic-a".parse().unwrap()], mac);
+        }
+        let nics = json!({ "a": { "mac": first.macs.values().next() }, "lan": {} });
+        let spec = CompleteSpec::built_in(serde_json::from_value(json!({ "nics": nics })).unwrap());
+        let own = mint(None, &spec, &mut rng(2));
+        assert_eq!(
+            mint_with_cards(&first, &own, &spec, &mut rng(3)).macs,
+            own.macs
+        );
+        // And a card without one has what the system knows.
+        let nics = json!({ "a": { "mac": mac }, "b": {} });
+        let spec = CompleteSpec::built_in(serde_json::from_value(json!({ "nics": nics })).unwrap());
+        let own = mint(None, &spec, &mut rng(2));
+        let now = mint_with_cards(&first, &own, &spec, &mut rng(3));
+        let known = first.macs.values().next().unwrap();
+        assert_eq!(now.macs[&"nic-b".parse().unwrap()], *known);
     }
 
     fn device_names() -> impl Strategy<Value = BTreeSet<String>> {

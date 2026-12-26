@@ -39,10 +39,16 @@ writes its settings of the network anew, over changes that somebody made in its 
 Naming a user, a key or other data for cloud-init does the same. To keep the system as
 it is, install the package by hand.
 
-Two things follow if the system stays as it is. Images such as Debian's tie their network
-settings to the network card of the VM that they first booted in, so the new VM has no
-network until somebody corrects them, or gives the card in its spec the `mac` that they
-name. And a copy of such a VM is not set up anew either, so both have the same host keys.
+If the system stays as it is, it also finds the network card that it knows. Images such as
+Debian's tie their network settings to the MAC address of the card that they first saw, so
+the volume remembers which one the last VM had that ran the system on it, and the VM that
+runs it next has the same. A `mac` in its spec counts more. A volume that no VM of berth has
+run from remembers nothing, for instance one that you filled by other means. `berth vm show`
+tells the MAC address of each VM, and says if the guest has given its network card no
+address.
+
+A copy of such a VM is not set up anew either. It has a MAC address of its own, so with an
+image like Debian's it has no network, and both have the same host keys.
 
 To make a VM without it, say `berth vm create --agent off`, or in its spec:
 

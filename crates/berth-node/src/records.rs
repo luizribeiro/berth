@@ -186,6 +186,13 @@ pub struct Base {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Ran {
+    /// The volume that the VM booted from, as long as the VM has it.
+    pub system: Option<VolumeId>,
+    /// Whether the system on it knows the network cards of the VM since.
+    pub knows_cards: bool,
+    /// Disks of the VM's own from which it has booted, also in earlier runs, and what the system on
+    /// each knows.
+    pub own_systems: BTreeMap<VolumeId, GuestIdentity>,
     pub identity: GuestIdentity,
 }
 
@@ -287,6 +294,47 @@ impl Definition {
         }
     }
 
+    /// The disk with the system of the VM.
+    pub fn system(&self) -> Option<&DiskRow> {
+        self.disks.get(self.identity.system_disk(&self.spec)?)
+    }
+
+    fn when_run(&self, earlier: Option<&Ran>) -> Ran {
+        let mut own_systems = earlier.map_or_else(BTreeMap::new, |ran| ran.own_systems.clone());
+        own_systems.retain(|volume, _| self.has_volume(volume));
+        let (disk, has_cards) = (self.system(), !self.identity.macs.is_empty());
+        let system = disk.map(|disk| disk.volume);
+        let is_own = disk.is_some_and(|disk| {
+            disk.made != Made::Attached || own_systems.contains_key(&disk.volume)
+        });
+        if let Some(own) = system.filter(|_| is_own) {
+            let known = own_systems
+                .entry(own)
+                .or_insert_with(|| self.identity.clone());
+            // A system does not forget its cards in a run without any.
+            if has_cards {
+                known.clone_from(&self.identity);
+            }
+        }
+        // The VM keeps the cards that a system of its own knows, and only cloud-init tells another
+        // one about them, also once the VM has lost its own.
+        let was_told = earlier.is_none_or(|ran| {
+            ran.knows_cards || ran.system != system || ran.identity.macs != self.identity.macs
+        });
+        let is_told = is_own || self.seed.is_some() || (own_systems.is_empty() && was_told);
+        let knows_cards = is_told && has_cards;
+        Ran {
+            system,
+            knows_cards,
+            own_systems,
+            identity: self.identity.clone(),
+        }
+    }
+
+    pub fn has_volume(&self, volume: &VolumeId) -> bool {
+        self.disks.values().any(|disk| disk.volume == *volume)
+    }
+
     /// Every volume that it uses.
     pub fn volumes(&self) -> Vec<OwnVolume> {
         let made = [Some(self.nvram), self.seed].into_iter().flatten();
@@ -356,6 +404,11 @@ impl VmRow {
             }),
         };
         let own_name = format!("{}-{name}", self.name).parse();
+        let known = self.has_run().map(|mut ran| {
+            let own = ran.own_systems.remove(&disk.volume);
+            // Where one disk has no system, the machine goes on to the next.
+            own.unwrap_or(ran.identity)
+        });
         Some(KeptVolume {
             id: disk.volume,
             vm: self.id,
@@ -365,6 +418,7 @@ impl VmRow {
             size: disk.size?,
             base,
             chain: self.chain.clone(),
+            identity: known,
         })
     }
 
@@ -413,11 +467,16 @@ impl VmRow {
         self.last_run = Some(run);
     }
 
+    /// What the guest had in the latest run, also if an earlier berthd saw that and did not note it.
+    pub fn has_run(&self) -> Option<Ran> {
+        let was_seen = self.last_run.is_some() && self.definition.applied;
+        let unnoted = || was_seen.then(|| self.definition.when_run(None));
+        self.ran.clone().or_else(unnoted)
+    }
+
     /// Notes that the guest has seen what the definition says.
     fn note_ran(&mut self) {
-        self.ran = Some(Ran {
-            identity: self.definition.identity.clone(),
-        });
+        self.ran = Some(self.definition.when_run(self.ran.as_ref()));
     }
 
     /// Whether the end of the latest run that this node saw is written down.

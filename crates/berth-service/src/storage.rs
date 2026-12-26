@@ -11,7 +11,7 @@ use berth_api::{
 };
 use berth_auth::{OwnerChain, Permit, Principal, Target};
 use berth_fleet_core::ImageFacts;
-use berth_spec::{CloudInitSpec, ImageRef};
+use berth_spec::{CloudInitSpec, GuestIdentity, ImageRef};
 use berth_store::{StoreError, Tx};
 use berth_types::{
     Arch, GiB, GuestMetadata, ImageFormat, Name, NodeId, Sha256, UniqueName, VmId, VolumeId,
@@ -63,6 +63,9 @@ pub struct KeptVolume {
     pub base: Option<VolumeBase>,
     /// Who answers for the VM answers for the volume.
     pub chain: OwnerChain,
+    /// What a system on the disk knows of the VM, as in [`StorageService::remember`]. Absent if the VM
+    /// never ran.
+    pub identity: Option<GuestIdentity>,
 }
 
 /// Images, volumes and storage pools of this node. Lists return everything, and the caller
@@ -138,6 +141,17 @@ pub trait StorageService: Send + Sync {
     async fn volume_base(&self, _volume: VolumeId) -> Result<Option<VolumeBase>, Problem> {
         Ok(None)
     }
+
+    /// Notes what the system on the volume knows of the VM that it ran in last, for the next one that
+    /// boots from it. Nothing happens if there is no such volume.
+    fn remember(
+        &self,
+        tx: &mut Tx<'_>,
+        volume: VolumeId,
+        identity: GuestIdentity,
+    ) -> Result<(), StoreError>;
+    /// What [`Self::remember`] noted last.
+    async fn remembered(&self, volume: VolumeId) -> Result<Option<GuestIdentity>, Problem>;
 
     async fn pool_target(&self, pool: &Name) -> Result<Target, Problem>;
     async fn pools(&self, principal: &Principal) -> Result<Vec<StoragePool>, Problem>;

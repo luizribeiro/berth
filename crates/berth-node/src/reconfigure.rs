@@ -309,6 +309,19 @@ impl Node {
         if let Some(lock) = old.lock.as_ref().filter(|_| redefined) {
             return Err(locked(lock, self.deps.clock.now()));
         }
+        let system = |row: &VmRow| Some(row.definition.system()?.volume);
+        let next_system = system(&row);
+        // If an earlier berthd did not note it, only the old definition tells.
+        row.ran = old.has_run();
+        if let Some(ran) = &mut row.ran
+            && let Some(before) = system(old).filter(|before| ran.system == Some(*before))
+            && next_system != Some(before)
+        {
+            // It is no less true if the change fails.
+            self.remember(before, ran, false).await?;
+            // Others may run it before it comes back.
+            ran.system = None;
+        }
 
         // A definition that this host cannot run reaches it with the next start that works.
         let runs_here = self.keeps_hardware(&row, &row.definition);
@@ -495,6 +508,7 @@ impl Node {
         let volumes = volumes.await?;
         let pins = old.pins.clone();
         let mut next = self.define(completed, Some(&old), running.as_ref(), pins, &volumes)?;
+        self.keep_cards(Some(row), &mut next).await?;
         let grown = self.over_limit(Some(&old), &next, levels).await?;
         if !grown.is_empty() {
             return Err(Problem::unprocessable(grown));
