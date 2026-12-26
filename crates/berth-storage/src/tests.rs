@@ -13,7 +13,7 @@ use std::{
 };
 
 use async_trait::async_trait;
-use berth_api::{Problem, ProblemCode, PutRequest, Vm};
+use berth_api::{ImageSettings, Problem, ProblemCode, PutRequest, Vm};
 use berth_auth::{
     AccessRequest, AuthContext, GuestExposure, NodeFacts, Nodes, Permit, Policy, PolicyKind,
     PolicyObject, PolicySpec, Principal, Privilege, PrivilegeSet, ProjectSpec, ScopePath,
@@ -65,6 +65,7 @@ struct TestWorld {
     vms: Arc<Mutex<Vec<Vm>>>,
     rights: Arc<Mutex<Vec<(Privilege, ScopePath)>>>,
     policy: Arc<Mutex<Policy>>,
+    settings: Arc<Mutex<ImageSettings>>,
     peer: Arc<Mutex<Option<Peer>>>,
 }
 
@@ -134,6 +135,10 @@ impl World for TestWorld {
 
     fn policy(&self) -> Result<Arc<Policy>, Problem> {
         Ok(Arc::new(lock(&self.policy).clone()))
+    }
+
+    fn settings(&self) -> Result<ImageSettings, Problem> {
+        Ok(lock(&self.settings).clone())
     }
 
     async fn policy_about(&self, _project: &Name) -> Result<Arc<Policy>, Problem> {

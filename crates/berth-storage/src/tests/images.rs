@@ -579,7 +579,10 @@ async fn content_without_a_name_is_removed_when_nothing_needs_it() {
         .unwrap();
     // The last try counts as a use.
     assert_eq!(sweep_after(1).await, 4);
-    assert_eq!(sweep_after(2).await, 2);
+    lock(&node.world.settings).keep_unused_hours = Some(49);
+    assert_eq!(sweep_after(3).await, 4);
+    lock(&node.world.settings).keep_unused_hours = Some(48);
+    assert_eq!(sweep_after(3).await, 2);
     node.ensure("debian", &new).await.unwrap();
 }
 
@@ -819,6 +822,78 @@ async fn private_addresses_are_for_who_configures_storage() {
         node.put(1, image, spec(Some(url), &content)).await.unwrap();
         assert_eq!(node.settled(image).await, ImageState::Ready, "{image}");
     }
+}
+
+#[tokio::test]
+async fn a_node_can_name_hosts_near_it_for_everybody() {
+    let node = Fixture::new().await;
+    let content = qcow2(1);
+    let url = node.server.serve("debian", &content);
+    let by_name = url.replace("127.0.0.1", "localhost");
+    let name_hosts = |hosts: &[&str]| {
+        let hosts = hosts.iter().map(|&host| host.to_owned());
+        lock(&node.world.settings).private_hosts = hosts.collect();
+    };
+    for (image, url, host) in [
+        ("by-address", url.clone(), "127.0.0.1"),
+        ("by-name", by_name, "localhost"),
+    ] {
+        // Neither by another name of the same host.
+        name_hosts(if host == "localhost" {
+            &["127.0.0.1"]
+        } else {
+            &["localhost"]
+        });
+        let image_spec = spec(Some(url), &content);
+        node.put(1, image, image_spec.clone()).await.unwrap();
+        let ImageState::Failed { reason } = node.settled(image).await else {
+            panic!("{image} was downloaded");
+        };
+        assert!(reason.contains("images.privateHosts"), "{reason}");
+        name_hosts(&[host]);
+        node.ensure(image, &content).await.unwrap();
+        node.delete(image).await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn a_host_near_the_node_leads_to_no_other() {
+    let node = Fixture::new().await;
+    let content = qcow2(1);
+    let target = node.server.serve("debian", &content);
+    let redirects = [
+        ("localhost", "127.0.0.1"),
+        ("localhost", "0x7f.1"),
+        ("localhost", "[::ffff:127.0.0.1]"),
+        ("localhost", "localhost@127.0.0.1"),
+        ("127.0.0.1", "localhost"),
+    ];
+    for (n, (allowed, other)) in redirects.into_iter().enumerate() {
+        lock(&node.world.settings).private_hosts = [allowed.to_owned()].into();
+        let to = target.replace("127.0.0.1", other);
+        let moved = node.server.redirect(&format!("moved{n}"), &to);
+        let url = moved.replace("127.0.0.1", allowed);
+        node.put(1, "debian", spec(Some(url), &content))
+            .await
+            .unwrap();
+        let ImageState::Failed { reason } = node.settled("debian").await else {
+            panic!("{to} was downloaded");
+        };
+        assert!(reason.contains("images.privateHosts"), "{to}: {reason}");
+        assert_eq!(node.server.requests(), n + 1, "only the redirects");
+        node.delete("debian").await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn a_node_says_how_large_an_image_may_be() {
+    let node = Fixture::new().await;
+    lock(&node.world.settings).max_size_gib = Some(GiB(0));
+    let refused = node.import("debian", &qcow2(1)).await.unwrap_err();
+    assert_eq!(refused.code, ProblemCode::TooLarge);
+    assert!(refused.detail.contains("0 GiB on this node"), "{refused}");
+    lock(&node.world.settings).max_size_gib = Some(GiB(1));
+    node.import("debian", &qcow2(1)).await.unwrap();
 }
 
 #[tokio::test]

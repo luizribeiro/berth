@@ -178,7 +178,8 @@ impl Storage {
         let _slot = self.downloading.acquire().await;
         let pool = self.known_pool(&row.spec.storage).await?;
         let mut staged = self.stage(&pool, transfer).await?;
-        fetcher.download(url, reach, &mut staged).await?;
+        let hosts = self.world.settings()?.private_hosts;
+        (fetcher.download(url, reach, &hosts, &mut staged)).await?;
         Ok((staged, pool))
     }
 

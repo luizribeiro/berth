@@ -1,6 +1,7 @@
 //! Downloads for users, who must not reach through berthd what they cannot reach themselves.
 
 use std::{
+    collections::BTreeSet,
     error::Error,
     fmt, io,
     net::{IpAddr, SocketAddr},
@@ -128,13 +129,15 @@ impl Fetcher {
         })
     }
 
+    /// `hosts` may be anywhere, however far the caller gets.
     pub async fn download(
         &self,
         url: &str,
         reach: Reach,
+        hosts: &BTreeSet<String>,
         into: &mut Staged,
     ) -> Result<(), Problem> {
-        let mut response = self.open(url, reach).await?;
+        let mut response = self.open(url, reach, hosts).await?;
         if let Some(length) = response.content_length() {
             into.expect(length)?;
         }
@@ -145,9 +148,19 @@ impl Fetcher {
     }
 
     /// Follows redirects itself, because each one has to be as acceptable as the first URL.
-    async fn open(&self, url: &str, reach: Reach) -> Result<Response, Problem> {
+    async fn open(
+        &self,
+        url: &str,
+        reach: Reach,
+        hosts: &BTreeSet<String>,
+    ) -> Result<Response, Problem> {
         let mut url = check(url)?;
         for _ in 0..=MAX_REDIRECTS {
+            let reach = if host(&url).is_some_and(|host| hosts.contains(host)) {
+                Reach::Anywhere
+            } else {
+                reach
+            };
             let client = match reach {
                 Reach::Public => &self.public,
                 Reach::Anywhere => &self.anywhere,
@@ -191,18 +204,20 @@ pub fn check(url: &str) -> Result<Url, Problem> {
         })
 }
 
-fn literal(url: &Url) -> Option<IpAddr> {
+fn host(url: &Url) -> Option<&str> {
     let host = url.host_str()?;
-    let host = host
-        .strip_prefix('[')
-        .and_then(|host| host.strip_suffix(']'))
-        .unwrap_or(host);
-    host.parse().ok()
+    let address = (host.strip_prefix('[')).and_then(|host| host.strip_suffix(']'));
+    Some(address.unwrap_or(host))
+}
+
+fn literal(url: &Url) -> Option<IpAddr> {
+    host(url)?.parse().ok()
 }
 
 fn private() -> Problem {
     let detail = "the image is not at a public address; only who may change the node's storage \
-                  pools may download from its own networks";
+                  pools may download from its own networks, unless the settings of the node name the \
+                  host in images.privateHosts";
     Problem::new(ProblemCode::Forbidden, detail)
 }
 
@@ -255,6 +270,14 @@ mod tests {
         // Other spellings of an address are normalized.
         assert_eq!(address("https://0x7f.1/x").as_deref(), Some("127.0.0.1"));
         assert_eq!(address("https://example.net/"), None);
+        for (url, named) in [
+            ("https://Images.LAN:8443/x", "images.lan"),
+            // The Nix sandbox need not resolve a name with the final dot.
+            ("https://localhost./x", "localhost."),
+            ("https://[FD00::5]/x", "fd00::5"),
+        ] {
+            assert_eq!(host(&check(url).unwrap()), Some(named));
+        }
     }
 
     #[test]

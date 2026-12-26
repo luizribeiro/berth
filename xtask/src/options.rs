@@ -458,6 +458,7 @@ impl Writer<'_> {
             Type::Bool => "bool".into(),
             Type::Str => "str".into(),
             Type::Int { min: 0, max: None } => "ints.unsigned".into(),
+            Type::Int { min: 1, max: None } => "ints.positive".into(),
             Type::Int {
                 min,
                 max: Some(max),

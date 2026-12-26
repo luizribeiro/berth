@@ -1,7 +1,10 @@
 //! What the types of request bodies cannot express. Every handler calls [`Validate::validate`]
 //! before it does anything else.
 
-use std::collections::BTreeSet;
+use std::{
+    collections::BTreeSet,
+    net::{Ipv4Addr, Ipv6Addr},
+};
 
 use berth_auth::{
     AclSpec, DeviceSpec, FleetSettings, GUEST_GRANTABLE, GrantSpec, GroupSpec, ProjectSpec,
@@ -66,6 +69,29 @@ fn url(issues: &mut Issues, path: &str, url: &str, schemes: &[&str]) {
             let message = format!("must be a URL of {}", schemes.join(" or "));
             issues.add(path, code::INVALID, message);
         }
+    }
+}
+
+/// Only what a URL says after it was read, or nobody would notice that the name never matches.
+fn host(issues: &mut Issues, path: &str, host: &str) {
+    let is_v4 = || host.parse::<Ipv4Addr>().is_ok();
+    // Rust writes the last part of some of them with dots, and a URL never does.
+    let is_v6 =
+        || !host.contains('.') && (host.parse::<Ipv6Addr>()).is_ok_and(|ip| ip.to_string() == host);
+    // Whatever ends like this is a number for a URL, which writes `10.5` as `10.0.0.5`.
+    let last = host.trim_end_matches('.').rsplit('.').next();
+    let last = last.unwrap_or_default();
+    let is_number = last.bytes().all(|b| b.is_ascii_digit())
+        || (last.strip_prefix("0x"))
+            .is_some_and(|digits| digits.bytes().all(|b| b.is_ascii_hexdigit()));
+    let is_name = !is_number
+        && host.len() <= 253
+        && host
+            .bytes()
+            .all(|b| matches!(b, b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_'));
+    if !is_name && !is_v4() && !is_v6() {
+        let message = "must be a host as in a URL, in lower case and without a port or brackets";
+        issues.add(path, code::INVALID, message);
     }
 }
 
@@ -178,6 +204,16 @@ validate! {
                 let message = format!("must be at least {first}, the first one");
                 issues.add("forwardPorts.last", code::OUT_OF_RANGE, message);
             }
+        }
+        if settings.images.max_size_gib == Some(GiB(0)) {
+            issues.add("images.maxSizeGib", code::OUT_OF_RANGE, "must be at least 1");
+        }
+        // A new VM needs an image for a moment before anything shows that it does.
+        if settings.images.keep_unused_hours == Some(0) {
+            issues.add("images.keepUnusedHours", code::OUT_OF_RANGE, "must be at least 1");
+        }
+        for (index, name) in settings.images.private_hosts.iter().enumerate() {
+            host(issues, &format!("images.privateHosts.{index}"), name);
         }
         if let Some(relay) = &settings.relay {
             url(issues, "relay.url", &relay.url, RELAY);
@@ -469,6 +505,35 @@ mod tests {
         }
         let most = json!({ "memoryOvercommit": 2, "hostReserveMib": 128 });
         assert_eq!(problems::<NodeSettings>(settings(most)), NONE);
+    }
+
+    #[test]
+    fn a_host_is_named_as_a_url_names_it() {
+        let settings = |host: &str| json!({ "images": { "privateHosts": [host] } });
+        for host in ["images.lan", "nas", "0x.lan", "10.0.0.5", "fd00::5"] {
+            assert_eq!(problems::<NodeSettings>(settings(host)), NONE, "{host}");
+        }
+        for host in [
+            "",
+            "Images.lan",
+            "images.lan:8443",
+            "[fd00::5]",
+            "FD00::5",
+            "https://x",
+            "*.lan",
+            "10.5",
+            "10.0.0.05",
+            "0x0a000005",
+            "::ffff:10.0.0.5",
+        ] {
+            let found = problems::<NodeSettings>(settings(host));
+            assert_eq!(found, ["images.privateHosts.0 invalid"], "{host}");
+        }
+        for field in ["maxSizeGib", "keepUnusedHours"] {
+            let none = json!({ "images": { field: 0 } });
+            let expected = [format!("images.{field} out_of_range")];
+            assert_eq!(problems::<NodeSettings>(none), expected);
+        }
     }
 
     #[test]

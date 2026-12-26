@@ -9,7 +9,8 @@ use berth_auth::lenient;
 use berth_caps::{CpuLabel, Offer};
 use berth_fleet_core::{Capacity, Machine};
 use berth_types::{
-    Arch, GiB, MiB, Name, NodeId, Overcommit, Reach, SettingLimits, Sha256, UnixMillis, VmDefaults,
+    Arch, GiB, MiB, Millis, Name, NodeId, Overcommit, Reach, SettingLimits, Sha256, UnixMillis,
+    VmDefaults,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -175,6 +176,7 @@ pub struct NodeSettings {
     /// keeps a port that it has.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub forward_ports: Option<PortRange>,
+    pub images: ImageSettings,
     /// For new VMs on this node, before those of the fleet and after those of the project.
     #[serde(skip_serializing_if = "VmDefaults::is_empty")]
     pub defaults: VmDefaults,
@@ -188,8 +190,41 @@ impl Default for NodeSettings {
             guest_api: true,
             shutdown_timeout_seconds: None,
             forward_ports: None,
+            images: ImageSettings::default(),
             defaults: VmDefaults::default(),
         }
+    }
+}
+
+/// How the node treats images.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields, default)]
+pub struct ImageSettings {
+    /// The most that an image may take on disk here, in GiB. 64 when absent. An image that is here
+    /// already stays.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 1))]
+    pub max_size_gib: Option<GiB>,
+    /// How long the content of an image stays after its last use once it has no name any more, at
+    /// least 1 and 24 when absent. The node looks once an hour.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 1))]
+    pub keep_unused_hours: Option<u32>,
+    /// Hosts in the networks of this node that it loads images from, whoever adds the image. From
+    /// others, only somebody with `storage.modify` can load them. Each is a name or an address as it
+    /// stands in the URL, without a port. Whoever may add images can make the node ask these hosts for
+    /// any path on any port, so name none that does something when it is asked.
+    pub private_hosts: BTreeSet<String>,
+}
+
+impl ImageSettings {
+    pub fn max_size(&self) -> GiB {
+        self.max_size_gib.unwrap_or(GiB(64))
+    }
+
+    pub fn keep_unused(&self) -> Millis {
+        let hours = self.keep_unused_hours.unwrap_or(24);
+        Millis(u64::from(hours) * 3_600_000)
     }
 }
 

@@ -1,8 +1,8 @@
 use std::{path::PathBuf, time::Duration};
 
 use berth_api::{
-    CapacityOverride, ListQuery, NoBody, NoPath, Node, NodePath, NodeSettings, NodeSpec,
-    NodeStatus, PortRange, ProjectQuery, PutRequest, ops,
+    CapacityOverride, ImageSettings, ListQuery, NoBody, NoPath, Node, NodePath, NodeSettings,
+    NodeSpec, NodeStatus, PortRange, ProjectQuery, PutRequest, ops,
 };
 use berth_auth::NodeRef;
 use berth_caps::{Cap, CommonCpu, CpuLabel, Limits};
@@ -79,6 +79,46 @@ impl CapacityOptions {
     }
 }
 
+#[derive(Clone, Debug, Default, PartialEq, clap::Args)]
+#[command(next_help_heading = "Images of the node, or `none` for what berth does by itself")]
+pub struct ImageOptions {
+    /// Take no image that is larger on disk than this, such as 128G. 64G if nobody says it.
+    #[arg(long, value_name = "SIZE", value_parser = parse::or_none(parse::disk))]
+    image_max_size: Option<Maybe<GiB>>,
+    /// Keep an image that has no name any more for this long after its last use, such as 48h. 24h if
+    /// nobody says it.
+    #[arg(long, value_name = "TIME", value_parser = parse::or_none(hours))]
+    keep_unused_images: Option<Maybe<u32>>,
+    /// Let everybody who may add images load them from this host in the networks of the node, such as
+    /// images.lan. They can make the node ask that host on any port for any path.
+    #[arg(long, value_name = "HOST")]
+    private_image_host: Vec<String>,
+    /// Take back a host.
+    #[arg(long, value_name = "HOST")]
+    no_private_image_host: Vec<String>,
+}
+
+fn hours(text: &str) -> Result<u32, String> {
+    let seconds = parse::duration(text)?.as_secs();
+    let hours = (seconds % 3600 == 0).then_some(seconds / 3600);
+    let hours = hours.and_then(|hours| u32::try_from(hours).ok());
+    hours.ok_or_else(|| "expected whole hours, such as 48h or 7d".to_owned())
+}
+
+impl ImageOptions {
+    fn change(self, images: &mut ImageSettings) {
+        if let Some(Maybe(most)) = self.image_max_size {
+            images.max_size_gib = most;
+        }
+        if let Some(Maybe(hours)) = self.keep_unused_images {
+            images.keep_unused_hours = hours;
+        }
+        let hosts = &mut images.private_hosts;
+        hosts.extend(self.private_image_host);
+        hosts.retain(|host| !self.no_private_image_host.contains(host));
+    }
+}
+
 #[derive(Debug, clap::Subcommand)]
 pub enum Command {
     /// List the nodes of the fleet.
@@ -123,6 +163,8 @@ pub enum Command {
         /// 30000-32767. A VM keeps a port that it has.
         #[arg(long, value_name = "FIRST-LAST", value_parser = parse::or_none(parse::number::<PortRange>))]
         forward_ports: Option<Maybe<PortRange>>,
+        #[command(flatten)]
+        images: ImageOptions,
         #[command(flatten)]
         defaults: DefaultOptions,
         /// All of the settings from a JSON file, such as a relay for this node to run, or `-`.
@@ -368,6 +410,7 @@ pub async fn run(app: &App, command: Command) -> anyhow::Result<()> {
             guest_api,
             shutdown_timeout,
             forward_ports,
+            images,
             defaults,
             file,
             write,
@@ -376,6 +419,7 @@ pub async fn run(app: &App, command: Command) -> anyhow::Result<()> {
             let shutdown: Option<u32> = shutdown.transpose()?;
             let has_change = is_given(&(guest_api, shutdown, forward_ports))
                 || is_given(&capacity)
+                || is_given(&images)
                 || is_given(&defaults);
             let edit = has_change.then_some(|spec: &mut NodeSettings| {
                 capacity.change(&mut spec.capacity);
@@ -384,6 +428,7 @@ pub async fn run(app: &App, command: Command) -> anyhow::Result<()> {
                 if let Some(Maybe(ports)) = forward_ports {
                     spec.forward_ports = ports;
                 }
+                images.change(&mut spec.images);
                 defaults.change(&mut spec.defaults);
             });
             let whose = node.to_string();

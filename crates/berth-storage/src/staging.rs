@@ -11,14 +11,12 @@ use std::{
 };
 
 use berth_api::{ImageState, Problem, ProblemCode};
-use berth_types::{Name, Sha256};
+use berth_types::{GiB, Name, Sha256};
 use sha2::Digest as _;
 use tokio::{io::AsyncWriteExt, time::Instant};
 
 use crate::internal;
 
-/// The most that an image may take on disk.
-pub const MAX_IMAGE: u64 = 64 << 30;
 /// Room that stays free for the VMs of the node.
 const RESERVE: u64 = 1 << 30;
 const CHECK_SPACE_EVERY: u64 = 64 << 20;
@@ -58,6 +56,7 @@ pub struct Staged {
     hash: sha2::Sha256,
     transfer: Arc<Transfer>,
     size: u64,
+    most: GiB,
     space_checked_at: u64,
     began: Instant,
     /// When the pace was looked at last, and the size then.
@@ -65,7 +64,11 @@ pub struct Staged {
 }
 
 impl Staged {
-    pub async fn create(directory: PathBuf, transfer: Arc<Transfer>) -> Result<Self, Problem> {
+    pub async fn create(
+        directory: PathBuf,
+        transfer: Arc<Transfer>,
+        most: GiB,
+    ) -> Result<Self, Problem> {
         let name = format!("{PREFIX}{:016x}", rand::random::<u64>());
         let name: Name = name
             .parse()
@@ -81,6 +84,7 @@ impl Staged {
             hash: sha2::Sha256::new(),
             transfer,
             size: 0,
+            most,
             space_checked_at: 0,
             began: now,
             paced: (now, 0),
@@ -105,11 +109,17 @@ impl Staged {
         Ok(())
     }
 
+    fn check_size(&self, size: u64) -> Result<(), Problem> {
+        if size > self.most.0.saturating_mul(1 << 30) {
+            let detail = format!("an image may take {} GiB on this node", self.most);
+            return Err(Problem::new(ProblemCode::TooLarge, detail));
+        }
+        Ok(())
+    }
+
     /// Fails early if the content cannot fit.
     pub fn expect(&self, size: u64) -> Result<(), Problem> {
-        if size > MAX_IMAGE {
-            return Err(too_large());
-        }
+        self.check_size(size)?;
         self.check_space(size)
     }
 
@@ -128,9 +138,7 @@ impl Staged {
 
     pub async fn write(&mut self, bytes: &[u8]) -> Result<(), Problem> {
         self.size = self.size.saturating_add(bytes.len() as u64);
-        if self.size > MAX_IMAGE {
-            return Err(too_large());
-        }
+        self.check_size(self.size)?;
         self.check_pace()?;
         if self.size - self.space_checked_at >= CHECK_SPACE_EVERY {
             self.space_checked_at = self.size;
@@ -181,11 +189,6 @@ pub fn clean(directory: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-fn too_large() -> Problem {
-    let detail = format!("an image may have {} GiB", MAX_IMAGE >> 30);
-    Problem::new(ProblemCode::TooLarge, detail)
-}
-
 fn unwritable(error: std::io::Error) -> Problem {
     use std::io::ErrorKind::{QuotaExceeded, StorageFull};
     let code = match error.kind() {
@@ -201,7 +204,7 @@ mod tests {
 
     async fn staged(directory: &Path) -> Staged {
         let transfer = Arc::default();
-        Staged::create(directory.to_owned(), transfer)
+        Staged::create(directory.to_owned(), transfer, GiB(1))
             .await
             .unwrap()
     }
@@ -260,7 +263,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let image = staged(directory.path()).await;
         let code = |size| image.expect(size).unwrap_err().code;
-        assert_eq!(code(MAX_IMAGE + 1), ProblemCode::TooLarge);
+        assert_eq!(code((1 << 30) + 1), ProblemCode::TooLarge);
         assert_eq!(
             image.check_space(u64::MAX).unwrap_err().code,
             ProblemCode::NoCapacity

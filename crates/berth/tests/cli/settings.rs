@@ -95,6 +95,22 @@ async fn an_option_changes_one_limit_and_keeps_the_others() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_node_is_told_how_to_treat_images() {
+    let node = Node::start(everything);
+    let line = "node settings attic --image-max-size 128G --keep-unused-images 7d \
+                --private-image-host images.lan --private-image-host 10.0.0.5 \
+                --no-private-image-host 10.0.0.5";
+    let spec = written(&node, "node.settings.put", line).await;
+    let expected = json!({
+        "maxSizeGib": 128, "keepUnusedHours": 168, "privateHosts": ["images.lan"],
+    });
+    assert_eq!(spec["images"], expected);
+    let line = ["node", "settings", "attic", "--keep-unused-images", "90m"];
+    let told = node.fails(&line, 2).await;
+    assert!(told.contains("whole hours"), "{told}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn what_a_node_offers_can_be_said_and_left_to_berth_again() {
     let node = Node::start(everything);
     let line = "node settings attic --vcpus 6 --memory 8G --memory-overcommit 1.5 \
@@ -132,6 +148,7 @@ async fn what_a_node_offers_can_be_said_and_left_to_berth_again() {
         json!({ "first": 40000, "last": 40999 })
     );
     assert_eq!(spec["capacity"]["vcpus"], json!(null));
+    assert_eq!(spec["images"], json!({ "privateHosts": [] }));
     assert_eq!(spec["capacity"]["disk"], 7);
 }
 

@@ -32,10 +32,9 @@ use crate::{
 };
 
 const READ_BUFFER: usize = 256 << 10;
-/// How long content without a name stays, in case another VM asks for it.
-const KEEP_UNNAMED: u64 = 24 * 3_600_000;
-/// Not every use has to be written down.
-const NOTE_USE_EVERY: u64 = 3_600_000;
+/// Not every use has to be written down. This is much less than the shortest time that a node can keep
+/// an image for, because a VM that is being made has it for some minutes before it holds it.
+const NOTE_USE_EVERY: u64 = 10 * 60_000;
 
 /// What a name means.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -415,7 +414,8 @@ impl Storage {
     }
 
     pub async fn stage(&self, pool: &PoolId, transfer: Arc<Transfer>) -> Result<Staged, Problem> {
-        Staged::create(self.deps.host.paths().staging(pool), transfer).await
+        let most = self.world.settings()?.max_size();
+        Staged::create(self.deps.host.paths().staging(pool), transfer, most).await
     }
 
     /// Verifies staged content and adds it, unless it is here already. The caller has the turn for
@@ -614,7 +614,8 @@ impl Storage {
             return Ok(());
         };
         let idle = self.now().0.saturating_sub(content.last_used.0);
-        if idle < KEEP_UNNAMED || !self.names_of(digest).await?.is_empty() {
+        if idle < self.world.settings()?.keep_unused().0 || !self.names_of(digest).await?.is_empty()
+        {
             return Ok(());
         }
         match self.remove_content(digest).await {
