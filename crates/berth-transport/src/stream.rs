@@ -24,7 +24,7 @@ use tokio_tungstenite::{
     },
 };
 
-use crate::{BoxIo, http::send};
+use crate::{BoxIo, http::exchange};
 
 /// The most data one message can carry besides its channel byte.
 pub const MAX_DATA: usize = MAX_MESSAGE - 1;
@@ -225,7 +225,7 @@ where
     headers.insert(SEC_WEBSOCKET_VERSION, VERSION);
     let key_value = HeaderValue::from_str(&key).map_err(|_| UpgradeError::Handshake("the key"))?;
     headers.insert(SEC_WEBSOCKET_KEY, key_value);
-    let reply = send(io, request).await?;
+    let reply = exchange(io, request).await?;
     if reply.status() != StatusCode::SWITCHING_PROTOCOLS {
         return Ok(UpgradeReply::Refused(reply));
     }
@@ -292,7 +292,7 @@ mod tests {
 
     use super::*;
     use crate::{
-        Dialer, MemoryTransport, ServerLimits, serve,
+        Dialer, MemoryTransport, ServerLimits, send, serve,
         testing::{addr, node},
     };
 

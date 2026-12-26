@@ -2,6 +2,7 @@
 
 use std::{
     error::Error,
+    io,
     pin::{Pin, pin},
     task::{Context, Poll, ready},
     time::Duration,
@@ -17,7 +18,10 @@ use hyper::{
 };
 use hyper_util::rt::{TokioIo, TokioTimer};
 use sha2::Digest as _;
-use tokio::task::JoinSet;
+use tokio::{
+    io::{AsyncRead, AsyncWrite, ReadBuf},
+    task::JoinSet,
+};
 use tokio_util::sync::CancellationToken;
 
 use crate::{BoxIo, Incoming, Listener};
@@ -27,8 +31,71 @@ type BoxError = Box<dyn Error + Send + Sync>;
 /// The most a request or status line and its headers may take together.
 pub const MAX_HEAD: usize = 64 << 10;
 
+/// The stream of a request whose answer may come before all of it was sent. The server hangs up
+/// after that, so no more can be written, and only reading tells whether there is an answer.
+struct ReadsOn {
+    io: BoxIo,
+    hung_up: bool,
+}
+
+impl AsyncRead for ReadsOn {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buffer: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.io).poll_read(cx, buffer)
+    }
+}
+
+impl AsyncWrite for ReadsOn {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        data: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        if !self.hung_up {
+            let written = ready!(Pin::new(&mut self.io).poll_write(cx, data));
+            if written.is_ok() {
+                return Poll::Ready(written);
+            }
+            self.hung_up = true;
+        }
+        // Whoever waits for the answer is woken by it, or by the end of the stream.
+        Poll::Pending
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        if self.hung_up {
+            return Poll::Pending;
+        }
+        Pin::new(&mut self.io).poll_flush(cx)
+    }
+
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.io).poll_shutdown(cx)
+    }
+}
+
 /// Sends one request over a stream of its own. Dropping the reply or its body ends the stream.
+///
+/// A server that refuses a request need not read all of it. The reply says so then, although the
+/// rest could not be sent.
 pub async fn send<B>(io: BoxIo, request: Request<B>) -> hyper::Result<Response<ReceivedBody>>
+where
+    B: Body + Send + 'static,
+    B::Data: Send,
+    B::Error: Into<BoxError>,
+{
+    let hung_up = false;
+    exchange(Box::new(ReadsOn { io, hung_up }), request).await
+}
+
+/// Like [`send`], for a request without a body. The stream may be used for something else later.
+pub(crate) async fn exchange<B>(
+    io: BoxIo,
+    request: Request<B>,
+) -> hyper::Result<Response<ReceivedBody>>
 where
     B: Body + Send + 'static,
     B::Data: Send,
@@ -210,8 +277,9 @@ mod tests {
 
     use http_body_util::{BodyExt, Empty, Full, StreamBody};
     use tokio::{
-        io::{AsyncReadExt, AsyncWriteExt},
+        io::{AsyncReadExt, AsyncWriteExt, duplex, join},
         sync::{Notify, oneshot},
+        task::yield_now,
         time::timeout,
     };
 
@@ -258,6 +326,35 @@ mod tests {
         assert_eq!(reply.headers()["peer"], "Memory");
         let body = reply.into_body().collect().await.unwrap().to_bytes();
         assert_eq!(body, "hello");
+    }
+
+    #[tokio::test]
+    async fn an_answer_counts_also_if_the_server_did_not_wait_for_the_request() {
+        const REFUSED: &[u8] = b"HTTP/1.1 403 Forbidden\r\ncontent-length: 2\r\n\r\nno";
+        for answer in [REFUSED, b""] {
+            let (reader, mut answers) = duplex(256);
+            let (writer, mut requests) = duplex(256);
+            let server = async move {
+                requests.read_exact(&mut [0; 256]).await.unwrap();
+                drop(requests);
+                // The client finds out that it cannot write before there is something to read.
+                yield_now().await;
+                answers.write_all(answer).await.unwrap();
+            };
+            let body = Full::new(Bytes::from(vec![0; 1 << 20]));
+            let request = Request::post("/").header("host", "berth");
+            let client = Box::new(join(reader, writer));
+            let request = send(client, request.body(body).unwrap());
+            let reply = async { tokio::join!(server, request).1 };
+            let reply = timeout(SOON, reply).await.unwrap();
+            if answer.is_empty() {
+                assert!(reply.unwrap_err().is_incomplete_message());
+                continue;
+            }
+            let reply = reply.unwrap();
+            assert_eq!(reply.status(), 403);
+            assert_eq!(reply.into_body().collect().await.unwrap().to_bytes(), "no");
+        }
     }
 
     #[tokio::test]
