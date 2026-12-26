@@ -1,8 +1,8 @@
 use std::{path::PathBuf, time::Duration};
 
 use berth_api::{
-    ListQuery, MAX_JSON_BODY, NoBody, NoPath, NoQuery, Node, NodePath, NodeSettings, NodeSpec,
-    NodeStatus, ProjectQuery, PutRequest, ops,
+    ListQuery, NoBody, NoPath, Node, NodePath, NodeSettings, NodeSpec, NodeStatus, ProjectQuery,
+    PutRequest, ops,
 };
 use berth_auth::NodeRef;
 use berth_caps::{Cap, CommonCpu, CpuLabel, Limits};
@@ -12,9 +12,11 @@ use crate::{
     app::App,
     exit::not_found,
     keys::AuthorityOption,
-    object::{self, DeleteOptions, Kind, SpecFile, Write},
+    object::{DeleteOptions, Kind, SpecFile, Write},
     output::{self, Format, Row},
-    parse, system,
+    parse,
+    settings::{DefaultOptions, Settings, is_given},
+    system,
 };
 
 type Nodes = Kind<NodePath, ProjectQuery, NodeSpec, NodeStatus, PutRequest<NodeSpec>>;
@@ -25,6 +27,12 @@ const NODES: Nodes = Kind {
     get: ops::NODE_GET,
     put: ops::NODE_PUT,
     delete: ops::NODE_DELETE,
+};
+
+const SETTINGS: Settings<NodePath, NodeSettings> = Settings {
+    kind: "settings of node",
+    get: ops::NODE_SETTINGS_GET,
+    put: ops::NODE_SETTINGS_PUT,
 };
 
 #[derive(Debug, clap::Subcommand)]
@@ -74,6 +82,8 @@ pub enum Command {
         /// 25m.
         #[arg(long, value_parser = parse::duration)]
         shutdown_timeout: Option<Duration>,
+        #[command(flatten)]
+        defaults: DefaultOptions,
         /// All of the settings from a JSON file, such as a relay for this node to run, or `-`.
         #[arg(long, short)]
         file: Option<PathBuf>,
@@ -290,37 +300,25 @@ pub async fn run(app: &App, command: Command) -> anyhow::Result<()> {
             disk,
             guest_api,
             shutdown_timeout,
+            defaults,
             file,
             write,
         } => {
-            let client = app.client().await?;
-            let path = NodePath { node: node.clone() };
-            let current = client.call(&ops::NODE_SETTINGS_GET, path, NoQuery {}, NoBody);
-            let current = current.await?;
-            let file: Option<NodeSettings> = file
-                .map(|file| parse::json_file(&file, MAX_JSON_BODY as u64))
-                .transpose()?;
-            let mut spec = file.unwrap_or_else(|| current.spec.clone());
-            spec.capacity.vcpus = vcpus.or(spec.capacity.vcpus);
-            spec.capacity.memory = memory.or(spec.capacity.memory);
-            spec.capacity.disk = disk.or(spec.capacity.disk);
-            spec.guest_api = guest_api.unwrap_or(spec.guest_api);
-            if let Some(limit) = shutdown_timeout {
-                spec.shutdown_timeout_seconds = Some(limit.as_secs().try_into()?);
-            }
-            let labels = write.relabel(Some(&current));
-            let same = spec == current.spec && labels == current.metadata.labels;
-            if same && !write.adopt {
-                return output::object(&current, app.format());
-            }
-            let client = client.replacing(&current.metadata)?;
-            let body = PutRequest { labels, spec };
-            let path = NodePath { node: node.clone() };
-            let query = write.query(None);
-            let applied = client.call(&ops::NODE_SETTINGS_PUT, path, query, body);
-            let (kind, node) = ("settings of node", node.to_string());
-            let applied = applied.await?;
-            object::report(app, kind, &node, Some(&current), &applied, &write)
+            let shutdown = shutdown_timeout.map(|limit| limit.as_secs().try_into());
+            let shutdown: Option<u32> = shutdown.transpose()?;
+            let options = (vcpus, memory, disk, guest_api, shutdown);
+            let has_change = is_given(&options) || is_given(&defaults);
+            let edit = has_change.then_some(|spec: &mut NodeSettings| {
+                spec.capacity.vcpus = vcpus.or(spec.capacity.vcpus);
+                spec.capacity.memory = memory.or(spec.capacity.memory);
+                spec.capacity.disk = disk.or(spec.capacity.disk);
+                spec.guest_api = guest_api.unwrap_or(spec.guest_api);
+                spec.shutdown_timeout_seconds = shutdown.or(spec.shutdown_timeout_seconds);
+                defaults.change(&mut spec.defaults);
+            });
+            let whose = node.to_string();
+            let change = SETTINGS.change(app, NodePath { node }, &whose, file, &write, edit);
+            change.await
         }
         Command::Update {
             node,

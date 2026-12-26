@@ -97,6 +97,11 @@ impl Write {
         }
     }
 
+    /// Whether these options alone change something.
+    pub fn is_change(&self) -> bool {
+        self.adopt || !self.labels.label.is_empty() || !self.unlabel.is_empty()
+    }
+
     /// The labels of an object after the change.
     pub fn relabel<S, T>(&self, current: Option<&Resource<S, T>>) -> Labels {
         let mut labels = current

@@ -16,6 +16,7 @@ mod object;
 mod output;
 mod parse;
 mod sandbox;
+mod settings;
 mod storage;
 mod system;
 mod terminal;
@@ -103,6 +104,10 @@ enum Command {
     /// Set up the fleet, and add or remove its members.
     #[command(subcommand)]
     Fleet(fleet::Command),
+    /// See what counts for the VMs of a project, and who says so. `berth fleet settings`,
+    /// `berth node settings` and `berth access project set` change it.
+    #[command(subcommand)]
+    Settings(settings::Command),
     /// Say who may do what.
     #[command(subcommand)]
     Access(access::Command),
@@ -187,6 +192,7 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
         Command::Storage(command) => storage::run(&app, command).await,
         Command::Node(command) => node::run(&app, command).await,
         Command::Fleet(command) => fleet::run(&app, command).await,
+        Command::Settings(command) => settings::run(&app, command).await,
         Command::Access(command) => access::run(&app, command).await,
         Command::Grant(command) => grant::run(&app, command).await,
         Command::Login(options) => login::login(&app, options).await,

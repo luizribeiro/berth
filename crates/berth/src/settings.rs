@@ -1,0 +1,292 @@
+//! Defaults and limits for more VMs than one: options that set them, and what counts in the end.
+
+use std::{path::PathBuf, time::Duration};
+
+use berth_api::{
+    Applied, MAX_JSON_BODY, NamePath, NoBody, NoPath, NoQuery, NoStatus, NodeSummary, Op,
+    PathParams, Payload, PutQuery, PutRequest, Resource, SettingInForce, SettingsInForce,
+    SettingsQuery, ops,
+};
+use berth_auth::{FleetSettings, NodeRef};
+use berth_types::{GiB, MiB, Name, SettingLimits, SettingOrigin, VmDefaults, time_text};
+use serde::{Serialize, de::DeserializeOwned};
+use serde_json::Value;
+
+use crate::{
+    app::App,
+    object::{self, Write},
+    output,
+    parse::{self, Maybe},
+};
+
+/// Whether somebody gave one of these options.
+pub fn is_given<T: Default + PartialEq>(options: &T) -> bool {
+    *options != T::default()
+}
+
+#[derive(Debug, clap::Subcommand)]
+pub enum Command {
+    /// Show what a new VM gets if you do not say it, what no VM may go beyond, and who set it.
+    Show {
+        #[arg(long, default_value_t = Name::default_project())]
+        project: Name,
+        /// Also what this node says for its own VMs.
+        #[arg(long)]
+        node: Option<NodeRef>,
+    },
+}
+
+/// What new VMs get if nobody says it for the VM.
+#[derive(Clone, Debug, Default, PartialEq, clap::Args)]
+#[command(next_help_heading = "Defaults for new VMs, or `none` to set none here")]
+pub struct DefaultOptions {
+    /// How long the guest may take to shut down before its power is pulled, such as 5m. At most 1h.
+    #[arg(long, value_name = "TIME", value_parser = parse::or_none(parse::duration))]
+    stop_timeout: Option<Maybe<Duration>>,
+}
+
+impl DefaultOptions {
+    pub fn change(&self, defaults: &mut VmDefaults) {
+        if let Some(Maybe(time)) = self.stop_timeout {
+            // More than fits is more than anybody may have, and refused for that.
+            let seconds = time.map(|time| u32::try_from(time.as_secs()).unwrap_or(u32::MAX));
+            defaults.stop.graceful_timeout_seconds = seconds;
+        }
+    }
+}
+
+/// What no VM may go beyond, administrators included.
+#[derive(Clone, Debug, Default, PartialEq, clap::Args)]
+#[command(next_help_heading = "Limits for every VM, or `none` to lift one")]
+pub struct LimitOptions {
+    /// Virtual CPUs of one VM.
+    #[arg(long, value_name = "COUNT", value_parser = parse::or_none(parse::count))]
+    vm_vcpus: Option<Maybe<u16>>,
+    /// Memory of one VM, such as 64G.
+    #[arg(long, value_name = "SIZE", value_parser = parse::or_none(parse::memory))]
+    vm_memory: Option<Maybe<MiB>>,
+    /// All disks of one VM together, such as 1T.
+    #[arg(long, value_name = "SIZE", value_parser = parse::or_none(parse::disk))]
+    vm_disk: Option<Maybe<GiB>>,
+    /// How long a VM may run or exist, such as 30d. Every new VM needs an end then.
+    #[arg(long, value_name = "TIME", value_parser = parse::or_none(parse::duration))]
+    max_ttl: Option<Maybe<Duration>>,
+}
+
+impl LimitOptions {
+    fn change(&self, limits: &mut SettingLimits) {
+        let vm = &mut limits.vm;
+        if let Some(Maybe(most)) = self.vm_vcpus {
+            vm.vcpus = most;
+        }
+        if let Some(Maybe(most)) = self.vm_memory {
+            vm.memory_mib = most;
+        }
+        if let Some(Maybe(most)) = self.vm_disk {
+            vm.disk_gib = most;
+        }
+        if let Some(Maybe(most)) = self.max_ttl {
+            vm.ttl_seconds = most.map(|most| most.as_secs());
+        }
+    }
+}
+
+/// Without options, the settings are shown.
+#[derive(Debug, clap::Args)]
+pub struct OfFleet {
+    #[command(flatten)]
+    defaults: DefaultOptions,
+    #[command(flatten)]
+    limits: LimitOptions,
+    /// Limit only the VMs of this project. The limits of the fleet hold as well.
+    #[arg(long, conflicts_with = "DefaultOptions")]
+    project: Option<Name>,
+    /// All of the settings from a JSON file, or from standard input for `-`. Other options win over
+    /// it.
+    #[arg(long, short)]
+    file: Option<PathBuf>,
+    #[command(flatten)]
+    write: Write,
+}
+
+/// Settings that always exist, so they are only shown and changed.
+pub struct Settings<P, S> {
+    /// Whose they are, before the name of it.
+    pub kind: &'static str,
+    pub get: Op<P, NoQuery, NoBody, Resource<S, NoStatus>>,
+    pub put: Op<P, PutQuery, PutRequest<S>, Applied<Resource<S, NoStatus>>>,
+}
+
+impl<P: PathParams + Clone, S> Settings<P, S>
+where
+    S: Clone + Serialize + DeserializeOwned,
+    Resource<S, NoStatus>: Payload + DeserializeOwned,
+    Applied<Resource<S, NoStatus>>: Payload + DeserializeOwned,
+    PutRequest<S>: Payload,
+{
+    /// Shows them if `edit` is `None` and nothing else says what to change.
+    ///
+    /// What is there already is written all the same: the node that answers can be behind the one
+    /// that decides, which refuses a change of settings that it does not have any more.
+    pub async fn change(
+        &self,
+        app: &App,
+        path: P,
+        whose: &str,
+        file: Option<PathBuf>,
+        write: &Write,
+        edit: Option<impl FnOnce(&mut S)>,
+    ) -> anyhow::Result<()> {
+        let client = app.client().await?;
+        let current = client.call(&self.get, path.clone(), NoQuery {}, NoBody);
+        let current = current.await?;
+        if edit.is_none() && file.is_none() && !write.is_change() {
+            return output::object(&current, app.format());
+        }
+        let file: Option<S> = file
+            .map(|file| parse::json_file(&file, MAX_JSON_BODY as u64))
+            .transpose()?;
+        let mut spec = file.unwrap_or_else(|| current.spec.clone());
+        if let Some(edit) = edit {
+            edit(&mut spec);
+        }
+        let labels = write.relabel(Some(&current));
+        let client = client.replacing(&current.metadata)?;
+        let body = PutRequest { labels, spec };
+        let applied = client
+            .call(&self.put, path, write.query(None), body)
+            .await?;
+        object::report(app, self.kind, whose, Some(&current), &applied, write)
+    }
+}
+
+const FLEET: Settings<NoPath, FleetSettings> = Settings {
+    kind: "settings of",
+    get: ops::FLEET_SETTINGS_GET,
+    put: ops::FLEET_SETTINGS_PUT,
+};
+
+pub async fn of_fleet(app: &App, options: OfFleet) -> anyhow::Result<()> {
+    let OfFleet {
+        defaults,
+        limits,
+        project,
+        file,
+        write,
+    } = options;
+    let has_change = is_given(&defaults) || is_given(&limits);
+    let mut limited = None;
+    let edit = has_change.then_some(|settings: &mut FleetSettings| {
+        defaults.change(&mut settings.defaults);
+        let Some(project) = project else {
+            return limits.change(&mut settings.limits);
+        };
+        let own = settings.project_limits.remove(&project);
+        let mut own = own.unwrap_or_default();
+        limits.change(&mut own);
+        if !own.is_empty() {
+            limited = Some(project.clone());
+            settings.project_limits.insert(project, own);
+        }
+    });
+    let change = FLEET.change(app, NoPath {}, "the fleet", file, &write, edit);
+    change.await?;
+    match limited {
+        Some(project) => warn_if_missing(app, project).await,
+        None => Ok(()),
+    }
+}
+
+/// Limits may come before their project, but a name that somebody mistyped looks the same.
+async fn warn_if_missing(app: &App, name: Name) -> anyhow::Result<()> {
+    let path = NamePath { name: name.clone() };
+    let client = app.client().await?;
+    let project = client.call(&ops::PROJECT_GET, path, NoQuery {}, NoBody);
+    // The limits are set, so nothing else that goes wrong here matters.
+    if let Ok(None) = object::optional(project.await) {
+        output::warn(format!(
+            "there is no project {name} yet; the limits hold once there is one"
+        ));
+    }
+    Ok(())
+}
+
+pub async fn run(app: &App, command: Command) -> anyhow::Result<()> {
+    let Command::Show { project, node } = command;
+    let client = app.client().await?;
+    let path = NamePath { name: project };
+    let query = SettingsQuery { node };
+    let settings = client.call(&ops::SETTINGS_SHOW, path, query, NoBody);
+    let settings = settings.await?;
+    if app.is_json() {
+        return output::json(&settings);
+    }
+    show(&settings)
+}
+
+fn show(shown: &SettingsInForce) -> anyhow::Result<()> {
+    const HEADER: &[&str] = &["SETTING", "DEFAULT", "FROM", "MANAGER", "AT MOST", "SAYS"];
+    let whose = |origin| whose(origin, &shown.project, shown.node.as_ref());
+    let who_limits = |origin| match origin {
+        // Whoever looks in the project finds no limits.
+        SettingOrigin::Project => format!("the fleet, for {}", whose(origin)),
+        _ => whose(origin),
+    };
+    let row = |setting: &SettingInForce| {
+        let value = |value: &Option<Value>| {
+            let value = value.as_ref().map(|value| with_unit(&setting.path, value));
+            value.unwrap_or_default()
+        };
+        let cut = if setting.cut_by.is_some() {
+            ", cut to the limit"
+        } else {
+            ""
+        };
+        let from = setting.from.map(|from| whose(from) + cut);
+        vec![
+            setting.path.clone(),
+            value(&setting.value),
+            from.unwrap_or_default(),
+            output::maybe(setting.managed_by.as_ref()),
+            value(&setting.limit),
+            setting.limit_from.map(who_limits).unwrap_or_default(),
+        ]
+    };
+    for unknown in &shown.unknown {
+        output::warn(format!(
+            "the node that answered is too old to understand {}, which {} says; if it is a limit, \
+             this node makes no VM here",
+            unknown.path,
+            whose(unknown.from)
+        ));
+    }
+    output::raw(output::table(HEADER, shown.settings.iter().map(row)).as_bytes())
+}
+
+fn whose(origin: SettingOrigin, project: &Name, node: Option<&NodeSummary>) -> String {
+    match (origin, node) {
+        (SettingOrigin::Project, _) => format!("project {project}"),
+        (SettingOrigin::Node, Some(node)) => format!("node {}", node.name),
+        (SettingOrigin::Node, None) => "the node".to_owned(),
+        (SettingOrigin::Fleet, _) => "the fleet".to_owned(),
+        (SettingOrigin::BuiltIn, _) => "berth".to_owned(),
+        // A newer node knows more places.
+        (SettingOrigin::Unknown, _) => "something else".to_owned(),
+    }
+}
+
+/// The path of a setting ends in its unit.
+fn with_unit(path: &str, value: &Value) -> String {
+    let unit = match path {
+        "memory.mib" => " MiB",
+        "disks" => " GiB",
+        _ => "",
+    };
+    match value {
+        Value::String(text) => text.clone(),
+        Value::Number(time) if path.ends_with("Seconds") => {
+            time.as_u64().map_or_else(|| time.to_string(), time_text)
+        }
+        value => format!("{value}{unit}"),
+    }
+}

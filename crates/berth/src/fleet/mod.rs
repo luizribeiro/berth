@@ -25,7 +25,7 @@ use crate::{
     keys,
     object::{DeleteOptions, Kind, SpecFile, Write},
     output::{self, Row},
-    parse,
+    parse, settings,
 };
 
 #[derive(Debug, clap::Subcommand)]
@@ -55,6 +55,8 @@ pub enum Command {
     /// Manage the keys that decide who belongs to the fleet.
     #[command(subcommand)]
     Authority(authority::Command),
+    /// Show the defaults and limits for all VMs of the fleet, or change them.
+    Settings(settings::OfFleet),
     /// Manage the node that keeps the fleet's policy.
     #[command(subcommand)]
     Home(home::Command),
@@ -126,6 +128,7 @@ pub async fn run(app: &App, command: Command) -> anyhow::Result<()> {
         Command::Relay(command) => relay(app, command).await,
         Command::Revoke(options) => revoke::revoke(app, options).await,
         Command::Authority(command) => authority::run(app, command).await,
+        Command::Settings(options) => settings::of_fleet(app, options).await,
         Command::Home(home::Command::Set(options)) => home::set(app, options).await,
     }
 }

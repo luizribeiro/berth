@@ -63,8 +63,12 @@ fn commands(node: &Node) -> Vec<(Vec<String>, &'static str)> {
             "node settings attic --shutdown-timeout 5m",
             "node.settings.put",
         ),
+        ("node settings attic --stop-timeout 5m", "node.settings.put"),
         ("node rollback attic --no-wait", "node.system"),
         ("node remove cellar", "node.delete"),
+        ("fleet settings", "fleet.settings.get"),
+        ("fleet settings --vm-vcpus 8", "fleet.settings.put"),
+        ("settings show --project lab --node attic", "settings.show"),
         ("fleet invite list", "invite.list"),
         (
             "fleet invite revoke i_aaaaaaaaaaaaaaaaaaaaaaaaaa",
@@ -154,10 +158,6 @@ const WITHOUT_COMMAND: &[&str] = &[
     "vm.locate",
     // `vm set` sends only what changes.
     "vm.put",
-    // No command knows the settings of the fleet yet.
-    "fleet.settings.get",
-    "fleet.settings.put",
-    "settings.show",
     // They need a stream, or a fleet with keys. Other tests are about them.
     "vm.console",
     "vm.exec",

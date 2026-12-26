@@ -230,7 +230,9 @@ pub fn everything<S: Serialize, T: Serialize>(
     let labels = pairs(&metadata.labels.0);
     add("labels", Some(labels).filter(|labels| !labels.is_empty()));
     add("manager", metadata.managed_by.as_ref().map(Name::to_string));
-    add("created", Some(time(metadata.created_at)));
+    // Settings can be shown before anybody has written them.
+    let is_written = metadata.created_at > UnixMillis(0);
+    add("created", is_written.then(|| time(metadata.created_at)));
     flatten("", &serde_json::to_value(&object.spec)?, &mut lines);
     flatten("status", &serde_json::to_value(&object.status)?, &mut lines);
     Ok(lines)

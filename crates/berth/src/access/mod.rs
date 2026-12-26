@@ -21,6 +21,7 @@ use crate::{
     object::{DeleteOptions, Kind, SpecFile, Write},
     output::{self, Row},
     parse,
+    settings::DefaultOptions,
 };
 
 #[derive(Debug, clap::Subcommand)]
@@ -194,12 +195,15 @@ where
 pub struct ProjectOptions {
     #[arg(long)]
     description: Option<String>,
+    #[command(flatten)]
+    defaults: DefaultOptions,
 }
 
 impl Change<ProjectSpec> for ProjectOptions {
     fn change(self, current: Option<ProjectSpec>) -> anyhow::Result<ProjectSpec> {
         let mut spec = current.unwrap_or_default();
         spec.description = self.description.unwrap_or(spec.description);
+        self.defaults.change(&mut spec.defaults);
         Ok(spec)
     }
 }

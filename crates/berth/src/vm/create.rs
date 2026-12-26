@@ -1,7 +1,7 @@
 use anyhow::Context as _;
 use berth_api::{CreateVm, NoPath, NoQuery, PlanReply, PlanRequest, VmCreated, VmPath, ops};
-use berth_client::Client;
-use berth_spec::ImageRef;
+use berth_client::{Client, ClientError};
+use berth_spec::{FieldError, ImageRef, code};
 use berth_types::{Name, VmId, VmRef};
 
 use super::spec::{EndOptions, SpecOptions};
@@ -80,6 +80,7 @@ pub async fn send(
     wait: bool,
 ) -> anyhow::Result<()> {
     let client = app.client().await?;
+    let has_end = body.spec.ttl_seconds.is_some();
     if dry_run {
         let request = PlanRequest {
             id: body.id,
@@ -91,6 +92,7 @@ pub async fn send(
     let name = body.name.clone();
     let created = client.call(&ops::VM_CREATE, NoPath {}, NoQuery {}, body);
     let created = created.await.map_err(|error| {
+        let error = explain(error, has_end);
         let may_exist = error.leaves_outcome_open();
         let error = anyhow::Error::from(error);
         if may_exist {
@@ -101,6 +103,19 @@ pub async fn send(
         }
     })?;
     created_vm(app, &client, created, wait).await
+}
+
+/// Names the options that give the VM an end, if a limit asks for one.
+fn explain(error: ClientError, has_end: bool) -> ClientError {
+    let needs_end =
+        |field: &FieldError| field.path == "ttlSeconds" && field.code == code::OVER_LIMIT;
+    match error {
+        ClientError::Api(problem) if !has_end && problem.fields.iter().any(needs_end) => {
+            let hint = "`--stop-after` or `--delete-after` gives the VM an end";
+            problem.with_hint(hint).into()
+        }
+        error => error,
+    }
 }
 
 /// Waits for a new VM if asked, and prints it.
@@ -193,8 +208,9 @@ async fn plan(
             anyhow::bail!("there already is a VM {name} in the project {project}");
         }
     }
+    let has_end = request.spec.ttl_seconds.is_some();
     let plan = client.call(&ops::PLACEMENT_PLAN, NoPath {}, NoQuery {}, request);
-    let plan = plan.await?;
+    let plan = plan.await.map_err(|error| explain(error, has_end))?;
     if app.is_json() {
         output::json(&plan)?;
     } else {

@@ -39,6 +39,27 @@ pub fn duration(text: &str) -> Result<Duration, String> {
     quantity(text, &units, expected).map(Duration::from_secs)
 }
 
+pub fn count(text: &str) -> Result<u16, String> {
+    text.parse()
+        .map_err(|error: std::num::ParseIntError| error.to_string())
+}
+
+/// Clap reads `Option` as an option that need not be given. This one is given, and may say `none`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Maybe<T>(pub Option<T>);
+
+pub fn or_none<T>(
+    parse: impl Fn(&str) -> Result<T, String> + Clone,
+) -> impl Fn(&str) -> Result<Maybe<T>, String> + Clone {
+    move |text| match text {
+        "none" => Ok(Maybe(None)),
+        text => match parse(text) {
+            Ok(value) => Ok(Maybe(Some(value))),
+            Err(expected) => Err(format!("{expected}, or none")),
+        },
+    }
+}
+
 /// What a backend can give a VM. Clap lists them for whoever does not know the word.
 pub fn capability() -> impl TypedValueParser<Value = CapKey> {
     let known = Cap::ALL.iter();
@@ -154,6 +175,15 @@ mod tests {
             assert!(memory(text).is_err(), "{text}");
         }
         assert!(duration("1 h").is_err());
+    }
+
+    #[test]
+    fn none_is_no_value_and_not_the_lack_of_an_option() {
+        let size = or_none(memory);
+        assert_eq!(size("none"), Ok(Maybe(None)));
+        assert_eq!(size("2G"), Ok(Maybe(Some(MiB(2048)))));
+        assert!(size("").is_err());
+        assert!(or_none(count)("65536").is_err());
     }
 
     #[test]

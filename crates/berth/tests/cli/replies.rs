@@ -140,6 +140,16 @@ fn object(kind: &str) -> Option<Value> {
         "image" => image(),
         "node" => node(),
         "node.settings" => settings(),
+        "fleet.settings" => resource(
+            "fleetSettings",
+            "fleet",
+            json!({
+                "defaults": { "stop": { "gracefulTimeoutSeconds": 600 } },
+                "limits": { "vm": { "vcpus": 16, "ttlSeconds": 3600 } },
+                "projectLimits": { "lab": { "vm": { "vcpus": 2 } }, "yard": {} },
+            }),
+            none,
+        ),
         "volume" => resource(
             kind,
             "data",
@@ -222,6 +232,18 @@ fn other(op: &str) -> Value {
         "vm.unlock" => vm(),
         "image.import" => image(),
         "placement.plan" => plan(),
+        "settings.show" => json!({
+            "project": "lab",
+            "node": { "id": NODE, "name": "attic" },
+            "settings": [
+                { "path": "cpu.vcpus", "value": 1, "from": "builtIn", "cutBy": "node", "limit": 1,
+                  "limitFrom": "node" },
+                { "path": "stop.gracefulTimeoutSeconds", "value": 600, "from": "fleet",
+                  "managedBy": "nix" },
+                { "path": "ttlSeconds", "limit": 3600, "limitFrom": "project" },
+            ],
+            "unknown": [{ "from": "fleet", "path": "limits.vm.gpus" }],
+        }),
         "access.effective" => json!({ "path": "/", "privileges": ["vm.read", "vm.power"] }),
         "operation.list" => json!({ "items": [operation("running")] }),
         "invite.list" => json!({ "items": [{
