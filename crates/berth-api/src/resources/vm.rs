@@ -5,7 +5,7 @@ use berth_fleet_core::Decision;
 use berth_spec::{AbiPin, VmPhase, VmSpec};
 use berth_types::{
     Blake3, Generation, GiB, Incarnation, Labels, LoginName, Name, NodeId, OperationId, Origins,
-    Protocol, Sha256, UnixMillis, VmId,
+    Protocol, Sha256, UnixMillis, VmId, VolumeId,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -191,6 +191,10 @@ pub struct DiskStatus {
     pub serial: String,
     /// As large as its image, if the spec says nothing. Unknown until the image is on the node.
     pub size: Option<GiB>,
+    /// The volume that this disk is, if that stays when the VM is deleted. So does a disk that was
+    /// taken out of the VM and came back before the VM had restarted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub volume: Option<VolumeId>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

@@ -197,10 +197,13 @@ impl Node {
                         .identity
                         .disk_serials
                         .get(&DeviceSlot::disk(name))?;
+                    let disk = definition.disks.get(name);
+                    let volume = disk.filter(|disk| disk.own().keep);
                     Some(DiskStatus {
                         name: name.clone(),
                         serial: serial.clone(),
-                        size: definition.disks.get(name).and_then(|disk| disk.size),
+                        size: disk.and_then(|disk| disk.size),
+                        volume: volume.map(|disk| disk.volume),
                     })
                 })
                 .collect(),

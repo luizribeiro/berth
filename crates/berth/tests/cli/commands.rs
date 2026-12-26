@@ -821,6 +821,34 @@ async fn whoever_takes_a_disk_out_of_a_vm_hears_where_it_is() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn whoever_deletes_a_vm_learns_which_of_its_disks_stay() {
+    let node = Node::start(|seen| {
+        if seen.op.id != "vm.get" {
+            return everything(seen);
+        }
+        let mut vm = vm();
+        let volume = "018bcfe5-6800-7000-8000-000000000003";
+        vm["status"]["disks"] = json!([
+            { "name": "data", "serial": "1a1b2c3d4e5f6071", "size": 1, "volume": volume },
+            { "name": "root", "serial": "0a1b2c3d4e5f6071", "size": 20 },
+        ]);
+        ok(&vm)
+    });
+    for (options, expected) in [
+        (&[][..], &["data"][..]),
+        (&["--force"], &["data"]),
+        (&["--no-wait"], &["data"]),
+        (&["--keep-volumes"], &["data", "root"]),
+        (&["-o", "json"], &[]),
+    ] {
+        let printed = node.ok(&[&["vm", "delete", "web"], options].concat()).await;
+        let disks = (printed.lines()).filter_map(|line| line.strip_prefix("its disk "));
+        let disks: Vec<_> = disks.map(|line| line.split(' ').next().unwrap()).collect();
+        assert_eq!(disks, expected, "{options:?}: {printed}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_pool_that_nobody_can_use_is_listed_with_the_reason() {
     let node = Node::start(|_| {
         let whole = replies::object("storage").unwrap();

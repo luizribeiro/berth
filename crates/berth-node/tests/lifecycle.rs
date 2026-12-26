@@ -1943,6 +1943,9 @@ async fn a_disk_that_became_a_volume_stays_when_its_vm_goes() {
     for change in [&without, &disks] {
         node.patch(vm, change.clone(), options()).await.unwrap();
     }
+    let disks_now = node.vm(vm).await.status.disks;
+    let stay = disks_now.iter().filter(|disk| disk.volume.is_some());
+    assert!(stay.map(|disk| disk.name.as_str()).eq(["data"]));
     node.delete(vm).await;
     assert_eq!(volumes(&world, &node).await, [free("web-data")]);
     let left = world.leftovers();

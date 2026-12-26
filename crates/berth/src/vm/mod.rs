@@ -280,8 +280,12 @@ async fn shutdown(
     }
     // Whoever may stop a VM may perhaps not look at it.
     let vm = which.get(&app.client().await?).await.ok();
+    Ok(graceful(vm.as_ref()))
+}
+
+fn graceful(vm: Option<&Vm>) -> Duration {
     let seconds = vm.and_then(|vm| vm.spec.stop.graceful_timeout_seconds);
-    Ok(Duration::from_secs(seconds.unwrap_or_default().into()))
+    Duration::from_secs(seconds.unwrap_or_default().into())
 }
 
 /// `more` is how long to wait beyond what other things need. Without it nobody waits.
@@ -311,12 +315,14 @@ async fn delete(
     query: DeleteVmQuery,
     no_wait: bool,
 ) -> anyhow::Result<()> {
-    let grace = query.force.then_some(Duration::ZERO);
-    let more = match no_wait {
-        true => None,
-        false => Some(shutdown(app, which, grace).await?),
-    };
     let client = app.client().await?;
+    // Whoever may delete a VM may perhaps not look at it.
+    let vm = which.get(&client).await.ok();
+    let keeps_all = query.keep_volumes;
+    let more = (!no_wait).then(|| match query.force {
+        true => Duration::ZERO,
+        false => graceful(vm.as_ref()),
+    });
     let operation = client.call(&ops::VM_DELETE, which.path(), query, NoBody);
     let mut operation = match operation.await {
         Err(ClientError::Api(problem)) if problem.code == ProblemCode::Conflict => {
@@ -338,9 +344,21 @@ async fn delete(
         }
     }
     if app.is_json() || no_wait {
-        return print_operation(app, &operation);
+        print_operation(app, &operation)?;
+    } else {
+        output::line(format!("deleted {}", which.vm))?;
     }
-    output::line(format!("deleted {}", which.vm))
+    if app.is_json() {
+        return Ok(());
+    }
+    let disks = vm.iter().flat_map(|vm| &vm.status.disks);
+    for disk in disks.filter(|disk| keeps_all || disk.volume.is_some()) {
+        output::line(format!(
+            "its disk {} stays as a volume, see `berth volume list`",
+            disk.name
+        ))?;
+    }
+    Ok(())
 }
 
 fn unprotect(which: &Which) -> String {
