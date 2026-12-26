@@ -4,6 +4,18 @@ An image for a disk that turns a machine, or a VM, into a node of berth. There i
 to: no shell, no SSH, no console login and no package manager. Whatever a node does is done through
 berth's API, with a key that the node knows.
 
+## Try it
+
+It needs `/dev/kvm` and nothing else: no root, and no network of its own on the host.
+
+```sh
+nix run .#appliance-vm              # one appliance, reached through a UDP port of 127.0.0.1
+```
+
+`appliance-vm` keeps its disk and the keys that it made in `$XDG_STATE_HOME/berth/appliance-vm` and
+prints how to log in. `--fresh` starts over with an empty node, for which you first have to
+`berth logout appliance-vm`. With `--check` it tests a temporary VM.
+
 ## Install it
 
 `nix build .#appliance-image` makes a raw image of 2.7 GB, most of which is empty. Write it to the
