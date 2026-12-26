@@ -51,9 +51,9 @@ use berth_spec::{CloudInitSpec, ImageRef, VmPhase};
 use berth_store::{Expect, Record, Store, StoreError, Tx};
 use berth_transport::{BoxIo, MemoryTransport};
 use berth_types::{
-    AgentHello, Arch, Autostart, Blake3, Bytes64, Epoch, Generation, GiB, GuestMetadata,
-    GuestReport, ImageFormat, Incarnation, Labels, Mac, MiB, Millis, Name, NicReport, NodeId,
-    OperationId, RuntimeId, Sha256, UniqueName, UnixMillis, VmId, VmRef, VolumeId, VolumeRef,
+    AgentHello, Arch, Blake3, Bytes64, Epoch, Generation, GiB, GuestMetadata, GuestReport,
+    ImageFormat, Incarnation, Labels, Mac, MiB, Millis, Name, NicReport, NodeId, OperationId,
+    RuntimeId, Sha256, UniqueName, UnixMillis, VmId, VmRef, VolumeId, VolumeRef,
 };
 use berth_vmm_proto::{
     ClientRole, EndpointHello, FromBackend, Hosting, PROTO, ToBackend, VmmEvent,
@@ -106,9 +106,9 @@ pub struct TestHost {
     /// The runtime of another version of berth.
     update: Mutex<Option<RuntimeId>>,
     lacks: Mutex<CapSet>,
-    /// Which VMs start with the host, for a host on which they can: the units of a user, which it
-    /// has otherwise, do not survive a reboot.
-    autostarts: Mutex<Option<BTreeMap<VmId, Autostart>>>,
+    /// Whether a VM starts with the host, each time that somebody said so, for a host on which VMs
+    /// can: the units of a user, which it has otherwise, do not survive a reboot.
+    autostarts: Mutex<Option<Vec<(VmId, bool)>>>,
     guest_agent: Mutex<Option<String>>,
     /// By how much the ends of runs seem to be later.
     ends_later: AtomicU64,
@@ -166,12 +166,18 @@ impl TestHost {
     }
 
     pub fn has_autostart(&self) {
-        *self.autostarts.lock().unwrap() = Some(BTreeMap::new());
+        *self.autostarts.lock().unwrap() = Some(Vec::new());
     }
 
     pub fn starts_with_host(&self, vm: VmId) -> bool {
+        self.autostarts_of(vm).last().is_some_and(|last| *last)
+    }
+
+    pub fn autostarts_of(&self, vm: VmId) -> Vec<bool> {
         let autostarts = self.autostarts.lock().unwrap();
-        autostarts.as_ref().unwrap().contains_key(&vm)
+        let said = autostarts.as_ref().unwrap().iter();
+        let said = said.filter(|(of, _)| *of == vm);
+        said.map(|(_, starts)| *starts).collect()
     }
 
     /// Takes what the pretended host would refuse out of a request.
@@ -183,10 +189,7 @@ impl TestHost {
             _ => return,
         };
         if let Some(autostarts) = &mut *autostarts {
-            match autostart.take() {
-                Some(autostart) => autostarts.insert(vm, autostart),
-                None => autostarts.remove(&vm),
-            };
+            autostarts.push((vm, autostart.take().is_some()));
         }
     }
 

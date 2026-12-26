@@ -541,6 +541,105 @@ async fn a_vm_whose_time_is_up_leaves_its_memory_to_others() {
     }
 }
 
+/// The host asks nobody when it boots, so there would be two VMs with the same memory.
+#[test]
+fn a_vm_whose_memory_others_have_starts_with_its_host_only_through_berthd() {
+    let world = World::new();
+    world.host.has_autostart();
+    let by_host = |vm| world.host.starts_with_host(vm);
+    let forgets = |request: &HostRequest| {
+        let HostRequest::Core(CoreRequest::SetAutostart { autostart, .. }) = request else {
+            return false;
+        };
+        autostart.is_none()
+    };
+    let (first, second) = berthd(async {
+        let node = world.boot().await;
+        let (first, second) = the_only_one(&node).await;
+        let with_host = json!({
+            "autostart": { "enabled": true, "order": 1 },
+            "runStrategy": "manual",
+        });
+        patch(&node, first, with_host).await.unwrap();
+        assert!(by_host(first));
+        world.host.fake.exit(&first, 0).unwrap();
+        node.settled(first, VmPhase::Stopped).await;
+
+        let forget = world.host.hold_next(forgets);
+        world.clock.pass(HOUR);
+        forget.reached.notified().await;
+        assert!(!fits(&node, &second).await, "the host still starts it");
+        forget.open.notify_one();
+        node.eventually("the memory is free", async || {
+            fits(&node, &second).await.then_some(())
+        })
+        .await;
+        // The reservation lapses.
+        world.clock.pass(Millis(16_000));
+        let second = node.begin(node.new_id(), second).await;
+        node.finished(&second.operation).await;
+        let said = world.host.autostarts_of(first).len();
+        for change in [
+            json!({ "ttlSeconds": null }),
+            json!({ "cpu": { "vcpus": 2 } }),
+            json!({ "autostart": { "enabled": true, "order": 2 } }),
+        ] {
+            patch(&node, first, change).await.unwrap();
+        }
+        let said = world.host.autostarts_of(first).split_off(said);
+        assert!(!said.is_empty() && !said.contains(&true), "{said:?}");
+        (first, id(&second.vm))
+    });
+    world.host.reboot(&[first, second]);
+    berthd(async {
+        let node = world.boot().await;
+        node.settled(second, VmPhase::Running).await;
+        node.eventually("berthd tried", async || {
+            let conditions = node.vm(first).await.status.conditions;
+            let failed = conditions.iter().any(|now| now.message.contains("memory"));
+            failed.then_some(())
+        })
+        .await;
+        assert!(!by_host(first));
+        let less = json!({ "memory": { "mib": 256 } });
+        patch(&node, second, less).await.unwrap();
+        node.power(second, PowerVerb::Restart).await;
+        world.clock.pass(Millis(300_000));
+        node.settled(first, VmPhase::Running).await;
+        node.eventually("it starts with its host again", async || {
+            by_host(first).then_some(())
+        })
+        .await;
+    });
+}
+
+#[test]
+fn a_look_that_comes_late_does_not_start_a_vm_with_its_host_again() {
+    let world = World::new();
+    world.host.has_autostart();
+    berthd(async {
+        let node = world.boot().await;
+        let look = world.host.hold_next(|request| {
+            let HostRequest::Core(CoreRequest::SetAutostart { autostart, .. }) = request else {
+                return false;
+            };
+            autostart.is_some()
+        });
+        let spec = json!({ "autostart": { "enabled": true, "order": 1 } });
+        let vm = id(&node.create("web", spec).await);
+        look.reached.notified().await;
+        let off = json!({ "autostart": null });
+        patch(&node, vm, off).await.unwrap();
+        assert!(!world.host.starts_with_host(vm));
+        look.open.notify_one();
+        node.eventually("the host hears what holds", async || {
+            let said = world.host.autostarts_of(vm);
+            said.ends_with(&[false, true, false]).then_some(())
+        })
+        .await;
+    });
+}
+
 async fn patch(node: &Node, vm: VmId, change: Value) -> Result<Applied<Vm>, Problem> {
     node.patch(vm, change, WriteOptions::default()).await
 }

@@ -15,8 +15,8 @@ use berth_spec::{
 };
 use berth_store::Record;
 use berth_types::{
-    Blake3, Generation, GiB, ImageFormat, Incarnation, Labels, LoginName, MiB, Millis, Name,
-    NodeId, OnExpire, OperationId, Origins, RuntimeId, Sha256, UniqueName, UnixMillis, VmId,
+    Autostart, Blake3, Generation, GiB, ImageFormat, Incarnation, Labels, LoginName, MiB, Millis,
+    Name, NodeId, OnExpire, OperationId, Origins, RuntimeId, Sha256, UniqueName, UnixMillis, VmId,
     VolumeId,
 };
 use serde::{Deserialize, Serialize};
@@ -422,6 +422,14 @@ impl VmRow {
         let is_free = |own: &OwnVolume| !used.iter().any(|used| used.id == own.id);
         self.unused.retain(is_free);
         self.drop.retain(is_free);
+    }
+
+    /// How the host starts the VM when it boots, which it does without asking berthd. It has no
+    /// definition that berthd did not bring to it, and does not know who has the memory of the VM. In
+    /// both cases berthd starts the VM.
+    pub fn starts_with_host(&self) -> Option<Autostart> {
+        let autostart = self.spec().autostart();
+        autostart.filter(|_| self.definition.applied && !self.must_claim)
     }
 
     pub fn holding(&self) -> Holding {

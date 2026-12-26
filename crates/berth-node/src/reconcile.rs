@@ -8,11 +8,12 @@ use berth_api::{
 };
 use berth_auth::{Permit, SystemTask};
 use berth_node_core::{Backoff, DesiredVm, Ledger, ReconcileAction, plan_reconcile, rearm};
+use berth_ops::host_problem;
 use berth_privd_proto::{CoreRequest, HostReply, RefusalKind, UnitState};
 use berth_service::{DeleteOptions, PowerOptions, PowerVerb, WriteOptions};
 use berth_spec::RunStrategy;
 use berth_store::{Expect, Tx, Version, Versioned};
-use berth_types::{Incarnation, Millis, OnExpire, SHUTDOWN_SECONDS, UnixMillis, VmId};
+use berth_types::{Autostart, Incarnation, Millis, OnExpire, SHUTDOWN_SECONDS, UnixMillis, VmId};
 
 use crate::{
     Node, State,
@@ -35,6 +36,8 @@ pub struct Watch {
     /// An end of life, and when that is on the monotonic clock. Worked out once, so that nobody
     /// moves it by setting the clock.
     reap: Option<(UnixMillis, Millis)>,
+    /// Whether the host was last told to start the VM when it boots, and for which record.
+    autostart: Option<(Version, bool)>,
     /// What the last look could not do. It is logged once, or it would fill the log.
     trouble: Option<Problem>,
 }
@@ -219,6 +222,7 @@ impl Node {
         let row = &stored.record;
         let up = unit.filter(|unit| is_up(unit));
         let mut last_stop = row.last_stop.clone();
+        let told = self.tell_autostart(stored).await;
         let noted = match (&row.lock, up) {
             (Some(lock), _) => self.pick_up(lock.operation).await,
             (None, Some(unit)) => self.note_run(stored, unit).await,
@@ -232,8 +236,7 @@ impl Node {
         let (wall, now) = (self.deps.clock.now(), self.deps.clock.monotonic());
         let adopted = self.is_adopted(row.id, up);
         let busy = row.lock.is_some();
-        // The host starts no VM whose definition it does not have, so berthd does it.
-        let waits = row.spec().autostart().is_some() && !row.definition.applied;
+        let waits = row.spec().autostart().is_some() && row.starts_with_host().is_none();
         let strategy = if waits && up.is_none() && self.host_has_booted_since(row).await {
             RunStrategy::Always
         } else {
@@ -257,7 +260,38 @@ impl Node {
             adopted,
             busy,
         };
-        (desired, noted.err())
+        (desired, noted.and(told).err())
+    }
+
+    /// When the host boots, it starts VMs without asking berthd. An operation may have told it
+    /// something else than what holds after it.
+    async fn tell_autostart(&self, stored: &Versioned<VmRow>) -> Result<(), Problem> {
+        let row = &stored.record;
+        let told = (self.state().watches.get(&row.id)).and_then(|watch| watch.autostart);
+        let holds = told.is_some_and(|(of, starts)| {
+            of == stored.version || (!starts && row.spec().autostart().is_none())
+        });
+        if row.lock.is_some() || holds {
+            return Ok(());
+        }
+        let to = row.starts_with_host();
+        self.set_autostart(row, to).await?;
+        // The record may have changed meanwhile, and then the next look tells the host again.
+        let mut state = self.state();
+        state.watches.entry(row.id).or_default().autostart = Some((stored.version, to.is_some()));
+        Ok(())
+    }
+
+    async fn set_autostart(&self, row: &VmRow, to: Option<Autostart>) -> Result<(), Problem> {
+        let (vm, autostart) = (row.id, to);
+        // Whether a call that fails had an effect is not known.
+        self.state().watches.entry(vm).or_default().autostart = None;
+        let set = CoreRequest::SetAutostart { vm, autostart };
+        match self.deps.host.call(set.into()).await {
+            // The host does not have the VM, so it cannot start it.
+            Err(refusal) if to.is_none() && refusal.kind == RefusalKind::Missing => Ok(()),
+            answer => answer.map(drop).map_err(host_problem),
+        }
     }
 
     /// Whether the host went down after the last run of a VM. It forgets then how that ended.
@@ -272,6 +306,10 @@ impl Node {
         let mut row = stored.record.clone();
         if row.must_claim || !row.is_over(self.deps.clock.now()) {
             return Ok(());
+        }
+        if row.starts_with_host().is_some() {
+            // First, or a host that boots right now starts a VM whose memory others have.
+            self.set_autostart(&row, None).await?;
         }
         row.must_claim = true;
         // Whoever started it since the look at the host changed its record. So did this look, if it

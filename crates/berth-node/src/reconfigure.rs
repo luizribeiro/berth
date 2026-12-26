@@ -324,13 +324,16 @@ impl Node {
             is_new.then_some(VmOp::Autostart { vm, autostart })
         };
         let (version, now) = (stored.version, self.deps.clock.now());
-        let begun = if let Some(op) = op {
+        let begun = if let Some(mut op) = op {
             let mut before = self.before(old, &row.definition)?;
             let ids: Vec<_> = kept.iter().map(|volume| volume.id).collect();
             before.definition.hand_over(&ids);
             let node = self.clone();
             let begun = self.begin(vm, Some(version), move |stored| {
                 node.hold_more(&mut node.state().ledger, &mut row)?;
+                if row.must_claim {
+                    op.forget_autostart();
+                }
                 *stored = row;
                 let before = Some(before);
                 Ok(Change { op, before, kept })

@@ -147,6 +147,15 @@ impl VmOp {
         }
     }
 
+    /// The host is not to start the VM when it boots, whatever its spec says.
+    pub const fn forget_autostart(&mut self) {
+        match self {
+            Self::Reconfigure { define, .. } => define.autostart = None,
+            Self::Autostart { autostart, .. } => *autostart = None,
+            _ => {}
+        }
+    }
+
     /// Another VM that must not change while the operation runs.
     pub const fn source(&self) -> Option<VmId> {
         match self {
