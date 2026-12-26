@@ -182,6 +182,23 @@ async fn the_converger_sets_the_limits_of_the_fleet_and_gives_them_up() {
     assert_eq!(object["spec"]["limits"], few["limits"]);
 }
 
+/// Only what the file does not declare is given up, and nothing else changes with it.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_converger_gives_up_the_settings_of_its_node() {
+    let settings = json!({ "guestApi": false });
+    let nix = Converger::new(&json!({ "version": 1, "nodeSettings": settings })).await;
+    let body = json!({ "spec": settings });
+    let release = "/v1/nodes/home/settings?release=true";
+    let refused = nix.ask("PUT", release, &body).await;
+    assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.body);
+    declare(&nix.file, &json!({ "version": 1 }));
+    let released = nix.ask("PUT", release, &body).await;
+    assert!(is_unwritten(&released), "{}", released.body);
+    let write = "/v1/nodes/home/settings";
+    let refused = nix.ask("PUT", write, &body).await;
+    assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.body);
+}
+
 /// The service has neither `vm.credentials` nor `vm.nest`, and a file that gives a VM new keys, or lets it
 /// run VMs, has that from root.
 #[tokio::test(flavor = "multi_thread")]

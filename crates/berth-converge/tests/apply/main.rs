@@ -312,6 +312,7 @@ async fn pruning_takes_only_what_this_manager_made() {
             "groups.ops deleted",
             "users.ana deleted",
             "roles.starter deleted",
+            "nodeSettings released",
             "vms.web deleted",
             "volumes.data deleted",
             "images.debian deleted",
@@ -584,6 +585,7 @@ async fn the_policy_of_the_fleet_is_pruned_only_on_its_home() {
         .map(|(entry, _)| entry)
         .collect();
     let local = [
+        "nodeSettings",
         "vms.web",
         "volumes.data",
         "images.debian",
@@ -1249,6 +1251,19 @@ async fn one_failure_does_not_stop_the_rest() {
     // The last is about pruning, which needs the list too.
     assert_eq!(failed, [&without_role[..], &["groups"]].concat());
     assert!(bench.node.has("/v1/vms/web"));
+}
+
+/// Settings that the manifest does not have are looked at only to release them.
+#[tokio::test]
+async fn whoever_may_not_see_the_settings_of_a_node_can_apply_the_rest() {
+    let bench = Bench::new();
+    let settings = format!("GET /v1/nodes/{}/settings", id(1));
+    for code in [ProblemCode::Forbidden, ProblemCode::NotFound] {
+        let problem = Problem::new(code, "node.read is missing");
+        (bench.node.state().refuse).insert(settings.clone(), problem);
+        let report = bench.apply(&json!({})).await;
+        assert!(!report.failed(), "{report}");
+    }
 }
 
 #[tokio::test]

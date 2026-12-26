@@ -31,9 +31,9 @@ impl Store {
                     "epoch": 0, "seq": 1, "head": head,
                 }))
             }
-            ("fleet.settings", "get") => {
+            (kind @ ("fleet.settings" | "node.settings"), "get") => {
                 let nobody_wrote_any = json!({
-                    "kind": "fleetSettings",
+                    "kind": kind,
                     "metadata": {
                         "id": "fleet", "name": "fleet", "project": null, "labels": {},
                         "generation": 0, "resourceVersion": "0-0", "createdAt": 0, "owner": null,

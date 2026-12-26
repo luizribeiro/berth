@@ -666,6 +666,8 @@ impl Call {
             Kind::StoragePool => late.storage()?.pool_target(name).await,
             Kind::Relay => self.relay_and_manager(name).await,
             Kind::Node => self.node_and_manager(&NodeRef::Name(name.clone())).await,
+            // Whoever writes them compares the manager, and says who it is only for a permit.
+            Kind::NodeSettings => return Ok(true),
             kind => match policy_kind(*kind) {
                 Some(kind) => late.access()?.target(kind, name).await,
                 None => return Ok(false),

@@ -25,7 +25,7 @@ use crate::{
     Outcome,
     kinds::{Declarable, Entry, Existing, Images},
     report::{differences, document},
-    run::{Run, is_code, no_node, patiently},
+    run::{Run, no_node, patiently},
 };
 
 /// Sends the settings of one kind.
@@ -107,9 +107,6 @@ impl Run<'_> {
             }
             return;
         };
-        if settings.is_none() {
-            return;
-        }
         let path = || NodePath {
             node: NodeRef::Id(node),
         };
@@ -165,8 +162,19 @@ impl Run<'_> {
                 }
                 Some(self.release_settings(before, put).await)
             }
-            // Then nobody can have declared any.
-            (Err(error), None) if is_code(&error, ProblemCode::NotImplemented) => None,
+            // Whoever may not see them has not declared any, and nobody has where there are none yet.
+            (Err(error), None)
+                if matches!(
+                    error.problem().map(|problem| problem.code),
+                    Some(
+                        ProblemCode::NotImplemented
+                            | ProblemCode::Forbidden
+                            | ProblemCode::NotFound
+                    )
+                ) =>
+            {
+                None
+            }
             (Err(error), _) => Some(Err(error)),
         }
     }
