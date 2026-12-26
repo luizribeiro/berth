@@ -15,7 +15,12 @@
           pkgs.passt
         else
           pkgs.passt.overrideAttrs (old: {
-            patches = (old.patches or [ ]) ++ [ ./patches/passt-v4-mapped.patch ];
+            patches = (old.patches or [ ]) ++ [
+              ./patches/passt-v4-mapped.patch
+              # Nobody would reach a VM through a forwarded port if it had started before its host had
+              # a network.
+              ./patches/passt-fixed-address.patch
+            ];
             # berthd looks for this, because the date alone says that the patch is missing.
             makeFlags = old.makeFlags ++ [ "VERSION=${old.version}+drops-v4-mapped" ];
           });

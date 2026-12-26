@@ -166,6 +166,19 @@ pub fn guest_has_a_network_before_its_host() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// The network of a VM may start again once its host has one. The guest does not ask for an address
+/// again then, so the one that forwarded ports lead to must not depend on the host.
+pub fn guest_has_the_same_address_without_a_network_of_its_host() -> anyhow::Result<()> {
+    let (bench, mut host, _) = network(&Setup::default())?;
+    let gone = "ip address flush dev uplink scope global; ip address flush dev bridge scope global";
+    host.change(&format!("kill $!; {gone}"))?;
+    host.start_again()?;
+    let mut guest = Guest::connect(&bench.socket(SocketFile::Net))?;
+    let (address, _) = guest.lease()?.context("no address")?;
+    ensure!(address == guest::ADDRESS.0, "the guest is {address}");
+    Ok(())
+}
+
 /// The host finds a network after its VMs have started, and with that a resolver.
 pub fn guest_finds_names_once_its_host_does() -> anyhow::Result<()> {
     let setup = Setup {

@@ -37,8 +37,8 @@ use crate::{
 const GUEST: Ipv4Addr = Ipv4Addr::new(10, 0, 2, 15);
 const NETMASK: Ipv4Addr = Ipv4Addr::new(255, 255, 255, 0);
 const GATEWAY: Ipv4Addr = Ipv4Addr::new(10, 0, 2, 2);
-/// passt does not use it on a host that has no IPv4 address when the network starts. The guest is
-/// 169.254.2.1 then, and its router the second of these.
+/// An older passt than the one of berth's bundle does not use it on a host that has no IPv4 address when
+/// the network starts. The guest is 169.254.2.1 then, and its router the second of these.
 const ROUTERS: [IpAddr; 2] = [
     IpAddr::V4(GATEWAY),
     IpAddr::V4(Ipv4Addr::new(169, 254, 2, 2)),
