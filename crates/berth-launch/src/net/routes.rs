@@ -337,7 +337,7 @@ fn is_of_a_lan(message: &[u8]) -> bool {
         b"gretap",
         b"ip6gretap",
         b"erspan",
-        b"l2tpeth",
+        b"ip6erspan",
     ];
     let (Some(&[low, high]), Some(attributes)) = (message.get(2..4), message.get(16..)) else {
         return false;
@@ -523,6 +523,7 @@ mod tests {
             (1, b"veth\0", true),
             (1, b"tun\0", false),
             (1, b"vxlan\0", false),
+            (1, b"ip6erspan\0", false),
             // WireGuard, PPP, and what is no message at all.
             (0xfffe, b"wireguard\0", false),
             (512, b"ppp\0", false),
