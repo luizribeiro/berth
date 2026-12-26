@@ -25,6 +25,9 @@ pub(crate) struct Learned {
     pub(crate) home: Option<NodeId>,
     pub(crate) hosts: BTreeMap<Hosted, NodeId>,
     pub(crate) roster: Option<Arc<Roster>>,
+    /// The newest change that this device has seen. A survey also hears older rosters, and none of
+    /// them becomes `roster`.
+    pub(crate) seen: Option<(Epoch, u64)>,
     pub(crate) connections: BTreeMap<NodeId, Arc<dyn Connection>>,
 }
 
@@ -37,6 +40,30 @@ impl Learned {
             self.hosts.clear();
         }
         self.hosts.insert(hosted, node);
+    }
+
+    /// The home node, and what this device has verified about `node`.
+    pub(crate) fn about(
+        &self,
+        context: &Context,
+        node: &NodeId,
+    ) -> (Option<NodeId>, Option<NodeRecord>) {
+        match &self.roster {
+            Some(roster) => (Some(roster.home()), roster.node(node).cloned()),
+            None => {
+                let mut members = context.members.iter();
+                let known = members.find(|member| member.id == *node);
+                (context.home, known.cloned())
+            }
+        }
+    }
+
+    /// Whether a node may answer for the others without being chosen for that. It sees what goes
+    /// through it, and says which node gets a VM and what the names of images mean. Nobody trusts a
+    /// node with that which takes only VMs that name it. The home node is trusted with the roster.
+    pub(crate) fn may_answer(&self, context: &Context, node: &NodeId) -> bool {
+        let (home, record) = self.about(context, node);
+        home == Some(*node) || record.is_none_or(|record| !record.explicit_only)
     }
 }
 

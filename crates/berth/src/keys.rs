@@ -23,6 +23,8 @@ pub fn context(name: Name, fleet: FleetId, user: Name, kind: KeyKind, file: Path
         nodes: Vec::new(),
         relays: Vec::new(),
         authorities: Vec::new(),
+        home: None,
+        members: Vec::new(),
     }
 }
 

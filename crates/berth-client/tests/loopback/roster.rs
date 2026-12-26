@@ -2,18 +2,21 @@
 
 use std::collections::BTreeSet;
 
-use berth_api::{NoBody, NoPath, NoQuery, ProblemCode, RosterPage, ops::WHOAMI_GET};
-use berth_auth::{NodeRef, Signed, Signer};
+use berth_api::{
+    CreateVm, NoBody, NoPath, NoQuery, ProblemCode, RosterPage,
+    ops::{VM_CREATE, WHOAMI_GET},
+};
+use berth_auth::{NodeRef, RequestTarget, Signed, Signer};
 use berth_client::{Client, ConnectOptions, ContextStore, verify_roster};
 use berth_fleet_core::{
     Assurance, Genesis, KeyEvidence, NodeRecord, Origin, RelayRecord, Removed, Roster, RosterOp,
     Tombstone,
 };
-use berth_types::{Arch, Epoch, InviteId, Labels, UnixMillis};
+use berth_types::{Arch, Epoch, InviteId, Labels, Name, UnixMillis};
 
 use crate::{
-    fleet::{Fleet, addr, name, node, node_key, ok, problem},
-    objects::code,
+    fleet::{Fleet, addr, member, name, node, node_key, ok, problem, status},
+    objects::{code, created, plan, vm_id},
 };
 
 /// A fleet of one node named `attic`, whose home node has set `relays` relays since.
@@ -89,6 +92,65 @@ async fn a_node_can_be_chosen_by_its_name() {
     let missing = client.at(&NodeRef::Name(name("cellar"))).await;
     let error = missing.err().unwrap();
     assert_eq!(code(&error), Some(ProblemCode::NotFound));
+}
+
+/// The node takes only VMs that name it since this device last looked, or has just joined.
+#[tokio::test]
+async fn a_plan_is_judged_by_the_newest_roster() {
+    let mut page = page(0);
+    let chain = verify_roster(None, page.clone()).unwrap();
+    let mut roster = chain.roster().clone();
+    let mut change = |op| {
+        let change = roster.next(op, UnixMillis(0), Origin::Authority);
+        let change = Signed::sign(&change, &node_key(1)).unwrap();
+        roster.apply(&change).unwrap();
+        page.changes.push(change);
+    };
+    change(RosterOp::AddNode {
+        record: member(2),
+        evidence: KeyEvidence::HomeAuthority,
+    });
+    change(RosterOp::AddNode {
+        record: NodeRecord {
+            explicit_only: true,
+            ..member(3)
+        },
+        evidence: KeyEvidence::HomeAuthority,
+    });
+    let mut fleet = Fleet::default();
+    fleet.id = roster.fleet_id();
+    for n in [1, 3] {
+        let page = page.clone();
+        fleet.start(n, move |seen| match seen.path.as_str() {
+            "/v1/placement/plan" => ok(&plan([2, 3])),
+            "/v1/vms" => status(202, &created(vm_id(1), node(2))),
+            _ => ok(&page),
+        });
+    }
+    let mut context = fleet.context([3, 1]);
+    context.members.remove(1);
+    let client = fleet.client_of(context, ConnectOptions::default());
+    let create = CreateVm {
+        id: None,
+        name: name("web"),
+        project: Name::default_project(),
+        labels: Labels::default(),
+        spec: Default::default(),
+        pins: Default::default(),
+    };
+    for _ in 0..2 {
+        let made = client.call(&VM_CREATE, NoPath {}, NoQuery {}, create.clone());
+        made.await.unwrap();
+    }
+    let allowed: Vec<_> = (fleet.seen().iter())
+        .filter_map(|seen| match seen.target() {
+            RequestTarget::Place { via, nodes } => Some((*via, nodes.clone())),
+            _ => None,
+        })
+        .collect();
+    // The first plan came from a node that this device still trusted with it.
+    let by = |n| (node(n), vec![node(2)]);
+    assert_eq!(allowed, [by(3), by(1)]);
 }
 
 #[tokio::test]
@@ -196,6 +258,7 @@ fn a_context_takes_over_newer_rosters_only() {
     assert_eq!(after.relays.len(), 2);
     assert_eq!(after.nodes[0].node, node(1));
     assert_eq!(after.authorities, [node_key(1).public()]);
+    assert_eq!((after.home, after.members.len()), (Some(node(1)), 1));
 
     let error = store.refresh(&context.name, &roster(1)).unwrap_err();
     assert!(error.to_string().contains("has seen change 2"), "{error}");
@@ -230,8 +293,11 @@ fn a_removed_node_does_not_come_back_into_a_context() {
     context.fleet = chain.roster().fleet_id();
     store.put(&context).unwrap();
     let nodes = || {
-        let nodes = store.get(&context.name).unwrap().nodes;
-        nodes.iter().map(|node| node.node).collect::<BTreeSet<_>>()
+        let context = store.get(&context.name).unwrap();
+        let nodes: BTreeSet<_> = context.nodes.iter().map(|node| node.node).collect();
+        let members = context.members.iter().map(|member| member.id);
+        assert_eq!(nodes, members.collect());
+        nodes
     };
     let without = chain.roster().clone();
     store.refresh(&context.name, &without).unwrap();

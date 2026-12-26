@@ -251,6 +251,24 @@ async fn a_node_that_is_behind_does_not_hide_what_the_others_know() {
     assert!(error.contains(&seen), "{error}");
 }
 
+/// Since then the barn takes only VMs that name it, and it is the only one that answers.
+#[tokio::test]
+async fn an_old_roster_lets_no_node_answer_for_the_others() {
+    let fleet = fleet();
+    let barn = Member::new(chain());
+    barn.start(&fleet, BARN);
+    let (epoch, seq, _) = barn.chain().roster().head();
+    let mut context = fleet.context([ATTIC, CELLAR, BARN]);
+    context.members[usize::from(BARN) - 1].explicit_only = true;
+    let client = fleet.client_of(context, ConnectOptions::default());
+    let client = client.since(Some((epoch, seq + 1)));
+    client.survey().await.unwrap_err();
+    let before = fleet.seen().len();
+    let error = client.chain().await.err().unwrap();
+    assert!(matches!(error, ClientError::Dial(_)), "{error}");
+    assert_eq!((before, fleet.seen().len()), (1, 1));
+}
+
 #[tokio::test]
 async fn nodes_that_joined_later_are_asked_as_well() {
     let fleet = fleet();

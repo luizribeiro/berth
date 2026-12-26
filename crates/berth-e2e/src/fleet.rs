@@ -110,6 +110,8 @@ impl Member {
             nodes: Vec::new(),
             relays: Vec::new(),
             authorities: Vec::new(),
+            home: None,
+            members: Vec::new(),
         };
         context.update(roster)?;
         Ok(Self {

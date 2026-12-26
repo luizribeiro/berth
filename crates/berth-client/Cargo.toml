@@ -15,6 +15,7 @@ failpoints = []
 berth-api.workspace = true
 berth-auth.workspace = true
 berth-fleet-core.workspace = true
+berth-spec.workspace = true
 berth-transport.workspace = true
 berth-transport-iroh.workspace = true
 berth-types.workspace = true
@@ -45,7 +46,6 @@ zeroize.workspace = true
 
 [dev-dependencies]
 async-trait.workspace = true
-berth-spec.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 
 [lints]

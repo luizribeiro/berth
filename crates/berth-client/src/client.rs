@@ -11,7 +11,8 @@ use berth_api::{
     ops::{OPERATION_GET, ROSTER_GET, VM_LOCATE},
 };
 use berth_auth::{NodeRef, RequestTarget, Signed, SignerId, SoftwareKey};
-use berth_fleet_core::{ChainStore, InviteToken, NodeAddr, Roster, VmRecord};
+use berth_fleet_core::{ChainStore, Decision, InviteToken, NodeAddr, Roster, VmRecord};
+use berth_spec::PlacementSpec;
 use berth_transport::{
     ApiStream, BoxIo, DialError, Dialer, PathInfo, UnixDialer, UpgradeReply, request_upgrade, send,
 };
@@ -30,7 +31,7 @@ use crate::{
     ClientError, Context, ContextStore, EventStream, GUEST_SOCKET, RequestSigner, Selection,
     Upload,
     draft::{Content, Draft, Extras, Hosted},
-    place::{Placed, candidates, learn, verify_record},
+    place::{Placed, candidates, judge, learn, verify_record},
     route::{Destination, Learned, Route, extend, node_address, verify_since},
     sign::{InviteHello, ProofScope},
 };
@@ -211,6 +212,9 @@ impl Client {
     /// is behind, would otherwise bring back keys that are revoked.
     #[must_use]
     pub fn since(&self, seen: Option<(Epoch, u64)>) -> Self {
+        let mut learned = self.learned();
+        learned.seen = learned.seen.max(seen);
+        drop(learned);
         Self {
             seen,
             ..self.clone()
@@ -522,12 +526,19 @@ impl Client {
         // Clones may ask several nodes at once, and the slowest need not know the most.
         let place = |roster: &Roster| (roster.head().0, roster.head().1);
         let known = learned.roster.as_ref().map(|known| place(known));
-        let newest = known.is_none_or(|known| known <= place(roster));
+        let newest = known
+            .max(learned.seen)
+            .is_none_or(|known| known <= place(roster));
         if newest {
             if let Some(transport) = &self.shared.transport {
                 transport.set_relays(&roster.relays().cloned().collect::<Vec<_>>());
             }
             learned.roster = Some(Arc::new(roster.clone()));
+            if let (Some(context), Some(entry)) = (self.context(), &learned.entry)
+                && !learned.may_answer(context, &entry.node)
+            {
+                learned.entry = None;
+            }
         }
         drop(learned);
         Ok(chain)
@@ -606,9 +617,38 @@ impl Client {
         let mut plan = body.plan(draft.is_new_vm)?;
         let reply = self.exchange(to, &mut plan).await?;
         let plan: PlanReply = decode(&self.collect(&mut plan, to.node.node, reply).await?)?;
-        let (vm, content) = body.pinned(plan.pins.clone())?;
+        let nodes = self.suitable(to, body.placement(), &plan.decision).await?;
+        let (vm, content) = body.pinned(plan.pins)?;
         (draft.vm, draft.content) = (Some(vm), content);
-        candidates(&plan)
+        Ok(nodes)
+    }
+
+    /// Which nodes of a plan may get the VM. The proof lets each of them take it, and whoever made
+    /// the plan may be behind the roster, or lie.
+    async fn suitable(
+        &self,
+        from: &Destination,
+        placement: &PlacementSpec,
+        plan: &Decision,
+    ) -> Result<Vec<NodeId>, ClientError> {
+        let judged = || match self.context() {
+            None => plan.clone(),
+            Some(context) => judge(plan, placement, |node| {
+                self.learned().about(context, node).1
+            }),
+        };
+        let mut decision = judged();
+        if decision.chosen.len() < plan.chosen.len() {
+            // This device may be the one that is behind.
+            let from = Destination::node(from.node.clone());
+            match self.chain_from(from, self.seen).await {
+                Ok(_) => decision = judged(),
+                // Whoever has rights in one project only may not see it.
+                Err(ClientError::Api(problem)) if problem.code == ProblemCode::Forbidden => {}
+                Err(error) => return Err(error),
+            }
+        }
+        candidates(&decision)
     }
 
     fn known_host(&self, draft: &Draft) -> Option<NodeId> {
@@ -683,13 +723,26 @@ impl Client {
         }
     }
 
-    /// The first node of the context that answers, and from then on always that one.
+    /// The first node of the context that answers and may do so for the others, and from then on
+    /// always that one.
     async fn any_node(&self) -> Result<NodeAddr, ClientError> {
         let known = self.learned().entry.clone();
         if let Some(entry) = known {
             return Ok(entry);
         }
-        let nodes = self.context().map_or(&[][..], |context| &context.nodes);
+        let Some(context) = self.context() else {
+            return Err(ClientError::Context("it has no nodes".into()));
+        };
+        let nodes: Vec<_> = {
+            let learned = self.learned();
+            let nodes = context.nodes.iter();
+            (nodes.filter(|node| learned.may_answer(context, &node.node))).collect()
+        };
+        let mut last = ClientError::Context(match context.nodes.len() {
+            0 => "it has no nodes".into(),
+            _ => "its nodes take only VMs that name them, so choose the one to ask with `--via`"
+                .into(),
+        });
         let mut dials: FuturesUnordered<_> = (0u32..)
             .zip(nodes)
             .map(|(n, node)| async move {
@@ -697,7 +750,6 @@ impl Client {
                 (node, self.shared.dialer.dial(node).await)
             })
             .collect();
-        let mut last = ClientError::Context("it has no nodes".into());
         while let Some((node, dialed)) = dials.next().await {
             match dialed {
                 Ok(_) => {

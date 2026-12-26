@@ -1,11 +1,12 @@
 use std::collections::BTreeMap;
 
 use berth_api::{
-    CreateVm, NoPath, NoQuery, OpScope, Operation, PlanReply, PlanRequest, Problem, VmCreated,
+    CreateVm, NoPath, NoQuery, OpScope, Operation, PlanRequest, Problem, VmCreated,
     ops::{OPERATION_GET, PLACEMENT_PLAN, VM_CREATE},
 };
 use berth_auth::Signed;
-use berth_fleet_core::VmRecord;
+use berth_fleet_core::{Decision, NodeRecord, RejectedNode, VmRecord, unsuitable};
+use berth_spec::PlacementSpec;
 use berth_types::{Name, NodeId, Sha256, VmId, VmRef};
 use serde::de::DeserializeOwned;
 
@@ -29,6 +30,10 @@ impl Placed {
             return Err(Problem::not_implemented(&format!("placement for {id}")).into());
         }
         parse(json).map(Self)
+    }
+
+    pub(crate) fn placement(&self) -> &PlacementSpec {
+        &self.0.spec.placement
     }
 
     pub(crate) fn has_id(&self) -> bool {
@@ -65,12 +70,41 @@ fn parse<T: DeserializeOwned>(json: &[u8]) -> Result<T, ClientError> {
 }
 
 /// The nodes that may take the VM, best first.
-pub(crate) fn candidates(plan: &PlanReply) -> Result<Vec<NodeId>, ClientError> {
-    let chosen = &plan.decision.chosen;
-    if chosen.is_empty() {
-        return Err(Problem::no_candidate(&plan.decision).into());
+pub(crate) fn candidates(decision: &Decision) -> Result<Vec<NodeId>, ClientError> {
+    if decision.chosen.is_empty() {
+        return Err(Problem::no_candidate(decision).into());
     }
-    Ok(chosen.iter().map(|node| node.node).collect())
+    Ok(decision.chosen.iter().map(|node| node.node).collect())
+}
+
+/// A decision without the nodes that may not get the VM by what this device has verified about them.
+pub(crate) fn judge(
+    decision: &Decision,
+    placement: &PlacementSpec,
+    verified: impl Fn(&NodeId) -> Option<NodeRecord>,
+) -> Decision {
+    let mut judged = Decision {
+        chosen: Vec::new(),
+        rejected: decision.rejected.clone(),
+    };
+    for scored in &decision.chosen {
+        let reasons = match verified(&scored.node) {
+            Some(record) => unsuitable(placement, &record),
+            None => vec!["is not in the fleet as this device knows it".to_owned()],
+        };
+        if reasons.is_empty() {
+            judged.chosen.push(scored.clone());
+        } else {
+            judged.rejected.push(RejectedNode {
+                node: scored.node,
+                name: scored.name.clone(),
+                reasons,
+                unsupported: Vec::new(),
+                excluded: true,
+            });
+        }
+    }
+    judged
 }
 
 /// Checks that the node named in the record signed it. Ids are digests of keys, so this needs no

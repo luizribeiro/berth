@@ -18,8 +18,9 @@ use berth_api::{
     },
 };
 use berth_auth::{BodyDigest, NodeRef, RequestTarget, UserSpec};
-use berth_client::{Client, ClientError, ConnectOptions, RequestSigner};
+use berth_client::{Client, ClientError, ConnectOptions, Context, RequestSigner};
 use berth_fleet_core::NodeAddr;
+use berth_spec::PlacementTarget;
 use berth_transport::{Connection, DialError, Dialer, MemoryTransport, PathInfo};
 use berth_types::{Blake3, Name, Sha256};
 
@@ -96,6 +97,44 @@ async fn a_node_that_was_asked_for_is_never_replaced() {
         .await;
     assert!(matches!(error, Err(ClientError::Dial(_))));
     assert!(fleet.seen().is_empty());
+}
+
+#[tokio::test]
+async fn a_node_that_takes_only_vms_which_name_it_is_not_asked_unless_chosen() {
+    let fleet = Fleet::default();
+    for n in [1, 2] {
+        fleet.start(n, |_| problem(ProblemCode::Forbidden));
+    }
+    let mut context = fleet.context([1, 2]);
+    context.members[0].explicit_only = true;
+    let whoami = async |context: &Context, node| {
+        let options = ConnectOptions {
+            node,
+            ..ConnectOptions::default()
+        };
+        let client = fleet.client_of(context.clone(), options);
+        let before = fleet.seen().len();
+        let answer = client.call(&WHOAMI_GET, NoPath {}, NoQuery {}, NoBody);
+        let error = answer.await.unwrap_err();
+        let asked: Vec<_> = (fleet.trace().split_off(before).into_iter())
+            .map(|(node, _)| node)
+            .collect();
+        (asked, error)
+    };
+    assert_eq!(whoami(&context, None).await.0, [node(2)]);
+    assert_eq!(whoami(&context, Some(node(1))).await.0, [node(1)]);
+    // Whoever holds the roster is trusted with more than that.
+    context.home = Some(node(1));
+    assert_eq!(whoami(&context, None).await.0, [node(1)]);
+
+    context.home = None;
+    fleet.transport.disconnect(&node(2));
+    let (asked, error) = whoami(&context, None).await;
+    assert!(asked.is_empty() && matches!(error, ClientError::Dial(_)));
+    context.members[1].explicit_only = true;
+    let (asked, error) = whoami(&context, None).await;
+    assert!(asked.is_empty(), "{asked:?}");
+    assert!(error.to_string().contains("--via"), "{error}");
 }
 
 #[tokio::test]
@@ -320,6 +359,59 @@ async fn a_new_vm_is_planned_pinned_and_signed_for_the_candidates() {
         .await
         .unwrap();
     assert_eq!(fleet.seen()[2].node, node(3));
+}
+
+fn create_on(target: PlacementTarget) -> CreateVm {
+    let mut create = create(&[]);
+    create.spec.placement.target = target;
+    create
+}
+
+/// The node that is asked says where the VM can go, and may be wrong or lie.
+#[tokio::test]
+async fn a_node_that_may_not_have_the_vm_never_gets_it() {
+    let auto = || PlacementTarget::Auto;
+    let on = |n: u8| PlacementTarget::Node(name(&format!("node-{n}")));
+    let pool = || PlacementTarget::Pool(name("vault"));
+    for (target, planned, may) in [
+        (auto(), vec![2, 3, 1], vec![3, 1]),
+        (auto(), vec![2], vec![]),
+        (on(2), vec![2], vec![2]),
+        (on(3), vec![1, 2, 3], vec![3]),
+        (on(3), vec![1], vec![]),
+        (pool(), vec![1, 3], vec![3]),
+        // Nobody knows whose it is.
+        (auto(), vec![9, 3], vec![3]),
+        (auto(), vec![9], vec![]),
+    ] {
+        let case = format!("{target:?} {planned:?}");
+        let fleet = Fleet::default();
+        fleet.start(1, move |seen| match seen.path.as_str() {
+            "/v1/placement/plan" => ok(&plan(planned.clone())),
+            "/v1/vms" => status(202, &created(vm_id(1), node(3))),
+            _ => problem(ProblemCode::Forbidden),
+        });
+        let mut context = fleet.context([1]);
+        context.members[1].explicit_only = true;
+        context.members[2].pools = [name("vault")].into();
+        let client = fleet.client_of(context, ConnectOptions::default());
+        let made = client.call(&VM_CREATE, NoPath {}, NoQuery {}, create_on(target));
+        let made = made.await;
+        let allowed: Vec<_> = (fleet.seen().iter())
+            .filter_map(|seen| match seen.target() {
+                RequestTarget::Place { nodes, .. } => Some(nodes.clone()),
+                _ => None,
+            })
+            .collect();
+        if may.is_empty() {
+            assert_eq!(code(&made.unwrap_err()), Some(ProblemCode::NoCapacity));
+            assert!(allowed.is_empty(), "{case}: {allowed:?}");
+        } else {
+            made.unwrap();
+            let may: Vec<_> = may.into_iter().map(node).collect();
+            assert_eq!(allowed, [may], "{case}");
+        }
+    }
 }
 
 #[tokio::test]

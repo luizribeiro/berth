@@ -125,6 +125,8 @@ impl Node {
             nodes: vec![address(1), address(2)],
             relays: Vec::new(),
             authorities: Vec::new(),
+            home: None,
+            members: Vec::new(),
         };
         let options = ConnectOptions {
             node,

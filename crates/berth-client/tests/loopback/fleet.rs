@@ -13,11 +13,11 @@ use berth_auth::{
     verify_request,
 };
 use berth_client::{Client, ConnectOptions, Context, KeyKind, KeyRef, RequestSigner};
-use berth_fleet_core::NodeAddr;
+use berth_fleet_core::{NodeAddr, NodeRecord};
 use berth_transport::{
     DigestBody, MemoryTransport, PeerIdentity, ServerLimits, StreamSender, accept_upgrade, serve,
 };
-use berth_types::{DeviceId, FleetId, Name, NodeId, UnixMillis};
+use berth_types::{Arch, DeviceId, FleetId, Name, NodeId, UnixMillis};
 use bytes::Bytes;
 use http::{HeaderMap, Request, Response, StatusCode};
 use http_body_util::{BodyExt, Full};
@@ -152,6 +152,22 @@ pub fn addr(n: u8) -> NodeAddr {
     }
 }
 
+/// What the roster says about the node, which is named `node-<n>`.
+pub fn member(n: u8) -> NodeRecord {
+    NodeRecord {
+        id: node(n),
+        name: name(&format!("node-{n}")),
+        sign_key: node_key(n).public(),
+        transport_key: [n; 32],
+        arch: Arch::X86_64,
+        labels: Default::default(),
+        pools: Default::default(),
+        explicit_only: false,
+        addrs: Vec::new(),
+        joined: UnixMillis(0),
+    }
+}
+
 impl Default for Fleet {
     fn default() -> Self {
         Self {
@@ -215,6 +231,8 @@ impl Fleet {
             nodes: nodes.into_iter().map(addr).collect(),
             relays: Vec::new(),
             authorities: Vec::new(),
+            home: None,
+            members: (1..=3).map(member).collect(),
         }
     }
 
@@ -227,10 +245,14 @@ impl Fleet {
         nodes: impl IntoIterator<Item = u8>,
         options: ConnectOptions,
     ) -> Client {
+        self.client_of(self.context(nodes), options)
+    }
+
+    pub fn client_of(&self, context: Context, options: ConnectOptions) -> Client {
         Client::with_dialer(
             Arc::new(self.transport.clone()),
             RequestSigner::device(self.id, self.device.clone()),
-            self.context(nodes),
+            context,
             options,
         )
     }

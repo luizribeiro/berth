@@ -197,6 +197,8 @@ impl Lab {
             nodes: Vec::new(),
             relays: Vec::new(),
             authorities: Vec::new(),
+            home: None,
+            members: Vec::new(),
         };
         context.update(&roster).unwrap();
         let options = ConnectOptions {

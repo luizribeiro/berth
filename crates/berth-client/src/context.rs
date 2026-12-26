@@ -10,7 +10,7 @@ use std::{
 };
 
 use berth_auth::{PublicKey, SignerId, SoftwareKey};
-use berth_fleet_core::{NodeAddr, RelayRecord, Removed, Roster};
+use berth_fleet_core::{NodeAddr, NodeRecord, RelayRecord, Removed, Roster};
 use berth_types::{Epoch, FleetId, Name, NodeId};
 use serde::{Deserialize, Serialize};
 use tempfile::NamedTempFile;
@@ -35,10 +35,16 @@ pub struct Context {
     pub nodes: Vec<NodeAddr>,
     pub relays: Vec<RelayRecord>,
     pub authorities: Vec<PublicKey>,
+    /// Absent, like `members`, until this device has seen a roster.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub home: Option<NodeId>,
+    /// What the roster says about the nodes, and none of them can say of itself.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub members: Vec<NodeRecord>,
 }
 
 impl Context {
-    /// Takes over the nodes, relays and authorities of a roster that was verified for this fleet.
+    /// Takes over what a roster that was verified for this fleet says.
     pub fn update(&mut self, roster: &Roster) -> Result<(), ClientError> {
         if roster.fleet_id() != self.fleet {
             return Err(ClientError::Context(format!(
@@ -53,6 +59,8 @@ impl Context {
             .collect();
         self.relays = roster.relays().cloned().collect();
         self.authorities = roster.authorities().keys().copied().collect();
+        self.home = Some(roster.home());
+        self.members = roster.nodes().cloned().collect();
         Ok(())
     }
 
@@ -260,6 +268,7 @@ impl ContextStore {
             })
         };
         stored.context.nodes.retain(|node| !is_removed(node.node));
+        stored.context.members.retain(|node| !is_removed(node.id));
         stored.roster = Some((epoch, seq));
         self.write(&stored)
     }
@@ -326,11 +335,14 @@ impl ContextStore {
 #[cfg(test)]
 mod tests {
     use berth_auth::{Signer, SignerId};
+    use berth_types::{Arch, Labels, UnixMillis};
     use tempfile::TempDir;
 
     use super::*;
 
     fn context(name: &str, key: &Path) -> Context {
+        let id = NodeId::new([2; 16]);
+        let sign_key = SoftwareKey::from_secret(&[4; 32]).unwrap().public();
         let relay = RelayRecord {
             name: "home".parse().unwrap(),
             url: "https://relay.example:8443".into(),
@@ -347,13 +359,26 @@ mod tests {
             },
             user: "ana".parse().unwrap(),
             nodes: vec![NodeAddr {
-                node: NodeId::new([2; 16]),
+                node: id,
                 transport_key: [3; 32],
                 direct: vec!["192.0.2.1:7000".parse().unwrap()],
                 relays: vec![relay.clone()],
             }],
             relays: vec![relay],
-            authorities: Vec::new(),
+            authorities: vec![sign_key],
+            home: Some(id),
+            members: vec![NodeRecord {
+                id,
+                name: "attic".parse().unwrap(),
+                sign_key,
+                transport_key: [3; 32],
+                arch: Arch::Aarch64,
+                labels: Labels([("rack".parse().unwrap(), "2".parse().unwrap())].into()),
+                pools: ["vault".parse().unwrap()].into(),
+                explicit_only: true,
+                addrs: vec!["192.0.2.1:7000".parse().unwrap()],
+                joined: UnixMillis(7),
+            }],
         }
     }
 
