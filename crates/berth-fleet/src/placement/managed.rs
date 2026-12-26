@@ -113,6 +113,6 @@ impl FleetNode {
         let found = self.find_vm(&VmRef::Name(name.clone()), project).await?;
         let node = found.peek_unverified()?.node;
         let detail = format!("the VM {name} exists on {node} and {manager} did not create it");
-        Err(Problem::new(ProblemCode::ExistsUnmanaged, detail).with_hint("adopt=true"))
+        Err(Problem::new(ProblemCode::ExistsUnmanaged, detail))
     }
 }

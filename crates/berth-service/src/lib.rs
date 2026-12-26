@@ -43,6 +43,11 @@ use berth_api::{Problem, ProblemCode};
 use berth_auth::{Permit, RequestProof, Signed};
 use berth_types::Name;
 
+// `--force` of `berth vm delete` cuts the power of the VM and says nothing about its manager.
+pub const HOW_TO_OVERRIDE: &str =
+    "`--force` changes it all the same, and for `berth vm delete` that is `--override-manager`";
+const HOW_TO_ADOPT: &str = "`--adopt` takes it over, or `adopt = true` in a manifest";
+
 /// Conditions that every write shares.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct WriteOptions {
@@ -109,14 +114,14 @@ impl WriteOptions {
                 if manager.as_ref() != Some(current) && !self.overrides(current) =>
             {
                 let detail = format!("{current} manages this object");
-                Err(Problem::new(ProblemCode::ManagedByOther, detail).with_hint("force=true"))
+                Err(Problem::new(ProblemCode::ManagedByOther, detail).with_hint(HOW_TO_OVERRIDE))
             }
             _ if self.release => Ok(None),
             (None, Some(_)) if !self.adopt => Err(Problem::new(
                 ProblemCode::ExistsUnmanaged,
                 "the object exists and has no manager",
             )
-            .with_hint("adopt=true")),
+            .with_hint(HOW_TO_ADOPT)),
             (current, manager) => Ok(manager.as_ref().or(current).cloned()),
         }
     }
@@ -175,9 +180,13 @@ mod tests {
                 Err(ProblemCode::ManagedByOther),
             ),
         ] {
-            let result = options
-                .manager_after(current)
-                .map_err(|problem| problem.code);
+            let result = options.manager_after(current).map_err(|problem| {
+                // What a person can type, and not what the API calls it.
+                let hint = problem.hint.unwrap_or_default();
+                let refused = problem.code != ProblemCode::NotFound;
+                assert_eq!(hint.contains("`--"), refused, "{hint}");
+                problem.code
+            });
             assert_eq!(
                 result,
                 expected.map(|name| name.cloned()),

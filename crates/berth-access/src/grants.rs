@@ -91,7 +91,8 @@ impl Access {
                     meaning.missing = Some(missing(format!("VM {vm}")));
                 }
                 (Err(problem), ..) if problem.code == ProblemCode::NotFound => {
-                    return Err(missing(format!("VM {vm} in the project {}", spec.project)));
+                    let problem = missing(format!("VM {vm} in the project {}", spec.project));
+                    return Err(problem.with_hint("a VM of another project needs its id here"));
                 }
                 (Err(problem), ..) => return Err(problem),
             }
@@ -137,7 +138,7 @@ impl Access {
             .collect();
         for name in names {
             let digest = known.get(name).copied().unwrap_or_else(|| {
-                meaning.missing = Some(missing(format!("image {name}")));
+                meaning.missing = Some(missing(format!("image {name} on the home node")));
                 UNKNOWN_IMAGE
             });
             meaning.images.insert(name.clone(), digest);

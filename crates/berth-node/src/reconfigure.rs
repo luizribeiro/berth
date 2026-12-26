@@ -10,7 +10,7 @@ use berth_node_core::{HostPort, Ledger, LedgerError, LedgerState};
 use berth_ops::{Define, OwnVolume, VmOp};
 use berth_privd_proto::UnitState;
 use berth_service::{
-    About, WriteOptions,
+    About, HOW_TO_OVERRIDE, WriteOptions,
     projects::{hear_of_project, project_named},
     settings,
 };
@@ -45,7 +45,7 @@ pub fn check_manager(row: &VmRow, options: &WriteOptions) -> Result<(), Problem>
             if caller.as_ref() != Some(manager) && !options.overrides(manager) =>
         {
             let detail = format!("{manager} manages this VM");
-            Err(Problem::new(ProblemCode::ManagedByOther, detail))
+            Err(Problem::new(ProblemCode::ManagedByOther, detail).with_hint(HOW_TO_OVERRIDE))
         }
         (None, Some(manager)) if !options.adopt => {
             let detail = format!("the VM exists, and {manager} did not make it");
