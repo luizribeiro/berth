@@ -493,14 +493,10 @@ impl<U: UnitManager> Executor<U> {
                 net: ActiveState::Inactive,
                 generation: Generation(0),
                 incarnation: None,
-                invocation: String::new(),
                 damage: None,
             });
             match kind {
-                UnitKind::Vmm => {
-                    state.vmm = raw.active;
-                    state.invocation = raw.invocation;
-                }
+                UnitKind::Vmm => state.vmm = raw.active,
                 UnitKind::Proxy => state.proxy = raw.active,
                 UnitKind::Net => state.net = raw.active,
             }

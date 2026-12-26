@@ -84,8 +84,6 @@ pub struct UnitState {
     /// What the launcher last started. Zero before the first start.
     pub generation: Generation,
     pub incarnation: Option<Incarnation>,
-    /// systemd's InvocationID of the VMM unit.
-    pub invocation: String,
     /// Why the host cannot tell which run of the VM this is.
     pub damage: Option<String>,
 }

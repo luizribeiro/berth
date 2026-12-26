@@ -303,7 +303,6 @@ impl World {
             net: ActiveState::Inactive,
             generation: self.applied,
             incarnation: Some(incarnation()),
-            invocation: String::new(),
             damage: None,
         }]
     }

@@ -1,5 +1,5 @@
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
     process::Command,
     sync::{Mutex, MutexGuard, PoisonError},
@@ -54,7 +54,6 @@ impl UnitKind {
 pub struct RawUnit {
     pub name: String,
     pub active: ActiveState,
-    pub invocation: String,
 }
 
 /// `start` and `stop` return once the change is queued.
@@ -128,9 +127,15 @@ impl UnitManager for Systemctl {
     }
 
     fn states(&self, pattern: &str) -> Result<Vec<RawUnit>, HostError> {
-        let properties = "--property=Id,ActiveState,Job,InvocationID";
-        self.run(&["show", properties, "--", pattern])
-            .map(|output| parse_show(&output))
+        // `show` would tell all of it at once. But it asks for every property of each unit, and for
+        // some of them systemd searches the disk, which takes it many milliseconds a unit.
+        let list = |what: &[&str]| {
+            let form = ["--plain", "--no-legend", "--full", "--", pattern];
+            self.run(&[what, &form].concat())
+        };
+        // Not after the units: one that has started by then has no job any more.
+        let jobs = list(&["list-jobs"])?;
+        list(&["list-units", "--all"]).map(|units| parse_lists(&units, &jobs))
     }
 
     fn reload(&self) -> Result<(), HostError> {
@@ -149,35 +154,30 @@ impl UnitManager for Systemctl {
     }
 }
 
-/// `systemctl show` prints one block of `Key=value` lines for each unit.
-fn parse_show(output: &str) -> Vec<RawUnit> {
-    output
-        .split("\n\n")
-        .filter_map(|block| {
-            let fields: BTreeMap<&str, &str> = block
-                .lines()
-                .filter_map(|line| line.split_once('='))
-                .collect();
-            let waits = fields
-                .get("Job")
-                .is_some_and(|job| !matches!(*job, "" | "0"));
-            let active = match *fields.get("ActiveState")? {
-                "active" | "reloading" | "refreshing" => ActiveState::Active,
-                "activating" => ActiveState::Activating,
-                // Maintenance runs while the unit is stopped and must finish first.
-                "deactivating" | "maintenance" => ActiveState::Deactivating,
-                // systemd calls it down until everything that it is ordered after has started.
-                _ if waits => ActiveState::Activating,
-                "failed" => ActiveState::Failed,
-                _ => ActiveState::Inactive,
-            };
-            Some(RawUnit {
-                name: (*fields.get("Id")?).to_owned(),
-                active,
-                invocation: (*fields.get("InvocationID").unwrap_or(&"")).to_owned(),
-            })
-        })
-        .collect()
+/// Of `list-units`, whose lines begin with the unit, whether its file was found, and its state, and
+/// of `list-jobs`, where the unit comes after the number of the job.
+fn parse_lists(units: &str, jobs: &str) -> Vec<RawUnit> {
+    let waiting: BTreeSet<&str> = jobs
+        .lines()
+        .filter_map(|line| line.split_whitespace().nth(1))
+        .collect();
+    let unit = |line: &str| {
+        let mut words = line.split_whitespace();
+        let (name, _, state) = (words.next()?, words.next()?, words.next()?);
+        let active = match state {
+            "active" | "reloading" | "refreshing" => ActiveState::Active,
+            "activating" => ActiveState::Activating,
+            // Maintenance runs while the unit is stopped and must finish first.
+            "deactivating" | "maintenance" => ActiveState::Deactivating,
+            // systemd calls it down until everything that it is ordered after has started.
+            _ if waiting.contains(name) => ActiveState::Activating,
+            "failed" => ActiveState::Failed,
+            _ => ActiveState::Inactive,
+        };
+        let name = name.to_owned();
+        Some(RawUnit { name, active })
+    };
+    units.lines().filter_map(unit).collect()
 }
 
 /// Remembers units instead of running them. For tests and for hosts that run no guests.
@@ -190,7 +190,6 @@ pub struct MemoryUnits {
 struct Memory {
     units: BTreeMap<String, RawUnit>,
     calls: Vec<String>,
-    started: u64,
 }
 
 impl MemoryUnits {
@@ -227,14 +226,11 @@ impl UnitManager for MemoryUnits {
             .get(unit)
             .is_some_and(|unit| !unit.active.is_down());
         if !running {
-            memory.started += 1;
-            let invocation = format!("{:032x}", memory.started);
             memory.units.insert(
                 unit.to_owned(),
                 RawUnit {
                     name: unit.to_owned(),
                     active: ActiveState::Active,
-                    invocation,
                 },
             );
         }
@@ -317,39 +313,38 @@ mod tests {
     }
 
     #[test]
-    fn systemctl_output_is_read_by_block() {
-        let output = "Id=berth-vm@a.service\nActiveState=active\nJob=\nInvocationID=0123\n\n\
-                      InvocationID=\nJob=\nActiveState=failed\nId=berth-net@a.service\n";
-        assert_eq!(
-            parse_show(output),
-            [
-                RawUnit {
-                    name: "berth-vm@a.service".into(),
-                    active: ActiveState::Active,
-                    invocation: "0123".into(),
-                },
-                RawUnit {
-                    name: "berth-net@a.service".into(),
-                    active: ActiveState::Failed,
-                    invocation: String::new(),
-                },
-            ]
-        );
-        assert_eq!(parse_show("\n"), []);
+    fn the_lists_of_systemctl_are_read() {
+        let units = "berth-vm@a.service loaded active running VM a\n\
+                     berth-net@a.service not-found failed failed berth-net@a.service\n";
+        let unit = |name: &str, active| RawUnit {
+            name: name.into(),
+            active,
+        };
+        let expected = [
+            unit("berth-vm@a.service", ActiveState::Active),
+            unit("berth-net@a.service", ActiveState::Failed),
+        ];
+        assert_eq!(parse_lists(units, ""), expected);
+        assert_eq!(parse_lists("\n", "\n"), []);
     }
 
     #[test]
     fn a_unit_that_waits_for_its_start_is_not_down() {
-        for (state, job, expected) in [
-            ("inactive", "", ActiveState::Inactive),
-            ("inactive", "0", ActiveState::Inactive),
-            ("inactive", "71", ActiveState::Activating),
-            ("failed", "71", ActiveState::Activating),
-            ("deactivating", "71", ActiveState::Deactivating),
-            ("active", "71", ActiveState::Active),
+        let job = "  71 a.service start waiting\n 712 b.service start running\n";
+        for (state, jobs, expected) in [
+            ("inactive dead", "", ActiveState::Inactive),
+            (
+                "inactive dead",
+                " 71 b.service start waiting",
+                ActiveState::Inactive,
+            ),
+            ("inactive dead", job, ActiveState::Activating),
+            ("failed failed", job, ActiveState::Activating),
+            ("deactivating stop-sigterm", job, ActiveState::Deactivating),
+            ("active running", job, ActiveState::Active),
         ] {
-            let units = parse_show(&format!("Id=a.service\nActiveState={state}\nJob={job}\n"));
-            assert_eq!(units[0].active, expected, "{state} {job}");
+            let units = parse_lists(&format!("a.service loaded {state} A unit"), jobs);
+            assert_eq!(units[0].active, expected, "{state} {jobs}");
         }
     }
 }

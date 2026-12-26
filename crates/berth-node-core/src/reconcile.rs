@@ -138,7 +138,6 @@ mod tests {
             net: ActiveState::Inactive,
             generation: Generation(1),
             incarnation: None,
-            invocation: String::new(),
             damage: None,
         }
     }

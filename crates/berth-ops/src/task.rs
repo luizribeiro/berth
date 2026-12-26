@@ -485,7 +485,6 @@ mod tests {
             net: ActiveState::Inactive,
             generation: Generation(1),
             incarnation: None,
-            invocation: String::new(),
             damage: None,
         };
         let mut up = Up::new(vm);
