@@ -64,16 +64,30 @@ impl App {
         patience(self.global.timeout, more)
     }
 
-    pub fn selection(&self) -> Result<Selection, ClientError> {
+    fn selection_input(&self) -> Result<SelectionInput, ClientError> {
         let input = SelectionInput::detect(
             self.global.context.clone(),
             self.global.instance.clone(),
             &self.contexts,
         )?;
-        select(&SelectionInput {
+        Ok(SelectionInput {
             is_instance_typed: self.global.is_instance_typed,
             ..input
         })
+    }
+
+    pub fn selection(&self) -> Result<Selection, ClientError> {
+        select(&self.selection_input()?)
+    }
+
+    /// The node on this machine, whatever context is in use.
+    pub async fn node_here(&self) -> Result<Client, ClientError> {
+        let input = SelectionInput {
+            context: None,
+            current_context: None,
+            ..self.selection_input()?
+        };
+        Client::connect(&select(&input)?, &self.contexts, self.options()).await
     }
 
     /// Whoever talks to a node on this machine can start it, if that is what is missing.

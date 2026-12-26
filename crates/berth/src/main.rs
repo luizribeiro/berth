@@ -197,7 +197,7 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
         Command::Grant(command) => grant::run(&app, command).await,
         Command::Login(options) => login::login(&app, options).await,
         Command::Logout(options) => login::logout(&app, options).await,
-        Command::Context(command) => context::run(&app, command),
+        Command::Context(command) => context::run(&app, command).await,
         Command::Whoami => access::whoami(&app).await,
         Command::Audit(options) => history::audit(&app, options).await,
         Command::Events(options) => history::events(&app, options).await,

@@ -1,4 +1,4 @@
-use std::time::Duration;
+use std::{collections::BTreeSet, time::Duration};
 
 use anyhow::{Context as _, bail};
 use berth_api::{CreateInvite, Invite, InvitePath, InviteSummary, NoBody, NoPath, NoQuery, ops};
@@ -101,9 +101,11 @@ pub async fn run(app: &App, command: Command) -> anyhow::Result<()> {
             options,
         } => {
             let client = app.client().await?;
-            let me = client.context().map(|context| context.user.clone());
-            let user = (user.or(me)).ok_or_else(|| usage("say with --user whose device it is"))?;
             let roster = client.roster().await?;
+            let user = match user.or(who_am_i(app, &client, &roster)?) {
+                Some(user) => user,
+                None => return Err(usage("say with --user whose device it is")),
+            };
             let role = |name| keys::named(&roster, PolicyKind::Role, &name);
             let kind = InviteKind::Device {
                 user: keys::named(&roster, PolicyKind::User, &user)?,
@@ -123,6 +125,19 @@ pub async fn run(app: &App, command: Command) -> anyhow::Result<()> {
             deleted(app, "invite", &invite.to_string(), false)
         }
     }
+}
+
+/// The user of the context in use. A socket says nothing about users, but whoever is one of this
+/// fleet here has a context that does.
+fn who_am_i(app: &App, client: &Client, roster: &Roster) -> anyhow::Result<Option<Name>> {
+    if let Some(context) = client.context() {
+        return Ok(Some(context.user.clone()));
+    }
+    let contexts = app.contexts.list()?.into_iter();
+    let ours = contexts.filter(|context| context.fleet == roster.fleet_id());
+    let mut users: BTreeSet<_> = ours.map(|context| context.user).collect();
+    let user = users.pop_first();
+    Ok(user.filter(|_| users.is_empty()))
 }
 
 async fn invite(

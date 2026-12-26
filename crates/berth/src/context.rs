@@ -1,4 +1,6 @@
-use berth_client::{Context, KeyKind};
+use anyhow::bail;
+use berth_client::{ClientError, Context, KeyKind};
+use berth_fleet_core::NodeAddr;
 use berth_types::Name;
 use serde::Serialize;
 use serde_json::json;
@@ -41,7 +43,7 @@ impl Row for Shown {
     }
 }
 
-pub fn run(app: &App, command: Command) -> anyhow::Result<()> {
+pub async fn run(app: &App, command: Command) -> anyhow::Result<()> {
     let current = app.contexts.current()?;
     let shown = |context: Context| Shown {
         current: current.as_ref() == Some(&context.name),
@@ -60,6 +62,16 @@ pub fn run(app: &App, command: Command) -> anyhow::Result<()> {
         }
         Command::Use { name } => {
             must_exist(app, &name)?;
+            if leads_nowhere(&app.contexts.get(&name)?) {
+                // Whoever made the fleet on this machine did so before anybody could reach it.
+                let _ = catch_up(app, &name).await;
+            }
+            if leads_nowhere(&app.contexts.get(&name)?) {
+                bail!(
+                    "nobody can reach the fleet of {name} from elsewhere yet: no node listens on an \
+                     address, and there is no relay"
+                );
+            }
             app.contexts.set_current(&name)?;
             say_if_unused(&name);
             if app.is_json() {
@@ -82,6 +94,16 @@ pub fn run(app: &App, command: Command) -> anyhow::Result<()> {
             show(&shown)
         }
     }
+}
+
+fn leads_nowhere(context: &Context) -> bool {
+    let has_way = |node: &NodeAddr| !(node.direct.is_empty() && node.relays.is_empty());
+    context.relays.is_empty() && !context.nodes.iter().any(has_way)
+}
+
+async fn catch_up(app: &App, name: &Name) -> Result<(), ClientError> {
+    let roster = app.node_here().await?.roster().await?;
+    app.contexts.refresh(name, &roster)
 }
 
 /// A variable goes before the current context, and may have been set long ago.

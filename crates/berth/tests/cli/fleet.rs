@@ -349,8 +349,10 @@ async fn a_fleet_has_one_first_administrator() {
 #[tokio::test(flavor = "multi_thread")]
 async fn an_invite_names_the_home_and_is_signed() {
     let node = Home::new(None).start();
+    let args = ["fleet", "invite", "device"];
+    let error = node.fails(&args, 2).await;
+    assert!(error.contains("--user"), "{error}");
     node.ok(INIT).await;
-    let args = ["fleet", "invite", "device", "--user", "ana"];
     let error = node.fails(&args, 1).await;
     assert!(error.contains("no address"), "{error}");
 
@@ -795,8 +797,19 @@ async fn a_node_that_was_removed_says_so() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_context_is_chosen_by_its_name() {
-    let node = Home::new(None).start();
+    let home = Home::new(None);
+    let node = home.start();
     node.ok(INIT).await;
+    let error = node.fails(&["context", "use", "home"], 1).await;
+    assert!(error.contains("no relay"), "{error}");
+    let record = berth_fleet_core::RelayRecord {
+        name: name("main"),
+        url: "https://relay.example".into(),
+        host_hints: Vec::new(),
+        node: None,
+        disabled: false,
+    };
+    home.push(RosterOp::SetRelay(record));
     let used = node.json(&["context", "use", "home"]).await;
     assert_eq!(
         (&used["name"], &used["current"]),
