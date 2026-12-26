@@ -251,6 +251,12 @@ impl Host {
             .find(|(connection, _)| connection.remote_id().as_bytes() == key)
     }
 
+    /// Whether the node has dialed this one since then. It would have used the connection that there
+    /// was if it still had it, so it has probably been restarted.
+    pub(crate) fn has_dialed_since(&self, node: NodeId, key: &[u8; 32], since: Instant) -> bool {
+        (self.connection_from(node, key)).is_some_and(|(_, at)| at > since)
+    }
+
     /// Changes when a node has dialed this one.
     pub(crate) fn arrivals(&self) -> watch::Receiver<impl Sized + use<>> {
         self.nodes.subscribe()

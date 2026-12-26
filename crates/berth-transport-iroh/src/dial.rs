@@ -159,12 +159,9 @@ impl Pool {
         self.replaced.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Whether the node has dialed this one since the connection was made. It would have used that
-    /// one if it still had it, so it has probably been restarted.
     fn is_outdated(&self, peer: &Peer, to: &NodeAddr) -> bool {
         let host = self.host.as_ref().and_then(Weak::upgrade);
-        let latest = host.and_then(|host| host.connection_from(to.node, &to.transport_key));
-        latest.is_some_and(|(_, at)| at > peer.since)
+        host.is_some_and(|host| host.has_dialed_since(to.node, &to.transport_key, peer.since))
     }
 
     fn dials(&self) -> std::sync::MutexGuard<'_, JoinSet<()>> {
@@ -191,7 +188,7 @@ impl Pool {
         let mut dials = self.dials();
         while dials.try_join_next().is_some() {}
         dials.spawn(async move {
-            let outcome = reach(&links, host.as_deref(), &to).await;
+            let outcome = reach(&links, host.as_ref(), &to).await;
             let outcome = outcome.map(Arc::new).map_err(Arc::new);
             match &outcome {
                 Ok(peer) => {
@@ -292,9 +289,9 @@ fn ways(links: &Links, to: &NodeAddr) -> Result<(Vec<RelayUrl>, Vec<SocketAddr>)
 /// Dials the node, unless it has dialed this one: a node without an address may have no other way.
 /// And iroh begins a second connection to a peer only on the path that it chose for the first one,
 /// but from whichever of this node's addresses the kernel picks.
-async fn reach(links: &Links, host: Option<&Host>, to: &NodeAddr) -> Result<Peer, DialError> {
+async fn reach(links: &Links, host: Option<&Arc<Host>>, to: &NodeAddr) -> Result<Peer, DialError> {
     let Some(host) = host else {
-        return connect(links, to).await;
+        return connect(links, None, to).await;
     };
     let from_it = || host.connection_from(to.node, &to.transport_key);
     let theirs = async |(connection, since)| Peer {
@@ -302,6 +299,7 @@ async fn reach(links: &Links, host: Option<&Host>, to: &NodeAddr) -> Result<Peer
         since,
         is_theirs: true,
         identity: identity(to),
+        host: Some(Arc::downgrade(host)),
         usage: Usage::new(),
         _link: links.current().await,
     };
@@ -321,7 +319,7 @@ async fn reach(links: &Links, host: Option<&Host>, to: &NodeAddr) -> Result<Peer
         std::future::pending().await
     };
     tokio::select! {
-        dialed = connect(links, to) => dialed,
+        dialed = connect(links, Some(host), to) => dialed,
         connection = dialed_us => Ok(theirs(connection).await),
     }
 }
@@ -333,7 +331,11 @@ fn identity(to: &NodeAddr) -> PeerIdentity {
     }
 }
 
-async fn connect(links: &Links, to: &NodeAddr) -> Result<Peer, DialError> {
+async fn connect(
+    links: &Links,
+    host: Option<&Arc<Host>>,
+    to: &NodeAddr,
+) -> Result<Peer, DialError> {
     let (relays, direct) = ways(links, to)?;
     let key = PublicKey::from_bytes(&to.transport_key)
         .map_err(|_| DialError::Config("the node's endpoint key is not a key".into()))?;
@@ -362,6 +364,7 @@ async fn connect(links: &Links, to: &NodeAddr) -> Result<Peer, DialError> {
         since: Instant::now(),
         is_theirs: false,
         identity: identity(to),
+        host: host.map(Arc::downgrade),
         usage: Usage::new(),
         _link: link,
     })
@@ -394,6 +397,8 @@ struct Peer {
     /// Whether the node dialed this one. It closes the connection when neither uses it.
     is_theirs: bool,
     identity: PeerIdentity,
+    /// See [`Pool::host`].
+    host: Option<Weak<Host>>,
     usage: Usage,
     /// Closing the endpoint would close the connection.
     _link: Arc<Link>,
@@ -413,6 +418,21 @@ impl Connection for Peer {
             receive,
             _in_use: Some(in_use),
         }))
+    }
+
+    async fn replaced(&self) {
+        let host = || self.host.as_ref().and_then(Weak::upgrade);
+        let (Some(node), Some(mut arrivals)) =
+            (self.identity.node(), host().map(|host| host.arrivals()))
+        else {
+            return std::future::pending().await;
+        };
+        let key = self.connection.remote_id();
+        while !host().is_some_and(|host| host.has_dialed_since(node, key.as_bytes(), self.since)) {
+            if arrivals.changed().await.is_err() {
+                return std::future::pending().await;
+            }
+        }
     }
 
     fn refusal(&self) -> Option<String> {

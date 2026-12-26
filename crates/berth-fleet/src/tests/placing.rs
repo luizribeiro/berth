@@ -475,6 +475,22 @@ async fn a_node_that_dies_after_it_reserved_is_replaced() {
     assert_eq!(holders(&world, create.id.unwrap()).len(), 1);
 }
 
+/// Whoever was killed says goodbye to nobody, so its old connections look alive.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_node_that_comes_back_is_asked_again_what_it_did_not_hear() {
+    let world = World::fleet(&["berth-1", "berth-2", "berth-3"]).await;
+    with_memory(&world, &[256, 1100, 65536]);
+    let killed = &world.nodes[2];
+    let comes_back = async || {
+        sleep(Duration::from_millis(200)).await;
+        killed.comes_back();
+    };
+    let create = vm("web", 1024);
+    *killed.silent_at.lock().unwrap() = Some("/v1/node/locate");
+    let (chosen, ()) = tokio::join!(world.plan(0, &create), comes_back());
+    assert_eq!(chosen.unwrap(), [2, 1]);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_lost_commit_never_makes_two_vms() {
     let world = World::fleet(&["berth-1", "berth-2", "berth-3"]).await;

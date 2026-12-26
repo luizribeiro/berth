@@ -507,10 +507,13 @@ async fn a_node_that_dies_with_a_reservation_is_replaced() {
     }
     lab.nodes[2].kill_daemon().await.unwrap();
     lab.nodes[2].set_failpoints("noderpc.after_reserve=abort");
-    lab.nodes[2].start_daemon().await.unwrap();
     let request = vm("web", 1024);
     let alice = lab.alice(0).await;
-    let created = create(&alice, request.clone()).await.unwrap();
+    // The others have not noticed yet that it was killed, and ask the process that is gone.
+    let (created, started) =
+        tokio::join!(create(&alice, request.clone()), lab.nodes[2].start_daemon());
+    started.unwrap();
+    let created = created.unwrap();
     assert_eq!(node_of(&created), lab.ids[1]);
 
     // The dead node comes back without a second VM.

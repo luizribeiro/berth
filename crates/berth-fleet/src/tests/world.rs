@@ -3,6 +3,7 @@
 use std::{
     collections::BTreeMap,
     convert::Infallible,
+    io,
     sync::{
         Arc, Mutex, PoisonError,
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -35,8 +36,8 @@ use berth_service::{
 };
 use berth_store::Store;
 use berth_transport::{
-    Connection, DialError, Dialer, MemoryTransport, PeerIdentity, ServerLimits, accept_upgrade,
-    send, serve,
+    BoxIo, Connection, DialError, Dialer, MemoryTransport, PathInfo, PeerIdentity, ServerLimits,
+    accept_upgrade, send, serve,
 };
 use berth_types::{DeviceId, Labels, MiB, Millis, Name, NodeId, UniqueName, UnixMillis, VmId};
 use bytes::Bytes;
@@ -47,6 +48,7 @@ use serde::{Serialize, de::DeserializeOwned};
 use tempfile::TempDir;
 use tokio::{
     io::{AsyncReadExt as _, AsyncWriteExt as _, copy, split},
+    sync::watch,
     task::AbortHandle,
     time::Instant,
 };
@@ -105,6 +107,7 @@ pub struct TestNode {
     pub newer: Mutex<Option<Signed<Change>>>,
     server: Mutex<Option<AbortHandle>>,
     has_power: Arc<AtomicBool>,
+    restarts: Restarts,
     dialer: Arc<dyn Dialer>,
     /// The other nodes let it in no more.
     pub turned_away: Arc<AtomicBool>,
@@ -121,11 +124,45 @@ pub fn key(n: u8) -> SoftwareKey {
     SoftwareKey::from_secret(&[n; 32]).unwrap()
 }
 
+/// How often each node came back without a goodbye to those that were connected to it.
+type Restarts = Arc<watch::Sender<BTreeMap<NodeId, u32>>>;
+
 /// Dials for a node as long as that has power.
 struct Powered {
     dialer: Arc<dyn Dialer>,
     has_power: Arc<AtomicBool>,
     turned_away: Arc<AtomicBool>,
+    restarts: Restarts,
+}
+
+struct Replaceable {
+    connection: Arc<dyn Connection>,
+    to: NodeId,
+    restarts: watch::Receiver<BTreeMap<NodeId, u32>>,
+}
+
+#[async_trait]
+impl Connection for Replaceable {
+    fn peer(&self) -> &PeerIdentity {
+        self.connection.peer()
+    }
+
+    async fn open(&self) -> io::Result<BoxIo> {
+        self.connection.open().await
+    }
+
+    fn path(&self) -> PathInfo {
+        self.connection.path()
+    }
+
+    async fn replaced(&self) {
+        let mut restarts = self.restarts.clone();
+        let before = self.restarts.borrow().get(&self.to).copied();
+        let is_new = |now: &BTreeMap<_, _>| now.get(&self.to).copied() != before;
+        if restarts.wait_for(is_new).await.is_err() {
+            std::future::pending().await
+        }
+    }
 }
 
 #[async_trait]
@@ -140,7 +177,11 @@ impl Dialer for Powered {
         if !self.has_power.load(Ordering::SeqCst) {
             return Err(DialError::Unreachable("this node has no power".into()));
         }
-        connection
+        Ok(Arc::new(Replaceable {
+            connection: connection?,
+            to: to.node,
+            restarts: self.restarts.subscribe(),
+        }))
     }
 }
 
@@ -291,6 +332,13 @@ impl TestNode {
             .await;
         });
         *self.server.lock().unwrap() = Some(server.abort_handle());
+    }
+
+    /// It was killed, and nobody hears of those requests that [`Self::silent_at`] kept.
+    pub fn comes_back(&self) {
+        *self.silent_at.lock().unwrap() = None;
+        let restarts = &self.restarts;
+        restarts.send_modify(|restarts| *restarts.entry(self.id()).or_default() += 1);
     }
 
     async fn respond(&self, request: Request<Incoming>) -> Response<Full<Bytes>> {
@@ -477,6 +525,7 @@ pub struct World {
     pub quote_deadline: Millis,
     /// The same, for nodes that answer before they can call anybody.
     pub starts_slowly: bool,
+    restarts: Restarts,
 }
 
 /// The one-time keys of invites count from here.
@@ -498,6 +547,7 @@ impl World {
             // On a busy machine, a late offer says nothing about the node.
             quote_deadline: Millis(10 * QUOTE_DEADLINE.0),
             starts_slowly: false,
+            restarts: Restarts::default(),
         };
         for called in names {
             world.add(called, NodeConfig::default()).await;
@@ -558,6 +608,7 @@ impl World {
             dialer: self.transport.dialer(me),
             has_power: has_power.clone(),
             turned_away: turned_away.clone(),
+            restarts: self.restarts.clone(),
         });
         deps.late.fill_some(SomeServices {
             vms: Some(fake.clone()),
@@ -581,6 +632,7 @@ impl World {
             newer: Mutex::default(),
             server: Mutex::default(),
             has_power,
+            restarts: self.restarts.clone(),
             dialer,
             turned_away,
             seen: Mutex::default(),

@@ -79,6 +79,12 @@ pub trait Connection: Send + Sync {
     fn refusal(&self) -> Option<String> {
         None
     }
+    /// Ends when the peer has dialed this end anew, and never if that cannot be known. A process
+    /// that was killed says goodbye to nobody, so this is the first sign that a request which waits
+    /// here gets no answer. It proves nothing: two nodes that dial each other at once look the same.
+    async fn replaced(&self) {
+        std::future::pending().await
+    }
 }
 
 /// Keeps connections open and shares them between callers.

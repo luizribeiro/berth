@@ -744,9 +744,10 @@ impl FleetNode {
         }
         let peer = self.peer(node)?;
         let ask = CommitRequest { reservation };
+        let is_final = |reply: &_| !matches!(reply, CommitReply::Pending);
         match (self
             .peers
-            .call(&peer, &NODERPC_COMMIT, &NoPath {}, &ask, REPLY))
+            .call_until(&peer, &NODERPC_COMMIT, &NoPath {}, &ask, REPLY, is_final))
         .await
         {
             Err(CallError::Unsent(why)) => refused(RefusalClass::Internal, why),

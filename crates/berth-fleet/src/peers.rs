@@ -2,6 +2,7 @@
 
 use std::{
     collections::BTreeMap,
+    pin::pin,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::Duration,
 };
@@ -15,9 +16,10 @@ use berth_auth::{
 use berth_client::{ProofScope, RequestSigner};
 use berth_fleet_core::{AdvertFacts, Lost, NodeAddr, NodeAdvert, NodeRecord, Roster, Unreadable};
 use berth_service::Deps;
-use berth_transport::{BoxIo, PathInfo, send};
+use berth_transport::{BoxIo, Connection, PathInfo, send};
 use berth_types::{NodeId, UnixMillis};
 use bytes::Bytes;
+use futures_util::future::{Either, select};
 use http::{
     HeaderName, HeaderValue, Request, Response,
     header::{CONTENT_TYPE, HOST},
@@ -200,7 +202,7 @@ impl Peers {
 
     /// Opens a stream to the node. The transport shares connections, so one that broke unnoticed
     /// gets a second try.
-    async fn open(&self, node: &NodeRecord) -> Result<(BoxIo, PathInfo), CallError> {
+    async fn open(&self, node: &NodeRecord) -> Result<(BoxIo, Arc<dyn Connection>), CallError> {
         let unsent = |why: &dyn std::fmt::Display| CallError::Unsent(why.to_string());
         let address = address(&self.replica.roster(), node);
         let dialer = self.deps.late.dialer();
@@ -210,7 +212,7 @@ impl Peers {
             let connection = dialer.dial(&address).await;
             let connection = connection.map_err(|error| unsent(&error))?;
             match connection.open().await {
-                Ok(io) => return Ok((io, connection.path())),
+                Ok(io) => return Ok((io, connection)),
                 Err(error) => last = Some(error),
             }
         }
@@ -219,19 +221,22 @@ impl Peers {
 
     /// Opens a stream and keeps account of whether the node could be reached.
     pub async fn stream(&self, node: &NodeRecord, until: Instant) -> Result<BoxIo, CallError> {
+        let opened = self.connect(node, until).await;
+        let (io, _) = opened.inspect_err(|_| self.failed(node.id))?;
+        Ok(io)
+    }
+
+    /// Whoever calls this keeps account of a failure, which counts only once for each request.
+    async fn connect(
+        &self,
+        node: &NodeRecord,
+        until: Instant,
+    ) -> Result<(BoxIo, Arc<dyn Connection>), CallError> {
         let opened = timeout_at(until, self.open(node)).await;
-        let opened =
-            opened.unwrap_or_else(|_| Err(CallError::Unsent("no connection in time".into())));
-        match opened {
-            Ok((io, path)) => {
-                self.answered(node.id, path);
-                Ok(io)
-            }
-            Err(error) => {
-                self.failed(node.id);
-                Err(error)
-            }
-        }
+        let (io, connection) =
+            opened.unwrap_or_else(|_| Err(CallError::Unsent("no connection in time".into())))?;
+        self.answered(node.id, connection.path());
+        Ok((io, connection))
     }
 
     /// Adds this node's proof, for the caller on one of its own channels if there is one.
@@ -261,20 +266,33 @@ impl Peers {
         until: Instant,
     ) -> Result<Response<Incoming>, CallError> {
         let io = self.stream(node, until).await?;
-        let reply = timeout_at(until, send(io, request)).await;
-        let why = match reply {
-            Ok(Ok(reply)) => {
-                self.record(node.id, |seen, _| seen.is_silent = false);
-                return Ok(reply);
-            }
-            Ok(Err(error)) => error.to_string(),
-            Err(_) => "no answer in time".to_owned(),
-        };
-        self.failed(node.id);
-        Err(CallError::Unanswered(why))
+        self.noted(node.id, reply_to(request, io, until).await)
+    }
+
+    pub async fn read(
+        &self,
+        node: &NodeRecord,
+        reply: Response<Incoming>,
+        until: Instant,
+    ) -> Result<(u16, Bytes), CallError> {
+        self.noted(node.id, read(reply, until).await)
+    }
+
+    /// Keeps account of whether a node has answered.
+    fn noted<T>(&self, node: NodeId, reply: Result<T, CallError>) -> Result<T, CallError> {
+        match &reply {
+            Ok(_) => self.record(node, |seen, _| seen.is_silent = false),
+            Err(CallError::Unsent(_) | CallError::Unanswered(_)) => self.failed(node),
+            Err(CallError::Refused(_)) => {}
+        }
+        reply
     }
 
     /// Calls an operation as this node itself.
+    ///
+    /// The request goes out once more if the node dials this one while it waits: a node that was
+    /// restarted has never seen it, and the old connection would be silent until the time is up. So
+    /// nothing may come of a request that arrives twice but what comes of the first.
     pub async fn call<P, Q, B, R>(
         &self,
         node: &NodeRecord,
@@ -282,6 +300,26 @@ impl Peers {
         path: &P,
         body: &B,
         within: Duration,
+    ) -> Result<R, CallError>
+    where
+        P: PathParams,
+        B: Payload + Serialize,
+        R: Payload + DeserializeOwned,
+    {
+        self.call_until(node, op, path, body, within, |_| true)
+            .await
+    }
+
+    /// The same for an operation that may also answer that the other one of two requests is still
+    /// under way. Such an answer counts only if there is no other.
+    pub async fn call_until<P, Q, B, R>(
+        &self,
+        node: &NodeRecord,
+        op: &Op<P, Q, B, R>,
+        path: &P,
+        body: &B,
+        within: Duration,
+        is_final: impl Fn(&R) -> bool,
     ) -> Result<R, CallError>
     where
         P: PathParams,
@@ -296,39 +334,82 @@ impl Peers {
                 .map_err(|error| refused(internal(error.to_string())))?
                 .into(),
         };
-        let digest = BodyDigest::of(&body);
-        let mut request = request(op.spec.method, &op.path(path), body).map_err(refused)?;
-        // An authority has signed the request itself, and needs nobody to vouch for it.
-        if op.spec.auth != AuthKind::Authority {
-            self.sign(&mut request, RequestTarget::Node(node.id), digest, None)
-                .map_err(refused)?;
-        }
-        let reply = self.exchange(node, request, until).await?;
-        let (status, body) = self.read(node, reply, until).await?;
+        // Each has a proof of its own. A node takes none twice, and none from before its start.
+        let ask = async |io| {
+            let mut request =
+                request(op.spec.method, &op.path(path), body.clone()).map_err(refused)?;
+            // An authority has signed the request itself, and needs nobody to vouch for it.
+            if op.spec.auth != AuthKind::Authority {
+                let target = RequestTarget::Node(node.id);
+                self.sign(&mut request, target, BodyDigest::of(&body), None)
+                    .map_err(refused)?;
+            }
+            read(reply_to(request, io, until).await?, until).await
+        };
+        let answer = async {
+            let (io, connection) = self.connect(node, until).await?;
+            let mut first = pin!(ask(io));
+            tokio::select! {
+                reply = &mut first => reply,
+                () = connection.replaced() => {
+                    let again = async { ask(self.connect(node, until).await?.0).await };
+                    either(first, pin!(again), |(status, body)| {
+                        parse(*status, body).map_or(true, |reply| is_final(&reply))
+                    })
+                    .await
+                }
+            }
+        };
+        let (status, body) = self.noted(node.id, answer.await)?;
         parse(status, &body)
     }
+}
 
-    pub async fn read(
-        &self,
-        node: &NodeRecord,
-        reply: Response<Incoming>,
-        until: Instant,
-    ) -> Result<(u16, Bytes), CallError> {
-        let status = reply.status().as_u16();
-        let body = Limited::new(reply.into_body(), MAX_REPLY).collect();
-        match timeout_at(until, body).await {
-            Ok(Ok(body)) => Ok((status, body.to_bytes())),
-            Ok(Err(error)) => {
-                self.failed(node.id);
-                Err(CallError::Unanswered(error.to_string()))
-            }
-            Err(_) => {
-                self.failed(node.id);
-                Err(CallError::Unanswered(
-                    "the answer did not end in time".into(),
-                ))
-            }
-        }
+async fn reply_to(
+    request: Request<Full<Bytes>>,
+    io: BoxIo,
+    until: Instant,
+) -> Result<Response<Incoming>, CallError> {
+    match timeout_at(until, send(io, request)).await {
+        Ok(Ok(reply)) => Ok(reply),
+        Ok(Err(error)) => Err(CallError::Unanswered(error.to_string())),
+        Err(_) => Err(CallError::Unanswered("no answer in time".into())),
+    }
+}
+
+async fn read(reply: Response<Incoming>, until: Instant) -> Result<(u16, Bytes), CallError> {
+    let status = reply.status().as_u16();
+    let body = Limited::new(reply.into_body(), MAX_REPLY).collect();
+    match timeout_at(until, body).await {
+        Ok(Ok(body)) => Ok((status, body.to_bytes())),
+        Ok(Err(error)) => Err(CallError::Unanswered(error.to_string())),
+        Err(_) => Err(CallError::Unanswered(
+            "the answer did not end in time".into(),
+        )),
+    }
+}
+
+/// The answer to whichever of two equal requests gets one, or what became of the first.
+async fn either<T>(
+    first: impl Future<Output = Result<T, CallError>> + Unpin,
+    again: impl Future<Output = Result<T, CallError>> + Unpin,
+    is_final: impl Fn(&T) -> bool,
+) -> Result<T, CallError> {
+    let is_answer = |reply: &Result<T, CallError>| match reply {
+        Ok(reply) => is_final(reply),
+        Err(CallError::Refused(_)) => true,
+        Err(CallError::Unsent(_) | CallError::Unanswered(_)) => false,
+    };
+    let (first, again) = match select(first, again).await {
+        Either::Left((reply, _)) | Either::Right((reply, _)) if is_answer(&reply) => return reply,
+        Either::Left((first, again)) => (first, again.await),
+        Either::Right((again, first)) => (first.await, again),
+    };
+    match first {
+        // The other one may have had its effect.
+        Err(CallError::Unsent(_)) => again,
+        _ if is_answer(&again) => again,
+        first => first,
     }
 }
 
@@ -382,4 +463,48 @@ pub fn attach(
     let name = HeaderName::from_static(PROOF_HEADER);
     request.headers_mut().insert(name, value);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use tokio::task::yield_now;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn of_two_equal_requests_the_one_with_an_answer_counts() {
+        const UNDER_WAY: Result<u8, &str> = Ok(0);
+        const LOST: Result<u8, &str> = Err("lost");
+        const UNSENT: Result<u8, &str> = Err("unsent");
+        for (first, again, expected) in [
+            (LOST, Ok(1), Ok(1)),
+            (Ok(1), LOST, Ok(1)),
+            (UNDER_WAY, Ok(1), Ok(1)),
+            (Ok(1), UNDER_WAY, Ok(1)),
+            (LOST, UNDER_WAY, LOST),
+            (UNSENT, Ok(1), Ok(1)),
+            // One that got to the node may have had its effect.
+            (LOST, UNSENT, LOST),
+            (UNSENT, LOST, LOST),
+        ] {
+            for turns in [(0, 3), (3, 0)] {
+                let after = async |turns, reply: Result<u8, &str>| {
+                    for _ in 0..turns {
+                        yield_now().await;
+                    }
+                    reply.map_err(|why| match why {
+                        "unsent" => CallError::Unsent(why.into()),
+                        _ => CallError::Unanswered(why.into()),
+                    })
+                };
+                let first = pin!(after(turns.0, first));
+                let again = pin!(after(turns.1, again));
+                let reply = either(first, again, |reply| Ok(*reply) != UNDER_WAY).await;
+                assert_eq!(
+                    reply.map_err(|lost| lost.to_string()),
+                    expected.map_err(str::to_owned)
+                );
+            }
+        }
+    }
 }

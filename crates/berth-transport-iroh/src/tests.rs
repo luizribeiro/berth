@@ -201,9 +201,16 @@ async fn a_node_that_was_restarted_is_reached_by_its_new_connection() {
             dial(&before, &home.addr).await.unwrap();
         }
         let old = dial(&home.transport, &its).await.unwrap();
+        assert!(old.replaced().now_or_never().is_none());
+        let waits = {
+            let old = old.clone();
+            tokio::spawn(async move { old.replaced().await })
+        };
 
         let after = start(&fleet, ATTIC).await;
         dial(&after.transport, &home.addr).await.unwrap();
+        let heard = timeout(Duration::from_secs(5), waits).await;
+        heard.expect("whoever waits hears of it").unwrap();
         let found = async {
             loop {
                 let connection = dial(&home.transport, &its).await.unwrap();
@@ -220,6 +227,7 @@ async fn a_node_that_was_restarted_is_reached_by_its_new_connection() {
             .unwrap();
         let again = dial(&home.transport, &its).await.unwrap();
         assert!(Arc::ptr_eq(&new, &again));
+        assert!(new.replaced().now_or_never().is_none());
 
         home.transport.pool.sweep(Duration::ZERO);
         // Whoever dialed closes what it does not use.
