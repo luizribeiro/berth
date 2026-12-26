@@ -13,7 +13,7 @@ use berth_api::{
     },
 };
 use berth_auth::{FleetSettings, NodeRef, SignerId};
-use berth_client::{Client, ClientError, Upload};
+use berth_client::{Client, ClientError, PATIENCE, Upload};
 use berth_types::{Labels, Name};
 use serde::Serialize;
 use tokio::{
@@ -298,7 +298,7 @@ impl Run<'_> {
     }
 
     async fn settled(&self, name: &Name) -> Result<Result<(), Problem>, ClientError> {
-        let deadline = Instant::now() + self.options.timeout;
+        let deadline = Instant::now() + self.options.timeout.unwrap_or(PATIENCE);
         loop {
             match self.show_image(name).await?.status.state {
                 ImageState::Ready => return Ok(Ok(())),

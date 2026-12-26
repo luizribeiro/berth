@@ -25,8 +25,9 @@ pub struct ApplyOptions {
     pub dry_run: bool,
     /// Without it, a VM or a volume that leaves the manifest stays as it is.
     pub state_dir: Option<PathBuf>,
-    /// For one download, or for one operation of a VM.
-    pub timeout: Duration,
+    /// For one download, or for one operation of a VM. Without it that is as long as these usually
+    /// take, and as long as a guest that shuts down may take.
+    pub timeout: Option<Duration>,
 }
 
 pub(crate) struct Run<'a> {

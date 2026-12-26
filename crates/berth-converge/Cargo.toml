@@ -31,7 +31,11 @@ http.workspace = true
 http-body-util.workspace = true
 hyper.workspace = true
 serde_urlencoded.workspace = true
-tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+tokio = { workspace = true, features = [
+  "macros",
+  "rt-multi-thread",
+  "test-util",
+] }
 
 [lints]
 workspace = true

@@ -7,6 +7,7 @@ use std::{
         Arc, Mutex, MutexGuard,
         atomic::{AtomicU8, Ordering},
     },
+    time::Duration,
 };
 
 use berth_api::{
@@ -29,6 +30,7 @@ use http_body_util::{BodyExt, Full};
 use hyper::{body::Incoming, service::service_fn};
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
+use tokio::time::Instant;
 
 pub fn name(name: &str) -> Name {
     name.parse().unwrap()
@@ -74,6 +76,9 @@ pub struct State {
     /// What somebody else does right before the next request with this method and path.
     pub meanwhile: Option<(String, Meanwhile)>,
     pub failing_operations: bool,
+    pub operations_take: Duration,
+    /// When the last one ends.
+    ends: Option<Instant>,
     pub tombstones: Vec<Value>,
     pub home: Option<NodeId>,
     /// Whether the client is a person, and not the service that applies the node's own manifest.
@@ -370,17 +375,21 @@ impl State {
         fleet
     }
 
-    fn operation(&self, begun: Option<&str>) -> Value {
-        let failed = begun.is_none() && self.failing_operations;
+    fn operation(&mut self, begun: Option<&str>) -> Value {
+        if begun.is_some() {
+            self.ends = Some(Instant::now() + self.operations_take);
+        }
+        let runs = begun.is_some() || self.ends.is_some_and(|ends| Instant::now() < ends);
+        let failed = !runs && self.failing_operations;
         json!({
             "id": berth_types::OperationId::new(UnixMillis(0), [1; 10]),
             "node": id(1),
             "vm": null,
             "kind": begun.unwrap_or("create"),
-            "state": match begun {
-                Some(_) => "running",
-                None if failed => "failed",
-                None => "succeeded",
+            "state": match () {
+                () if runs => "running",
+                () if failed => "failed",
+                () => "succeeded",
             },
             "error": failed.then(|| refuse(ProblemCode::Internal, "no luck")),
             "steps": [],

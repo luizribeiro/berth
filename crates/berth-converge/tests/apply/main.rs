@@ -78,7 +78,7 @@ impl Bench {
             prune: true,
             dry_run: false,
             state_dir: Some(self.state.path().to_owned()),
-            timeout: Duration::from_secs(10),
+            timeout: Some(Duration::from_secs(10)),
         }
     }
 
@@ -764,6 +764,35 @@ async fn a_change_that_needs_a_restart_waits_for_one_unless_told_otherwise() {
         [("vms.web", &updated(&["spec.cpu.vcpus"]))]
     );
     assert_eq!(bench.node.writes(), ["PUT /v1/vms/web"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_guest_gets_its_time_to_shut_down_unless_somebody_said_how_long_to_wait() {
+    const MINUTE: Duration = Duration::from_secs(60);
+    for (timeout, waits) in [(None, true), (Some(MINUTE), false)] {
+        let bench = Bench::new();
+        let options = ApplyOptions {
+            timeout,
+            ..bench.options()
+        };
+        let mut manifest = everything();
+        manifest["vms"]["web"]["restart"] = json!("apply");
+        manifest["vms"]["web"]["spec"]["stop"] = json!({ "gracefulTimeoutSeconds": 1800 });
+        bench.apply(&manifest).await;
+
+        bench.node.state().operations_take = 25 * MINUTE;
+        manifest["vms"]["web"]["spec"]["cpu"] = json!({ "vcpus": 3 });
+        let restart = bench.try_apply(&manifest, &options).await.unwrap();
+        manifest["vms"] = json!({});
+        manifest["grants"] = json!({});
+        let delete = bench.try_apply(&manifest, &options).await.unwrap();
+        for report in [restart, delete] {
+            let mut vms = report.objects.iter().filter(|o| o.entry == "vms.web");
+            let outcome = &vms.next().unwrap().outcome;
+            let failed = matches!(outcome, Outcome::Failed(_));
+            assert_eq!(failed, !waits, "{timeout:?} {outcome}");
+        }
+    }
 }
 
 #[tokio::test]

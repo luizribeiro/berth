@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, time::Duration};
 
 use berth_api::{
     CreateVm, DeleteVmQuery, DesiredPower, ListQuery, Manifest, Metadata, NoBody, NoPath, NoQuery,
@@ -7,7 +7,7 @@ use berth_api::{
     ops::{VM_CREATE, VM_DELETE, VM_GET, VM_LIST, VM_PUT, VM_RESTART, WHOAMI_GET},
 };
 use berth_auth::Principal;
-use berth_client::ClientError;
+use berth_client::{ClientError, patience};
 use berth_spec::{Asker, CompleteSpec, Completed, SpecChange, VmPhase, rewrite};
 use berth_types::{Name, VmRef};
 
@@ -17,6 +17,23 @@ use crate::{
     report::{differences, document, problem},
     run::{Run, is_code, left_behind, patiently},
 };
+
+/// An operation that a run has to wait for.
+struct Begun {
+    operation: Operation,
+    /// How long it waits at most for the guest to shut down.
+    guest: Duration,
+}
+
+impl Begun {
+    fn stopping(vm: &Vm, operation: Operation) -> Self {
+        let guest = vm.spec.stop.graceful_timeout_seconds.unwrap_or_default();
+        Self {
+            operation,
+            guest: Duration::from_secs(guest.into()),
+        }
+    }
+}
 
 fn path(name: &Name) -> VmPath {
     VmPath {
@@ -34,7 +51,7 @@ fn completed(vm: &Vm) -> Option<Completed> {
 
 struct Applied {
     outcome: Outcome,
-    operation: Option<Operation>,
+    begun: Option<Begun>,
     /// `None` if a dry run would have made it.
     vm: Option<Metadata>,
 }
@@ -75,18 +92,13 @@ impl Run<'_> {
         let mut started = Vec::new();
         for (name, entry) in vms {
             let outcome = match self.vm(name, entry).await {
-                Ok(Applied {
-                    outcome,
-                    operation,
-                    vm,
-                }) => {
+                Ok(Applied { outcome, begun, vm }) => {
                     if let Some(made) = vm {
                         self.note(|ledger| {
                             ledger.identify_vm(&entry.project, name, Made::Yes(made.id))
                         });
                     }
-                    started
-                        .extend(operation.map(|operation| (self.report.objects.len(), operation)));
+                    started.extend(begun.map(|begun| (self.report.objects.len(), begun)));
                     Ok(outcome)
                 }
                 Err(error) => Err(error),
@@ -94,16 +106,17 @@ impl Run<'_> {
             self.record_object(format!("vms.{name}"), Some(entry.project.clone()), outcome);
         }
         // Only now, so that the VMs of one manifest start together.
-        for (index, operation) in started {
-            if let Some(problem) = self.finish(&operation).await {
+        for (index, begun) in started {
+            if let Some(problem) = self.finish(&begun).await {
                 self.report.objects[index].outcome = Outcome::Failed(problem);
             }
         }
     }
 
     /// Why the operation failed, if it did.
-    async fn finish(&self, operation: &Operation) -> Option<Problem> {
-        match self.client.wait(operation, self.options.timeout).await {
+    async fn finish(&self, Begun { operation, guest }: &Begun) -> Option<Problem> {
+        let limit = patience(self.options.timeout, operation, *guest);
+        match self.client.wait(operation, limit).await {
             Err(error) => Some(problem(error)),
             Ok(operation) if operation.state == OpState::Failed => {
                 let unknown = format!("{} failed", operation.kind);
@@ -144,7 +157,7 @@ impl Run<'_> {
                         let fields = changes(&before, &expected(&before, entry));
                         Ok(Applied {
                             outcome: Outcome::Updated { fields },
-                            operation: None,
+                            begun: None,
                             vm: Some(before.metadata),
                         })
                     }
@@ -170,7 +183,7 @@ impl Run<'_> {
         if waits && fields.is_empty() {
             fields.clone_from(&status.pending_restart);
         }
-        let (outcome, operation) = match entry.restart {
+        let (outcome, begun) = match entry.restart {
             // A creation that failed late leaves such a VM, and nothing about it is different.
             _ if !waits
                 && status.phase == VmPhase::Failed
@@ -200,17 +213,17 @@ impl Run<'_> {
                         .call(&VM_RESTART, path(name), query.clone(), NoBody))
                     .await
                 };
-                let operation = match self.options.dry_run {
+                let begun = match self.options.dry_run {
                     true => None,
-                    false => Some(patiently(restart).await?),
+                    false => Some(Begun::stopping(&applied.object, patiently(restart).await?)),
                 };
-                (Outcome::Restarted { fields }, operation)
+                (Outcome::Restarted { fields }, begun)
             }
             RestartPolicy::Report => (Outcome::RestartRequired { fields }, None),
         };
         Ok(Applied {
             outcome,
-            operation,
+            begun,
             vm: Some(metadata.clone()),
         })
     }
@@ -227,7 +240,7 @@ impl Run<'_> {
         if self.options.dry_run {
             return Ok(Applied {
                 outcome: Outcome::Created,
-                operation: None,
+                begun: None,
                 vm: None,
             });
         }
@@ -259,7 +272,10 @@ impl Run<'_> {
         failpoint::after_create();
         Ok(Applied {
             outcome: Outcome::Created,
-            operation: Some(created.operation),
+            begun: Some(Begun {
+                operation: created.operation,
+                guest: Duration::ZERO,
+            }),
             vm: Some(created.vm.metadata),
         })
     }
@@ -423,8 +439,8 @@ impl Run<'_> {
         let client = self.client.if_match(&found.metadata.resource_version)?;
         let delete =
             async || (client.call(&VM_DELETE, path(&vm.name), query.clone(), NoBody)).await;
-        let operation = patiently(delete).await?;
-        Ok(match self.finish(&operation).await {
+        let begun = Begun::stopping(&found, patiently(delete).await?);
+        Ok(match self.finish(&begun).await {
             Some(problem) => Outcome::Failed(problem),
             None => Outcome::Deleted,
         })
