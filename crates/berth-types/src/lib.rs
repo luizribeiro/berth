@@ -30,7 +30,7 @@ pub use overcommit::Overcommit;
 pub use platform::{Arch, Autostart, DeviceSlot, ImageFormat, MachineType, SemVer};
 pub use settings::{
     AgentDefaults, AgentInstall, AgentLimits, CutBy, FieldOrigin, MAX_GRACEFUL_SECONDS,
-    MAX_SHUTDOWN_SECONDS, OnExpire, Origins, Reach, SHUTDOWN_SECONDS, SettingLimits, SettingOrigin,
-    StopDefaults, USUAL_CPU_WEIGHT, VmDefaults, VmLimits,
+    MAX_SHUTDOWN_SECONDS, OnExpire, Origins, PerNodeLimits, Reach, SHUTDOWN_SECONDS, SettingLimits,
+    SettingOrigin, StopDefaults, USUAL_CPU_WEIGHT, VmDefaults, VmLimits,
 };
 pub use units::{Epoch, Generation, GiB, MiB, Millis, UnixMillis, time_text};

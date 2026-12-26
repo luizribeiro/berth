@@ -25,7 +25,8 @@ pub struct SettingsInForce {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SettingInForce {
-    /// Of the field in the spec of a VM.
+    /// Of the field in the spec of a VM. With `perNode.` in front, it is the most that all VMs of the
+    /// project may have together on each node.
     pub path: String,
     /// What a new VM gets if nobody says it for this one. Absent if it gets nothing then.
     #[serde(default, skip_serializing_if = "Option::is_none")]

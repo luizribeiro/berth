@@ -7,8 +7,8 @@ use berth_spec::{
     VmSize, VmSpec, code, grown_over_limit, merge, over_limit, validate, validate_limits,
 };
 use berth_types::{
-    AgentInstall, AgentLimits, Autostart, CutBy, FieldOrigin, GiB, MiB, Name, OnExpire, Reach,
-    SettingLimits, SettingOrigin, VmDefaults, VmLimits,
+    AgentInstall, AgentLimits, Autostart, CutBy, FieldOrigin, GiB, MiB, Name, OnExpire,
+    PerNodeLimits, Reach, SettingLimits, SettingOrigin, VmDefaults, VmLimits,
 };
 use proptest::prelude::*;
 use serde_json::{Value, json};
@@ -922,6 +922,7 @@ fn limits() -> impl Strategy<Value = SettingLimits> {
                 disk_gib: None,
                 ttl_seconds,
             },
+            per_node: PerNodeLimits::default(),
         },
     )
 }

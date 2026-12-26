@@ -5,25 +5,55 @@ use std::collections::BTreeMap;
 use berth_api::{Condition, Problem};
 use berth_service::settings;
 use berth_spec::{
-    FieldError, Level, VmSize, code, grown_over_limit, limits_of, over_limit, strictest,
+    CompleteSpec, FieldError, Level, Share, ShareLimit, VmSize, code, grown_over_limit, limits_of,
+    over_limit, strictest,
 };
-use berth_types::{GiB, MiB, Sha256};
+use berth_types::{GiB, MiB, Name, SettingOrigin, Sha256};
 
 use crate::{
     Node,
-    records::{Definition, DiskRow, VmRow},
+    records::{Definition, DiskRow, RunningAs, VmRow},
 };
 
+/// What a VM has of the share of its project, and the most that this share can be.
+#[derive(Clone, Copy, Debug)]
+pub struct PartOf {
+    pub share: Share,
+    pub most: ShareLimit,
+}
+
+/// Any limit that needs the size of every disk: whose it is, how much it allows, and for what.
+fn disk_limit(levels: &[Level<'_>]) -> Option<(SettingOrigin, GiB, &'static str)> {
+    let of_vm = strictest(levels, |limits| limits.disk_gib);
+    let of_vm = of_vm.map(|(by, most)| (by, most, "one VM"));
+    let of_all = ShareLimit::of(levels).disk();
+    of_vm.or(of_all.map(|(by, most)| (by, most, "all VMs of a project on one node")))
+}
+
 /// A disk that nobody knows the size of counts as nothing.
-fn size_of(definition: &Definition, images: &BTreeMap<Sha256, GiB>) -> VmSize {
-    let disks = definition.disks.values();
+fn size_of(
+    spec: &CompleteSpec,
+    disks: &BTreeMap<Name, DiskRow>,
+    images: &BTreeMap<Sha256, GiB>,
+) -> VmSize {
+    let disks = disks.values();
     let disks = disks.filter_map(|disk| disk_size(disk, images));
     let disks = disks.fold(GiB(0), GiB::saturating_add);
     VmSize {
         // Was compared when the VM was made. It stays in the guest, and in the copies of its disk.
         agent: None,
-        ..VmSize::of(&definition.spec, Some(disks))
+        ..VmSize::of(spec, Some(disks))
     }
+}
+
+/// What counts for the project of a VM. One that runs with less or more than its next start gives it
+/// needs room for both.
+pub fn share_of(definition: &Definition, running: Option<&RunningAs>) -> Share {
+    let of = |spec, disks| Share::from(&size_of(spec, disks, &BTreeMap::new()));
+    let next = of(&definition.spec, &definition.disks);
+    running.map_or(next, |running| {
+        next.or_larger(of(&running.spec, &running.disks))
+    })
 }
 
 /// `None` for a disk that is as large as an image which is not here yet.
@@ -59,14 +89,10 @@ impl Node {
         after: &Definition,
         levels: &[Level<'_>],
     ) -> Result<Vec<FieldError>, Problem> {
-        let limit = strictest(levels, |limits| limits.disk_gib);
-        let is_open = after.disks.values().any(|disk| disk.size.is_none());
-        let images = match limit {
-            Some(_) if is_open => self.image_sizes().await?,
-            _ => BTreeMap::new(),
-        };
-        let before_size = before.map(|before| size_of(before, &images));
-        let mut errors = grown_over_limit(before_size.as_ref(), &size_of(after, &images), levels);
+        let limit = disk_limit(levels);
+        let images = self.sizes_for(after, levels).await?;
+        let size = |of: &Definition| size_of(&of.spec, &of.disks, &images);
+        let mut errors = grown_over_limit(before.map(size).as_ref(), &size(after), levels);
         let (memory, most) = (after.spec.memory(), self.memory_for_vms()?);
         if memory > most && before.is_none_or(|before| memory > before.spec.memory()) {
             errors.push(FieldError {
@@ -75,7 +101,7 @@ impl Node {
                 message: format!("this node has {most} MiB for VMs, and one VM gets no more"),
             });
         }
-        let Some((by, most)) = limit else {
+        let Some((by, most, of)) = limit else {
             return Ok(errors);
         };
         for (name, disk) in &after.disks {
@@ -85,8 +111,8 @@ impl Node {
                     path: format!("disks.{name}.size"),
                     code: code::REQUIRED.to_owned(),
                     message: format!(
-                        "{} allow at most {most} GiB for the disks of one VM together, and this \
-                         node does not know how large the image is; say it here",
+                        "{} allow at most {most} GiB for the disks of {of} together, and this node \
+                         does not know how large the image is; say it here",
                         limits_of(by)
                     ),
                 });
@@ -95,10 +121,44 @@ impl Node {
         Ok(errors)
     }
 
+    /// The images whose size counts for a limit and is not in the definition yet.
+    async fn sizes_for(
+        &self,
+        definition: &Definition,
+        levels: &[Level<'_>],
+    ) -> Result<BTreeMap<Sha256, GiB>, Problem> {
+        let is_open = definition.disks.values().any(|disk| disk.size.is_none());
+        if is_open && disk_limit(levels).is_some() {
+            return self.image_sizes().await;
+        }
+        Ok(BTreeMap::new())
+    }
+
+    /// What a VM is to have of what its project may have on this node.
+    pub async fn part_of(
+        &self,
+        definition: &mut Definition,
+        levels: &[Level<'_>],
+    ) -> Result<PartOf, Problem> {
+        // The ledger can be told from the record what the VM holds before anybody has made the disks,
+        // and a limit can come in that time.
+        if definition.disks.values().any(|disk| disk.size.is_none()) {
+            let images = self.image_sizes().await?;
+            for disk in definition.disks.values_mut() {
+                disk.size = disk_size(disk, &images);
+            }
+        }
+        Ok(PartOf {
+            share: share_of(definition, None),
+            most: ShareLimit::of(levels),
+        })
+    }
+
     /// Says that a VM has more than it could get today. It keeps that, also when it starts again.
     pub fn over_limit_now(&self, row: &VmRow) -> Result<Option<Condition>, Problem> {
         let here = settings::Here::now(&self.deps)?;
-        let size = size_of(&row.definition, &BTreeMap::new());
+        let definition = &row.definition;
+        let size = size_of(&definition.spec, &definition.disks, &BTreeMap::new());
         let over = over_limit(&size, &here.levels_of(&row.project));
         if over.is_empty() {
             return Ok(None);

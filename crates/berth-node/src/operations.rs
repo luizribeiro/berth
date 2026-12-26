@@ -15,7 +15,7 @@ use tokio::task::JoinHandle;
 use crate::{
     Node, internal,
     platform::is_up,
-    records::{Before, DiskRow, Made, OperationRow, Tombstone, VmRow},
+    records::{Before, DiskRow, Made, OperationRow, Tombstone, VmRow, holding_of},
 };
 
 /// How long an operation may take to notice that another one takes its place.
@@ -242,13 +242,19 @@ impl Node {
         let node = self.clone();
         let held = self.deps.store.write(move |tx| {
             if let Some(stored) = tx.get::<VmRow>(&vm.to_string())? {
-                node.state().ledger.adopt(vm, stored.record.holding());
+                node.hold_as_in(tx, &stored.record);
             }
             Ok(())
         });
         if let Err(error) = held.await {
             tracing::warn!(%vm, %error, "cannot give back what a VM did not get");
         }
+    }
+
+    /// Tells the ledger what a VM has by its record.
+    pub fn hold_as_in(&self, tx: &Tx<'_>, row: &VmRow) {
+        let holding = holding_of(tx, row);
+        self.state().ledger.adopt(row.id, holding);
     }
 
     /// Goes on without the caller. After a crash, the next berthd continues from the journal.
@@ -686,9 +692,8 @@ impl Node {
             row.failure = problem.map(|problem| failure(kind, &problem, now));
             let after = tx.put(&row, Expect::Version(stored.version))?;
             tx.append_event(event(&row, now, EventAction::Status, &message))?;
-            let mut state = self.state();
-            state.ledger.adopt(vm, row.holding());
-            if let Some(asked) = state.asked.get_mut(&id) {
+            self.hold_as_in(tx, &row);
+            if let Some(asked) = self.state().asked.get_mut(&id) {
                 let before = stored.version;
                 *asked = Some(Ended { before, after });
             }
@@ -706,7 +711,7 @@ impl Node {
         if held.is_some_and(is_more) {
             row.must_claim = true;
             // Without the ports, because the host still has the launch file with the former ones.
-            let _ = self.resize(ledger, row);
+            let _ = self.resize(ledger, row, None);
         }
     }
 

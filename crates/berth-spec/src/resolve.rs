@@ -8,8 +8,8 @@ use std::{
 
 use berth_types::{
     AgentDefaults, AgentInstall, AgentLimits, Autostart, CutBy, FieldOrigin, GiB, MiB, Name,
-    OnExpire, Origins, Reach, SettingLimits, SettingOrigin, StopDefaults, USUAL_CPU_WEIGHT,
-    VmDefaults, VmLimits,
+    OnExpire, Origins, PerNodeLimits, Reach, SettingLimits, SettingOrigin, StopDefaults,
+    USUAL_CPU_WEIGHT, VmDefaults, VmLimits,
 };
 use serde::{Deserialize, Deserializer, Serialize, de::Error as _};
 use serde_json::Value;
@@ -272,6 +272,12 @@ impl<'a> Level<'a> {
             memory_mib: None,
             disk_gib: None,
             ttl_seconds: None,
+        },
+        per_node: PerNodeLimits {
+            vms: None,
+            vcpus: None,
+            memory_mib: None,
+            disk_gib: None,
         },
     };
     const NO_DEFAULTS: &'static VmDefaults = &VmDefaults {

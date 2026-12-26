@@ -432,7 +432,7 @@ impl Node {
             let current = tx.get::<VmRow>(&row.id.to_string())?;
             if current.is_some_and(|current| current.version == version) {
                 tx.put(&row, Expect::Version(version))?;
-                node.state().ledger.adopt(row.id, row.holding());
+                node.hold_as_in(tx, &row);
             }
             Ok(())
         });

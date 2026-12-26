@@ -33,7 +33,7 @@ use link::Link;
 use operations::{Ended, Hurry};
 use platform::Platform;
 use reconcile::{Told, Watch};
-use records::VmRow;
+use records::{VmRow, holding_of};
 
 pub struct NodeServices {
     pub vms: Arc<dyn VmService>,
@@ -44,12 +44,18 @@ pub struct NodeServices {
 /// node act on its own: it ends VMs whose time is up, and restarts others.
 pub async fn new(deps: Deps, authority: SystemAuthority) -> Result<NodeServices, Problem> {
     let platform = Platform::detect(&deps).await?;
-    let (vms, _) = (deps.store).read(|tx| tx.list_readable::<VmRow>()).await?;
+    let vms = (deps.store).read(|tx| {
+        let (vms, _) = tx.list_readable::<VmRow>()?;
+        let held = vms
+            .iter()
+            .map(|vm| (vm.record.id, holding_of(tx, &vm.record)));
+        Ok(held.collect::<Vec<_>>())
+    });
     let offered = platform.offered(&CapacityOverride::default());
     let PortRange { first, last } = PortRange::FORWARDS;
     let mut ledger = Ledger::new(offered, first..=last);
-    for vm in vms {
-        ledger.adopt(vm.record.id, vm.record.holding());
+    for (vm, holding) in vms.await? {
+        ledger.adopt(vm, holding);
     }
     let node = Arc::new(Node {
         state: Mutex::new(State {

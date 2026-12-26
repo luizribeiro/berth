@@ -410,7 +410,7 @@ impl Node {
                     let message = format!("stopped ({}): {}", stop.reason, stop.detail);
                     tx.append_event(event(&row, now, EventAction::Status, &message))?;
                 }
-                node.state().ledger.adopt(vm, row.holding());
+                node.hold_as_in(tx, &row);
                 Ok(true)
             });
             if !write.await? {

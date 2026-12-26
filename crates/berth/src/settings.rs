@@ -67,9 +67,9 @@ impl DefaultOptions {
     }
 }
 
-/// What no VM may go beyond, administrators included.
+/// What no VM and no project may go beyond, administrators included.
 #[derive(Clone, Debug, Default, PartialEq, clap::Args)]
-#[command(next_help_heading = "Limits for every VM, or `none` to lift one")]
+#[command(next_help_heading = "Limits for each VM and each project, or `none` to lift one")]
 pub struct LimitOptions {
     /// Virtual CPUs of one VM.
     #[arg(long, value_name = "COUNT", value_parser = parse::or_none(parse::number::<u16>))]
@@ -90,6 +90,19 @@ pub struct LimitOptions {
     /// with `on` nobody may turn it off.
     #[arg(long, value_name = "SWITCH", value_parser = parse::or_none(agent))]
     vm_agent: Option<Maybe<AgentInstall>>,
+    /// How many VMs one project may have on each node. Those that are off count as well.
+    #[arg(long, value_name = "COUNT", value_parser = parse::or_none(parse::number::<u32>))]
+    node_vms: Option<Maybe<u32>>,
+    /// Virtual CPUs of all VMs that one project has on a node.
+    #[arg(long, value_name = "COUNT", value_parser = parse::or_none(parse::number::<u32>))]
+    node_vcpus: Option<Maybe<u32>>,
+    /// Memory of all VMs that one project has on a node, such as 64G.
+    #[arg(long, value_name = "SIZE", value_parser = parse::or_none(parse::memory))]
+    node_memory: Option<Maybe<MiB>>,
+    /// Disks of all VMs that one project has on a node, such as 1T. A volume that no VM uses does not
+    /// count.
+    #[arg(long, value_name = "SIZE", value_parser = parse::or_none(parse::disk))]
+    node_disk: Option<Maybe<GiB>>,
 }
 
 impl LimitOptions {
@@ -112,6 +125,19 @@ impl LimitOptions {
         }
         if let Some(Maybe(most)) = self.max_ttl {
             vm.ttl_seconds = most.map(|most| most.as_secs());
+        }
+        let per_node = &mut limits.per_node;
+        if let Some(Maybe(most)) = self.node_vms {
+            per_node.vms = most;
+        }
+        if let Some(Maybe(most)) = self.node_vcpus {
+            per_node.vcpus = most;
+        }
+        if let Some(Maybe(most)) = self.node_memory {
+            per_node.memory_mib = most;
+        }
+        if let Some(Maybe(most)) = self.node_disk {
+            per_node.disk_gib = most;
         }
     }
 }
@@ -308,8 +334,8 @@ fn whose(origin: SettingOrigin, project: &Name, node: Option<&NodeSummary>) -> S
 /// The path of a setting ends in its unit.
 fn with_unit(path: &str, value: &Value) -> String {
     let unit = match path {
-        "memory.mib" => " MiB",
-        "disks" => " GiB",
+        "memory.mib" | "perNode.memoryMib" => " MiB",
+        "disks" | "perNode.diskGib" => " GiB",
         _ => "",
     };
     match value {

@@ -28,6 +28,7 @@ use crate::{
     asked_by,
     definition::{no_capacity, unprocessable},
     internal,
+    limits::PartOf,
     operations::{Change, PATIENCE, event, locked},
     records::{
         Before, Definition, DiskRow, Made, RunningAs, VmRow, addresses, needs, recorded_hash,
@@ -255,7 +256,7 @@ impl Node {
 
         let old = &stored.record;
         let mut row = old.clone();
-        let mut kept = Vec::new();
+        let (mut kept, mut part) = (Vec::new(), None);
         if options.release {
             row.manager = None;
         } else {
@@ -281,6 +282,7 @@ impl Node {
                 row.definition.origins = completed.origins;
             } else {
                 kept = self.redefine(&mut row, completed, unit, &levels).await?;
+                part = Some(self.part_of(&mut row.definition, &levels).await?);
             }
         }
         let redefined = row.definition != old.definition;
@@ -288,7 +290,7 @@ impl Node {
         let unprotects = old.spec().protected() && !row.spec().protected();
         if redefined && options.dry_run {
             let mut ledger = self.state().ledger.clone();
-            self.hold_more(&mut ledger, &mut row)?;
+            self.hold_more(&mut ledger, &mut row, part.as_ref())?;
         }
         let changed = redefined || (&row.labels, &row.manager) != (&old.labels, &old.manager);
         if options.dry_run || !changed {
@@ -332,7 +334,7 @@ impl Node {
             before.definition.hand_over(&ids);
             let node = self.clone();
             let begun = self.begin(vm, Some(version), move |stored| {
-                node.hold_more(&mut node.state().ledger, &mut row)?;
+                node.hold_more(&mut node.state().ledger, &mut row, part.as_ref())?;
                 if row.must_claim {
                     op.forget_autostart();
                 }
@@ -345,13 +347,14 @@ impl Node {
             let node = self.clone();
             let write = self.deps.store.write(move |tx| {
                 if redefined {
-                    node.hold_more(&mut node.state().ledger, &mut row)?;
+                    node.hold_more(&mut node.state().ledger, &mut row, part.as_ref())?;
                 }
                 if unprotects {
                     tx.use_reserve();
                 }
                 node.keep_volumes(tx, &kept)?;
                 tx.put(&row, Expect::Version(version))?;
+                node.hold_as_in(tx, &row);
                 tx.append_event(event(&row, now, EventAction::Updated, "updated"))
             });
             if let Err(error) = write.await {
@@ -400,8 +403,13 @@ impl Node {
     }
 
     /// Takes what the VM needs from the ledger, before a new definition counts on it.
-    fn hold_more(&self, ledger: &mut Ledger, row: &mut VmRow) -> Result<(), Problem> {
-        let ports = self.resize(ledger, row).map_err(no_capacity)?;
+    fn hold_more(
+        &self,
+        ledger: &mut Ledger,
+        row: &mut VmRow,
+        part: Option<&PartOf>,
+    ) -> Result<(), Problem> {
+        let ports = self.resize(ledger, row, part).map_err(no_capacity)?;
         row.definition.forwards = addresses(&ports);
         Ok(())
     }
@@ -412,24 +420,25 @@ impl Node {
         &self,
         ledger: &mut Ledger,
         row: &mut VmRow,
+        part: Option<&PartOf>,
     ) -> Result<Vec<HostPort>, LedgerError> {
         let now = self.deps.clock.monotonic();
         self.follow_owner(ledger);
         if row.must_claim && !row.is_over(self.deps.clock.now()) {
             row.must_claim = false;
-            if let Ok(ports) = ledger.resize(&row.id, &row.demand(), now) {
+            if let Ok(ports) = ledger.resize(&row.id, &row.demand(part), now) {
                 return Ok(ports);
             }
             row.must_claim = true;
         }
-        ledger.resize(&row.id, &row.demand(), now)
+        ledger.resize(&row.id, &row.demand(part), now)
     }
 
     /// For a VM that is about to start with its definition.
     pub fn hold_all(&self, row: &mut VmRow) -> Result<(), Problem> {
         if row.must_claim {
             row.must_claim = false;
-            self.hold_more(&mut self.state().ledger, row)?;
+            self.hold_more(&mut self.state().ledger, row, None)?;
         }
         Ok(())
     }
@@ -440,7 +449,7 @@ impl Node {
         if row.must_claim {
             row.must_claim = false;
             let mut ledger = self.state().ledger.clone();
-            self.hold_more(&mut ledger, &mut row)?;
+            self.hold_more(&mut ledger, &mut row, None)?;
         }
         self.refreshed(&mut row, false, None).map(drop)
     }
@@ -639,7 +648,7 @@ impl Node {
         let project = project_named(self.deps.late.fleet()?.roster().policy(), project)?;
         hear_of_project(&self.deps, &project.name).await?;
         let (here, at) = (settings::Here::now(&self.deps)?, self.deps.clock.now());
-        let definition = self.duplicate(&original.definition);
+        let mut definition = self.duplicate(&original.definition);
         let levels = here.levels(&project.name);
         let mut over = self.over_limit(None, &definition, &levels).await?;
         for field in over.iter_mut().filter(|field| field.path == "ttlSeconds") {
@@ -652,6 +661,7 @@ impl Node {
         if let Err(refusal) = self.check_storage(&definition.spec).await? {
             return Err(Problem::new(ProblemCode::NoCapacity, refusal.reason));
         }
+        let part = self.part_of(&mut definition, &levels).await?;
         let new = NewVm {
             id: vm,
             name: clone.name,
@@ -662,7 +672,7 @@ impl Node {
         };
         let chain = OwnerChain::new(creator, vm, self.deps.node.id);
         let begun = || Problem::new(ProblemCode::Conflict, "the same copy has just begun");
-        let (reservation, row) = self.hold(new, chain)?.map_err(no_capacity)?;
+        let (reservation, row) = self.hold(new, chain, &part)?.map_err(no_capacity)?;
         let mut row = row.ok_or_else(begun)?;
         row.labels = clone.labels;
         row.desired_power = DesiredPower::Stopped;

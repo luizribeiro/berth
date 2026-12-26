@@ -186,6 +186,17 @@ That counts at once, also for a VM that runs. An idle CPU is for whoever wants i
 `berth fleet settings --vm-cpu-weight 200` sets the most that any VM may have. A guest that
 makes VMs gives them at most 100, unless its grant says `--vm-cpu-weight`.
 
+One project can fill a node with many small VMs. To keep room for the others, limit what all
+VMs of a project may have together on each node, for all projects or for one:
+
+```sh
+berth fleet settings --node-vcpus 16 --node-memory 64G
+berth fleet settings --project lab --node-vms 10
+```
+
+VMs that are off count as well. `berth settings show --project lab` lists every limit and who
+set it.
+
 ## On NixOS
 
 The module runs berth as a service of the system, in which each VM has an account

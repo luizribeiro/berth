@@ -6,6 +6,7 @@ use std::{
 };
 
 use berth_fleet_core::{Capacity, Refusal, RefusalClass};
+use berth_spec::{FieldError, Share, ShareLimit};
 use berth_types::{Blake3, Millis, Name, Protocol, ReservationId, VmId};
 
 /// The node's only record of promised capacity and host ports. How often the node gives out what it
@@ -43,6 +44,10 @@ impl Origin {
 pub struct Demand {
     pub capacity: Capacity,
     pub ports: Vec<PortDemand>,
+    pub project: Name,
+    pub share: Share,
+    /// For all VMs of the project together.
+    pub most: ShareLimit,
 }
 
 /// Of the network card and of the forward itself, which is unique only there.
@@ -98,6 +103,9 @@ pub struct Holding {
     /// Those of them that the ledger chose. The VM keeps them, also when others are chosen from
     /// another range by now.
     pub chosen: Vec<(ForwardName, HostPort)>,
+    pub project: Name,
+    /// What counts for the project, also while the VM does without its CPUs and memory.
+    pub share: Share,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -128,6 +136,8 @@ pub enum LedgerError {
         wanted: u64,
         free: u64,
     },
+    #[error("{}", texts(.0))]
+    ProjectLimit(Vec<FieldError>),
     #[error("{0} is in use")]
     PortTaken(HostPort),
     #[error("no host port from {} to {} is free", .0.start(), .0.end())]
@@ -136,10 +146,16 @@ pub enum LedgerError {
     Lapsed,
 }
 
+fn texts(errors: &[FieldError]) -> String {
+    let texts: Vec<_> = errors.iter().map(ToString::to_string).collect();
+    texts.join("; ")
+}
+
 impl From<LedgerError> for Refusal {
     fn from(error: LedgerError) -> Self {
         let class = match error {
             LedgerError::Capacity { .. }
+            | LedgerError::ProjectLimit(_)
             | LedgerError::PortTaken(_)
             | LedgerError::NoFreePort(_) => RefusalClass::Capacity,
             LedgerError::Lapsed => RefusalClass::Busy,
@@ -285,6 +301,15 @@ impl Ledger {
                 return Err(LedgerError::Capacity { what, wanted, free });
             }
         }
+        // To the project it comes into, a VM is a new one.
+        let before = self.holding(vm);
+        let before = before.filter(|holding| holding.project == demand.project);
+        let before = before.map(|holding| holding.share);
+        let others = self.share(&demand.project, vm, now);
+        let over = (demand.most).over(&demand.project, others, before, demand.share);
+        if !over.is_empty() {
+            return Err(LedgerError::ProjectLimit(over));
+        }
         let ports = self.choose_ports(vm, &demand.ports, now)?;
         let wants = demand.ports.iter().zip(&ports);
         let chosen = wants.filter(|(want, _)| want.port.is_none());
@@ -295,6 +320,17 @@ impl Ledger {
                 .map(|(want, port)| (want.forward.clone(), *port))
                 .collect(),
             ports,
+            project: demand.project.clone(),
+            share: before.map_or(demand.share, |before| before.or_larger(demand.share)),
+        })
+    }
+
+    /// What all other VMs of the project have together.
+    fn share(&self, project: &Name, without: &VmId, now: Millis) -> Share {
+        let others = self.live(now).filter(|(vm, _)| *vm != without);
+        let shares = others.filter(|(_, entry)| entry.holding.project == *project);
+        shares.fold(Share::default(), |sum, (_, entry)| {
+            sum.plus(entry.holding.share)
         })
     }
 
@@ -379,7 +415,7 @@ impl Ledger {
         Ok(())
     }
 
-    /// For VMs that exist already when berthd starts. Never refused, even above capacity.
+    /// For what a VM has already. Never refused, even above capacity.
     pub fn adopt(&mut self, vm: VmId, holding: Holding) {
         let entry = Entry {
             holding,
@@ -389,7 +425,8 @@ impl Ledger {
         self.entries.insert(vm, entry);
     }
 
-    /// All or nothing. Returns the ports the VM has from now on.
+    /// All or nothing. Returns the ports the VM has from now on. The project gets nothing back before
+    /// [`Self::adopt`]: a change that fails gives the VM what it had.
     pub fn resize(
         &mut self,
         vm: &VmId,
@@ -476,8 +513,10 @@ fn lapsed(entry: &Entry, now: Millis) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use berth_types::{GiB, MiB, UnixMillis};
+    use berth_spec::Level;
+    use berth_types::{GiB, MiB, SettingLimits, SettingOrigin, UnixMillis};
     use proptest::prelude::*;
+    use serde_json::json;
 
     use super::*;
 
@@ -525,7 +564,14 @@ mod tests {
                 disk: GiB(1),
             },
             ports,
+            project: project("lab"),
+            share: Share::default(),
+            most: ShareLimit::default(),
         }
+    }
+
+    fn project(name: &str) -> Name {
+        name.parse().unwrap()
     }
 
     fn numbers(ports: &[HostPort]) -> Vec<u16> {
@@ -597,6 +643,8 @@ mod tests {
                 capacity: has.capacity,
                 ports: ports.to_vec(),
                 chosen: vec![(forward("ssh"), ports[1])],
+                project: project("lab"),
+                share: Share::default(),
             };
             ledger.adopt(vm(n), holding);
         }
@@ -611,6 +659,72 @@ mod tests {
         assert!(resize(4, vec![any]).is_err());
         let again = resize(1, vec![chosen]);
         assert!(matches!(again, Err(LedgerError::PortTaken(_))));
+    }
+
+    #[test]
+    fn a_project_gets_no_more_than_its_limit_and_keeps_what_it_has() {
+        let limits: SettingLimits =
+            serde_json::from_value(json!({ "perNode": { "vms": 2, "vcpus": 6 } })).unwrap();
+        let limits = [Level::new(SettingOrigin::Fleet, None, Some(&limits))];
+        let want = |of: &str, vcpus: u32| Demand {
+            project: project(of),
+            share: Share {
+                vms: 1,
+                vcpus: vcpus.into(),
+                ..Share::default()
+            },
+            most: ShareLimit::of(&limits),
+            ..demand(1, Vec::new())
+        };
+        let mut ledger = ledger();
+        let mut reserve = |n: u8, want: &Demand, now: Millis| {
+            ledger.reserve(vm(n), origin("a"), reservation(n), want, now, TTL)
+        };
+        reserve(1, &want("lab", 4), Millis(0)).unwrap();
+        // A reservation counts, and those of another project do not.
+        let over = reserve(2, &want("lab", 3), Millis(0)).unwrap_err();
+        assert_eq!(
+            over.to_string(),
+            "cpu.vcpus: the limits of the fleet allow at most 6 vCPUs for all VMs of the project lab \
+             on one node, and here it would have 7"
+        );
+        reserve(3, &want("yard", 6), Millis(0)).unwrap();
+        reserve(2, &want("lab", 2), Millis(0)).unwrap();
+        let over = reserve(4, &want("lab", 0), Millis(0)).unwrap_err();
+        assert!(over.to_string().starts_with("project: "), "{over}");
+        // Nor does one that lapsed.
+        reserve(4, &want("lab", 6), TTL).unwrap();
+
+        let mut resize = |want: &Demand| ledger.resize(&vm(4), want, TTL);
+        resize(&want("lab", 7)).unwrap_err();
+        let unlimited = Demand {
+            most: ShareLimit::default(),
+            ..want("lab", 9)
+        };
+        resize(&unlimited).unwrap();
+        // It can stay above a limit that came later, but not go on from there.
+        resize(&want("lab", 9)).unwrap();
+        resize(&want("lab", 10)).unwrap_err();
+        // What it gives back may be needed again.
+        resize(&want("lab", 8)).unwrap();
+        resize(&want("lab", 9)).unwrap();
+        resize(&want("lab", 8)).unwrap();
+        let less = Holding {
+            share: want("lab", 8).share,
+            ..ledger.holding(&vm(4)).unwrap().clone()
+        };
+        ledger.adopt(vm(4), less);
+        ledger.resize(&vm(4), &want("lab", 9), TTL).unwrap_err();
+
+        // There is room for one VM more in the other project, but not for this one.
+        let six = want("yard", 6);
+        ledger
+            .reserve(vm(3), origin("a"), reservation(3), &six, TTL, TTL)
+            .unwrap();
+        let over = ledger.resize(&vm(4), &want("yard", 1), TTL).unwrap_err();
+        assert!(over.to_string().ends_with("it would have 7"), "{over}");
+        ledger.resize(&vm(4), &want("yard", 0), TTL).unwrap();
+        assert_eq!(ledger.holding(&vm(4)).unwrap().share.vcpus, 0);
     }
 
     #[test]
@@ -646,6 +760,8 @@ mod tests {
             },
             ports: Vec::new(),
             chosen: Vec::new(),
+            project: project("lab"),
+            share: Share::default(),
         };
         ledger.adopt(vm(1), holding.clone());
         ledger.adopt(vm(2), holding);

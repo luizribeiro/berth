@@ -415,6 +415,7 @@ impl World {
                 bases: Mutex::default(),
                 unkeepable: Mutex::default(),
                 pools: Mutex::default(),
+                slow: Mutex::default(),
             }),
             host,
             store: Store::in_memory().unwrap(),
@@ -888,6 +889,8 @@ pub struct Storage {
     /// A volume that cannot be recorded.
     pub unkeepable: Mutex<Option<Name>>,
     pools: Mutex<Vec<StoragePool>>,
+    /// Holds the next image that the node gets.
+    pub slow: Mutex<Option<Arc<Gate>>>,
 }
 
 impl Storage {
@@ -1063,6 +1066,11 @@ impl StorageService for Storage {
         storage: &Name,
         _sources: &[ImageSource],
     ) -> Result<ImageFacts, Problem> {
+        let gate = self.slow.lock().unwrap().take();
+        if let Some(gate) = gate {
+            gate.reached.notify_one();
+            gate.open.notified().await;
+        }
         let found = {
             let images = self.images.lock().unwrap();
             let mut images = images.iter();

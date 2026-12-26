@@ -381,7 +381,7 @@ fn an_unknown_limit_of_the_fleet_stops_only_what_it_may_be_about() {
             (&making, &making),
         ),
         (
-            json!({ "limits": { "perNode": { "vms": 9 } } }),
+            json!({ "limits": { "perNode": { "gpus": 9 } } }),
             (&making, &making),
         ),
         (

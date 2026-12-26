@@ -33,6 +33,20 @@ async fn an_option_changes_one_limit_and_keeps_the_others() {
             }),
         ),
         (
+            "--project web --node-vms 8 --node-vcpus 16 --node-memory 32G --node-disk 1T",
+            json!({
+                "defaults": stop,
+                "limits": { "vm": { "vcpus": 16, "ttlSeconds": 3600 } },
+                "projectLimits": {
+                    "lab": { "vm": { "vcpus": 2 } },
+                    "web": { "perNode": {
+                        "vms": 8, "vcpus": 16, "memoryMib": 32768, "diskGib": 1024,
+                    } },
+                    "yard": {},
+                },
+            }),
+        ),
+        (
             "--stop-timeout none --vm-vcpus none --max-ttl 30d",
             json!({
                 "limits": { "vm": { "ttlSeconds": 2_592_000 } }, "projectLimits": lab,

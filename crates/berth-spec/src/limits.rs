@@ -3,8 +3,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use berth_types::{
-    AgentInstall, AgentLimits, CutBy, GiB, MiB, Origins, SettingLimits, SettingOrigin, VmLimits,
-    time_text,
+    AgentInstall, AgentLimits, CutBy, GiB, MiB, Name, Origins, PerNodeLimits, SettingLimits,
+    SettingOrigin, VmLimits, time_text,
 };
 use serde_json::{Value, json};
 
@@ -76,8 +76,15 @@ pub fn strictest<T: Ord + Copy>(
     levels: &[Level<'_>],
     of: impl Fn(&VmLimits) -> Option<T>,
 ) -> Option<(SettingOrigin, T)> {
+    strictest_of(levels, |limits| of(&limits.vm))
+}
+
+fn strictest_of<T: Ord + Copy>(
+    levels: &[Level<'_>],
+    of: impl Fn(&SettingLimits) -> Option<T>,
+) -> Option<(SettingOrigin, T)> {
     let set = levels.iter();
-    let set = set.filter_map(|level| Some((level.origin, of(&level.limits.vm)?)));
+    let set = set.filter_map(|level| Some((level.origin, of(level.limits)?)));
     set.min_by_key(|(_, most)| *most)
 }
 
@@ -99,10 +106,138 @@ fn allowed_installs(levels: &[Level<'_>]) -> Option<(SettingOrigin, Vec<AgentIns
     Some((by, allowed.collect()))
 }
 
-/// Every limit, by the path of what it is about.
+/// What some VMs of a project have together on one node.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Share {
+    pub vms: u64,
+    pub vcpus: u64,
+    pub memory: MiB,
+    /// All disks. One that nobody knows the size of counts as nothing.
+    pub disk: GiB,
+}
+
+impl Share {
+    #[must_use]
+    pub fn plus(self, other: Self) -> Self {
+        Self {
+            vms: self.vms.saturating_add(other.vms),
+            vcpus: self.vcpus.saturating_add(other.vcpus),
+            memory: self.memory.saturating_add(other.memory),
+            disk: self.disk.saturating_add(other.disk),
+        }
+    }
+
+    /// For one VM that is to be something else soon, and has to have room as both.
+    #[must_use]
+    pub fn or_larger(self, other: Self) -> Self {
+        Self {
+            vms: self.vms.max(other.vms),
+            vcpus: self.vcpus.max(other.vcpus),
+            memory: self.memory.max(other.memory),
+            disk: self.disk.max(other.disk),
+        }
+    }
+}
+
+impl From<&VmSize> for Share {
+    fn from(size: &VmSize) -> Self {
+        Self {
+            vms: 1,
+            vcpus: size.vcpus.into(),
+            memory: size.memory,
+            disk: size.disk.unwrap_or_default(),
+        }
+    }
+}
+
+type Most = Option<(SettingOrigin, u64)>;
+
+/// The strictest of what the levels allow for all VMs of a project on one node. By default it allows
+/// everything.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ShareLimit {
+    vms: Most,
+    vcpus: Most,
+    memory: Most,
+    disk: Most,
+}
+
+impl ShareLimit {
+    pub fn of(levels: &[Level<'_>]) -> Self {
+        let of = |of: fn(&PerNodeLimits) -> Option<u64>| {
+            strictest_of(levels, |limits| of(&limits.per_node))
+        };
+        Self {
+            vms: of(|limits| limits.vms.map(u64::from)),
+            vcpus: of(|limits| limits.vcpus.map(u64::from)),
+            memory: of(|limits| limits.memory_mib.map(|most| most.0)),
+            disk: of(|limits| limits.disk_gib.map(|most| most.0)),
+        }
+    }
+
+    /// Who limits the disks, and how much they may have.
+    pub fn disk(&self) -> Option<(SettingOrigin, GiB)> {
+        self.disk.map(|(by, most)| (by, GiB(most)))
+    }
+
+    /// Everything that is too much if a VM of the project gets this, next to what the `others` have.
+    /// As with the limits for one VM, only what grows is.
+    pub fn over(
+        &self,
+        project: &Name,
+        others: Share,
+        before: Option<Share>,
+        after: Share,
+    ) -> Vec<FieldError> {
+        let (sum, before) = (others.plus(after), before.unwrap_or_default());
+        let compared = [
+            ("project", self.vms, "VMs", (before.vms, after.vms), sum.vms),
+            (
+                path::VCPUS,
+                self.vcpus,
+                "vCPUs for all VMs",
+                (before.vcpus, after.vcpus),
+                sum.vcpus,
+            ),
+            (
+                path::MEMORY,
+                self.memory,
+                "MiB of memory for all VMs",
+                (before.memory.0, after.memory.0),
+                sum.memory.0,
+            ),
+            (
+                path::DISKS,
+                self.disk,
+                "GiB of disks for all VMs",
+                (before.disk.0, after.disk.0),
+                sum.disk.0,
+            ),
+        ];
+        let over = compared
+            .into_iter()
+            .filter_map(|(path, limit, what, vm, sum)| {
+                let (by, most) = limit?;
+                let (before, after) = vm;
+                (after > before && sum > most).then(|| FieldError {
+                    path: path.to_owned(),
+                    code: code::OVER_LIMIT.to_owned(),
+                    message: format!(
+                        "{} allow at most {most} {what} of the project {project} on one node, and \
+                         here it would have {sum}",
+                        limits_of(by)
+                    ),
+                })
+            });
+        over.collect()
+    }
+}
+
+/// Every limit, by the path of what it is about in a VM, or by its own if it is about several VMs.
 pub(crate) fn strictest_all(
     levels: &[Level<'_>],
 ) -> BTreeMap<&'static str, (Value, SettingOrigin)> {
+    let share = ShareLimit::of(levels);
     let limits = [
         (
             path::VCPUS,
@@ -124,6 +259,10 @@ pub(crate) fn strictest_all(
             path::TTL_SECONDS,
             strictest(levels, |limits| limits.ttl_seconds),
         ),
+        ("perNode.vms", share.vms),
+        ("perNode.vcpus", share.vcpus),
+        ("perNode.memoryMib", share.memory),
+        ("perNode.diskGib", share.disk),
     ];
     let set = limits.into_iter();
     let set = set.filter_map(|(path, limit)| limit.map(|(by, most)| (path, (json!(most), by))));
@@ -234,7 +373,14 @@ pub fn validate_limits(limits: &SettingLimits) -> Result<(), Vec<FieldError>> {
                 disk_gib,
                 ttl_seconds,
             },
+        per_node,
     } = limits;
+    let PerNodeLimits {
+        vms: node_vms,
+        vcpus: node_vcpus,
+        memory_mib: node_memory,
+        disk_gib: node_disk,
+    } = per_node;
     let mut issues = Issues::default();
     for (path, most, least) in [
         ("vm.vcpus", vcpus.map(u64::from), 1),
@@ -242,6 +388,14 @@ pub fn validate_limits(limits: &SettingLimits) -> Result<(), Vec<FieldError>> {
         ("vm.memoryMib", memory_mib.map(|most| most.0), MIN_MEMORY.0),
         ("vm.diskGib", disk_gib.map(|most| most.0), 1),
         ("vm.ttlSeconds", *ttl_seconds, 1),
+        ("perNode.vms", node_vms.map(u64::from), 1),
+        ("perNode.vcpus", node_vcpus.map(u64::from), 1),
+        (
+            "perNode.memoryMib",
+            node_memory.map(|most| most.0),
+            MIN_MEMORY.0,
+        ),
+        ("perNode.diskGib", node_disk.map(|most| most.0), 1),
     ] {
         if most.is_some_and(|most| most < least) {
             let message = format!("must be at least {least}");

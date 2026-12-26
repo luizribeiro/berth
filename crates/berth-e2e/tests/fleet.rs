@@ -542,6 +542,38 @@ async fn two_nodes_race_for_the_last_slot() {
     assert_eq!(list(&one).await.items.len(), 1);
 }
 
+/// Every node counts alone, so what is too much for one goes to the next.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "e2e"]
+async fn a_project_leaves_room_on_every_node() {
+    let lab = Lab::new(2).await;
+    let alice = lab.alice(0).await;
+    let limits = json!({ "limits": { "perNode": { "vms": 1 } } });
+    let put = PutRequest {
+        labels: Labels::default(),
+        spec: serde_json::from_value(limits).unwrap(),
+    };
+    let done = alice.call(
+        &ops::FLEET_SETTINGS_PUT,
+        NoPath {},
+        PutQuery::default(),
+        put,
+    );
+    done.await.unwrap();
+    lab.agree(0..2).await;
+
+    let first = create(&alice, vm("one", 256)).await.unwrap();
+    let second = create(&alice, vm("two", 256)).await.unwrap();
+    assert_ne!(node_of(&first), node_of(&second));
+    let none = create(&alice, vm("three", 256)).await.unwrap_err();
+    let problem = none.problem().unwrap();
+    assert_eq!(problem.code, ProblemCode::NoCapacity);
+    let told = problem
+        .detail
+        .matches("at most 1 VMs of the project default");
+    assert_eq!(told.count(), 2, "{problem}");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "e2e"]
 async fn a_node_brings_its_vms_along() {

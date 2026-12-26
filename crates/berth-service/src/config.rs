@@ -262,6 +262,12 @@ mod tests {
             diskGib = 200
             ttlSeconds = 86400
 
+            [limits.perNode]
+            vms = 8
+            vcpus = 16
+            memoryMib = 32768
+            diskGib = 500
+
             [fleet.admins.alice]
             authority = "{AUTHORITY}"
             devices.laptop = "{LAPTOP}"
@@ -292,6 +298,9 @@ mod tests {
                     "vm": {
                         "vcpus": 8, "cpuWeight": 200, "memoryMib": 16384, "diskGib": 200,
                         "ttlSeconds": 86400,
+                    },
+                    "perNode": {
+                        "vms": 8, "vcpus": 16, "memoryMib": 32768, "diskGib": 500,
                     },
                 },
                 "fleetAdmins": ["alice"],
@@ -345,6 +354,8 @@ mod tests {
     fn a_limit_that_makes_no_sense_or_is_unknown_is_refused() {
         let message = error(NodeConfig::parse("limits.vm.memoryMib = 8"));
         assert!(message.starts_with("limits.vm.memoryMib: "), "{message}");
+        let message = error(NodeConfig::parse("limits.perNode.vms = 0"));
+        assert!(message.starts_with("limits.perNode.vms: "), "{message}");
         for unknown in ["limits.vm.gpus = 1", "limits.vms = 4"] {
             let message = error(NodeConfig::parse(unknown));
             assert!(message.contains("unknown field"), "{message}");

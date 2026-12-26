@@ -12,9 +12,9 @@ use berth_privd_proto::UnitState;
 use berth_service::{KeptVolume, VolumeBase};
 use berth_spec::{
     AbiPin, CompleteSpec, Completed, DiskSource, DiskSpec, GuestIdentity, ImageRef, PortForward,
-    spec_hash,
+    Share, spec_hash,
 };
-use berth_store::Record;
+use berth_store::{Record, Tx};
 use berth_types::{
     Autostart, Blake3, Generation, GiB, ImageFormat, Incarnation, Labels, LoginName, MiB, Millis,
     Name, NodeId, OnExpire, OperationId, Origins, RuntimeId, Sha256, UniqueName, UnixMillis, VmId,
@@ -22,7 +22,11 @@ use berth_types::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::{operations::Change, origin};
+use crate::{
+    limits::{PartOf, share_of},
+    operations::Change,
+    origin,
+};
 
 /// For a VM that a grant allowed, once its time is over.
 const LAST_CHANCE: Millis = Millis(60_000);
@@ -443,12 +447,14 @@ impl VmRow {
         autostart.filter(|_| self.definition.applied && !self.must_claim)
     }
 
-    pub fn holding(&self) -> Holding {
+    fn holding(&self) -> Holding {
         Holding {
             origin: origin(&self.asked_by, &self.body),
             capacity: self.capacity(),
             ports: self.definition.ports(),
             chosen: self.definition.chosen_ports(),
+            project: self.project.name.clone(),
+            share: self.share(),
         }
     }
 
@@ -469,10 +475,19 @@ impl VmRow {
         }
     }
 
-    pub fn demand(&self) -> Demand {
+    fn share(&self) -> Share {
+        share_of(&self.definition, self.running.as_ref())
+    }
+
+    /// Without `part`, no limit of the project counts, because the VM gets nothing new.
+    pub fn demand(&self, part: Option<&PartOf>) -> Demand {
+        let share = self.share();
         Demand {
             capacity: self.capacity(),
             ports: wanted_ports(self.spec()),
+            project: self.project.name.clone(),
+            share: part.map_or(share, |part| share.or_larger(part.share)),
+            most: part.map(|part| part.most).unwrap_or_default(),
         }
     }
 
@@ -532,6 +547,20 @@ impl VmRow {
             _ => None,
         }
     }
+}
+
+/// What a VM has by its record. While a change goes on, that is also what comes back if it fails: its
+/// project may give nobody else room that the VM needs again.
+pub fn holding_of(tx: &Tx<'_>, row: &VmRow) -> Holding {
+    let mut holding = row.holding();
+    let operation = row.lock.as_ref().map(|lock| lock.operation.to_string());
+    // Nobody can end an operation that cannot be read, so nothing comes back.
+    let operation = operation.and_then(|id| tx.get::<OperationRow>(&id).ok().flatten());
+    if let Some(before) = operation.and_then(|stored| stored.record.before) {
+        let before = share_of(&before.definition, None);
+        holding.share = holding.share.or_larger(before);
+    }
+    holding
 }
 
 /// The disks count with their full size, although the files grow only as the guest writes. Only

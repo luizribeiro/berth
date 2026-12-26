@@ -11,7 +11,7 @@ use crate::{
     resolve::{EachField, Pick, each_field, fill},
 };
 
-/// One field of a VM that has a default or a limit.
+/// One field of a VM that has a default or a limit, or something that several VMs have together.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InForce {
     pub path: &'static str,
@@ -66,8 +66,8 @@ pub fn in_force(levels: &[Level<'_>]) -> Vec<InForce> {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use berth_types::{
-        AgentDefaults, AgentInstall, AgentLimits, CutBy, GiB, MiB, SettingLimits, StopDefaults,
-        VmDefaults, VmLimits,
+        AgentDefaults, AgentInstall, AgentLimits, CutBy, GiB, MiB, PerNodeLimits, SettingLimits,
+        StopDefaults, VmDefaults, VmLimits,
     };
     use serde_json::json;
 
@@ -100,6 +100,12 @@ mod tests {
                 memory_mib: Some(MiB(4096)),
                 disk_gib: Some(GiB(100)),
                 ttl_seconds: Some(3600),
+            },
+            per_node: PerNodeLimits {
+                vms: Some(9),
+                vcpus: Some(16),
+                memory_mib: Some(MiB(32768)),
+                disk_gib: Some(GiB(500)),
             },
         }
     }

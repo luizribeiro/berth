@@ -464,7 +464,7 @@ impl Node {
         });
         let row = row.await?;
         let now = self.deps.clock.monotonic();
-        let resized = self.state().ledger.resize(&vm, &row.demand(), now);
+        let resized = self.state().ledger.resize(&vm, &row.demand(None), now);
         resized.map_err(no_capacity)?;
 
         let definition = &row.definition;
@@ -573,7 +573,11 @@ pub fn no_capacity(error: LedgerError) -> Problem {
         LedgerError::PortTaken(_) => ProblemCode::Conflict,
         _ => ProblemCode::NoCapacity,
     };
-    Problem::new(code, error.to_string())
+    let problem = Problem::new(code, error.to_string());
+    match error {
+        LedgerError::ProjectLimit(fields) => Problem { fields, ..problem },
+        _ => problem,
+    }
 }
 
 /// What a guest with that spec may know about itself.

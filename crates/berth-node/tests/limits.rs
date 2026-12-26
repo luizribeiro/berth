@@ -3,15 +3,20 @@
 
 mod common;
 
-use berth_api::{Problem, ProblemCode, Vm};
+use std::sync::Arc;
+
+use berth_api::{PatchVm, Problem, ProblemCode, Vm};
 use berth_auth::{FleetSettings, PolicySpec, ProjectSpec};
 use berth_fleet_core::{Refusal, RefusalClass, ReserveReply};
-use berth_service::{NodeConfig, PowerVerb, WriteOptions, testing::TestFleet};
+use berth_privd_proto::{CoreRequest, HostRefusal, HostRequest, RefusalKind};
+use berth_service::{
+    DeleteOptions, NodeConfig, PowerOptions, PowerVerb, WriteOptions, testing::TestFleet,
+};
 use berth_spec::VmPhase;
 use berth_types::{Millis, SettingOrigin, Sha256, VmId};
 use serde_json::{Value, json};
 
-use common::{Node, World, id, name};
+use common::{Cut, Gate, Node, World, berthd, create, id, name};
 
 fn settings(fleet: &TestFleet, settings: Value) {
     let settings: FleetSettings = serde_json::from_value(settings).unwrap();
@@ -20,6 +25,14 @@ fn settings(fleet: &TestFleet, settings: Value) {
 
 fn in_project(project: &str, spec: &Value) -> Value {
     json!({ "name": "web", "project": project, "spec": spec })
+}
+
+fn is_apply(request: &HostRequest) -> bool {
+    matches!(request, HostRequest::Core(CoreRequest::Apply { .. }))
+}
+
+fn full_disk() -> HostRefusal {
+    HostRefusal::new(RefusalKind::NoSpace, "the disk is full")
 }
 
 /// The paths and the texts of what the limits forbid.
@@ -250,6 +263,209 @@ async fn the_file_of_a_node_is_a_limit_for_the_whole_fleet() {
     assert_eq!(vm.status.origins["cpu.vcpus"].cut_by.unwrap().key(), "node");
     let more = node.change(id(&vm), json!({ "cpu": { "vcpus": 2 } })).await;
     assert_eq!(paths(&more.unwrap_err()), ["cpu.vcpus"]);
+}
+
+/// One project cannot fill a node, however small each of its VMs is.
+#[tokio::test]
+async fn all_vms_of_a_project_count_together() {
+    let world = World::new();
+    let (node, fleet) = world.boot_in_fleet().await;
+    fleet.put("lab", &PolicySpec::Project(ProjectSpec::default()));
+    settings(
+        &fleet,
+        json!({
+            "limits": { "perNode": { "vcpus": 6, "diskGib": 5 } },
+            "projectLimits": { "lab": { "perNode": { "vms": 2, "vcpus": 4 } } },
+        }),
+    );
+    let digest = world.storage.add_image("debian", 3);
+    let body = |project: &str, called: &str, vcpus: u16, disk: Value| {
+        json!({
+            "name": called, "project": project,
+            "spec": {
+                "cpu": { "vcpus": vcpus }, "disks": { "root": disk }, "protected": false,
+            },
+        })
+    };
+    let blank = |size: u64| json!({ "source": "blank", "size": size });
+    let full = async |body: Value| match node.reserve(node.new_id(), &body).await.unwrap() {
+        ReserveReply::Refuse(Refusal {
+            // Another node may have room for the project.
+            class: RefusalClass::Capacity,
+            reason,
+            ..
+        }) => reason,
+        reply => panic!("{reply:?}"),
+    };
+    // Nobody has the size of the image in the spec.
+    let mut first = body("lab", "one", 2, json!({ "source": { "image": "debian" } }));
+    first["pins"] = json!({ "debian": digest });
+    let first = node.made(first).await;
+    assert_eq!(
+        full(body("lab", "two", 3, blank(1))).await,
+        "cpu.vcpus: the limits that the fleet has for the project allow at most 4 vCPUs for all VMs \
+         of the project lab on one node, and here it would have 5"
+    );
+    let reason = full(body("lab", "two", 2, blank(3))).await;
+    assert!(
+        reason.starts_with("disks: the limits of the fleet"),
+        "{reason}"
+    );
+    let second = node.made(body("lab", "two", 1, blank(1))).await;
+
+    // One that is off still counts, and so does a copy.
+    node.power(second, PowerVerb::Stop).await;
+    let reason = full(body("lab", "three", 1, blank(1))).await;
+    assert!(reason.starts_with("project: "), "{reason}");
+    let refused = node.copy_to(second, "lab").await.unwrap_err();
+    assert_eq!(refused.code, ProblemCode::NoCapacity);
+    assert_eq!(refused.fields[0].path, "project");
+
+    let more = node.change(second, json!({ "cpu": { "vcpus": 3 } })).await;
+    let more = more.unwrap_err();
+    assert_eq!((more.code, more.fields.len()), (ProblemCode::NoCapacity, 1));
+    node.change(second, json!({ "cpu": { "vcpus": 2 } }))
+        .await
+        .unwrap();
+    let copy = node.copy_to(second, "default").await.unwrap();
+    node.eventually("the copy is made", async || {
+        let status = node.vm(second).await.status;
+        status.lock.is_none().then_some(())
+    })
+    .await;
+    assert_eq!(copy.metadata.project, Some(name("default")));
+
+    // Whoever has more than a later limit keeps it, and can start and change it.
+    settings(
+        &fleet,
+        json!({ "limits": { "perNode": { "vms": 1, "vcpus": 1 } } }),
+    );
+    node.power(second, PowerVerb::Start).await;
+    node.change(first, json!({ "cpu": { "weight": 50 } }))
+        .await
+        .unwrap();
+    let refused = full(body("lab", "three", 1, blank(1))).await;
+    assert!(refused.contains("at most 1 VMs"), "{refused}");
+    for vm in [first, second] {
+        let permit = node.on("vm.delete", vm).await;
+        let deleted = node.vms.delete(&permit, DeleteOptions::default()).await;
+        assert_eq!(node.finished(&deleted.unwrap()).await.error, None);
+    }
+    node.made(body("lab", "three", 1, blank(1))).await;
+}
+
+fn vcpus(vcpus: u16) -> Value {
+    json!({ "cpu": { "vcpus": vcpus } })
+}
+
+/// Another VM of the project, which has a limit of four vCPUs on this node.
+async fn has_room(node: &Node, vcpus: u16) -> bool {
+    let body = create("another", self::vcpus(vcpus));
+    match node.reserve(node.new_id(), &body).await.unwrap() {
+        ReserveReply::Reserved(_) => true,
+        ReserveReply::Refuse(refusal) => {
+            assert!(refusal.reason.contains("at most 4 vCPUs"), "{refusal:?}");
+            false
+        }
+        reply => panic!("{reply:?}"),
+    }
+}
+
+/// The VM gets back what it had.
+#[tokio::test]
+async fn nobody_gets_the_room_of_a_change_that_can_still_fail() {
+    let world = World::new();
+    let (node, fleet) = world.boot_in_fleet().await;
+    let four = json!({ "limits": { "perNode": { "vcpus": 4 } } });
+    settings(&fleet, four);
+    let vm = node.made(create("one", vcpus(4))).await;
+    node.power(vm, PowerVerb::Stop).await;
+
+    let gate = world.host.hold_next(is_apply);
+    world.host.fake.refuse_next(is_apply, full_disk());
+    let meanwhile = async {
+        gate.reached.notified().await;
+        assert!(!has_room(&node, 3).await);
+        // That it is refused changes nothing either.
+        let (permit, options) = (node.on("vm.start", vm).await, PowerOptions::default());
+        let start = node.vms.power(&permit, PowerVerb::Start, options).await;
+        assert_eq!(start.unwrap_err().code, ProblemCode::Locked);
+        assert!(!has_room(&node, 3).await);
+        gate.open.notify_one();
+    };
+    let (changed, ()) = tokio::join!(node.change(vm, vcpus(1)), meanwhile);
+    assert_eq!(changed.unwrap_err().code, ProblemCode::NoCapacity);
+    assert!(!has_room(&node, 1).await);
+
+    node.change(vm, vcpus(1)).await.unwrap();
+    assert!(!has_room(&node, 4).await);
+    assert!(has_room(&node, 3).await);
+}
+
+/// Whoever looks at the record of a VM that is being made has to see how large its image is.
+#[tokio::test]
+async fn a_disk_counts_before_the_host_has_made_it() {
+    let world = World::new();
+    let (node, fleet) = world.boot_in_fleet().await;
+    let digest = world.storage.add_image("debian", 3);
+    let root = json!({ "source": { "image": "debian" } });
+    let mut body = create("one", json!({ "disks": { "root": root } }));
+    body["pins"] = json!({ "debian": digest });
+    let gate = Arc::new(Gate::default());
+    *world.storage.slow.lock().unwrap() = Some(gate.clone());
+    let made = node.begin(node.new_id(), body).await;
+    gate.reached.notified().await;
+    settings(&fleet, json!({ "limits": { "perNode": { "diskGib": 5 } } }));
+    let options = WriteOptions::default();
+    let label = PatchVm {
+        labels: Some(serde_json::from_value(json!({ "tier": "front" })).unwrap()),
+        spec: None,
+    };
+    let permit = node.on("vm.patch", id(&made.vm)).await;
+    node.vms.patch(&permit, label, options).await.unwrap();
+    let blank = json!({ "disks": { "root": { "source": "blank", "size": 3 } } });
+    let reply = node.reserve(node.new_id(), &create("two", blank)).await;
+    let Ok(ReserveReply::Refuse(refusal)) = reply else {
+        panic!("{reply:?}");
+    };
+    assert!(refusal.reason.contains("at most 5 GiB"), "{refusal:?}");
+    gate.open.notify_one();
+    assert_eq!(node.finished(&made.operation).await.error, None);
+}
+
+#[test]
+fn nor_does_anybody_get_it_after_a_crash() {
+    let world = World::new();
+    let four = json!({ "limits": { "perNode": { "vcpus": 4 } } });
+    let vm = berthd(async {
+        let (node, fleet) = world.boot_in_fleet().await;
+        settings(&fleet, four.clone());
+        let vm = node.made(create("one", vcpus(4))).await;
+        node.power(vm, PowerVerb::Stop).await;
+        world.host.cut(Some(Cut {
+            calls_before: 0,
+            works: false,
+        }));
+        let change = node.change(vm, vcpus(1));
+        tokio::select! {
+            changed = change => panic!("{changed:?}"),
+            () = world.host.hangs.notified() => {}
+        }
+        vm
+    });
+    world.host.cut(None);
+    let gate = world.host.hold_next(is_apply);
+    world.host.fake.refuse_next(is_apply, full_disk());
+    berthd(async {
+        let (node, fleet) = world.boot_in_fleet().await;
+        settings(&fleet, four);
+        gate.reached.notified().await;
+        assert!(!has_room(&node, 3).await);
+        gate.open.notify_one();
+        let vm = node.settled(vm, VmPhase::Stopped).await;
+        assert_eq!(vm.spec.cpu.vcpus, Some(4));
+        assert!(!has_room(&node, 1).await);
+    });
 }
 
 #[tokio::test]

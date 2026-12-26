@@ -16,7 +16,9 @@ pub use abi::{AbiPin, FirmwareAbi, GuestAbi, PciDevice};
 pub use berth_auth::DelegateSpec;
 pub use cpu::{CpuModel, CpuModelName};
 pub use in_force::{InForce, in_force};
-pub use limits::{VmSize, grown_over_limit, limits_of, over_limit, strictest, validate_limits};
+pub use limits::{
+    Share, ShareLimit, VmSize, grown_over_limit, limits_of, over_limit, strictest, validate_limits,
+};
 pub use merge::merge;
 pub use placement::{PlacementPrefer, PlacementRequire, PlacementSpec, PlacementTarget, Strategy};
 use resolve::path;

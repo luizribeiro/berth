@@ -125,6 +125,9 @@ pub struct SettingLimits {
     pub agent: AgentLimits,
     #[serde(skip_serializing_if = "VmLimits::is_empty")]
     pub vm: VmLimits,
+    /// The most that all VMs of one project may have together on each node.
+    #[serde(skip_serializing_if = "PerNodeLimits::is_empty")]
+    pub per_node: PerNodeLimits,
 }
 
 /// What new VMs may have about the guest agent.
@@ -163,6 +166,25 @@ pub struct VmLimits {
     pub ttl_seconds: Option<u64>,
 }
 
+/// The most that all VMs of one project may have together on one node. Every VM that exists there
+/// counts, also one that is off. A node counts only its own VMs, so on two nodes a project can have
+/// twice as much.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase", deny_unknown_fields, default)]
+pub struct PerNodeLimits {
+    /// How many VMs.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub vms: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub vcpus: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub memory_mib: Option<MiB>,
+    /// For all disks of these VMs, volumes included. A volume that no VM uses does not count.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub disk_gib: Option<GiB>,
+}
+
 impl SettingLimits {
     pub fn is_empty(&self) -> bool {
         *self == Self::default()
@@ -170,6 +192,12 @@ impl SettingLimits {
 }
 
 impl VmLimits {
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+impl PerNodeLimits {
     pub fn is_empty(&self) -> bool {
         *self == Self::default()
     }
@@ -251,7 +279,7 @@ mod tests {
             serde_json::to_string(&SettingLimits::default()).unwrap(),
             "{}"
         );
-        let text = r#"{"vm":{"vcpus":4,"cpuWeight":200,"memoryMib":8192,"diskGib":100,"ttlSeconds":86400}}"#;
+        let text = r#"{"vm":{"vcpus":4,"cpuWeight":200,"memoryMib":8192,"diskGib":100,"ttlSeconds":86400},"perNode":{"vms":9,"vcpus":16,"memoryMib":32768,"diskGib":500}}"#;
         let set: SettingLimits = serde_json::from_str(text).unwrap();
         assert_eq!(serde_json::to_string(&set).unwrap(), text);
     }

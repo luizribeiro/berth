@@ -32,6 +32,7 @@ use crate::{
     Handle, Node, asked_by,
     definition::Existing,
     internal,
+    limits::PartOf,
     operations::{Change, event},
     origin,
     records::{
@@ -409,11 +410,12 @@ impl Node {
             return Ok(ReserveReply::Refuse(refusal));
         }
         let volumes = self.existing_volumes(&create.spec, &project, None).await?;
-        let definition = self.define(completed, None, None, create.pins, &volumes)?;
+        let mut definition = self.define(completed, None, None, create.pins, &volumes)?;
         let over = self.over_limit(None, &definition, &levels).await?;
         if !over.is_empty() {
             return Err(Problem::unsupported(over));
         }
+        let part = self.part_of(&mut definition, &levels).await?;
         let new = NewVm {
             id: vm,
             name: create.name.clone(),
@@ -428,7 +430,7 @@ impl Node {
         if self.state().pending.iter().any(named) {
             return Ok(ReserveReply::Conflict);
         }
-        let (id, row) = match self.hold(new, chain)? {
+        let (id, row) = match self.hold(new, chain, &part)? {
             Ok(held) => held,
             Err(LedgerError::Taken) => return Ok(ReserveReply::Conflict),
             Err(error) => return Ok(ReserveReply::Refuse(Refusal::from(error))),
@@ -458,12 +460,16 @@ impl Node {
         &self,
         mut new: NewVm,
         chain: OwnerChain,
+        part: &PartOf,
     ) -> Result<Result<NewHold, LedgerError>, Problem> {
         let (vm, definition) = (new.id, &new.definition);
         let abi = self.check_hardware(vm, &new.name, definition, None)?;
         let demand = Demand {
             capacity: capacity(&definition.spec, &definition.disks),
             ports: wanted_ports(&definition.spec),
+            project: new.project.name.clone(),
+            share: part.share,
+            most: part.most,
         };
         new.definition.abi = Some(abi);
         let held = {
