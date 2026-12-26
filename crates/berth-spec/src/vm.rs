@@ -314,7 +314,8 @@ pub struct CloudInitSpec {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub user: Option<Name>,
     pub ssh_authorized_keys: Vec<String>,
-    /// Passed through as is. Cannot be combined with `user` or `sshAuthorizedKeys`.
+    /// Passed through as is. Cannot be combined with `user` or `sshAuthorizedKeys`. Everybody on
+    /// the machine can read what is declared in Nix, so no password or token goes in there.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub user_data: Option<String>,
 }
