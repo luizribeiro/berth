@@ -206,7 +206,7 @@ impl Reading<'_> {
                         && size != expected
                     {
                         return Err(TransferError::Archive(format!(
-                            "disk {name} has {size} bytes, expected {expected}; after growing it, start the VM once to apply the change"
+                            "disk {name} has {size} bytes, expected {expected}; after growing it, start the VM once with the disk writable to apply the change"
                         )));
                     }
                     if (expected.is_none() && size > 64 << 20) || taken.lists.contains_key(name) {

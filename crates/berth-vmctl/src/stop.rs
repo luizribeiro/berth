@@ -165,7 +165,10 @@ fn climb(mut ladder: StopLadder, vmm: &mut dyn Vmm) {
                 Effect::Wait(time) => wake = now().saturating_add(time),
                 Effect::Host(_) => return vmm.kill(),
                 Effect::Finish(_) => return,
-                Effect::EnsureImage(_) | Effect::Render(_) | Effect::Journal(_) => {}
+                Effect::EnsureImage(_)
+                | Effect::Render(_)
+                | Effect::Journal(_)
+                | Effect::Errand(_) => {}
             }
         }
         if ladder.rung() != rung {

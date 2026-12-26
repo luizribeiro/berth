@@ -13,7 +13,7 @@ use berth_spec::ImageRef;
 use berth_types::{Incarnation, Millis, VmId};
 use berth_vmm_proto::VmmCommand;
 
-use crate::{Effect, QUIT_GRACE, Rendered, SagaIn, host_problem, vmm_problem};
+use crate::{Effect, Errand, QUIT_GRACE, Rendered, SagaIn, host_problem, vmm_problem};
 
 const POLL: Millis = Millis(500);
 /// For everything that systemd should do at once. Longer waits have a limit of their own there.
@@ -42,6 +42,7 @@ pub enum Task {
     Up(Up),
     Down(Down),
     Abandon(Abandon),
+    Errand(Errand),
 }
 
 impl Task {
@@ -54,6 +55,7 @@ impl Task {
             Self::Up(task) => task.start(now),
             Self::Down(task) => task.start(now),
             Self::Abandon(task) => task.start(now),
+            Self::Errand(errand) => more(Effect::Errand(*errand)),
         }
     }
 
@@ -76,9 +78,10 @@ impl Task {
             (Self::Up(task), SagaIn::Host(result)) => task.answered(now, result),
             (Self::Down(task), SagaIn::Host(result)) => task.answered(now, result),
             (Self::Abandon(task), SagaIn::Host(result)) => task.answered(now, result),
-            (Self::Start(_) | Self::Up(_) | Self::Down(_) | Self::Abandon(_), SagaIn::Tick) => {
-                ask_for_states()
-            }
+            (Self::Errand(_), SagaIn::Errand(Ok(()))) => Progress::Done(None),
+            (Self::Errand(_), SagaIn::Errand(Err(problem))) => Progress::Failed(problem),
+            (Self::Start(task), SagaIn::Tick) => task.waited(),
+            (Self::Up(_) | Self::Down(_) | Self::Abandon(_), SagaIn::Tick) => ask_for_states(),
             _ => NOTHING,
         }
     }
@@ -156,9 +159,10 @@ impl Calls {
         if let Err(refusal) = result
             && !(refusal.kind == RefusalKind::Missing && gives_up(request))
         {
-            // The units of a VM take a moment to go down.
+            // The units of a VM take a moment to go down, and so does the one that read its disks.
             let until = *self.busy_until.get_or_insert(now.saturating_add(PATIENCE));
-            if refusal.kind == RefusalKind::Busy && gives_up(request) && now < until {
+            let may_pass = gives_up(request) || starts(request);
+            if refusal.kind == RefusalKind::Busy && may_pass && now < until {
                 return more(Effect::Wait(POLL));
             }
             return Progress::Failed(host_problem(refusal));
@@ -177,6 +181,16 @@ fn gives_up(request: &HostRequest) -> bool {
             | HostRequest::Storage(StorageRequest::Volume(
                 VolumeOp::Detach { .. } | VolumeOp::Remove { .. }
             ))
+    )
+}
+
+const fn starts(request: &HostRequest) -> bool {
+    matches!(
+        request,
+        HostRequest::Core(CoreRequest::Unit {
+            verb: UnitVerb::Start,
+            ..
+        })
     )
 }
 
@@ -215,6 +229,10 @@ impl Start {
     fn start(&mut self, now: Millis) -> Progress {
         self.until = now.saturating_add(PATIENCE);
         ask_for_states()
+    }
+
+    fn waited(&self) -> Progress {
+        self.calls.as_ref().map_or_else(ask_for_states, Calls::next)
     }
 
     fn answered(&mut self, now: Millis, result: HostResult) -> Progress {

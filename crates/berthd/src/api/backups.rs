@@ -1,9 +1,9 @@
 //! Backups, and the keys that open them.
 
 use berth_api::{
-    Applied, Backup, BackupKey, BackupKeySpec, BackupPath, BackupQuery, DeleteQuery, List,
-    ListQuery, NamePath, NoBody, NoPath, NoQuery, OpenedBackup, Problem, ProblemCode, PutQuery,
-    PutRequest, UnreachableNode, ops,
+    Applied, Backup, BackupKey, BackupKeySpec, BackupPath, BackupQuery, BackupVm, DeleteQuery,
+    List, ListQuery, NamePath, NoBody, NoPath, NoQuery, OpenedBackup, Operation, Problem,
+    ProblemCode, ProjectQuery, PutQuery, PutRequest, UnreachableNode, VmPath, ops,
 };
 use berth_auth::{NodeRef, PolicyKind, Privilege, Target};
 use berth_types::{BackupId, Name, NodeId, UnixMillis, VmId};
@@ -14,6 +14,7 @@ use super::{
 };
 
 pub fn add(routes: &mut Routes) {
+    routes.add(&ops::VM_BACKUP, make);
     routes.add(&ops::BACKUP_LIST, list);
     routes.add(&ops::BACKUP_OPEN, open);
     routes.add(&ops::BACKUP_DELETE, delete);
@@ -69,6 +70,22 @@ impl Call {
         target.managed_by = (key.as_ref()).and_then(|key| key.metadata.managed_by.clone());
         Ok((key, target))
     }
+}
+
+async fn make(
+    call: Call,
+    _: VmPath,
+    _: ProjectQuery,
+    backup: BackupVm,
+) -> Result<Operation, Problem> {
+    validated(&backup)?;
+    let vm = call.found()?;
+    let mut uses = Vec::new();
+    if backup.stop {
+        uses.push((Privilege::VmPower, vm.clone()));
+    }
+    let permit = call.permit(vm, Also::uses(&uses)).await?;
+    call.deps().late.vms()?.back_up(&permit, backup).await
 }
 
 async fn list(

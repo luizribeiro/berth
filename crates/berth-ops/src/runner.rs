@@ -1,5 +1,3 @@
-use std::ops::Range;
-
 use berth_api::{Problem, ProblemCode};
 use berth_privd_proto::{CoreRequest, HostRequest, VolumeOp};
 use berth_types::{Autostart, Millis, VmId};
@@ -19,6 +17,8 @@ pub struct Step {
     /// The host may use what the earlier steps made as soon as this one had its effect, so they are
     /// not undone after that.
     pub commits: bool,
+    /// Whether this one is undone even then.
+    pub undone_late: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -26,6 +26,8 @@ pub enum OnFailure {
     UndoAll,
     /// The earlier steps are good, whatever comes of this one.
     UndoThis,
+    /// It is tried again some other time, and the later steps must not wait for that.
+    GoOn,
 }
 
 #[derive(Clone, Debug)]
@@ -148,16 +150,21 @@ impl Runner {
         let failure = journal.iter().find_map(|record| match &record.state {
             StepState::Failed(problem) => {
                 let failed = steps.iter().position(|step| step.name == record.step)?;
-                Some((failed, problem.clone()))
+                let ends = steps[failed].on_failure != OnFailure::GoOn;
+                ends.then(|| (failed, problem.clone()))
             }
             _ => None,
         });
         let start = if let Some((failed, problem)) = failure {
-            let mut pending = to_undo(&steps, failed, committed..begun);
+            let mut pending = to_undo(&steps, failed, committed, begun);
             pending.retain(|&step| state(&steps[step]) != Some(&StepState::RolledBack));
             Start::Undo(Failure { problem, pending })
         } else {
-            let unfinished = |step: &Step| state(step) != Some(&StepState::Done);
+            let unfinished = |step: &Step| match state(step) {
+                Some(StepState::Done) => false,
+                Some(StepState::Failed(_)) => step.on_failure != OnFailure::GoOn,
+                _ => true,
+            };
             let next = steps.iter().position(unfinished).unwrap_or(steps.len());
             // What was rendered is not in the journal, so it has to be found out again.
             let from_scratch = steps[next..]
@@ -247,6 +254,10 @@ impl Runner {
                 self.phase = Phase::Leaving(step);
                 Some(self.journal(step, StepState::Done))
             }
+            Progress::Failed(problem) if self.steps[step].on_failure == OnFailure::GoOn => {
+                self.phase = Phase::Leaving(step);
+                Some(self.journal(step, StepState::Failed(problem)))
+            }
             Progress::Failed(problem) => Some(self.fail(step, problem)),
         }
     }
@@ -254,7 +265,7 @@ impl Runner {
     fn fail(&mut self, step: usize, problem: Problem) -> Effect {
         self.phase = Phase::Failing(Failure {
             problem: problem.clone(),
-            pending: to_undo(&self.steps, step, self.committed..self.begun),
+            pending: to_undo(&self.steps, step, self.committed, self.begun),
         });
         self.journal(step, StepState::Failed(problem))
     }
@@ -295,13 +306,14 @@ impl Runner {
     }
 }
 
-fn to_undo(steps: &[Step], failed: usize, undoable: Range<usize>) -> Vec<usize> {
+fn to_undo(steps: &[Step], failed: usize, committed: usize, begun: usize) -> Vec<usize> {
     let wanted = |step: usize| match steps[failed].on_failure {
         OnFailure::UndoAll => true,
-        OnFailure::UndoThis => step == failed,
+        OnFailure::UndoThis | OnFailure::GoOn => step == failed,
     };
-    undoable
-        .filter(|&step| wanted(step) && steps[step].undo.is_some())
+    let undoable = |step: usize| step >= committed || steps[step].undone_late;
+    (0..begun)
+        .filter(|&step| undoable(step) && wanted(step) && steps[step].undo.is_some())
         .collect()
 }
 

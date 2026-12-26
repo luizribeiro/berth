@@ -81,6 +81,19 @@ pub struct Backup {
     pub problem: Option<String>,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields, default)]
+pub struct BackupVm {
+    /// Which of the `backupRoots` of the VM's node gets it. Not needed if there is one.
+    pub root: Option<Name>,
+    /// Stop the VM if it runs, and start it again.
+    pub stop: bool,
+    /// How long the guest may take to shut down, instead of what the VM says.
+    pub graceful_seconds: Option<u32>,
+    /// Also into a place on the same disk as the VM, where both are lost together.
+    pub same_disk: bool,
+}
+
 /// Whoever has a recovery key can now read what the VM was, and let the node restore it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -122,4 +135,4 @@ pub struct BackupKeySpec {
     pub project: Option<Name>,
 }
 
-json_payload!(Backup, OpenedBackup);
+json_payload!(Backup, BackupVm, OpenedBackup);

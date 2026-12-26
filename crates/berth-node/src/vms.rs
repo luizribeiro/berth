@@ -2,8 +2,8 @@ use std::{collections::BTreeMap, sync::Arc};
 
 use async_trait::async_trait;
 use berth_api::{
-    Applied, CloneVm, DesiredPower, Event, EventQuery, LocateReply, LocateRequest, Operation,
-    PatchVm, Problem, ProblemCode, PutVm, Vm, VmCreated, VmLog,
+    Applied, BackupVm, CloneVm, DesiredPower, Event, EventQuery, LocateReply, LocateRequest,
+    Operation, PatchVm, Problem, ProblemCode, PutVm, Vm, VmCreated, VmLog,
 };
 use berth_auth::{Permit, Principal, Signed, Target};
 use berth_caps::Cap;
@@ -24,7 +24,7 @@ use crate::{
     operations::{Begun, Change, Met, no_vm},
     platform::is_up,
     reconfigure::{check_manager, version},
-    records::{Before, Definition, OperationRow, VmRow},
+    records::{Definition, OperationRow, VmRow},
 };
 
 impl Node {
@@ -222,14 +222,23 @@ fn check_temporary(row: &VmRow, is_itself: bool) -> Result<(), Problem> {
 }
 
 fn check_power(row: &VmRow, verb: PowerVerb, is_up: bool, now: UnixMillis) -> Result<(), Problem> {
-    let starts = matches!(verb, PowerVerb::Start | PowerVerb::Restart);
-    let detail = match verb {
-        PowerVerb::Reset if !is_up => "the VM does not run",
-        _ if starts && row.spec().run_strategy() == RunStrategy::Halted => {
-            "the run strategy of the VM is halted"
+    match verb {
+        PowerVerb::Start | PowerVerb::Restart => check_start(row, now),
+        PowerVerb::Reset if !is_up => {
+            Err(Problem::new(ProblemCode::Conflict, "the VM does not run"))
         }
-        _ if starts && row.is_over(now) => row.time_is_over(),
-        _ => return Ok(()),
+        PowerVerb::Reset | PowerVerb::Stop => Ok(()),
+    }
+}
+
+/// Whether the VM may run at all.
+pub fn check_start(row: &VmRow, now: UnixMillis) -> Result<(), Problem> {
+    let detail = if row.spec().run_strategy() == RunStrategy::Halted {
+        "the run strategy of the VM is halted"
+    } else if row.is_over(now) {
+        row.time_is_over()
+    } else {
+        return Ok(());
     };
     Err(Problem::new(ProblemCode::Conflict, detail))
 }
@@ -271,29 +280,7 @@ fn plan_power(
         PowerVerb::Restart => true,
         PowerVerb::Stop | PowerVerb::Reset => false,
     };
-    let drop = if is_down_for_it {
-        row.to_drop()
-    } else {
-        Vec::new()
-    };
-    let before = Before::of(row);
-    let define = if let Some(next) = next {
-        row.definition = next;
-        true
-    } else if !drop.is_empty() {
-        // The launch file in use may name them, so the host needs another one first.
-        row.definition.launch = row.next_launch();
-        row.definition.applied = false;
-        true
-    } else {
-        false
-    };
-    let define = define.then(|| Define {
-        undo: before.definition.applied,
-        drop,
-        ..row.definition.since(Some(&before.definition))
-    });
-    let before = define.is_some().then_some(before);
+    let (define, before) = row.start_with(next, is_down_for_it);
     let op = power_op(vm, verb, graceful, define);
     row.desired_power = match verb {
         PowerVerb::Start | PowerVerb::Restart => DesiredPower::Running,
@@ -412,6 +399,10 @@ impl VmService for Handle {
     ) -> Result<VmCreated, Problem> {
         permit.require("vm.clone")?;
         self.copy(permit, clone, seen).await
+    }
+
+    async fn back_up(&self, permit: &Permit, backup: BackupVm) -> Result<Operation, Problem> {
+        self.0.back_up(permit, backup).await
     }
 
     async fn stream(&self, permit: &Permit, request: StreamRequest) -> Result<VmStream, Problem> {

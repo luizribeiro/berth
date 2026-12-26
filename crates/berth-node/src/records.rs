@@ -7,7 +7,7 @@ use berth_auth::{OwnerChain, RequestTarget, Signed, Target};
 use berth_caps::{Cap, Granted, Needs};
 use berth_fleet_core::{CallerEvidence, Capacity, VmRecord, requirements};
 use berth_node_core::{Demand, ForwardName, Holding, HostPort, PortDemand};
-use berth_ops::{OwnVolume, StepRecord, StepState, VmOp, may_have_worked};
+use berth_ops::{Define, OwnVolume, StepRecord, StepState, VmOp, may_have_worked};
 use berth_privd_proto::UnitState;
 use berth_service::{KeptVolume, VolumeBase};
 use berth_spec::{
@@ -450,6 +450,32 @@ impl VmRow {
         Generation(self.launches)
     }
 
+    /// Prepares a start with another definition, or with one that no longer names what the VM has to
+    /// give back. `is_down` says whether the VM is down for it.
+    pub fn start_with(
+        &mut self,
+        next: Option<Definition>,
+        is_down: bool,
+    ) -> (Option<Define>, Option<Before>) {
+        let drop = if is_down { self.to_drop() } else { Vec::new() };
+        let before = Before::of(self);
+        if let Some(next) = next {
+            self.definition = next;
+        } else if !drop.is_empty() {
+            // The launch file in use may name them, so the host needs another one first.
+            self.definition.launch = self.next_launch();
+            self.definition.applied = false;
+        } else {
+            return (None, None);
+        }
+        let define = Define {
+            undo: before.definition.applied,
+            drop,
+            ..self.definition.since(Some(&before.definition))
+        };
+        (Some(define), Some(before))
+    }
+
     /// Whether the host lost the launch file that it had for sure. `on_host` is what it has now.
     pub fn misses_launch(&mut self, on_host: Option<Generation>) -> bool {
         let newest = on_host.map_or(0, |launch| launch.0);
@@ -769,6 +795,7 @@ impl OperationRow {
                 id,
                 node,
                 vm: Some(row.id),
+                backup: op.backup(),
                 kind: op.kind(),
                 state: OpState::Running,
                 error: None,
@@ -846,6 +873,10 @@ impl OperationRow {
     /// it is another run that ended.
     pub fn has_stopped(&self) -> bool {
         self.reached("stop", &StepState::Intent) && !self.reached("start", &StepState::Intent)
+    }
+
+    pub fn is_done(&self, step: &str) -> bool {
+        self.reached(step, &StepState::Done)
     }
 
     pub fn reached(&self, step: &str, wanted: &StepState) -> bool {

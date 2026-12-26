@@ -24,6 +24,8 @@ pub enum Effect {
     Journal(StepRecord),
     /// [`SagaIn::Tick`].
     Wait(Millis),
+    /// [`SagaIn::Errand`].
+    Errand(Errand),
     /// Nothing follows.
     Finish(Result<(), Problem>),
 }
@@ -39,6 +41,19 @@ pub enum SagaIn {
     Rendered(Result<Rendered, Problem>),
     Journaled,
     Tick,
+    Errand(Result<(), Problem>),
+}
+
+/// What another service of the node does for an operation, which says with what. Each must be safe to
+/// repeat, because a crash may hide its answer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Errand {
+    /// Stores what the disks have. This is no backup yet.
+    Take,
+    /// Reads all of that again. If it is right, there is a backup.
+    Check,
+    /// Removes what is left of a backup that did not work out.
+    GiveUp,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

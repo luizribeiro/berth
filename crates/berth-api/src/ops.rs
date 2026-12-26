@@ -202,6 +202,10 @@ ops! {
         (VmPath, ProjectQuery, RenameVm) -> Vm
         [VmConfigure, Vm, Never, Host] { uses: RENAME_USES }
         "Give a VM another name";
+    VM_BACKUP: "vm.backup" Post "/v1/vms/{vm}/backup"
+        (VmPath, ProjectQuery, BackupVm) -> Operation
+        [BackupCreate, Vm, Never, Host] { success: 202, uses: &[Privilege::VmPower] }
+        "Back up a stopped VM into a directory of its node";
 
     VM_CLONE: "vm.clone" Post "/v1/vms/{vm}/clone"
         (VmPath, ProjectQuery, CloneVm) -> VmCreated

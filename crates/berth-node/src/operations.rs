@@ -10,7 +10,7 @@ use berth_service::{ImageSource, KeptVolume, failpoint};
 use berth_spec::{DiskSource, ImageRef, mint_with_cards};
 use berth_store::{Expect, NewEvent, Record, StoreError, Tx, Version, Versioned};
 use berth_types::{Millis, OperationId, UnixMillis, VmId, VolumeId};
-use tokio::task::JoinHandle;
+use tokio::{sync::OwnedMutexGuard, task::JoinHandle};
 
 use crate::{
     Node, internal,
@@ -290,6 +290,7 @@ impl Node {
 
     async fn drive(self: &Arc<Self>, row: OperationRow) -> Result<(), Problem> {
         let (id, vm, kind) = (row.operation.id, row.op.vm(), row.op.kind());
+        let mut turn = self.turn_to_read(&row).await?;
         if kind != OpKind::Create {
             let settled = self.settle_before(&row).await;
             warn_of_unknown_stop(row.op.source().unwrap_or(vm), settled);
@@ -329,6 +330,9 @@ impl Node {
                         let settled = self.settle_stop(vm, true).await;
                         warn_of_unknown_stop(vm, settled);
                     }
+                    if record.step == VmOp::READ && record.state != StepState::Intent {
+                        drop(turn.take());
+                    }
                     reached(kind, &record).await;
                     SagaIn::Journaled
                 }
@@ -356,6 +360,16 @@ impl Node {
                     SagaIn::Tick
                 }
                 Effect::Vmm(command) => SagaIn::VmmReply(self.command(vm, command).await),
+                Effect::Errand(errand) => {
+                    let result = self.errand(&row, errand).await;
+                    if let Err(problem) = &result
+                        && self.deps.late.is_leaving()
+                    {
+                        // Nothing went wrong but that berthd ends. The next one goes on.
+                        return Err(problem.clone());
+                    }
+                    SagaIn::Errand(result)
+                }
                 Effect::Finish(result) => {
                     let started = has_started.then_some(vm);
                     return self.finish(id, started, result).await;
@@ -363,6 +377,22 @@ impl Node {
             };
             effect = saga.step(now(), input).into_iter().next();
         }
+    }
+
+    /// The disks of one VM are read for a backup at a time, which can take hours. The next VM runs
+    /// until it is its turn. After a crash nobody waits, because a VM may be down already.
+    async fn turn_to_read(
+        &self,
+        row: &OperationRow,
+    ) -> Result<Option<OwnedMutexGuard<()>>, Problem> {
+        if row.op.kind() != OpKind::Backup || !row.journal.is_empty() {
+            return Ok(None);
+        }
+        let turn = self.reading.clone().lock_owned().await;
+        if self.deps.late.is_leaving() {
+            return Err(Problem::new(ProblemCode::Unavailable, "berthd is ending"));
+        }
+        Ok(Some(turn))
     }
 
     /// Remembers which run is about to end because berthd wants it to.
@@ -934,6 +964,10 @@ async fn reached(kind: OpKind, record: &StepRecord) {
         (OpKind::Create, "apply") => failpoint!("create.after_apply"),
         (OpKind::Create, "start") => failpoint!("create.after_start"),
         (OpKind::Stop, "stop") => failpoint!("stop.after_shutdown"),
+        (OpKind::Backup, "stop") => failpoint!("backup.after_stop"),
+        (OpKind::Backup, "read") => failpoint!("backup.after_read"),
+        (OpKind::Backup, "start") => failpoint!("backup.after_start"),
+        (OpKind::Backup, "check") => failpoint!("backup.after_check"),
         _ => {}
     }
 }

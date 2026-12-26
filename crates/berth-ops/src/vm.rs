@@ -1,12 +1,12 @@
 use berth_api::OpKind;
 use berth_privd_proto::{CoreRequest, HostRequest, VolumeOp};
 use berth_spec::ImageRef;
-use berth_types::{Autostart, Millis, VmId, VolumeId};
+use berth_types::{Autostart, BackupId, Millis, Name, VmId, VolumeId};
 use berth_vmm_proto::VmmCommand;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Effect, Saga, SagaIn, StepRecord,
+    Effect, Errand, Saga, SagaIn, StepRecord,
     runner::{Action, OnFailure, Runner, Step},
     task::{Abandon, Calls, Down, Prepare, Start, Task, Up},
 };
@@ -33,6 +33,15 @@ pub struct Define {
     /// Volumes that no definition uses any more. Only for a VM that is down.
     pub drop: Vec<OwnVolume>,
     pub autostart: Option<Autostart>,
+}
+
+/// A VM that runs is down for as long as its disks are read. Then it starts again.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Pause {
+    pub graceful: Millis,
+    /// What it starts with, if that is another definition.
+    pub define: Option<Define>,
 }
 
 /// An operation on one VM. Stored with its journal, so it can continue after a restart.
@@ -81,11 +90,21 @@ pub enum VmOp {
         vm: VmId,
         autostart: Option<Autostart>,
     },
+    /// Without a pause, for a VM that is down.
+    Backup {
+        vm: VmId,
+        backup: BackupId,
+        /// Which of the node's `backupRoots` gets it.
+        root: Name,
+        pause: Option<Pause>,
+    },
 }
 
 impl VmOp {
     /// The only step of [`Self::Autostart`].
     pub const AUTOSTART: &'static str = "autostart";
+    /// In a backup.
+    pub const READ: &'static str = "read";
 
     pub const fn vm(&self) -> VmId {
         match self {
@@ -97,7 +116,8 @@ impl VmOp {
             | Self::Reset { vm }
             | Self::Delete { vm, .. }
             | Self::Reconfigure { vm, .. }
-            | Self::Autostart { vm, .. } => *vm,
+            | Self::Autostart { vm, .. }
+            | Self::Backup { vm, .. } => *vm,
         }
     }
 
@@ -111,6 +131,15 @@ impl VmOp {
             Self::Reset { .. } => OpKind::Reset,
             Self::Delete { .. } => OpKind::Delete,
             Self::Reconfigure { .. } | Self::Autostart { .. } => OpKind::Reconfigure,
+            Self::Backup { .. } => OpKind::Backup,
+        }
+    }
+
+    /// The backup that it makes.
+    pub const fn backup(&self) -> Option<BackupId> {
+        match self {
+            Self::Backup { backup, .. } => Some(*backup),
+            _ => None,
         }
     }
 
@@ -120,8 +149,14 @@ impl VmOp {
             Self::Create { define, .. }
             | Self::Clone { define, .. }
             | Self::Reconfigure { define, .. } => Some(define),
-            Self::Start { define, .. } | Self::Restart { define, .. } => define.as_ref(),
-            Self::Stop { .. }
+            Self::Start { define, .. }
+            | Self::Restart { define, .. }
+            | Self::Backup {
+                pause: Some(Pause { define, .. }),
+                ..
+            } => define.as_ref(),
+            Self::Backup { pause: None, .. }
+            | Self::Stop { .. }
             | Self::Reset { .. }
             | Self::Delete { .. }
             | Self::Autostart { .. } => None,
@@ -133,7 +168,11 @@ impl VmOp {
         match self {
             Self::Stop { graceful, .. }
             | Self::Restart { graceful, .. }
-            | Self::Delete { graceful, .. } => Some(*graceful),
+            | Self::Delete { graceful, .. }
+            | Self::Backup {
+                pause: Some(Pause { graceful, .. }),
+                ..
+            } => Some(*graceful),
             _ => None,
         }
     }
@@ -141,7 +180,11 @@ impl VmOp {
     pub const fn set_graceful(&mut self, time: Millis) {
         if let Self::Stop { graceful, .. }
         | Self::Restart { graceful, .. }
-        | Self::Delete { graceful, .. } = self
+        | Self::Delete { graceful, .. }
+        | Self::Backup {
+            pause: Some(Pause { graceful, .. }),
+            ..
+        } = self
         {
             *graceful = time;
         }
@@ -205,6 +248,7 @@ impl VmOp {
                 let set = CoreRequest::SetAutostart { vm, autostart };
                 vec![step(Self::AUTOSTART, calls([set.into()]))]
             }
+            Self::Backup { vm, pause, .. } => backup_steps(*vm, pause.as_ref()),
         }
     }
 }
@@ -216,6 +260,46 @@ fn redefine(vm: VmId, define: Option<&Define>) -> Vec<Step> {
         let undo = undo.then(|| calls(take_back(vm, &define.volumes)));
         define_steps(vm, define, undo, true)
     })
+}
+
+/// The VM is down for no longer than it takes to read its disks: what was stored is checked while it
+/// runs again.
+fn backup_steps(vm: VmId, pause: Option<&Pause>) -> Vec<Step> {
+    let mut steps = Vec::new();
+    if let Some(Pause { graceful, .. }) = pause {
+        steps.push(Step {
+            // A backup that fails must not leave a VM down that ran.
+            undo: Some(Task::Start(Start::new(vm))),
+            undone_late: true,
+            ..stop_step(vm, *graceful)
+        });
+    }
+    let give_up = || Some(Task::Errand(Errand::GiveUp));
+    steps.push(Step {
+        undo: give_up(),
+        undone_late: true,
+        ..step(VmOp::READ, Task::Errand(Errand::Take))
+    });
+    let check = Step {
+        undo: give_up(),
+        on_failure: OnFailure::UndoThis,
+        ..step("check", Task::Errand(Errand::Check))
+    };
+    if let Some(Pause { define, .. }) = pause {
+        steps.extend(redefine(vm, define.as_ref()).into_iter().map(|step| Step {
+            // The VM ran, and its next start gives up what this one could not.
+            on_failure: match step.name {
+                "drop" => OnFailure::GoOn,
+                _ => step.on_failure,
+            },
+            ..step
+        }));
+        let [start, bring_up] = start_steps(vm);
+        steps.extend([start, check, bring_up]);
+    } else {
+        steps.push(check);
+    }
+    steps
 }
 
 /// `undo` removes a new VM altogether. One that `exists` goes on with its new launch file.
@@ -256,6 +340,7 @@ fn step(name: &'static str, task: Task) -> Step {
         undo: None,
         on_failure: OnFailure::UndoAll,
         commits: false,
+        undone_late: false,
     }
 }
 

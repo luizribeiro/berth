@@ -2,6 +2,7 @@
 
 mod admission;
 mod agent;
+mod backups;
 mod definition;
 mod events;
 mod limits;
@@ -74,6 +75,7 @@ pub async fn new(deps: Deps, authority: SystemAuthority) -> Result<NodeServices,
         }),
         changed: Arc::default(),
         closers: Closers::default(),
+        reading: Arc::default(),
         since: deps.clock.now(),
         platform,
         deps,
@@ -105,6 +107,8 @@ struct Node {
     /// Something ended or changed that the node may have to act on.
     changed: Arc<Notify>,
     closers: Closers,
+    /// Whoever holds it reads disks for a backup.
+    reading: Arc<tokio::sync::Mutex<()>>,
     since: UnixMillis,
     authority: SystemAuthority,
 }

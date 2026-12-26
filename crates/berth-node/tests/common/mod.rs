@@ -21,6 +21,7 @@ use berth_api::{
     PutRequest, Quota, SelfInfo, SelfMetadata, SettleRequest, StoragePool, StoragePoolSpec,
     StoragePoolStatus, UnleaseRequest, Vm, VmCreated, Volume, VolumeSpec, VolumeStatus, find,
 };
+use berth_archive::pretend::Pretend;
 use berth_auth::{
     AccessRequest, AuthContext, BodyDigest, ChannelPrincipal, Demand, Lease, MAX_PROOF_LIFETIME,
     Permit, PolicyKind, Principal, Privilege, RequestProof, RequestTarget, Signed, Signer,
@@ -342,6 +343,18 @@ impl HostEffects for TestHost {
         self.fake.connect_ctl(vm).await
     }
 
+    async fn connect_archive(&self, vm: VmId) -> io::Result<UnixStream> {
+        self.fake.connect_archive(vm).await
+    }
+
+    async fn encrypt(
+        &self,
+        args: &[&str],
+        input: &[u8],
+    ) -> io::Result<berth_host::Zeroizing<Vec<u8>>> {
+        self.fake.encrypt(args, input).await
+    }
+
     fn paths(&self) -> &Paths {
         self.fake.paths()
     }
@@ -421,6 +434,7 @@ impl World {
             ends_later: AtomicU64::default(),
             deaf: AtomicBool::new(false),
         });
+        host.fake.play_archive(Pretend);
         let key = Arc::new(SoftwareKey::generate(&mut rand::rng()));
         Self {
             _root: root,
@@ -534,6 +548,40 @@ pub fn berthd<T>(life: impl Future<Output = T>) -> T {
         .build()
         .unwrap();
     runtime.block_on(life)
+}
+
+/// Kills berthd before and after every call that `act` makes, and starts it again. Returns how
+/// often.
+pub fn killed_everywhere(
+    world: impl Fn() -> World,
+    prepare: impl AsyncFn(&World, &Node) -> VmId,
+    act: impl AsyncFn(&Node, VmId) -> Operation,
+    check: impl AsyncFn(&World, &Node, VmId),
+) -> usize {
+    for calls_before in 0.. {
+        for works in [false, true] {
+            let world = world();
+            let vm = berthd(async {
+                let node = world.boot().await;
+                let vm = prepare(&world, &node).await;
+                world.host.cut(Some(Cut {
+                    calls_before,
+                    works,
+                }));
+                let operation = act(&node, vm).await;
+                tokio::select! {
+                    () = world.host.hangs.notified() => Some(vm),
+                    _ = node.finished(&operation) => None,
+                }
+            });
+            world.host.cut(None);
+            let Some(vm) = vm else {
+                return calls_before;
+            };
+            berthd(async { check(&world, &world.boot().await, vm).await });
+        }
+    }
+    unreachable!()
 }
 
 /// The body of a create, as a client would write it.
@@ -767,6 +815,21 @@ impl Node {
         let address = address.into();
         self.eventually("the port is free", async || TcpListener::bind(address).ok())
             .await
+    }
+
+    /// What the node keeps to itself about the hardware of a VM.
+    pub async fn definition(&self, vm: VmId) -> Value {
+        let row = (self.deps.store).read(move |tx| tx.get::<RawVm>(&vm.to_string()));
+        row.await.unwrap().unwrap().record.0["definition"].take()
+    }
+
+    /// The volumes that the disks of a VM are.
+    pub async fn volumes(&self, vm: VmId) -> BTreeMap<Name, VolumeId> {
+        let definition = self.definition(vm).await;
+        let volume = |disk: &Value| serde_json::from_value(disk["volume"].clone()).unwrap();
+        let disks = definition["disks"].as_object().unwrap().iter();
+        let disks = disks.map(|(name, disk)| (name.parse().unwrap(), volume(disk)));
+        disks.collect()
     }
 
     pub async fn power(&self, vm: VmId, verb: PowerVerb) -> Vm {

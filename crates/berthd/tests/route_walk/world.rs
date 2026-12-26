@@ -684,6 +684,7 @@ impl World {
             "vm.patch" => spec_of(json!({ "cloudInit": { "userData": "password: other" } })),
             "vm.clone" => json!({ "name": "copy" }),
             "vm.rename" => json!({ "name": "renamed" }),
+            "vm.backup" => json!({ "stop": true }),
             "backup.key.put" => spec_of(json!({ "recipient": recipient() })),
             "placement.plan" => json!({ "project": "lab", "spec": {} }),
             "image.put" => spec_of(json!({

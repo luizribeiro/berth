@@ -12,6 +12,8 @@ mod vm;
 
 pub use berth_api::OpKind;
 pub use runner::may_have_worked;
-pub use saga::{Effect, Rendered, Saga, SagaIn, StepRecord, StepState, host_problem, vmm_problem};
+pub use saga::{
+    Effect, Errand, Rendered, Saga, SagaIn, StepRecord, StepState, host_problem, vmm_problem,
+};
 pub use stop::{QUIT_GRACE, StopLadder, StopRung};
-pub use vm::{Define, OwnVolume, VmOp, VmSaga};
+pub use vm::{Define, OwnVolume, Pause, VmOp, VmSaga};

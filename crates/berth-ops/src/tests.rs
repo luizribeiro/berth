@@ -11,14 +11,15 @@ use berth_privd_proto::{
 };
 use berth_spec::ImageRef;
 use berth_types::{
-    Blake3, Generation, GiB, ImageFormat, Incarnation, MiB, Millis, RuntimeId, Sha256, UnixMillis,
-    VmId, VolumeId,
+    BackupId, Blake3, Generation, GiB, ImageFormat, Incarnation, MiB, Millis, RuntimeId, Sha256,
+    UnixMillis, VmId, VolumeId,
 };
 use berth_vmm_proto::{Ack, BackendError, VmmCommand};
 use proptest::prelude::*;
 
 use crate::{
-    Define, Effect, OwnVolume, Rendered, Saga, SagaIn, StepRecord, StepState, VmOp, VmSaga,
+    Define, Effect, Errand, OwnVolume, Pause, Rendered, Saga, SagaIn, StepRecord, StepState, VmOp,
+    VmSaga,
 };
 
 fn id(n: u8) -> VolumeId {
@@ -125,6 +126,23 @@ fn delete() -> VmOp {
     }
 }
 
+fn backup(pause: bool) -> VmOp {
+    backup_with(pause, None)
+}
+
+fn backup_with(pause: bool, define: Option<Define>) -> VmOp {
+    let pause = pause.then_some(Pause {
+        graceful: Millis(1_000),
+        define,
+    });
+    VmOp::Backup {
+        vm: vm(1),
+        backup: BackupId::new(UnixMillis(1), [0; 10]),
+        root: "vault".parse().unwrap(),
+        pause,
+    }
+}
+
 /// How the VMM behaves.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Vmm {
@@ -150,6 +168,10 @@ struct World {
     resets: u32,
     /// What the definition turns out to be.
     rendered: Rendered,
+    /// Whether what was stored is a backup.
+    backup: Option<bool>,
+    /// The program that read the disks has answered, and its unit is not down yet.
+    still_reads: bool,
 }
 
 impl World {
@@ -167,6 +189,23 @@ impl World {
             starts: 0,
             resets: 0,
             rendered: rendered(1),
+            backup: None,
+            still_reads: false,
+        }
+    }
+
+    fn errand(&mut self, errand: Errand) {
+        match errand {
+            Errand::Take => {
+                assert!(self.unit.is_down(), "read while the VM writes");
+                self.backup = Some(false);
+                self.still_reads = true;
+            }
+            Errand::Check => {
+                assert!(self.backup.is_some());
+                self.backup = Some(true);
+            }
+            Errand::GiveUp => self.backup = self.backup.filter(|is_checked| *is_checked),
         }
     }
 
@@ -259,6 +298,9 @@ impl World {
             return Err(refusal(RefusalKind::Missing));
         }
         match verb {
+            UnitVerb::Start if std::mem::take(&mut self.still_reads) => {
+                return Err(refusal(RefusalKind::Busy));
+            }
             UnitVerb::Start if self.unit.is_down() => {
                 self.starts += 1;
                 self.unit = ActiveState::Activating;
@@ -422,6 +464,11 @@ fn perform(world: &mut World, effect: Effect, refuse: bool) -> SagaIn {
             assert_eq!(command, VmmCommand::Reset);
             world.resets += 1;
             SagaIn::VmmReply(Ok(Ack::Done))
+        }
+        Effect::Errand(_) if refuse => SagaIn::Errand(Err(problem())),
+        Effect::Errand(errand) => {
+            world.errand(errand);
+            SagaIn::Errand(Ok(()))
         }
         Effect::Finish(_) => panic!("{effect:?}"),
     }
@@ -613,10 +660,65 @@ fn a_failed_change_of_a_running_vm_leaves_its_new_volumes() {
 }
 
 #[test]
+fn a_vm_is_down_for_no_longer_than_its_disks_are_read() {
+    let mut world = World::with_vm(Vmm::Good, ActiveState::Active);
+    run(&mut world, &backup(true), &[]).unwrap();
+    let done = steps(&world)
+        .into_iter()
+        .filter(|(_, state)| *state == "done");
+    let done: Vec<_> = done.map(|(step, _)| step).collect();
+    assert_eq!(done, ["stop", "read", "start", "check", "bringup"]);
+    assert_eq!(
+        (world.unit, world.backup),
+        (ActiveState::Active, Some(true))
+    );
+
+    let mut world = World::with_vm(Vmm::Good, ActiveState::Inactive);
+    run(&mut world, &backup(false), &[]).unwrap();
+    assert_eq!((world.starts, world.backup), (0, Some(true)));
+}
+
+/// Its start needs the new launch file, and gives up a volume that the VM does not have any more.
+fn backup_and_change() -> VmOp {
+    let define = Define {
+        drop: vec![OwnVolume {
+            id: id(KEPT),
+            keep: true,
+        }],
+        ..next_generation()
+    };
+    backup_with(true, Some(define))
+}
+
+#[test]
+fn a_volume_that_does_not_go_keeps_no_vm_down_after_its_backup() {
+    let mut seen = 0;
+    for effect in 0..60 {
+        for hides in [Fault::None, Fault::CrashAfter] {
+            let mut world = World::with_vm(Vmm::Good, ActiveState::Active);
+            let mut faults = vec![Fault::None; effect];
+            faults.extend([Fault::Refuse, Fault::None, hides]);
+            let result = run(&mut world, &backup_and_change(), &faults);
+            if !steps(&world).contains(&("drop", "failed")) {
+                continue;
+            }
+            seen += 1;
+            result.unwrap();
+            assert_eq!(
+                (world.unit, world.backup, world.applied),
+                (ActiveState::Active, Some(true), Generation(2))
+            );
+        }
+    }
+    assert!(seen > 0);
+}
+
+#[test]
 fn operations_survive_storage() {
     for op in [
         create(true),
         delete(),
+        backup(true),
         VmOp::Reconfigure {
             vm: vm(1),
             define: define(),
@@ -649,6 +751,12 @@ fn vmm() -> impl Strategy<Value = Vmm> {
 /// A refusal while cleaning up ends the operation, and the problem says so.
 fn cleaned_up(problem: &Problem) -> bool {
     !problem.detail.contains("Cleaning up failed")
+}
+
+fn crashed(faults: &[Fault]) -> bool {
+    faults
+        .iter()
+        .any(|fault| matches!(fault, Fault::CrashBefore | Fault::CrashAfter))
 }
 
 proptest! {
@@ -727,11 +835,9 @@ proptest! {
             ..Define::default()
         };
         let op = VmOp::Reconfigure { vm: vm(1), define };
-        let crashes = [Fault::CrashBefore, Fault::CrashAfter];
-        let crashed = crashes.iter().any(|crash| faults.contains(crash));
         match run(&mut world, &op, &faults) {
             Ok(()) => assert_eq!((world.applied, world.volumes.len()), (Generation(2), 5)),
-            Err(problem) if cleaned_up(&problem) && !crashed => {
+            Err(problem) if cleaned_up(&problem) && !crashed(&faults) => {
                 assert_eq!((world.applied, world.volumes.len()), (Generation(1), 4));
             }
             // After a crash nobody knows whether the launch file is in use.
@@ -739,6 +845,34 @@ proptest! {
         }
         assert!(world.account);
         assert_eq!(world.starts, 0);
+    }
+
+    #[test]
+    fn a_vm_that_ran_runs_again_however_its_backup_goes(
+        faults in faults(),
+        vmm in vmm(),
+        changes: bool,
+    ) {
+        let mut world = World::with_vm(vmm, ActiveState::Active);
+        let op = if changes { backup_and_change() } else { backup(true) };
+        let result = run(&mut world, &op, &faults);
+        let failed = |step: &str| steps(&world).contains(&(step, "failed"));
+        let expected = match &result {
+            Ok(()) => Some(true),
+            // Checked, and then the VM did not come up.
+            Err(_) if failed("bringup") => Some(true),
+            Err(problem) if !cleaned_up(problem) => world.backup,
+            Err(_) if failed("start") => Some(false),
+            // It was good before a crash hid that, and then it could not be looked at again.
+            Err(_) if crashed(&faults) && world.backup == Some(true) => Some(true),
+            Err(_) => None,
+        };
+        prop_assert_eq!(world.backup, expected, "{:?}", steps(&world));
+        let starts = ["start", "bringup"].iter().any(|step| failed(step));
+        let is_up = !world.unit.is_down();
+        let gave_up = result.is_err_and(|problem| !cleaned_up(&problem));
+        prop_assert!(is_up || starts || gave_up || vmm == Vmm::Broken, "{:?}", steps(&world));
+        prop_assert_eq!(world.volumes.len(), 4);
     }
 
     #[test]

@@ -26,40 +26,7 @@ use berth_spec::VmPhase;
 use berth_types::{GiB, Millis, ObjectId, OperationId, UniqueName, VmId, VmRef};
 use serde_json::{Value, json};
 
-use common::{Cut, Node, World, berthd, create, id, name};
-
-/// Kills berthd before and after every call that `act` makes, and starts it again. Returns how
-/// often.
-fn killed_everywhere(
-    prepare: impl AsyncFn(&World, &Node) -> VmId,
-    act: impl AsyncFn(&Node, VmId) -> Operation,
-    check: impl AsyncFn(&World, &Node, VmId),
-) -> usize {
-    for calls_before in 0.. {
-        for works in [false, true] {
-            let world = World::new();
-            let vm = berthd(async {
-                let node = world.boot().await;
-                let vm = prepare(&world, &node).await;
-                world.host.cut(Some(Cut {
-                    calls_before,
-                    works,
-                }));
-                let operation = act(&node, vm).await;
-                tokio::select! {
-                    () = world.host.hangs.notified() => Some(vm),
-                    _ = node.finished(&operation) => None,
-                }
-            });
-            world.host.cut(None);
-            let Some(vm) = vm else {
-                return calls_before;
-            };
-            berthd(async { check(&world, &world.boot().await, vm).await });
-        }
-    }
-    unreachable!()
-}
+use common::{Cut, Node, World, berthd, create, id, killed_everywhere, name};
 
 fn spec() -> Value {
     json!({
@@ -120,6 +87,7 @@ async fn all_is_well(world: &World, node: &Node, vm: VmId) {
 fn a_create_survives_a_crash_at_any_point() {
     let body = create("web", spec());
     let kills = killed_everywhere(
+        World::new,
         async |_, node| node.new_id(),
         async |node, vm| node.begin(vm, body.clone()).await.operation,
         async |world, node, vm| {
@@ -135,6 +103,7 @@ fn a_create_survives_a_crash_at_any_point() {
 #[test]
 fn a_restart_with_new_hardware_survives_a_crash_at_any_point() {
     let kills = killed_everywhere(
+        World::new,
         async |_, node| {
             node.add_volume("photos", 1).await;
             let mut spec = spec();
@@ -164,6 +133,7 @@ fn a_restart_with_new_hardware_survives_a_crash_at_any_point() {
 #[test]
 fn a_start_survives_a_crash_at_any_point() {
     let kills = killed_everywhere(
+        World::new,
         async |_, node| {
             let mut spec = spec();
             spec["runStrategy"] = json!("manual");
@@ -178,6 +148,7 @@ fn a_start_survives_a_crash_at_any_point() {
 #[test]
 fn a_stop_survives_a_crash_at_any_point() {
     let kills = killed_everywhere(
+        World::new,
         async |_, node| id(&node.create("web", spec()).await),
         async |node, vm| begin_power(node, vm, PowerVerb::Stop).await,
         async |world, node, vm| {
@@ -193,6 +164,7 @@ fn a_stop_survives_a_crash_at_any_point() {
 #[test]
 fn a_change_survives_a_crash_at_any_point() {
     let kills = killed_everywhere(
+        World::new,
         async |_, node| id(&node.create("web", spec()).await),
         async |node, vm| {
             let more = json!({
@@ -216,6 +188,7 @@ fn a_change_survives_a_crash_at_any_point() {
 #[test]
 fn the_growth_of_a_volume_survives_a_crash_at_any_point() {
     let kills = killed_everywhere(
+        World::new,
         async |_, node| {
             let vm = id(&node.create("web", spec()).await);
             let without = json!({ "disks": { "data": null } });
@@ -241,6 +214,7 @@ fn the_growth_of_a_volume_survives_a_crash_at_any_point() {
 #[test]
 fn a_new_name_survives_a_crash_at_any_point() {
     let kills = killed_everywhere(
+        World::new,
         async |_, node| {
             let vm = node.create("web", json!({ "cloudInit": {} })).await;
             id(&vm)
@@ -265,6 +239,7 @@ fn a_new_name_survives_a_crash_at_any_point() {
 #[test]
 fn a_clone_survives_a_crash_at_any_point() {
     let kills = killed_everywhere(
+        World::new,
         async |_, node| {
             let vm = id(&node.create("web", spec()).await);
             node.power(vm, PowerVerb::Stop).await;
@@ -293,6 +268,7 @@ fn a_clone_survives_a_crash_at_any_point() {
 #[test]
 fn a_delete_survives_a_crash_at_any_point() {
     let kills = killed_everywhere(
+        World::new,
         async |_, node| id(&node.create("web", spec()).await),
         delete,
         async |world, node, vm| {

@@ -2,8 +2,8 @@ use std::{collections::BTreeMap, net::SocketAddrV4};
 
 use async_trait::async_trait;
 use berth_api::{
-    Applied, CloneVm, Event, EventQuery, LocateReply, LocateRequest, Operation, PatchVm, Problem,
-    PutVm, StreamChannel, Vm, VmCreated, VmLog,
+    Applied, BackupVm, CloneVm, Event, EventQuery, LocateReply, LocateRequest, Operation, PatchVm,
+    Problem, PutVm, StreamChannel, Vm, VmCreated, VmLog,
 };
 use berth_auth::{Permit, Principal, Signed, Target};
 use berth_fleet_core::VmRecord;
@@ -138,6 +138,8 @@ pub trait VmService: Send + Sync {
         clone: CloneVm,
         seen: &str,
     ) -> Result<VmCreated, Problem>;
+    /// Stores a backup of the VM in a directory of this node.
+    async fn back_up(&self, permit: &Permit, backup: BackupVm) -> Result<Operation, Problem>;
     async fn stream(&self, permit: &Permit, request: StreamRequest) -> Result<VmStream, Problem>;
     /// What the serial console has shown, also of a VM that is stopped.
     async fn log(&self, permit: &Permit, previous: bool) -> Result<VmLog, Problem>;

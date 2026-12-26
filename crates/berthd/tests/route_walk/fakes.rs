@@ -10,8 +10,8 @@ use std::{
 
 use async_trait::async_trait;
 use berth_api::{
-    Applied, Backup, BackupAccess, CloneVm, Event, EventQuery, Image, ImageSpec, ImageState,
-    ImageStatus, Kind, LeaseReply, LeaseRequest, LocateReply, LocateRequest, Metadata,
+    Applied, Backup, BackupAccess, BackupVm, CloneVm, Event, EventQuery, Image, ImageSpec,
+    ImageState, ImageStatus, Kind, LeaseReply, LeaseRequest, LocateReply, LocateRequest, Metadata,
     OpenedBackup, Operation, PatchVm, Problem, ProblemCode, PutRequest, PutVm, Quota, SelfInfo,
     SelfMetadata, SettleRequest, StoragePool, StoragePoolSpec, UnleaseRequest, Vm, VmCreated,
     VmLog, Volume, VolumeSpec,
@@ -305,6 +305,10 @@ impl VmService for Echo {
         seen: &str,
     ) -> Result<VmCreated, Problem> {
         self.vms.clone_vm(permit, clone, seen).await
+    }
+
+    async fn back_up(&self, permit: &Permit, backup: BackupVm) -> Result<Operation, Problem> {
+        self.vms.back_up(permit, backup).await
     }
 
     async fn stream(&self, permit: &Permit, request: StreamRequest) -> Result<VmStream, Problem> {

@@ -1,4 +1,4 @@
-use berth_types::{Name, NodeId, ObjectId, OperationId, UnixMillis, VmId};
+use berth_types::{BackupId, Name, NodeId, ObjectId, OperationId, UnixMillis, VmId};
 use schemars::{JsonSchema, Schema, SchemaGenerator};
 use serde::{Deserialize, Serialize};
 
@@ -12,6 +12,9 @@ pub struct Operation {
     /// Where to ask about it.
     pub node: NodeId,
     pub vm: Option<VmId>,
+    /// The backup that it makes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backup: Option<BackupId>,
     pub kind: OpKind,
     pub state: OpState,
     pub error: Option<Problem>,
@@ -31,6 +34,7 @@ berth_types::keyed_enum!(OpKind {
     Delete => "delete",
     Clone => "clone",
     Reconfigure => "reconfigure",
+    Backup => "backup",
     Unknown => "unknown",
 } else Unknown);
 

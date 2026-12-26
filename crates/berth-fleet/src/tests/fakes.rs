@@ -162,6 +162,7 @@ impl Fake {
     fn create_of(&self, vm: VmId) -> Operation {
         let now = self.deps.clock.now();
         Operation {
+            backup: None,
             id: OperationId::new(now, rand::random()),
             node: self.deps.node.id,
             vm: Some(vm),
@@ -547,6 +548,10 @@ impl VmService for Fake {
     }
 
     async fn clone_vm(&self, _: &Permit, _: CloneVm, _: &str) -> Result<VmCreated, Problem> {
+        unused()
+    }
+
+    async fn back_up(&self, _: &Permit, _: BackupVm) -> Result<Operation, Problem> {
         unused()
     }
 

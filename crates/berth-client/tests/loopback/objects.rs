@@ -82,6 +82,7 @@ pub fn vm(id: VmId, vm_name: &Name, host: NodeId) -> Vm {
 
 pub fn operation(n: u8, vm: VmId, host: NodeId, state: OpState) -> Operation {
     Operation {
+        backup: None,
         id: OperationId::new(UnixMillis(0), [n; 10]),
         node: host,
         vm: Some(vm),

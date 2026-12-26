@@ -13,14 +13,14 @@ use berth_auth::{
 use berth_fleet_core::is_recipient;
 use berth_spec::{FieldError, Issues, VmSpec, code, validate_defaults, validate_limits};
 use berth_types::{
-    AgentDefaults, GiB, Labels, MAX_SHUTDOWN_SECONDS, MiB, Name, OnExpire, Overcommit,
-    StopDefaults, VmDefaults,
+    AgentDefaults, GiB, Labels, MAX_GRACEFUL_SECONDS, MAX_SHUTDOWN_SECONDS, MiB, Name, OnExpire,
+    Overcommit, StopDefaults, VmDefaults,
 };
 
 use crate::{
-    BackupKeySpec, CloneVm, CreateVm, ImageSpec, Manifest, ManifestImageSource, NodeSettings,
-    NodeSpec, PatchVm, PlanRequest, PortRange, PutKey, PutRequest, RelaySpec, RelayTls,
-    StoragePoolSpec, VolumeSpec,
+    BackupKeySpec, BackupVm, CloneVm, CreateVm, ImageSpec, Manifest, ManifestImageSource,
+    NodeSettings, NodeSpec, PatchVm, PlanRequest, PortRange, PutKey, PutRequest, RelaySpec,
+    RelayTls, StoragePoolSpec, VolumeSpec,
 };
 
 const MAX_TEXT: usize = 1024;
@@ -182,6 +182,16 @@ validate! {
         if !is_recipient(&key.recipient) {
             let message = "must be the public half of a key for backups, which begins with age1pq1";
             issues.add("recipient", code::INVALID, message);
+        }
+    }
+
+    BackupVm: |backup, issues| {
+        if backup.graceful_seconds.is_some_and(|seconds| seconds > MAX_GRACEFUL_SECONDS) {
+            let message = format!("must be at most {MAX_GRACEFUL_SECONDS}");
+            issues.add("gracefulSeconds", code::OUT_OF_RANGE, message);
+        }
+        if backup.graceful_seconds.is_some() && !backup.stop {
+            issues.add("gracefulSeconds", code::CONFLICT, "only with stop");
         }
     }
 
