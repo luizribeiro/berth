@@ -41,6 +41,12 @@ let
       number: lib.nameValuePair "user${toString number}" { isNormalUser = true; }
     );
   };
+  appliance = {
+    imports = [ berth.nixosModules.berth-appliance ];
+    boot.isContainer = lib.mkForce false;
+    system.image.version = "1";
+    system.stateVersion = lib.mkForce lib.trivial.release;
+  };
 
   refused =
     withSettings {
@@ -70,6 +76,10 @@ let
     }
     // {
       "no room for the accounts of VMs" = withUsers 13;
+      "an object in an appliance, which takes none" = {
+        imports = [ appliance ];
+        services.berth.vms.web.spec = { };
+      };
     };
   accepted =
     withSettings {
@@ -81,6 +91,7 @@ let
     }
     // {
       "just enough room for the accounts of VMs" = withUsers 12;
+      "an appliance" = appliance;
     };
 
   names = wanted: cases: lib.attrNames (lib.filterAttrs (_: module: works module != wanted) cases);
