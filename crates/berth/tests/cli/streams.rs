@@ -1,9 +1,16 @@
 //! Commands that talk to a guest. Only the ones without a terminal; those are in `terminal`.
 
-use std::{fs, os::unix::fs::PermissionsExt, process::Stdio, time::Duration};
+use std::{
+    fs,
+    future::pending,
+    os::unix::fs::PermissionsExt,
+    process::Stdio,
+    sync::atomic::{AtomicUsize, Ordering},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
 
 use berth_api::{ProblemCode, StreamChannel};
-use berth_types::StreamControl;
+use berth_types::{Incarnation, StreamControl, UnixMillis};
 use rustix::process::{Pid, Signal, kill_process};
 use serde_json::json;
 use tokio::{
@@ -22,6 +29,28 @@ fn control(message: &StreamControl) -> bytes::Bytes {
 
 fn is(data: &[u8], message: &StreamControl) -> bool {
     serde_json::from_slice::<StreamControl>(data).unwrap() == *message
+}
+
+/// Answers the first requests with `early`, and the ones after them with `then`.
+fn at_last(
+    times: usize,
+    early: impl Fn() -> Answer + Send + Sync + 'static,
+    then: impl Fn() -> Answer + Send + Sync + 'static,
+) -> Node {
+    let seen = AtomicUsize::new(0);
+    Node::start(move |_| {
+        if seen.fetch_add(1, Ordering::SeqCst) < times {
+            early()
+        } else {
+            then()
+        }
+    })
+}
+
+fn just_started() -> String {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
+    let now = UnixMillis(now.as_millis().try_into().unwrap());
+    Incarnation::new(now, [0; 10]).to_string()
 }
 
 /// Says on both outputs what it got as input, and ends with `code` when there is no more.
@@ -64,6 +93,32 @@ async fn exec_passes_input_both_outputs_and_the_exit_code() {
     assert_eq!(request["argv"], json!(["tr", "-d", "x"]));
     assert_eq!(request["env"], json!({ "A": "b" }));
     assert_eq!(request["pty"], json!(null));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn exec_waits_for_a_guest_that_is_starting() {
+    let starting = || problem(ProblemCode::GuestStarting);
+    let node = at_last(2, starting, || shout(0));
+    let args = ["vm", "exec", "web", "--", "cat"];
+    let output = node.berth_with(&args, b"hello").await;
+    assert_eq!(output.stdout, b"HELLO");
+    let said = String::from_utf8(output.stderr).unwrap();
+    assert_eq!(said.matches("still starting").count(), 1, "{said}");
+    assert_eq!(node.seen().len(), 3);
+
+    let node = Node::start(move |_| starting());
+    node.fails(&["vm", "exec", "web", "--no-wait", "true"], 1)
+        .await;
+    assert_eq!(node.seen().len(), 1);
+    let begun = Instant::now();
+    node.fails(&["--timeout", "2s", "vm", "exec", "web", "true"], 1)
+        .await;
+    assert!(begun.elapsed() < Duration::from_secs(20));
+
+    // What ends otherwise is not worth another try.
+    let node = Node::start(|_| problem(ProblemCode::AgentUnavailable));
+    node.fails(&["vm", "exec", "web", "true"], 1).await;
+    assert_eq!(node.seen().len(), 1);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -181,8 +236,13 @@ async fn nothing_listens_for_a_vm_that_cannot_be_reached() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_connection_can_end_in_one_direction_first() {
-    let node = Node::start(|seen| match seen.op.id {
+    let tried = AtomicUsize::new(0);
+    let node = Node::start(move |seen| match seen.op.id {
         "vm.get" => ok(&vm()),
+        // Whoever connects while the guest is starting gets through later.
+        _ if tried.fetch_add(1, Ordering::SeqCst).is_multiple_of(2) => {
+            problem(ProblemCode::GuestStarting)
+        }
         _ => half_close(),
     });
     let args = ["vm", "connect", "--stdio", "web", "80"];
@@ -209,6 +269,64 @@ async fn a_connection_can_end_in_one_direction_first() {
         assert_eq!(reply, text.chars().rev().collect::<String>());
     }
     child.kill().await.unwrap();
+}
+
+/// A port of the host that leads to the guest takes a connection although nobody listens there.
+#[tokio::test(flavor = "multi_thread")]
+async fn ssh_waits_until_its_server_speaks() {
+    let greets = || {
+        stream(async |mut stream| {
+            let hello = b"SSH-2.0-test\n".as_slice().into();
+            stream.send(StreamChannel::Stdout, hello).await.unwrap();
+            stream.close().await.unwrap();
+        })
+    };
+    let hangs_up = || stream(async |stream| drop(stream.close().await));
+    let args = ["vm", "connect", "--stdio", "--greeted", "web", "22"];
+    for early in [hangs_up as fn() -> Answer, || {
+        problem(ProblemCode::GuestStarting)
+    }] {
+        let node = at_last(1, early, greets);
+        let output = node.berth(&args).await;
+        assert!(output.status.success());
+        assert_eq!(output.stdout, b"SSH-2.0-test\n");
+        assert_eq!(node.seen().len(), 2);
+    }
+    let hurried = ["--timeout", "1s"].iter().chain(&args).copied();
+    let hurried: Vec<_> = hurried.collect();
+    let node = Node::start(move |_| hangs_up());
+    let error = node.fails(&hurried, 1).await;
+    assert!(error.contains("nobody in the guest answers"), "{error}");
+    let begun = Instant::now();
+    let node = Node::start(|_| stream(async |_open| pending().await));
+    node.fails(&hurried, 1).await;
+    assert!(begun.elapsed() < Duration::from_secs(8));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ssh_does_not_wait_for_a_server_that_a_ready_guest_does_not_have() {
+    let guest = |states: &'static [&'static str]| {
+        let refused = AtomicUsize::new(0);
+        Node::start(move |seen| {
+            if seen.op.id == "vm.get" {
+                let mut vm = vm();
+                let state = states[refused.load(Ordering::SeqCst) - 1];
+                vm["status"]["agent"]["state"] = state.into();
+                return ok(&vm);
+            }
+            refused.fetch_add(1, Ordering::SeqCst);
+            problem(ProblemCode::GuestRefused)
+        })
+    };
+    let args = ["vm", "connect", "--stdio", "--greeted", "web", "22"];
+    // It may have come up between the refusal and the look at the guest.
+    for (states, tries) in [(&["ready"][..], 2), (&["connected", "ready"], 3)] {
+        let node = guest(states);
+        node.fails(&args, 1).await;
+        let seen = node.seen();
+        let tried = seen.iter().filter(|seen| seen.op.id == "vm.connect");
+        assert_eq!(tried.count(), tries);
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -259,13 +377,17 @@ async fn ssh_gets_a_proxy_command_and_host_keys_of_this_vm() {
     );
 
     // Nobody was created with this VM, so its agent says who has the keys.
-    let without = |state: &'static str, user: Option<&'static str>| {
+    let without = |states: &'static [(&'static str, Option<&'static str>)]| {
+        let asked = AtomicUsize::new(0);
         let node = Node::start(move |seen| {
             let mut vm = vm();
             vm["spec"]["cloudInit"] = json!({});
-            vm["status"]["agent"]["state"] = state.into();
-            vm["status"]["agent"]["user"] = json!(user);
+            vm["status"]["incarnation"] = just_started().into();
             if seen.op.id == "vm.get" {
+                let state = states.get(asked.fetch_add(1, Ordering::SeqCst));
+                let (state, user) = state.or(states.last()).unwrap();
+                vm["status"]["agent"]["state"] = (*state).into();
+                vm["status"]["agent"]["user"] = json!(user);
                 ok(&vm)
             } else {
                 everything(seen)
@@ -275,20 +397,41 @@ async fn ssh_gets_a_proxy_command_and_host_keys_of_this_vm() {
         fs::copy(&ssh, node.path("bin/ssh")).unwrap();
         node
     };
-    for (state, user, words) in [
-        ("ready", Some("debian"), &["-l", "debian", "--", VM][..]),
+    let root = &["-l", "root", "--", VM][..];
+    let debian = &["-l", "debian", "--", VM][..];
+    const READY: (&str, Option<&str>) = ("ready", Some("debian"));
+    for (states, more, words) in [
         // The guest does not let its agent report anything.
-        ("ready", None, &["-l", "root", "--", VM]),
-        ("connected", None, &["-l", "root", "--", VM]),
-        ("absent", None, &["--", VM]),
+        (&[("ready", None)][..], None, root),
+        (
+            &[("starting", None), ("connected", None), READY],
+            None,
+            debian,
+        ),
+        (&[("ready", None), READY], None, debian),
+        (&[("starting", None)], Some("--no-wait"), &["--", VM]),
+        (
+            &[("starting", None)],
+            Some("--user=eve"),
+            &["-l", "eve", "--", VM],
+        ),
+        (&[("absent", None)], None, &["--", VM]),
     ] {
-        let output = without(state, user).berth(&["vm", "ssh", "web"]).await;
+        let args = ["vm", "ssh", "web"].into_iter().chain(more);
+        let output = without(states).berth(&args.collect::<Vec<_>>()).await;
         let said = String::from_utf8(output.stderr).unwrap();
-        assert_eq!(said.contains("without --ssh-key"), user.is_some(), "{said}");
+        assert_eq!(
+            said.contains("without --ssh-key"),
+            words == debian,
+            "{said}"
+        );
         let text = String::from_utf8(output.stdout).unwrap();
         let lines: Vec<_> = text.lines().collect();
         assert!(lines.ends_with(words), "{text}");
         assert_eq!(lines.contains(&"-l"), words.contains(&"-l"), "{text}");
+        // The guest has just started, so its ssh server may take a while.
+        let waits = text.contains(" --greeted --timeout=");
+        assert_eq!(waits, more != Some("--no-wait"), "{text}");
     }
 
     // The keys of a VM go with it.

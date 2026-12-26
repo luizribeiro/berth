@@ -6,6 +6,7 @@ mod session;
 mod set;
 mod spec;
 mod ssh;
+mod starting;
 
 use std::{collections::BTreeMap, time::Duration};
 

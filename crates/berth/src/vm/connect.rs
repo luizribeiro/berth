@@ -3,8 +3,8 @@ use std::{
     time::Duration,
 };
 
-use anyhow::{Context as _, bail};
-use berth_api::{AgentState, ConnectQuery, StreamChannel, Vm, VmPath, ops};
+use anyhow::{Context as _, anyhow, bail};
+use berth_api::{AgentState, ConnectQuery, ProblemCode, StreamChannel, Vm, VmPath, ops};
 use berth_client::{ApiStream, Client, ClientError};
 use berth_spec::VmPhase;
 use berth_types::{Millis, Name, Protocol, StreamControl};
@@ -12,15 +12,20 @@ use serde_json::json;
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
     net::{TcpListener, TcpStream},
-    time::sleep,
+    time::{sleep, timeout},
 };
 
-use super::Which;
+use super::{
+    Which, get,
+    starting::{Patience, Wait, has_code, is_starting},
+};
 use crate::{app::App, output, parse};
 
 const BUFFER: usize = 32 << 10;
 /// How long a guest may take to start before a missing agent is no surprise any more.
-const BOOT: Millis = Millis(5 * 60_000);
+pub const BOOT: Millis = Millis(5 * 60_000);
+/// For a server that speaks first. One that is there does so at once.
+const GREETING: Duration = Duration::from_secs(10);
 
 #[derive(Debug, clap::Args)]
 pub struct Connect {
@@ -36,6 +41,11 @@ pub struct Connect {
     /// 127.0.0.1 is taken when you give none.
     #[arg(long, value_name = "ADDRESS:PORT")]
     listen: Option<SocketAddr>,
+    /// The server in the guest speaks first, and is not there yet if nobody does.
+    #[arg(long, hide = true, requires = "stdio")]
+    greeted: bool,
+    #[command(flatten)]
+    wait: Wait,
 }
 
 pub async fn connect(app: &App, options: Connect) -> anyhow::Result<()> {
@@ -46,10 +56,21 @@ pub async fn connect(app: &App, options: Connect) -> anyhow::Result<()> {
         path: which.path(),
         project: which.project.clone(),
         port: options.port,
+        wait: options.wait.limit(app),
     };
     if options.stdio {
-        let stream = guest.open().await?;
-        let (stdin, stdout) = (tokio::io::stdin(), tokio::io::stdout());
+        let mut patience = Patience::new(guest.wait);
+        let (stream, greeting) = if options.greeted {
+            guest.open_to_server(&mut patience).await?
+        } else {
+            (guest.open_once_started(&mut patience).await?, Vec::new())
+        };
+        let (stdin, mut stdout) = (tokio::io::stdin(), tokio::io::stdout());
+        let greeted = async {
+            stdout.write_all(&greeting).await?;
+            stdout.flush().await
+        };
+        output::written(greeted.await)?;
         // Whoever reads the output learns that there is no more only when this process ends.
         return relay(stream, stdin, stdout, Until::GuestIsDone).await;
     }
@@ -129,6 +150,7 @@ struct Guest {
     path: VmPath,
     project: Option<Name>,
     port: u16,
+    wait: Option<Duration>,
 }
 
 impl Guest {
@@ -142,8 +164,51 @@ impl Guest {
             .await
     }
 
+    async fn open_once_started(&self, patience: &mut Patience) -> Result<ApiStream, ClientError> {
+        loop {
+            match self.open().await {
+                Ok(stream) => return Ok(stream),
+                Err(error) => patience.forgives(error).await?,
+            }
+        }
+    }
+
+    /// Tries again until the server in the guest has said something, which is returned too. A port of
+    /// the host that leads to the guest accepts a connection also if nobody in the guest does.
+    async fn open_to_server(
+        &self,
+        patience: &mut Patience,
+    ) -> anyhow::Result<(ApiStream, Vec<u8>)> {
+        let port = self.port;
+        let mut is_ready = false;
+        loop {
+            let error = match self.open().await {
+                Ok(mut stream) => match timeout(patience.at_most(GREETING), stream.recv()).await {
+                    Ok(Ok(Some((StreamChannel::Stdout, data)))) => {
+                        return Ok((stream, data.to_vec()));
+                    }
+                    _ => anyhow!("nobody in the guest answers on port {port}"),
+                },
+                Err(error) if is_starting(&error) => error.into(),
+                // What a guest starts when it boots is there once it is ready, so a guest that was
+                // ready before it refused has no such server.
+                Err(error) if has_code(&error, ProblemCode::GuestRefused) && !is_ready => {
+                    let vm = get(&self.client, self.path.clone(), self.project.clone()).await?;
+                    is_ready = vm.status.agent.state == AgentState::Ready;
+                    error.into()
+                }
+                Err(error) => return Err(error.into()),
+            };
+            let what = format!("port {port} of the guest, which is still starting");
+            if !patience.lasts(&what).await {
+                return Err(error);
+            }
+        }
+    }
+
     async fn serve(&self, connection: TcpStream) -> anyhow::Result<()> {
-        let stream = self.open().await?;
+        let mut patience = Patience::new(self.wait);
+        let stream = self.open_once_started(&mut patience).await?;
         let (reader, writer) = connection.into_split();
         relay(stream, reader, writer, Until::BothAreDone).await
     }

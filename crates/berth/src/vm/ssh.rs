@@ -1,16 +1,23 @@
-use std::{fs, os::unix::process::CommandExt as _, path::PathBuf, process::Command};
+use std::{
+    fs, os::unix::process::CommandExt as _, path::PathBuf, process::Command, time::Duration,
+};
 
 use anyhow::Context as _;
 use berth_api::{AgentState, Vm};
-use berth_client::Selection;
+use berth_client::{ClientError, Selection};
 use berth_spec::DiskSource;
 use berth_types::{Name, VmId};
+use tokio::time::sleep;
 
-use super::Which;
+use super::{
+    Which,
+    connect::BOOT,
+    starting::{AGENT, PAUSE, Patience, Wait},
+};
 use crate::{
     Global,
     app::{App, directory},
-    output,
+    output, parse,
 };
 
 #[derive(Debug, clap::Args)]
@@ -27,6 +34,8 @@ pub struct Ssh {
     /// An argument for ssh itself, such as --ssh-arg=-A. May be repeated.
     #[arg(long, value_name = "ARG", allow_hyphen_values = true)]
     ssh_arg: Vec<String>,
+    #[command(flatten)]
+    wait: Wait,
     /// A command to run instead of a login shell.
     #[arg(trailing_var_arg = true)]
     command: Vec<String>,
@@ -34,7 +43,11 @@ pub struct Ssh {
 
 pub async fn ssh(app: &App, options: Ssh) -> anyhow::Result<()> {
     let client = app.client().await?;
-    let vm = options.which.get(&client).await?;
+    let mut vm = options.which.get(&client).await?;
+    if options.user.is_none() && created_user(&vm).is_none() {
+        let patience = Patience::new(options.wait.limit(app));
+        vm = until_known(vm, patience, async || options.which.get(&client).await).await?;
+    }
     app.finish().await;
     let id: VmId = vm.metadata.id.parse().context("the id of the VM")?;
     let known_hosts = known_hosts(&id)?;
@@ -52,11 +65,17 @@ pub async fn ssh(app: &App, options: Ssh) -> anyhow::Result<()> {
              `berth vm exec --tty {name} sh` needs no key"
         ));
     }
+    let connect = Connect {
+        vm: &id,
+        port: options.port,
+        starts_for: starts_for(&vm).map(|time| time.min(app.patience(Duration::ZERO))),
+        wait: options.wait,
+    };
 
     let mut ssh = Command::new("ssh");
     ssh.args([
         "-o",
-        &proxy_command(berth, &app.selection()?, &app.global, &id, options.port),
+        &proxy_command(berth, &app.selection()?, &app.global, &connect),
         "-o",
         &format!("UserKnownHostsFile=\"{}\"", known_hosts.replace('%', "%%")),
         "-o",
@@ -74,18 +93,45 @@ pub async fn ssh(app: &App, options: Ssh) -> anyhow::Result<()> {
     Err(ssh.exec()).context("running ssh")
 }
 
+fn created_user(vm: &Vm) -> Option<String> {
+    let user = vm.spec.cloud_init.as_ref()?.user.as_ref()?;
+    Some(user.to_string())
+}
+
+/// Waits until the agent, which is the only one to know it, has said who logs in.
+async fn until_known(
+    mut vm: Vm,
+    mut patience: Patience,
+    look: impl AsyncFn() -> Result<Vm, ClientError>,
+) -> anyhow::Result<Vm> {
+    let what = format!("{AGENT}; --user says who logs in without it");
+    // It says that a moment after it is ready, unless the guest forbids it to.
+    let mut has_moment = true;
+    while vm.status.agent.user.is_none() {
+        let waits = match vm.status.agent.state {
+            AgentState::Starting | AgentState::Connected => patience.lasts(&what).await,
+            AgentState::Ready if std::mem::take(&mut has_moment) => {
+                sleep(PAUSE).await;
+                true
+            }
+            _ => false,
+        };
+        if !waits {
+            break;
+        }
+        vm = look().await?;
+    }
+    Ok(vm)
+}
+
 /// Who has the keys of the VM.
 fn login(vm: &Vm) -> Option<String> {
-    let created = vm.spec.cloud_init.as_ref();
-    let created = created.and_then(|cloud_init| cloud_init.user.as_ref());
     let agent = &vm.status.agent;
-    let named = agent.user.as_ref().map(ToString::to_string);
-    if let Some(user) = created.map(ToString::to_string).or(named) {
-        return Some(user);
-    }
     // It gives the keys to root for as long as it knows of nobody else.
     let is_there = matches!(agent.state, AgentState::Connected | AgentState::Ready);
-    is_there.then(|| "root".to_owned())
+    created_user(vm)
+        .or_else(|| agent.user.as_ref().map(ToString::to_string))
+        .or_else(|| is_there.then(|| "root".to_owned()))
 }
 
 /// Whether an image for clouds, which has no password either, was started without a key. Nobody
@@ -99,6 +145,20 @@ fn has_no_key(vm: &Vm) -> bool {
         !cloud_init.ssh_authorized_keys.is_empty() || cloud_init.user_data.is_some()
     });
     is_new && is_for_clouds && !has_key
+}
+
+/// For how long a guest that has no ssh server yet may still be starting one.
+fn starts_for(vm: &Vm) -> Option<Duration> {
+    let until = vm.status.incarnation?.time().after(BOOT);
+    let left = until.saturating_sub(parse::now()).0.div_ceil(1000);
+    (left > 0).then(|| Duration::from_secs(left))
+}
+
+struct Connect<'a> {
+    vm: &'a VmId,
+    port: u16,
+    starts_for: Option<Duration>,
+    wait: Wait,
 }
 
 /// One file for each VM, because names are used again and ids are not.
@@ -120,8 +180,7 @@ fn proxy_command(
     berth: &str,
     selection: &Selection,
     global: &Global,
-    vm: &VmId,
-    port: u16,
+    connect: &Connect<'_>,
 ) -> String {
     let mut command = vec![berth.to_owned()];
     let mut option = |name: &str, value: Option<String>| {
@@ -143,7 +202,13 @@ fn proxy_command(
         command.push("--relay-only".to_owned());
     }
     command.extend(["vm", "connect", "--stdio"].map(str::to_owned));
-    command.extend([vm.to_string(), port.to_string()]);
+    if connect.wait.no_wait {
+        command.push("--no-wait".to_owned());
+    } else if let Some(time) = connect.starts_for {
+        let time = format!("--timeout={}s", time.as_secs());
+        command.extend(["--greeted".to_owned(), time]);
+    }
+    command.extend([connect.vm.to_string(), connect.port.to_string()]);
     let command: Vec<_> = command.iter().map(|word| quote(word)).collect();
     format!(
         "ProxyCommand={}",
@@ -178,10 +243,16 @@ mod tests {
         ];
         let global = Cli::from_args(args).unwrap().global;
         let vm = VmId::new(UnixMillis(0), [0; 10]);
+        let connect = |starts_for: Option<u64>, no_wait| Connect {
+            vm: &vm,
+            port: 22,
+            starts_for: starts_for.map(Duration::from_secs),
+            wait: Wait { no_wait },
+        };
         let berth = "/opt/100% my/berth";
         let context = Selection::Context("home".parse().unwrap());
         assert_eq!(
-            proxy_command(berth, &context, &global, &vm, 22),
+            proxy_command(berth, &context, &global, &connect(None, false)),
             format!(
                 "ProxyCommand='/opt/100%% my/berth' --context home --via attic --relay-only \
                  vm connect --stdio {vm} 22"
@@ -190,16 +261,24 @@ mod tests {
 
         let args = ["berth", "--instance=dev", "version"];
         let global = Cli::from_args(args).unwrap().global;
-        let command = |selection| proxy_command("berth", &selection, &global, &vm, 22);
-        let connect = format!("vm connect --stdio {vm} 22");
+        let command = |selection, connect| proxy_command("berth", &selection, &global, &connect);
+        let socket = || Selection::Socket("/run/api.sock".into());
         assert_eq!(
-            command(Selection::Socket("/run/api.sock".into())),
-            format!("ProxyCommand=berth --instance dev {connect}")
+            command(socket(), connect(None, false)),
+            format!("ProxyCommand=berth --instance dev vm connect --stdio {vm} 22")
         );
         assert_eq!(
-            command(Selection::Guest),
-            format!("ProxyCommand=berth {connect}")
+            command(Selection::Guest, connect(None, false)),
+            format!("ProxyCommand=berth vm connect --stdio {vm} 22")
         );
+
+        // Whoever does not want to wait is told at once, however young the guest is.
+        for (no_wait, how) in [(false, "--greeted --timeout=90s"), (true, "--no-wait")] {
+            assert_eq!(
+                command(Selection::Guest, connect(Some(90), no_wait)),
+                format!("ProxyCommand=berth vm connect --stdio {how} {vm} 22")
+            );
+        }
     }
 
     #[test]

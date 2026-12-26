@@ -8,6 +8,7 @@ use berth_types::{ExecRequest, PtySize};
 use super::{
     Which,
     session::{End, Session, by_signal},
+    starting::{Patience, Wait},
 };
 use crate::{
     app::App,
@@ -38,6 +39,8 @@ pub struct Exec {
     /// Set an environment variable.
     #[arg(long, value_name = "NAME=VALUE", value_parser = parse::pair::<String, String>)]
     env: Vec<(String, String)>,
+    #[command(flatten)]
+    wait: Wait,
     /// The command and its arguments. No shell is involved.
     #[arg(trailing_var_arg = true, required = true, value_name = "COMMAND")]
     argv: Vec<String>,
@@ -60,7 +63,13 @@ pub async fn exec(app: &App, options: Exec) -> anyhow::Result<()> {
         request: serde_json::to_string(&request)?,
     };
     let client = app.client().await?;
-    let stream = client.stream(&ops::VM_EXEC, which.path(), query).await?;
+    let mut patience = Patience::new(options.wait.limit(app));
+    let stream = loop {
+        match (client.stream(&ops::VM_EXEC, which.path(), query.clone())).await {
+            Ok(stream) => break stream,
+            Err(error) => patience.forgives(error).await?,
+        }
+    };
     let session = Session {
         // A shell has its own way out.
         escape: Escape::new(EscapeKey::None),
