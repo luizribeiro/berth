@@ -67,6 +67,18 @@ async fn exec_passes_input_both_outputs_and_the_exit_code() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_program_that_is_not_in_the_guest_ends_as_in_a_shell() {
+    for (code, status) in [
+        (ProblemCode::GuestNotFound, 127),
+        (ProblemCode::GuestNotAllowed, 126),
+    ] {
+        let node = Node::start(move |_| problem(code));
+        let error = node.fails(&["vm", "exec", "web", "true"], status).await;
+        assert!(error.contains("because the test says so"), "{error}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_command_that_was_lost_has_an_unknown_outcome() {
     let node = Node::start(|_| stream(async |stream| drop(stream.close().await)));
     let error = node.fails(&["vm", "exec", "web", "true"], 5).await;
