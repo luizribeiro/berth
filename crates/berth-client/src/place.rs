@@ -120,6 +120,11 @@ pub fn verify_record(signed: &Signed<VmRecord>) -> Result<VmRecord, ClientError>
             "the record of the VM is not signed by its node".into(),
         ));
     }
+    if !record.is_consistent() {
+        return Err(ClientError::Reply(
+            "the owner chain ends at another VM or node".into(),
+        ));
+    }
     Ok(record)
 }
 

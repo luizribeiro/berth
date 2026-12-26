@@ -8,9 +8,10 @@ use berth_auth::{
     ChannelPrincipal, OwnerChain, Principal, RequestTarget, Signed, SignerId, Target, WorkloadId,
 };
 use berth_fleet_core::{
-    CallerEvidence, Origin, QuoteRequest, ReserveReply, ReserveRequest, RosterOp,
+    CallerEvidence, HandOver, Origin, QuoteRequest, ReserveReply, ReserveRequest, RosterOp,
+    VmRecord,
 };
-use berth_types::{Blake3, Bytes64, DeviceId, Incarnation, Millis, VmId, VmRef};
+use berth_types::{Blake3, Bytes64, DeviceId, Epoch, Incarnation, Millis, VmId, VmRef};
 use serde_json::Value;
 
 use super::world::{DEVICE, World, as_node, key, name, vm, with_proof};
@@ -361,11 +362,40 @@ async fn it_cannot_take_the_vm_of_another_node() {
     assert_eq!(other.unwrap_err().code, ProblemCode::NotFound);
 
     // It can say that it has the VM, which stops everybody from guessing which of the two is real.
-    let own = hostile.fake.record(&guest.create, id, &guest.by);
-    let own = Signed::sign(&own, &key(ITS_KEY)).unwrap();
-    hostile.fake.state().forged = vec![own];
-    let twice = home.locate(&VmRef::Id(id), &project).await.unwrap_err();
-    assert_eq!(twice.code, ProblemCode::ClaimedTwice);
+    let mut own = hostile.fake.record(&guest.create, id, &guest.by);
+    let claim = |own: &VmRecord| {
+        hostile.fake.state().forged = vec![Signed::sign(own, &key(ITS_KEY)).unwrap()];
+    };
+    for epoch in [1, 9] {
+        own.epoch = Epoch(epoch);
+        claim(&own);
+        let twice = home.locate(&VmRef::Id(id), &project).await.unwrap_err();
+        assert_eq!(twice.code, ProblemCode::ClaimedTwice);
+    }
+
+    // Unless the victim gave it the VM. Then an old record of the victim takes nothing back.
+    let victim = &world.nodes[VICTIM];
+    let given = HandOver {
+        fleet: own.fleet,
+        vm: id,
+        from: victim.id(),
+        to: hostile.id(),
+        epoch: own.epoch,
+        content: Blake3::of(b"definition and disks"),
+        at: own.at,
+    };
+    own.hand_overs = vec![Signed::sign(&given, &*victim.deps.node.signer).unwrap()];
+    claim(&own);
+    let former = &victim.fleet.fleet;
+    for asked in [home, former] {
+        let found = asked.locate(&VmRef::Id(id), &project).await.unwrap();
+        assert_eq!(found.peek_unverified().unwrap().node, hostile.id());
+    }
+    let (by_id, alice) = (VmRef::Id(id), World::alice());
+    let checked = former.check_alone(&by_id, &project, &alice).await;
+    let refused = checked.unwrap_err();
+    assert_eq!(refused.code, ProblemCode::ClaimedTwice);
+    assert!(refused.detail.contains("gave the VM"), "{refused:?}");
 }
 
 #[tokio::test(flavor = "multi_thread")]

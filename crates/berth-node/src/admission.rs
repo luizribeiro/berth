@@ -550,6 +550,7 @@ impl Node {
             chain: chain.clone(),
             reservation,
             at: created_at,
+            hand_overs: Vec::new(),
         };
         Ok(VmRow {
             id,

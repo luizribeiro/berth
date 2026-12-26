@@ -265,6 +265,7 @@ pub fn vm_record(n: u8, on: u8, called: &str) -> VmRecord {
         chain: OwnerChain::new(creator, vm(n), node(on)),
         reservation: ReservationId::new(NOW, [n; 10]),
         at: NOW,
+        hand_overs: Vec::new(),
     }
 }
 

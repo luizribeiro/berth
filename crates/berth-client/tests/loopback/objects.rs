@@ -151,6 +151,7 @@ pub fn record_in(fleet: FleetId, vm: VmId, holder: NodeId, signer: u8) -> Signed
         chain: OwnerChain::new(creator, vm, holder),
         reservation: ReservationId::new(UnixMillis(0), [0; 10]),
         at: UnixMillis(0),
+        hand_overs: Vec::new(),
     };
     Signed::sign(&record, &node_key(signer)).unwrap()
 }

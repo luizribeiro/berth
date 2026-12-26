@@ -257,6 +257,7 @@ impl World {
             chain: OwnerChain::new(creator, vm, node),
             reservation: ReservationId::new(self.deps.clock.now(), [0; 10]),
             at: self.deps.clock.now(),
+            hand_overs: Vec::new(),
         };
         Signed::sign(&record, by).unwrap()
     }

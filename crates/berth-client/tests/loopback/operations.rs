@@ -3,12 +3,13 @@
 use std::time::Duration;
 
 use berth_api::{DeleteVmQuery, NoBody, OpState, ProblemCode, ops::VM_DELETE};
+use berth_auth::Signed;
 use berth_client::ClientError;
 use berth_fleet_core::VmRecord;
 use berth_types::{FleetId, Name, VmRef};
 
 use crate::{
-    fleet::{Answer, Fleet, misdirected, name, node, ok, problem, status},
+    fleet::{Answer, Fleet, misdirected, name, node, node_key, ok, problem, status},
     objects::{by_name, code, operation, record, record_in, vm_id},
 };
 
@@ -29,6 +30,12 @@ async fn a_vm_is_located_by_the_signature_of_its_node() {
         locate(good(), &VmRef::Id(vm_id(1))).await.unwrap().vm,
         vm_id(1)
     );
+
+    let mut inconsistent = record(vm_id(1), node(3), 3).peek_unverified().unwrap();
+    inconsistent.node = node(2);
+    let signed = Signed::sign(&inconsistent, &node_key(2)).unwrap();
+    let missing = locate(ok(&signed), &web).await;
+    assert!(matches!(missing, Err(ClientError::Reply(_))));
 
     let forged = locate(ok(&record(vm_id(1), node(2), 3)), &web).await;
     assert!(matches!(forged, Err(ClientError::Reply(_))));

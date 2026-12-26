@@ -124,8 +124,16 @@ impl WorkloadId {
 pub enum Creator {
     User(UniqueName),
     Token(UniqueName),
-    Service { name: Name, node: NodeId },
-    LocalAdmin { node: NodeId, uid: u32 },
+    /// The node on which it asked. It stays, wherever the VM goes.
+    Service {
+        name: Name,
+        node: NodeId,
+    },
+    /// The same: the node on which somebody was root.
+    LocalAdmin {
+        node: NodeId,
+        uid: u32,
+    },
 }
 
 /// One VM in a chain, and the terms under which its parent created it.
@@ -133,6 +141,8 @@ pub enum Creator {
 #[serde(rename_all = "camelCase")]
 pub struct OwnerLink {
     pub vm: VmId,
+    /// The node that has the VM when the chain is signed. A node that takes a VM over puts itself
+    /// here.
     pub node: NodeId,
     /// The policy grant that allowed the creation. None for the root VM.
     pub grant: Option<UniqueName>,

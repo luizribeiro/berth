@@ -217,6 +217,7 @@ pub fn own_record(keys: &dyn KeyDirectory, signed: &Signed<VmRecord>) -> Result<
     let record = record.ok().filter(|record| {
         let known = keys.key(&SignerId::Node(record.node));
         record.fleet == keys.fleet()
+            && record.is_consistent()
             && known.is_some_and(|known| known.key == *key && !known.revoked)
     });
     record.ok_or_else(|| {

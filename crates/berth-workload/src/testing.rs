@@ -393,6 +393,7 @@ impl Node {
             chain: machine.chain,
             reservation: ReservationId::new(now, rand::random()),
             at: now,
+            hand_overs: Vec::new(),
         };
         Some(sign(self.n, &record))
     }

@@ -14,9 +14,9 @@ use berth_types::{
 use data_encoding::HEXLOWER;
 
 use crate::{
-    Assurance, Change, Genesis, HelloAudience, HelloSigner, InviteAccept, InviteGrant, InviteKind,
-    KeyBinding, KeyEvidence, KeyGrant, NodeAdvert, NodeRecord, Origin, PassiveObject, PeerHello,
-    RelayRecord, Removed, Reservation, RosterOp, Tombstone, VmRecord,
+    Assurance, Change, Genesis, HandOver, HelloAudience, HelloSigner, InviteAccept, InviteGrant,
+    InviteKind, KeyBinding, KeyEvidence, KeyGrant, NodeAdvert, NodeRecord, Origin, PassiveObject,
+    PeerHello, RelayRecord, Removed, Reservation, RosterOp, Tombstone, VmRecord,
     testing::{
         ALICE, ATTIC, CI, HOME, LATER, NOW, ROOT, accept_node, add_key, device_of, invite, name,
         node, node_invite, public, put_user, record, sign, token_of, vm, vm_record,
@@ -362,5 +362,21 @@ fn placement() {
     vector(&mut out, "empty", &empty);
     vector(&mut out, "", &placed);
     vector(&mut out, "by root", &by_root);
+    let hand_over = HandOver {
+        fleet: placed.fleet,
+        vm: placed.vm,
+        from: node(HOME),
+        to: node(ATTIC),
+        epoch: Epoch(2),
+        content: Blake3::of(b"definition and disks"),
+        at: NOW,
+    };
+    vector(&mut out, "", &hand_over);
+    let moved = VmRecord {
+        epoch: Epoch(2),
+        hand_overs: vec![sign(HOME, &hand_over)],
+        ..placed
+    };
+    vector(&mut out, "moved", &moved);
     insta::assert_snapshot!(out);
 }

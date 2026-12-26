@@ -231,6 +231,7 @@ mod tests {
             chain: lease.child_chain(node).unwrap(),
             reservation: ReservationId::new(NOW, [4; 10]),
             at: NOW,
+            hand_overs: Vec::new(),
         };
         SettleRequest {
             record: Signed::sign(&record, &key).unwrap(),

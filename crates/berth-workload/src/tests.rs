@@ -562,8 +562,11 @@ mod leases {
         foreign.fleet = FleetId::new([9; 16]);
         let refused = lab.attic.workload.settle(sign(CELLAR, &foreign)).await;
         assert_eq!(refused.unwrap_err().code, ProblemCode::Forbidden);
-        // Without the VM's parent, it would be free of its grant.
         record.chain = who.chain.clone();
+        let refused = lab.attic.workload.settle(sign(CELLAR, &record)).await;
+        assert_eq!(refused.unwrap_err().code, ProblemCode::Invalid);
+        // Without the VM's parent, it would be free of its grant.
+        record.chain = berth_auth::OwnerChain::new(who.chain.root.clone(), record.vm, record.node);
         let refused = lab.attic.workload.settle(sign(CELLAR, &record)).await;
         assert_eq!(refused.unwrap_err().code, ProblemCode::Conflict);
         // Signed by somebody else than its node.

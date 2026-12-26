@@ -47,7 +47,7 @@ use crate::{
     errors::internal,
     peers::CallError,
     records::{AbortRecord, CommitRecord, CommitState, forget},
-    routing::Claim,
+    routing::{Claim, drop_former},
 };
 
 /// A little longer than the coordinator waits, so that it sees the reason and not only a silence.
@@ -456,6 +456,7 @@ impl FleetNode {
         let mut claims = self.own_claims(&vm, &placing.project).await?;
         claims.extend(self.own_claims(&name, &placing.project).await?);
         claims.extend(self.elsewhere(&[vm, name], &placing.project).await);
+        drop_former(&mut claims);
         let (same, others): (Vec<_>, Vec<_>) =
             (claims.into_iter()).partition(|claim| claim.record.vm == placing.ask.vm);
         if let Some(other) = others.first() {

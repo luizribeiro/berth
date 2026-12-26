@@ -91,6 +91,12 @@ impl Claim {
     }
 }
 
+/// Leaves out the nodes that gave the VM to another one that is here too.
+pub(crate) fn drop_former(claims: &mut Vec<Claim>) {
+    let records: Vec<_> = claims.iter().map(|claim| claim.record.clone()).collect();
+    claims.retain(|claim| !claim.record.is_former(&records));
+}
+
 /// Two nodes that have a VM of one name or id. Nobody can tell which of them the caller means.
 fn check_claims(vm: &VmRef, claims: &[Claim]) -> Result<(), Problem> {
     let records: Vec<_> = claims.iter().map(|claim| claim.record.clone()).collect();
@@ -170,7 +176,8 @@ impl FleetNode {
         signed: &Signed<VmRecord>,
     ) -> Result<VmRecord, Problem> {
         let record = signed.verify(&node.sign_key)?.into_inner();
-        if record.node != node.id || record.fleet != self.replica.roster().fleet_id() {
+        let fleet = self.replica.roster().fleet_id();
+        if record.node != node.id || record.fleet != fleet || !record.is_consistent() {
             let detail = "the node sent a record that is not its own";
             return Err(Problem::new(ProblemCode::Forbidden, detail));
         }
@@ -196,6 +203,7 @@ impl FleetNode {
                 Err(error) => silent.push(format!("{} ({error})", node.name)),
             }
         }
+        drop_former(&mut found);
         check_claims(vm, &found)?;
         match found.into_iter().next() {
             Some(claim) => Ok(claim.signed),
@@ -250,6 +258,15 @@ impl FleetNode {
             );
         }
         claims.extend(elsewhere);
+        drop_former(&mut claims);
+        let has_it = |claim: &Claim| claim.node.id == self.deps.node.id;
+        if !claims.iter().any(has_it)
+            && let Some(Claim { node, .. }) = claims.first()
+        {
+            let detail = format!("this node gave the VM {vm} to {}", node.name);
+            return Err(Problem::new(ProblemCode::ClaimedTwice, detail)
+                .with_hint(format!("ask that node, with `--via {}`", node.name)));
+        }
         check_claims(vm, &claims)
     }
 
@@ -278,6 +295,7 @@ impl FleetNode {
                 }
             }
         }
+        drop_former(&mut found);
         check_claims(&id, &found)?;
         match (found.into_iter().next(), silent) {
             (Some(claim), _) => Ok(Some(claim)),
