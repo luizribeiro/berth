@@ -279,6 +279,17 @@ async fn a_pool_is_deleted_only_when_it_is_empty() {
     let node = Fixture::new().await;
     let outside = node.put_pool("fast", Some("/srv/berth")).await.unwrap_err();
     assert_eq!(outside.fields[0].path, "path");
+    let trial = async |path| {
+        let options = WriteOptions {
+            dry_run: true,
+            ..WriteOptions::default()
+        };
+        let put = node.put_pool_with("fast", path, Labels::default(), options);
+        put.await
+    };
+    assert_eq!(trial(Some("/srv/berth")).await.unwrap_err(), outside);
+    trial(None).await.unwrap();
+    assert_eq!(node.service.pools(&user(0)).await.unwrap().len(), 1);
     node.put_pool("fast", None).await.unwrap();
 
     node.put_volume_in("fast", "data", 1).await.unwrap();

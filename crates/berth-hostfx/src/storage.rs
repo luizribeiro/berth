@@ -286,6 +286,10 @@ impl<U: UnitManager> Executor<U> {
         match request {
             StorageRequest::Hello { proto } => self.hello(proto),
             StorageRequest::PutPool { pool, path } => self.put_pool(&pool, path.as_deref()),
+            StorageRequest::CheckPool { pool, path } => {
+                self.pool_target(&pool, path.as_deref())?;
+                Ok(HostReply::Done)
+            }
             StorageRequest::DropPool { pool } => self.drop_pool(&pool),
             StorageRequest::Volume(op) => self.volume(op),
             StorageRequest::AdmitImage(image) => self.admit_image(&image),
@@ -293,10 +297,14 @@ impl<U: UnitManager> Executor<U> {
         }
     }
 
-    fn put_pool(&self, pool: &PoolId, path: Option<&str>) -> HostResult {
+    /// The directory that the pool gets, if it is not in the state directory.
+    fn pool_target(
+        &self,
+        pool: &PoolId,
+        path: Option<&str>,
+    ) -> Result<Option<PathBuf>, HostRefusal> {
         let paths = self.paths();
         let place = paths.pool(pool);
-        self.ownership.make_dir(&paths.pools(), 0o755, me())?;
         let existing = place
             .symlink_metadata()
             .ok()
@@ -331,6 +339,14 @@ impl<U: UnitManager> Executor<U> {
                 }
             }
         }
+        Ok(target)
+    }
+
+    fn put_pool(&self, pool: &PoolId, path: Option<&str>) -> HostResult {
+        let paths = self.paths();
+        let place = paths.pool(pool);
+        self.ownership.make_dir(&paths.pools(), 0o755, me())?;
+        let target = self.pool_target(pool, path)?;
         let daemon = accounts::daemon(paths)?;
         let (path, directory) = match &target {
             Some(target) => (target, self.create_below_root(target, daemon)?),
@@ -390,7 +406,11 @@ impl<U: UnitManager> Executor<U> {
             .ok_or_else(|| {
                 refuse(
                     RefusalKind::Invalid,
-                    format!("{} is not inside a storage root", path.display()),
+                    format!(
+                        "{} is not inside one of the storageRoots in {}",
+                        path.display(),
+                        self.paths().node_config().display()
+                    ),
                 )
             })
     }

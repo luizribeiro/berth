@@ -1040,6 +1040,15 @@ fn pools_stay_inside_the_storage_roots() {
         (PathBuf::from("srv/x"), RefusalKind::Invalid),
         (srv.join("out/x"), RefusalKind::Io),
     ] {
+        let StorageRequest::PutPool { pool, path: text } = put("big", &path) else {
+            unreachable!()
+        };
+        let check = StorageRequest::CheckPool { pool, path: text };
+        if expected == RefusalKind::Invalid {
+            assert_eq!(host.refused(check), expected, "{}", path.display());
+        } else {
+            host.ok(check);
+        }
         assert_eq!(
             host.refused(put("big", &path)),
             expected,

@@ -30,7 +30,7 @@ pub enum Command {
     /// Create or change a storage pool.
     Set {
         pool: Name,
-        /// A directory under one of the storage roots in the node's own configuration file.
+        /// A directory under one of the `storageRoots` in the `node.toml` of the node.
         #[arg(long)]
         path: Option<String>,
         #[command(flatten)]

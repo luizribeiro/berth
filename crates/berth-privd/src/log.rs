@@ -47,7 +47,9 @@ pub fn level(request: &HostRequest) -> Level {
             | CoreRequest::Applied { .. },
         )
         | HostRequest::Storage(
-            StorageRequest::Hello { .. } | StorageRequest::Volume(VolumeOp::Usage { .. }),
+            StorageRequest::Hello { .. }
+            | StorageRequest::CheckPool { .. }
+            | StorageRequest::Volume(VolumeOp::Usage { .. }),
         ) => Level::Debug,
         _ => Level::Info,
     }
@@ -98,6 +100,9 @@ fn describe_storage(request: &StorageRequest) -> String {
         StorageRequest::PutPool { pool, path } => {
             // The path is any text that berthd sent.
             format!("put-pool pool={} path={path:?}", pool.0)
+        }
+        StorageRequest::CheckPool { pool, path } => {
+            format!("check-pool pool={} path={path:?}", pool.0)
         }
         StorageRequest::DropPool { pool } => format!("drop-pool pool={}", pool.0),
         StorageRequest::Volume(op) => describe_volume(op),

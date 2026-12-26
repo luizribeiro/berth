@@ -75,6 +75,12 @@ pub enum StorageRequest {
         pool: PoolId,
         path: Option<String>,
     },
+    /// Refused for a path that [`Self::PutPool`] refuses. Makes nothing, so whoever may change what
+    /// is on the way there counts only for that one.
+    CheckPool {
+        pool: PoolId,
+        path: Option<String>,
+    },
     /// Refused unless the pool is empty.
     DropPool {
         pool: PoolId,

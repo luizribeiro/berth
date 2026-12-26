@@ -156,8 +156,8 @@ impl Storage {
                     let message = "a storage pool cannot move";
                     return Err(invalid("path", code::UNSUPPORTED, message));
                 }
-                None if !options.dry_run => self.make_pool(&name, &put.spec).await?,
-                _ => {}
+                None => self.make_pool(&name, &put.spec, options.dry_run).await?,
+                Some(_) => {}
             }
         }
 
@@ -191,10 +191,18 @@ impl Storage {
         Ok(Applied { changed, object })
     }
 
-    async fn make_pool(&self, name: &Name, spec: &StoragePoolSpec) -> Result<(), Problem> {
-        let request = StorageRequest::PutPool {
-            pool: PoolId(name.clone()),
-            path: spec.path.clone(),
+    async fn make_pool(
+        &self,
+        name: &Name,
+        spec: &StoragePoolSpec,
+        dry_run: bool,
+    ) -> Result<(), Problem> {
+        let pool = PoolId(name.clone());
+        let path = spec.path.clone();
+        let request = if dry_run {
+            StorageRequest::CheckPool { pool, path }
+        } else {
+            StorageRequest::PutPool { pool, path }
         };
         match self.deps.host.call(request.into()).await {
             Ok(_) => Ok(()),
