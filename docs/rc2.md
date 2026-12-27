@@ -13,6 +13,7 @@ The goal is a private dogfood build. Keep the RC1 wire and storage fixtures read
 | Storage | Linux storage and Mac filesystem | Pool facts, import/export, clone, growth, snapshots, conversion and verified restore | Linux file pools, overlays and reflinks |
 | Portability | Both teams | Same-node switch, recovery, then two-way fleet transfer with a single owner | Standalone disk interchange only |
 | Operations | Linux CLI and Mac packaging | CLI and API parity, NixOS, nix-darwin, upgrade and rollback | NixOS and a Mac plist probe |
+| [berthtop](#berthtop) | Linux dashboard team and ferrum collectors | Read-only mixed-fleet overview, measured usage and permission-gated process inspection in the installed client | Planned for RC2 |
 | Release | Linux integration and Mac tests | Independent reviews, RC1 compatibility, packages, negative tests, dogfood guide and lab checklist | Pending |
 
 Merge reviewed slices privately against the common Mac baseline. Record Mac test results in [the hardware log](experiments/macos-rc2.md). The Linux team maintains portable spec, schemas, placement, daemon dispatch, KVM and HVF lowering. The Mac team maintains the VZ backend, Darwin runtime, user supervision and Darwin packages. Cross-test each other's commits before including them in a candidate. Never publish or tag the candidate.
@@ -110,6 +111,35 @@ sleep experiment is `64219d5ce`. It is an integration build.
 | Power | See the [lifecycle evidence](vm-lifecycle.md). Public pause, daemon reattachment and resume kept the boot and RAM markers. Linux refused pause on a still-running RC1 proxy until a stop and start. | Repeat on the final packages and on ARM64 KVM. Keep durable checkpointing experimental. |
 | Deployment | Shared module settings, rendering and declared resources. Compared generated manifests. Tested a disposable user instance and evaluated Darwin jobs without activating them on the host. | An isolated Linux cold upgrade, restart and complete offline rollback passed on an interim build. Repeat with final packages. |
 | Compatibility | Retained the RC1 fixtures and introduced a separate RC2 set. Interim Linux builds passed 2,433 workspace tests and all 116 opt-in cases across reruns. | Rerun checks on the assembled tree. Verify package identity, install, guest operations, backup recovery and cleanup. |
+
+### berthtop
+
+Ship a read-only terminal dashboard alongside `berth`. The dashboard team
+owns the iocraft UI, shared telemetry contract, Linux measurements,
+guest process support and client packaging on `rc2/berthtop`. The ferrum
+team owns Darwin collectors and Apple Silicon validation against that
+contract. The integration team checks both packages and the combined
+fleet on the same revision.
+
+* Reuse the CLI's login, instance selection, context, routing and access
+  controls. Verify that a restricted account sees only the permitted
+  nodes, VMs and activity. Refresh permissions and discard revoked data.
+* Show health and recent activity across a mixed fleet. Label allocation
+  separately from measured CPU, memory and I/O. Show recent samples as
+  sparklines. Make partial coverage, unavailable counters and stale data
+  visible. Never substitute zero for an absent measurement. Clear rate
+  history on a restart, counter reset or identity change.
+* Support sorted and filtered guest process drill-down with an explicit
+  read privilege and a supporting guest agent. Do not grant or require
+  `vm.exec`. Bound sampling and omit arguments and environment variables.
+  Verify that neither `vm.read` nor `vm.exec` alone exposes process data
+  through this API, ordinary status or logs. Check disconnected guests,
+  older agents, a daemon reattaching to an older live proxy, PID reuse
+  and a new guest boot ID within the same VM incarnation.
+* Validate small SSH terminals, wide displays, resizing and clean exit.
+  Check the installed binary on Linux and macOS, including a mixed fleet
+  with a temporarily unreachable node. Keep older nodes usable when
+  telemetry is unavailable.
 
 ### Release sequence
 
