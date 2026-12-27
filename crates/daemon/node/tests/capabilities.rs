@@ -14,7 +14,7 @@ use berth_service::{
 };
 use berth_spec::VmPhase;
 use berth_types::{MiB, Millis, VmId};
-use berth_vmm_proto::{AgentEvent, VmmEvent};
+use berth_vmm_proto::{AgentEvent, Observed, RunState, VmmEvent};
 use serde_json::{Value, json};
 
 use common::{Node, Proxy, World, berthd, create, id};
@@ -241,6 +241,17 @@ async fn an_agent_can_be_asked_instead_of_a_power_button_while_it_is_there() {
     drop(proxy);
     agent_is(AgentState::Lost).await;
     let mut proxy = Proxy::with_caps(&world, vm, without).await;
+    let refused = node.try_power(vm, PowerVerb::Stop, false).await;
+    assert_eq!(refused.unwrap_err().code, ProblemCode::Unavailable);
+    let run = node
+        .settled(vm, VmPhase::Unknown)
+        .await
+        .status
+        .incarnation
+        .unwrap();
+    let observed = Observed::new(RunState::Running, run);
+    proxy.tell(VmmEvent::Observed(observed)).await;
+    node.settled(vm, VmPhase::Running).await;
     let refused = node.try_power(vm, PowerVerb::Stop, false).await;
     is_unsupported(&refused.unwrap_err(), "force it");
     proxy.tell(ready()).await;
