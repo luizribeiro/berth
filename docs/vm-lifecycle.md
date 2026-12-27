@@ -126,8 +126,10 @@ restored a paused Debian 13 VM with a writable QCOW2 root and persistent
 EFI on the same KVM host. The restored process kept its shell variable,
 boot ID and first disk marker. A cold boot after a second synchronized
 write and guest power cut recovered both markers with a fresh boot ID.
-The first run timed out waiting for an orderly shutdown from the boot
-hook. Neither result covers a production checkpoint or a networked VM.
+The first orderly shutdown attempt timed out. A second test that drained
+the serial console and allowed a longer wait verified guest-requested
+shutdown after restore and the next boot. These results cover an offline
+test VM on the same host.
 
 ### Apple Silicon experiments
 

@@ -14,7 +14,7 @@ use berth_service::{
 };
 use berth_spec::VmPhase;
 use berth_types::{MiB, Millis, VmId};
-use berth_vmm_proto::{AgentEvent, VmmEvent};
+use berth_vmm_proto::{AgentEvent, Observed, PauseReason, RunState, VmmEvent};
 use serde_json::{Value, json};
 
 use common::{Node, Proxy, World, berthd, create, id};
@@ -242,6 +242,17 @@ async fn an_agent_can_be_asked_instead_of_a_power_button_while_it_is_there() {
     agent_is(AgentState::Lost).await;
     let mut proxy = Proxy::with_caps(&world, vm, without).await;
     let refused = node.try_power(vm, PowerVerb::Stop, false).await;
+    assert_eq!(refused.unwrap_err().code, ProblemCode::Unavailable);
+    let run = node
+        .settled(vm, VmPhase::Unknown)
+        .await
+        .status
+        .incarnation
+        .unwrap();
+    let observed = Observed::new(RunState::Running, run);
+    proxy.tell(VmmEvent::Observed(observed)).await;
+    node.settled(vm, VmPhase::Running).await;
+    let refused = node.try_power(vm, PowerVerb::Stop, false).await;
     is_unsupported(&refused.unwrap_err(), "force it");
     proxy.tell(ready()).await;
     agent_is(AgentState::Ready).await;
@@ -274,17 +285,37 @@ async fn nothing_gives_way_to_a_request_that_is_refused() {
     let stop = stop.await.unwrap();
     let waits = async || {
         let steps = node.now(&stop).await.steps;
-        steps.last()?.gives_up_at.map(drop)
+        steps.last()?.gives_up_at
     };
-    node.eventually("the guest was asked", waits).await;
-
-    drop(proxy);
-    agent_is(AgentState::Lost).await;
-    let permit = node.on("vm.restart", vm).await;
+    let deadline = node.eventually("the guest was asked", waits).await;
     let sooner = PowerOptions {
         graceful: Some(Millis(10_000)),
         ..PowerOptions::default()
     };
+    proxy
+        .tell(VmmEvent::State(RunState::Paused {
+            reason: PauseReason::GuestSuspended,
+        }))
+        .await;
+    proxy
+        .tell(VmmEvent::Agent(AgentEvent::report(common::report(
+            "debian",
+        ))))
+        .await;
+    node.eventually("the proxy reported after suspend", async || {
+        node.vm(vm).await.status.agent.user
+    })
+    .await;
+    let refused = node.vms.power(&permit, PowerVerb::Stop, sooner).await;
+    assert_eq!(refused.unwrap_err().code, ProblemCode::Conflict);
+    assert_eq!(waits().await, Some(deadline));
+
+    drop(proxy);
+    agent_is(AgentState::Lost).await;
+    let refused = node.vms.power(&permit, PowerVerb::Stop, sooner).await;
+    assert_eq!(refused.unwrap_err().code, ProblemCode::Unavailable);
+    assert_eq!(waits().await, Some(deadline));
+    let permit = node.on("vm.restart", vm).await;
     let refused = node.vms.power(&permit, PowerVerb::Restart, sooner).await;
     assert_eq!(refused.unwrap_err().code, ProblemCode::Locked);
     assert_eq!(node.now(&stop).await.state, OpState::Running);

@@ -395,11 +395,15 @@ impl Node {
                     "cannot confirm whether the guest can shut down gracefully, wait for control to return or explicitly force a stop",
                 ));
             }
-            if link.is_some_and(|link| matches!(link.pause, Some((PauseReason::User, _)))) {
+            if let Some((reason, _)) = link.and_then(|link| link.pause.as_ref()) {
+                // An accepted power-button press may only wake a sleeping guest.
+                // The stop ladder cuts power when the shutdown deadline expires.
+                let why = pause::explain_pause(reason);
                 return Err(Problem::new(
                     berth_api::ProblemCode::Conflict,
-                    "a paused guest cannot shut down gracefully, use `berth vm resume` first or explicitly force a stop",
-                ));
+                    format!("{why}. A paused guest cannot shut down gracefully"),
+                )
+                .with_hint("Use `berth vm stop --force` only if a power cut is acceptable"));
             }
             if link.is_some_and(|link| link.agent.state == AgentState::Ready) {
                 return Ok(());

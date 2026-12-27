@@ -113,12 +113,20 @@ not demonstrate a graceful shutdown, automatic save on guest sleep or
 recovery from mismatched disk generations. The same restrictions on
 unencrypted temporary state apply.
 
-An earlier run on this host requested an orderly poweroff from the
-cloud-init hook after restore. QEMU still reported a running guest at
-the 15-second deadline. Test orderly shutdown separately with a fully
-booted guest before treating this as a managed lifecycle operation.
+Add `--orderly` to the Debian command to request guest shutdown from the
+cloud-init hook after restore and after the cold boot. The harness drains
+the serial console while it waits up to 150 seconds for each shutdown.
+The harness requires the QMP shutdown reason `guest-shutdown`. The
+overall limit for this variant is 650 seconds. A first attempt
+without draining the console timed out after 15 seconds. With both
+changes QEMU reported shutdown after 0.8 seconds. The original
+timeout's cause is unknown.
 
-On x86_64 KVM with QEMU 11.1.2 the second run passed. The restored
+On x86_64 KVM with QEMU 11.1.2 the power-cut run passed. The restored
 process reported all three original values. The cold boot reported a
 different boot ID and both file contents. This guest had two virtual
 CPUs, no network device and no nested workload.
+
+The final `--orderly` run on the same KVM host confirmed the QMP reason
+`guest-shutdown` after restore and again after a fresh boot. Each took
+0.8 seconds from the marker. The cold boot retained both disk writes.

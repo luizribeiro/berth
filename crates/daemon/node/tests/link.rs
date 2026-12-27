@@ -394,7 +394,8 @@ async fn a_user_cannot_turn_a_guest_suspend_or_fault_into_a_manual_pause() {
     for (reason, why) in [
         (PauseReason::GuestSuspended, "suspended"),
         (PauseReason::Watchdog, "watchdog"),
-        (PauseReason::NeedsReset, "resetting"),
+        (PauseReason::NeedsReset, "the VM failed"),
+        (PauseReason::Unknown, "cause of this pause"),
         (PauseReason::IoError("disk-data".parse().unwrap()), "disk"),
     ] {
         report_state(&mut proxy, run, RunState::Paused { reason }).await;
@@ -407,6 +408,26 @@ async fn a_user_cannot_turn_a_guest_suspend_or_fault_into_a_manual_pause() {
                 .then_some(())
         })
         .await;
+        for verb in [PowerVerb::Stop, PowerVerb::Restart] {
+            let permit = node.on(verb.op(), vm).await;
+            let problem = node
+                .vms
+                .power(&permit, verb, PowerOptions::default())
+                .await
+                .unwrap_err();
+            assert_eq!(problem.code, ProblemCode::Conflict);
+            assert!(problem.detail.contains(why), "{problem}");
+            assert!(!problem.detail.contains("resume"), "{problem}");
+            assert!(problem.hint.unwrap().contains("stop --force"));
+        }
+        let delete = node.on("vm.delete", vm).await;
+        let problem = node
+            .vms
+            .delete(&delete, berth_service::DeleteOptions::default())
+            .await
+            .unwrap_err();
+        assert_eq!(problem.code, ProblemCode::Conflict);
+        assert!(problem.detail.contains(why), "{problem}");
         for (op, paused) in [("vm.pause", true), ("vm.resume", false)] {
             let permit = node.on(op, vm).await;
             let problem = node.vms.set_paused(&permit, paused).await.unwrap_err();
@@ -428,8 +449,24 @@ async fn control_loss_invalidates_a_user_pause_until_the_same_run_is_observed() 
     let run = node.vm(vm).await.status.incarnation.unwrap();
     report_state(&mut proxy, run, user_paused()).await;
     node.settled(vm, VmPhase::Paused).await;
-    proxy.tell(VmmEvent::State(RunState::Unknown)).await;
-    node.settled(vm, VmPhase::Unknown).await;
+    for event in [
+        VmmEvent::State(RunState::Unknown),
+        VmmEvent::Observed(Observed::new(RunState::Unknown, run)),
+    ] {
+        proxy.tell(event).await;
+        node.settled(vm, VmPhase::Unknown).await;
+        for verb in [PowerVerb::Stop, PowerVerb::Restart] {
+            let permit = node.on(verb.op(), vm).await;
+            let problem = node
+                .vms
+                .power(&permit, verb, PowerOptions::default())
+                .await
+                .unwrap_err();
+            assert_eq!(problem.code, ProblemCode::Unavailable);
+        }
+        report_state(&mut proxy, run, RunState::Running).await;
+        node.settled(vm, VmPhase::Running).await;
+    }
     report_state(&mut proxy, run, user_paused()).await;
     node.settled(vm, VmPhase::Paused).await;
     proxy

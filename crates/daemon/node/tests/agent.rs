@@ -142,8 +142,8 @@ async fn an_agent_that_answered_once_is_expected_again() {
     let world = World::new();
     let node = world.boot().await;
     let (vm, proxy) = with_own_agent(&world, &node).await;
-    drop(proxy);
     node.power(vm, PowerVerb::Stop).await;
+    drop(proxy);
     let copy = node.a_clone("copy");
     let permit = node.on_credentials("vm.clone", vm).await;
     let copy = node.copy(&permit, vm, copy).await.unwrap();
