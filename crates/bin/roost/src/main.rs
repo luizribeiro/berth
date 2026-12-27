@@ -24,7 +24,7 @@ mod terminal;
 mod vm;
 mod volume;
 
-use std::{ffi::OsString, process::ExitCode, str::FromStr, time::Duration};
+use std::{ffi::OsString, process::ExitCode, time::Duration};
 
 use anyhow::Context as _;
 use clap::{
@@ -32,13 +32,11 @@ use clap::{
 };
 use clap_complete::Shell;
 use roost_auth::NodeRef;
+use roost_client::{CONTEXT_VAR, INSTANCE_VAR, Selector};
 use roost_types::{InstanceName, Name};
 
 use app::App;
 use output::Format;
-
-const CONTEXT_VAR: &str = "ROOST_CONTEXT";
-const INSTANCE_VAR: &str = "ROOST_INSTANCE";
 
 #[derive(Parser)]
 #[command(
@@ -167,45 +165,16 @@ impl Cli {
             let message = "--context and --instance name two places; give only one of them";
             return Err(command.error(ErrorKind::ArgumentConflict, message));
         }
-        let context = global.context_arg.take();
-        let instance = global.instance_arg.take();
-        if !global.is_instance_typed
-            && let Some(value) = context.filter(|value| context_typed || !value.is_empty())
-        {
-            let source = if context_typed {
-                "--context"
-            } else {
-                CONTEXT_VAR
-            };
-            global.context = Some(parse_place(&mut command, value, source)?);
-        } else if let Some(value) =
-            instance.filter(|value| global.is_instance_typed || !value.is_empty())
-        {
-            let source = if global.is_instance_typed {
-                "--instance"
-            } else {
-                INSTANCE_VAR
-            };
-            global.instance = Some(parse_place(&mut command, value, source)?);
-        }
+        let selector = match (global.context_arg.take(), global.instance_arg.take()) {
+            (Some(value), _) if context_typed => Selector::Context(value),
+            (_, Some(value)) if global.is_instance_typed => Selector::Instance(value),
+            (context, instance) => Selector::Environment { context, instance },
+        };
+        (global.context, global.instance) = selector
+            .resolve()
+            .map_err(|message| command.error(ErrorKind::ValueValidation, message))?;
         Ok(cli)
     }
-}
-
-fn parse_place<T: FromStr>(
-    command: &mut clap::Command,
-    value: OsString,
-    source: &str,
-) -> Result<T, clap::Error>
-where
-    T::Err: std::fmt::Display,
-{
-    let value = value
-        .into_string()
-        .map_err(|_| command.error(ErrorKind::ValueValidation, format!("{source} is not UTF-8")))?;
-    value
-        .parse()
-        .map_err(|error| command.error(ErrorKind::ValueValidation, format!("{source}: {error}")))
 }
 
 fn main() -> ExitCode {

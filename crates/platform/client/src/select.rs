@@ -1,6 +1,9 @@
-use std::path::{Path, PathBuf};
+use std::{
+    ffi::OsString,
+    path::{Path, PathBuf},
+};
 
-use roost_types::{InstanceName, Name};
+use roost_types::{InstanceName, Name, ParseError};
 
 use crate::{ClientError, ContextStore};
 
@@ -9,6 +12,45 @@ use crate::{ClientError, ContextStore};
 pub const GUEST_SOCKET: &str = "/run/roost-guest/api.sock";
 /// The daemon that runs as a system service.
 pub const SYSTEM_SOCKET: &str = "/run/roost/api.sock";
+pub const CONTEXT_VAR: &str = "ROOST_CONTEXT";
+pub const INSTANCE_VAR: &str = "ROOST_INSTANCE";
+
+/// An ignored environment value may be invalid, even as UTF-8.
+pub enum Selector {
+    Context(OsString),
+    Instance(OsString),
+    Environment {
+        context: Option<OsString>,
+        instance: Option<OsString>,
+    },
+}
+
+impl Selector {
+    pub fn resolve(self) -> Result<(Option<Name>, Option<InstanceName>), String> {
+        fn parse<T: TryFrom<String, Error = ParseError>>(
+            value: OsString,
+            source: &str,
+        ) -> Result<T, String> {
+            let value = value
+                .into_string()
+                .map_err(|_| format!("{source} is not UTF-8"))?;
+            T::try_from(value).map_err(|error| format!("{source}: {error}"))
+        }
+        match self {
+            Self::Context(value) => Ok((Some(parse(value, "--context")?), None)),
+            Self::Instance(value) => Ok((None, Some(parse(value, "--instance")?))),
+            Self::Environment {
+                context: Some(value),
+                ..
+            } if !value.is_empty() => Ok((Some(parse(value, CONTEXT_VAR)?), None)),
+            Self::Environment {
+                instance: Some(value),
+                ..
+            } if !value.is_empty() => Ok((None, Some(parse(value, INSTANCE_VAR)?))),
+            Self::Environment { .. } => Ok((None, None)),
+        }
+    }
+}
 
 /// Everything the choice depends on, so it can be tested without an environment.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -91,6 +133,33 @@ pub fn select(input: &SelectionInput) -> Result<Selection, ClientError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_winning_name_is_validated_and_only_variables_may_be_empty() {
+        let env = |context: &str, instance: &str| {
+            Selector::Environment {
+                context: Some(context.into()),
+                instance: Some(instance.into()),
+            }
+            .resolve()
+        };
+        assert_eq!(
+            env("home", "invalid!").unwrap(),
+            (Some("home".parse().unwrap()), None)
+        );
+        assert_eq!(
+            env("", "dev").unwrap(),
+            (None, Some("dev".parse().unwrap()))
+        );
+        assert_eq!(env("", "").unwrap(), (None, None));
+        assert!(env("invalid!", "dev").unwrap_err().starts_with(CONTEXT_VAR));
+        assert!(
+            Selector::Instance(OsString::new())
+                .resolve()
+                .unwrap_err()
+                .starts_with("--instance")
+        );
+    }
 
     #[test]
     fn each_choice_yields_to_the_ones_before_it() {

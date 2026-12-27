@@ -10,7 +10,9 @@ mod ui;
 use anyhow::Context as _;
 use clap::Parser;
 use iocraft::prelude::*;
-use roost_client::{Client, ContextStore, Selection, SelectionInput, select};
+use roost_client::{
+    CONTEXT_VAR, Client, ContextStore, INSTANCE_VAR, Selection, SelectionInput, Selector, select,
+};
 use roost_types::{InstanceName, Name};
 use std::{
     io::{IsTerminal, stdout},
@@ -67,22 +69,12 @@ impl Args {
         if self.context.is_some() || self.instance.is_some() {
             return Ok((self.context.clone(), self.instance.clone()));
         }
-        let value = |key| {
-            env(key)
-                .filter(|s| !s.is_empty())
-                .map(|s| {
-                    s.into_string()
-                        .map_err(|_| anyhow::anyhow!("{key} is not UTF-8"))
-                })
-                .transpose()
-        };
-        if let Some(name) = value("ROOST_CONTEXT")? {
-            return Ok((Some(name.parse()?), None));
+        Selector::Environment {
+            context: env(CONTEXT_VAR),
+            instance: env(INSTANCE_VAR),
         }
-        Ok((
-            None,
-            value("ROOST_INSTANCE")?.map(|s| s.parse()).transpose()?,
-        ))
+        .resolve()
+        .map_err(anyhow::Error::msg)
     }
 
     async fn connect(&self) -> anyhow::Result<(String, Client)> {

@@ -25,6 +25,9 @@ pub use patience::{PATIENCE, patience};
 pub use place::verify_record;
 pub use roost_transport::{ApiStream, StreamError, StreamReceiver, StreamSender};
 pub use route::{node_address, verify_roster};
-pub use select::{GUEST_SOCKET, SYSTEM_SOCKET, Selection, SelectionInput, select};
+pub use select::{
+    CONTEXT_VAR, GUEST_SOCKET, INSTANCE_VAR, SYSTEM_SOCKET, Selection, SelectionInput, Selector,
+    select,
+};
 pub use sign::{ProofScope, RequestSigner};
 pub use upload::Upload;
