@@ -49,8 +49,11 @@ def without_worker(env, root, missing):
     return NODE
 
 
-def test(root, image, backend, missing):
+def test(root, image, backend, missing, busybox=None, sha256=None):
     env = environment(root)
+    if busybox:
+        installer = runpy.run_path(str(Path(__file__).with_name("test-macos-install")))
+        installer["prepare"](env, image, busybox, sha256)
     daemon = without_worker(env, root, missing) if missing else NODE
     state = state_dir(env)
     state.mkdir(parents=True)
@@ -96,8 +99,12 @@ def test(root, image, backend, missing):
                 and not status.get("lock") and not status.get("nics")
                 and not status.get("pendingRestart"), status)
         # The proxy can still be sending its first observation after launchd accepts the job.
-        if starting and status["phase"] in ("starting", "unknown") and status["desiredPower"] == "running":
-            return None
+        if starting:
+            require(status["desiredPower"] == "running", status)
+            if status["phase"] in ("starting", "unknown"):
+                return None
+            if status["phase"] == "running" and not status["incarnation"]:
+                return None
         require(status["phase"] == phase, status)
         return status["disks"][0]["serial"], status["incarnation"], status["lastStop"]
 
@@ -151,8 +158,19 @@ def test(root, image, backend, missing):
             require(check(direct) == before and not backups(direct) and not any(vault.iterdir()),
                     "direct refusal touched the guest or vault")
             delete(direct)
-        source = create("arm")
+        def refused_attached(uid):
+            before = check(uid)
+            refused("macOS backup requires VM-owned raw disks", "backup", uid, "--same-disk")
+            require(check(uid) == before and not backups(uid) and not any(vault.iterdir()),
+                    "attached volume refusal touched guest or vault")
+
+        if busybox:
+            source, installed = installer["install"](env, "arm", backend, attached=refused_attached)
+        else:
+            source = create("arm")
         serial, active, last = check(source)
+        if busybox:
+            require(serial == installed, "installed disk changed before first boot")
         require(not active and not last, "source already ran")
         take = ["backup", source, "--to", "proof", "--same-disk"]
         if missing:
@@ -163,7 +181,8 @@ def test(root, image, backend, missing):
             delete(source)
             print(f"Missing {missing} archive helper left the VM unchanged", flush=True)
             return
-        seed_efi(state, source, image)
+        if not busybox:
+            seed_efi(state, source, image)
         marker = secrets.token_hex(16)
         identity = boot(source, serial, False)
         original = storage_of(source)
@@ -230,8 +249,16 @@ if __name__ == "__main__":
     parser.add_argument("image", type=Path, help="97 MiB macos/efi-disk using macos/initrd")
     parser.add_argument("--backend", choices=["vz", "qemu"], default="vz")
     parser.add_argument("--missing-worker", action="store_true", help="omit each archive helper in turn")
+    parser.add_argument("--install-with", type=Path, metavar="BUSYBOX",
+                        help="install via a direct VZ guest using trusted static ARM64 BusyBox")
+    parser.add_argument("--sha256", help="expected SHA-256 of the trusted EFI fixture")
     args = parser.parse_args()
+    if bool(args.install_with) != bool(args.sha256) or (args.install_with and args.missing_worker):
+        parser.error("use --install-with and --sha256 together, separately from --missing-worker")
+    if args.install_with:
+        with owned_file(args.image) as fd:
+            require(os.fstat(fd).st_size == 97 << 20, "expected the 97 MiB interactive EFI fixture")
     os.umask(0o077)
     for worker in (["proxy", "daemon"] if args.missing_worker else [None]):
         with tempfile.TemporaryDirectory(dir="/tmp") as scratch:
-            test(Path(scratch), args.image, args.backend, worker)
+            test(Path(scratch), args.image, args.backend, worker, args.install_with, args.sha256)
