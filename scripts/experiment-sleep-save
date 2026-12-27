@@ -74,6 +74,7 @@ class Guest:
         self.tty = tty
         self.serial = b""
         self.events = set()
+        self.shutdown_reason = None
         require("QMP" in self.reply(), "missing QMP greeting")
         self.call("qmp_capabilities")
 
@@ -85,6 +86,8 @@ class Guest:
             if "event" not in answer:
                 return answer
             self.events.add(answer["event"])
+            if answer["event"] == "SHUTDOWN":
+                self.shutdown_reason = answer.get("data", {}).get("reason")
             if answer["event"] in ("SUSPEND", "STOP", "RESUME", "WAKEUP"):
                 print(f"QMP {answer['event']}", flush=True)
 
@@ -195,6 +198,31 @@ def digest(path):
         return hashlib.file_digest(file, "sha256").hexdigest()
 
 
+def finish(vm, orderly):
+    if not orderly:
+        vm.call("stop")
+        vm.wait("paused")
+        return
+
+    # A full serial socket can block the guest before it reaches poweroff.
+    start = time.monotonic()
+    vm.tty.settimeout(0.25)
+    while time.monotonic() - start < 150:
+        if vm.call("query-status")["status"] == "shutdown":
+            require(
+                vm.shutdown_reason == "guest-shutdown",
+                f"unexpected shutdown cause: {vm.shutdown_reason}",
+            )
+            print(f"Guest shut down in {time.monotonic() - start:.1f}s", flush=True)
+            return
+        try:
+            data = vm.tty.recv(4096)
+        except TimeoutError:
+            continue
+        require(data, "serial connection lost before guest shutdown")
+    raise TimeoutError("guest did not shut down after writing the disk marker")
+
+
 def debian(work, args, options):
     # Only the pinned, self-contained fixture may be attached. A QCOW2 header can name other files.
     disk = work / "root.qcow2"
@@ -205,7 +233,8 @@ def debian(work, args, options):
     )
     (work / "meta-data").write_text("instance-id: berth-restore-test\n")
     (work / "network-config").write_text("version: 2\nethernets: {}\n")
-    (work / "user-data").write_text("""#cloud-boothook
+    (work / "user-data").write_text(
+        """#cloud-boothook
 #!/bin/sh
 set -eu
 exec </dev/ttyS0 >/dev/ttyS0 2>&1
@@ -223,8 +252,9 @@ else
     sync
     echo "RESTORED $(cat /proc/sys/kernel/random/boot_id) $memory $(cat /root/before) $(cat /root/after)"
 fi
-read -r unused
-""")
+"""
+        + ("systemctl poweroff --no-block\n" if options.orderly else "read -r unused\n")
+    )
     subprocess.run(
         [
             options.xorriso,
@@ -244,6 +274,8 @@ read -r unused
         check=True,
         cwd=work,
     )
+    if options.orderly:
+        args.append("-no-shutdown")
     args += [
         "-global",
         "ICH9-LPC.disable_s3=1",
@@ -276,13 +308,11 @@ read -r unused
         dest.call("cont")
         dest.tty.sendall(b"verify\n")
         after = dest.expect(b" ".join([b"RESTORED", boot, memory, before, uuid]))[1]
-        dest.call("stop")
-        dest.wait("paused")
+        finish(dest, options.orderly)
     with machine(work, args) as cold:
         fresh = cold.expect(b" ".join([b"COLD", uuid, before, after]), 150)[1]
         require(fresh != boot, "expected a different boot ID")
-        cold.call("stop")
-        cold.wait("paused")
+        finish(cold, options.orderly)
     print("PASS Debian resumed the same process and retained both writes on cold boot")
 
 
@@ -313,7 +343,12 @@ def main():
     parser.add_argument(
         "--xorriso", default="xorriso", help="absolute path to xorriso for --debian"
     )
+    parser.add_argument(
+        "--orderly", action="store_true", help="request guest shutdown after each Debian write test"
+    )
     options = parser.parse_args()
+    if options.orderly and not options.debian:
+        parser.error("--orderly requires --debian")
     require(
         platform.system() == "Linux" and platform.machine() == "x86_64", "requires Linux x86_64"
     )
@@ -325,7 +360,8 @@ def main():
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGALRM):
         signal.signal(sig, interrupted)
-    signal.alarm(400 if options.debian else 120)
+    timeout = 650 if options.orderly else 400
+    signal.alarm(timeout if options.debian else 120)
     with options.bundle.open("rb") as file:
         bundle = tomllib.load(file)
     for key in ("qemu", "ovmf-code", "ovmf-vars"):
