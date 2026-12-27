@@ -25,7 +25,7 @@ impl Lab {
         Self::with_bundle(name, berth_e2e::bundle().canonicalize().unwrap())
     }
 
-    fn with_bundle(name: &str, bundle: PathBuf) -> Self {
+    pub(super) fn with_bundle(name: &str, bundle: PathBuf) -> Self {
         assert!(
             !name.is_empty()
                 && name

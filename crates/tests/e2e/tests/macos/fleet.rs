@@ -148,8 +148,36 @@ impl Drop for Foreground {
             let _ = self.child.kill();
             let _ = self.child.wait();
         }
-        self.lab.cleanup(false);
     }
+}
+
+#[test]
+fn foreground_cleanup_preserves_the_original_failure() {
+    let lab = Lab::with_bundle("test", "/unused".into());
+    let home = lab.home.clone();
+    let invalid = lab.state.join("vm/invalid/runner.plist");
+    fs::create_dir_all(invalid.parent().unwrap()).unwrap();
+    fs::write(&invalid, "invalid").unwrap();
+    let mut child = lab
+        .command(std::env::current_exe().unwrap())
+        .arg("--list")
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    assert!(child.wait().unwrap().success());
+    let failure = std::panic::catch_unwind(move || {
+        let _node = Foreground { lab, child };
+        std::panic::resume_unwind(Box::new("fleet assertion"));
+    });
+    let retained = invalid.is_file();
+    if retained {
+        fs::remove_dir_all(home).unwrap();
+    }
+    assert!(retained);
+    assert_eq!(
+        *failure.unwrap_err().downcast::<&str>().unwrap(),
+        "fleet assertion"
+    );
 }
 
 fn signed_lifecycle(fleet: &Fleet<'_>, node_id: &Value) {
