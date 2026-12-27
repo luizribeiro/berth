@@ -33,7 +33,7 @@ use tokio::{
 use crate::{
     Node,
     definition::metadata,
-    records::{VmRow, grown},
+    records::{Definition, VmRow, grown},
 };
 
 /// For a proxy to answer at all. One that runs does so at once.
@@ -326,7 +326,12 @@ impl Node {
 
     /// Whether a VM that runs can do something. Its own VMM counts, which may be older than the one
     /// that this node would start now.
-    pub fn check_cap(&self, unit: &UnitState, cap: Cap) -> Result<(), Problem> {
+    pub fn check_cap(
+        &self,
+        unit: &UnitState,
+        definition: &Definition,
+        cap: Cap,
+    ) -> Result<(), Problem> {
         let state = self.state();
         let link = state.links.get(&unit.vm).filter(|link| link.is_of(unit));
         let client = link.map(|link| link.client.borrow());
@@ -334,19 +339,24 @@ impl Node {
         let has = match hello {
             Some(hello) if hello.caps.contains(&cap) => Ok(()),
             Some(hello) => Err(cap.lack_on(&hello.backend, &hello.caps, None)),
-            None => self.platform.offer.has(cap),
+            None => self.platform.offer_for(definition)?.has(cap),
         };
         has.map_err(|why| Problem::unsupported(vec![FieldError::unsupported("", why)]))
     }
 
     /// Whether somebody can ask the guest to shut down. If not, a stop would cut it off after the
     /// caller was told that it is a graceful one.
-    pub fn check_graceful(&self, unit: &UnitState, graceful: Millis) -> Result<(), Problem> {
+    pub fn check_graceful(
+        &self,
+        unit: &UnitState,
+        definition: &Definition,
+        graceful: Millis,
+    ) -> Result<(), Problem> {
         let hears = |link: &Link| link.is_of(unit) && link.agent.state == AgentState::Ready;
         if graceful == Millis(0) || self.state().links.get(&unit.vm).is_some_and(hears) {
             return Ok(());
         }
-        self.check_cap(unit, Cap::AcpiShutdown)
+        self.check_cap(unit, definition, Cap::AcpiShutdown)
     }
 
     /// What only the VMM and the guest's agent know.
@@ -362,7 +372,7 @@ impl Node {
             return (AgentStatus::default(), Vec::new(), Vec::new());
         };
         // The fake backend starts no proxy that could answer.
-        let never_came = link.client.borrow().is_none() && self.deps.backend != Backend::Fake;
+        let never_came = link.client.borrow().is_none() && self.deps.backends != [Backend::Fake];
         let is_silent = link.lost || link.is_foreign || never_came;
         let now = self.deps.clock.now();
         let silent = (is_silent && now > link.since.after(SILENCE)).then(|| Condition {
@@ -495,7 +505,11 @@ impl Node {
             let disk = running.spec.disks.get(name);
             disk.is_some_and(|disk| !disk.read_only)
         });
-        if wanted.is_empty() || self.check_cap(unit, Cap::DiskGrow).is_err() {
+        if wanted.is_empty()
+            || self
+                .check_cap(unit, &row.definition, Cap::DiskGrow)
+                .is_err()
+        {
             return Ok(());
         }
         let Some((_, client)) = self.client_if(unit, |_| true) else {

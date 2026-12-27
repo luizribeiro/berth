@@ -2,7 +2,7 @@ use berth_api::{
     ListQuery, NoBody, NoPath, PoolPath, ProjectQuery, PutRequest, StoragePool, StoragePoolSpec,
     StoragePoolStatus, ops,
 };
-use berth_types::Name;
+use berth_types::{Name, StorageCapability};
 
 use crate::{
     app::App,
@@ -25,6 +25,8 @@ const POOLS: Pools = Kind {
 pub enum Command {
     /// List the storage pools of a node.
     List,
+    /// Compare what the storage pools on this node can do.
+    Capabilities,
     /// Show one storage pool.
     Show { pool: Name },
     /// Create or change a storage pool.
@@ -46,6 +48,37 @@ pub enum Command {
     },
 }
 
+struct Capability([String; 4]);
+
+impl Row for Capability {
+    const HEADER: &'static [&'static str] = &["POOL", "CAPABILITY", "AVAILABLE", "WHY NOT"];
+
+    fn cells(&self) -> Vec<String> {
+        self.0.to_vec()
+    }
+}
+
+fn capabilities(pool: &StoragePool) -> impl Iterator<Item = Capability> {
+    let status = &pool.status;
+    StorageCapability::ALL.iter().map(move |cap| {
+        let problem = status
+            .problem
+            .as_ref()
+            .or_else(|| status.lacking.get(cap.key()));
+        let (available, why) = match problem {
+            Some(why) => ("no", why.as_str()),
+            None if status.capabilities.contains(cap) => ("yes", ""),
+            None => ("unknown", "the node did not report this capability"),
+        };
+        Capability([
+            pool.metadata.name.to_string(),
+            cap.to_string(),
+            available.to_owned(),
+            why.to_owned(),
+        ])
+    })
+}
+
 impl Row for StoragePool {
     const HEADER: &'static [&'static str] = &["NAME", "FREE", "USED", "TOTAL", "PATH", "NODE"];
 
@@ -65,10 +98,19 @@ impl Row for StoragePool {
 
 pub async fn run(app: &App, command: Command) -> anyhow::Result<()> {
     match command {
-        Command::List => {
+        Command::List | Command::Capabilities => {
             let client = app.client().await?;
             let pools = client.call(&POOLS.list, NoPath {}, ListQuery::default(), NoBody);
             let pools = pools.await?;
+            if matches!(command, Command::Capabilities) && !app.is_json() {
+                output::unreachable(&pools.unreachable);
+                let rows = pools
+                    .items
+                    .iter()
+                    .flat_map(capabilities)
+                    .collect::<Vec<_>>();
+                return output::rows(&rows);
+            }
             output::list(&pools, app.format())?;
             for pool in &pools.items {
                 if let Some(problem) = &pool.status.problem {
@@ -98,5 +140,35 @@ pub async fn run(app: &App, command: Command) -> anyhow::Result<()> {
         Command::Delete { pool, options } => {
             POOLS.delete(app, PoolPath { pool }, None, &options).await
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_missing_capability_is_distinct_from_an_unreported_one() {
+        let mut pool: StoragePool = serde_json::from_value(serde_json::json!({
+            "kind": "storagePool",
+            "metadata": {
+                "id": "test", "name": "test", "generation": 1, "labels": {},
+                "resourceVersion": "1", "createdAt": 0
+            },
+            "spec": {},
+            "status": {
+                "node": berth_types::NodeId::new([1;16]),
+                "total": 10, "used": 3, "free": 7,
+                "capabilities": ["storage.raw"],
+                "lacking": {"storage.overlay": "missing inspector"}
+            }
+        }))
+        .unwrap();
+        let find = |key: &str| capabilities(&pool).find(|row| row.0[1] == key).unwrap();
+        assert_eq!(find("storage.raw").0[2], "yes");
+        assert_eq!(find("storage.overlay").0[2..], ["no", "missing inspector"]);
+        assert_eq!(find("storage.copy").0[2], "unknown");
+        pool.status.problem = Some("disk offline".into());
+        assert!(capabilities(&pool).all(|row| row.0[2..] == ["no", "disk offline"]));
     }
 }

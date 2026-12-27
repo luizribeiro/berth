@@ -40,15 +40,15 @@
       only = pkgs.callPackage ./bundle/only.nix { };
       qemu = pkgs.callPackage ./bundle/qemu.nix { };
       emulator = qemu.override { tcg = true; };
-      # The directory that they come from has everything twice. For aarch64 the usual files are filled up
-      # with zeros to the 64 MiB each that QEMU wants, which is left to whoever starts a guest there: no
-      # backend does yet.
+      # One copy of each flash bank suffices, with the full 64 MiB required by ARM virt.
       firmware =
-        part: x86_64: aarch64:
-        let
-          file = if pkgs.stdenv.hostPlatform.isAarch64 then "${pkgs.OVMF.fd}/FV/${aarch64}" else x86_64;
-        in
-        pkgs.runCommand "ovmf-${part}.fd" { } "cp ${file} $out";
+        part: file:
+        pkgs.runCommand "ovmf-${part}.fd" { } (
+          lib.optionalString pkgs.stdenv.hostPlatform.isAarch64 ''
+            test "$(stat -c %s ${file})" = 67108864
+          ''
+          + "cp ${file} $out"
+        );
     in
     {
       packages = lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
@@ -76,8 +76,8 @@
               "udevadm"
             ]
           );
-          ovmf-code = firmware "code" pkgs.OVMF.firmware "QEMU_EFI.fd";
-          ovmf-vars = firmware "vars" pkgs.OVMF.variables "QEMU_VARS.fd";
+          ovmf-code = firmware "code" pkgs.OVMF.firmware;
+          ovmf-vars = firmware "vars" pkgs.OVMF.variables;
           guest-agent = config.packages.guest-agent-setup;
         };
       };

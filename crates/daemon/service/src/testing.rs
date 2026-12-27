@@ -632,6 +632,7 @@ impl PlacementService for TestPlacement {
         let (fitting, others): (Vec<_>, Vec<_>) =
             (roster.nodes()).partition(|node| reasons(node).is_empty());
         let fits = |node: &NodeRecord| ScoredNode {
+            backend: None,
             node: node.id,
             name: node.name.clone(),
             total: 0,

@@ -5,7 +5,7 @@ use berth_api::{
 };
 use berth_service::projects::{ProjectsAfterJoin, close_project};
 use berth_store::{Expect, Record, Tx};
-use berth_types::{GiB, VolumeId, VolumeRef};
+use berth_types::{GiB, StorageCapability, VolumeId, VolumeRef};
 
 use super::*;
 
@@ -380,6 +380,11 @@ async fn the_default_pool_is_always_there() {
     assert_eq!(pools.len(), 1);
     assert_eq!(pools[0].metadata.name, Name::default_storage());
     assert!(pools[0].status.free > 0);
+    assert_eq!(
+        pools[0].status.capabilities,
+        StorageCapability::ALL.iter().copied().collect()
+    );
+    assert!(pools[0].status.lacking.is_empty());
     let kept = node.delete_pool("default").await.unwrap_err();
     assert_eq!(kept.code, ProblemCode::Conflict);
     let moved = node.put_pool("default", Some("/srv/x")).await.unwrap_err();
@@ -410,6 +415,41 @@ async fn the_default_pool_is_always_there() {
 }
 
 #[tokio::test]
+async fn no_inspector_leaves_raw_volumes_usable() {
+    use crate::inspect::Inspector;
+
+    struct Missing;
+
+    #[async_trait]
+    impl Inspector for Missing {
+        fn check_available(&self) -> Result<(), Problem> {
+            Err(Problem::not_implemented("image inspection"))
+        }
+
+        async fn inspect(
+            &self,
+            _: std::fs::File,
+            _: berth_types::ImageFormat,
+        ) -> Result<u64, Problem> {
+            unreachable!()
+        }
+    }
+
+    let mut node = Fixture::new().await;
+    Arc::get_mut(&mut node.service.0).unwrap().inspector = Box::new(Missing);
+    let pool = node
+        .service
+        .pool(&node.pool_permit("storage.get", "default"))
+        .await
+        .unwrap();
+    let status = pool.status;
+    assert!(status.capabilities.contains(&StorageCapability::Raw));
+    assert!(!status.capabilities.contains(&StorageCapability::ImportRaw));
+    assert!(status.lacking["storage.import-qcow2"].contains("image inspection"));
+    node.put_volume("blank", 1).await.unwrap();
+}
+
+#[tokio::test]
 async fn a_pool_on_a_broken_disk_says_so_and_hides_no_other() {
     let node = Fixture::new().await;
     node.put_pool("attic", None).await.unwrap();
@@ -420,6 +460,10 @@ async fn a_pool_on_a_broken_disk_says_so_and_hides_no_other() {
     let pools = node.service.pools(&user(0)).await.unwrap();
     let problems = pools.iter().map(|pool| {
         let problem = pool.status.problem.as_deref().unwrap_or_default();
+        assert_eq!(
+            pool.status.capabilities.is_empty(),
+            pool.status.problem.is_some()
+        );
         (pool.metadata.name.as_str(), problem.contains("attic"))
     });
     let problems: BTreeMap<_, _> = problems.collect();
@@ -440,7 +484,7 @@ async fn a_pool_is_deleted_only_when_it_is_empty() {
         put.await
     };
     assert_eq!(trial(Some("/srv/berth")).await.unwrap_err(), outside);
-    trial(None).await.unwrap();
+    assert!(trial(None).await.unwrap().status.capabilities.is_empty());
     assert_eq!(node.service.pools(&user(0)).await.unwrap().len(), 1);
     node.put_pool("fast", None).await.unwrap();
 

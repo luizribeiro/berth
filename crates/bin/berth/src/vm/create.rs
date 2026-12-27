@@ -138,11 +138,11 @@ pub async fn created_vm(
     super::print(app, &super::get(client, path, None).await?)
 }
 
-struct Offer([String; 8]);
+struct Offer([String; 9]);
 
 impl Row for Offer {
     const HEADER: &'static [&'static str] = &[
-        "NODE", "SCORE", "HEADROOM", "CACHED", "NEAR", "HISTORY", "WISHES", "WHY NOT",
+        "NODE", "BACKEND", "SCORE", "HEADROOM", "CACHED", "NEAR", "HISTORY", "WISHES", "WHY NOT",
     ];
 
     fn cells(&self) -> Vec<String> {
@@ -165,6 +165,9 @@ fn offers(plan: &PlanReply) -> Vec<Offer> {
         let name = node.name.to_string();
         Offer([
             name,
+            node.backend
+                .as_ref()
+                .map_or_else(|| "-".into(), ToString::to_string),
             total,
             headroom,
             cached,
@@ -178,6 +181,7 @@ fn offers(plan: &PlanReply) -> Vec<Offer> {
         let empty = String::new;
         Offer([
             node.name.to_string(),
+            "-".into(),
             "-".into(),
             empty(),
             empty(),
@@ -248,6 +252,7 @@ mod tests {
         let plan = PlanReply {
             decision: Decision {
                 chosen: vec![ScoredNode {
+                    backend: Some("vz".parse().unwrap()),
                     node,
                     name: "attic".parse().unwrap(),
                     total: 900,
@@ -271,9 +276,9 @@ mod tests {
         assert_eq!(
             table.lines().collect::<Vec<_>>(),
             [
-                "NODE    SCORE  HEADROOM  CACHED  NEAR  HISTORY  WISHES  WHY NOT",
-                "attic   900    800       1000    0     1000     500",
-                "cellar  -                                               needs 2 GiB more; wrong pool",
+                "NODE    BACKEND  SCORE  HEADROOM  CACHED  NEAR  HISTORY  WISHES  WHY NOT",
+                "attic   vz       900    800       1000    0     1000     500",
+                "cellar  -        -                                               needs 2 GiB more; wrong pool",
             ]
         );
     }

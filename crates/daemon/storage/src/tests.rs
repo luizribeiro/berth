@@ -378,7 +378,7 @@ fn service(
             transport_key: [0; 32],
         },
         config: Arc::new(NodeConfig::default()),
-        backend: Backend::Fake,
+        backends: vec![Backend::Fake],
         late: Late::default(),
     };
     let world = Box::new(world.clone());

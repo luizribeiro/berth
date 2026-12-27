@@ -93,6 +93,7 @@ fn hardware(spec: &VmSpec) -> [(&'static str, Value); 7] {
                 target: _,
                 require:
                     PlacementRequire {
+                        backend: _,
                         arch: _,
                         node_labels: _,
                         not_on: _,
@@ -184,6 +185,16 @@ fn check_fixed(from: &Definition, to: &CompleteSpec) -> Result<(), Problem> {
     };
     let never = "cannot change after the VM was made";
     fixed("arch".into(), old.arch == to.arch, never);
+    fixed(
+        "placement.require.backend".into(),
+        old.placement.require.backend == to.placement.require.backend
+            || to.placement.require.backend.as_ref().is_none_or(|id| {
+                from.abi
+                    .as_ref()
+                    .is_some_and(|pin| pin.backend == id.as_str())
+            }),
+        "a placement edit cannot change the VM's virtual hardware",
+    );
     fixed("delegate".into(), old.delegate == to.delegate, never);
     fixed(
         "agent.install".into(),
@@ -599,7 +610,6 @@ impl Node {
         let changes = hardware_changes((&old.spec, &old.has), (&next.spec, &next.has));
         let hardware = !changes.is_empty() || !grown.is_empty();
         next.generation = Generation(old.generation.0 + u64::from(next.spec != old.spec));
-        next.abi.clone_from(&old.abi);
         next.runtime = old.runtime;
         // Where this berth cannot give the VM its hardware, the host can still start it from the file
         // that it has, and berthd names the new time whenever it stops the VM.
@@ -623,10 +633,17 @@ impl Node {
         if !self.cannot_run(&next).0.is_empty() {
             // The owner of a VM that this host cannot run any more may still change it. The next
             // start asks again.
-            let offer = &self.platform.offer;
-            offer
-                .refuse_more(&old.needs(), &next.needs())
-                .into_result()?;
+            match self.platform.offer_for(&next) {
+                Ok(offer) => offer
+                    .refuse_more(&old.needs(), &next.needs())
+                    .into_result()?,
+                Err(_)
+                    if !hardware
+                        && next.needs() == old.needs()
+                        && (next.spec.autostart().is_none()
+                            || next.spec.autostart() == old.spec.autostart()) => {}
+                Err(rejected) => return Err(rejected.into()),
+            }
             if !next.applied && next.spec.autostart().is_some() && old.spec.autostart().is_none() {
                 let message = "the host cannot be asked for this while a change of the VM waits until \
                                the host can run it";
@@ -671,7 +688,7 @@ impl Node {
                 continue;
             }
             let path = format!("disks.{name}.size");
-            self.check_image_growth(&path)?;
+            Self::check_image_growth(self.platform.offer_for(next)?, &path)?;
             if next.spec.disks.get(name).is_some_and(|disk| disk.read_only) {
                 let message = "a disk on an image cannot grow while it is readOnly";
                 return Err(unprocessable(path, code::CONFLICT, message));
@@ -680,8 +697,8 @@ impl Node {
         Ok(())
     }
 
-    fn check_image_growth(&self, path: &str) -> Result<(), Problem> {
-        let can = self.platform.offer.has(Cap::DiskGrow);
+    fn check_image_growth(offer: &berth_caps::Offer, path: &str) -> Result<(), Problem> {
+        let can = offer.has(Cap::DiskGrow);
         can.map_err(|why| Problem::unsupported(vec![FieldError::unsupported(path, why)]))
     }
 
@@ -691,14 +708,23 @@ impl Node {
         growth: Growth,
         dry_run: bool,
     ) -> Result<(), Problem> {
-        if growth.is_on_image {
-            self.check_image_growth("size")?;
-        }
         let uses = |stored: &Versioned<VmRow>| {
             let mut disks = stored.record.definition.disks.values();
             disks.any(|disk| disk.volume == growth.volume)
         };
-        let Some(stored) = self.rows().await?.into_iter().find(uses) else {
+        let stored = self.rows().await?.into_iter().find(uses);
+        if growth.is_on_image {
+            let offer = match &stored {
+                Some(stored) => self.platform.offer_for(&stored.record.definition)?,
+                None => {
+                    let mut needs = berth_caps::Needs::default();
+                    needs.ask(Cap::DiskGrow, "size");
+                    self.platform.select(&needs, None)?
+                }
+            };
+            Self::check_image_growth(offer, "size")?;
+        }
+        let Some(stored) = stored else {
             return Ok(());
         };
         let unit = self.unit(stored.record.id).await?;
@@ -969,7 +995,7 @@ impl Node {
             disks,
             forwards: Vec::new(),
             pins: original.pins.clone(),
-            abi: None,
+            abi: original.abi.clone(),
             unchecked: None,
             runtime: self.platform.runtime,
             applied: false,

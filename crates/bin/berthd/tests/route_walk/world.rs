@@ -204,7 +204,7 @@ fn deps(host: Arc<FakeEffects>, config: NodeConfig) -> Deps {
             transport_key: [1; 32],
         },
         config: Arc::new(config),
-        backend: Backend::Fake,
+        backends: vec![Backend::Fake],
         late: Late::default(),
     }
 }

@@ -1,5 +1,4 @@
 use std::{
-    cmp::Reverse,
     collections::{BTreeMap, BTreeSet},
     fmt,
 };
@@ -147,12 +146,7 @@ impl AdvertFacts {
     /// The offer that suits the VM best, and what even that one refuses. The node chooses for itself
     /// when the VM gets there.
     pub fn best_offer(&self, needs: &Needs) -> Option<(&Offer, Rejections)> {
-        let offers = self.offers.iter();
-        let offers = offers.map(|offer| (offer, offer.refuse(needs)));
-        offers.min_by_key(|(offer, refused)| {
-            let granted = offer.grant(needs).len();
-            (refused.are_of_the_host(), refused.0.len(), Reverse(granted))
-        })
+        berth_caps::best_offer(&self.offers, needs)
     }
 }
 

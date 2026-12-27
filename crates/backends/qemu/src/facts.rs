@@ -8,13 +8,45 @@ use serde_json::Value;
 
 use crate::{
     QemuLower,
-    lower::{NESTING, nesting},
+    lower::{Accelerator, NESTING, VIRT, nesting},
 };
 
 pub const PROBE: Probe = Probe {
     program: BundleProgram::Qemu,
     args: &ARGS,
     input: INPUT,
+};
+
+/// Only a process entitled to use Hypervisor.framework can answer this probe.
+pub const HVF_PROBE: Probe = Probe {
+    program: BundleProgram::Qemu,
+    args: &[
+        "-machine",
+        VIRT,
+        "-accel",
+        "hvf",
+        "-cpu",
+        "host",
+        "-nodefaults",
+        "-no-user-config",
+        "-display",
+        "none",
+        "-S",
+        "-qmp",
+        "stdio",
+    ],
+    input: concat!(
+        r#"{"execute":"qmp_capabilities","id":"negotiate"}"#,
+        "\n",
+        r#"{"execute":"query-version","id":"version"}"#,
+        "\n",
+        r#"{"execute":"query-machines","id":"machines"}"#,
+        "\n",
+        r#"{"execute":"query-status","id":"hvf"}"#,
+        "\n",
+        r#"{"execute":"quit","id":"quit"}"#,
+        "\n",
+    ),
 };
 
 /// berthd may not open `/dev/kvm` nor make memory executable, as TCG would. qtest runs no guests at all
@@ -60,6 +92,8 @@ const MAX_DISKS: u16 = 16;
 #[serde(deny_unknown_fields)]
 pub struct QemuFacts {
     pub machines: Vec<QemuMachine>,
+    pub kvm_present: bool,
+    pub hvf: bool,
     /// The CPU models that are the same on every host, and that this one has every feature of but
     /// those for VMs in the guest. `None` when QEMU could not use KVM and so could not tell.
     pub cpu_models: Option<BTreeSet<String>>,
@@ -95,6 +129,7 @@ struct Machine {
 
 #[derive(Deserialize)]
 struct Kvm {
+    present: bool,
     enabled: bool,
 }
 
@@ -142,6 +177,7 @@ fn is_for_vms(feature: &str) -> bool {
 pub(crate) fn interpret(
     host: &HostFacts,
     probe: &[u8],
+    accel: Accelerator,
 ) -> Result<PlatformFacts<QemuFacts>, ReadError> {
     if probe.len() > MAX_PROBE {
         return Err(ReadError(format!(
@@ -151,8 +187,22 @@ pub(crate) fn interpret(
     let answers = answers(probe)?;
     let version: Version = answer(&answers, "version")?;
     let machines: Vec<Machine> = answer(&answers, "machines")?;
-    let kvm: Kvm = answer(&answers, "kvm")?;
-    let cpus: Vec<Cpu> = answer(&answers, "cpus")?;
+    let (kvm, cpus): (Kvm, Vec<Cpu>) = match accel {
+        Accelerator::Kvm => (answer(&answers, "kvm")?, answer(&answers, "cpus")?),
+        Accelerator::Hvf => {
+            let status: Value = answer(&answers, "hvf")?;
+            if status["running"] != false || status["status"] != "prelaunch" {
+                return Err(ReadError("the HVF probe did not start paused".into()));
+            }
+            (
+                Kvm {
+                    enabled: false,
+                    present: false,
+                },
+                Vec::new(),
+            )
+        }
+    };
     let names = |may_lack: fn(&str) -> bool| {
         let cpus = cpus.iter();
         let known = cpus.filter(|cpu| cpu.migration_safe == Some(true) && cpu.lacks_only(may_lack));
@@ -175,9 +225,11 @@ pub(crate) fn interpret(
             max_vcpus: host.cpu.threads.min(MAX_VCPUS),
             max_memory: host.memory,
             max_disks: MAX_DISKS,
-            max_nics: 1,
+            max_nics: u16::from(accel == Accelerator::Kvm),
         },
         native: QemuFacts {
+            kvm_present: kvm.present,
+            hvf: accel == Accelerator::Hvf,
             machines: machines
                 .into_iter()
                 .filter_map(|machine| {

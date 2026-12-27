@@ -24,7 +24,7 @@ pub struct Deps {
     pub clock: Arc<dyn Clock>,
     pub node: NodeIdentity,
     pub config: Arc<NodeConfig>,
-    pub backend: Backend,
+    pub backends: Vec<Backend>,
     pub late: Late,
 }
 

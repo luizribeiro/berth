@@ -104,6 +104,7 @@ pub fn created(id: VmId, host: NodeId) -> VmCreated {
 
 pub fn plan(nodes: impl IntoIterator<Item = u8>) -> PlanReply {
     let chosen = nodes.into_iter().map(|n| ScoredNode {
+        backend: None,
         node: node(n),
         name: name("candidate"),
         total: 1,

@@ -3,7 +3,7 @@ use std::fmt;
 use berth_types::Arch;
 use serde::{Deserialize, Serialize};
 
-use crate::{Cap, CapSet};
+use crate::{BackendId, Cap, CapSet};
 
 /// One reason a backend cannot run a spec, tied to the field that asked for it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -24,6 +24,7 @@ pub enum Need {
     /// The backend has each of these, but not together in one VM.
     Combination(CapSet),
     Arch(Arch),
+    Backend(BackendId),
     Limit {
         name: String,
         wanted: u64,
@@ -40,7 +41,7 @@ pub enum Need {
 impl Need {
     /// Whether it is a matter of the host. Then no change to the VM helps, and the rest follows from it.
     fn is_of_the_host(&self) -> bool {
-        matches!(self, Self::HostConfig(_) | Self::Arch(_))
+        matches!(self, Self::HostConfig(_) | Self::Arch(_) | Self::Backend(_))
     }
 
     /// Whether something that lacks this lacks the other as well.

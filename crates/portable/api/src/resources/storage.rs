@@ -1,4 +1,8 @@
-use berth_types::{Arch, GiB, ImageFormat, Name, NodeId, Sha256, UnixMillis, VmId, VolumeId};
+use std::collections::{BTreeMap, BTreeSet};
+
+use berth_types::{
+    Arch, GiB, ImageFormat, Name, NodeId, Sha256, StorageCapability, UnixMillis, VmId, VolumeId,
+};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -83,6 +87,16 @@ pub struct StoragePoolSpec {
 #[serde(rename_all = "camelCase")]
 pub struct StoragePoolStatus {
     pub node: NodeId,
+    /// Pool operations known to be supported. Older nodes omit this field.
+    #[serde(
+        default,
+        deserialize_with = "berth_caps::known",
+        skip_serializing_if = "BTreeSet::is_empty"
+    )]
+    pub capabilities: BTreeSet<StorageCapability>,
+    /// Reasons unavailable pool operations are disabled, by capability key.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub lacking: BTreeMap<String, String>,
     /// In bytes.
     pub total: u64,
     /// In bytes.

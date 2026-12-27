@@ -59,7 +59,7 @@ async fn with_source(dir: &Path, arch: berth_types::Arch) -> Site {
         node: identity(1, "home"),
         config: Arc::new(NodeConfig::default()),
         late: Late::default(),
-        backend: Backend::Fake,
+        backends: vec![Backend::Fake],
     };
     let fleet = TestFleet::new(&deps);
     fleet.add_node_with_arch("away", 2, arch);

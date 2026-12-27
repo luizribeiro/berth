@@ -30,7 +30,12 @@ fn conflict(detail: &str) -> Problem {
     Problem::new(ProblemCode::Conflict, detail)
 }
 
-fn restrictions(tx: &Tx<'_>, row: &VmRow, roster: &Roster) -> Result<Vec<String>, StoreError> {
+fn restrictions(
+    tx: &Tx<'_>,
+    row: &VmRow,
+    roster: &Roster,
+    node: &Node,
+) -> Result<Vec<String>, StoreError> {
     let mut reasons = Vec::new();
     let mut reject = |test, why: &str| {
         if test {
@@ -60,6 +65,10 @@ fn restrictions(tx: &Tx<'_>, row: &VmRow, roster: &Roster) -> Result<Vec<String>
     reject(
         row.spec().firmware.kind == berth_spec::FirmwareKind::Linux,
         "moves cannot transfer the node's Linux boot files and VZ machine identifier",
+    );
+    reject(
+        super::platform::lacks_archive(&node.deps.backends),
+        "this Mac cannot export VM disks for a move",
     );
     reject(row.chain.is_child(), "a child VM cannot move");
     reject(row.expires_at().is_some(), "a temporary VM cannot move");
@@ -162,7 +171,7 @@ impl Source for Handle {
                 }
                 let row = stored.record;
                 let roster = fleet.roster();
-                let mut blockers = restrictions(tx, &row, &roster)?;
+                let mut blockers = restrictions(tx, &row, &roster, &local)?;
                 let mut plan = Move {
                     operation: OperationId::new(local.deps.clock.now(), rand::random()),
                     vm,
@@ -227,7 +236,7 @@ impl Source for Handle {
             if stored.version != expected || local.signed(&row)? != plan.source {
                 return Err(StoreError::Stale);
             }
-            if let Some(reason) = restrictions(tx, &row, moves.roster)?.first() {
+            if let Some(reason) = restrictions(tx, &row, moves.roster, &local)?.first() {
                 return Err(conflict(reason).into());
             }
             moves.begin(tx, plan.clone())?;
@@ -287,7 +296,7 @@ impl Source for Handle {
             if local.signed(&row)? != plan.source {
                 return Err(StoreError::Stale);
             }
-            if let Some(reason) = restrictions(tx, &row, moves.roster)?.first() {
+            if let Some(reason) = restrictions(tx, &row, moves.roster, &local)?.first() {
                 return Err(conflict(reason).into());
             }
             let content = departure(tx, operation)?

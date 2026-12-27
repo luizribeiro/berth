@@ -15,6 +15,45 @@ use uuid::Uuid;
 use crate::{QemuFacts, facts, readback};
 
 pub struct QemuLower;
+pub struct QemuHvfLower;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Accelerator {
+    Kvm,
+    Hvf,
+}
+
+impl Accelerator {
+    fn caps(self) -> CapSet {
+        match self {
+            Self::Kvm => CAPS.into(),
+            Self::Hvf => [
+                Cap::BootUefi,
+                Cap::PersistentNvram,
+                Cap::SerialConsole,
+                Cap::DiskSerial,
+                Cap::DiskOverlay,
+                Cap::DiskGrow,
+                Cap::BootOrder,
+                Cap::NestedOff,
+                Cap::AcpiShutdown,
+                Cap::Pause,
+                Cap::Reset,
+                Cap::ReadoptAfterControllerCrash,
+                Cap::GuestShutdownEvent,
+                Cap::GuestPanicEvent,
+            ]
+            .into(),
+        }
+    }
+
+    pub(crate) fn memory_object(self) -> &'static str {
+        match self {
+            Self::Kvm => "memory-backend-memfd",
+            Self::Hvf => "memory-backend-ram",
+        }
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -23,12 +62,26 @@ pub struct QemuArgv {
 }
 
 /// Belongs to the revision, so an upgrade of QEMU does not change the hardware of a VM.
-const MACHINE: &str = "pc-q35-11.1";
+pub(crate) const Q35: &str = "pc-q35-11.1";
+pub(crate) const VIRT: &str = "virt-11.1";
+
+pub(crate) fn machine(arch: Arch) -> &'static str {
+    match arch {
+        Arch::X86_64 => Q35,
+        Arch::Aarch64 => VIRT,
+    }
+}
+
 /// Every choice in this file that the guest can see is part of it. A VM never starts on another.
 const PLATFORM_REV: u16 = 1;
-/// Parts of `-machine` that are the same for every VM.
-pub(crate) const MACHINE_OPTIONS: [&str; 4] =
-    ["smm=off", "hpet=off", "vmport=off", "dump-guest-core=off"];
+
+pub(crate) fn machine_options(arch: Arch) -> &'static [&'static str] {
+    match arch {
+        Arch::X86_64 => &["smm=off", "hpet=off", "vmport=off", "dump-guest-core=off"],
+        Arch::Aarch64 => &["virtualization=off", "gic-version=3", "dump-guest-core=off"],
+    }
+}
+
 /// Of a CPU that has to have something. Otherwise the guest silently gets fewer features on a host that
 /// lacks some.
 pub(crate) const ENFORCE: &str = "enforce=on";
@@ -36,31 +89,47 @@ pub(crate) const ENFORCE: &str = "enforce=on";
 /// CPU lacks it: switching it on is then a fault, as it is on a CPU without it.
 pub(crate) const NO_NESTING: [&str; 2] = ["svm=off", "vmx=off"];
 pub(crate) const NESTING: [&str; 2] = ["svm=on", "vmx=on"];
-/// Arguments that are the same for every VM.
-pub(crate) const FIXED: [(&str, &str); 5] = [
-    ("-rtc", "base=utc,driftfix=slew"),
-    (
-        "-action",
-        "reboot=reset,shutdown=poweroff,panic=shutdown,watchdog=reset",
-    ),
-    // Nothing here could wake a sleeping guest up.
-    ("-global", "ICH9-LPC.disable_s3=1"),
-    ("-global", "ICH9-LPC.disable_s4=1"),
-    // A device that patches the guest's own code when asked to. Only 32-bit Windows gains from it,
-    // which does not start from this firmware.
-    ("-global", "apic-common.vapic=off"),
-];
-/// The layout of the OVMF builds with 4 MiB of flash.
-const FIRMWARE: FirmwareAbi = FirmwareAbi {
-    code_size: 3568 << 10,
-    vars_size: 528 << 10,
-};
+
+const ACTIONS: (&str, &str) = (
+    "-action",
+    "reboot=reset,shutdown=poweroff,panic=shutdown,watchdog=reset",
+);
+
+pub(crate) fn fixed(arch: Arch, accel: Accelerator) -> &'static [(&'static str, &'static str)] {
+    match arch {
+        Arch::Aarch64 if accel == Accelerator::Hvf => &[ACTIONS],
+        Arch::Aarch64 => &[ACTIONS, ("-serial", "chardev:serial")],
+        Arch::X86_64 => &[
+            ("-rtc", "base=utc,driftfix=slew"),
+            ACTIONS,
+            // Nothing here could wake a sleeping guest up.
+            ("-global", "ICH9-LPC.disable_s3=1"),
+            ("-global", "ICH9-LPC.disable_s4=1"),
+            // A device that patches the guest's own code when asked to. Only 32-bit Windows gains from it,
+            // which does not start from this firmware.
+            ("-global", "apic-common.vapic=off"),
+        ],
+    }
+}
+
+fn firmware(arch: Arch) -> FirmwareAbi {
+    match arch {
+        Arch::X86_64 => FirmwareAbi {
+            code_size: 3568 << 10,
+            vars_size: 528 << 10,
+        },
+        Arch::Aarch64 => FirmwareAbi {
+            code_size: 64 << 20,
+            vars_size: 64 << 20,
+        },
+    }
+}
 
 /// Each VM has a vhost-user backend of its own, so all of them can have the same CID.
 const GUEST_CID: u32 = 3;
 
 /// Behind the first root ports, in this order. The devices of the spec follow.
-const OWN_DEVICES: [&str; 3] = ["vsock", "rng", "pvpanic"];
+const OWN_DEVICES: [&str; 3] = ["channel", "rng", "pvpanic"];
 /// Devices 0, 1 and 0x1f of a q35 machine are taken or may be by a display.
 const FIRST_PORT_DEVICE: usize = 2;
 const FUNCTIONS: usize = 8;
@@ -108,7 +177,15 @@ impl NativePlan for QemuArgv {
             Cap::SmbiosIdentity,
             Cap::VmGenId,
         ];
-        &CapSet::from(CAPS) - &decided.into()
+        let hvf = self.args.windows(2).any(|pair| {
+            matches!(pair, [Arg::Lit(key), Arg::Lit(value)] if key == "-accel" && value == "hvf")
+        });
+        let accel = if hvf {
+            Accelerator::Hvf
+        } else {
+            Accelerator::Kvm
+        };
+        &accel.caps() - &decided.into()
     }
 }
 
@@ -147,13 +224,13 @@ impl Lower for QemuLower {
     type Native = QemuArgv;
 
     fn interpret(host: &HostFacts, probe: &[u8]) -> Result<PlatformFacts<QemuFacts>, ReadError> {
-        facts::interpret(host, probe)
+        facts::interpret(host, probe, Accelerator::Kvm)
     }
 
     fn declared(facts: &PlatformFacts<QemuFacts>) -> CapReport {
-        let mut report = CapReport::new(CAPS.into(), facts.limits);
-        report.blocked = blocked(facts);
-        if !facts.host.nesting {
+        let mut report = CapReport::new(Accelerator::Kvm.caps(), facts.limits);
+        report.blocked = blocked(facts, Accelerator::Kvm);
+        if facts.host.arch == Arch::X86_64 && !facts.host.nesting {
             let what = "nested virtualization (the parameter nested of KVM's module is off)";
             let lacks = Unavailability::KernelLacks(what.to_owned());
             report.unavailable.insert(Cap::Nested, lacks);
@@ -162,6 +239,18 @@ impl Lower for QemuLower {
             let why = "systemd has no control group with the controller cpu for the VMs";
             let lacks = Unavailability::WrongHost(why.to_owned());
             report.unavailable.insert(Cap::CpuWeight, lacks);
+        }
+        if facts.host.arch == Arch::Aarch64 {
+            // virt keeps EL2 hidden, and ARM's CPU probe does not certify named models for migration.
+            for cap in [
+                Cap::Nested,
+                Cap::CpuModels,
+                Cap::VmGenId,
+                Cap::SmbiosIdentity,
+            ] {
+                report.caps.remove(&cap);
+            }
+            return report;
         }
         match &facts.native.cpu_models {
             Some(models) if models.is_empty() => {
@@ -184,51 +273,7 @@ impl Lower for QemuLower {
     }
 
     fn lower(input: &LowerInput<'_, QemuFacts>) -> Result<LaunchPlan<QemuArgv>, Rejections> {
-        let mut rejections = check(input, &Self::declared(input.facts));
-        check_spec(input.spec, &mut rejections);
-        rejections.into_result()?;
-
-        let spec = input.spec;
-        let sockets = [SocketFile::Qmp, SocketFile::Events, SocketFile::Serial];
-        let resources = resources(spec, &sockets);
-        let mut argv = Argv::default();
-        argv.process(spec);
-        argv.board();
-        argv.cpu(spec, &input.facts.host);
-        argv.memory(spec);
-        if let Some(uuid) = spec.smbios_uuid() {
-            argv.option("-uuid", uuid.to_string());
-        }
-        argv.fixed();
-        if let Some(id) = spec.vmgenid() {
-            argv.vmgenid(id);
-        }
-        argv.monitors();
-        argv.flash();
-        argv.ports(spec);
-        argv.own_devices(spec);
-        argv.disks(spec, &resources);
-        argv.nics(spec);
-
-        Ok(LaunchPlan {
-            backend: Self::ID.into(),
-            platform_rev: PLATFORM_REV,
-            abi: abi(spec),
-            native: QemuArgv { args: argv.0 },
-            resources,
-            sidecars: vec![vsock_sidecar()],
-            net: net(spec),
-            limits: VmmLimits {
-                memory_max: Self::memory_max(spec.memory, spec.vcpus.into()),
-                // Besides the vCPUs, QEMU has up to 64 threads for files, and there are the sidecars.
-                tasks_max: u32::from(spec.vcpus) + 256,
-                nofile: 4096,
-            },
-            stop: StopHints {
-                quit_grace: Millis(10_000),
-            },
-            bringup_timeout: Millis(60_000),
-        })
+        lower(input, Self::declared(input.facts), Accelerator::Kvm)
     }
 
     fn memory_max(memory: MiB, vcpus: u32) -> MiB {
@@ -239,8 +284,96 @@ impl Lower for QemuLower {
     }
 
     fn readback(native: &QemuArgv) -> Result<GuestAbi, ReadError> {
-        readback::readback(&native.args)
+        readback::readback(&native.args, Accelerator::Kvm)
     }
+}
+
+impl Lower for QemuHvfLower {
+    const ID: &'static str = QemuLower::ID;
+    const PROBE: Option<Probe> = Some(facts::HVF_PROBE);
+    type Facts = QemuFacts;
+    type Native = QemuArgv;
+
+    fn interpret(host: &HostFacts, probe: &[u8]) -> Result<PlatformFacts<QemuFacts>, ReadError> {
+        facts::interpret(host, probe, Accelerator::Hvf)
+    }
+
+    fn declared(facts: &PlatformFacts<QemuFacts>) -> CapReport {
+        let mut report = CapReport::new(Accelerator::Hvf.caps(), facts.limits);
+        report.blocked = blocked(facts, Accelerator::Hvf);
+        report
+    }
+
+    fn lower(input: &LowerInput<'_, QemuFacts>) -> Result<LaunchPlan<QemuArgv>, Rejections> {
+        lower(input, Self::declared(input.facts), Accelerator::Hvf)
+    }
+
+    fn memory_max(memory: MiB, vcpus: u32) -> MiB {
+        QemuLower::memory_max(memory, vcpus)
+    }
+
+    fn readback(native: &QemuArgv) -> Result<GuestAbi, ReadError> {
+        readback::readback(&native.args, Accelerator::Hvf)
+    }
+}
+
+fn lower(
+    input: &LowerInput<'_, QemuFacts>,
+    report: CapReport,
+    accel: Accelerator,
+) -> Result<LaunchPlan<QemuArgv>, Rejections> {
+    let mut rejections = check(input, &report);
+    check_spec(input.spec, &mut rejections);
+    rejections.into_result()?;
+
+    let spec = input.spec;
+    let sockets = [SocketFile::Qmp, SocketFile::Events, SocketFile::Serial];
+    let mut resources = resources(spec, &sockets);
+    let sidecars = match accel {
+        Accelerator::Kvm => vec![vsock_sidecar()],
+        Accelerator::Hvf => {
+            resources.retain(|resource| !matches!(resource.kind, LaunchResourceKind::Kvm));
+            Vec::new()
+        }
+    };
+    let mut argv = Argv(Vec::new(), accel);
+    argv.process(spec);
+    argv.board(spec.arch);
+    argv.cpu(spec, &input.facts.host);
+    argv.memory(spec);
+    if let Some(uuid) = spec.smbios_uuid() {
+        argv.option("-uuid", uuid.to_string());
+    }
+    argv.fixed(spec.arch);
+    if let Some(id) = spec.vmgenid() {
+        argv.vmgenid(id);
+    }
+    argv.monitors(spec.arch);
+    argv.flash(firmware(spec.arch));
+    argv.ports(spec);
+    argv.own_devices(spec);
+    argv.disks(spec, &resources);
+    argv.nics(spec);
+
+    Ok(LaunchPlan {
+        backend: QemuLower::ID.into(),
+        platform_rev: PLATFORM_REV,
+        abi: abi(spec, accel),
+        native: QemuArgv { args: argv.0 },
+        resources,
+        sidecars,
+        net: net(spec),
+        limits: VmmLimits {
+            memory_max: QemuLower::memory_max(spec.memory, spec.vcpus.into()),
+            // Besides the vCPUs, QEMU has up to 64 threads for files, and there are the sidecars.
+            tasks_max: u32::from(spec.vcpus) + 256,
+            nofile: 4096,
+        },
+        stop: StopHints {
+            quit_grace: Millis(10_000),
+        },
+        bringup_timeout: Millis(60_000),
+    })
 }
 
 pub(crate) fn nesting(host: &HostFacts) -> &'static str {
@@ -252,19 +385,30 @@ pub(crate) fn nesting(host: &HostFacts) -> &'static str {
 }
 
 /// Why this host runs no VM at all, whatever its spec says.
-fn blocked(facts: &PlatformFacts<QemuFacts>) -> Vec<Unavailability> {
-    if facts.host.arch != Arch::X86_64 {
-        let why = "the backend qemu runs x86_64 guests on x86_64 hosts only".to_owned();
-        return vec![Unavailability::WrongHost(why)];
-    }
+fn blocked(facts: &PlatformFacts<QemuFacts>, accel: Accelerator) -> Vec<Unavailability> {
     let mut blocked = Vec::new();
-    if !facts.host.kvm {
-        blocked.push(Unavailability::MissingDevice("/dev/kvm".into()));
+    if accel == Accelerator::Hvf {
+        if !facts.native.hvf {
+            blocked.push(Unavailability::VmmLacks("HVF accelerator".into()));
+        }
+        if facts.host.arch != Arch::Aarch64 {
+            blocked.push(Unavailability::WrongHost(
+                "HVF requires Apple Silicon".into(),
+            ));
+        }
+    } else {
+        if !facts.native.kvm_present {
+            blocked.push(Unavailability::VmmLacks("KVM accelerator".into()));
+        }
+        if !facts.host.kvm {
+            blocked.push(Unavailability::MissingDevice("/dev/kvm".into()));
+        }
     }
+    let wanted = machine(facts.host.arch);
     let machines = &facts.native.machines;
-    if !machines.iter().any(|known| known.name.as_str() == MACHINE) {
+    if !machines.iter().any(|known| known.name.as_str() == wanted) {
         blocked.push(Unavailability::VmmLacks(format!(
-            "machine {MACHINE} (this is QEMU {})",
+            "machine {wanted} (this is QEMU {})",
             facts.vmm_version
         )));
     }
@@ -356,8 +500,7 @@ fn json_with(value: &Value, part: Arg) -> Arg {
     ])
 }
 
-#[derive(Default)]
-struct Argv(Vec<Arg>);
+struct Argv(Vec<Arg>, Accelerator);
 
 impl Argv {
     fn flag(&mut self, flag: &str) {
@@ -385,27 +528,33 @@ impl Argv {
             self.flag(flag);
         }
         self.option("-display", "none");
-        self.option(
-            "-sandbox",
-            "on,obsolete=deny,elevateprivileges=deny,spawn=deny,resourcecontrol=deny",
-        );
+        if self.1 == Accelerator::Kvm {
+            self.option(
+                "-sandbox",
+                "on,obsolete=deny,elevateprivileges=deny,spawn=deny,resourcecontrol=deny",
+            );
+        }
     }
-
-    fn board(&mut self) {
-        // The VM's account need not be allowed to open the device itself.
-        self.descriptor(&slot_name("kvm"));
-        self.joined(
-            "-accel",
-            vec![
-                Arg::Lit("kvm,device=/dev/fdset/".into()),
-                Arg::FdSet(slot_name("kvm")),
-            ],
-        );
+    fn board(&mut self, arch: Arch) {
+        if self.1 == Accelerator::Hvf {
+            self.option("-accel", "hvf");
+        } else {
+            // The VM's account need not be allowed to open the device itself.
+            self.descriptor(&slot_name("kvm"));
+            self.joined(
+                "-accel",
+                vec![
+                    Arg::Lit("kvm,device=/dev/fdset/".into()),
+                    Arg::FdSet(slot_name("kvm")),
+                ],
+            );
+        }
         self.option(
             "-machine",
             format!(
-                "{MACHINE},memory-backend=ram,pflash0=firmware,pflash1=nvram,{}",
-                MACHINE_OPTIONS.join(",")
+                "{},memory-backend=ram,pflash0=firmware,pflash1=nvram,{}",
+                machine(arch),
+                machine_options(arch).join(",")
             ),
         );
     }
@@ -415,7 +564,7 @@ impl Argv {
         let mut cpu = vec![spec.cpu_model.to_string()];
         if spec.nested {
             cpu.push(nesting(host).to_owned());
-        } else {
+        } else if host.arch == Arch::X86_64 {
             cpu.extend(NO_NESTING.map(str::to_owned));
         }
         if spec.nested || spec.cpu_model != CpuModel::Host {
@@ -434,16 +583,16 @@ impl Argv {
         self.json(
             "-object",
             &json!({
-                "qom-type": "memory-backend-memfd",
+                "qom-type": self.1.memory_object(),
                 "id": "ram",
                 "size": spec.memory.0 << 20,
-                "share": true,
+                "share": self.1 == Accelerator::Kvm,
             }),
         );
     }
 
-    fn fixed(&mut self) {
-        for (flag, value) in FIXED {
+    fn fixed(&mut self, arch: Arch) {
+        for &(flag, value) in fixed(arch, self.1) {
             self.option(flag, value);
         }
     }
@@ -467,7 +616,7 @@ impl Argv {
         self.joined("-chardev", parts);
     }
 
-    fn monitors(&mut self) {
+    fn monitors(&mut self, arch: Arch) {
         for monitor in ["qmp", "events"] {
             self.listener(monitor);
             self.json(
@@ -480,10 +629,12 @@ impl Argv {
             );
         }
         self.listener("serial");
-        self.json(
-            "-device",
-            &json!({ "driver": "isa-serial", "id": "com1", "chardev": "serial" }),
-        );
+        if arch == Arch::X86_64 {
+            self.json(
+                "-device",
+                &json!({ "driver": "isa-serial", "id": "com1", "chardev": "serial" }),
+            );
+        }
     }
 
     fn descriptor(&mut self, slot: &SlotName) {
@@ -517,11 +668,11 @@ impl Argv {
         self.0.push(json_with(&node, Arg::FdSet(slot.clone())));
     }
 
-    fn flash(&mut self) {
+    fn flash(&mut self, firmware: FirmwareAbi) {
         let raw = ImageFormat::Raw;
         let size = |size: u64| json!({ "size": size });
-        self.block(&slot_name("firmware"), raw, true, &size(FIRMWARE.code_size));
-        self.block(&slot_name("nvram"), raw, false, &size(FIRMWARE.vars_size));
+        self.block(&slot_name("firmware"), raw, true, &size(firmware.code_size));
+        self.block(&slot_name("nvram"), raw, false, &size(firmware.vars_size));
     }
 
     fn ports(&mut self, spec: &ResolvedVmSpec) {
@@ -553,13 +704,28 @@ impl Argv {
     }
 
     fn own_devices(&mut self, spec: &ResolvedVmSpec) {
-        let vhost = vec![
-            Arg::Lit("socket,id=vsock,path=".into()),
-            Arg::RuntimePath(SocketFile::Vhost),
-        ];
-        self.joined("-chardev", vhost);
-        let vsock = json!({ "driver": "vhost-user-vsock-pci", "id": "vsock", "chardev": "vsock" });
-        self.device(own_port("vsock"), vsock);
+        let port = own_port("channel");
+        if self.1 == Accelerator::Hvf {
+            self.device(
+                port,
+                json!({ "driver": "virtio-serial-pci", "id": "console" }),
+            );
+            self.json(
+                "-device",
+                &json!({
+                    "driver": "virtconsole", "id": "com1", "bus": "console.0", "chardev": "serial"
+                }),
+            );
+        } else {
+            let vhost = vec![
+                Arg::Lit("socket,id=vsock,path=".into()),
+                Arg::RuntimePath(SocketFile::Vhost),
+            ];
+            self.joined("-chardev", vhost);
+            let vsock =
+                json!({ "driver": "vhost-user-vsock-pci", "id": "vsock", "chardev": "vsock" });
+            self.device(port, vsock);
+        }
 
         self.json(
             "-object",
@@ -694,7 +860,7 @@ fn narrow(number: usize) -> u8 {
         .unwrap_or_else(|_| panic!("{number} is more than MAX_PORTS allows"))
 }
 
-fn abi(spec: &ResolvedVmSpec) -> GuestAbi {
+fn abi(spec: &ResolvedVmSpec, accel: Accelerator) -> GuestAbi {
     let behind = |port: usize, model: &str, slot: DeviceSlot| PciDevice {
         addr: PciAddr {
             bus: narrow(port + 1),
@@ -713,7 +879,18 @@ fn abi(spec: &ResolvedVmSpec) -> GuestAbi {
     });
     let mut pci: Vec<_> = ports.collect();
     pci.extend([
-        own("vsock", "vhost-user-vsock-pci"),
+        match accel {
+            Accelerator::Kvm => behind(
+                own_port("channel"),
+                "vhost-user-vsock-pci",
+                device_slot("vsock"),
+            ),
+            Accelerator::Hvf => behind(
+                own_port("channel"),
+                "virtio-serial-pci",
+                device_slot("console"),
+            ),
+        },
         own("rng", "virtio-rng-pci"),
         own("pvpanic", "pvpanic-pci"),
     ]);
@@ -729,24 +906,20 @@ fn abi(spec: &ResolvedVmSpec) -> GuestAbi {
     let mut disk_serials = identity.disk_serials.clone();
     disk_serials.extend((spec.seed).map(|_| (device_slot("seed"), SEED_SERIAL.into())));
     GuestAbi {
-        machine: machine(),
+        machine: machine(spec.arch)
+            .parse::<MachineType>()
+            .expect("valid machine type"),
         cpu_model: spec.cpu_model.to_string(),
         nested: spec.nested,
         vcpus: spec.vcpus,
         memory: spec.memory,
-        firmware: FIRMWARE,
+        firmware: firmware(spec.arch),
         pci,
         macs: identity.macs.clone(),
         disk_serials,
         smbios_uuid: spec.smbios_uuid(),
         vmgenid: spec.vmgenid(),
     }
-}
-
-fn machine() -> MachineType {
-    MACHINE
-        .parse()
-        .unwrap_or_else(|_| panic!("{MACHINE} is not a machine type"))
 }
 
 fn device_slot(name: &str) -> DeviceSlot {

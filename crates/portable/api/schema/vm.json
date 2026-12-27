@@ -196,6 +196,10 @@
       },
       "additionalProperties": false
     },
+    "BackendId": {
+      "type": "string",
+      "pattern": "^[a-z0-9-]{1,32}$"
+    },
     "Cap": {
       "type": "string",
       "enum": [
@@ -692,6 +696,17 @@
       "description": "Only changes the order of the nodes that qualify.",
       "type": "object",
       "properties": {
+        "backend": {
+          "description": "Rank compatible offers from this backend first.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BackendId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "near": {
           "description": "Prefer the node that runs this VM.",
           "anyOf": [
@@ -718,6 +733,17 @@
           "anyOf": [
             {
               "$ref": "#/$defs/Arch"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "backend": {
+          "description": "Run only on this backend, even if another can supply all requested devices.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BackendId"
             },
             {
               "type": "null"

@@ -477,7 +477,7 @@ impl World {
                 transport_key: berth_transport_iroh::endpoint_key(&[7; 32]),
             },
             config: Arc::new(self.config.clone()),
-            backend: Backend::Fake,
+            backends: vec![Backend::Fake],
             late: Late::default(),
         }
     }
@@ -1010,6 +1010,8 @@ impl Storage {
             spec: StoragePoolSpec::default(),
             status: StoragePoolStatus {
                 node: self.node,
+                capabilities: Default::default(),
+                lacking: Default::default(),
                 total: 0,
                 used: 0,
                 free: 0,

@@ -1,4 +1,4 @@
-//! QEMU q35 with UEFI firmware, every file passed as a descriptor and controlled over QMP.
+//! QEMU q35 and ARM virt with UEFI firmware, every file passed as a descriptor and controlled over QMP.
 
 mod facts;
 mod lower;
@@ -9,7 +9,7 @@ mod readback;
 mod rpc;
 
 pub use facts::{QemuFacts, QemuMachine};
-pub use lower::{QemuArgv, QemuLower};
+pub use lower::{QemuArgv, QemuHvfLower, QemuLower};
 #[cfg(feature = "endpoint")]
 pub use qmp::{QmpCodec, QmpIn, QmpOut};
 pub use readback::parts;
