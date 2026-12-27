@@ -451,6 +451,52 @@ fn a_restored_guest_has_a_disk_for_cloud_init_if_it_had_one() {
 }
 
 #[test]
+fn restoring_beside_checks_placement_before_using_the_key() {
+    let world = world();
+    berthd(async {
+        let node = world.boot().await;
+        let vm = a_vm(&world, &node).await;
+        let backup = back_up(&node, vm).await;
+        let original = request(&node, backup, "copy", |request| {
+            request.spec.arch = Some(berth_types::Arch::X86_64);
+        })
+        .await;
+        let here = &node.deps.node.name;
+        for (placement, why) in [
+            (
+                json!({ "require": { "notOn": [here] } }),
+                "excluded by name",
+            ),
+            (
+                json!({ "require": { "nodeLabels": { "rack": "west" } } }),
+                "rack=west",
+            ),
+            (json!({ "target": { "node": "other-node" } }), "other-node"),
+            (json!({ "target": { "pool": "other-pool" } }), "other-pool"),
+        ] {
+            let mut copy = original.clone();
+            copy.spec.placement = serde_json::from_value(placement).unwrap();
+            let problem = send(&node, backup, copy).await.unwrap_err();
+            assert_eq!(problem.code, ProblemCode::Conflict);
+            assert!(problem.detail.contains(why), "{problem}");
+        }
+        let mut copy = original.clone();
+        copy.spec.placement.require.backend = Some("vz".parse().unwrap());
+        let problem = send(&node, backup, copy).await.unwrap_err();
+        assert_eq!(problem.code, ProblemCode::Unsupported);
+        assert_eq!(node.vms.list(&node.admin()).await.unwrap().len(), 1);
+        let copy = send(&node, backup, original).await.unwrap();
+        let copy = restored(&node, copy).await;
+        assert_eq!(copy.status.phase, VmPhase::Stopped);
+        assert_eq!(copy.spec.arch, Some(berth_types::Arch::X86_64));
+        assert_eq!(
+            copy.spec.placement.target,
+            berth_spec::PlacementTarget::Auto
+        );
+    });
+}
+
+#[test]
 fn a_restore_beside_refuses_the_original_vm_id() {
     let world = world();
     berthd(async {
