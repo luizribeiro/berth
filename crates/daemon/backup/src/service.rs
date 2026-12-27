@@ -714,6 +714,13 @@ impl BackupService for Backups {
                 !disks.below(&real(&pool)).is_disjoint(&target)
             });
             match shared {
+                #[cfg(target_os = "macos")]
+                Some(pool) => Err(conflict(format!(
+                    "{shown} and storage pool {pool} could share physical storage on this Mac, \
+                     so the VM and its backup could be lost together"
+                ))
+                .with_hint("allow this risk explicitly with --same-disk")),
+                #[cfg(not(target_os = "macos"))]
                 Some(pool) => Err(conflict(format!(
                     "{shown} is on the same disk as the storage pool {pool}, so the VM and its \
                      backup would be lost together"

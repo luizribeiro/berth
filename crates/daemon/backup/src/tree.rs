@@ -10,6 +10,9 @@ use rustix::{
     io::Errno,
 };
 
+#[cfg(target_os = "macos")]
+mod darwin;
+
 const FILE: Mode = Mode::from_raw_mode(0o600);
 const DIRECTORY: Mode = Mode::from_raw_mode(0o700);
 
@@ -33,7 +36,10 @@ fn split(path: &str) -> (&str, &str) {
 impl Tree {
     pub fn open(path: &Path) -> io::Result<Self> {
         let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC;
-        Ok(Self(rustix::fs::openat(CWD, path, flags, Mode::empty())?))
+        let root = rustix::fs::openat(CWD, path, flags, Mode::empty())?;
+        #[cfg(target_os = "macos")]
+        darwin::require_apfs(rustix::fs::fstatfs(&root)?.f_fstypename.map(|c| c as u8))?;
+        Ok(Self(root))
     }
 
     /// Goes through one directory after the other, because `RestrictSUIDSGID` in the unit of berthd
@@ -55,7 +61,10 @@ impl Tree {
             parent = Some(open_in(parent.as_ref().unwrap_or(&self.0), name)?);
         }
         let parent = parent.as_ref().unwrap_or(&self.0);
-        Ok(rustix::fs::openat(parent, name, flags, mode)?)
+        let file = rustix::fs::openat(parent, name, flags, mode)?;
+        #[cfg(target_os = "macos")]
+        darwin::same_volume(parent, &file)?;
+        Ok(file)
     }
 
     fn directory(&self, path: &str) -> io::Result<OwnedFd> {
@@ -88,10 +97,13 @@ impl Tree {
         let ends = path.match_indices('/').map(|(at, _)| at);
         for end in ends.chain([path.len()]) {
             let (parent, name) = split(&path[..end]);
-            match rustix::fs::mkdirat(self.directory(parent)?, name, DIRECTORY) {
+            let parent = self.directory(parent)?;
+            match rustix::fs::mkdirat(&parent, name, DIRECTORY) {
                 Ok(()) | Err(Errno::EXIST) => {}
                 Err(error) => return Err(error.into()),
             }
+            #[cfg(target_os = "macos")]
+            darwin::sync(&parent)?;
         }
         Ok(())
     }
@@ -151,6 +163,8 @@ impl Tree {
             return Err(io::ErrorKind::FileTooLarge.into());
         }
         if again {
+            #[cfg(target_os = "macos")]
+            rustix::fs::fcntl_nocache(&file, true)?;
             // Whoever does not know this has nothing to drop.
             #[cfg(not(target_os = "macos"))]
             let _ = rustix::fs::fadvise(&file, 0, None, rustix::fs::Advice::DontNeed);
@@ -191,14 +205,18 @@ impl Tree {
         let flags = OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW;
         let written = rustix::fs::openat(&directory, &*temporary, flags | OFlags::CLOEXEC, FILE)
             .map_err(io::Error::from)
-            .and_then(|file| File::from(file).write_all(content))
+            .and_then(|file| {
+                let mut file = File::from(file);
+                file.write_all(content)?;
+                #[cfg(target_os = "macos")]
+                darwin::sync(&file)?;
+                Ok(())
+            })
             .and_then(|()| {
-                Ok(rustix::fs::renameat(
-                    &directory,
-                    &*temporary,
-                    &directory,
-                    name,
-                )?)
+                rustix::fs::renameat(&directory, &*temporary, &directory, name)?;
+                #[cfg(target_os = "macos")]
+                darwin::sync(&directory)?;
+                Ok(())
             });
         if written.is_err() {
             let _ = rustix::fs::unlinkat(&directory, &*temporary, AtFlags::empty());
@@ -209,7 +227,15 @@ impl Tree {
     pub fn rename(&self, from: &str, to: &str) -> io::Result<()> {
         let ((from, old), (to, new)) = (split(from), split(to));
         let (from, to) = (self.directory(from)?, self.directory(to)?);
+        #[cfg(target_os = "macos")]
+        darwin::sync(&open_in(&from, old)?)?;
         rustix::fs::renameat(&from, old, &to, new)?;
+        #[cfg(target_os = "macos")]
+        {
+            darwin::sync(&to)?;
+            darwin::sync(&from)
+        }
+        #[cfg(not(target_os = "macos"))]
         Ok(rustix::fs::fsync(&to)?)
     }
 
@@ -221,7 +247,10 @@ impl Tree {
             Err(error) if missing(&error) => return Ok(()),
             Err(error) => return Err(error),
         };
-        remove_from(&parent, name)
+        remove_from(&parent, name)?;
+        #[cfg(target_os = "macos")]
+        darwin::sync(&parent)?;
+        Ok(())
     }
 
     /// The bytes of all files below a directory.
@@ -236,12 +265,14 @@ impl Tree {
     /// Everything that was written so far is on the disk when this returns.
     pub fn sync(&self) -> io::Result<()> {
         #[cfg(target_os = "macos")]
-        return Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            "backup storage requires syncfs, unavailable on macOS",
-        ));
+        return darwin::sync(&self.0);
         #[cfg(not(target_os = "macos"))]
         Ok(rustix::fs::syncfs(&self.0)?)
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn sync_directory(&self, path: &str) -> io::Result<()> {
+        darwin::sync(&self.directory(path)?)
     }
 
     /// For [`std::fs::File::lock`]. Another node may use the same directory.
@@ -252,7 +283,10 @@ impl Tree {
 
 fn open_in(parent: impl AsFd, name: &str) -> Result<OwnedFd, Errno> {
     let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
-    rustix::fs::openat(parent, name, flags, Mode::empty())
+    let directory = rustix::fs::openat(&parent, name, flags, Mode::empty())?;
+    #[cfg(target_os = "macos")]
+    darwin::same_volume(parent, &directory)?;
+    Ok(directory)
 }
 
 fn remove_from(parent: &OwnedFd, name: &str) -> io::Result<()> {
@@ -365,12 +399,4 @@ mod tests {
         tree.remove("a").unwrap();
         assert!(!tree.has("a").unwrap());
     }
-}
-
-#[cfg(target_os = "macos")]
-#[test]
-fn a_store_cannot_promise_durability_without_syncfs() {
-    let directory = tempfile::tempdir().unwrap();
-    let tree = Tree::open(directory.path()).unwrap();
-    assert_eq!(tree.sync().unwrap_err().kind(), io::ErrorKind::Unsupported);
 }
