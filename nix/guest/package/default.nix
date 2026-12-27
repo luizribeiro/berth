@@ -6,6 +6,7 @@
   writeTextFile,
   shellcheck-minimal,
   nfpm,
+  zstd,
   agent,
   # Of the machines that the agent was built for, as `uname -m` prints it.
   arch,
@@ -61,6 +62,15 @@ let
   };
   scriptsForUpdates.scripts.postupgrade = script "updated";
 
+  # nFPM drops the prerelease from Arch's pkgver and leaves an extra dot in Alpine's rc suffix.
+  candidate = builtins.match "([0-9]+[.][0-9]+[.][0-9]+)-rc[.]([0-9]+)" version;
+  candidateVersion =
+    suffix:
+    lib.optionalAttrs (candidate != null) {
+      version_schema = "none";
+      version = builtins.head candidate + suffix + builtins.elemAt candidate 1;
+    };
+
   formats = {
     deb = {
       files = [
@@ -99,12 +109,14 @@ let
         packager = maintainer;
       };
     }
-    // withoutArguments;
+    // withoutArguments
+    // candidateVersion "rc";
     apk = {
       files = [ initScript ];
       apk = scriptsForUpdates;
     }
-    // withoutArguments;
+    // withoutArguments
+    // candidateVersion "_rc";
   };
 
   description =
@@ -154,7 +166,7 @@ let
 in
 runCommand "berth-agent-packages-${arch}-${version}"
   {
-    nativeBuildInputs = [ nfpm ];
+    nativeBuildInputs = [ nfpm ] ++ lib.optional (candidate != null) zstd;
     passthru = { inherit agent; };
   }
   ''
@@ -166,4 +178,10 @@ runCommand "berth-agent-packages-${arch}-${version}"
           --target $out/berth-agent-${arch}.${extensions.${packager} or packager}
       '') formats
     )}
+    ${lib.optionalString (candidate != null) ''
+      tar --zstd -xOf "$out/berth-agent-${arch}.pkg.tar.zst" .PKGINFO |
+        grep -Fx 'pkgver = ${formats.archlinux.version}-1'
+      tar --warning=no-unknown-keyword -xzOf "$out/berth-agent-${arch}.apk" .PKGINFO |
+        grep -Fx 'pkgver = ${formats.apk.version}'
+    ''}
   ''
