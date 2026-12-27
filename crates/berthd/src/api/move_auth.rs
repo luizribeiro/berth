@@ -188,7 +188,8 @@ impl Evidence {
             SignerId::Node(node) => Some(node),
             _ => None,
         };
-        let mut request = Request::post(claimed.path_and_query.as_str());
+        let peer = call.caller()?.peer;
+        let mut request = Request::post(claimed.path_and_query.as_str()).extension(peer);
         for (name, value) in &self.headers {
             if !COVERED_HEADERS.contains(&name.as_str()) {
                 return Err(VerifyError::Malformed.into());
@@ -224,7 +225,7 @@ impl Evidence {
         api.floor.cover(verified.proof().iat, false).await?;
         let caller = Caller {
             principal: verified.into_principal(),
-            peer: call.caller()?.peer,
+            peer,
             proof: Some(self.proof.clone()),
             allows: Some(RequestTarget::Node(from)),
             via,

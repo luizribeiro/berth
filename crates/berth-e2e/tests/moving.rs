@@ -6,7 +6,8 @@ mod common;
 
 use std::time::Duration;
 
-use berth_api::{List, MoveReply, Vm};
+use berth_api::{AuditRecord, List, MoveReply, PeerKind, Vm};
+use berth_auth::Principal;
 use berth_e2e::{Instance, InstanceOptions, fixture};
 use berth_spec::VmPhase;
 use serde_json::json;
@@ -310,4 +311,35 @@ async fn guest_laptop_moves_a_vm_and_finds_it_on_its_new_node() {
     assert!(output.status.success(), "{output:?}");
     assert_eq!(inside(&home, "web", marker).await, identity);
     ok(&home, &["vm", "delete", "web", "--force"]).await;
+}
+
+#[tokio::test]
+#[ignore = "e2e"]
+async fn both_nodes_audit_the_same_authorized_move_request() {
+    let (home, attic, web) = fleet(true).await;
+    ok(&home, &["vm", "stop", "web", "--force"]).await;
+    let laptop = home.invite_client("alice", "admin").await.unwrap();
+    let args = [&["-o", "json", "--via", "home"][..], &CHECK].concat();
+    let output = laptop.berth(&args).await.unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let reply: MoveReply = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(reply.blockers.is_empty(), "{reply:?}");
+    let mut proofs = Vec::new();
+    for (node, id) in [(&home, reply.from), (&attic, reply.to)] {
+        let page: List<AuditRecord> = read(node, &["audit", "--local"]).await;
+        let record = page
+            .items
+            .iter()
+            .find(|r| r.op == "vm.move" && r.is_allowed())
+            .unwrap();
+        assert_eq!(record.node, id);
+        assert_eq!(record.peer, PeerKind::Fleet);
+        assert_eq!(record.target, format!("/vms/{}", web.metadata.id));
+        assert!(
+            matches!(&record.principal, Some(Principal::User { user, .. }) if user.as_str() == "alice")
+        );
+        proofs.push(record.proof.unwrap());
+    }
+    assert_eq!(proofs[0], proofs[1]);
+    ok(&home, &["vm", "delete", "web"]).await;
 }
