@@ -47,6 +47,7 @@ fn volume_ops(world: &World) -> Vec<&'static str> {
         VolumeOp::CreateOverlay { .. } => Some("overlay"),
         VolumeOp::CreateBlank { vm: Some(_), .. } => Some("blank"),
         VolumeOp::CreateNvram { .. } => Some("nvram"),
+        VolumeOp::CreateVzNvram { .. } => Some("vz-nvram"),
         VolumeOp::WriteSeed { .. } => Some("seed"),
         VolumeOp::Copy { .. } => Some("copy"),
         VolumeOp::Attach { .. } => Some("attach"),

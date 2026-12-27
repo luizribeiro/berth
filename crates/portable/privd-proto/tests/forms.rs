@@ -116,6 +116,7 @@ fn name(request: &HostRequest) -> &'static str {
                 VolumeOp::CreateOverlay { .. } => "create overlay",
                 VolumeOp::CreateBlank { .. } => "create blank",
                 VolumeOp::CreateNvram { .. } => "create nvram",
+                VolumeOp::CreateVzNvram { .. } => "create vz nvram",
                 VolumeOp::WriteSeed { .. } => "write seed",
                 VolumeOp::Copy { .. } => "copy",
                 VolumeOp::Attach { .. } => "attach",
@@ -128,7 +129,7 @@ fn name(request: &HostRequest) -> &'static str {
     }
 }
 
-const REQUESTS: usize = 37;
+const REQUESTS: usize = 38;
 
 fn requests() -> Vec<HostRequest> {
     let (vm, id, size) = (vm(), volume(2), GiB(9));
@@ -213,6 +214,11 @@ fn requests() -> Vec<HostRequest> {
             size,
         },
         VolumeOp::CreateNvram {
+            id,
+            vm,
+            pool: pool(),
+        },
+        VolumeOp::CreateVzNvram {
             id,
             vm,
             pool: pool(),

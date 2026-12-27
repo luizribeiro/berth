@@ -162,6 +162,9 @@ fn describe_volume(op: &VolumeOp) -> String {
         VolumeOp::CreateNvram { id, vm, pool } => {
             format!("create-nvram volume={id} vm={vm} pool={}", pool.0)
         }
+        VolumeOp::CreateVzNvram { id, vm, pool } => {
+            format!("create-vz-nvram volume={id} vm={vm} pool={}", pool.0)
+        }
         VolumeOp::WriteSeed { id, vm, pool, iso } => format!(
             "write-seed volume={id} vm={vm} pool={} bytes={}",
             pool.0,

@@ -257,6 +257,9 @@ impl Definition {
             let (id, pool) = (self.nvram, PoolId(Name::default_storage()));
             ops.push(match self.nvram_from {
                 Some(from) => VolumeOp::Copy { from, id, vm, pool },
+                None if self.abi.as_ref().is_some_and(|pin| pin.backend == "vz") => {
+                    VolumeOp::CreateVzNvram { id, vm, pool }
+                }
                 None => VolumeOp::CreateNvram { id, vm, pool },
             });
         }
