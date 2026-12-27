@@ -1,59 +1,12 @@
-use std::{fmt, net::SocketAddrV4, str::FromStr};
+use std::net::SocketAddrV4;
 
 use roost_types::{
-    Blake3, DeviceSlot, Generation, GiB, ImageFormat, Mac, MiB, Millis, ParseError, Protocol,
-    Reach, RuntimeId, Sha256, VmId, VolumeId,
+    Blake3, DeviceSlot, Generation, GiB, ImageFormat, Mac, MiB, Millis, Protocol, Reach, RuntimeId,
+    Sha256, VmId, VolumeId,
 };
 use serde::{Deserialize, Serialize};
 
-/// Names a file descriptor in a launch.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct SlotName(String);
-
-impl SlotName {
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-}
-
-impl fmt::Display for SlotName {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
-impl FromStr for SlotName {
-    type Err = ParseError;
-
-    fn from_str(text: &str) -> Result<Self, ParseError> {
-        let valid = (1..=32).contains(&text.len())
-            && text
-                .bytes()
-                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
-        if valid {
-            Ok(Self(text.to_owned()))
-        } else {
-            Err(ParseError::new(
-                "SlotName",
-                "must be 1 to 32 characters from a-z, 0-9 and '-'",
-            ))
-        }
-    }
-}
-
-impl Serialize for SlotName {
-    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        s.collect_str(self)
-    }
-}
-
-impl<'de> Deserialize<'de> for SlotName {
-    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        String::deserialize(d)?
-            .parse()
-            .map_err(serde::de::Error::custom)
-    }
-}
+pub use roost_types::SlotName;
 
 /// One generation of a VM, ready to launch: `gen/<n>/launch.bin`. Backend-neutral, and the only
 /// thing the launcher and roost-privd understand about a VM.

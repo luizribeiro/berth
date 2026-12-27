@@ -1,45 +1,11 @@
-use std::{collections::BTreeSet, fmt, str::FromStr};
+use std::collections::BTreeSet;
 
-use roost_types::{Arch, MiB, ParseError, SemVer};
+use roost_types::{Arch, MiB, SemVer};
 use serde::{Deserialize, Serialize};
 
 use crate::CpuLabel;
 
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct BackendId(String);
-
-impl BackendId {
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-}
-
-impl fmt::Display for BackendId {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
-impl FromStr for BackendId {
-    type Err = ParseError;
-
-    fn from_str(text: &str) -> Result<Self, ParseError> {
-        let valid = (1..=32).contains(&text.len())
-            && text
-                .bytes()
-                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
-        if valid {
-            Ok(Self(text.to_owned()))
-        } else {
-            Err(ParseError::new(
-                "BackendId",
-                "must be 1 to 32 characters from a-z, 0-9 and '-'",
-            ))
-        }
-    }
-}
-
-roost_types::text_serde!(BackendId, "BackendId", "^[a-z0-9-]{1,32}$");
+pub use roost_types::BackendId;
 
 /// Everything lowering may know about the machine it lowers for.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

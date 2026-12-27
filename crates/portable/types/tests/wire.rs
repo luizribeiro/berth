@@ -1,8 +1,8 @@
 use proptest::prelude::*;
 use roost_types::{
-    Arch, Autostart, Blake3, Bytes64, DeviceSlot, FleetId, GiB, GuestMetadata, InstanceName,
-    LabelKey, LabelValue, Labels, LoginName, Mac, MiB, Millis, Name, NodeId, ObjectId, ParseError,
-    RuntimeId, SemVer, Sha256, UniqueName, UnixMillis, VmId, VmRef,
+    Arch, Autostart, BackendId, Blake3, Bytes64, DeviceSlot, FleetId, GiB, GuestMetadata,
+    InstanceName, LabelKey, LabelValue, Labels, LoginName, Mac, MiB, Millis, Name, NodeId,
+    ObjectId, ParseError, RuntimeId, SemVer, Sha256, SlotName, UniqueName, UnixMillis, VmId, VmRef,
 };
 use serde::{Serialize, de::DeserializeOwned};
 
@@ -44,6 +44,8 @@ fn values_have_one_json_form_and_survive_postcard() {
     round_trips(&Bytes64(vec![0xff, 0xfe]), "\"__4\"");
     round_trips(&Arch::X86_64, "\"x86_64\"");
     round_trips(&"web-1".parse::<Name>().unwrap(), "\"web-1\"");
+    round_trips(&"qemu".parse::<BackendId>().unwrap(), "\"qemu\"");
+    round_trips(&"disk-0".parse::<SlotName>().unwrap(), "\"disk-0\"");
     round_trips(&"disk-root".parse::<DeviceSlot>().unwrap(), "\"disk-root\"");
     round_trips(&SemVer::new(11, 1, 2), "\"11.1.2\"");
     round_trips(
@@ -52,6 +54,18 @@ fn values_have_one_json_form_and_survive_postcard() {
     );
     round_trips(&Autostart { order: 3 }, r#"{"order":3}"#);
     round_trips(&MiB(2048), "2048");
+}
+
+#[test]
+fn backend_and_descriptor_names_share_the_same_limits() {
+    for text in ["-", "qemu-1", &"x".repeat(32)] {
+        assert_eq!(text.parse::<BackendId>().unwrap().as_str(), text);
+        assert_eq!(text.parse::<SlotName>().unwrap().as_str(), text);
+    }
+    for text in ["", "A", "a_b", "x/y", &"x".repeat(33)] {
+        assert_eq!(text.parse::<BackendId>().unwrap_err().kind, "BackendId");
+        assert_eq!(text.parse::<SlotName>().unwrap_err().kind, "SlotName");
+    }
 }
 
 #[test]

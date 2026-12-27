@@ -84,7 +84,16 @@ pub struct Autostart {
 }
 
 macro_rules! bounded_slug {
+    ($(#[$doc:meta])* $name:ident, $schema:literal) => {
+        bounded_slug!(
+            $(#[$doc])* $name, $schema, "^[a-z0-9-]{1,32}$", 32, b"-",
+            "must be 1 to 32 characters from a-z, 0-9 and '-'"
+        );
+    };
     ($(#[$doc:meta])* $name:ident, $schema:literal, $pattern:literal, $max:literal, $extra:literal) => {
+        bounded_slug!($(#[$doc])* $name, $schema, $pattern, $max, $extra, concat!("must match ", $pattern));
+    };
+    ($(#[$doc:meta])* $name:ident, $schema:literal, $pattern:literal, $max:literal, $extra:literal, $reason:expr) => {
         $(#[$doc])*
         #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
         pub struct $name(String);
@@ -111,7 +120,7 @@ macro_rules! bounded_slug {
                 if (1..=$max).contains(&text.len()) && text.bytes().all(allowed) {
                     Ok(Self(text.to_owned()))
                 } else {
-                    Err(ParseError::new($schema, concat!("must match ", $pattern)))
+                    Err(ParseError::new($schema, $reason))
                 }
             }
         }
@@ -119,6 +128,13 @@ macro_rules! bounded_slug {
         crate::text_serde!($name, $schema, $pattern);
     };
 }
+
+bounded_slug!(BackendId, "BackendId");
+bounded_slug!(
+    /// Names a file descriptor in a launch.
+    SlotName,
+    "SlotName"
+);
 
 bounded_slug!(
     /// A stable device position that comes from the VM's identity, such as `disk-root`.
