@@ -558,6 +558,7 @@ Common tasks are available through [just](https://github.com/casey/just):
 | `just check`              | Run all checks (`nix flake check` and `just wasm`)   |
 | `just dist-check`         | Build the packages to install and check them (slow)  |
 | `just test`               | Run tests (`cargo nextest run --workspace`)          |
+| `just test <package>`     | Build and run tests for one Cargo package            |
 | `just lint`               | Run clippy, denying warnings                         |
 | `just fmt`                | Format the tree (`nix fmt`)                          |
 | `just watch`              | Run [bacon](https://dystroy.org/bacon/) continuously |
@@ -565,6 +566,9 @@ Common tasks are available through [just](https://github.com/casey/just):
 | `just conformance <name>` | Run the VMM cases against `fake`, `qemu` or `ch`     |
 | `just e2e <file>`         | Run one file of end-to-end tests (needs KVM)         |
 | `just vm <name>`          | Run one test in virtual machines (needs KVM)         |
+
+For a short feedback loop, run `just test berth-node --test admission` or
+`just test berth -E 'test(the_exit_code)'` with a nextest filter.
 
 GitHub Actions runs the same recipes for every push to `main` or `ci/**` and
 every pull request (`.github/workflows/ci.yml`). It finds end-to-end tests,

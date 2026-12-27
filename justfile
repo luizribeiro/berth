@@ -18,8 +18,17 @@ default:
 check: wasm
     {{ build_slot }} {{ nix }} flake check
 
-test:
-    {{ build_slot }} cargo nextest run --workspace
+[doc("Run the workspace or one package with optional nextest filters")]
+[positional-arguments]
+test *args:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if (( $# )); then
+        package=$1
+        shift
+        exec {{ build_slot }} cargo nextest run --package "$package" "$@"
+    fi
+    exec {{ build_slot }} cargo nextest run --workspace
 
 lint:
     {{ build_slot }} cargo clippy --workspace --all-targets -- --deny warnings
