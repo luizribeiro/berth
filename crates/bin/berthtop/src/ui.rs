@@ -299,7 +299,7 @@ impl Ui {
         l
     }
 
-    fn tabs(&self, width: usize) -> Line {
+    fn tabs(&self, width: usize, show_charts: bool) -> Line {
         let mut l = Line::default();
         let gap = if width >= 84 { 3 } else { 1 };
         for (i, (p, label)) in PAGES.iter().enumerate() {
@@ -313,8 +313,8 @@ impl Ui {
                 .add(if on { CPU } else { DIM }, format!("{} ", i + 1))
                 .bold(if on { CPU } else { DIM }, label);
         }
-        if width > 103 {
-            let n = self.history.0.len().min(width / 4 - 3);
+        if show_charts && width > 103 {
+            let n = self.history.0.len().min(charts::sample_width(width));
             l.to(width - 19).add(DIM, format!("Last {n:>3} samples"));
         }
         l
@@ -458,11 +458,12 @@ impl Ui {
             return vec![line];
         }
         let b = &self.browse;
-        let mut lines = vec![self.heading(width), self.tabs(width)];
+        let show_charts = b.page == Page::Overview && !self.help && height >= 15 && width >= 72;
+        let mut lines = vec![self.heading(width), self.tabs(width, show_charts)];
         if self.help {
             lines.extend(self.guide());
         } else {
-            if height >= 15 && width >= 72 {
+            if show_charts {
                 let chart_height = if height >= 36 {
                     4
                 } else if height >= 23 {
@@ -479,9 +480,9 @@ impl Ui {
                     width,
                     chart_height,
                 ));
-                if height >= 24 {
-                    lines.push(Line::default());
-                }
+            }
+            if height >= 24 {
+                lines.push(Line::default());
             }
             if let Some(why) = &self.fleet.problem {
                 let mut l = Line::default();
