@@ -22,23 +22,23 @@ pub fn clean(s: &str) -> String {
         .collect()
 }
 
-pub fn fit(s: &str, width: usize) -> String {
+fn fit(s: &mut String, width: usize) {
     if s.width() <= width {
-        return s.to_owned();
+        return;
     }
     if width == 0 {
-        return String::new();
+        s.clear();
+        return;
     }
     let mut used = 0;
-    let mut out: String = s
-        .chars()
-        .take_while(|c| {
-            used += c.width().unwrap_or_default();
-            used < width
-        })
-        .collect();
-    out.push('…');
-    out
+    for (at, c) in s.char_indices() {
+        used += c.width().unwrap_or_default();
+        if used >= width {
+            s.truncate(at);
+            break;
+        }
+    }
+    s.push('…');
 }
 
 #[derive(Clone, Default)]
@@ -49,7 +49,9 @@ pub struct Line {
 
 impl Line {
     pub fn add(&mut self, color: Color, text: impl AsRef<str>) -> &mut Self {
-        let value = clean(text.as_ref());
+        self.push_clean(color, clean(text.as_ref()))
+    }
+    fn push_clean(&mut self, color: Color, value: String) -> &mut Self {
         self.len += value.width();
         self.parts.push(MixedTextContent::new(value).color(color));
         self
@@ -62,7 +64,7 @@ impl Line {
         self
     }
     pub fn pad(&mut self, n: usize) -> &mut Self {
-        self.add(DIM, " ".repeat(n))
+        self.push_clean(DIM, " ".repeat(n))
     }
     pub fn to(&mut self, end: usize) -> &mut Self {
         self.pad(end.saturating_sub(self.len))
@@ -74,12 +76,13 @@ impl Line {
         text: impl AsRef<str>,
         right: bool,
     ) -> &mut Self {
-        let text = fit(&clean(text.as_ref()), width);
+        let mut text = clean(text.as_ref());
+        fit(&mut text, width);
         let pad = width.saturating_sub(text.width());
         if right {
             self.pad(pad);
         }
-        self.add(color, text);
+        self.push_clean(color, text);
         if !right {
             self.pad(pad);
         }
@@ -94,7 +97,7 @@ impl Line {
             if left == 0 {
                 return false;
             }
-            p.text = fit(&p.text, left);
+            fit(&mut p.text, left);
             left = left.saturating_sub(p.text.width());
             true
         });
@@ -162,4 +165,19 @@ pub fn meter(line: &mut Line, width: usize, value: Option<f64>, color: Color) {
         "━".repeat(count),
     );
     line.add(EDGE, "┄".repeat(width - count));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn field_and_line_clipping_respect_display_width_after_cleaning() {
+        let mut line = Line::default();
+        line.field(5, CPU, "\x1b中\nxyz", false);
+        assert_eq!(line.parts[0].text, "�中�…");
+        line.clip(3);
+        assert_eq!(line.parts[0].text, "�…");
+        assert_eq!(line.len, 2);
+    }
 }

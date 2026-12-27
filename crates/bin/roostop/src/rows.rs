@@ -15,6 +15,12 @@ pub enum Page {
     Activity,
 }
 
+impl Page {
+    pub fn groupable(self) -> bool {
+        matches!(self, Self::Vms | Self::Overview | Self::Processes)
+    }
+}
+
 pub const PAGES: [(Page, &str); 6] = [
     (Page::Overview, "Overview"),
     (Page::Nodes, "Nodes"),
@@ -98,7 +104,21 @@ impl Row<'_> {
         }
     }
 
-    pub fn compare(&self, b: &Self, sort: Sort) -> Ordering {
+    fn group(&self) -> (&str, &str) {
+        let guest = match self.item {
+            Item::Process(g, _) => g.name.as_str(),
+            _ => "",
+        };
+        (&self.host.name, guest)
+    }
+
+    pub fn compare(&self, b: &Self, sort: Sort, grouped: bool) -> Ordering {
+        if grouped {
+            let order = self.group().cmp(&b.group());
+            if order != Ordering::Equal {
+                return order;
+            }
+        }
         let name = || {
             self.name()
                 .cmp(b.name())
@@ -211,16 +231,15 @@ enum Column {
 }
 
 impl Column {
-    fn heading(self, page: Page) -> &'static str {
+    fn expands(self) -> bool {
+        use Column::*;
+        matches!(self, Name | Host | Trend | Usage | Vm | Platform | Project)
+    }
+
+    fn heading(self, page: Page, title: &str) -> &str {
         use Column::*;
         match self {
-            Name => match page {
-                Page::Nodes => "NODE",
-                Page::Processes => "PROCESS",
-                Page::Storage => "POOL",
-                Page::Activity => "TARGET",
-                _ => "VM",
-            },
+            Name => title,
             Host => "NODE",
             Platform => "PLATFORM",
             Count => "VMs",
@@ -421,14 +440,10 @@ impl Table {
             .collect();
         let available = width - 3;
         let mut used: usize = cols.iter().map(|(_, w)| w + 1).sum();
-        let expand = cols
-            .iter()
-            .filter(|(c, _)| matches!(c, Name | Host | Trend | Usage | Vm | Platform | Project))
-            .count();
+        let mut slots = cols.iter().filter(|(c, _)| c.expands()).count();
         let mut extra = available.saturating_sub(used);
-        let mut slots = expand;
         for (c, w) in &mut cols {
-            if matches!(c, Name | Host | Trend | Usage | Vm | Platform | Project) {
+            if c.expands() {
                 let add = extra / slots;
                 *w += add;
                 extra -= add;
@@ -458,11 +473,7 @@ impl Table {
                     | (Column::Name, Some(Sort::Name))
                     | (Column::Read | Column::Write, Some(Sort::Io))
             );
-            let text = if matches!(c, Column::Name) {
-                title
-            } else {
-                c.heading(self.page)
-            };
+            let text = c.heading(self.page, title);
             let label = if sorted {
                 format!(
                     "{text}{}",

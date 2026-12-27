@@ -89,10 +89,9 @@ impl Ui {
             self.browse = Browse::default();
             self.back.clear();
         }
-        self.browse.cursor = self
-            .browse
-            .cursor
-            .min(self.rows(self.browse.page).len().saturating_sub(1));
+        if self.browse.cursor > 0 {
+            self.browse.cursor = self.browse.cursor.min(self.row_count().saturating_sub(1));
+        }
     }
 
     pub fn inspection(&self) -> Inspection {
@@ -112,9 +111,8 @@ impl Ui {
         self.browse.page == Page::Processes
     }
 
-    fn rows(&self, page: Page) -> Vec<Row<'_>> {
+    fn visit<'a>(&'a self, page: Page, mut visit: impl FnMut(Row<'a>)) {
         let b = &self.browse;
-        let mut rows = Vec::new();
         let query = b.query.to_lowercase();
         for host in &self.fleet.hosts {
             if b.host.as_ref().is_some_and(|name| *name != host.name) {
@@ -123,7 +121,7 @@ impl Ui {
             let mut push = |item| {
                 let r = Row { host, item };
                 if r.matches(&query) {
-                    rows.push(r)
+                    visit(r)
                 }
             };
             match page {
@@ -155,23 +153,24 @@ impl Ui {
                 }
             }
         }
+    }
+
+    fn row_count(&self) -> usize {
+        let mut count = 0;
+        self.visit(self.browse.page, |_| count += 1);
+        count
+    }
+
+    fn rows(&self, page: Page) -> Vec<Row<'_>> {
+        let mut rows = Vec::new();
+        self.visit(page, |row| rows.push(row));
         let sort = match page {
-            Page::Nodes if b.page == Page::Overview => Sort::Name,
+            Page::Nodes if self.browse.page == Page::Overview => Sort::Name,
             Page::Activity | Page::Storage => Sort::Cpu,
-            _ => b.sort,
+            _ => self.browse.sort,
         };
-        rows.sort_by(|a, b| a.compare(b, sort));
-        if b.tree && matches!(page, Page::Vms | Page::Overview | Page::Processes) {
-            rows.sort_by_key(|r| {
-                (
-                    r.host.name.as_str(),
-                    match r.item {
-                        Item::Process(g, _) => g.name.as_str(),
-                        _ => "",
-                    },
-                )
-            })
-        }
+        let grouped = self.browse.tree && page.groupable();
+        rows.sort_by(|a, b| a.compare(b, sort, grouped));
         rows
     }
 
@@ -245,7 +244,7 @@ impl Ui {
                 };
                 b.cursor = 0
             }
-            Char('t') if matches!(b.page, Page::Vms | Page::Overview | Page::Processes) => {
+            Char('t') if b.page.groupable() => {
                 b.tree = !b.tree;
                 b.cursor = 0;
             }
@@ -254,7 +253,7 @@ impl Ui {
             Home => b.cursor = 0,
             Down | Char('j') | PageDown | End => {
                 let cursor = b.cursor;
-                let count = self.rows(self.browse.page).len();
+                let count = self.row_count();
                 self.browse.cursor = count.saturating_sub(1).min(match code {
                     End => count,
                     PageDown => cursor + 10,
@@ -353,7 +352,14 @@ impl Ui {
         note
     }
 
-    fn table(&self, page: Page, width: usize, limit: usize, active: bool) -> Vec<Line> {
+    fn table(
+        &self,
+        lines: &mut Vec<Line>,
+        page: Page,
+        width: usize,
+        limit: usize,
+    ) -> Option<Row<'_>> {
+        let active = page == self.browse.page;
         let rows = self.rows(page);
         let table = Table::new(page, width);
         let title = match page {
@@ -366,11 +372,11 @@ impl Ui {
         let sort =
             (active && !matches!(page, Page::Storage | Page::Activity)).then_some(self.browse.sort);
         let label = if page == Page::Activity {
-            "TARGET".to_owned()
+            title.to_owned()
         } else {
             format!("{title} · {}", rows.len())
         };
-        let mut lines = vec![table.header(&label, sort)];
+        lines.push(table.header(&label, sort));
         let cursor = if active {
             self.browse.cursor.min(rows.len().saturating_sub(1))
         } else {
@@ -407,7 +413,7 @@ impl Ui {
             );
             lines.push(l);
         }
-        lines
+        rows.get(cursor).copied()
     }
 
     fn guide(&self) -> Vec<Line> {
@@ -457,8 +463,9 @@ impl Ui {
         let b = &self.browse;
         let show_charts = b.page == Page::Overview && !self.help && height >= 15 && width >= 72;
         let mut lines = vec![self.heading(width), self.tabs(width, show_charts)];
-        if self.help {
+        let selected = if self.help {
             lines.extend(self.guide());
+            None
         } else {
             if show_charts {
                 let chart_height = if height >= 36 {
@@ -525,7 +532,7 @@ impl Ui {
             let mut activity = 0;
             if b.page == Page::Overview && room >= 7 {
                 let count = (room / 3).min(self.fleet.hosts.len().max(1));
-                lines.extend(self.table(Page::Nodes, width, count, false));
+                self.table(&mut lines, Page::Nodes, width, count);
                 if room >= 16 {
                     lines.push(Line::default());
                 }
@@ -535,12 +542,13 @@ impl Ui {
             }
             let reserved = if activity > 0 { 2 + activity } else { 0 };
             let count = height.saturating_sub(lines.len() + 3 + reserved);
-            lines.extend(self.table(b.page, width, count, true));
+            let selected = self.table(&mut lines, b.page, width, count);
             if activity > 0 {
                 lines.push(Line::default());
-                lines.extend(self.table(Page::Activity, width, activity, false));
+                self.table(&mut lines, Page::Activity, width, activity);
             }
-        }
+            selected
+        };
         lines.resize(height - 2, Line::default());
         let mut info = Line::default();
         if self.editing || !b.query.is_empty() {
@@ -550,8 +558,7 @@ impl Ui {
             }
             info.add(DIM, "   Esc clears");
         } else if !self.help {
-            let rows = self.rows(b.page);
-            if let Some(row) = rows.get(b.cursor.min(rows.len().saturating_sub(1))) {
+            if let Some(row) = selected {
                 info.add(CPU, "  › ").add(TEXT, row.detail());
             } else if let Some(reason) = self.fleet.hosts.iter().find_map(|h| h.problem.as_ref()) {
                 info.add(GOLD, format!("  {reason}"));
@@ -579,5 +586,36 @@ impl Ui {
             l.clip(width)
         }
         lines
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn grouped_processes_keep_their_sort_and_cursor_within_the_filter() {
+        let mut ui = Ui::new("lab".into(), Page::Processes, false);
+        ui.update(Arc::new(crate::demo::frame(122)));
+        ui.key(KeyCode::Char('t'));
+        ui.key(KeyCode::Char('m'));
+        ui.browse.query = "prod".into();
+        ui.key(KeyCode::End);
+        let rows = ui.rows(Page::Processes);
+        assert_eq!(ui.browse.cursor, rows.len() - 1);
+        let names: Vec<_> = rows.iter().map(Row::name).collect();
+        assert_eq!(
+            names,
+            [
+                "gunicorn",
+                "journald",
+                "postgres",
+                "journald",
+                "meilisearch",
+                "journald"
+            ]
+        );
+        ui.update(Arc::default());
+        assert_eq!(ui.browse.cursor, 0);
     }
 }
