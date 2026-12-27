@@ -25,6 +25,8 @@ pub use everyone::{Survey, Told};
 pub use patience::{PATIENCE, patience};
 pub use place::verify_record;
 pub use route::{node_address, verify_roster};
-pub use select::{GUEST_SOCKET, SYSTEM_SOCKET, Selection, SelectionInput, select};
+pub use select::{
+    GUEST_SOCKET, SYSTEM_SOCKET, Selection, SelectionInput, place_variables, relay_variable, select,
+};
 pub use sign::{ProofScope, RequestSigner};
 pub use upload::Upload;

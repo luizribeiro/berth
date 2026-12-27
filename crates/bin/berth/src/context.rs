@@ -109,10 +109,11 @@ async fn catch_up(app: &App, name: &Name) -> Result<(), ClientError> {
 /// A variable goes before the current context, and may have been set long ago.
 pub fn say_if_unused(current: &Name) {
     let set = |name| std::env::var(name).ok().filter(|value| !value.is_empty());
-    let (variable, used) = match (set("BERTH_CONTEXT"), set("BERTH_INSTANCE")) {
+    let [(_, context_var), (_, instance_var)] = crate::places();
+    let (variable, used) = match (set(context_var), set(instance_var)) {
         (Some(context), _) if context == current.as_str() => return,
-        (Some(context), _) => ("BERTH_CONTEXT", format!("the context {context}")),
-        (None, Some(instance)) => ("BERTH_INSTANCE", format!("the instance {instance}")),
+        (Some(context), _) => (context_var, format!("the context {context}")),
+        (None, Some(instance)) => (instance_var, format!("the instance {instance}")),
         (None, None) => return,
     };
     output::note(format!(

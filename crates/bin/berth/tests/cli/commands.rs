@@ -1526,11 +1526,25 @@ async fn a_variable_that_names_no_place_is_named_itself() {
         let said = String::from_utf8(output.stderr).unwrap();
         (output.status.success(), said)
     };
-    for variable in ["BERTH_INSTANCE", "BERTH_CONTEXT"] {
+    for variable in [
+        "BERTH_INSTANCE",
+        "BERTH_CONTEXT",
+        "ROOST_INSTANCE",
+        "ROOST_CONTEXT",
+    ] {
         let (works, said) = list(variable, "Not/A/Name").await;
         assert!(!works);
         assert!(said.contains(variable), "{said}");
     }
+    let output = node
+        .command(&["vm", "list"])
+        .env("BERTH_CONTEXT", "Not/A/Name")
+        .env("BERTH_INSTANCE", "Not/A/Name")
+        .env("ROOST_INSTANCE", "berth-test")
+        .output()
+        .await
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
     let (works, said) = list("BERTH_CONTEXT", "").await;
     assert!(works, "{said}");
     // Without an instance, this looks for a berthd of the system or a saved context.

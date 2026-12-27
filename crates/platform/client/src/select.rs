@@ -10,12 +10,34 @@ pub const GUEST_SOCKET: &str = "/run/berth-guest/api.sock";
 /// The daemon that runs as a system service.
 pub const SYSTEM_SOCKET: &str = "/run/berth/api.sock";
 
+/// A stale context can redirect an instance to another fleet, so both selectors
+/// must come from the same generation of variables.
+pub fn place_variables(present: impl Fn(&str) -> bool) -> [&'static str; 2] {
+    let current = ["ROOST_CONTEXT", "ROOST_INSTANCE"];
+    let legacy = ["BERTH_CONTEXT", "BERTH_INSTANCE"];
+    if current.into_iter().any(&present) || !legacy.into_iter().any(present) {
+        current
+    } else {
+        legacy
+    }
+}
+
+pub fn relay_variable() -> &'static str {
+    if std::env::var_os("ROOST_RELAY_ONLY").is_none()
+        && std::env::var_os("BERTH_RELAY_ONLY").is_some()
+    {
+        "BERTH_RELAY_ONLY"
+    } else {
+        "ROOST_RELAY_ONLY"
+    }
+}
+
 /// Everything the choice depends on, so it can be tested without an environment.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SelectionInput {
-    /// `--context` or `BERTH_CONTEXT`.
+    /// `--context` or `ROOST_CONTEXT`.
     pub context: Option<Name>,
-    /// `--instance` or `BERTH_INSTANCE`.
+    /// `--instance` or `ROOST_INSTANCE`.
     pub instance: Option<InstanceName>,
     /// Whether the instance is from the command itself. A guest's variable must not lead away from the
     /// host's API, but somebody who names an instance means it.

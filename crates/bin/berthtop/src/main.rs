@@ -37,7 +37,7 @@ struct Args {
     #[arg(long, conflicts_with = "context")]
     instance: Option<InstanceName>,
     /// Only connect through fleet relays.
-    #[arg(long, env = "BERTH_RELAY_ONLY", value_parser = clap::builder::FalseyValueParser::new())]
+    #[arg(long, env = berth_client::relay_variable(), value_parser = clap::builder::FalseyValueParser::new())]
     relay_only: bool,
     /// Restrict VM inventory and operations to a project.
     #[arg(long)]
@@ -62,21 +62,25 @@ struct Args {
 impl Args {
     fn place(
         &self,
-        env: impl Fn(&str) -> Option<String>,
+        env: impl Fn(&str) -> Option<std::ffi::OsString>,
     ) -> anyhow::Result<(Option<Name>, Option<InstanceName>)> {
         if self.context.is_some() || self.instance.is_some() {
             return Ok((self.context.clone(), self.instance.clone()));
         }
-        if let Some(name) = env("BERTH_CONTEXT").filter(|s| !s.is_empty()) {
+        let [context, instance] = berth_client::place_variables(|key| env(key).is_some());
+        let value = |key| {
+            env(key)
+                .filter(|s| !s.is_empty())
+                .map(|s| {
+                    s.into_string()
+                        .map_err(|_| anyhow::anyhow!("{key} is not UTF-8"))
+                })
+                .transpose()
+        };
+        if let Some(name) = value(context)? {
             return Ok((Some(name.parse()?), None));
         }
-        Ok((
-            None,
-            env("BERTH_INSTANCE")
-                .filter(|s| !s.is_empty())
-                .map(|s| s.parse())
-                .transpose()?,
-        ))
+        Ok((None, value(instance)?.map(|s| s.parse()).transpose()?))
     }
 
     async fn connect(&self) -> anyhow::Result<(String, Client)> {
@@ -86,7 +90,7 @@ impl Args {
             .or_else(|| std::env::home_dir().map(|p| p.join(".config")))
             .context("No configuration directory")?;
         let store = ContextStore::new(dir.join("berth"));
-        let (context, instance) = self.place(|key| std::env::var(key).ok())?;
+        let (context, instance) = self.place(|key| std::env::var_os(key))?;
         let mut input = SelectionInput::detect(context, instance, &store)?;
         input.is_instance_typed = self.instance.is_some();
         let selection = select(&input)?;
@@ -329,7 +333,30 @@ mod tests {
         assert_eq!(instance.unwrap().as_str(), "test");
         let args = Args::try_parse_from(["roostop", "--relay-only"]).unwrap();
         assert!(args.relay_only);
-        assert_eq!(args.place(|_| Some(String::new())).unwrap(), (None, None));
+        assert_eq!(
+            args.place(|_| Some(Default::default())).unwrap(),
+            (None, None)
+        );
+        let place = args
+            .place(|key| match key {
+                "BERTH_CONTEXT" => Some("prod".into()),
+                "ROOST_INSTANCE" => Some("dev".into()),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(place, (None, Some("dev".parse().unwrap())));
+    }
+
+    #[test]
+    fn malformed_current_context_cannot_redirect_to_a_legacy_fleet() {
+        use std::os::unix::ffi::OsStringExt as _;
+        let args = Args::try_parse_from(["roostop"]).unwrap();
+        let place = args.place(|key| match key {
+            "BERTH_CONTEXT" => Some("prod".into()),
+            "ROOST_CONTEXT" => Some(std::ffi::OsString::from_vec(vec![0xff])),
+            _ => None,
+        });
+        assert!(place.unwrap_err().to_string().contains("ROOST_CONTEXT"));
     }
 
     fn fixture() -> Ui {

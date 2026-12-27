@@ -41,7 +41,11 @@ use app::App;
 use output::Format;
 
 /// The options that say which node or fleet is meant, and their variables.
-const PLACES: [(&str, &str); 2] = [("context", "BERTH_CONTEXT"), ("instance", "BERTH_INSTANCE")];
+fn places() -> [(&'static str, &'static str); 2] {
+    let [context, instance] =
+        berth_client::place_variables(|name| std::env::var_os(name).is_some());
+    [("context", context), ("instance", instance)]
+}
 
 #[derive(Parser)]
 #[command(
@@ -63,10 +67,10 @@ struct Cli {
 #[command(next_help_heading = "Global options")]
 pub struct Global {
     /// Use the fleet of this saved context.
-    #[arg(long, global = true, env = "BERTH_CONTEXT", value_name = "NAME")]
+    #[arg(long, global = true, env = places()[0].1, value_name = "NAME")]
     context: Option<Name>,
     /// Use the daemon that you run yourself under this name.
-    #[arg(long, global = true, env = "BERTH_INSTANCE", value_name = "NAME")]
+    #[arg(long, global = true, env = places()[1].1, value_name = "NAME")]
     instance: Option<InstanceName>,
     #[arg(skip)]
     is_instance_typed: bool,
@@ -77,7 +81,7 @@ pub struct Global {
     #[arg(
         long,
         global = true,
-        env = "BERTH_RELAY_ONLY",
+        env = berth_client::relay_variable(),
         value_parser = clap::builder::FalseyValueParser::new()
     )]
     relay_only: bool,
@@ -156,7 +160,7 @@ impl Cli {
         args: impl IntoIterator<Item = impl Into<OsString> + Clone>,
     ) -> Result<Self, clap::Error> {
         let mut command = Self::command();
-        for (option, variable) in PLACES {
+        for (option, variable) in places() {
             // As in most programs, an empty variable is none.
             if std::env::var_os(variable).is_some_and(|value| value.is_empty()) {
                 command = command.mut_arg(option, |arg| arg.env(Resettable::Reset));
@@ -188,7 +192,7 @@ fn name_variable(mut error: clap::Error) -> clap::Error {
         return error;
     };
     let is_refused = |variable| std::env::var(variable).is_ok_and(|value| value == *refused);
-    if let Some((_, variable)) = PLACES.iter().find(|(_, variable)| is_refused(variable)) {
+    if let Some((_, variable)) = places().iter().find(|(_, variable)| is_refused(variable)) {
         let tip = format!("the value may come from the variable {variable}").into();
         error.insert(ContextKind::Suggested, ContextValue::StyledStrs(vec![tip]));
     }
