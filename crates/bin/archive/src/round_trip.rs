@@ -81,6 +81,16 @@ fn take(paths: &[&Path], key: &Key, known: &BTreeMap<(u32, u64), Blake3>) -> Tak
 }
 
 fn put(paths: &[&Path], key: &Key, sizes: &[u64], pieces: &Pieces) -> anyhow::Result<()> {
+    restore(paths, key, sizes, pieces, false)
+}
+
+fn restore(
+    paths: &[&Path],
+    key: &Key,
+    sizes: &[u64],
+    pieces: &Pieces,
+    efi: bool,
+) -> anyhow::Result<()> {
     let files = paths.iter().map(|path| {
         let options = File::options().read(true).write(true).open(path);
         options.unwrap()
@@ -94,10 +104,11 @@ fn put(paths: &[&Path], key: &Key, sizes: &[u64], pieces: &Pieces) -> anyhow::Re
         series: sealed.seal(key.secret().as_bytes()).unwrap(),
         disks: sizes
             .iter()
-            .map(|size| Content {
+            .enumerate()
+            .map(|(i, size)| Content {
                 size: *size,
                 chunk: piece_size(*size),
-                same_size: false,
+                same_size: efi && i + 1 == sizes.len(),
             })
             .collect(),
     };
@@ -114,6 +125,37 @@ fn put(paths: &[&Path], key: &Key, sizes: &[u64], pieces: &Pieces) -> anyhow::Re
         let written = writer.join().unwrap();
         written.and(sent.map_err(Into::into))
     })
+}
+
+#[test]
+fn efi_size_mismatch_preserves_the_firmware_and_on_mac_refuses_the_whole_restore() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path().join("root");
+    let vars = directory.path().join("vars");
+    std::fs::write(&root, [7; 4096]).unwrap();
+    std::fs::write(&vars, [9; 4096]).unwrap();
+    for size in [2048, 8192] {
+        let result = restore(
+            &[&root, &vars],
+            &Key::generate(),
+            &[4096, size],
+            &Pieces::new(),
+            true,
+        );
+        if cfg!(target_os = "macos") {
+            assert!(
+                result
+                    .unwrap_err()
+                    .to_string()
+                    .contains("backup EFI format")
+            );
+            assert_eq!(std::fs::read(&root).unwrap(), [7; 4096]);
+        } else {
+            result.unwrap();
+            assert_eq!(std::fs::read(&root).unwrap(), [0; 4096]);
+        }
+        assert_eq!(std::fs::read(&vars).unwrap(), [9; 4096]);
+    }
 }
 
 #[test]

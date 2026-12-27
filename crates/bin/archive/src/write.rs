@@ -16,6 +16,7 @@ use crate::{
 
 struct Target {
     file: File,
+    length: u64,
     /// How much of it the backup has.
     size: u64,
     chunk: u32,
@@ -27,7 +28,7 @@ struct Piece {
     sealed: Vec<u8>,
 }
 
-pub fn run(site: &Site, stream: &UnixStream) -> anyhow::Result<()> {
+pub fn run(site: &Site, stream: &UnixStream, exact_efi: bool) -> anyhow::Result<()> {
     let (command, _) = next(stream)?;
     if matches!(command, ToArchive::Import) {
         return moving::import(site, stream);
@@ -52,18 +53,29 @@ pub fn run(site: &Site, stream: &UnixStream) -> anyhow::Result<()> {
         let length = file.metadata()?.len();
         let Content { size, chunk, .. } = content;
         if content.same_size && size != length {
+            ensure!(
+                !exact_efi,
+                "backup EFI format does not match the destination firmware"
+            );
             return Ok(None);
         }
         ensure!(
             size <= length,
             "the disk is larger than the one it should be on"
         );
-        // It may have the content of an attempt that failed, and pieces say nothing about zeros.
-        file.set_len(0)?;
-        file.set_len(length)?;
-        Ok(Some(Target { file, size, chunk }))
+        Ok(Some(Target {
+            file,
+            length,
+            size,
+            chunk,
+        }))
     });
     let targets = targets.collect::<anyhow::Result<Vec<_>>>()?;
+    // A retry can leave old data where sparse pieces will not write anything.
+    for target in targets.iter().flatten() {
+        target.file.set_len(0)?;
+        target.file.set_len(target.length)?;
+    }
 
     let (sender, receiver) = mpsc::sync_channel::<Piece>(2 * threads());
     let receiver = Mutex::new(receiver);

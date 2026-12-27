@@ -43,9 +43,18 @@ pub struct Site {
 
 /// Works for whoever is at the other end, and tells how it went.
 pub fn serve(work: Work, site: &Site, stream: &UnixStream) -> anyhow::Result<()> {
+    serve_with_firmware(work, site, stream, cfg!(target_os = "macos"))
+}
+
+fn serve_with_firmware(
+    work: Work,
+    site: &Site,
+    stream: &UnixStream,
+    exact_efi: bool,
+) -> anyhow::Result<()> {
     let done = match work {
         Work::Read => read::run(site, stream),
-        Work::Write => write::run(site, stream),
+        Work::Write => write::run(site, stream, exact_efi),
     };
     if let Err(error) = done {
         // Nobody may be there to hear it any more.
