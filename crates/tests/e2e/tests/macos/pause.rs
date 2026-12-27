@@ -138,7 +138,7 @@ fn exercise(backend: &str, efi: bool, legacy: bool) {
                 condition["message"]
                     .as_str()
                     .unwrap()
-                    .contains("berth vm resume")
+                    .contains("roost vm resume")
             );
         }
         assert!(paused.next().is_none());

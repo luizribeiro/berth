@@ -236,7 +236,7 @@ impl<'a> ProjectsAfterJoin<'a> {
                 "this node has VMs or volumes in projects that the fleet does not have: {}",
                 missing.join(", ")
             );
-            let hint = "make them there with `berth access project set`, and join again with the \
+            let hint = "make them there with `roost access project set`, and join again with the \
                         same invite";
             return Err(Problem::new(ProblemCode::Conflict, detail).with_hint(hint));
         }

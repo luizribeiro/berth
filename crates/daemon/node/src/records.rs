@@ -815,11 +815,11 @@ impl VmRow {
         // Without a lifetime of its own, a VM that is deleted at its end has the default one.
         match self.spec().on_expire() {
             OnExpire::Stop => {
-                "the time of the VM is over; `berth vm set` gives it more with --stop-after, or no \
+                "the time of the VM is over; `roost vm set` gives it more with --stop-after, or no \
                  end with --keep (a longer ttlSeconds, or none)"
             }
             OnExpire::Delete => {
-                "the time of the VM is over; `berth vm set` gives it more with --delete-after, or no \
+                "the time of the VM is over; `roost vm set` gives it more with --delete-after, or no \
                  end with --keep (a longer ttlSeconds, or onExpire stop)"
             }
         }

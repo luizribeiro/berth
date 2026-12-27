@@ -99,7 +99,7 @@ impl Node {
             let problem = Problem::new(ProblemCode::Conflict, "the VM is not running");
             return Err(match request {
                 StreamRequest::Console { .. } => problem.with_hint(format!(
-                    "`berth vm log {}` shows what its console has shown last",
+                    "`roost vm log {}` shows what its console has shown last",
                     row.name
                 )),
                 _ => problem,

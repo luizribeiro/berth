@@ -599,7 +599,7 @@ async fn without_a_recovery_key_there_is_no_backup() {
     let refused = node.choose(None, &[], true).await;
     let refused = refused.unwrap_err();
     assert_eq!(refused.code, ProblemCode::Conflict);
-    assert!(refused.hint.unwrap().contains("berth backup init"));
+    assert!(refused.hint.unwrap().contains("roost backup init"));
     node.take().await.unwrap_err();
     assert_eq!(
         files(&node.vault()).len(),

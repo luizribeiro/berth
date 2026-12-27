@@ -1618,7 +1618,7 @@ async fn a_stop_joins_one_that_waits_and_may_shorten_it() {
     let start = (node.vms).power(&permit, PowerVerb::Start, PowerOptions::default());
     let refused = start.await.unwrap_err();
     assert_eq!(refused.code, ProblemCode::Locked);
-    let how = format!("`berth op wait {}`", stop.id);
+    let how = format!("`roost op wait {}`", stop.id);
     assert!(refused.detail.contains("a stop of the VM"), "{refused}");
     assert!(refused.detail.contains(&how), "{refused}");
 
@@ -3250,7 +3250,7 @@ async fn the_console_of_a_vm_that_is_down_can_be_read() {
     let request = StreamRequest::Console { replay_bytes: 0 };
     let refused = node.vms.stream(&permit, request).await.err().unwrap();
     assert_eq!(refused.code, ProblemCode::Conflict);
-    assert!(refused.hint.unwrap().contains("berth vm log web"));
+    assert!(refused.hint.unwrap().contains("roost vm log web"));
 }
 
 #[tokio::test]

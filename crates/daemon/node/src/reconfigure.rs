@@ -577,7 +577,7 @@ impl Node {
             }
             if let DiskSource::Image(ImageRef::Name(image)) = &disk.source {
                 let message = format!(
-                    "a new disk names its image by the digest, sha256:…, which `berth image show \
+                    "a new disk names its image by the digest, sha256:…, which `roost image show \
                      {image} -o json` prints"
                 );
                 let path = format!("disks.{name}.source");

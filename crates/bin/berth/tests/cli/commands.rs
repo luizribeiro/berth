@@ -639,7 +639,10 @@ async fn what_is_known_only_in_part_is_shown_and_not_written_back() {
         assert_eq!(shown["metadata"]["partial"], true);
         let set = ["access", "group", "set", "ops", "--add", "ida"];
         let refused = node.fails(&set, 1).await;
-        assert!(refused.contains("a newer berth wrote ops"), "{refused}");
+        assert!(
+            refused.contains("a newer Roost release wrote ops"),
+            "{refused}"
+        );
         assert!(node.seen().iter().all(|seen| seen.op.id == "group.get"));
     }
 }

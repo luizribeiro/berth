@@ -59,12 +59,12 @@ pub fn locked(lock: &LockInfo, now: UnixMillis) -> Problem {
     }
     let since = now.0.saturating_sub(lock.since.0) / 1_000;
     let mut detail = format!(
-        "a {reason} of the VM has been running for {since} s; `berth op wait {operation}` waits \
+        "a {reason} of the VM has been running for {since} s; `roost op wait {operation}` waits \
          for it"
     );
     let stops = [OpKind::Stop, OpKind::Restart, OpKind::Delete].map(OpKind::key);
     if stops.contains(&reason.as_str()) {
-        detail += "; `berth vm stop --force` ends a wait for the guest";
+        detail += "; `roost vm stop --force` ends a wait for the guest";
     }
     Problem::new(ProblemCode::Locked, detail)
 }

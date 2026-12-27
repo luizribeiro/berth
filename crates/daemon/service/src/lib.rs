@@ -47,9 +47,9 @@ use berth_api::{Problem, ProblemCode};
 use berth_auth::{Permit, RequestProof, Signed};
 use berth_types::Manager;
 
-// `--force` of `berth vm delete` cuts the power of the VM and says nothing about its manager.
+// `--force` of `roost vm delete` cuts the power of the VM and says nothing about its manager.
 pub const HOW_TO_OVERRIDE: &str =
-    "`--force` changes it all the same, and for `berth vm delete` that is `--override-manager`";
+    "`--force` changes it all the same, and for `roost vm delete` that is `--override-manager`";
 const HOW_TO_ADOPT: &str = "`--adopt` takes it over, or `adopt = true` in a manifest";
 
 /// Conditions that every write shares.

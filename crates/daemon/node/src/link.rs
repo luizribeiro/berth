@@ -446,7 +446,7 @@ impl Node {
                     berth_api::ProblemCode::Conflict,
                     format!("{why}. A paused guest cannot shut down gracefully"),
                 )
-                .with_hint("Use `berth vm stop --force` only if a power cut is acceptable"));
+                .with_hint("Use `roost vm stop --force` only if a power cut is acceptable"));
             }
             if link.is_some_and(|link| link.agent.state == AgentState::Ready) {
                 return Ok(());
@@ -528,7 +528,7 @@ impl Node {
             ),
             _ => format!(
                 "the host cannot read or write the disk {named}, so the guest is paused; the log \
-                 of the host says why, and `berth vm reset` or `berth vm stop --force` is the way on"
+                 of the host says why, and `roost vm reset` or `roost vm stop --force` is the way on"
             ),
         };
         Some(vec![Condition {

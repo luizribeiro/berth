@@ -187,7 +187,7 @@ impl Engine {
                         cpu_models: Default::default(),
                         nested_cpu_models: Default::default(),
                         blocked: vec![format!(
-                            "the {id} probe failed, check the node log and restart berthd"
+                            "the {id} probe failed, check the node log and restart the Roost daemon"
                         )],
                     },
                     launches: None,

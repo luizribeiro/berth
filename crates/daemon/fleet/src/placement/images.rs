@@ -123,7 +123,7 @@ pub(super) fn elsewhere(
                 "{node} has it and gives it to others: ask that node for the VM, there or with \
                  `--via {node}` from a device that is logged in"
             ),
-            None => "`berth image pull` gets one".to_owned(),
+            None => "`roost image pull` gets one".to_owned(),
         };
         return Err(Problem::new(ProblemCode::NotFound, detail).with_hint(hint));
     };

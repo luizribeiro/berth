@@ -246,7 +246,7 @@ impl Backups {
         if recipients.is_empty() {
             return Err(
                 conflict("there is no recovery key, so nobody could ever open the backup")
-                    .with_hint("make one with `berth backup init`"),
+                    .with_hint("make one with `roost backup init`"),
             );
         }
         Ok(recipients.into_iter().collect())

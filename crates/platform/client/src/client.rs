@@ -256,8 +256,8 @@ impl Client {
     pub fn replacing(&self, metadata: &Metadata) -> Result<Self, ClientError> {
         if metadata.partial {
             let detail = format!(
-                "a newer berth wrote {}, and writing it with this one would drop what only that one \
-                 knows; update berth here and on the node that you talk to",
+                "a newer Roost release wrote {}, and writing it with this one would drop what only that one \
+                 knows; update Roost here and on the node that you talk to",
                 metadata.name
             );
             return Err(Problem::new(ProblemCode::NotImplemented, detail).into());
@@ -973,7 +973,7 @@ fn without_home(first: ClientError, second: ClientError) -> ClientError {
         DialError::Config(_) | DialError::NotAdmitted(_) => ClientError::Dial(away),
         _ => {
             let detail = format!("only the home node can do this: {away}");
-            let hint = "if it never comes back, `berth fleet home set` on another node replaces it";
+            let hint = "if it never comes back, `roost fleet home set` on another node replaces it";
             (Problem::new(ProblemCode::HomeUnreachable, detail).with_hint(hint)).into()
         }
     }

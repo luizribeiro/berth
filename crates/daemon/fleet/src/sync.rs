@@ -126,7 +126,7 @@ pub fn report(followed: &Followed, roster: &Roster) {
         tracing::warn!(
             %what,
             "its removal was dropped with the old home, so it is back in the fleet; \
-             `berth fleet revoke` removes it again"
+             `roost fleet revoke` removes it again"
         );
     }
 }

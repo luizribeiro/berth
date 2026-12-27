@@ -34,7 +34,7 @@ fn target(paused: bool) -> RunState {
 
 pub(super) fn explain_pause(reason: &PauseReason) -> &'static str {
     match reason {
-        PauseReason::User => "a user paused this VM, use `berth vm resume` to continue",
+        PauseReason::User => "a user paused this VM, use `roost vm resume` to continue",
         PauseReason::GuestSuspended => "the guest suspended itself, wait for it to wake",
         PauseReason::IoError(_) => {
             "the VM paused for a disk error, inspect the disks condition and correct the host storage issue"
@@ -73,7 +73,7 @@ impl Node {
         let unit = self.unit(vm).await?.ok_or_else(|| {
             Problem::new(
                 ProblemCode::Conflict,
-                "the VM is stopped, use `berth vm start` to run it",
+                "the VM is stopped, use `roost vm start` to run it",
             )
         })?;
         if unit.vmm != ActiveState::Active || unit.damage.is_some() {

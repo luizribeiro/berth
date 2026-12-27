@@ -211,7 +211,7 @@ async fn a_disk_comes_back_with_berth_and_without_it() {
     keep_backups_in(&mut node, &store).await;
     let content = make_web(&node).await;
     let refused = fails(&node, &BACK_UP, 1).await;
-    assert!(refused.contains("berth backup init"), "{refused}");
+    assert!(refused.contains("roost backup init"), "{refused}");
     let sheet = make_key(&node).await;
     let refused = fails(&node, &BACK_UP[..4], 1).await;
     assert!(refused.contains("--same-disk"), "{refused}");

@@ -263,7 +263,7 @@ async fn whoever_wants_something_of_a_guest_without_an_agent_learns_why_it_fails
     let refused = async |proxy: &mut Proxy| refused(&node, vm, proxy).await;
     let (code, detail, hint) = refused(&mut proxy).await;
     assert_eq!(code, ProblemCode::GuestStarting, "{detail}");
-    assert_eq!(hint, "`berth vm console web` needs no agent");
+    assert_eq!(hint, "`roost vm console web` needs no agent");
     world.clock.pass(Millis(6 * 60_000));
     let (code, detail, _) = refused(&mut proxy).await;
     assert_eq!(code, ProblemCode::AgentUnavailable);
@@ -297,7 +297,7 @@ async fn whoever_wants_something_of_a_guest_without_an_agent_learns_why_it_fails
     proxy.tell(VmmEvent::Hint(hint)).await;
     let (_, detail, hint) = refused(&mut proxy).await;
     assert!(detail.contains("broke on the host"), "{detail}");
-    assert_eq!(hint, "`berth vm restart web` brings it back");
+    assert_eq!(hint, "`roost vm restart web` brings it back");
 }
 
 #[tokio::test]
@@ -331,7 +331,7 @@ async fn a_port_forward_replaces_an_agent_that_is_not_there() {
     let refused = stream.err().unwrap();
     assert_eq!(refused.code, ProblemCode::AgentUnavailable);
     let hint = refused.hint.unwrap();
-    assert!(hint.contains("`berth vm ssh web`"), "{hint}");
+    assert!(hint.contains("`roost vm ssh web`"), "{hint}");
     let accepted = tokio::time::timeout(Duration::from_millis(50), guest.accept());
     assert!(accepted.await.is_err());
 
@@ -427,7 +427,7 @@ fn user_pause_survives_reattachment_without_changing_desired_power() {
             paused
                 .conditions
                 .iter()
-                .any(|why| why.kind == "paused" && why.message.contains("berth vm resume"))
+                .any(|why| why.kind == "paused" && why.message.contains("roost vm resume"))
         );
         let permit = node.on("vm.connect", vm).await;
         let connect = node
@@ -438,7 +438,7 @@ fn user_pause_survives_reattachment_without_changing_desired_power() {
             .unwrap();
         for problem in [connect, runs(&node, vm).await] {
             assert_eq!(problem.code, ProblemCode::Conflict);
-            assert!(problem.detail.contains("berth vm resume"), "{problem}");
+            assert!(problem.detail.contains("roost vm resume"), "{problem}");
         }
         for verb in [PowerVerb::Stop, PowerVerb::Restart] {
             let permit = node.on(verb.op(), vm).await;
@@ -447,7 +447,7 @@ fn user_pause_survives_reattachment_without_changing_desired_power() {
                 .power(&permit, verb, PowerOptions::default())
                 .await
                 .unwrap_err();
-            assert!(problem.detail.contains("berth vm resume"), "{problem}");
+            assert!(problem.detail.contains("roost vm resume"), "{problem}");
         }
         (vm, run, status.desired_power)
     });

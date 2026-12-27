@@ -625,7 +625,7 @@ impl Access {
                     if !revoked && !unused {
                         let detail = "the fleet does not know this key";
                         return Err(Problem::new(ProblemCode::NotFound, detail).with_hint(format!(
-                        "to take back an approval that nobody has used yet, run `berth fleet \
+                        "to take back an approval that nobody has used yet, run `roost fleet \
                          revoke {key} --unused`"
                     )));
                     }

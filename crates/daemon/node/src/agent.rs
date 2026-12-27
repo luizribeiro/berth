@@ -67,13 +67,13 @@ impl VmRow {
         let name = &self.name;
         if self.had_agent == Some(true) {
             return format!(
-                "it answered in an earlier run and has not in this one; `berth vm console {name}` \
+                "it answered in an earlier run and has not in this one; `roost vm console {name}` \
                  may tell why"
             );
         }
         match self.definition.agent {
             AgentSetup::OnSeed => format!(
-                "the guest has not taken it; it may have no cloud-init, or `berth vm console \
+                "the guest has not taken it; it may have no cloud-init, or `roost vm console \
                  {name}` shows a line that begins with `berth:` and says why; {BY_HAND}"
             ),
             AgentSetup::Off => {
@@ -159,7 +159,7 @@ impl Node {
         let heard = self.heard(row.id);
         if heard.as_ref().is_some_and(|heard| heard.lost_vsock) {
             let detail = format!("the connection to the guest agent of {name} broke on the host");
-            return problem(detail).with_hint(format!("`berth vm restart {name}` brings it back"));
+            return problem(detail).with_hint(format!("`roost vm restart {name}` brings it back"));
         }
         let run = heard.as_ref().map(|heard| heard.run);
         let agent = heard.map(|heard| heard.agent).unwrap_or_default();
@@ -167,9 +167,9 @@ impl Node {
             forward.protocol == Protocol::Tcp && forward.guest_port == SSH_PORT
         });
         let without = if has_ssh {
-            format!("`berth vm ssh {name}` and `berth vm console {name}` need no agent")
+            format!("`roost vm ssh {name}` and `roost vm console {name}` need no agent")
         } else {
-            format!("`berth vm console {name}` needs no agent")
+            format!("`roost vm console {name}` needs no agent")
         };
         match agent.state {
             AgentState::Connected | AgentState::Ready => {
