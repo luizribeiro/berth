@@ -1,0 +1,138 @@
+#!/usr/bin/env -S python3 -B
+"""Check the nested CPU offer and run an inner ARM64 vCPU on an isolated Mac node."""
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+import tempfile
+from uuid import UUID
+
+from macos_test import (
+    CLI, NODE, cleanup, console, environment, read_owned, require, run, seed_efi, state_dir, wait_for,
+)
+
+
+def test(root, backend, image, supported):
+    env = environment(root)
+    state = state_dir(env)
+    spec = {
+        "arch": "aarch64", "cpu": {"vcpus": 2}, "memory": {"mib": 512},
+        "disks": {"root": {"source": "blank", "size": 1}},
+        "nics": {}, "agent": {"install": "off"}, "runStrategy": "manual",
+        "firmware": {"kind": "uefi" if image else "linux"},
+    }
+
+    def cli(*args, data=None):
+        out = run(env, CLI, "--timeout", "25s", "-o", "json", *args, data=data)
+        return json.loads(out.stdout)
+
+    def show():
+        return cli("vm", "show", "arm")
+
+    def refused(message, *args):
+        result = run(env, CLI, "vm", "create", "arm", "--backend", backend, "--nested",
+                     "-f", "-", *args, data=json.dumps(dict(spec, firmware={"kind": "uefi"})), ok=False)
+        require(result.returncode == 1 and message in result.stderr + result.stdout, result)
+        require(not cli("vm", "list")["items"], "refused request created a VM")
+
+    def boot(uid, nested):
+        cli("vm", "start", "arm")
+        print(f"Waiting for {uid} with nesting {'on' if nested else 'off'}")
+
+        def ready():
+            result = run(env, CLI, "-o", "json", "vm", "log", "arm", ok=False)
+            if result.returncode:
+                return None
+            log = json.loads(result.stdout)
+            if log["incarnation"] == show()["status"].get("incarnation"):
+                return re.search(r"BERTH READY arch=aarch64 serial=(\S+) mac=none ip=none", log["text"])
+            return None
+
+        serial = wait_for(ready)[1]
+        vm = show()
+        status = vm["status"]
+        require(vm["metadata"]["id"] == uid and status["phase"] == "running", vm)
+        require(status["abi"]["backend"] == backend and not status["nics"], status)
+        require(status["disks"][0]["serial"] == serial and status["incarnation"], status)
+        require(vm["spec"]["cpu"].get("nested", False) is nested, vm["spec"]["cpu"])
+        identity = read_owned(state / "vm" / uid / "vz-machine-id") if backend == "vz" else uid
+        require(identity, "missing machine identity")
+        with console(env) as send:
+            send("test $(cat /sys/devices/system/cpu/online) = 0-1 && "
+                 "taskset 1 true && taskset 2 true && printf 'SMP-%s\\n' OK", "SMP-OK")
+            if image:
+                send("test -d /sys/firmware/efi && printf 'EFI-%s\\n' OK", "EFI-OK")
+            if nested:
+                for mask in [1, 2]:
+                    send(f"test -c /dev/kvm && taskset {mask} /kvm-proof", "KVM-PASS arm64 MMIO 42")
+            else:
+                send("test ! -e /dev/kvm && printf 'KVM-%s\\n' OFF", "KVM-OFF")
+        result = "KVM-PASS arm64 MMIO 42" if nested else "KVM-OFF"
+        print(f"{backend} {uid} run {status['incarnation']} serial {serial} SMP-OK {result}")
+        cli("vm", "stop", "arm", "--grace", "10s")
+        stopped = show()["status"]
+        require(stopped["phase"] == "stopped" and stopped["lastStop"]["reason"] == "requested", stopped)
+        return status["incarnation"], (identity, serial, status["abi"])
+
+    try:
+        run(env, NODE, "user", "up", "--backend", backend)
+        wait_for(lambda: not run(env, CLI, "--timeout", "2s", "node", "list", ok=False).returncode)
+        node, = cli("node", "list")["items"]
+        host = node["status"]
+        require((host["hostOs"], host["arch"]) == ("macos", "aarch64"), host)
+        offer, = host["offers"]
+        require(offer["backend"] == backend and "cpu.nested-off" in offer["caps"], offer)
+        require(("cpu.nested" in offer["caps"]) is supported, offer)
+        if backend == "qemu":
+            require(offer["accelerator"] == "hvf", offer)
+        print(f"{backend} nested={supported} firmware={spec['firmware']['kind']}")
+        refused("nesting off", "--profile", "arm64-linux-v1", "--dry-run")
+        for mode in ["default", "on", "off"]:
+            if mode == "on" and not supported:
+                refused("cpu.nested")
+                print("Unsupported nested request rejected")
+                continue
+            flags = {"default": [], "on": ["--nested"], "off": ["--nested", "off"]}[mode]
+            vm = cli("vm", "create", "arm", "--backend", backend, "--protected", "off",
+                     *flags, "-f", "-", data=json.dumps(spec))
+            uid = vm["metadata"]["id"]
+            require(uid == str(UUID(uid)), uid)
+            status = vm["status"]
+            require(vm["spec"]["runStrategy"] == "manual"
+                    and status["phase"] == "stopped" and not status.get("incarnation")
+                    and not status.get("lastStop") and status["abi"]["backend"] == backend, status)
+            if image:
+                seed_efi(state, uid, image)
+            try:
+                first, original = boot(uid, mode == "on")
+                if mode == "on":
+                    second, current = boot(uid, True)
+                    require(first != second and original == current, "restart changed identity or CPU pin")
+            except Exception:
+                log = run(env, CLI, "vm", "log", "arm", ok=False)
+                print(repr(log.stdout[-1500:]))
+                run(env, CLI, "vm", "stop", "arm", "--force", ok=False)
+                raise
+            cli("vm", "delete", "arm")
+        print("PASS default off, explicit nesting policy, portable profile rejection and explicit off")
+    except Exception:
+        for log in [state / "node.log", *state.glob("vm/*/runner.log")]:
+            if log.is_file():
+                print(log.read_text(errors="replace")[-1200:])
+        raise
+    finally:
+        cleanup(env)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--backend", choices=["vz", "qemu"], default="vz")
+    parser.add_argument("--efi-disk", type=Path, help="macos/efi-disk with the test-vz-nested initrd")
+    parser.add_argument("--expect-unsupported", action="store_true")
+    args = parser.parse_args()
+    if args.backend == "qemu" and not args.efi_disk:
+        parser.error("QEMU/HVF requires --efi-disk")
+    os.umask(0o077)
+    with tempfile.TemporaryDirectory(dir="/tmp") as directory:
+        test(Path(directory), args.backend, args.efi_disk, not args.expect_unsupported)

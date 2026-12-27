@@ -118,10 +118,10 @@ def test(root):
         caps = set(offer["caps"])
         needed = {
             "boot.direct-kernel", "boot.uefi", "nvram.persistent", "console.serial",
-            "abi.disk-serial", "guest-channel.vsock",
+            "abi.disk-serial", "guest-channel.vsock", "cpu.nested-off",
         }
         require(needed <= caps, f"missing capabilities: {needed - caps}")
-        unsupported = {"boot.order", "cpu.nested"}
+        unsupported = {"boot.order"}
         require(caps.isdisjoint(unsupported), f"false offer: {caps & unsupported}")
         print(f"Joined {arm['id']} with {offer['backend']} on {offer['arch']}")
 
@@ -159,6 +159,14 @@ def test(root):
             print(f"Automatically placed {name} on {target} ({backend})")
 
         boot(fleet, arm["id"])
+
+        nested = "cpu.nested" in caps
+        decision = plan(dict(linux, cpu={"nested": True, "vcpus": 2}), blocked=not nested)
+        require([n["name"] for n in decision["chosen"]] == (["arm"] if nested else []), decision)
+        if not nested:
+            arm_refusal = next(n for n in decision["rejected"] if n["name"] == "arm")
+            require("cpu.nested" in " ".join(arm_refusal["reasons"]), arm_refusal)
+        print(f"Placement matched the signed VZ nesting offer ({nested})")
 
         denied = plan(dict(linux, arch="x86_64"), blocked=True)
         require(not denied["chosen"] and len(denied["rejected"]) == 2, denied)

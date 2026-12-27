@@ -29,6 +29,73 @@ fn guest() -> ResolvedVmSpec {
 }
 
 #[test]
+fn nesting_requires_both_an_explicit_request_and_a_positive_probe() {
+    let mut spec = guest();
+    let mut probe: serde_json::Value = serde_json::from_slice(PROBE).unwrap();
+    let host = facts().host;
+    let legacy = VzLower::lower(&LowerInput {
+        spec: &spec,
+        facts: &facts(),
+    })
+    .unwrap();
+    assert!(
+        !serde_json::to_string(&legacy.native)
+            .unwrap()
+            .contains("nested")
+    );
+    spec.nested = true;
+    for explicit in [false, true] {
+        if explicit {
+            probe["nested"] = false.into();
+        }
+        let facts = VzLower::interpret(&host, &serde_json::to_vec(&probe).unwrap()).unwrap();
+        assert!(!VzLower::declared(&facts).effective().contains(&Cap::Nested));
+        let refusal = VzLower::lower(&LowerInput {
+            spec: &spec,
+            facts: &facts,
+        })
+        .unwrap_err();
+        assert!(refusal.to_string().contains("cpu.nested"));
+    }
+    probe["nested"] = true.into();
+    let mut facts = VzLower::interpret(&host, &serde_json::to_vec(&probe).unwrap()).unwrap();
+    let available = VzLower::declared(&facts).effective();
+    assert!(available.contains(&Cap::Nested) && available.contains(&Cap::NestedOff));
+    spec.nested = false;
+    let off = VzLower::lower(&LowerInput {
+        spec: &spec,
+        facts: &facts,
+    })
+    .unwrap();
+    assert_eq!(off, legacy);
+    assert!(!off.native.args().contains(&Arg::Lit("--nested".into())));
+    assert!(off.native.caps().contains(&Cap::NestedOff));
+    assert!(!off.native.caps().contains(&Cap::Nested));
+
+    spec.nested = true;
+    facts.native.efi = true;
+    for firmware in [FirmwareKind::Linux, FirmwareKind::Uefi] {
+        spec.firmware = firmware;
+        let plan = props::audit::<VzLower>(&LowerInput {
+            spec: &spec,
+            facts: &facts,
+        })
+        .unwrap()
+        .unwrap();
+        assert!(plan.abi.nested && VzLower::readback(&plan.native).unwrap().nested);
+        assert!(plan.native.args().contains(&Arg::Lit("--nested".into())));
+        assert!(plan.native.caps().contains(&Cap::Nested));
+        assert!(!plan.native.caps().contains(&Cap::NestedOff));
+        assert_ne!(plan.pin(), off.pin());
+        let mut launch = plan.render(&props::context(&spec)).unwrap();
+        let mut downgraded = plan.native;
+        downgraded.nested = false;
+        launch.vmm = downgraded.process();
+        assert!(berth_lower::native_plan::<VzLower>(&launch).is_err());
+    }
+}
+
+#[test]
 fn a_seed_is_the_last_read_only_device_and_is_pinned_to_its_volume() {
     let mut facts = facts();
     facts.native.seed = true;

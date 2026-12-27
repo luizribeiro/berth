@@ -1,22 +1,19 @@
 #!/usr/bin/env -S python3 -B
 """Exercise a disposable macos/initrd guest through launchd and the node API."""
 import argparse
-from contextlib import contextmanager
 import ipaddress
 import json
 import os
 from pathlib import Path
 import re
 import secrets
-import select
 import socket
-import subprocess
 import tempfile
 import time
 from uuid import UUID
 
 from macos_test import (
-    CLI, NODE, cleanup, environment, job, kill_node, read_owned, require, run,
+    CLI, NODE, cleanup, console, environment, job, kill_node, read_owned, require, run,
     seed_efi, state_dir, wait_for, wait_unloaded,
 )
 
@@ -28,30 +25,6 @@ SPEC = {
     "runStrategy": "manual",
 }
 EFI_VAR = "/sys/firmware/efi/efivars/Berth-910a1156-49d4-42e7-b02b-75229bc19b13"
-
-
-@contextmanager
-def console(env):
-    with subprocess.Popen(
-        [CLI, "vm", "console", "arm", "--replay", "0"],
-        stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=env,
-    ) as process:
-        def send(command, wanted):
-            process.stdin.write((command + "\n").encode())
-            process.stdin.flush()
-            output = b""
-            until = time.monotonic() + 10
-            while wanted.encode() not in output:
-                ready, _, _ = select.select([process.stdout], [], [], max(0, until - time.monotonic()))
-                require(ready, f"console timeout, got {output[-500:]!r}")
-                chunk = os.read(process.stdout.fileno(), 4096)
-                require(chunk, "console closed")
-                output += chunk
-        try:
-            yield send
-        finally:
-            process.terminate()
-            process.wait(timeout=5)
 
 
 def tcp(send, address):
