@@ -40,6 +40,7 @@
           just
           jq
         ])
+        ++ lib.optional pkgs.stdenv.hostPlatform.isDarwin pkgs.flock
         ++ lib.optionals isLinux [
           pkgs.clang
           pkgs.mold
