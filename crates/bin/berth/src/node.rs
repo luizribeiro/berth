@@ -5,7 +5,7 @@ use berth_api::{
     NodeSpec, NodeStatus, PortRange, ProjectQuery, PutRequest, ops,
 };
 use berth_auth::NodeRef;
-use berth_caps::{Cap, CommonCpu, CpuLabel, Limits};
+use berth_caps::{Cap, CommonCpu, CpuLabel, Limits, Offer};
 use berth_client::Client;
 use berth_fleet_core::Machine;
 use berth_types::{Arch, GiB, MiB, Name, NodeId, Overcommit};
@@ -251,9 +251,16 @@ pub fn describe(cpu: &CpuLabel) -> String {
     format!("{}{}", processor(cpu), highest.unwrap_or_default())
 }
 
+fn current(status: &NodeStatus) -> bool {
+    status.online && status.problem.is_none()
+}
+
 /// Whether a VM can run VMs there, and if not, why. `None` if nobody knows.
 fn nesting(status: &NodeStatus) -> Option<Result<(), String>> {
-    let offers = status.offers.iter().map(|offer| offer.has(Cap::Nested));
+    if !current(status) {
+        return None;
+    }
+    let offers = status.offers.iter().map(|o| o.has(Cap::Nested));
     offers.reduce(Result::or)
 }
 
@@ -297,13 +304,6 @@ fn show(app: &App, node: &Node) -> anyhow::Result<()> {
             format!("{memory} MiB, given to VMs as {given} MiB"),
         );
     }
-    if let Some(nesting) = nesting(status) {
-        let nesting = nesting.err().map(|why| format!("impossible: {why}"));
-        add(
-            "VMs inside",
-            nesting.unwrap_or_else(|| "possible".to_owned()),
-        );
-    }
     if status.virtual_machine == Some(true) {
         add("is a VM", "yes, so VMs on it are slower".to_owned());
     }
@@ -327,6 +327,15 @@ fn show(app: &App, node: &Node) -> anyhow::Result<()> {
         );
         add("backend", limits);
         add("guest arch", offer.arch.to_string());
+        let inside = if !current(status) {
+            "unknown".to_owned()
+        } else {
+            match offer.has(Cap::Nested) {
+                Ok(()) => "possible".to_owned(),
+                Err(why) => format!("impossible: {why}"),
+            }
+        };
+        add("VMs inside", inside);
         if let Some(accel) = &offer.accelerator {
             add("accelerator", accel.clone());
         }
@@ -335,6 +344,9 @@ fn show(app: &App, node: &Node) -> anyhow::Result<()> {
         }
         if !offer.cpu_models.is_empty() {
             add("cpu types", output::joined(&offer.cpu_models));
+        }
+        if !current(status) {
+            continue;
         }
         for why in &offer.blocked {
             add("no VMs", why.clone());
@@ -381,7 +393,7 @@ fn capability_table(nodes: &[Node]) -> String {
         "host arch",
         cells.iter().map(|(s, _)| s.arch.to_string()).collect(),
     );
-    let state = |(status, offer): &(&NodeStatus, Option<&berth_caps::Offer>)| {
+    let state = |(status, offer): &(&NodeStatus, Option<&Offer>)| {
         if !status.online {
             "offline"
         } else if status.problem.is_some() {
@@ -400,7 +412,7 @@ fn capability_table(nodes: &[Node]) -> String {
         "state",
         cells.iter().map(|cell| state(cell).to_owned()).collect(),
     );
-    let mut property = |label: &str, get: fn(&berth_caps::Offer) -> String| {
+    let mut property = |label: &str, get: fn(&Offer) -> String| {
         row(
             label,
             cells
@@ -422,7 +434,7 @@ fn capability_table(nodes: &[Node]) -> String {
     property("max NICs", |o| o.limits.max_nics.to_string());
     for cap in Cap::ALL {
         let answers = cells.iter().map(|cell| match cell.1 {
-            Some(offer) if state(cell) == "reported" => output::yes(offer.caps.contains(cap)),
+            Some(offer) if state(cell) == "reported" => output::yes(offer.has(*cap).is_ok()),
             _ => "?".into(),
         });
         row(cap.key(), answers.collect());

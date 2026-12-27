@@ -224,11 +224,11 @@ impl Offer {
     }
 
     fn check(&self, cap: Cap, instead: Option<&str>) -> Result<(), String> {
-        if self.caps.contains(&cap) {
-            return Ok(());
-        }
         if let Some(why) = self.blocked.first() {
             return Err(no_vm(why));
+        }
+        if self.caps.contains(&cap) {
+            return Ok(());
         }
         let why = self.lacking.get(cap.key()).map(String::as_str);
         Err(match instead {
@@ -239,7 +239,7 @@ impl Offer {
 }
 
 fn no_vm(why: &str) -> String {
-    format!("this host cannot run VMs: {why}")
+    format!("this backend cannot run VMs: {why}")
 }
 
 #[cfg(test)]
@@ -514,7 +514,7 @@ mod tests {
         let kvm = Unavailability::MissingDevice("/dev/kvm".into());
         report.blocked.push(kvm);
         assert!(report.effective().is_empty());
-        let reason = "this host cannot run VMs: /dev/kvm is missing or not accessible";
+        let reason = "this backend cannot run VMs: /dev/kvm is missing or not accessible";
         assert_eq!(
             refusals(&report, &needs()),
             [(String::new(), reason.to_owned())]
@@ -522,6 +522,9 @@ mod tests {
         let offer = report.offer(&facts());
         assert_eq!(offer.refuse(&needs()).to_string(), reason);
         assert_eq!(offer.has(Cap::Reset), Err(reason.to_owned()));
+        let mut cached = offer;
+        cached.caps.insert(Cap::Nested);
+        assert_eq!(cached.has(Cap::Nested), Err(reason.to_owned()));
     }
 
     /// Whoever reads that a capability is missing on a host, and not why, looks in the wrong place.
