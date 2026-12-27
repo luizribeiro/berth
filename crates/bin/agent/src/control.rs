@@ -63,6 +63,16 @@ async fn answer<E: std::fmt::Display>(
             Ok(()) => return FromAgent::Report(Box::new(report::gather())),
             Err(refused) => Err(refused),
         },
+        Ok(ToAgent::Processes) => match rules.processes() {
+            Ok(()) => match tokio::task::spawn_blocking(crate::processes::gather).await {
+                Ok(Ok(snapshot)) => return FromAgent::Processes(snapshot),
+                _ => Err(agent_error(
+                    AgentErrorCode::Failed,
+                    "could not read guest processes",
+                )),
+            },
+            Err(refused) => Err(refused),
+        },
         Ok(ToAgent::Shutdown { reboot }) => match rules.shutdown() {
             Ok(()) => system::shutdown(reboot).await,
             Err(refused) => Err(refused),
@@ -180,6 +190,13 @@ mod tests {
                 };
                 assert!(report.cpus > 0 && report.memory.0 > 0 && report.uptime_ms > 0);
 
+                let snapshot = host.ask(encode_message(&ToAgent::Processes).unwrap()).await;
+                let FromAgent::Processes(snapshot) = snapshot else {
+                    panic!("{snapshot:?}");
+                };
+                assert!(snapshot.uptime_ms > 0);
+                assert!(!snapshot.processes.is_empty());
+
                 let newer = encode(FrameKind::Json, br#"{"t":"freeze","c":{"ms":5}}"#).unwrap();
                 assert_eq!(code(host.ask(newer).await), AgentErrorCode::Unsupported);
                 for bad in [
@@ -214,6 +231,7 @@ mod tests {
                     ToAgent::Metadata(metadata),
                     ToAgent::Shutdown { reboot: false },
                     ToAgent::Report,
+                    ToAgent::Processes,
                 ] {
                     let answer = host.ask(encode_message(&request).unwrap()).await;
                     assert_eq!(code(answer), AgentErrorCode::Refused, "{request:?}");

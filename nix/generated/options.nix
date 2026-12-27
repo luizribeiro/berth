@@ -1030,6 +1030,7 @@ let
       "vm.power"
       "vm.console"
       "vm.exec"
+      "vm.process.read"
       "vm.connect"
       "vm.delete"
       "vm.unlock"

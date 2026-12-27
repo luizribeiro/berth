@@ -577,6 +577,10 @@ impl VmService for Fake {
         unused()
     }
 
+    async fn processes(&self, _: &Permit) -> Result<berth_api::VmProcesses, Problem> {
+        unused()
+    }
+
     async fn log(&self, _: &Permit, _: bool) -> Result<VmLog, Problem> {
         unused()
     }

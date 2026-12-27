@@ -2994,6 +2994,54 @@
         ],
         "type": "object"
       },
+      "GuestProcess": {
+        "properties": {
+          "cpuUsec": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "pid": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "ppid": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "rssBytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "startTicks": {
+            "description": "Together with the PID, identifies a process during this boot.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "uid": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "pid",
+          "ppid",
+          "uid",
+          "name",
+          "startTicks",
+          "cpuUsec",
+          "rssBytes"
+        ],
+        "type": "object"
+      },
       "HostConfigView": {
         "description": "What the node's own configuration file says. It bounds what the API can do, so the API can only\nshow it.",
         "properties": {
@@ -5453,6 +5501,7 @@
           "vm.power",
           "vm.console",
           "vm.exec",
+          "vm.process.read",
           "vm.connect",
           "vm.delete",
           "vm.unlock",
@@ -8284,6 +8333,39 @@
             "type": "string"
           }
         ]
+      },
+      "VmProcesses": {
+        "description": "The guest supplies every field except the incarnation.",
+        "properties": {
+          "bootId": {
+            "type": "string"
+          },
+          "incarnation": {
+            "$ref": "#/components/schemas/Incarnation"
+          },
+          "processes": {
+            "items": {
+              "$ref": "#/components/schemas/GuestProcess"
+            },
+            "type": "array"
+          },
+          "truncated": {
+            "type": "boolean"
+          },
+          "uptimeMs": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "bootId",
+          "incarnation",
+          "uptimeMs",
+          "truncated",
+          "processes"
+        ],
+        "type": "object"
       },
       "VmProfile": {
         "enum": [
@@ -16039,6 +16121,57 @@
         "x-berth-auth": "principal",
         "x-berth-guest": "granted",
         "x-berth-privilege": "vm.power",
+        "x-berth-runs-on": "host",
+        "x-berth-target": "vm"
+      }
+    },
+    "/v1/vms/{vm}/processes": {
+      "get": {
+        "operationId": "vm.processes",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "vm",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/VmRef"
+            }
+          },
+          {
+            "in": "query",
+            "name": "project",
+            "schema": {
+              "default": null,
+              "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VmProcesses"
+                }
+              }
+            },
+            "description": "The result"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "summary": "Inspect processes reported by the guest agent",
+        "tags": [
+          "vm"
+        ],
+        "x-berth-auth": "principal",
+        "x-berth-guest": "never",
+        "x-berth-privilege": "vm.process.read",
         "x-berth-runs-on": "host",
         "x-berth-target": "vm"
       }

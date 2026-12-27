@@ -148,6 +148,7 @@ fn to_backend() -> Vec<ToBackend> {
             VmmCommand::Cancel { cmd: CmdId(6) },
             VmmCommand::Agent(AgentCommand::Shutdown { reboot: false }),
             VmmCommand::Agent(AgentCommand::Report),
+            VmmCommand::Agent(AgentCommand::Processes),
         ]
         .map(command),
     );
@@ -186,6 +187,20 @@ fn from_backend() -> Vec<FromBackend> {
         ack(Ok(Ack::Done)),
         ack(Ok(Ack::Stream(StreamId(4)))),
         ack(Ok(Ack::Stats(VmStats::default()))),
+        ack(Ok(Ack::Processes(berth_types::ProcessSnapshot {
+            boot_id: "boot".into(),
+            uptime_ms: 5200,
+            truncated: false,
+            processes: vec![berth_types::GuestProcess {
+                pid: 2,
+                ppid: 1,
+                uid: 0,
+                name: "init".into(),
+                start_ticks: 10,
+                cpu_usec: 2000,
+                rss_bytes: 4096,
+            }],
+        }))),
         ack(Err(BackendError::timeout(Phase::Stop))),
         ack(Err(BackendError::unsupported(Cap::Reset))),
         ack(Err(BackendError::agent_refused(
@@ -258,6 +273,49 @@ fn messages_only_gain() {
     }
     forms!("to-proxy").check(&samples(&to_backend()), again::<ToBackend>);
     forms!("from-proxy").check(&samples(&from_backend()), again::<FromBackend>);
+}
+
+#[test]
+fn process_samples_are_bounded_even_from_an_untrusted_proxy() {
+    use berth_types::{GuestProcess, ProcessSnapshot};
+    let process = GuestProcess {
+        pid: u32::MAX,
+        ppid: u32::MAX,
+        uid: u32::MAX,
+        name: "\n".repeat(32),
+        start_ticks: u64::MAX,
+        cpu_usec: u64::MAX,
+        rss_bytes: u64::MAX,
+    };
+    let mut sample = ProcessSnapshot {
+        boot_id: "b".repeat(64),
+        uptime_ms: u64::MAX,
+        truncated: true,
+        processes: vec![process.clone(); ProcessSnapshot::MAX],
+    };
+    let receive = |sample| {
+        let ack = FromBackend::Ack {
+            id: CmdId(7),
+            result: Ok(Ack::Processes(sample)),
+        };
+        decode(&encode(&ack).unwrap())
+            .unwrap()
+            .unwrap()
+            .message::<FromBackend>()
+    };
+    let Some(FromBackend::Ack {
+        result: Ok(Ack::Processes(clean)),
+        ..
+    }) = receive(sample.clone()).unwrap()
+    else {
+        panic!("missing process sample");
+    };
+    assert_eq!(clean.processes[0].name, "?".repeat(32));
+    sample.processes.push(process);
+    assert!(receive(sample.clone()).is_err());
+    sample.processes.clear();
+    sample.boot_id = "\u{1b}boot".into();
+    assert!(receive(sample).is_err());
 }
 
 #[test]
@@ -510,6 +568,7 @@ fn vmctl_can_only_do_what_a_start_and_a_stop_need() {
             false,
         ),
         (VmmCommand::Agent(AgentCommand::Report), false),
+        (VmmCommand::Agent(AgentCommand::Processes), false),
         (VmmCommand::Pause, false),
         (VmmCommand::Reset, false),
         (open, false),

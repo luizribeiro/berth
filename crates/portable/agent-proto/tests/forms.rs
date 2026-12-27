@@ -35,6 +35,7 @@ fn what_the_host_asks() {
         },
         ToAgent::Shutdown { reboot: true },
         ToAgent::Report,
+        ToAgent::Processes,
         ToAgent::Metadata(GuestMetadata {
             vm: VmId::new(NOW, [1; 10]),
             name: "web".parse().unwrap(),
@@ -89,6 +90,20 @@ fn what_the_agent_answers() {
         FromAgent::Ready,
         FromAgent::Done,
         FromAgent::Report(Box::new(report)),
+        FromAgent::Processes(berth_types::ProcessSnapshot {
+            boot_id: "boot".into(),
+            uptime_ms: 5200,
+            truncated: false,
+            processes: vec![berth_types::GuestProcess {
+                pid: 2,
+                ppid: 1,
+                uid: 0,
+                name: "init".into(),
+                start_ticks: 10,
+                cpu_usec: 2000,
+                rss_bytes: 4096,
+            }],
+        }),
     ];
     messages.extend(codes.map(|code| FromAgent::Error(error(code))));
     check("from-agent", &messages);

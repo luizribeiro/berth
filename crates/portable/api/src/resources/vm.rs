@@ -124,6 +124,17 @@ pub struct NodeSummary {
     pub name: Name,
 }
 
+/// The guest supplies every field except the incarnation.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct VmProcesses {
+    pub boot_id: String,
+    pub incarnation: Incarnation,
+    pub uptime_ms: u64,
+    pub truncated: bool,
+    pub processes: Vec<berth_types::GuestProcess>,
+}
+
 /// The last output of a serial console, at most 1 MiB.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -419,4 +430,5 @@ json_payload!(
     RenameVm,
     VmCreated,
     VmLog,
+    VmProcesses,
 );

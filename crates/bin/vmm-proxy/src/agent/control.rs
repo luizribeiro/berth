@@ -329,6 +329,7 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Talk<R, W> {
         let question = match command {
             AgentCommand::Shutdown { reboot } => ToAgent::Shutdown { reboot },
             AgentCommand::Report => ToAgent::Report,
+            AgentCommand::Processes => ToAgent::Processes,
             AgentCommand::SetMetadata(metadata) => ToAgent::Metadata(metadata),
             _ => {
                 let error = BackendError::refused("this proxy does not know that command");
@@ -348,7 +349,12 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Talk<R, W> {
         let answer = answer.unwrap_or(Err(WireError::Silent));
         self.answers |= answer.is_ok();
         let error = match answer {
-            Ok(FromAgent::Done) if question != ToAgent::Report => return (Ok(Ack::Done), Ok(())),
+            Ok(FromAgent::Done) if !matches!(question, ToAgent::Report | ToAgent::Processes) => {
+                return (Ok(Ack::Done), Ok(()));
+            }
+            Ok(FromAgent::Processes(snapshot)) if question == ToAgent::Processes => {
+                return (Ok(Ack::Processes(snapshot)), Ok(()));
+            }
             Ok(FromAgent::Report(report)) if question == ToAgent::Report => {
                 let report = AgentEvent::report(*report);
                 let _ = notices.send(Notice::Agent(report)).await;

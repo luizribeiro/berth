@@ -40,6 +40,7 @@ struct Text {
     ssh_keys: Part,
     shutdown: Part,
     report: Part,
+    processes: Part,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -96,6 +97,12 @@ impl Rules {
 
     pub fn report(&self) -> Result<(), AgentError> {
         self.allow(self.read()?.report.enable, "to ask for a report")
+    }
+
+    pub fn processes(&self) -> Result<(), AgentError> {
+        let rules = self.read()?;
+        self.allow(rules.report.enable, "to ask for a report")?;
+        self.allow(rules.processes.enable, "to inspect processes")
     }
 
     fn allow(&self, enable: Option<bool>, what: &str) -> Result<(), AgentError> {
@@ -164,6 +171,15 @@ pub mod tests {
     use tempfile::TempDir;
 
     use super::*;
+
+    #[test]
+    fn process_inspection_also_honours_an_existing_report_refusal() {
+        let (_dir, no_processes) = rules("[processes]\nenable = false");
+        assert!(no_processes.processes().is_err());
+        assert!(no_processes.report().is_ok());
+        let (_dir, no_reports) = rules("[report]\nenable = false");
+        assert!(no_reports.processes().is_err());
+    }
 
     /// The rules in `text`, for as long as the directory exists.
     pub fn rules(text: &str) -> (TempDir, Rules) {

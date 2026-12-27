@@ -84,6 +84,7 @@ pub enum AgentCommand {
     },
     /// Answered by [`crate::AgentEvent::Report`], then `Ack::Done`.
     Report,
+    Processes,
     SetMetadata(GuestMetadata),
     #[serde(other, deserialize_with = "wire::ignored")]
     Unknown,
@@ -205,6 +206,7 @@ pub enum Ack {
     /// The stream waits to be fetched, see [`crate::ToBackend::Fetch`].
     Stream(StreamId),
     Stats(VmStats),
+    Processes(berth_types::ProcessSnapshot),
     #[serde(other, deserialize_with = "wire::ignored")]
     Unknown,
 }

@@ -182,6 +182,7 @@ async fn every_command_works_and_its_json_parses() {
 const WITHOUT_COMMAND: &[&str] = &[
     // The dashboard reads these on a timer.
     "telemetry.list",
+    "vm.processes",
     // For programs, not for people.
     "openapi.get",
     // The client does it for every VM that it needs to find.

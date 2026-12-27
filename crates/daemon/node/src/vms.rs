@@ -495,6 +495,15 @@ impl VmService for Handle {
         self.open(permit.vm_id()?, request).await
     }
 
+    async fn processes(&self, permit: &Permit) -> Result<berth_api::VmProcesses, Problem> {
+        permit.require("vm.processes")?;
+        let run = permit
+            .target()
+            .incarnation
+            .ok_or_else(|| Problem::new(ProblemCode::Conflict, "the VM is not running"))?;
+        self.0.processes(permit.vm_id()?, run).await
+    }
+
     async fn log(&self, permit: &Permit, previous: bool) -> Result<VmLog, Problem> {
         permit.require("vm.log")?;
         self.0.log(permit.vm_id()?, previous).await

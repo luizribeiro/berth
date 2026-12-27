@@ -43,6 +43,9 @@ use crate::{
 };
 
 const MAX_NOTICES: usize = 256;
+/// Even 1,024 rows with all fields at their wire limits must leave room in the
+/// controller's 1 MiB/s budget for lifecycle replies and events.
+const SAMPLE_INTERVAL: Millis = Millis(750);
 /// How often to look at the VM's records. More often once the VMM seems to have ended.
 const LOOK: Duration = Duration::from_secs(1);
 const LOOK_CLOSER: Duration = Duration::from_millis(50);
@@ -142,6 +145,10 @@ pub struct Hub<'a, T: Translate> {
     console: Option<Console>,
     console_up: Option<watch::Receiver<bool>>,
     agent: Agent,
+    // The control channel serializes requests. Polling a slow agent must not build up
+    // a backlog ahead of shutdown or metadata updates, even if callers time out.
+    process_sample: Option<berth_translate::AgentCall>,
+    next_sample: Millis,
     /// The agent's client starts with the VMM, whose sidecar is up by then.
     agent_requests: Option<mpsc::Receiver<agent::Request>>,
     hints: HintLog,
@@ -204,6 +211,8 @@ where
             console: None,
             console_up: None,
             agent,
+            process_sample: None,
+            next_sample: Millis(0),
             agent_requests: Some(agent_requests),
             hints,
             policy,
@@ -507,7 +516,12 @@ where
                 self.streams.remove(&stream);
                 Input::StreamEnded(stream, ended)
             }
-            Notice::AgentReply(call, result) => Input::AgentReply(call, result),
+            Notice::AgentReply(call, result) => {
+                if self.process_sample == Some(call) {
+                    self.process_sample = None;
+                }
+                Input::AgentReply(call, result)
+            }
             Notice::Agent(event) => Input::Agent(event),
             Notice::GuestConnection(offer) => Input::GuestConnection(offer),
             Notice::GuestRefused(refused) => Input::GuestRefused(refused),
@@ -713,9 +727,20 @@ where
             EndpointOut::Dial { stream, kind, .. } => return Some(self.attach(stream, &kind)),
             EndpointOut::AgentStream { stream, kind } => self.open_stream(stream, kind),
             EndpointOut::AgentCommand(call, command) => {
+                let processes = command == berth_vmm_proto::AgentCommand::Processes;
+                if processes
+                    && (self.process_sample.is_some() || self.site.clock.now() < self.next_sample)
+                {
+                    let error = BackendError::exhausted("guest process sample rate");
+                    return Some(Input::AgentReply(call, Err(error)));
+                }
                 if !self.agent.ask(agent::Request { call, command }) {
                     let error = BackendError::guest_unresponsive("the VM is not running yet");
                     return Some(Input::AgentReply(call, Err(error)));
+                }
+                if processes {
+                    self.process_sample = Some(call);
+                    self.next_sample = self.site.clock.now().saturating_add(SAMPLE_INTERVAL);
                 }
             }
             EndpointOut::CloseStream(stream) => drop(self.streams.remove(&stream)),

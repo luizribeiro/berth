@@ -359,6 +359,10 @@ impl VmService for Echo {
         })
     }
 
+    async fn processes(&self, permit: &Permit) -> Result<berth_api::VmProcesses, Problem> {
+        self.vms.processes(permit).await
+    }
+
     async fn log(&self, permit: &Permit, previous: bool) -> Result<VmLog, Problem> {
         self.vms.log(permit, previous).await
     }

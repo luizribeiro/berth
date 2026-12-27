@@ -374,7 +374,13 @@ impl<T: Translate> Endpoint<T> {
     ) {
         let remembered = Remembered {
             fingerprint,
-            result: result.clone(),
+            // Keeping every process table for replay would pin minutes of guest data per VM.
+            result: match result {
+                Ok(Ack::Processes(_)) => {
+                    Err(BackendError::refused("the process sample has expired"))
+                }
+                other => other.clone(),
+            },
         };
         self.replies.insert(key, remembered);
         self.replied.push_back(key);

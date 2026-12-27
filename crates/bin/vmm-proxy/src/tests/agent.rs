@@ -175,6 +175,60 @@ fn agent(command: AgentCommand) -> VmmCommand {
 }
 
 #[tokio::test]
+async fn process_names_are_bounded_and_a_guest_can_decline_the_request() {
+    local(async {
+        let mut scene = Scene::new().await;
+        let mut guest = scene.ready_agent().await;
+        let client = scene.client.clone();
+        tokio::time::pause();
+        let ask = || client.command(agent(AgentCommand::Processes), COMMAND);
+        let reply = async {
+            assert_eq!(guest.hear::<ToAgent>().await, ToAgent::Processes);
+            let duplicate = ask().await.unwrap_err();
+            assert!(matches!(duplicate.kind, ErrorKind::ResourceExhausted(_)));
+            let mut name = String::from("\u{1b}hello");
+            name.push_str(&"x".repeat(300));
+            guest
+                .say(&FromAgent::Processes(berth_types::ProcessSnapshot {
+                    boot_id: "boot".into(),
+                    uptime_ms: 5200,
+                    truncated: false,
+                    processes: vec![berth_types::GuestProcess {
+                        pid: 2,
+                        ppid: 1,
+                        uid: 0,
+                        name,
+                        start_ticks: 10,
+                        cpu_usec: 2000,
+                        rss_bytes: 4096,
+                    }],
+                }))
+                .await;
+        };
+        let Ok(Ack::Processes(snapshot)) = tokio::join!(ask(), reply).0 else {
+            panic!("the snapshot did not reach the caller");
+        };
+        let name = &snapshot.processes[0].name;
+        assert_eq!(name.len(), 32);
+        assert!(name.starts_with("?hello"));
+        let too_soon = ask().await.unwrap_err();
+        assert!(matches!(too_soon.kind, ErrorKind::ResourceExhausted(_)));
+        tokio::time::advance(Duration::from_secs(1)).await;
+        let refuse = async {
+            assert_eq!(guest.hear::<ToAgent>().await, ToAgent::Processes);
+            guest
+                .say(&FromAgent::Error(AgentError {
+                    code: AgentErrorCode::Unsupported,
+                    message: "unknown request".into(),
+                }))
+                .await;
+        };
+        assert!(tokio::join!(ask(), refuse).0.is_err());
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn the_agent_is_asked_and_its_answers_are_cleaned() {
     local(async {
         let mut scene = Scene::new().await;

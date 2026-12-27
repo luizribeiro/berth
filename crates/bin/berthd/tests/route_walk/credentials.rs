@@ -259,3 +259,41 @@ async fn even_a_switch_preview_needs_access_to_the_guests_credentials() {
     );
     assert_eq!(web.spec, world.vm_named("web").await.spec);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn process_inspection_is_independent_of_read_and_exec() {
+    let world = World::new().await;
+    let web = world.vm("web").await;
+    let ask = async |caller| {
+        let path = format!("/v1/vms/{}/processes", web.metadata.id);
+        let get = request("GET", &path, &Value::Null);
+        world.ask(caller, ops::VM_PROCESSES.spec, get).await
+    };
+    for caller in [Caller::Viewer, Caller::Keyless] {
+        assert_eq!(ask(caller).await.status, StatusCode::FORBIDDEN);
+    }
+    let role = RoleSpec {
+        privileges: [Privilege::VmProcessRead].into(),
+        ..RoleSpec::default()
+    };
+    world.fleet.put("inspect", &PolicySpec::Role(role));
+    world.fleet.put(
+        "inspect-lab",
+        &acl("/projects/lab", user("vera"), "inspect"),
+    );
+    let allowed = ask(Caller::Viewer).await;
+    // No agent runs in this fixture, so only a permitted caller learns of its absence.
+    assert_eq!(
+        allowed.status,
+        StatusCode::SERVICE_UNAVAILABLE,
+        "{}",
+        allowed.body
+    );
+    let exec = world.call(ops::VM_EXEC.spec, &web);
+    let answer = world.ask(Caller::Viewer, ops::VM_EXEC.spec, exec).await;
+    assert_eq!(answer.status, StatusCode::FORBIDDEN);
+    world
+        .fleet
+        .put("inspect", &PolicySpec::Role(RoleSpec::default()));
+    assert_eq!(ask(Caller::Viewer).await.status, StatusCode::FORBIDDEN);
+}

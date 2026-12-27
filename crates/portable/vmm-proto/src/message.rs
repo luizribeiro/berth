@@ -7,7 +7,7 @@ use crate::{
     VmmCommand, VmmEvent, clean, wire,
 };
 
-pub const PROTO: ProtoVersion = ProtoVersion { major: 2, minor: 1 };
+pub const PROTO: ProtoVersion = ProtoVersion { major: 2, minor: 2 };
 
 /// Commands that may wait for an answer at the same time.
 pub const MAX_PENDING: usize = 64;
@@ -23,6 +23,10 @@ pub struct ProtoVersion {
 }
 
 impl ProtoVersion {
+    pub const fn processes(self) -> bool {
+        self.major == PROTO.major && self.minor >= 2
+    }
+
     pub const fn guarded_pause(self) -> bool {
         self.major == PROTO.major && self.minor >= 1
     }

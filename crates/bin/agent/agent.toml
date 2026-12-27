@@ -30,3 +30,7 @@
 # Addresses, host name, kernel, disks and memory.
 #[report]
 #enable = false
+
+# Process names, IDs and resource use also require reports to be enabled.
+#[processes]
+#enable = false
