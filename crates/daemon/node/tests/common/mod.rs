@@ -580,13 +580,14 @@ pub fn berthd<T>(life: impl Future<Output = T>) -> T {
 /// Kills berthd before and after every call that `act` makes, and starts it again. Returns how
 /// often.
 pub fn killed_everywhere(
-    world: impl Fn() -> World,
-    prepare: impl AsyncFn(&World, &Node) -> VmId,
-    act: impl AsyncFn(&Node, VmId) -> Operation,
-    check: impl AsyncFn(&World, &Node, VmId),
+    world: impl Fn() -> World + Sync,
+    prepare: impl AsyncFn(&World, &Node) -> VmId + Sync,
+    act: impl AsyncFn(&Node, VmId) -> Operation + Sync,
+    check: impl AsyncFn(&World, &Node, VmId) + Sync,
 ) -> usize {
-    for calls_before in 0.. {
-        for works in [false, true] {
+    // Each fault has its own world, so the two sweeps need not wait for each other.
+    let sweep = |works| {
+        for calls_before in 0.. {
             let world = world();
             let vm = berthd(async {
                 let node = world.boot().await;
@@ -607,8 +608,13 @@ pub fn killed_everywhere(
             };
             berthd(async { check(&world, &world.boot().await, vm).await });
         }
-    }
-    unreachable!()
+        unreachable!()
+    };
+    std::thread::scope(|scope| {
+        let before = scope.spawn(|| sweep(false));
+        let after = sweep(true);
+        before.join().unwrap().min(after)
+    })
 }
 
 /// The body of a create, as a client would write it.
