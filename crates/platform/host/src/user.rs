@@ -53,6 +53,13 @@ pub(crate) fn install<U: UnitManager>(
     Ok(changed)
 }
 
+#[cfg(target_os = "macos")]
+impl<U: UnitManager + 'static> UserEffects<U> {
+    fn has_backup_helpers(&self, daemon: &Programs) -> bool {
+        self.supports_portable_archive() && daemon.archive_worker().is_ok()
+    }
+}
+
 #[async_trait]
 impl<U: UnitManager + 'static> HostEffects for UserEffects<U> {
     async fn call(&self, request: HostRequest) -> HostResult {
@@ -73,6 +80,11 @@ impl<U: UnitManager + 'static> HostEffects for UserEffects<U> {
                 .vz()
                 .and_then(|runtime| runtime.archive_worker())
                 .is_ok()
+    }
+
+    #[cfg(target_os = "macos")]
+    fn supports_mac_backup(&self) -> bool {
+        Programs::beside_current().is_ok_and(|daemon| self.has_backup_helpers(&daemon))
     }
 
     async fn connect_archive(&self, vm: VmId) -> io::Result<UnixStream> {
@@ -138,6 +150,7 @@ fn portable_archive_tracks_the_pinned_worker_at_use_time() {
     .unwrap();
     let host = UserEffects::vz(paths, Bundle::load(&source).unwrap()).unwrap();
     assert!(!host.supports_portable_archive());
+    assert!(!host.supports_mac_backup());
     fs::create_dir(&worker).unwrap();
     assert!(!host.supports_portable_archive());
     fs::remove_dir(&worker).unwrap();
@@ -146,6 +159,19 @@ fn portable_archive_tracks_the_pinned_worker_at_use_time() {
     assert!(!host.supports_portable_archive());
     fs::set_permissions(&worker, fs::Permissions::from_mode(0o700)).unwrap();
     assert!(host.supports_portable_archive());
+    let daemon = Programs::new(home.join("other"));
+    assert!(!host.has_backup_helpers(&daemon));
+    fs::create_dir(daemon.directory()).unwrap();
+    let key_helper = daemon.path("berth-archive");
+    fs::copy(&worker, &key_helper).unwrap();
+    assert!(host.has_backup_helpers(&daemon));
+    fs::set_permissions(&key_helper, fs::Permissions::from_mode(0o600)).unwrap();
+    assert!(!host.has_backup_helpers(&daemon));
+    fs::set_permissions(&key_helper, fs::Permissions::from_mode(0o700)).unwrap();
     fs::remove_file(&worker).unwrap();
     assert!(!host.supports_portable_archive());
+    assert!(!host.supports_mac_backup());
+    assert!(!host.has_backup_helpers(&daemon));
+    fs::remove_file(key_helper).unwrap();
+    assert!(!host.has_backup_helpers(&daemon));
 }

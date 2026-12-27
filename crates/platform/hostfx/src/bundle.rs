@@ -57,11 +57,11 @@ struct Linux {
 }
 
 #[cfg(target_os = "macos")]
-impl Vz {
+impl crate::Programs {
     pub fn archive_worker(&self) -> Result<PathBuf, HostError> {
         use rustix::fs::{Access, access};
 
-        let binary = self.vmm_proxy.with_file_name("berth-archive");
+        let binary = self.path("berth-archive");
         if !binary.is_absolute() || !binary.is_file() {
             return Err(HostError::Missing(format!(
                 "archive worker {}",
@@ -70,6 +70,17 @@ impl Vz {
         }
         access(&binary, Access::EXEC_OK).context("checking", binary.display())?;
         Ok(binary)
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl Vz {
+    pub fn archive_worker(&self) -> Result<PathBuf, HostError> {
+        let directory = self
+            .vmm_proxy
+            .parent()
+            .ok_or_else(|| HostError::Invalid("the VMM proxy has no directory".into()))?;
+        crate::Programs::new(directory.to_owned()).archive_worker()
     }
 
     pub fn direct_boot(&self) -> Result<(&Path, &Path), HostError> {

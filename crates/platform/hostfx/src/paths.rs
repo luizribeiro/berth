@@ -398,7 +398,7 @@ impl Paths {
         self.vm_state(vm).join("archive.bin")
     }
 
-    pub(crate) fn pools(&self) -> PathBuf {
+    pub fn pools(&self) -> PathBuf {
         self.state.join("pools")
     }
 

@@ -35,6 +35,10 @@ pub trait HostEffects: Send + Sync {
     fn supports_portable_archive(&self) -> bool {
         false
     }
+    /// Backups additionally need the key helper installed beside the daemon.
+    fn supports_mac_backup(&self) -> bool {
+        false
+    }
 
     /// Connects to the program that [`CoreRequest::Archive`] started, and checks the same.
     ///
